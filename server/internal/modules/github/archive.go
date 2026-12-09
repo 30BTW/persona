@@ -108,6 +108,13 @@ func (c *Connector) Changes(ctx context.Context, cursor string, limit int) ([]co
 		// A merge, close or reopen adds no comment: the state goes with the chat, and a change adds its line
 		// (archive_state.go). A thread read in part waits for its whole read.
 		if whole {
+			// Advance the thread cursor to just before updated_at so recently updated old threads (whose
+			// last comment predates archiveForget) stay retained without skipping same-second comments.
+			if !it.UpdatedAt.IsZero() {
+				if floor := it.UpdatedAt.UTC().Add(-time.Second); floor.After(cur.Threads[thread]) {
+					cur.Threads[thread] = floor
+				}
+			}
 			if line, ok := archiveStateLine(it, cur.States[thread]); ok {
 				msgs = append(msgs, line)
 				sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].At.Before(msgs[j].At) })

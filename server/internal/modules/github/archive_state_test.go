@@ -270,3 +270,63 @@ func TestChangesKeepsARecheckThroughARateLimit(t *testing.T) {
 		})
 	}
 }
+
+// An old thread (created before archiveForget) that is closed and later reopened must keep its cursor and ended
+// state across polls instead of being pruned on the same call, re-emitting on every poll, and dropping the reopen.
+func TestChangesRetainsCursorAndStateForOldThreadUpdatedRecently(t *testing.T) {
+	f, c := newStateAPI(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	oldCreated := now.Add(-archiveForget - 24*time.Hour).Format(time.RFC3339)
+	closedAt := now.Add(-2 * time.Hour)
+	reopenedAt := now.Add(-1 * time.Hour)
+	setOld := func(state string, updated time.Time, closed string) {
+		extra := ""
+		if closed != "" {
+			extra = `,"closed_at":"` + closed + `"`
+		}
+		f.mu.Lock()
+		f.items[5] = `{"number":5,"title":"Old thread","state":"` + state + `","user":{"login":"alice"},"body":"Old body",` +
+			`"repository_url":"https://api.github.com/repos/example-org/example-repo","created_at":"` + oldCreated + `",` +
+			`"updated_at":"` + updated.Format(time.RFC3339) + `"` + extra + `}`
+		f.mu.Unlock()
+	}
+
+	f.search = []int{5}
+	setOld("closed", closedAt, closedAt.Format(time.RFC3339))
+
+	batches, next, _, err := c.Changes(context.Background(), "", 20)
+	if err != nil || len(batches) != 1 || batches[0].Chat.State != "closed" {
+		t.Fatalf("initial close: %+v, %v", batches, err)
+	}
+	var cur archiveCursor
+	if err := json.Unmarshal([]byte(next), &cur); err != nil {
+		t.Fatal(err)
+	}
+	const thread = "example-org/example-repo#5"
+	if cur.Threads[thread].IsZero() {
+		t.Fatalf("cursor pruned recently updated old thread %s: %s", thread, next)
+	}
+	if cur.States[thread] != "closed" {
+		t.Fatalf("cursor lost closed state for %s: %s", thread, next)
+	}
+
+	// Polling again with nothing new must not re-emit the thread or state line.
+	batches, next, _, err = c.Changes(context.Background(), next, 20)
+	if err != nil || len(batches) != 0 {
+		t.Fatalf("unchanged poll re-emitted old thread: %+v, %v", batches, err)
+	}
+
+	// Reopening the old thread must emit the reopen state transition without re-emitting the old description.
+	setOld("open", reopenedAt, "")
+	batches, next, _, err = c.Changes(context.Background(), next, 20)
+	if err != nil || len(batches) != 1 || batches[0].Chat.State != "open" {
+		t.Fatalf("reopen: %+v, %v", batches, err)
+	}
+	wantState := "state-open-" + jsonInt(int(reopenedAt.Unix())) + "|（状态）重新打开"
+	if got := stateLines(batches[0]); got != wantState {
+		t.Fatalf("reopen state line = %q, want %q", got, wantState)
+	}
+	if len(batches[0].Messages) != 1 {
+		t.Fatalf("reopen re-emitted historical messages: %+v", batches[0].Messages)
+	}
+}
