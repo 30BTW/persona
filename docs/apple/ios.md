@@ -1158,8 +1158,14 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
   and a height that changes while something moves lays the page's content out for the height it is heading to — which
   is what left a bare band at the foot for the length of every push (#25140). The bar does not ask for the home
   indicator a second time (`docs/lessons/ios.md` "Room for a bar drawn on the window").
-- **Where it shows**: each place's own root only, and never while the keyboard is up, so the composer keeps its room. A
-  page pushed over a place (an Agent's chat, an Inbox item) has its own way back and no bar. Every card of More opens
+- **Where it shows**: each place's own root, and an Agent's chat pushed over the Agents list (#26673), never while the
+  keyboard is up, so the composer keeps its room. Over the chat (the owner's pick on 2026-12-08 of two drafts: the bar
+  on every pushed page, or there only) Agents is the chosen place; choosing Agents again goes back to the list, and
+  Assistant goes to the Persona conversation, leaving the chat where it was for Agents to bring back. The composer
+  stands above the bar in the room the pages keep through a push (#25538), so nothing moves as the chat comes in; the
+  chat tells the shell it is on screen (`AgentChatInFront`, counted, since one chat can come before the one under it
+  has gone). Any other page pushed over a place (an Inbox item, a to-do) has its own way back and no bar: their feet
+  often hold a bar of their own. Every card of More opens
   inside More's own stack and keeps the bar, **Health** included since #24916 (`ShellRoute.health`, `HealthPlacePage`);
   it was the one exception while its home was only the Assistant page's (`AssistantView.healthPage`). Tapping a place
   switches to it, and so does a drag across the middle of the page: the places lie side by side on the strip in the

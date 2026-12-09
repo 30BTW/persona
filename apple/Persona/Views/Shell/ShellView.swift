@@ -208,9 +208,19 @@ struct ShellView: View {
 
     /// Whether the bar is drawn: on each place's own root only — More keeps the bar through its own stack, whose
     /// pages are lists with a Back — and never while the drawer is out, since the drawer is the navigation then and
-    /// the bar stood over its New Chat and its Settings (12-07). A page pushed over a place has its own way back and
-    /// no bar, and keeps the room all the same (`barRoom`).
-    private var barShows: Bool { barRoom && (shell.moreShown || shell.pinShown != nil || shell.atRoot) && !shell.drawer.isOut }
+    /// the bar stood over its New Chat and its Settings (12-07). An Agent's chat pushed over Agents shows it too
+    /// (`agentChatInFront`, #26673); any other pushed page has its own way back and no bar, and keeps the room all the
+    /// same (`barRoom`).
+    private var barShows: Bool {
+        barRoom && (shell.moreShown || shell.pinShown != nil || shell.atRoot || agentChatInFront) && !shell.drawer.isOut
+    }
+
+    /// An Agent's chat is the page in front of the Agents place (#26673, the owner's pick on 2026-12-08 of the two
+    /// drafts): the bar is drawn over it, so the foot switches places from the chat as from a root, and the composer
+    /// stands above it in the room the pages keep for the bar through a push (#25538). Other pushed pages keep none.
+    private var agentChatInFront: Bool {
+        !shell.moreShown && shell.pinShown == nil && shell.page == 1 && !shell.workAtRoot && shell.agentChatsShown > 0
+    }
 
     @ViewBuilder private var footBar: some View {
         if barShows {
@@ -462,7 +472,14 @@ private struct TabBarHost: View {
         ShellTabBar(items: items, chosen: chosen, moreWaits: moreWaits, pins: pins, chosenPin: shell.pinShown,
                     selectPin: { shell.showPin($0) }, unpin: { TabPins.unpin($0, model: model) }) { item in
             switch item {
-            case .agents: shell.leaveMore(); shell.select(1)
+            case .agents:
+                // Chosen again over a page its stack pushed (an Agent's chat, #26673): back to the list, as a tab bar
+                // does. From another place it brings the Agents page back as it was, the chat still on it.
+                if shell.page == 1, !shell.moreShown, shell.pinShown == nil, !shell.workAtRoot {
+                    model.selectHomeTab(.chats)
+                }
+                shell.leaveMore()
+                shell.select(1)
             case .assistant: shell.leaveMore(); shell.select(0)
             case .messages: shell.leaveMore(); shell.select(2)
             case .more: shell.showMore()
