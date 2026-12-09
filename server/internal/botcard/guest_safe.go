@@ -4,8 +4,11 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/idna"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -102,7 +105,7 @@ func guestURLPrivate(raw string, privateHosts []string) bool {
 		if !ok || scheme == "" {
 			return true
 		}
-		if compat.IsAppScheme(strings.ToLower(scheme)) {
+		if isPrivateScheme(scheme) {
 			return true
 		}
 		auth := rest
@@ -117,7 +120,7 @@ func guestURLPrivate(raw string, privateHosts []string) bool {
 	if u.Host == "" && u.Scheme == "" {
 		return false
 	}
-	if compat.IsAppScheme(strings.ToLower(u.Scheme)) {
+	if isPrivateScheme(u.Scheme) {
 		return true
 	}
 	host := normalizeHost(u.Hostname())
@@ -145,12 +148,96 @@ func guestURLPrivate(raw string, privateHosts []string) bool {
 // guestCGNAT is the shared address space (100.64/10) mesh VPNs hand out to machines.
 var guestCGNAT = netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10)
 
+func isPrivateScheme(scheme string) bool {
+	s := strings.ToLower(scheme)
+	return s == "file" || compat.IsAppScheme(s)
+}
+
 func normalizeHost(h string) string {
-	h = strings.TrimRight(strings.ToLower(strings.TrimSpace(h)), ".")
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return ""
+	}
 	if addr, err := netip.ParseAddr(h); err == nil {
 		return addr.WithZone("").Unmap().String()
 	}
+	if !isASCII(h) {
+		ascii, err := idna.Lookup.ToASCII(h)
+		if err != nil {
+			return ""
+		}
+		h = ascii
+	}
+	h = strings.TrimRight(strings.ToLower(h), ".")
+	if h == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.WithZone("").Unmap().String()
+	}
+	if addr, ok := parseLooseIPv4(h); ok {
+		return addr.String()
+	}
 	return h
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// parseLooseIPv4 parses WHATWG URL / inet_aton non-canonical IPv4 host literals:
+// 1 to 4 dot-separated parts in decimal, octal (leading 0), or hexadecimal (0x).
+func parseLooseIPv4(h string) (netip.Addr, bool) {
+	parts := strings.Split(h, ".")
+	if len(parts) == 0 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var nums [4]uint64
+	for i, p := range parts {
+		if p == "" {
+			return netip.Addr{}, false
+		}
+		var (
+			v   uint64
+			err error
+		)
+		switch {
+		case strings.HasPrefix(p, "0x"):
+			if len(p) == 2 {
+				v = 0
+			} else {
+				v, err = strconv.ParseUint(p[2:], 16, 64)
+			}
+		case len(p) > 1 && p[0] == '0':
+			v, err = strconv.ParseUint(p[1:], 8, 64)
+		default:
+			v, err = strconv.ParseUint(p, 10, 64)
+		}
+		if err != nil {
+			return netip.Addr{}, false
+		}
+		nums[i] = v
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if nums[i] > 255 {
+			return netip.Addr{}, false
+		}
+	}
+	if nums[last] >= uint64(1)<<(8*(4-last)) {
+		return netip.Addr{}, false
+	}
+	var ip uint32
+	for i := 0; i < last; i++ {
+		ip |= uint32(nums[i]) << (24 - 8*i)
+	}
+	ip |= uint32(nums[last])
+	return netip.AddrFrom4([4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}), true
 }
 
 // hostOnly is a host with its port taken off, as the hub's public URL may carry one.
