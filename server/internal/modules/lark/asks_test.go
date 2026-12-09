@@ -715,3 +715,73 @@ func TestAskCardBackOccurrenceAndSessionSafety(t *testing.T) {
 		}
 	})
 }
+
+func TestAskBackPreservesDeadlineNudge(t *testing.T) {
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
+	f.answerApp(assistantwire.AppNotify, NotifyQuietGet, func(json.RawMessage) (any, error) {
+		return map[string]any{"quiet": false}, nil
+	})
+	s := newTestService(t, f)
+
+	var clockMu sync.Mutex
+	now := time.Date(2027, time.January, 2, 10, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	setNow := func(v time.Time) {
+		clockMu.Lock()
+		now = v
+		clockMu.Unlock()
+	}
+	s.ch().now = getNow
+	s.chat().fbot().now = getNow
+
+	ix := askQuestion("ix_deadline")
+	ix.CreatedAt = getNow()
+	ix.ExpiresAt = ix.CreatedAt.Add(20 * time.Minute)
+	f.answerApp(assistantwire.AppInteractions, InteractionsGet, func(json.RawMessage) (any, error) {
+		return map[string]any{"ok": true, "interaction": ix}, nil
+	})
+	s.ch().pendingIx = func(id string) (proto.Interaction, bool) {
+		if id == ix.ID {
+			return ix, true
+		}
+		return proto.Interaction{}, false
+	}
+
+	ctx := context.Background()
+	s.layer.AskPost(ctx, ix)
+
+	// Halfway through the 20m lifetime (10:10), deadline nudge fires once (before 60m ordinary nudge_after).
+	setNow(ix.CreatedAt.Add(11 * time.Minute))
+	s.layer.NudgeTick(ctx)
+	if texts := f.appParams(AppFeishu, FeishuText); len(texts) != 1 {
+		t.Fatalf("deadline nudge sends = %d, want 1", len(texts))
+	}
+	if !s.layer.CardNudged(ix.ID) {
+		t.Fatal("CardNudged = false after deadline nudge, want true")
+	}
+
+	// Brief node disconnect + reconnect within resumeGrace reopens the detached card.
+	s.layer.AskDetached([]string{ix.ID}, time.Minute)
+	updates := func() []map[string]any { return f.appParams(AppFeishu, FeishuUpdateCard) }
+	waitFor(t, "detached card to close", func() bool { return len(updates()) == 1 })
+
+	setNow(ix.CreatedAt.Add(11*time.Minute + 30*time.Second))
+	s.layer.AskBack(ix, time.Minute)
+	if len(updates()) != 2 {
+		t.Fatalf("reopen updates = %d, want 2", len(updates()))
+	}
+	if !s.layer.CardNudged(ix.ID) {
+		t.Error("CardNudged dropped after AskBack, want true")
+	}
+
+	// Advance past half of remaining lifetime after reopen (still before expiry & ordinary nudge): must not nudge again.
+	setNow(ix.CreatedAt.Add(17 * time.Minute))
+	s.layer.NudgeTick(ctx)
+	if texts := f.appParams(AppFeishu, FeishuText); len(texts) != 1 {
+		t.Fatalf("duplicate deadline nudge after AskBack: sends = %d, want 1", len(texts))
+	}
+}

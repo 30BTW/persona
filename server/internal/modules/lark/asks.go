@@ -467,7 +467,8 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 			return
 		}
 		b.KeepCard(ix.ID, &botCard{MessageID: d.card.MessageID, Thread: d.card.Thread, ChatID: d.card.ChatID, Ix: ix, At: b.Now(),
-			NudgedAt: d.card.NudgedAt, SkippedAt: d.card.SkippedAt, Tries: d.card.Tries, TriedAt: d.card.TriedAt})
+			NudgedAt: d.card.NudgedAt, SkippedAt: d.card.SkippedAt, Tries: d.card.Tries, TriedAt: d.card.TriedAt,
+			DeadlineNudge: d.card.DeadlineNudge})
 		back = true
 	})
 	dc.mu.Unlock()
