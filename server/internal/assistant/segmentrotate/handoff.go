@@ -194,15 +194,9 @@ func BoundOpenTodos(openTodos string) string {
 
 // DefaultWorkGuideProtocolSummary returns a concise, bounded workflow protocol summary for built-in
 // persona-work so post-compaction and cross-segment turns do not repeatedly re-read the skill index.
+// The wording is the prompt template assistant/work_guide_protocol, in the owner's language.
 func DefaultWorkGuideProtocolSummary(language string) string {
-	switch strings.TrimSpace(language) {
-	case "ja", "Japanese", "日本語":
-		return "persona-work 読込済: 状態確認はスナップショット/読取ツールを直接利用（agent_send 不可）。委任は task_plan、継続は agent_send、レビューは task_review。詳細参照のみ必要時に再読。"
-	case "zh-Hans", "Chinese", "中文", "":
-		return "persona-work 已加载：查状态直接用快照/读工具（禁用 agent_send 问状态）；派活用 task_plan、跟进用 agent_send、验收用 task_review；仅需细则时再读子参考。"
-	default:
-		return "persona-work loaded: use snapshot/read tools directly for status (never agent_send); delegate via task_plan, follow up via agent_send, review via task_review; re-read sub-references only when needed."
-	}
+	return prompts.RenderWorkGuideProtocol(strings.TrimSpace(language))
 }
 
 // FormatWorkflowProtocols formats bounded, sanitized workflow protocol lines (<= WorkflowProtocolMaxBytes).
