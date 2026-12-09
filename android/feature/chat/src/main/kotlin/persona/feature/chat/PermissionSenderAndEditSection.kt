@@ -37,13 +37,20 @@ import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.stableAlpha
 import persona.core.domain.answer.AnswerDraft
+import persona.core.domain.answer.OutboundDraftHash
 import persona.core.domain.answer.OutboundSenderRules
 import persona.core.domain.answer.OutboundSenderState
 import persona.core.domain.answer.hasEditableText
 import persona.core.domain.answer.hasSenderOptions
 
-/** Maps hub HTTP 400 sender/edited-text validation errors to localized copy instead of raw English server messages. */
+/** Maps hub HTTP 400/409 sender, edited-text, and voice-gate validation errors to localized copy. */
 internal fun localizedPermissionRefusal(res: Resources, status: Int?, code: String?, rawReason: String?): String? = when {
+    OutboundSenderRules.isVoiceLintAckRequiredError(status, code, rawReason) ->
+        res.getString(R.string.chat_interaction_error_voice_lint_ack_required)
+    OutboundSenderRules.isApprovedTextMismatchError(status, code, rawReason) ->
+        res.getString(R.string.chat_interaction_error_approved_text_mismatch)
+    OutboundSenderRules.isInvalidEditReasonError(status, code, rawReason) ->
+        res.getString(R.string.chat_interaction_error_invalid_edit_reason)
     OutboundSenderRules.isPermissionSenderError(status, code, rawReason) ->
         res.getString(R.string.chat_interaction_error_sender_invalid)
     OutboundSenderRules.isPermissionEditedTextError(status, code, rawReason) ->
@@ -218,9 +225,11 @@ internal fun PermissionEditableTextSection(
         interaction.senderOptions,
         interaction.defaultSender,
         interaction.editableText,
+        interaction.lintReport,
+        interaction.draftSha256,
     ) { mutableStateOf(draft.editedText != null) }
     val currentText = draft.editedText ?: original
-    val changed = draft.editedText != null && draft.editedText != original
+    val changed = OutboundDraftHash.isTextChanged(original, draft.editedText)
     val palette = PersonaTheme.palette
     Column(
         modifier = modifier.fillMaxWidth().padding(vertical = Tokens.Space.xs).testTag("permission-editable-text"),
@@ -237,7 +246,13 @@ internal fun PermissionEditableTextSection(
             JTextField(
                 value = currentText,
                 onValueChange = { next ->
-                    update(draft.copy(editedText = if (next == original) null else next))
+                    val nextChanged = OutboundDraftHash.isTextChanged(original, next)
+                    val keepReason = nextChanged || draft.message.isNotBlank()
+                    update(draft.copy(
+                        editedText = if (nextChanged) next else null,
+                        ackHardBlocks = false,
+                        editReason = if (keepReason) draft.editReason else null,
+                    ))
                 },
                 label = stringResource(R.string.chat_permission_edit_text_label),
                 modifier = Modifier.fillMaxWidth().testTag("permission-edit-text-input"),
@@ -264,8 +279,16 @@ internal fun PermissionEditableTextSection(
                 if (changed) {
                     JTextButton(
                         text = stringResource(R.string.chat_permission_edit_text_reset),
-                        onClick = { update(draft.copy(editedText = null)) },
+                        onClick = {
+                            val keepReason = draft.message.isNotBlank()
+                            update(draft.copy(
+                                editedText = null,
+                                ackHardBlocks = false,
+                                editReason = if (keepReason) draft.editReason else null,
+                            ))
+                        },
                         enabled = editable,
+                        modifier = Modifier.testTag("permission-edit-text-reset"),
                     )
                 }
             }

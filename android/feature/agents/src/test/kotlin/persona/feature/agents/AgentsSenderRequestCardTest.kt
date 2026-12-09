@@ -14,6 +14,12 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.Interaction
 import persona.core.contracts.SenderOption
+import persona.core.contracts.generated.VoiceLintHardBlock
+import persona.core.contracts.generated.VoiceLintHardBlockCode
+import persona.core.contracts.generated.VoiceLintLang
+import persona.core.contracts.generated.VoiceLintReport
+import persona.core.contracts.generated.VoiceLintSoftHint
+import persona.core.contracts.generated.VoiceLintSoftHintCode
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.answer.AnswerAction
@@ -86,5 +92,60 @@ class AgentsSenderRequestCardTest {
         rule.onNodeWithText("View request").performClick()
         assertEquals(1, opened)
         assertTrue(answers.isEmpty())
+    }
+
+    @Test fun requestCardAndGlassCardBlockQuickAllowOnVoiceLintHardBlocksOnly() {
+        val hardBlockCard = senderCard.copy(
+            id = "ix_voice_hard",
+            senderOptions = null,
+            defaultSender = null,
+            lintReport = VoiceLintReport(
+                lang = VoiceLintLang.En,
+                hardBlocks = listOf(VoiceLintHardBlock(code = VoiceLintHardBlockCode.POLARITYFLIP, msg = "Flipped")),
+            ),
+        )
+        val softHintCard = hardBlockCard.copy(
+            id = "ix_voice_soft",
+            lintReport = VoiceLintReport(
+                lang = VoiceLintLang.En,
+                softHints = listOf(VoiceLintSoftHint(code = VoiceLintSoftHintCode.EMOJI, msg = "Avoid emoji")),
+            ),
+        )
+
+        var opened = 0
+        val answers = mutableListOf<AnswerAction>()
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                androidx.compose.foundation.layout.Column {
+                    GlassNeedsYouCardRow(
+                        request = hardBlockCard,
+                        machine = "Workstation",
+                        now = now,
+                        online = true,
+                        delivery = null,
+                        showsPlace = true,
+                        onOpen = { opened++ },
+                        onAnswer = { _, action, _, _ -> answers += action },
+                    )
+                    GlassNeedsYouCardRow(
+                        request = softHintCard,
+                        machine = "Workstation",
+                        now = now,
+                        online = true,
+                        delivery = null,
+                        showsPlace = true,
+                        onOpen = { opened++ },
+                        onAnswer = { _, action, _, _ -> answers += action },
+                    )
+                }
+            }
+        }
+        // Hard-block card shows View request (1), soft-hint-only card keeps quick Allow (1)!
+        rule.onAllNodesWithText("View request").assertCountEquals(1)
+        rule.onAllNodesWithText("Allow").assertCountEquals(1)
+        rule.onNodeWithText("View request").performClick()
+        assertEquals(1, opened)
+        rule.onNodeWithText("Allow").performClick()
+        assertEquals(listOf(AnswerAction.Allow), answers)
     }
 }

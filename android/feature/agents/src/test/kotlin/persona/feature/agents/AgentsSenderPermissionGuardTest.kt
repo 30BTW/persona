@@ -31,6 +31,10 @@ import persona.core.contracts.SenderOption
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.generated.VoiceLintHardBlock
+import persona.core.contracts.generated.VoiceLintHardBlockCode
+import persona.core.contracts.generated.VoiceLintLang
+import persona.core.contracts.generated.VoiceLintReport
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.HubConnection
@@ -68,6 +72,8 @@ class AgentsSenderPermissionGuardTest {
     private val pending = MutableStateFlow(listOf(senderCard))
     private val resolved = mutableListOf<Pair<String, Resolution>>()
     private var resolveHandler: suspend (String, Resolution) -> Unit = { id, res -> resolved += id to res }
+    private var refreshCount = 0
+    private var refreshHandler: suspend () -> Unit = { refreshCount++ }
 
     private val preferences = AgentsPreferences(object : DataStore<Preferences> {
         override val data = MutableStateFlow<Preferences>(emptyPreferences())
@@ -97,7 +103,9 @@ class AgentsSenderPermissionGuardTest {
             },
             interactions = object : InteractionCenter {
                 override val pending = this@AgentsSenderPermissionGuardTest.pending
-                override suspend fun refresh() = Unit
+                override suspend fun refresh() {
+                    refreshHandler()
+                }
                 override suspend fun resolve(id: String, resolution: Resolution) {
                     resolveHandler(id, resolution)
                 }
@@ -203,5 +211,61 @@ class AgentsSenderPermissionGuardTest {
         assertEquals(null, res.selectedSender)
         assertEquals(null, res.editedText)
         assertEquals("Wrong recipient", res.message)
+    }
+
+    @Test fun voiceGateRefusals400And409SetRetryLocalizedNoticeAndInlineError() = runTest {
+        val voiceCard = senderCard.copy(
+            id = "ix_voice_gate",
+            senderOptions = null,
+            defaultSender = null,
+            lintReport = VoiceLintReport(
+                lang = VoiceLintLang.En,
+                hardBlocks = listOf(VoiceLintHardBlock(code = VoiceLintHardBlockCode.NEWNUMBER, msg = "New number")),
+            ),
+        )
+        pending.value = listOf(voiceCard)
+
+        // 1) HTTP 400 voice_lint_ack_required -> triggers best-effort interactions.refresh()
+        resolveHandler = { _, _ ->
+            throw FakeHubValidationError(status = 400, code = "voice_lint_ack_required", message = "ack required")
+        }
+        start()
+        model.answer(voiceCard, AnswerAction.Allow, AnswerDraft(ackHardBlocks = true))
+        runCurrent()
+        assertEquals(RequestDelivery.Retry, model.delivery.value[voiceCard.id])
+        assertEquals(AgentText(R.string.agents_request_error_voice_lint_ack_required), model.notice.value)
+        assertNotNull(model.commandInputErrors.value[voiceCard.id])
+        assertEquals(1, refreshCount)
+
+        // 2) HTTP 409 approved_text_mismatch -> triggers interactions.refresh() so stale draft/hash updates
+        val updatedVoiceCard = voiceCard.copy(editableText = "Refreshed server draft")
+        refreshHandler = {
+            refreshCount++
+            pending.value = listOf(updatedVoiceCard)
+        }
+        resolveHandler = { _, _ ->
+            throw FakeHubValidationError(status = 409, code = "approved_text_mismatch", message = "HTTP 409")
+        }
+        model.answer(voiceCard, AnswerAction.Allow, AnswerDraft(ackHardBlocks = true))
+        runCurrent()
+        assertEquals(RequestDelivery.Retry, model.delivery.value[voiceCard.id])
+        assertEquals(AgentText(R.string.agents_request_error_approved_text_mismatch), model.notice.value)
+        assertEquals(409, model.commandInputErrors.value[voiceCard.id]?.status)
+        assertEquals(2, refreshCount)
+        assertEquals("Refreshed server draft", pending.value.single().editableText)
+
+        // 3) HTTP 400 invalid_edit_reason -> also refreshes; transient refresh failures stay best-effort
+        refreshHandler = {
+            refreshCount++
+            throw RuntimeException("temporary refresh failure")
+        }
+        resolveHandler = { _, _ ->
+            throw FakeHubValidationError(status = 400, code = "invalid_edit_reason", message = "invalid edit_reason")
+        }
+        model.answer(updatedVoiceCard, AnswerAction.Allow, AnswerDraft(editedText = "Updated"))
+        runCurrent()
+        assertEquals(RequestDelivery.Retry, model.delivery.value[voiceCard.id])
+        assertEquals(AgentText(R.string.agents_request_error_invalid_edit_reason), model.notice.value)
+        assertEquals(3, refreshCount)
     }
 }

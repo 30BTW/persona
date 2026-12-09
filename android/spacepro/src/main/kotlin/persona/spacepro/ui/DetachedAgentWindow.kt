@@ -215,6 +215,7 @@ fun DetachedAgentWindow(
                             interactions = pendingForSession,
                             reviewedPlanIds = state.reviewedPlanIds,
                             resolvingInteractionIds = state.resolvingInteractionIds,
+                            interactionAckResetGenerations = state.interactionAckResetGenerations,
                             onMarkPlanRead = controller::markPlanReviewed,
                             onResolve = controller::resolveInteraction,
                             onQuickReply = controller::sendQuickPrompt,

@@ -2,6 +2,7 @@ package persona.feature.chat
 
 import persona.core.contracts.Interaction
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.generated.VoiceLintEditReason
 import persona.core.domain.answer.AnswerDraft
 import persona.core.domain.answer.ElicitationForm
 import kotlinx.serialization.json.*
@@ -44,7 +45,9 @@ internal class RequestDraftJournal(private val read: (String) -> String?, privat
                 other = (value["other"] as? JsonObject).orEmpty().mapValues { it.value.jsonPrimitive.content },
                 fields = value["fields"] as? JsonObject ?: defaults.fields,
                 selectedSender = (value["selectedSender"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
-                editedText = (value["editedText"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                editedText = (value["editedText"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+                editReason = (value["editReason"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?.let(VoiceLintEditReason::of)?.takeUnless { it is VoiceLintEditReason.Unknown })
         }.getOrDefault(defaults)
     }
     fun save(scope: String, request: Interaction, draft: AnswerDraft) {
@@ -63,6 +66,7 @@ internal class RequestDraftJournal(private val read: (String) -> String?, privat
                 put("fields", safe.fields)
                 safe.selectedSender?.let { put("selectedSender", it) }
                 safe.editedText?.let { put("editedText", it) }
+                safe.editReason?.takeUnless { it is VoiceLintEditReason.Unknown }?.let { put("editReason", it.raw) }
             })
         }.toString())
     }

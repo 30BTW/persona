@@ -334,6 +334,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         interactions = sessionCards,
                         reviewedPlanIds = state.reviewedPlanIds,
                         resolvingInteractionIds = state.resolvingInteractionIds,
+                        interactionAckResetGenerations = state.interactionAckResetGenerations,
                         onMarkPlanRead = onMarkPlanRead,
                         onResolve = onResolveInteraction,
                         onQuickReply = onSendQuickPrompt,
@@ -564,6 +565,7 @@ private fun NeedsYouSubwindow(
         interactions = ordered,
         reviewedPlanIds = state.reviewedPlanIds,
         resolvingInteractionIds = state.resolvingInteractionIds,
+        interactionAckResetGenerations = state.interactionAckResetGenerations,
         onMarkPlanRead = onMarkPlanRead,
         onResolve = onResolveInteraction,
         onQuickReply = onSendQuickPrompt,
@@ -578,6 +580,7 @@ fun PendingApprovalList(
     onResolve: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onQuickReply: ((SessionKey, String) -> Unit)? = null,
     resolvingInteractionIds: Set<String> = emptySet(),
+    interactionAckResetGenerations: Map<String, Int> = emptyMap(),
 ) {
     val confirmHaptic = rememberSpatialConfirmHaptic()
     if (interactions.isEmpty()) {
@@ -602,6 +605,7 @@ fun PendingApprovalList(
                 interaction = interaction,
                 planReviewed = interaction.id in reviewedPlanIds,
                 resolvingInteractionIds = resolvingInteractionIds,
+                ackResetGeneration = interactionAckResetGenerations[SessionReviewPresentation.occurrenceKey(interaction)] ?: 0,
                 isPrimaryCard = index == 0,
                 onMarkPlanRead = { onMarkPlanRead(interaction.id) },
                 onResolve = { action, draft ->
@@ -626,6 +630,7 @@ private fun ApprovalCard(
     onResolve: (AnswerAction, AnswerDraft) -> Unit,
     onQuickReply: ((String) -> Unit)? = null,
     resolvingInteractionIds: Set<String> = emptySet(),
+    ackResetGeneration: Int = 0,
 ) {
     val reviewModel = remember(interaction) { SessionReviewPresentation.cardOf(interaction) }
     if (reviewModel != null) {
@@ -728,6 +733,7 @@ private fun ApprovalCard(
             "permission" -> SpatialPermissionControls(
                 interaction = interaction,
                 isPrimaryCard = isPrimaryCard,
+                ackResetGeneration = ackResetGeneration,
                 onResolve = onResolve,
             )
 

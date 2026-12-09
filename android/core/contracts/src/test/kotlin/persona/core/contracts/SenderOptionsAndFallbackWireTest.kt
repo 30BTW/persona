@@ -3,6 +3,11 @@ package persona.core.contracts
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import persona.core.contracts.generated.VoiceAutoFixCode
+import persona.core.contracts.generated.VoiceLintEditReason
+import persona.core.contracts.generated.VoiceLintHardBlockCode
+import persona.core.contracts.generated.VoiceLintLang
+import persona.core.contracts.generated.VoiceLintSoftHintCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -118,5 +123,81 @@ class SenderOptionsAndFallbackWireTest {
         assertEquals("bot:1", encoded["selected_sender"]?.jsonPrimitive?.content)
         assertEquals("cid-1", encoded["client_id"]?.jsonPrimitive?.content)
         assertEquals("msg-9", encoded["reply_to"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun interactionDecodesVoiceLintReportAndDraftSha256Leniently() {
+        val raw = """
+            {
+              "id": "ix-voice-1",
+              "machine_id": "m1",
+              "session_id": "s1",
+              "kind": "permission",
+              "tool_name": "lark_send",
+              "editable_text": "Ship now",
+              "draft_sha256": "a7173d6f2f27a86bc92ace6e12ededf9407587403158f09a72c81ddfb7aa0c5d",
+              "lint_report": {
+                "lang": "en",
+                "hard_blocks": [
+                  {
+                    "code": "POLARITY_FLIP",
+                    "msg": "Draft reverses the source meaning",
+                    "source_clause": "Not ready yet",
+                    "out_clause": "Ready to ship"
+                  }
+                ],
+                "soft_hints": [
+                  {
+                    "code": "EN_MSG_FILLER",
+                    "msg": "Remove filler phrasing"
+                  }
+                ],
+                "auto_fixes": ["cjk_latin_space", "future_fix"]
+              }
+            }
+        """.trimIndent()
+        val ix = JsonCodec.decodeFromString<Interaction>(raw)
+        assertEquals("a7173d6f2f27a86bc92ace6e12ededf9407587403158f09a72c81ddfb7aa0c5d", ix.draftSha256)
+        val report = ix.lintReport!!
+        assertEquals(VoiceLintLang.En, report.lang)
+        assertEquals(1, report.hardBlocks?.size)
+        assertEquals(VoiceLintHardBlockCode.POLARITYFLIP, report.hardBlocks?.single()?.code)
+        assertEquals("Not ready yet", report.hardBlocks?.single()?.sourceClause)
+        assertEquals("Ready to ship", report.hardBlocks?.single()?.outClause)
+        assertEquals(VoiceLintSoftHintCode.ENMSGFILLER, report.softHints?.single()?.code)
+        assertEquals(
+            listOf(VoiceAutoFixCode.CjkLatinSpace, VoiceAutoFixCode.Unknown("future_fix")),
+            report.autoFixes,
+        )
+
+        // Malformed optional lint_report must not discard the Interaction itself (D5).
+        val malformed = """{"id":"ix-voice-2","kind":"permission","lint_report":"invalid","draft_sha256":42}"""
+        val fallbackIx = JsonCodec.decodeFromString<Interaction>(malformed)
+        assertEquals("ix-voice-2", fallbackIx.id)
+        assertNull(fallbackIx.lintReport)
+        assertNull(fallbackIx.draftSha256)
+    }
+
+    @Test
+    fun resolutionEncodesVoiceGateFieldsOnlyWhenPresent() {
+        val allow = Resolution(
+            allow = true,
+            ackHardBlocks = true,
+            approvedTextSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            editReason = VoiceLintEditReason.FactError,
+        )
+        val allowJson = JsonCodec.parseToJsonElement(JsonCodec.encodeToString(allow)).jsonObject
+        assertEquals("true", allowJson["ack_hard_blocks"]?.jsonPrimitive?.content)
+        assertEquals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            allowJson["approved_text_sha256"]?.jsonPrimitive?.content,
+        )
+        assertEquals("fact_error", allowJson["edit_reason"]?.jsonPrimitive?.content)
+
+        val plain = Resolution(allow = true)
+        val plainJson = JsonCodec.parseToJsonElement(JsonCodec.encodeToString(plain)).jsonObject
+        assertNull(plainJson["ack_hard_blocks"])
+        assertNull(plainJson["approved_text_sha256"])
+        assertNull(plainJson["edit_reason"])
     }
 }

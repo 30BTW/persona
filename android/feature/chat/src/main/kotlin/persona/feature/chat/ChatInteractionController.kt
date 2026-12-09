@@ -29,8 +29,11 @@ import persona.core.designsystem.AppFeedback
 import persona.core.designsystem.Haptic
 import persona.core.designsystem.operationFeedback
 import persona.core.domain.ChatTaps
+import persona.core.domain.answer.OutboundSenderRules
 import persona.core.domain.answer.hasEditableText
 import persona.core.domain.answer.hasSenderOptions
+import persona.core.domain.answer.hasVoiceGateMetadata
+import persona.core.domain.answer.hasVoiceLintHardBlocks
 
 /** The page's own message-delivery and request-answer operations, sharing its existing state objects. */
 @Stable
@@ -125,7 +128,10 @@ internal class ChatInteractionController(
                     if (result.offersNext(resolution)) answeredHere.value++
                 }
                 val failure = if (result.withdraw) null else result.notice(resources, interaction, resolution)
-                if (failure != null && (interaction.isCommandInputPermission || interaction.hasSenderOptions || interaction.hasEditableText)) {
+                val voiceGateFailure = result.submission == InteractionSubmission.Refused &&
+                    OutboundSenderRules.isVoiceGateError(result.status, result.code, result.reason)
+                if (failure != null && (interaction.isCommandInputPermission || interaction.hasSenderOptions ||
+                        interaction.hasEditableText || interaction.hasVoiceLintHardBlocks || interaction.hasVoiceGateMetadata || voiceGateFailure)) {
                     commandInputErrors[interaction.id] = failure
                     notice.value = null
                 } else {

@@ -364,8 +364,8 @@ internal fun InteractionForm(
                 canAllow = AnswerBuilder.build(interaction, AnswerAction.Allow, draft.copy(values = fieldValues), context).allowed,
                 onDeny = { act(AnswerAction.Deny) }, onAllow = { act(AnswerAction.Allow, draft.copy(values = fieldValues)) },
                 modifier = Modifier.padding(top = Tokens.Space.s)) else {
-                // "Always" is never offered when sender_options is present or edited_text has been modified.
-                val textEdited = interaction.hasEditableText && draft.editedText != null && draft.editedText != interaction.editableText
+                // "Always" is never offered when sender_options or voice-lint hard blocks are present or edited_text is modified.
+                val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
                 val showAlways = interaction.offersAlways && !textEdited
                 DecisionButtons(
                     primary = JAction(stringResource(R.string.chat_request_allow), enabled = enabled(AnswerAction.Allow)) { act(AnswerAction.Allow) },
@@ -509,6 +509,7 @@ internal fun InteractionForm(
                 interaction.reason?.takeIf { interaction.fromOtherAgent && it.isNotBlank() }?.let {
                     ChatLinkText(it, style = PersonaTheme.type.callout.copy(color = PersonaTheme.palette.ink2))
                 }
+                PermissionVoiceLintBanner(interaction, draft, update, editable && !supervisorHeld)
                 PermissionRequestSummary(interaction)
                 if (!supervisorHeld) PermissionSenderPicker(interaction, draft, update, editable)
                 if (!supervisorHeld && !interaction.hasFieldsForm) PermissionEditableTextSection(interaction, draft, update, editable)
@@ -518,9 +519,14 @@ internal fun InteractionForm(
                     if (showInput) JCodeBlock(input.toString())
                 }
                 // A card with fields is denied plainly, as on iOS: its form is the only thing to type into (#4641).
-                if (!supervisorHeld && !interaction.hasFieldsForm) JTextField(draft.message, { if (it.length <= 4000) update(draft.copy(message = it)) },
-                    label = stringResource(R.string.chat_permission_deny_reason), modifier = Modifier.fillMaxWidth(), enabled = editable)
+                if (!supervisorHeld && !interaction.hasFieldsForm) JTextField(draft.message, {
+                    if (it.length <= 4000) {
+                        val edited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
+                        update(draft.copy(message = it, editReason = if (edited || it.isNotBlank()) draft.editReason else null))
+                    }
+                }, label = stringResource(R.string.chat_permission_deny_reason), modifier = Modifier.fillMaxWidth(), enabled = editable)
                 if (!supervisorHeld && draft.message.isNotEmpty() && !interaction.hasFieldsForm) Text(stringResource(R.string.chat_permission_clear_reason), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+                if (!supervisorHeld && !interaction.hasFieldsForm) PermissionEditReasonChips(interaction, draft, update, editable)
             }
             "plan" -> {
                 if (full) ReadingContent { ChatMarkdown(interaction.plan.orEmpty()) }

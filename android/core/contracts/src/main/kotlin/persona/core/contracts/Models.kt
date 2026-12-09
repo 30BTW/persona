@@ -7,6 +7,8 @@ import persona.core.contracts.CoreText.Key
 import persona.core.contracts.CoreText
 import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.generated.AgentView
+import persona.core.contracts.generated.VoiceLintEditReason
+import persona.core.contracts.generated.VoiceLintReport
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.KeepGeneratedSerializer
@@ -1592,6 +1594,10 @@ data class Interaction(
     @SerialName("sender_options") val senderOptions: List<SenderOption>? = null,
     /** Preferred sending identity key among [senderOptions]; empty/disabled means no silent fallback or auto-promotion. */
     @SerialName("default_sender") val defaultSender: String? = null,
+    /** Server-computed deterministic voice and fact lint report attached to an outbound approval card. */
+    @SerialName("lint_report") val lintReport: VoiceLintReport? = null,
+    /** Canonical LF-normalized UTF-8 SHA-256 hex digest of the frozen outbound draft. */
+    @SerialName("draft_sha256") val draftSha256: String? = null,
     /** Owning manager, including page permissions; older hubs omit it for the default manager. */
     @SerialName("manager") val manager: String? = null,
     /** The manager's name for the tool, including what this call does where it adds that ("Report to supervisor · Done"). */
@@ -1807,6 +1813,12 @@ data class Resolution(
     @SerialName("edited_text") val editedText: String? = null,
     /** Chosen outbound identity key for a permission card with [Interaction.senderOptions]; only set on plain allow. */
     @SerialName("selected_sender") val selectedSender: String? = null,
+    /** Explicit owner acknowledgement of blocking voice-lint findings on an unedited allow. */
+    @SerialName("ack_hard_blocks") val ackHardBlocks: Boolean? = null,
+    /** Canonical SHA-256 hex digest of the exact outbound text approved by the owner. */
+    @SerialName("approved_text_sha256") val approvedTextSha256: String? = null,
+    /** Optional owner-selected classification of why an outbound draft was edited or declined. */
+    @SerialName("edit_reason") val editReason: VoiceLintEditReason? = null,
     /** Who answered when it was not the user in the app (`assistant`); only in a resolution the hub hands back. */
     @SerialName("answered_by") val answeredBy: String? = null,
     /** Why the assistant answered so, beside [answeredBy]; only in a resolution the hub hands back. */

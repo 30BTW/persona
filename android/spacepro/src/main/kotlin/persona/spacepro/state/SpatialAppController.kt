@@ -2569,6 +2569,7 @@ class SpatialAppController(
                 workspaceMode = workspaceMode,
                 sessions = sessions,
                 resolvingInteractionIds = emptySet(),
+                interactionAckResetGenerations = emptyMap(),
                 hubParity = hubParity ?: current.hubParity,
             )
         }
@@ -2767,17 +2768,41 @@ class SpatialAppController(
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
+                val failure = HubFailure.from(err)
+                val voiceGateRefusal = OutboundSenderRules.isVoiceGateError(failure.status, failure.code, failure.message)
+                val senderRefusal = OutboundSenderRules.isPermissionSenderError(failure.status, failure.code, failure.message)
+                val shouldResetAck = OutboundSenderRules.isApprovedTextMismatchError(failure.status, failure.code, failure.message) ||
+                    OutboundSenderRules.isVoiceLintAckRequiredError(failure.status, failure.code, failure.message)
                 synchronized(hubStorageLock) {
                     if (lifecycleGen == hubGen && activeHubScope === hubScope) {
                         val clearReceipt = receiptSeq >= appliedResolveReceiptSeq
                         if (clearReceipt) appliedResolveReceiptSeq = receiptSeq
-                        _state.update {
-                            it.copy(
-                                bannerNotice = formatUserFacingError(err, it.selectedLanguageTag),
-                                approvalReceipt = if (clearReceipt) null else it.approvalReceipt,
+                        _state.update { current ->
+                            val nextResets = if (shouldResetAck) {
+                                current.interactionAckResetGenerations +
+                                    (resolveKey to ((current.interactionAckResetGenerations[resolveKey] ?: 0) + 1))
+                            } else {
+                                current.interactionAckResetGenerations
+                            }
+                            current.copy(
+                                bannerNotice = formatUserFacingError(err, current.selectedLanguageTag),
+                                approvalReceipt = if (clearReceipt) null else current.approvalReceipt,
+                                interactionAckResetGenerations = nextResets,
                             )
                         }
                     }
+                }
+                if (voiceGateRefusal || senderRefusal) {
+                    try {
+                        val refreshed = transport.interactions()
+                        synchronized(hubStorageLock) {
+                            if (lifecycleGen == hubGen && activeHubScope === hubScope) {
+                                _state.update { current -> current.withPendingInteractions(refreshed) }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {}
                 }
             } finally {
                 synchronized(hubStorageLock) {
@@ -4170,6 +4195,7 @@ class SpatialAppController(
                 hubFeatures = emptySet(),
                 sessionReviews = emptyMap(),
                 resolvingInteractionIds = emptySet(),
+                interactionAckResetGenerations = emptyMap(),
             )
         }
         synchronized(terminalGridsLock) {
@@ -4700,6 +4726,15 @@ class SpatialAppController(
             }
             val failure = HubFailure.from(error)
             failure.userMessage?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+            if (OutboundSenderRules.isVoiceLintAckRequiredError(failure.status, failure.code, failure.message)) {
+                return "hub_err_voice_lint_ack_required"
+            }
+            if (OutboundSenderRules.isApprovedTextMismatchError(failure.status, failure.code, failure.message)) {
+                return "hub_err_approved_text_mismatch"
+            }
+            if (OutboundSenderRules.isInvalidEditReasonError(failure.status, failure.code, failure.message)) {
+                return "hub_err_invalid_edit_reason"
+            }
             if (OutboundSenderRules.isPermissionSenderError(failure.status, failure.code, failure.message)) {
                 return "hub_err_sender_invalid"
             }

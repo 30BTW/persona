@@ -169,4 +169,43 @@ object OutboundSenderRules {
         val lowered = message?.lowercase().orEmpty()
         return "edited_text" in lowered
     }
+
+    /**
+     * Detects voice-lint hard-block acknowledgement refusals (`voice_lint_ack_required`).
+     * Matches by [code] before any status guard.
+     */
+    fun isVoiceLintAckRequiredError(status: Int?, code: String?, message: String?): Boolean {
+        if (code == "voice_lint_ack_required") return true
+        if (status != 400) return false
+        val lowered = message?.lowercase().orEmpty()
+        return "voice_lint_ack_required" in lowered || "ack_hard_blocks" in lowered
+    }
+
+    /**
+     * Detects HTTP 409 draft-hash mismatch refusals (`approved_text_mismatch`).
+     * Matches by [code] before any status guard so HTTP 409 matches cleanly.
+     */
+    fun isApprovedTextMismatchError(status: Int?, code: String?, message: String?): Boolean {
+        if (code == "approved_text_mismatch") return true
+        if (status != 409) return false
+        val lowered = message?.lowercase().orEmpty()
+        return "approved_text_mismatch" in lowered || "approved_text_sha256" in lowered
+    }
+
+    /**
+     * Detects invalid `edit_reason` refusals (`invalid_edit_reason`).
+     * Matches by [code] before any status guard.
+     */
+    fun isInvalidEditReasonError(status: Int?, code: String?, message: String?): Boolean {
+        if (code == "invalid_edit_reason") return true
+        if (status != 400) return false
+        val lowered = message?.lowercase().orEmpty()
+        return "invalid_edit_reason" in lowered || "edit_reason" in lowered
+    }
+
+    /** True when a hub refusal originates from any outbound voice-gate check (HTTP 400 or 409). */
+    fun isVoiceGateError(status: Int?, code: String?, message: String?): Boolean =
+        isVoiceLintAckRequiredError(status, code, message) ||
+            isApprovedTextMismatchError(status, code, message) ||
+            isInvalidEditReasonError(status, code, message)
 }

@@ -104,6 +104,8 @@ internal fun RequestCard(
                     style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
                 if (request.hasSenderOptions && !request.isSecretRun && !request.isSecretHandoff && approvable && !effectiveReadOnly) Text(stringResource(R.string.agents_request_sender_elsewhere),
                     style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+                if (request.hasVoiceLintHardBlocks && !request.isSecretRun && !request.isSecretHandoff && approvable && !effectiveReadOnly) Text(stringResource(R.string.agents_request_voice_lint_elsewhere),
+                    style = PersonaTheme.type.caption, color = PersonaTheme.palette.danger.text)
                 if (request.answerDeliveryState == null) delivery?.let { RequestDeliveryStatus(it) }
                 AnswerDeliveryLine(request)
             }
@@ -120,8 +122,8 @@ internal fun RequestCard(
                     canAllow = enabled && AnswerBuilder.build(request, AnswerAction.Allow).allowed,
                     canAlways = enabled && AnswerBuilder.build(request, AnswerAction.Always).allowed,
                     onDeny = { answer(AnswerAction.Deny) }, onAllow = { answer(AnswerAction.Allow) }, onAlways = { answer(AnswerAction.Always) })
-                else if (request.hasSenderOptions) DecisionButtons(
-                    // Cards with sender_options must open the full form to choose/confirm sender before allowing.
+                else if (request.hasSenderOptions || request.hasVoiceLintHardBlocks) DecisionButtons(
+                    // Cards with sender_options or voice-lint hard blocks must open the full form before allowing.
                     primary = JAction(stringResource(R.string.agents_request_view), enabled = true, onClick = onOpen),
                     secondary = JAction(stringResource(R.string.agents_request_deny), enabled = enabled, onClick = { answer(AnswerAction.Deny) }),
                 )

@@ -21,6 +21,27 @@
 
     <string name="spacepro_err_sender_invalid">The selected sender is no longer available. Choose another sender and try again.</string>
     <string name="spacepro_err_edited_text_invalid">The edited text couldn\'t be accepted. Check the text and allow again.</string>
+    <string name="spacepro_err_voice_lint_ack_required">Confirm the warnings above or edit the message before sending.</string>
+    <string name="spacepro_err_approved_text_mismatch">The message changed before approval completed. Review the latest draft and try again.</string>
+    <string name="spacepro_err_invalid_edit_reason">The selected reason doesn\'t apply to this action.</string>
+
+    <string name="spacepro_voice_lint_hard_block_title">Check before sending (%1$d)</string>
+    <string name="spacepro_voice_lint_source_label">Source</string>
+    <string name="spacepro_voice_lint_draft_label">Draft</string>
+    <string name="spacepro_voice_lint_ack_checkbox">I reviewed the warnings above and still want to send this</string>
+    <string name="spacepro_voice_lint_edit_unlocks_note">Your edited message will be checked again before sending.</string>
+    <string name="spacepro_voice_lint_soft_hints_title">Style notes (%1$d)</string>
+    <string name="spacepro_voice_lint_state_expanded">Expanded</string>
+    <string name="spacepro_voice_lint_state_collapsed">Collapsed</string>
+    <string name="spacepro_voice_lint_auto_fixes_title">Auto-formatted before review</string>
+    <string name="spacepro_voice_lint_auto_fix_cjk_latin_space">Removed extra spacing between Chinese and Latin text</string>
+    <string name="spacepro_voice_lint_auto_fix_trailing_period">Trimmed trailing period on a short reply</string>
+    <string name="spacepro_voice_lint_edit_reason_label">Why did you change or decline this? (optional)</string>
+    <string name="spacepro_voice_lint_edit_reason_too_long">Too long</string>
+    <string name="spacepro_voice_lint_edit_reason_tone">Tone</string>
+    <string name="spacepro_voice_lint_edit_reason_fact_error">Fact error</string>
+    <string name="spacepro_voice_lint_edit_reason_overstepped">Overstepped</string>
+    <string name="spacepro_voice_lint_edit_reason_other">Other</string>
     <string name="spacepro_err_hub_unknown">The result is unconfirmed. Check in the session.</string>
     <string name="spacepro_err_hub_computer_offline">Your computer is offline. It may be asleep, or Persona Link isn\'t running.</string>
     <string name="spacepro_err_hub_computer_reconnecting">The connection to this computer just dropped and is reconnecting, so this request wasn\'t sent. Wait a few seconds and try again.</string>

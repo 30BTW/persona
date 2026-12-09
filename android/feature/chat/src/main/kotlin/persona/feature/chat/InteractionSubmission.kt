@@ -13,11 +13,17 @@ import persona.core.domain.CardAnswer
 import persona.core.domain.answer.AnswerDraft
 import kotlinx.coroutines.CancellationException
 
-/** Sensitive forms (a terminal's or a password card's password) must never enter saved request drafts, even after submission. */
+/** Sensitive forms (a terminal's or a password card's password) and hard-block acks must never enter saved request drafts. */
 internal fun AnswerDraft.forStorage(interaction: Interaction): AnswerDraft =
-    if (interaction.secret == true) AnswerDraft() else copy(openedElicitationUrl = null, password = "", values = emptyMap(), fields = kotlinx.serialization.json.JsonObject(fields.filterKeys { key ->
-        persona.core.domain.answer.ElicitationForm.fields(interaction.elicitation?.requestedSchema).none { it.key == key && it.secret }
-    }))
+    if (interaction.secret == true) AnswerDraft() else copy(
+        openedElicitationUrl = null,
+        password = "",
+        values = emptyMap(),
+        ackHardBlocks = false,
+        fields = kotlinx.serialization.json.JsonObject(fields.filterKeys { key ->
+            persona.core.domain.answer.ElicitationForm.fields(interaction.elicitation?.requestedSchema).none { it.key == key && it.secret }
+        }),
+    )
 
 enum class InteractionSubmission(@androidx.annotation.StringRes val notice: Int, val withdraw: Boolean) {
     Answered(R.string.chat_interaction_answered, true),
@@ -122,13 +128,14 @@ fun classifyInteractionFailure(error: Exception, keepUnconfirmedReason: Boolean 
     refusedByHub(error) -> {
         val coded = hubCodedFailure(error)
         val reason = hubReason(error)
-        val senderOrEdit = persona.core.domain.answer.OutboundSenderRules.isPermissionSenderError(coded?.status, coded?.code, reason) ||
-            persona.core.domain.answer.OutboundSenderRules.isPermissionEditedTextError(coded?.status, coded?.code, reason)
+        val senderOrEditOrVoice = persona.core.domain.answer.OutboundSenderRules.isPermissionSenderError(coded?.status, coded?.code, reason) ||
+            persona.core.domain.answer.OutboundSenderRules.isPermissionEditedTextError(coded?.status, coded?.code, reason) ||
+            persona.core.domain.answer.OutboundSenderRules.isVoiceGateError(coded?.status, coded?.code, reason)
         InteractionReply(
             InteractionSubmission.Refused,
             reason = reason,
-            status = if (senderOrEdit) coded?.status else null,
-            code = if (senderOrEdit) coded?.code else null,
+            status = if (senderOrEditOrVoice) coded?.status else null,
+            code = if (senderOrEditOrVoice) coded?.code else null,
         )
     }
     else -> InteractionReply(InteractionSubmission.Unknown, reason = hubReason(error).takeIf { keepUnconfirmedReason })

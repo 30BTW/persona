@@ -1206,18 +1206,26 @@ internal class AgentsViewModel(
                 _delivery.update { it - latest.id }
             } catch (e: Exception) {
                 val problem = classifyInteractionFailure(e, keepUnconfirmedReason = latest.isCommandInputPermission)
-                val senderOrEditRefusal = problem.submission == InteractionSubmission.Refused && (
+                val senderOrEditOrVoiceRefusal = problem.submission == InteractionSubmission.Refused && (
                     OutboundSenderRules.isPermissionSenderError(problem.status, problem.code, problem.reason) ||
-                        OutboundSenderRules.isPermissionEditedTextError(problem.status, problem.code, problem.reason)
+                        OutboundSenderRules.isPermissionEditedTextError(problem.status, problem.code, problem.reason) ||
+                        OutboundSenderRules.isVoiceGateError(problem.status, problem.code, problem.reason)
                     )
-                if (latest.isCommandInputPermission || senderOrEditRefusal ||
-                    (problem.submission == InteractionSubmission.Refused && (latest.hasSenderOptions || latest.hasEditableText))
+                if (latest.isCommandInputPermission || senderOrEditOrVoiceRefusal ||
+                    (problem.submission == InteractionSubmission.Refused && (latest.hasSenderOptions || latest.hasEditableText ||
+                        latest.hasVoiceLintHardBlocks || latest.hasVoiceGateMetadata))
                 ) {
                     if (!problem.withdraw) {
                         _commandInputErrors.update { it + (latest.id to problem) }
                         if (problem.submission == InteractionSubmission.Refused) {
                             _delivery.update { it + (latest.id to RequestDelivery.Retry) }
                             _notice.value = when {
+                                OutboundSenderRules.isVoiceLintAckRequiredError(problem.status, problem.code, problem.reason) ->
+                                    AgentText(R.string.agents_request_error_voice_lint_ack_required)
+                                OutboundSenderRules.isApprovedTextMismatchError(problem.status, problem.code, problem.reason) ->
+                                    AgentText(R.string.agents_request_error_approved_text_mismatch)
+                                OutboundSenderRules.isInvalidEditReasonError(problem.status, problem.code, problem.reason) ->
+                                    AgentText(R.string.agents_request_error_invalid_edit_reason)
                                 OutboundSenderRules.isPermissionSenderError(problem.status, problem.code, problem.reason) ->
                                     AgentText(R.string.agents_request_error_sender_invalid)
                                 OutboundSenderRules.isPermissionEditedTextError(problem.status, problem.code, problem.reason) ->
@@ -1225,6 +1233,13 @@ internal class AgentsViewModel(
                                 else -> _notice.value
                             }
                             problem.submission.haptic?.let(_haptics::tryEmit)
+                            // Best-effort refresh so stale editableText / draftSha256 / lintReport / senderOptions
+                            // converge before the user retries (matching ChatInteractionController).
+                            try {
+                                interactions.refresh()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {}
                             return@launch
                         }
                     }

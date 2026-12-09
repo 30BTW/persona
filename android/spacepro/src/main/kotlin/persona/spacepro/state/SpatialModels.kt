@@ -342,6 +342,7 @@ data class SpatialUiState(
     val itemsLoadBySession: Map<SessionKey, SessionItemsLoadState> = emptyMap(),
     val pendingInteractions: List<Interaction> = emptyList(),
     val resolvingInteractionIds: Set<String> = emptySet(),
+    val interactionAckResetGenerations: Map<String, Int> = emptyMap(),
     val reviewedPlanIds: Set<String> = emptySet(),
     val subwindowMode: SubwindowMode = SubwindowMode.None,
     val poppedAgentWindowKey: SessionKey? = null,
@@ -727,7 +728,18 @@ data class SpatialApprovalReceipt(
 
 /** Keep a visible review on its current request, or advance after the hub removes it. */
 internal fun SpatialUiState.withPendingInteractions(pending: List<Interaction>): SpatialUiState {
-    val next = copy(pendingInteractions = pending)
+    val prunedResets = if (interactionAckResetGenerations.isEmpty()) {
+        interactionAckResetGenerations
+    } else {
+        val activeKeys = pending.mapTo(HashSet(pending.size)) {
+            persona.core.domain.tasks.SessionReviewPresentation.occurrenceKey(it)
+        }
+        interactionAckResetGenerations.filterKeys { it in activeKeys }
+    }
+    val next = copy(
+        pendingInteractions = pending,
+        interactionAckResetGenerations = prunedResets,
+    )
     val reviewer = subwindowMode as? SubwindowMode.NeedsYouReviewer ?: return next
     val actionable = next.actionableInteractions
     val current = actionable.firstOrNull { it.id == reviewer.interactionId } ?: actionable.firstOrNull()

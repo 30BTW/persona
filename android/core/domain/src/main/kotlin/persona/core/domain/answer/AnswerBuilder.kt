@@ -4,6 +4,7 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Question
 import persona.core.contracts.Resolution
 import persona.core.contracts.SecretRunRequest
+import persona.core.contracts.generated.VoiceLintEditReason
 
 enum class AnswerAction(val wire: String) {
     ApproveAll("approve_all"), ApproveEdits("approve_edits"), ApproveStepwise("approve_stepwise"), Reject("reject"), Allow("allow"),
@@ -49,6 +50,10 @@ data class AnswerDraft(
     val selectedSender: String? = null,
     /** Edited outbound text for permission cards with [Interaction.editableText]; null means unchanged. */
     val editedText: String? = null,
+    /** Explicit owner acknowledgement of blocking voice-lint findings on an unedited allow. */
+    val ackHardBlocks: Boolean = false,
+    /** Optional owner-selected classification of why an outbound draft was edited or declined. */
+    val editReason: VoiceLintEditReason? = null,
 )
 
 data class AnswerResult(
@@ -135,8 +140,9 @@ internal object KotlinAnswerBuilder {
         }
         if (action == AnswerAction.OwnerReply) {
             val phrase = interaction.ownerApprovalPhrase
-            val textEdited = interaction.hasEditableText && draft.editedText != null && draft.editedText != interaction.editableText
+            val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
             if (context.entry != AnswerEntry.Conversation || context.locked || phrase == null ||
+                interaction.hasVoiceLintHardBlocks || draft.ackHardBlocks || draft.editReason != null ||
                 draft.feedback.isNotEmpty() || draft.message.isNotEmpty() || draft.password.isNotEmpty() || draft.values.isNotEmpty() ||
                 textEdited || (!interaction.hasEditableText && draft.editedText != null)) return blocked()
             if (interaction.hasSenderOptions) {
@@ -190,11 +196,13 @@ internal object KotlinAnswerBuilder {
                 (interaction.isSecretRun && draft.password.isEmpty()) ||
                 (interaction.isCommandInput && (action == AnswerAction.Always || draft.values["input"].isNullOrEmpty())) ||
                 (interaction.hasFieldsForm && (action == AnswerAction.Always || !fieldsFilled(interaction, draft))))) return blocked()
-        // Cards with sender_options never allow blind quick-allow outside the conversation, never allow Always, and
-        // enforce strict Non-Auto-Promotion (default_sender empty/disabled requires an explicit enabled pick).
-        val textEdited = interaction.hasEditableText && draft.editedText != null && draft.editedText != interaction.editableText
+        // Cards with sender_options or voice-lint hard_blocks never allow blind quick-allow outside the conversation,
+        // never allow Always, and enforce strict Non-Auto-Promotion and explicit acknowledgement / edit rules.
+        val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
         if (action == AnswerAction.Always) {
-            if (interaction.hasSenderOptions || textEdited || !draft.selectedSender.isNullOrBlank() ||
+            if (interaction.hasSenderOptions || interaction.hasVoiceLintHardBlocks ||
+                draft.ackHardBlocks || draft.editReason != null ||
+                textEdited || !draft.selectedSender.isNullOrBlank() ||
                 (!interaction.hasEditableText && draft.editedText != null)) return blocked()
         }
         val resolvedSelectedSender: String? = if (action == AnswerAction.Allow) {
@@ -227,6 +235,23 @@ internal object KotlinAnswerBuilder {
                 null
             }
         } else null
+        if (action == AnswerAction.Allow && interaction.hasVoiceLintHardBlocks) {
+            if (context.entry != AnswerEntry.Conversation) return blocked()
+            if (!textEdited && !draft.ackHardBlocks) return blocked()
+        }
+        val resolvedAllowEditReason: VoiceLintEditReason? = if (action == AnswerAction.Allow) {
+            if (draft.editReason != null) {
+                if (!textEdited || draft.editReason is VoiceLintEditReason.Unknown) return blocked()
+                draft.editReason
+            } else null
+        } else null
+        val resolvedAckHardBlocks: Boolean? =
+            if (action == AnswerAction.Allow && interaction.hasVoiceLintHardBlocks && draft.ackHardBlocks) true else null
+        val resolvedApprovedTextSha256: String? = if (action == AnswerAction.Allow && interaction.hasVoiceGateMetadata) {
+            val fallbackSha = interaction.draftSha256?.trim()?.takeIf { it.isNotEmpty() }
+            val effectiveText = resolvedEditedText ?: interaction.editableText.orEmpty()
+            if (effectiveText.isNotEmpty()) OutboundDraftHash.sha256Hex(effectiveText) else fallbackSha
+        } else null
         if (action == AnswerAction.Deny && draft.message.length > 4000) return blocked()
         if (context.entry == AnswerEntry.Notification && policyId == ApprovalAction.ChooseOption) {
             val validOption = when (action) {
@@ -250,12 +275,24 @@ internal object KotlinAnswerBuilder {
                     ?: draft.values.filterValues(String::isNotEmpty).takeIf { it.isNotEmpty() },
                 selectedSender = resolvedSelectedSender,
                 editedText = resolvedEditedText,
+                ackHardBlocks = resolvedAckHardBlocks,
+                approvedTextSha256 = resolvedApprovedTextSha256,
+                editReason = resolvedAllowEditReason,
             ))
             AnswerAction.Always -> resolved(Resolution(allow = true, always = true))
             AnswerAction.Deny -> {
                 if (policy.input == "none" && draft.message.isNotEmpty()) return blocked()
-                // Deny MUST NEVER transmit selected_sender or edited_text even if the UI draft retained them.
-                resolved(Resolution(allow = false, message = draft.message.takeIf { it.isNotEmpty() }))
+                if (draft.editReason is VoiceLintEditReason.Unknown) return blocked()
+                val denyEditReason = if (context.entry == AnswerEntry.Conversation && policy.input != "none" &&
+                    !interaction.isSecretRun && !interaction.isSecretHandoff && !interaction.hasFieldsForm) {
+                    draft.editReason
+                } else null
+                // Deny MUST NEVER transmit selected_sender, edited_text, ack_hard_blocks, or approved_text_sha256 even if the UI draft retained them.
+                resolved(Resolution(
+                    allow = false,
+                    message = draft.message.takeIf { it.isNotEmpty() },
+                    editReason = denyEditReason,
+                ))
             }
             AnswerAction.CancelQuestion, AnswerAction.OwnerReply -> blocked() // handled before the answer policy
             AnswerAction.Dismiss -> if (interaction.noHandBack) blocked() else resolved(Resolution(dismiss = true))
@@ -299,7 +336,7 @@ internal object KotlinAnswerBuilder {
     private fun secretRunAnswer(action: AnswerAction, draft: AnswerDraft, context: AnswerContext): Boolean = when (action) {
         AnswerAction.Allow -> context.entry == AnswerEntry.Conversation && draft.password.isNotBlank() &&
             draft == AnswerDraft(password = draft.password)
-        AnswerAction.Deny -> draft.message.isEmpty() && draft.password.isEmpty()
+        AnswerAction.Deny -> draft.message.isEmpty() && draft.password.isEmpty() && !draft.ackHardBlocks && draft.editReason == null
         else -> false
     }
 

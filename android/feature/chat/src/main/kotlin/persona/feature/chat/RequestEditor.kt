@@ -101,6 +101,19 @@ internal fun resolveRequestApprovalBlockedReason(request: Interaction, fallback:
     }
 }
 
+/** Outbound permission cards keep user edits/sender/editReason until resolved so 400/409 refusals never revert to broken drafts. */
+internal fun Interaction.preservesOutboundDraftOnSubmit(): Boolean =
+    secret != true && (hasEditableText || hasSenderOptions || hasVoiceLintHardBlocks || hasVoiceGateMetadata)
+
+/** Clears transient sensitive fields and requires a fresh hard-block ack while keeping user edits/sender/reason intact. */
+internal fun AnswerDraft.resetTransientForOutboundRetry(): AnswerDraft = copy(
+    fields = JsonObject(emptyMap()),
+    openedElicitationUrl = null,
+    password = "",
+    values = emptyMap(),
+    ackHardBlocks = false,
+)
+
 /** Both request inbox and conversation use the same form, journal and validation. */
 @Composable
 fun RequestEditor(
@@ -138,13 +151,19 @@ fun RequestEditor(
         onDispose { transient = AnswerDraft(); lifecycle.removeObserver(observer) }
     }
     val persisted = if (storageScope == null) transient else remember(storageScope, request, version) { store.load(storageScope, request) }
-    // Sensitive fields are local to the visible editor and are never part of the journal.
-    val draft = (if (request.secret == true) transient else persisted.copy(fields = JsonObject(persisted.fields + transient.fields)))
-        .copy(openedElicitationUrl = store.openedUrl(storageScope, request))
+    // Sensitive fields and explicit hard-block acknowledgements stay local to the visible editor and are never part of the journal.
+    val draft = (if (request.secret == true) transient else persisted.copy(
+        fields = JsonObject(persisted.fields + transient.fields),
+        ackHardBlocks = transient.ackHardBlocks,
+    )).copy(openedElicitationUrl = store.openedUrl(storageScope, request))
     val update: (AnswerDraft) -> Unit = { next ->
         store.recordOpenedUrl(storageScope, request, next.openedElicitationUrl)
-        transient = if (request.secret == true || storageScope == null) next else AnswerDraft(fields = JsonObject(
-            next.fields.filterKeys { key -> ElicitationForm.fields(request.elicitation?.requestedSchema).any { it.key == key && it.secret } }))
+        transient = if (request.secret == true || storageScope == null) next else AnswerDraft(
+            fields = JsonObject(next.fields.filterKeys { key ->
+                ElicitationForm.fields(request.elicitation?.requestedSchema).any { it.key == key && it.secret }
+            }),
+            ackHardBlocks = next.ackHardBlocks,
+        )
         if (storageScope != null) store.save(storageScope, request, next)
     }
     // Password, field, hand-off, and supervisor-held cards have no general reply draft (#1137, #4641, #3962, #17453).
@@ -156,8 +175,13 @@ fun RequestEditor(
     InteractionForm(shown, machine, draft, update, busy || !online, uncertain, full,
         { action, submitted, read ->
             if (!request.isSupervisorHeld && (requestBlock == null || stoppedWork)) {
-                // An accepted Codex answer can still be refused by the terminal. Keep the draft until the card ends.
-                if (request.canQueueAnswer != true && request.answerDeliveryState == null) {
+                // Outbound permission cards keep persisted edits/sender/editReason/message until the interaction leaves
+                // pending (RequestDraftStore clears it automatically), while always clearing sensitive/transient fields
+                // and requiring a fresh hard-block acknowledgement if the hub refuses with 400/409.
+                if (request.preservesOutboundDraftOnSubmit()) {
+                    transient = transient.resetTransientForOutboundRetry()
+                } else if (request.canQueueAnswer != true && request.answerDeliveryState == null) {
+                    // An accepted Codex answer can still be refused by the terminal. Keep the draft until the card ends.
                     storageScope?.let { store.clear(it, request) }
                     transient = AnswerDraft()
                 }
