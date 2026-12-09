@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -162,6 +163,116 @@ func TestToolsCallDisconnectResendRequiresOpIDDedupAnnouncement(t *testing.T) {
 		_, err := callNode(ctx, map[string]any{"kind": "mcp.call", "op_id": "00000000-0000-4000-8000-000000000001"})
 		if err == nil || dials != 1 {
 			t.Fatalf("cancelled resend: dials=%d err=%v, want 1 dial and error", dials, err)
+		}
+	})
+}
+
+func TestCallNodeRedialWindowStartsOnFirstFailure(t *testing.T) {
+	t.Run("long_running_call_recovers_after_hub_switch", func(t *testing.T) {
+		oldDial, oldEvery, oldRedial := dialNode, retryEvery, callRedialFor
+		t.Cleanup(func() { dialNode, retryEvery, callRedialFor = oldDial, oldEvery, oldRedial })
+		retryEvery = 500 * time.Millisecond
+		callRedialFor = 30 * time.Second
+
+		synctest.Test(t, func(t *testing.T) {
+			var flag atomic.Bool
+			flag.Store(true)
+			ctx := withOpIDDedup(context.Background(), &flag)
+
+			var ids []string
+			dials := 0
+			dialNode = func(ctx context.Context, req any) ([]byte, error) {
+				dials++
+				m, _ := req.(map[string]any)
+				if id, _ := m["op_id"].(string); id != "" {
+					ids = append(ids, id)
+				}
+				switch dials {
+				case 1:
+					// Simulate an in-flight tool call that runs longer than callRedialFor before a hub switch drops the socket.
+					timer := time.NewTimer(callRedialFor + 15*time.Second)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					return nil, errors.New("node closed connection: EOF")
+				case 2:
+					return nil, fmt.Errorf("%w: dial unix node.sock: no such file or directory", nodeclient.ErrNoNode)
+				default:
+					return []byte(`{"content":[{"type":"text","text":"recovered"}]}`), nil
+				}
+			}
+
+			opID := "00000000-0000-4000-8000-000000000042"
+			line, err := callNode(ctx, map[string]any{"kind": "mcp.call", "op_id": opID})
+			if err != nil {
+				t.Fatalf("callNode failed after long-running disconnect: err=%v dials=%d", err, dials)
+			}
+			if !strings.Contains(string(line), "recovered") {
+				t.Fatalf("callNode reply = %s, want recovered", string(line))
+			}
+			if dials != 3 || len(ids) != 3 || ids[0] != opID || ids[1] != opID || ids[2] != opID {
+				t.Fatalf("unexpected redial attempts: dials=%d ids=%v", dials, ids)
+			}
+		})
+	})
+
+	t.Run("long_running_call_still_bounds_redial_window", func(t *testing.T) {
+		oldDial, oldEvery, oldRedial := dialNode, retryEvery, callRedialFor
+		t.Cleanup(func() { dialNode, retryEvery, callRedialFor = oldDial, oldEvery, oldRedial })
+		retryEvery = 5 * time.Second
+		callRedialFor = 30 * time.Second
+
+		synctest.Test(t, func(t *testing.T) {
+			var flag atomic.Bool
+			flag.Store(true)
+			ctx := withOpIDDedup(context.Background(), &flag)
+
+			start := time.Now()
+			dials := 0
+			dialNode = func(ctx context.Context, _ any) ([]byte, error) {
+				dials++
+				if dials == 1 {
+					timer := time.NewTimer(callRedialFor + 15*time.Second)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					return nil, errors.New("node closed connection: EOF")
+				}
+				return nil, fmt.Errorf("%w: dial unix node.sock: no such file or directory", nodeclient.ErrNoNode)
+			}
+
+			_, err := callNode(ctx, map[string]any{"kind": "mcp.call", "op_id": "00000000-0000-4000-8000-000000000043"})
+			if err == nil {
+				t.Fatal("callNode succeeded when node never recovered, want error")
+			}
+			elapsed := time.Since(start)
+			// 45s initial run + 30s bounded redial window = 75s total.
+			if dials < 2 || elapsed < 75*time.Second || elapsed > 80*time.Second {
+				t.Fatalf("redial bounding: dials=%d elapsed=%s, want >=2 dials and ~75s total", dials, elapsed)
+			}
+		})
+	})
+
+	t.Run("zero_redial_window_does_not_retry", func(t *testing.T) {
+		oldDial, oldEvery, oldRedial := dialNode, retryEvery, callRedialFor
+		t.Cleanup(func() { dialNode, retryEvery, callRedialFor = oldDial, oldEvery, oldRedial })
+		retryEvery = time.Millisecond
+		callRedialFor = 0
+
+		dials := 0
+		dialNode = func(context.Context, any) ([]byte, error) {
+			dials++
+			return nil, fmt.Errorf("%w: dial unix node.sock: connection refused", nodeclient.ErrNoNode)
+		}
+		_, err := callNode(context.Background(), map[string]any{"kind": "mcp.call", "op_id": "00000000-0000-4000-8000-000000000044"})
+		if err == nil || dials != 1 {
+			t.Fatalf("zero redial window: dials=%d err=%v, want 1 dial and error", dials, err)
 		}
 	})
 }

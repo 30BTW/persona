@@ -554,14 +554,21 @@ func hasCallOpID(req any) bool {
 // op_id deduplication (opIDDedupEnabled) and the request carries an op_id, a transport drop after sending is also
 // retried with the same op_id; older managers without that announcement keep the send-once guard.
 func callNode(ctx context.Context, req any) ([]byte, error) {
-	deadline := time.Now().Add(callRedialFor)
+	var redialUntil time.Time
 	canResend := opIDDedupEnabled(ctx) && hasCallOpID(req)
 	for {
 		line, err := dialNode(ctx, req)
-		if err == nil || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil || ctx.Err() != nil {
 			return line, err
 		}
 		if !errors.Is(err, nodeclient.ErrNoNode) && !canResend {
+			return line, err
+		}
+		now := time.Now()
+		if redialUntil.IsZero() {
+			redialUntil = now.Add(callRedialFor)
+		}
+		if !now.Before(redialUntil) {
 			return line, err
 		}
 		select {
