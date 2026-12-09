@@ -10,14 +10,21 @@ import (
 
 // BacklogItem holds minimal read-only metadata for formatting supervisor backlog hints.
 type BacklogItem struct {
-	id       string
-	title    string
-	priority string
+	id             string
+	title          string
+	priority       string
+	ownerRequested bool
 }
 
 // NewBacklogItem constructs a read-only backlog item descriptor.
 func NewBacklogItem(id, title, priority string) BacklogItem {
 	return BacklogItem{id: id, title: title, priority: priority}
+}
+
+// WithOwnerRequested marks whether this backlog item is elevated as a verified owner request.
+func (b BacklogItem) WithOwnerRequested(v bool) BacklogItem {
+	b.ownerRequested = v
+	return b
 }
 
 // TodoPriorityRank orders high (0), normal/empty (1), low (2).
@@ -48,11 +55,14 @@ func FormatSupervisorBacklogHint(ready []BacklogItem, limit, active, capLimit in
 	}
 	for _, todo := range shown {
 		title := clipRunes(oneLine(todo.title), 80)
-		if strings.ToLower(strings.TrimSpace(todo.priority)) == "high" {
-			fmt.Fprintf(&b, "\n- [%s] [high] %q", todo.id, title)
-		} else {
-			fmt.Fprintf(&b, "\n- [%s] %q", todo.id, title)
+		var tags string
+		if todo.ownerRequested {
+			tags += " [owner-requested]"
 		}
+		if strings.ToLower(strings.TrimSpace(todo.priority)) == "high" {
+			tags += " [high]"
+		}
+		fmt.Fprintf(&b, "\n- [%s]%s %q", todo.id, tags, title)
 	}
 	if extra > 0 {
 		fmt.Fprintf(&b, "\n(+%d more ready)", extra)

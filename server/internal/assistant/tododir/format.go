@@ -15,6 +15,29 @@ func CompareByDue(
 	aPriority, bPriority string,
 	aCreated, bCreated time.Time,
 ) int {
+	return CompareByDueWithOwnerPriority(
+		false,
+		aDone, bDone,
+		aDue, bDue,
+		aHasDue, bHasDue,
+		false, false, aPriority,
+		false, false, bPriority,
+		aCreated, bCreated,
+	)
+}
+
+// CompareByDueWithOwnerPriority orders two to-dos with optional opt-in owner-request elevation:
+// open first, then due moment (none last, honoring hard due constraints), then boosted owner-requested items
+// ahead of non-owner items when boostEnabled is true, then manual priority (high < normal < low), then newest creation time.
+func CompareByDueWithOwnerPriority(
+	boostEnabled bool,
+	aDone, bDone bool,
+	aDue, bDue time.Time,
+	aHasDue, bHasDue bool,
+	aOwnerReq, aOverride bool, aPriority string,
+	bOwnerReq, bOverride bool, bPriority string,
+	aCreated, bCreated time.Time,
+) int {
 	if aDone != bDone {
 		if !aDone {
 			return -1
@@ -29,6 +52,16 @@ func CompareByDue(
 	}
 	if c := aDue.Compare(bDue); aHasDue && c != 0 {
 		return c
+	}
+	if boostEnabled {
+		aBoost := aOwnerReq && !aOverride
+		bBoost := bOwnerReq && !bOverride
+		if aBoost != bBoost {
+			if aBoost {
+				return -1
+			}
+			return 1
+		}
 	}
 	if c := priorityRank(aPriority) - priorityRank(bPriority); c != 0 {
 		return c

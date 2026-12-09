@@ -424,6 +424,8 @@
   "change_autopull_idle_directions": "待機方向の自動引き受け：{before} -> {after}。model_led または autonomous かつ auto_supervision_mode が all または outcomes の場合のみ有効になり、空き容量と無人実行可能な ready タスクがある待機中の方向責任者を静かに呼び起こします。P0 承認ゲートは一切緩和されません。",
   "title_autopull_replenish_idle_directions": "待機方向の自動補填",
   "change_autopull_replenish_idle_directions": "待機方向の自動補填：{before} -> {after}。model_led または autonomous、auto_supervision_mode=all、autopull_idle_directions=true がすべて有効な場合のみ動作し、コードリポジトリに紐づく待機中の方向（稼働 0 かつ ready 0）を方向あたり 24 時間に最大 1 回（品質バックオフ付き）静かに呼び起こし、読み取り専用の調査で内部完結の ready エンジニアリング ToDo を 2〜3 件補充します。外部発信・本番リリース・課金・P0 承認バイパスは一切許可されません。",
+  "title_prioritize_owner_requests": "所有者の直接依頼を最優先",
+  "change_prioritize_owner_requests": "所有者の直接依頼を最優先：{before} -> {after}。有効にすると、ハブが検証した所有者直接依頼の ToDo（所有者が明示的に優先度を引き下げ・先送りしていないもの）が、待機バックログ案内・待機方向の自動引き受け・競合する再試行／配置キュー・優先度順の ToDo ビューで自動的に他の項目より上位に並びます。依存関係・期限・アドミッション上限はそのまま尊重されます。",
   "card_context_setting": "設定：{title}（{key}）",
   "card_context_reason": "理由：{reason}",
   "card_context_quote": "アシスタントが引用したあなたの言葉：「{quote}」",

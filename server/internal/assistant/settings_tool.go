@@ -305,6 +305,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(autopullReplenishIdleDirectionsOf(s.settings(ctx))), nil
 			},
 			set: s.setAutopullReplenishIdleDirections},
+		{Setting: settings.ManagerEntry(settings.PrioritizeOwnerRequestsKey, getSet),
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(prioritizeOwnerRequestsOf(s.settings(ctx))), nil
+			},
+			set: s.setPrioritizeOwnerRequests},
 		{Setting: settings.ManagerEntry("assistant.task_workspace_preference", getSet),
 			get: func(ctx context.Context) (string, error) { return s.taskWorkspacePreference(ctx), nil },
 			set: s.setTaskWorkspacePreference},

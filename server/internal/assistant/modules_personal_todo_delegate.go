@@ -74,6 +74,7 @@ func (p personalTodoPort) delegateLocked(ctx context.Context, store personalTodo
 			return nil
 		}
 		task.Title, task.Notes = source.Title, source.Notes
+		task.OwnerRequested, task.OwnerPriorityOverride = source.OwnerRequested, source.OwnerPriorityOverride
 		if err := db.CreateTodoTx(ctx, tx, task); err != nil {
 			return err
 		}

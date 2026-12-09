@@ -46,12 +46,12 @@ func todoKind(s string) (string, error) {
 
 // createConcern records a concern of the owner's: origin the main conversation, no agent; plan sets its due date,
 // priority and project as for any to-do. It needs the hub's database, or it could never be reported and closed.
-func (s *Service) createConcernWithImages(ctx context.Context, title, notes string, plan db.TodoEdit, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createConcernWithImages(ctx context.Context, title, notes string, plan db.TodoEdit, ownerRequested bool, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
 	if s.todoDB() == nil {
 		return Todo{}, errConcernNoStore
 	}
 	row := newPlannedTodo(title, notes, plan)
-	row.Origin, row.Kind, row.Images = s.settings(ctx).Main, db.KindConcern, images
+	row.Origin, row.Kind, row.Images, row.OwnerRequested = s.settings(ctx).Main, db.KindConcern, images, ownerRequested
 	return s.insertTodo(ctx, row, bindings...)
 }
 

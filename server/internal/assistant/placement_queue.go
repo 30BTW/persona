@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -329,68 +330,6 @@ func replacePlacementCandidate(dst *placement, src placementCandidate) {
 	dst.Candidates = append(dst.Candidates, cp)
 }
 
-func placementArg(args i18n.Args, key, fallback string) string {
-	if args == nil {
-		return fallback
-	}
-	v, ok := args[key]
-	if !ok || v == nil {
-		return fallback
-	}
-	if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
-		return s
-	}
-	return fallback
-}
-
-func placementHitText(lang i18n.Lang, h placementHit) string {
-	if strings.HasPrefix(h.Key, "assistant-tasks.") {
-		return strings.TrimRightFunc(i18n.T(lang, h.Key, h.Args), func(r rune) bool {
-			return r == '.' || r == '\u3002'
-		})
-	}
-	switch h.Key {
-	case "offline":
-		return i18n.T(lang, "assistant-tasks.placement_hit_offline")
-	case "hub_excluded":
-		return i18n.T(lang, "assistant-tasks.placement_hit_hub_excluded")
-	case "hub_required":
-		return i18n.T(lang, "assistant-tasks.placement_hit_hub_required")
-	case "not_candidate":
-		return i18n.T(lang, "assistant-tasks.placement_hit_not_candidate")
-	case "os_mismatch":
-		return i18n.T(lang, "assistant-tasks.placement_hit_os_mismatch", i18n.Args{
-			"actual":   placementArg(h.Args, "actual", "unknown"),
-			"required": placementArg(h.Args, "required", "unknown"),
-		})
-	case "capability_mismatch":
-		return i18n.T(lang, "assistant-tasks.placement_hit_capability_mismatch", i18n.Args{
-			"capability": placementArg(h.Args, "capability", "unknown"),
-		})
-	case "assistant_workspace":
-		return i18n.T(lang, "assistant-tasks.placement_hit_assistant_workspace")
-	case "directory_missing":
-		return i18n.T(lang, "assistant-tasks.placement_hit_directory_missing")
-	case "directory_unknown":
-		return i18n.T(lang, "assistant-tasks.placement_hit_directory_unknown")
-	case "scratch_unsupported":
-		return i18n.T(lang, "assistant-tasks.placement_hit_scratch_unsupported")
-	case "launcher_missing":
-		return i18n.T(lang, "assistant-tasks.placement_hit_launcher_missing", i18n.Args{
-			"launcher": placementArg(h.Args, "launcher", "unknown"),
-		})
-	case "launcher_unhealthy":
-		return i18n.T(lang, "assistant-tasks.placement_hit_launcher_unhealthy", i18n.Args{
-			"launcher": placementArg(h.Args, "launcher", "unknown"),
-			"kind":     placementArg(h.Args, "kind", "unhealthy"),
-		})
-	case "no_resources":
-		return i18n.T(lang, "assistant-tasks.placement_hit_no_resources")
-	default:
-		return h.Key
-	}
-}
-
 func (s *Service) placementLocalizedErr(ctx context.Context, err error) string {
 	var msg *i18n.Message
 	if errors.As(err, &msg) {
@@ -399,74 +338,37 @@ func (s *Service) placementLocalizedErr(ctx context.Context, err error) string {
 	return err.Error()
 }
 
+func placementCandidateViews(pl *placement, labelFn func(string) string) []admissionline.PlacementCandidateView {
+	if pl == nil {
+		return nil
+	}
+	out := make([]admissionline.PlacementCandidateView, len(pl.Candidates))
+	for i, c := range pl.Candidates {
+		hits := make([]admissionline.PlacementHitView, len(c.Hits))
+		for j, h := range c.Hits {
+			hits[j] = admissionline.PlacementHitView{Key: h.Key, Args: h.Args}
+		}
+		label := c.Machine
+		if labelFn != nil {
+			label = labelFn(c.Machine)
+		}
+		out[i] = admissionline.PlacementCandidateView{Machine: c.Machine, Label: label, Hits: hits}
+	}
+	return out
+}
+
 func (s *Service) placementNoMatchReason(ctx context.Context, pl *placement) string {
-	lang := s.lang(ctx)
-	if pl == nil || len(pl.Candidates) == 0 {
-		return i18n.T(lang, "assistant-tasks.placement_no_match")
-	}
-	var onlineParts, offlineParts []string
-	for _, c := range pl.Candidates {
-		if len(c.Hits) == 0 {
-			continue
+	views := placementCandidateViews(pl, func(m string) string {
+		if d, ok := s.device(ctx, m); ok {
+			return firstNonEmpty(d.Name, m)
 		}
-		name := c.Machine
-		if d, ok := s.device(ctx, c.Machine); ok {
-			name = firstNonEmpty(d.Name, c.Machine)
-		}
-		hits := make([]string, 0, len(c.Hits))
-		onlyOffline := true
-		for _, h := range c.Hits {
-			if h.Key != "offline" {
-				onlyOffline = false
-			}
-			hits = append(hits, placementHitText(lang, h))
-		}
-		entry := fmt.Sprintf("%s: %s", name, strings.Join(hits, ", "))
-		if onlyOffline {
-			offlineParts = append(offlineParts, entry)
-		} else {
-			onlineParts = append(onlineParts, entry)
-		}
-	}
-	parts := append(onlineParts, offlineParts...)
-	if len(parts) == 0 {
-		return i18n.T(lang, "assistant-tasks.placement_no_match")
-	}
-	return clip(oneLine(strings.Join(parts, "; ")), placementMaxReasonRunes)
+		return m
+	})
+	return clip(oneLine(admissionline.FormatPlacementNoMatch(s.lang(ctx), views)), placementMaxReasonRunes)
 }
 
 func placementDiagnosticLog(pl *placement) string {
-	if pl == nil || len(pl.Candidates) == 0 {
-		return "no_candidates"
-	}
-	parts := make([]string, 0, len(pl.Candidates))
-	for _, c := range pl.Candidates {
-		if len(c.Hits) == 0 {
-			continue
-		}
-		hits := make([]string, 0, len(c.Hits))
-		for _, h := range c.Hits {
-			if len(h.Args) == 0 {
-				hits = append(hits, h.Key)
-				continue
-			}
-			keys := make([]string, 0, len(h.Args))
-			for k := range h.Args {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			kvs := make([]string, 0, len(keys))
-			for _, k := range keys {
-				kvs = append(kvs, fmt.Sprintf("%s=%v", k, h.Args[k]))
-			}
-			hits = append(hits, fmt.Sprintf("%s(%s)", h.Key, strings.Join(kvs, ",")))
-		}
-		parts = append(parts, fmt.Sprintf("%s[%s]", c.Machine, strings.Join(hits, ",")))
-	}
-	if len(parts) == 0 {
-		return "no_hits"
-	}
-	return strings.Join(parts, " ")
+	return admissionline.FormatPlacementDiagnosticLog(placementCandidateViews(pl, nil))
 }
 
 func (s *Service) pendingPlacementQueueEntry(ctx context.Context, planID string, batchSize, batchIdx int, now time.Time) TaskQueue {
@@ -598,6 +500,13 @@ func (s *Service) placementFallbackLoop(ctx context.Context) {
 }
 
 // sweepPendingPlacement runs one pass over persisted pending_placement tasks and returns when the next check is due.
+func placementBatchIndex(q *TaskQueue) int {
+	if q != nil && q.Placement != nil {
+		return q.Placement.BatchIndex
+	}
+	return 0
+}
+
 func (s *Service) sweepPendingPlacement(ctx context.Context) time.Duration {
 	cctx, cancel := context.WithTimeout(ctx, taskFailTimeout)
 	defer cancel()
@@ -617,64 +526,76 @@ func (s *Service) sweepPendingPlacement(ctx context.Context) time.Duration {
 		}
 	}
 
+	type placementEntry struct {
+		plan *TaskPlan
+		idx  int
+		pt   PlanTask
+		todo Todo
+	}
+	var entries []placementEntry
 	for _, p := range s.queueCandidatePlans(cctx) {
 		if p.State != planStarted {
 			continue
 		}
 		for i := range p.Tasks {
-			pt := p.Tasks[i]
-			q := pt.Queue
-			if q == nil || q.Key != pendingPlacementQueueKey {
-				continue
+			if q := p.Tasks[i].Queue; q != nil && q.Key == pendingPlacementQueueKey {
+				td, _ := s.todoNow(p.Tasks[i].TodoID)
+				entries = append(entries, placementEntry{plan: p, idx: i, pt: p.Tasks[i], todo: td})
 			}
-			todo, ok := s.todoNow(pt.TodoID)
-			if !ok || todo.DoneAt != nil || todo.Cancelled() {
-				if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) {
-					if t.Queue != nil && t.Queue.Key == pendingPlacementQueueKey {
-						t.Queue = nil
-					}
-				}); err != nil {
-					s.logf("task %s: placement queue: clear ended task: %v", pt.TodoID, err)
-				}
-				continue
-			}
-			if now.Sub(q.QueuedAt) >= admissionQueueMaxWait {
-				s.failQueuedStart(cctx, p, i, pt, q)
-				continue
-			}
-			pw := q.Placement
-			if pw == nil {
-				pw = &taskPlacementWait{Version: 1, BatchID: p.ID, BatchSize: 1, EnqueuedAt: q.QueuedAt, FallbackAt: q.NextAt}
-			}
-			// If explicitly deferred into the future, wait until DeferUntil (bounded by the 30m overall deadline).
-			if !pw.DeferUntil.IsZero() && pw.DeferUntil.After(now) {
-				updateWake(pw.DeferUntil.Sub(now))
-				updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
-				continue
-			}
-			visible := s.placementVisibleToExtensions(cctx, pt.TodoID)
-			// When a deferred task becomes due while a scheduler extension is active, emit one wake hint and give it its 15s window.
-			if activeLease && visible && !pw.DeferUntil.IsZero() && !pw.Notified {
-				s.emitPlacementPending(p.ID, pt.TodoID, max(pw.BatchSize, 1))
-				_ = s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) {
-					if t.Queue != nil && t.Queue.Key == pendingPlacementQueueKey && t.Queue.Placement != nil && t.Queue.Placement.Version == pw.Version {
-						t.Queue.Placement.Notified = true
-					}
-				})
-			}
-			// On the initial attempt (Attempt == 0), run immediately when hidden from extensions or no scheduler lease is
-			// active. On subsequent retries (Attempt > 0), honor FallbackAt so unrelated wakes do not hammer retries faster
-			// than pendingPlacementRetryInterval.
-			fallbackDue := !pw.FallbackAt.After(now) || (q.Attempt == 0 && (!visible || !activeLease))
-			if !fallbackDue {
-				updateWake(pw.FallbackAt.Sub(now))
-				updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
-				continue
-			}
-			s.runPlacementFallback(cctx, p, i, pt, pw.Version, now)
-			updateWake(pendingPlacementRetryInterval)
-			updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
 		}
+	}
+	if prioritizeOwnerRequestsOf(s.settings(cctx)) && len(entries) > 1 {
+		slices.SortStableFunc(entries, func(a, b placementEntry) int {
+			return autonomy.ComparePlacementEntry(true,
+				a.todo.OwnerRequested, a.todo.OwnerPriorityOverride, a.todo.Priority, a.pt.Queue.QueuedAt, placementBatchIndex(a.pt.Queue), a.plan.ID, a.pt.TodoID,
+				b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.pt.Queue.QueuedAt, placementBatchIndex(b.pt.Queue), b.plan.ID, b.pt.TodoID)
+		})
+	}
+	for _, e := range entries {
+		p, i, pt := e.plan, e.idx, e.pt
+		q := pt.Queue
+		todo, ok := s.todoNow(pt.TodoID)
+		if !ok || todo.DoneAt != nil || todo.Cancelled() {
+			if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) {
+				if t.Queue != nil && t.Queue.Key == pendingPlacementQueueKey {
+					t.Queue = nil
+				}
+			}); err != nil {
+				s.logf("task %s: placement queue: clear ended task: %v", pt.TodoID, err)
+			}
+			continue
+		}
+		if now.Sub(q.QueuedAt) >= admissionQueueMaxWait {
+			s.failQueuedStart(cctx, p, i, pt, q)
+			continue
+		}
+		pw := q.Placement
+		if pw == nil {
+			pw = &taskPlacementWait{Version: 1, BatchID: p.ID, BatchSize: 1, EnqueuedAt: q.QueuedAt, FallbackAt: q.NextAt}
+		}
+		if !pw.DeferUntil.IsZero() && pw.DeferUntil.After(now) {
+			updateWake(pw.DeferUntil.Sub(now))
+			updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
+			continue
+		}
+		visible := s.placementVisibleToExtensions(cctx, pt.TodoID)
+		if activeLease && visible && !pw.DeferUntil.IsZero() && !pw.Notified {
+			s.emitPlacementPending(p.ID, pt.TodoID, max(pw.BatchSize, 1))
+			_ = s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) {
+				if t.Queue != nil && t.Queue.Key == pendingPlacementQueueKey && t.Queue.Placement != nil && t.Queue.Placement.Version == pw.Version {
+					t.Queue.Placement.Notified = true
+				}
+			})
+		}
+		fallbackDue := !pw.FallbackAt.After(now) || (q.Attempt == 0 && (!visible || !activeLease))
+		if !fallbackDue {
+			updateWake(pw.FallbackAt.Sub(now))
+			updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
+			continue
+		}
+		s.runPlacementFallback(cctx, p, i, pt, pw.Version, now)
+		updateWake(pendingPlacementRetryInterval)
+		updateWake(admissionQueueMaxWait - now.Sub(q.QueuedAt))
 	}
 	return nextWake
 }
@@ -1373,6 +1294,7 @@ func (s *Service) placementRoutes() {
 		type pendingCandidate struct {
 			planID string
 			pt     PlanTask
+			todo   Todo
 		}
 		var raw []pendingCandidate
 		var todoIDs []string
@@ -1391,9 +1313,16 @@ func (s *Service) placementRoutes() {
 				if pt.Queue.Placement != nil && !pt.Queue.Placement.DeferUntil.IsZero() && pt.Queue.Placement.DeferUntil.After(now) {
 					continue
 				}
-				raw = append(raw, pendingCandidate{planID: p.ID, pt: pt})
+				raw = append(raw, pendingCandidate{planID: p.ID, pt: pt, todo: todo})
 				todoIDs = append(todoIDs, pt.TodoID)
 			}
+		}
+		if prioritizeOwnerRequestsOf(s.settings(ctx)) && len(raw) > 1 {
+			slices.SortStableFunc(raw, func(a, b pendingCandidate) int {
+				return autonomy.ComparePlacementEntry(true,
+					a.todo.OwnerRequested, a.todo.OwnerPriorityOverride, a.todo.Priority, a.pt.Queue.QueuedAt, placementBatchIndex(a.pt.Queue), a.planID, a.pt.TodoID,
+					b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.pt.Queue.QueuedAt, placementBatchIndex(b.pt.Queue), b.planID, b.pt.TodoID)
+			})
 		}
 		var hidden map[string]bool
 		if fromExt && len(todoIDs) > 0 {

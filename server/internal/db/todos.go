@@ -68,6 +68,10 @@ type TodoRow struct {
 	RemindAt   *time.Time `json:"remind_at"`
 	RemindedAt *time.Time `json:"reminded_at"`
 	Priority   string     `json:"priority"`
+	// OwnerRequested records hub-verified owner-request provenance set at creation time (#26979).
+	// OwnerPriorityOverride records that the owner explicitly demoted or deferred this to-do so the system never re-elevates it.
+	OwnerRequested        bool `json:"owner_requested,omitempty"`
+	OwnerPriorityOverride bool `json:"owner_priority_override,omitempty"`
 	// Project is the slug of the knowledge-base project the todo belongs to (#2581), "" for none.
 	Project string `json:"project"`
 	// Kind is "" for a to-do or a task, or KindConcern (#3561). Set when it is made, never changed.
@@ -310,12 +314,12 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, external_run, review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count, thread, source`
+	due_at, due_date, remind_at, reminded_at, priority, owner_requested, owner_priority_override, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, external_run, review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count, thread, source`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	dest := []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
-		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
+		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.OwnerRequested, &r.OwnerPriorityOverride, &r.Project, &r.Kind,
 		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ConversationID, &r.WaitingKind, &r.WaitingOn, &r.ItemType, &r.SplitFrom, &r.MergedInto}
 	return append(dest, &r.ExternalRun, &r.ReviewAt, &r.ExpiresAt, &r.ReviewIntervalSec, &r.LifecycleState, &r.LastReviewedAt, &r.ReviewCount, &r.Thread, &r.Source)
 }
@@ -489,12 +493,12 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, conversation_id, waiting_kind, waiting_on, item_type, split_from, external_run, direction_stored,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, owner_requested, owner_priority_override, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, conversation_id, waiting_kind, waiting_on, item_type, split_from, external_run, direction_stored,
 		review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, true,
-		$34, $35, $36, $37, $38, $39)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, true,
+		$36, $37, $38, $39, $40, $41)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), strings.TrimSpace(t.ConversationID), t.WaitingKind, strings.TrimSpace(t.WaitingOn), nullableItemType(t.ItemType), t.SplitFrom, externalRun,
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.OwnerRequested, t.OwnerPriorityOverride, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), strings.TrimSpace(t.ConversationID), t.WaitingKind, strings.TrimSpace(t.WaitingOn), nullableItemType(t.ItemType), t.SplitFrom, externalRun,
 		t.ReviewAt, t.ExpiresAt, t.ReviewIntervalSec, t.LifecycleState, t.LastReviewedAt, t.ReviewCount)
 	if err != nil {
 		return err
@@ -531,14 +535,15 @@ type TodoEdit struct {
 	// PersonalFields saves the personal checklist details in the same transaction as the to-do edit.
 	PersonalFields *PersonalTodoFieldsEdit
 	// RestartWorkAt starts a new work round at this time when Done is false, even if the task was already open.
-	RestartWorkAt *time.Time
-	SetDue        bool
-	DueAt         *time.Time
-	DueDate       *time.Time
-	SetRemind     bool
-	RemindAt      *time.Time
-	Priority      *string
-	Project       *string
+	RestartWorkAt         *time.Time
+	SetDue                bool
+	DueAt                 *time.Time
+	DueDate               *time.Time
+	SetRemind             bool
+	RemindAt              *time.Time
+	Priority              *string
+	OwnerPriorityOverride *bool
+	Project               *string
 	// Origin: the conversation (or agent) the task belongs to now; a task whose supervisor was handed to another
 	// conversation moves with it (assistant/task_leader.go rehome).
 	Origin *string
@@ -626,6 +631,9 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 	}
 	if e.Priority != nil {
 		cur.Priority = *e.Priority
+	}
+	if e.OwnerPriorityOverride != nil {
+		cur.OwnerPriorityOverride = *e.OwnerPriorityOverride
 	}
 	if e.Project != nil {
 		cur.Project = *e.Project
@@ -744,15 +752,15 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	}
 	_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, updated_at = $4,
 		due_at = $5, due_date = $6, remind_at = $7, reminded_at = $8,
-		priority = $9, project = $10, origin = $11, part_of = $12, after_ids = $13, inbox_item = $14,
-		require_accepted_after = $15, responsible = $16, audience = $17, direction_id = $18, item_type = $19,
-		direction_stored = direction_stored OR $20, quiet = $21,
-		conversation_id = $22, waiting_kind = $23, waiting_on = $24,
-		review_at = $25, expires_at = $26, review_interval_sec = $27, lifecycle_state = $28,
-		last_reviewed_at = $29, review_count = $30
+		priority = $9, owner_priority_override = $10, project = $11, origin = $12, part_of = $13, after_ids = $14, inbox_item = $15,
+		require_accepted_after = $16, responsible = $17, audience = $18, direction_id = $19, item_type = $20,
+		direction_stored = direction_stored OR $21, quiet = $22,
+		conversation_id = $23, waiting_kind = $24, waiting_on = $25,
+		review_at = $26, expires_at = $27, review_interval_sec = $28, lifecycle_state = $29,
+		last_reviewed_at = $30, review_count = $31
 		WHERE id = $1`,
 		cur.ID, cur.Title, cur.Notes, cur.UpdatedAt, cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt,
-		cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
+		cur.Priority, cur.OwnerPriorityOverride, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
 		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil, cur.Quiet,
 		cur.ConversationID, cur.WaitingKind, cur.WaitingOn,
 		cur.ReviewAt, cur.ExpiresAt, cur.ReviewIntervalSec, cur.LifecycleState, cur.LastReviewedAt, cur.ReviewCount)
@@ -887,6 +895,12 @@ func (d *DB) SetTodoSomeday(ctx context.Context, id string, until *time.Time) (r
 			change.Lifecycle = "open"
 		}
 		cur.SomedayUntil = until
+		if until != nil && cur.OwnerRequested && !cur.OwnerPriorityOverride {
+			cur.OwnerPriorityOverride = true
+			if _, err := tx.Exec(ctx, `UPDATE todos SET owner_priority_override = true WHERE id = $1`, id); err != nil {
+				return err
+			}
+		}
 		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
 			return err
 		}

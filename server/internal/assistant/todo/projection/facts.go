@@ -47,25 +47,28 @@ type Facts struct {
 	StartError   string     `json:"start_error,omitempty"`
 	// DoneBy as the list sends it: auto, review (also for a cancellation: the ledger's cancelled state tells them
 	// apart), reported, or "" when the owner closed it.
-	DoneBy          string       `json:"done_by,omitempty"`
-	ReopenedAt      *time.Time   `json:"reopened_at,omitempty"`
-	CancelledAt     *time.Time   `json:"cancelled_at,omitempty"`
-	CancelledReason string       `json:"cancelled_reason,omitempty"`
-	Agents          []Agent      `json:"agents"`
-	Quiet           bool         `json:"quiet"`
-	Supervision     *Supervision `json:"supervision,omitempty"`
-	PRURL           string       `json:"pr_url,omitempty"`
-	PRStatus        *PRStatus    `json:"pr_status,omitempty"`
-	OtherPRs        []PRStatus   `json:"other_prs,omitempty"`
-	Delivery        *Delivery    `json:"delivery,omitempty"`
-	DueAt           *time.Time   `json:"due_at,omitempty"`
-	DueDate         string       `json:"due_date,omitempty"`
-	Priority        string       `json:"priority,omitempty"`
-	Project         string       `json:"project,omitempty"`
-	Kind            string       `json:"kind,omitempty"`
-	SeenAt          *time.Time   `json:"seen_at,omitempty"`
-	PartOf          string       `json:"part_of,omitempty"`
-	After           []string     `json:"after,omitempty"`
+	DoneBy                  string       `json:"done_by,omitempty"`
+	ReopenedAt              *time.Time   `json:"reopened_at,omitempty"`
+	CancelledAt             *time.Time   `json:"cancelled_at,omitempty"`
+	CancelledReason         string       `json:"cancelled_reason,omitempty"`
+	Agents                  []Agent      `json:"agents"`
+	Quiet                   bool         `json:"quiet"`
+	Supervision             *Supervision `json:"supervision,omitempty"`
+	PRURL                   string       `json:"pr_url,omitempty"`
+	PRStatus                *PRStatus    `json:"pr_status,omitempty"`
+	OtherPRs                []PRStatus   `json:"other_prs,omitempty"`
+	Delivery                *Delivery    `json:"delivery,omitempty"`
+	DueAt                   *time.Time   `json:"due_at,omitempty"`
+	DueDate                 string       `json:"due_date,omitempty"`
+	Priority                string       `json:"priority,omitempty"`
+	OwnerRequested          bool         `json:"owner_requested,omitempty"`
+	OwnerPriorityOverride   bool         `json:"owner_priority_override,omitempty"`
+	PrioritizeOwnerRequests bool         `json:"-"`
+	Project                 string       `json:"project,omitempty"`
+	Kind                    string       `json:"kind,omitempty"`
+	SeenAt                  *time.Time   `json:"seen_at,omitempty"`
+	PartOf                  string       `json:"part_of,omitempty"`
+	After                   []string     `json:"after,omitempty"`
 	// WaitingKind and WaitingOn are the wait the owner or the assistant recorded on the to-do itself (todo_create,
 	// todo_update, task_create, task_update, PATCH /api/v1/todos/{id}). An external one places an open to-do that
 	// nothing else holds in Waiting (ledgerWait), so the pages say what the assistant saved.

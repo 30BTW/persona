@@ -252,6 +252,7 @@ func downstreamBlockedCounts(list []Facts, placed []placement) map[string]int {
 type rankKey struct {
 	deadline, since, activity, wake, due, back, created time.Time
 	priority                                            int
+	ownerBoost                                          bool
 	criticalPath                                        bool
 	canWait                                             bool
 	downstreamBlocked                                   int
@@ -266,6 +267,7 @@ func rankKeyOf(f *Facts, p *placement, now time.Time) rankKey {
 		k.due = due
 	}
 	k.deadline = earliest(p.deadline, k.due)
+	k.ownerBoost = f.PrioritizeOwnerRequests && f.OwnerRequested && !f.OwnerPriorityOverride
 	switch f.Priority {
 	case priorityHigh:
 		k.priority = -1
@@ -320,7 +322,7 @@ func compareRank(section assistantwire.TodoListSection, a, b rankKey) int {
 	case assistantwire.TodoListSectionWaiting:
 		return cmp.Or(soonest(a.wake, b.wake), soonest(a.since, b.since))
 	case assistantwire.TodoListSectionTodo:
-		return cmp.Or(soonest(a.due, b.due), cmp.Compare(a.priority, b.priority), b.created.Compare(a.created))
+		return cmp.Or(soonest(a.due, b.due), compareBool(!a.ownerBoost, !b.ownerBoost), cmp.Compare(a.priority, b.priority), b.created.Compare(a.created))
 	case assistantwire.TodoListSectionJustFinished, assistantwire.TodoListSectionDone:
 		return b.since.Compare(a.since)
 	case assistantwire.TodoListSectionSomeday:

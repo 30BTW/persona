@@ -161,8 +161,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		t.CoveredBy, t.Skipped = nil, false
 		t.HandoffID, t.HandoffOperationID, t.handoffLauncherSwitch = "", "", false
 		t.WorkspaceResolved, t.ReservedTodoID, t.WorkspaceInferred = nil, "", false
-		t.OwnerStarted = false // the hub's: only the owner's Start on the card sets it (startPlan)
-		t.MemoryTopic = nil    // the hub's: the plan's own confirmation decision sets it (below)
+		t.OwnerStarted, t.OwnerRequestedVerified = false, false // the hub's: only the owner's Start / verified turn sets them
+		t.MemoryTopic = nil                                     // the hub's: the plan's own confirmation decision sets it (below)
 		t.ConfirmOutbound = nil
 		t.RequestGate, t.Queue = "", nil
 		t.CloseTabOnAccept, t.TerminalTarget, t.TerminalCleanup = false, taskTerminalTarget{}, ""
@@ -553,6 +553,11 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	// above: kept, it no longer holds a plan back.
 	if scope == nil && slices.ContainsFunc(a.Tasks, func(t PlanTask) bool { return t.UserRequested }) && s.handedOver(sessionID) {
 		s.heldOutsideOwnKinds(ctx, machine, sessionID, a.Tasks)
+	}
+	if scope == nil && slices.ContainsFunc(a.Tasks, func(t PlanTask) bool { return t.UserRequested }) && s.verifiedOwnerRequestTurn(ctx, machine, sessionID) {
+		for i := range a.Tasks {
+			a.Tasks[i].OwnerRequestedVerified = a.Tasks[i].UserRequested
+		}
 	}
 	// Recognized supervisors orchestrate within their capability ceiling; owner_step, request gates, sensitive
 	// tracks and other explicit Start gates still wait.

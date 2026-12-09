@@ -246,6 +246,15 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"spending, or P0 approval bypass",
 			Value: "true or false",
 		},
+		"assistant.prioritize_owner_requests": {
+			Title: "Prioritize direct owner requests",
+			About: "off by default (false). When enabled, hub-verified owner-requested to-dos (created via authenticated " +
+				"owner APIs, verified owner conversation turns, or owner-utterance triage) without an explicit owner " +
+				"priority override automatically rank ahead of non-owner-requested items in supervisor ready-backlog hints, " +
+				"idle-direction autopull selection, competing admission/placement/workspace retry queues, and priority-ordered " +
+				"to-do views, while still honoring dependency prerequisites, due-date constraints, and admission limits",
+			Value: "true or false",
+		},
 		"assistant.task_workspace_preference": {
 			Title: "Task workspace preference",
 			About: "prefer-existing (default) reuses a free task directory. prefer-new isolates writable Git tasks. Read-only tasks use their original directory. Busy Git directories use a new workspace. Explicit choices take precedence. New workspaces follow naming rules on supported computers",
@@ -913,6 +922,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.max_rework_rounds":                   "title_max_rework_rounds",
 	"assistant.autopull_idle_directions":            "title_autopull_idle_directions",
 	"assistant.autopull_replenish_idle_directions":  "title_autopull_replenish_idle_directions",
+	"assistant.prioritize_owner_requests":           "title_prioritize_owner_requests",
 	"assistant.task_workspace_preference":           "title_task_workspace_preference",
 	modapi.OwnerWordsTriageEnabledKey:               "owner_words_triage_title",
 	"assistant.start_requested_tasks":               "title_start_requested_tasks",

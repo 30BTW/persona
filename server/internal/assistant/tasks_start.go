@@ -372,6 +372,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				s.tasks.mu.Unlock()
 			}
 			row := s.newTaskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, p.Conversation, p.ID, t.Project, t.InboxItem, t.Audience, t.DirectionID)
+			row.OwnerRequested = t.OwnerRequestedVerified
 			blockers := s.approvedTaskBlockerBindings(ctx, *t)
 			createdWithBlockers = blockers.needed(t.After)
 			if createdWithBlockers {

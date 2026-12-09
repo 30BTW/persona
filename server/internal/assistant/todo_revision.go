@@ -60,15 +60,16 @@ func (s *Service) todoCategoriesChanged() {
 
 // todoRevisionPrefs are the effective settings that affect the list projection.
 type todoRevisionPrefs struct {
-	V2            bool // retained in the settings fingerprint
-	FoldChildren  bool
-	PendingReview int
-	CanWait       int
-	Timezone      string
-	AutoSeen      string
-	QuietHours    string
-	DigestMinutes int
-	RestartResume bool
+	V2                      bool // retained in the settings fingerprint
+	FoldChildren            bool
+	PendingReview           int
+	CanWait                 int
+	Timezone                string
+	AutoSeen                string
+	QuietHours              string
+	DigestMinutes           int
+	RestartResume           bool
+	PrioritizeOwnerRequests bool
 }
 
 func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
@@ -77,6 +78,7 @@ func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
 		PendingReview: v.todosV2PendingReviewSLAHours(), CanWait: v.todosV2CanWaitSLAHours(),
 		Timezone: v.Timezone, AutoSeen: v.todosV2AutoSeenMode(), QuietHours: v.todosV2QuietHours(),
 		DigestMinutes: v.todosV2DigestWindowMinutes(), RestartResume: v.restartAutoResumeOn(),
+		PrioritizeOwnerRequests: prioritizeOwnerRequestsOf(v),
 	}
 }
 

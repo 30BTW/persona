@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -309,68 +310,80 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 		return
 	}
 	now := time.Now().UTC()
+	boostOn := prioritizeOwnerRequestsOf(s.settings(cctx))
+	type queuedEntry struct {
+		plan *TaskPlan
+		idx  int
+		pt   PlanTask
+		todo Todo
+	}
+	var entries []queuedEntry
 	for _, p := range s.queueCandidatePlans(cctx) {
 		if p.State != planStarted {
 			continue
 		}
 		for i := range p.Tasks {
-			pt := p.Tasks[i]
-			q := pt.Queue
-			if q == nil {
-				continue
+			if p.Tasks[i].Queue != nil {
+				td, _ := s.todoNow(p.Tasks[i].TodoID)
+				entries = append(entries, queuedEntry{plan: p, idx: i, pt: p.Tasks[i], todo: td})
 			}
-			if pt.reconnectQueued() {
-				s.sweepReconnectStart(cctx, p, i, pt, now)
-				continue
-			}
-			if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
-				continue
-			}
-			if q.Gateway != nil {
-				s.retryGatewayWait(cctx, p, i, pt, now)
-				continue
-			}
-			if q.Claimed {
-				continue
-			}
-			// A task parked on a gate line may start before NextAt once that exact line passes: the sweep is the only
-			// timer, so an early retry still happens at most once per sweep, retryQueuedStart claims the entry while
-			// the attempt is in flight, and the retry goes back through the same atomic gate, preserving ordinary
-			// refusal, attempt and no-double-start semantics.
-			if q.NextAt.After(now) && !s.admissionLineClear(cctx, now, pt, q) {
-				continue
-			}
-			todo, ok := s.todoNow(pt.TodoID)
-			if !ok || todo.DoneAt != nil || todo.Cancelled() || pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
-				if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
-					s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
-				}
-				continue
-			}
-			// A busy runtime's wait has its own budget whatever holds the task, a request gate included: the gate's
-			// branch below retries without ever reaching the bounds check.
-			if s.runtimeBusyExpired(cctx, q, now) {
-				s.failQueuedStart(cctx, p, i, pt, q)
-				continue
-			}
-			readiness, err := s.taskTodoReadiness(cctx, todo, pt)
-			if err != nil {
-				s.logf("task %s: admission queue: read prerequisites: %v", pt.TodoID, err)
-				continue
-			}
-			if pt.RequestGate != "" {
-				s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
-				continue
-			}
-			if !readiness.ready() {
-				continue
-			}
-			if queueExpired(q, now) {
-				s.failQueuedStart(cctx, p, i, pt, q)
-				continue
-			}
-			s.retryQueuedStart(cctx, p, i, pt)
 		}
+	}
+	if boostOn && len(entries) > 1 {
+		slices.SortStableFunc(entries, func(a, b queuedEntry) int {
+			return autonomy.CompareAdmissionQueueEntry(true,
+				a.todo.OwnerRequested, a.todo.OwnerPriorityOverride, a.todo.Priority, a.pt.Queue.QueuedAt, a.plan.CreatedAt, a.plan.ID, a.idx, a.pt.TodoID,
+				b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.pt.Queue.QueuedAt, b.plan.CreatedAt, b.plan.ID, b.idx, b.pt.TodoID)
+		})
+	}
+	for _, e := range entries {
+		p, i, pt := e.plan, e.idx, e.pt
+		q := pt.Queue
+		if pt.reconnectQueued() {
+			s.sweepReconnectStart(cctx, p, i, pt, now)
+			continue
+		}
+		if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
+			continue
+		}
+		if q.Gateway != nil {
+			s.retryGatewayWait(cctx, p, i, pt, now)
+			continue
+		}
+		if q.Claimed {
+			continue
+		}
+		if q.NextAt.After(now) && !s.admissionLineClear(cctx, now, pt, q) {
+			continue
+		}
+		todo, ok := s.todoNow(pt.TodoID)
+		if !ok || todo.DoneAt != nil || todo.Cancelled() || pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
+			if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
+				s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
+			}
+			continue
+		}
+		if s.runtimeBusyExpired(cctx, q, now) {
+			s.failQueuedStart(cctx, p, i, pt, q)
+			continue
+		}
+		readiness, err := s.taskTodoReadiness(cctx, todo, pt)
+		if err != nil {
+			s.logf("task %s: admission queue: read prerequisites: %v", pt.TodoID, err)
+			continue
+		}
+		if pt.RequestGate != "" {
+			s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
+			continue
+		}
+		if !readiness.ready() {
+			continue
+		}
+		if queueExpired(q, now) {
+			s.failQueuedStart(cctx, p, i, pt, q)
+			continue
+		}
+		s.retryQueuedStart(cctx, p, i, pt)
 	}
 	s.sweepWorkspaceQueues(cctx)
 }

@@ -144,7 +144,7 @@ func (s *Service) toolTaskCreate(ctx context.Context, machine, self string, args
 		return todoNotAllowed(outcome, err)
 	}
 	row := s.newTaskTodoRow(ctx, "todo_"+randomHex(8), title, in.Notes, self, "", "", "", "", "")
-	row.ItemType = db.ItemTypeTask
+	row.ItemType, row.OwnerRequested = db.ItemTypeTask, s.verifiedOwnerRequestTurn(ctx, machine, self)
 	wait.Apply(&row, row.CreatedAt)
 	task, err := s.insertTodo(ctx, row)
 	if err != nil {

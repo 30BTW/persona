@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -375,21 +375,11 @@ func (s *Service) drainWorkspaceQueueKey(ctx context.Context, machine, cwd strin
 		return
 	}
 
-	sort.Slice(waiters, func(i, j int) bool {
-		a, b := waiters[i], waiters[j]
-		if !a.task.Queue.QueuedAt.Equal(b.task.Queue.QueuedAt) {
-			return a.task.Queue.QueuedAt.Before(b.task.Queue.QueuedAt)
-		}
-		if !a.plan.CreatedAt.Equal(b.plan.CreatedAt) {
-			return a.plan.CreatedAt.Before(b.plan.CreatedAt)
-		}
-		if a.plan.ID != b.plan.ID {
-			return a.plan.ID < b.plan.ID
-		}
-		if a.index != b.index {
-			return a.index < b.index
-		}
-		return a.task.TodoID < b.task.TodoID
+	boostOn := prioritizeOwnerRequestsOf(s.settings(dctx))
+	slices.SortFunc(waiters, func(a, b workspaceQueueCandidate) int {
+		return autonomy.CompareAdmissionQueueEntry(boostOn,
+			a.todo.OwnerRequested, a.todo.OwnerPriorityOverride, a.todo.Priority, a.task.Queue.QueuedAt, a.plan.CreatedAt, a.plan.ID, a.index, a.task.TodoID,
+			b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.task.Queue.QueuedAt, b.plan.CreatedAt, b.plan.ID, b.index, b.task.TodoID)
 	})
 
 	for idx, w := range waiters {

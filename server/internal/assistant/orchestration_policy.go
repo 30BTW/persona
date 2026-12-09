@@ -493,7 +493,17 @@ func (s *Service) setMaxReworkRounds(ctx context.Context, raw json.RawMessage) (
 	}, nil
 }
 
-func todoPriorityRank(priority string) int { return autonomy.TodoPriorityRank(priority) }
+func prioritizeOwnerRequestsOf(v Settings) bool {
+	return v.PrioritizeOwnerRequests != nil && *v.PrioritizeOwnerRequests
+}
+
+func (s *Service) verifiedOwnerRequestTurn(ctx context.Context, machine, session string) bool {
+	if machine == "" || session == "" || ctx.Value(asideCallerKey{}) != nil || isOutwardReader(ctx) ||
+		s.handedOver(session) || s.autopullReplenishTurnActive(machine, session) {
+		return false
+	}
+	return s.schedule().VerifiedOwnerTurn(ctx, machine, session)
+}
 
 func (s *Service) backlogHintTime() time.Time {
 	if s.backlogHintNow != nil {
@@ -574,16 +584,19 @@ func (s *Service) collectSupervisorBacklog(ctx context.Context, self, excludeTod
 	if len(ready) == 0 {
 		return nil, 0, 0
 	}
+	boostOn := prioritizeOwnerRequestsOf(s.settings(ctx))
 	slices.SortFunc(ready, func(a, b Todo) int {
-		return cmp.Or(todoPriorityRank(a.Priority)-todoPriorityRank(b.Priority), a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+		return autonomy.CompareBacklogPriority(boostOn, a.OwnerRequested, a.OwnerPriorityOverride, a.Priority, a.CreatedAt, a.ID,
+			b.OwnerRequested, b.OwnerPriorityOverride, b.Priority, b.CreatedAt, b.ID)
 	})
 	return ready, s.directionInFlight(ctx, self), s.directionCap(ctx, self, taskProject, s.admissionSettings(ctx))
 }
 
-func backlogItemsOf(ready []Todo) []autonomy.BacklogItem {
+func backlogItemsOf(ready []Todo, boostOn bool) []autonomy.BacklogItem {
 	items := make([]autonomy.BacklogItem, len(ready))
 	for i, todo := range ready {
-		items[i] = autonomy.NewBacklogItem(todo.ID, todo.Title, todo.Priority)
+		items[i] = autonomy.NewBacklogItem(todo.ID, todo.Title, todo.Priority).
+			WithOwnerRequested(autonomy.OwnerRequestBoosted(boostOn, todo.OwnerRequested, todo.OwnerPriorityOverride))
 	}
 	return items
 }
@@ -597,7 +610,7 @@ func (s *Service) supervisorBacklogHint(ctx context.Context, self, closedTodoID 
 	if len(ready) == 0 {
 		return ""
 	}
-	return autonomy.FormatSupervisorBacklogHint(backlogItemsOf(ready), supervisorBacklogLimit, active, capLimit, "")
+	return autonomy.FormatSupervisorBacklogHint(backlogItemsOf(ready, prioritizeOwnerRequestsOf(s.settings(ctx))), supervisorBacklogLimit, active, capLimit, "")
 }
 
 func (s *Service) supervisorBacklogHintOnWait(ctx context.Context, self, todoID, verdict string) string {
@@ -605,10 +618,11 @@ func (s *Service) supervisorBacklogHintOnWait(ctx context.Context, self, todoID,
 		return ""
 	}
 	ready, active, capLimit := s.collectSupervisorBacklog(ctx, self, todoID)
-	if len(ready) == 0 || capLimit > 0 && active >= capLimit || !s.allowWaitBacklogHint(self, todoID, verdict, autonomy.BacklogHintDigest(backlogItemsOf(ready), supervisorBacklogLimit), active) {
+	items := backlogItemsOf(ready, prioritizeOwnerRequestsOf(s.settings(ctx)))
+	if len(ready) == 0 || capLimit > 0 && active >= capLimit || !s.allowWaitBacklogHint(self, todoID, verdict, autonomy.BacklogHintDigest(items, supervisorBacklogLimit), active) {
 		return ""
 	}
-	return autonomy.FormatSupervisorBacklogHint(backlogItemsOf(ready), supervisorBacklogLimit, active, capLimit, verdict)
+	return autonomy.FormatSupervisorBacklogHint(items, supervisorBacklogLimit, active, capLimit, verdict)
 }
 
 func todoMatchesSupervisorDirection(t Todo, self, closedDir string, leaders []string) bool {

@@ -10,14 +10,21 @@ import (
 
 // TodoPreview holds the sanitized preview fields rendered into an autopull wake prompt.
 type TodoPreview struct {
-	id       string
-	title    string
-	priority string
+	id             string
+	title          string
+	priority       string
+	ownerRequested bool
 }
 
 // NewTodoPreview constructs an encapsulated TodoPreview for autopull prompt rendering.
 func NewTodoPreview(id, title, priority string) TodoPreview {
 	return TodoPreview{id: id, title: title, priority: priority}
+}
+
+// WithOwnerRequested marks whether this preview item is elevated as a verified owner request.
+func (p TodoPreview) WithOwnerRequested(v bool) TodoPreview {
+	p.ownerRequested = v
+	return p
 }
 
 var (
@@ -90,11 +97,14 @@ func FormatWakeText(dirName string, ready []TodoPreview, active, capLimit int, q
 		}
 		safeID := SafeID(todo.id)
 		safeTitle := SafeText(todo.title, 80)
-		if strings.ToLower(strings.TrimSpace(todo.priority)) == "high" {
-			fmt.Fprintf(&b, "- [%s] [high] %q", safeID, safeTitle)
-		} else {
-			fmt.Fprintf(&b, "- [%s] %q", safeID, safeTitle)
+		var tags string
+		if todo.ownerRequested {
+			tags += " [owner-requested]"
 		}
+		if strings.ToLower(strings.TrimSpace(todo.priority)) == "high" {
+			tags += " [high]"
+		}
+		fmt.Fprintf(&b, "- [%s]%s %q", safeID, tags, safeTitle)
 	}
 	if extra > 0 {
 		fmt.Fprintf(&b, "\n(+%d more ready)", extra)

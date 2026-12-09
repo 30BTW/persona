@@ -187,18 +187,19 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.AutopullIdleDirections != nil || jsonHasKey(raw, "autopull_idle_directions") {
-		if in.AutopullIdleDirections == nil {
-			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_autopull_idle_directions"))
-			return
+	for _, b := range []struct {
+		val        *bool
+		field, err string
+	}{
+		{in.AutopullIdleDirections, "autopull_idle_directions", "assistant-profile.bad_autopull_idle_directions"},
+		{in.AutopullReplenishIdleDirections, "autopull_replenish_idle_directions", "assistant-profile.bad_autopull_replenish_idle_directions"},
+		{in.PrioritizeOwnerRequests, "prioritize_owner_requests", "assistant-profile.bad_prioritize_owner_requests"},
+	} {
+		if b.val == nil && !jsonHasKey(raw, b.field) {
+			continue
 		}
-		if !s.explicitSettingsTarget(w, r) {
-			return
-		}
-	}
-	if in.AutopullReplenishIdleDirections != nil || jsonHasKey(raw, "autopull_replenish_idle_directions") {
-		if in.AutopullReplenishIdleDirections == nil {
-			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_autopull_replenish_idle_directions"))
+		if b.val == nil {
+			apierr.Write(w, http.StatusBadRequest, i18n.Err(b.err))
 			return
 		}
 		if !s.explicitSettingsTarget(w, r) {
@@ -680,6 +681,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.AutopullReplenishIdleDirections != nil {
 			b := *in.AutopullReplenishIdleDirections
 			v.AutopullReplenishIdleDirections = &b
+		}
+		if in.PrioritizeOwnerRequests != nil {
+			b := *in.PrioritizeOwnerRequests
+			v.PrioritizeOwnerRequests = &b
 		}
 		if in.RecordingDays != nil { // the old name: a client from before #16412 sets the audio's days
 			v.RecordingAudioDays = in.RecordingDays

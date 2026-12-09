@@ -141,7 +141,8 @@ type PlanTask struct {
 	MultiIssueReport      bool    `json:"multi_issue_report,omitempty"`
 	// UserRequested: the user asked for this very task in the turn that planned it (#2559); with
 	// assistant.start_requested_tasks on it starts without the card's "Start".
-	UserRequested bool `json:"user_requested,omitempty"`
+	UserRequested          bool `json:"user_requested,omitempty"`
+	OwnerRequestedVerified bool `json:"owner_requested_verified,omitempty"`
 	// OwnerStep: the task spends money (money), speaks outward as the owner (outward) or takes an irreversible step
 	// they have not agreed to (irreversible), as the planner says; "" for none. Any of them keeps the plan waiting for
 	// the owner's Start even when its supervisor releases it (task_plan, decision rights).

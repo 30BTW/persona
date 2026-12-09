@@ -166,7 +166,7 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 		}
 		return q != "" && !strings.Contains(strings.ToLower(t.Title+"\n"+t.Notes), q)
 	})
-	sortTodosByDue(list, loc)
+	sortTodosByDue(list, loc, prioritizeOwnerRequestsOf(s.settings(ctx)))
 
 	if len(list) == 0 {
 		return "No to-dos match.", nil
@@ -565,6 +565,10 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 			row.Notes = appendAutopullReplenishMarker(row.Notes)
 		}
 	}
+	if !replenishTurn && s.verifiedOwnerRequestTurn(ctx, machine, self) {
+		row.OwnerRequested = true
+		row.OwnerPriorityOverride = row.Priority == db.PriorityLow
+	}
 	t, duplicate, err := s.insertToolTodo(ctx, row, plan, bindings, blockers)
 	if err != nil {
 		return "", fmt.Errorf("the to-do could not be saved, nothing changed: %w", err)
@@ -705,6 +709,10 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	}
 	if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
+	}
+	if e.Priority != nil && t.OwnerRequested && tododir.PriorityDemoted(*e.Priority) && s.verifiedOwnerRequestTurn(ctx, machine, self) {
+		override := true
+		e.OwnerPriorityOverride = &override
 	}
 	out := t
 	if changed {
@@ -983,11 +991,13 @@ func (s *Service) todoCompleteNeedsConfirm(ctx context.Context, t Todo, self str
 	return todoCompleteCrossSession(t, self) || externalRunActive(t.ExternalRun) || s.todoHasActiveAgents(ctx, t)
 }
 
-func sortTodosByDue(list []Todo, loc *time.Location) {
+func sortTodosByDue(list []Todo, loc *time.Location, boost ...bool) {
+	on := len(boost) > 0 && boost[0]
 	slices.SortStableFunc(list, func(a, b Todo) int {
 		ad, aok := a.dueBy(loc)
 		bd, bok := b.dueBy(loc)
-		return tododir.CompareByDue(a.DoneAt != nil, b.DoneAt != nil, ad, bd, aok, bok, a.Priority, b.Priority, a.CreatedAt, b.CreatedAt)
+		return tododir.CompareByDueWithOwnerPriority(on, a.DoneAt != nil, b.DoneAt != nil, ad, bd, aok, bok,
+			a.OwnerRequested, a.OwnerPriorityOverride, a.Priority, b.OwnerRequested, b.OwnerPriorityOverride, b.Priority, a.CreatedAt, b.CreatedAt)
 	})
 }
 
