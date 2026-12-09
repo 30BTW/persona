@@ -701,3 +701,69 @@ func TestDirectRefreshFirewallCacheAndLogDebounce(t *testing.T) {
 			blockedCalls, interfacesCalls, firewallLogs, d.unavailable, d.blockedAt, blockedAgainAt)
 	}
 }
+
+// When a candidate address cannot bind while another candidate succeeds, subsequent refreshes with the
+// exact same interface candidate list must keep the working TCP listener and UDP socket intact instead
+// of tearing down and rebinding them on every recheck tick.
+func TestDirectRefreshSkipsRebindWhenPartialCandidatesUnchanged(t *testing.T) {
+	d := newDirectRefreshTest(t)
+	stop := make(chan struct{})
+	d.stop = stop
+	d.firewallEvery = time.Hour
+	d.blocked = func() bool { return false }
+	d.interfaces = func() ([]Iface, error) { return nil, nil }
+
+	unbindable := net.IPv4(192, 0, 2, 1).String()
+	want := []Candidate{
+		{Kind: "lan", Addr: "127.0.0.1", Prefix: 8},
+		{Kind: "tailscale", Addr: unbindable},
+	}
+	d.pick = func([]Iface) []Candidate { return append([]Candidate(nil), want...) }
+
+	listenLogs := 0
+	d.logf = func(msg string, _ ...any) {
+		if strings.Contains(msg, "listening for direct routes") {
+			listenLogs++
+		}
+	}
+	defer func() {
+		d.mu.Lock()
+		d.closeListenersLocked()
+		d.mu.Unlock()
+	}()
+
+	refreshDirectForTest(d)
+	if len(d.listeners) != 1 || len(d.udpConns) != 1 || len(d.cands) != 1 || listenLogs != 1 {
+		t.Fatalf("initial refresh: listeners=%d udp=%d cands=%d logs=%d", len(d.listeners), len(d.udpConns), len(d.cands), listenLogs)
+	}
+	firstTCP := d.listeners[0]
+	firstUDP := d.udpConns[0]
+
+	sink, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+
+	// Unchanged candidates on the next tick must not tear down the healthy listener or UDP socket.
+	refreshDirectForTest(d)
+	if len(d.listeners) != 1 || d.listeners[0] != firstTCP {
+		t.Fatalf("refresh tore down and rebound healthy TCP listener when candidates were unchanged")
+	}
+	if len(d.udpConns) != 1 || d.udpConns[0] != firstUDP {
+		t.Fatalf("refresh tore down and rebound healthy UDP socket when candidates were unchanged")
+	}
+	if _, err := firstUDP.WriteToUDP([]byte{1}, sink.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("existing UDP socket was closed by unchanged refresh: %v", err)
+	}
+	if listenLogs != 1 {
+		t.Fatalf("listen logs = %d after unchanged refresh, want 1", listenLogs)
+	}
+
+	// An actual change in the candidate list must still rebind.
+	want = []Candidate{{Kind: "lan", Addr: "127.0.0.1", Prefix: 8}}
+	refreshDirectForTest(d)
+	if len(d.listeners) != 1 || d.listeners[0] == firstTCP || listenLogs != 2 {
+		t.Fatalf("refresh after candidate change did not rebind: sameTCP=%v logs=%d", d.listeners[0] == firstTCP, listenLogs)
+	}
+}

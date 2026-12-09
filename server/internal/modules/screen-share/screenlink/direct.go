@@ -53,6 +53,7 @@ type Direct struct {
 	listeners   []net.Listener
 	port        int
 	cands       []Candidate
+	want        []Candidate // candidate list used for active listeners; avoids rebind churn on partial bind
 	unavailable string
 	handshakes  int
 	stop        chan struct{}
@@ -146,7 +147,7 @@ func (d *Direct) leave(s *Session) {
 		close(d.stop)
 		d.stop = nil
 		d.closeListenersLocked()
-		d.cands, d.unavailable, d.port = nil, "", 0
+		d.cands, d.want, d.unavailable, d.port = nil, nil, "", 0
 		d.blockedAt = time.Time{}
 	}
 	d.mu.Unlock()
@@ -236,7 +237,7 @@ func (d *Direct) refresh(stop chan struct{}) {
 			d.logf("screenlink: the firewall blocks incoming connections: no direct routes")
 		}
 		d.closeListenersLocked()
-		d.cands, d.unavailable = nil, "firewall"
+		d.cands, d.want, d.unavailable = nil, nil, "firewall"
 		d.mu.Unlock()
 		return
 	}
@@ -254,11 +255,11 @@ func (d *Direct) refresh(stop chan struct{}) {
 		return
 	}
 	want := d.pick(ifs)
-	if reflect.DeepEqual(want, d.cands) && len(d.listeners) > 0 {
+	if reflect.DeepEqual(want, d.want) && len(d.listeners) > 0 {
 		return
 	}
 	d.closeListenersLocked()
-	d.cands = nil
+	d.cands, d.want = nil, nil
 	bind := func(port int) int {
 		for _, c := range want {
 			l, err := osproc.Listen("tcp", net.JoinHostPort(c.Addr, strconv.Itoa(port)))
@@ -280,6 +281,8 @@ func (d *Direct) refresh(stop chan struct{}) {
 	}
 	if len(d.listeners) == 0 {
 		port = 0
+	} else {
+		d.want = append([]Candidate(nil), want...)
 	}
 	d.port = port
 	d.bindUDPLocked()
