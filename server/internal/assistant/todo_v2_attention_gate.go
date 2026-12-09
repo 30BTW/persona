@@ -130,19 +130,16 @@ func (s *Service) todosV2AttentionBucket(n Notification) string {
 	return "global"
 }
 
-// applyTodosV2PushAttention applies user-configured todos_v2 quiet-hours and digest-window downgrades (#16433).
+// applyTodosV2PushAttention applies user-configured quiet hours and digest windows (#16433).
 // Cards, approvals, explicit notify_user pushes (Asked), and LevelP0 pushes are strictly immune and never downgraded.
 func (s *Service) applyTodosV2PushAttention(ctx context.Context, n *Notification) {
 	if s == nil || n == nil {
 		return
 	}
-	cfg := s.settings(ctx)
-	if !cfg.todosV2On() {
-		return
-	}
 	if cardPush(*n) || n.CardID != "" || n.Asked || n.Level == assistantwire.LevelP0 {
 		return
 	}
+	cfg := s.settings(ctx)
 	now := s.todosV2AttentionNow()
 	if qh := cfg.todosV2QuietHours(); qh != "" {
 		if win, ok := parseTodosV2QuietHours(qh); ok {

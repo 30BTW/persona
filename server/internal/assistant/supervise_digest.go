@@ -1326,7 +1326,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			g.Detail = strings.TrimSpace(g.Detail + " " + r.ExternalPR.detail(r))
 		}
 	case sigReviewNudge:
-		if !s.settings(ctx).todosV2On() || st != reviewPending || v.handoffResult() != nil {
+		if st != reviewPending || v.handoffResult() != nil {
 			return prompts.SuperviseEntry{}, false
 		}
 	case sigNeedsYou:

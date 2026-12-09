@@ -87,7 +87,6 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if lead, err = s.planSupervisor(ctx, sessionID, in.Supervisor); err != nil {
 			return "", err
 		}
-		todosV2 := s.settings(ctx).todosV2On()
 		for i, t := range in.Tasks {
 			contract, err := t.validatedContract()
 			if err != nil {
@@ -98,7 +97,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			t.PlanTask.Parent = "" // the hub's, set only for a task leader's workers
 			t.PlanTask.Supervisor = lead
 			t.PlanTask.WriteScope = nil
-			if todosV2 && (len(t.WritePrefixes) > 0 || len(t.ChangedFiles) > 0) {
+			if len(t.WritePrefixes) > 0 || len(t.ChangedFiles) > 0 {
 				t.PlanTask.WriteScope = &planWriteScope{WritePrefixes: t.WritePrefixes, ChangedFiles: t.ChangedFiles, ForceParallel: t.ForceParallel}
 			}
 			a.Tasks = append(a.Tasks, t.PlanTask)
@@ -229,16 +228,12 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := s.checkTodoDirectionLabel(ctx, t.DirectionID); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		if s.settings(ctx).todosV2On() {
-			if len(t.BlockedByPR) > 0 {
-				normPRs, err := parseBlockedByPRURLs(t.BlockedByPR)
-				if err != nil {
-					return "", fmt.Errorf("task %d: %w", i+1, err)
-				}
-				t.BlockedByPR = normPRs
+		if len(t.BlockedByPR) > 0 {
+			normPRs, err := parseBlockedByPRURLs(t.BlockedByPR)
+			if err != nil {
+				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
-		} else {
-			t.BlockedByPR = nil
+			t.BlockedByPR = normPRs
 		}
 		if modelLed && scope == nil && strings.TrimSpace(t.Role) == "" {
 			t.Role = "worker"
@@ -598,11 +593,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	if wait > 0 && len(a.Tasks) == 1 && scope == nil {
 		a.Tasks[0].WaitInputID = "wait_" + randomHex(16)
 	}
-	if s.settings(ctx).todosV2On() {
-		for i := range a.Tasks {
-			if a.Tasks[i].ReuseTodo == "" {
-				s.applyTodosV2DispatchDefaults(ctx, sessionID, cmp.Or(a.Tasks[i].Supervisor, sessionID), &a.Tasks[i], nil)
-			}
+	for i := range a.Tasks {
+		if a.Tasks[i].ReuseTodo == "" {
+			s.applyTaskDispatchDefaults(ctx, sessionID, cmp.Or(a.Tasks[i].Supervisor, sessionID), &a.Tasks[i], nil)
 		}
 	}
 	var reuseSpace *string

@@ -236,7 +236,7 @@ func (s *Service) reopenStaleTodoDoneDependents(ctx context.Context, prerequisit
 	if !ok || prerequisite.DoneAt != nil {
 		return nil
 	}
-	merged, err := s.todoPrerequisiteMergedPRs(ctx, prerequisite, s.settings(ctx).todosV2On())
+	merged, err := s.todoPrerequisiteMergedPRs(ctx, prerequisite)
 	if err != nil || len(merged) > 0 {
 		return err
 	}

@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"net/http"
 	"strings"
@@ -67,9 +66,6 @@ func (st *todoStage) pruneMergeTrain() {
 }
 
 func (s *Service) readMergeTrain(ctx context.Context) (mergetrain.Snapshot, error) {
-	if !s.settings(ctx).todosV2On() {
-		return mergetrain.Snapshot{}, nil
-	}
 	return s.projectMergeTrain(ctx)
 }
 
@@ -237,14 +233,10 @@ func buildMergeTrainSnapshotResponse(snap mergetrain.Snapshot, hidden map[string
 	return resp
 }
 
-// todoMergeTrainRoutes keeps the legacy queue view available under todos_v2. Entries report forge facts.
+// todoMergeTrainRoutes serves the legacy queue view using observed forge facts.
 func (s *Service) todoMergeTrainRoutes() {
 	s.handle("GET /api/v1/todos/mergetrain", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		if !s.settings(ctx).todosV2On() {
-			apierr.Write(w, http.StatusConflict, errors.New("merge train queue requires todos_v2 to be enabled"))
-			return
-		}
 		snap, err := s.readMergeTrain(ctx)
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, err)

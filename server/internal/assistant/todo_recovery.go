@@ -34,15 +34,13 @@ func (s *Service) runtimeBootEpoch() string {
 	return *s.recoveryBootEpoch.Load()
 }
 
-func (s *Service) supervisedTaskRecoveryEnabled(ctx context.Context) bool {
-	cfg := s.settings(ctx)
-	return cfg.todosV2On() || cfg.restartAutoResumeOn()
-}
+// supervisedTaskRecoveryEnabled serves the review and completion callers during graduation.
+func (*Service) supervisedTaskRecoveryEnabled(context.Context) bool { return true }
 
 // RecordSupervisedTaskActive checkpoints a linked, supervised Agent that is observed working.
 func (s *Service) RecordSupervisedTaskActive(ctx context.Context, todoID, machineID, sessionID, boot string) error {
 	st := s.todoRecoveryStore()
-	if st == nil || !s.supervisedTaskRecoveryEnabled(ctx) {
+	if st == nil {
 		return nil
 	}
 	t, ok, err := s.todo(ctx, todoID)
@@ -58,7 +56,7 @@ func (s *Service) RecordSupervisedTaskActive(ctx context.Context, todoID, machin
 }
 
 func (s *Service) ResetSupervisedTaskRecovery(ctx context.Context, todoID string) error {
-	if st := s.todoRecoveryStore(); st != nil && s.supervisedTaskRecoveryEnabled(ctx) {
+	if st := s.todoRecoveryStore(); st != nil {
 		return st.ResetTodoRecoveryState(ctx, todoID, time.Now().UTC())
 	}
 	return nil
@@ -67,7 +65,7 @@ func (s *Service) ResetSupervisedTaskRecovery(ctx context.Context, todoID string
 func (s *Service) runRestartRecovery(ctx context.Context, cfg Settings, now time.Time, lists machineSessions) error {
 	ctx = db.Background(ctx) // the manager's own work: the background pool (#18578)
 	st := s.todoRecoveryStore()
-	if st == nil || !cfg.todosV2On() && !cfg.restartAutoResumeOn() {
+	if st == nil {
 		return nil
 	}
 	policy := todoruntime.ReportToSupervisor()

@@ -639,7 +639,6 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		completionMode = brief.CompletionModeNow
 	}
 	claim := s.newPRStatusClaim(t, status, held)
-	v2 := s.settings(ctx).todosV2On()
 	// The stage's PRs are checked under the stage lock first (below): an observation of a PR an Agent reply replaced
 	// while the request was in flight changes nothing, neither the facts nor the supervision.
 	b := &s.reports
@@ -701,18 +700,15 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 		return nil // a new Agent reply replaced the PR while the request was in flight
 	}
-	if roleErr == nil && (v2 || len(cur.MergeTrain) > 0) {
+	if roleErr == nil {
 		cur.noteMergeTrainObservation(status, previous, time.Now().UTC())
-	}
-	delivered := false
-	if v2 && roleErr == nil {
-		projected := t
-		projected.PRURL, projected.PRs, projected.PRStatus, projected.OtherPRs = cur.PR, cur.PRs, cur.PRStatus, cur.otherPRFacts()
-		delivered = len(prerequisiteMergedPRsExcept(projected, bound, true, excluded)) > 0
-	}
-	if roleErr == nil && t.hasTaskRuntime() && (previous == nil || !status.sameRuntimeFacts(*previous) ||
-		previous.CheckedAt.Before(cur.RuntimeAt) && !status.CheckedAt.Before(cur.RuntimeAt) || len(excluded) > 0) {
-		cur.refreshRuntimeFromProviders(status.CheckedAt, checksReason, completionMode, v2 && !delivered, excluded)
+		if t.hasTaskRuntime() && (previous == nil || !status.sameRuntimeFacts(*previous) ||
+			previous.CheckedAt.Before(cur.RuntimeAt) && !status.CheckedAt.Before(cur.RuntimeAt) || len(excluded) > 0) {
+			projected := t
+			projected.PRURL, projected.PRs, projected.PRStatus, projected.OtherPRs = cur.PR, cur.PRs, cur.PRStatus, cur.otherPRFacts()
+			deliveryPending := len(prerequisiteMergedPRsExcept(projected, bound, excluded)) == 0
+			cur.refreshRuntimeFromProviders(status.CheckedAt, checksReason, completionMode, deliveryPending, excluded)
+		}
 	}
 	if err := s.keepTodoStageWithClaimLocked(ctx, t.ID, cur, &claim); err != nil {
 		b.mu.Unlock()
@@ -832,7 +828,6 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 		return errors.Join(err, wakeErr)
 	}
 
-	v2 := s.settings(ctx).todosV2On()
 	wasOpen := claim.Previous != nil && claim.Previous.State == "open"
 	parkWoke, needsUserMergeHandled := false, false
 	if needsUserWakeEligible(t) {
@@ -922,12 +917,8 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 			}
 		}
 	}
-	if v2 {
-		if terminal && len(prerequisiteMergedPRs(t, bound, true)) > 0 && t.PRURL != "" && stageIndex(t.Stage) < stageIndex("merge") {
-			s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, t.PRURL)
-		}
-	} else if status.URL == t.PRURL && status.State == "merged" && stageIndex(t.Stage) < stageIndex("merge") {
-		s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, status.URL)
+	if terminal && t.PRURL != "" && stageIndex(t.Stage) < stageIndex("merge") && len(prerequisiteMergedPRs(t, bound)) > 0 {
+		s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, t.PRURL)
 	}
 	if terminal {
 		parkWoke = parkWoke || routes.terminal
@@ -946,7 +937,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 			wakeErr = errors.Join(wakeErr, s.maybeEmitUnparkedPRMerged(ctx, t.ID, u, held, parkWoke, newlyClosed, claim.PreStage))
 		}
 	}
-	if status.State == "merged" || v2 && status.State == "closed" {
+	if terminal {
 		s.drainWorkspaceQueuesForPrereq(ctx, t.ID)
 		s.evaluateTodoAfterDependents(ctx, t.ID)
 	}

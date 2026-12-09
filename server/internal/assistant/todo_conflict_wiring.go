@@ -42,10 +42,10 @@ func declaredTaskScope(t PlanTask, todoID string) conflict.TaskScope {
 
 // signalPlannedWriteConflicts advises the newly bound plan's supervisor about persisted overlapping work.
 func (s *Service) signalPlannedWriteConflicts(ctx context.Context, p *TaskPlan) {
-	cfg := s.settings(ctx)
-	if !cfg.todosV2On() || !hasBoundWriteScope(p) {
+	if !hasBoundWriteScope(p) {
 		return
 	}
+	cfg := s.settings(ctx)
 	open, err := s.openWriteScopes(ctx)
 	if err != nil {
 		s.logf("plan %s: read active write scopes: %v", p.ID, err)
@@ -160,9 +160,6 @@ func (s *Service) currentWriteAssignment(ctx context.Context, todo Todo, history
 
 // planWriteScopeConflicts is the immediate task_plan advisory, before approval or dispatch.
 func (s *Service) planWriteScopeConflicts(ctx context.Context, planned []PlanTask) string {
-	if !s.settings(ctx).todosV2On() {
-		return ""
-	}
 	labels := make(map[string]string, len(planned))
 	plannedIDs := make(map[string]bool, len(planned))
 	skipExisting := make(map[string]bool, len(planned))

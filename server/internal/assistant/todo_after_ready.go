@@ -172,7 +172,7 @@ func deliveryPRURLsExcept(t Todo, bound []repository.TaskRepository, excluded ma
 
 // todoPrerequisiteMergedPRs uses the same repository membership and PR observations as repo_gate.
 // Tasks predating repository bindings fall back to their legacy delivery PRs.
-func (s *Service) todoPrerequisiteMergedPRs(ctx context.Context, t Todo, v2 bool) ([]string, error) {
+func (s *Service) todoPrerequisiteMergedPRs(ctx context.Context, t Todo) ([]string, error) {
 	bound, err := s.todoRepositoryBindings(ctx, t.ID)
 	if err != nil {
 		return nil, err
@@ -181,15 +181,15 @@ func (s *Service) todoPrerequisiteMergedPRs(ctx context.Context, t Todo, v2 bool
 	if err != nil {
 		return nil, err
 	}
-	return prerequisiteMergedPRsExcept(t, bound, v2, excluded), nil
+	return prerequisiteMergedPRsExcept(t, bound, excluded), nil
 }
 
-func prerequisiteMergedPRs(t Todo, bound []repository.TaskRepository, v2 bool) []string {
-	return prerequisiteMergedPRsExcept(t, bound, v2, nonDeliveryPRKeys(bound))
+func prerequisiteMergedPRs(t Todo, bound []repository.TaskRepository) []string {
+	return prerequisiteMergedPRsExcept(t, bound, nonDeliveryPRKeys(bound))
 }
 
-func prerequisiteMergedPRsExcept(t Todo, bound []repository.TaskRepository, v2 bool, excluded map[string]bool) []string {
-	if v2 && len(bound) > 0 {
+func prerequisiteMergedPRsExcept(t Todo, bound []repository.TaskRepository, excluded map[string]bool) []string {
+	if len(bound) > 0 {
 		_, merged := assessRepoDelivery(buildRepoGateInputs(t, bound))
 		return merged
 	}
@@ -261,7 +261,8 @@ func (s *Service) observedMergedPRs(ctx context.Context, t Todo, delivery []stri
 }
 
 // prerequisiteSatisfied checks completion or genuine delivery for legacy after edges and acceptance-gated requests.
-func (s *Service) prerequisiteSatisfied(ctx context.Context, dep Todo, requireAccepted, v2 bool) (prompts.SupervisePrerequisite, bool, error) {
+// The readiness callers still pass the graduated experiment flag.
+func (s *Service) prerequisiteSatisfied(ctx context.Context, dep Todo, requireAccepted, _ bool) (prompts.SupervisePrerequisite, bool, error) {
 	if dep.Cancelled() || dep.StartError != "" || requireAccepted && !todoPrerequisiteAccepted(dep) {
 		return prompts.SupervisePrerequisite{}, false, nil
 	}
@@ -271,7 +272,7 @@ func (s *Service) prerequisiteSatisfied(ctx context.Context, dep Todo, requireAc
 		p.MergedPRs = s.observedMergedPRs(ctx, dep, nil)
 		return p, true, nil
 	}
-	merged, err := s.todoPrerequisiteMergedPRs(ctx, dep, v2)
+	merged, err := s.todoPrerequisiteMergedPRs(ctx, dep)
 	if err != nil || len(merged) == 0 {
 		return prompts.SupervisePrerequisite{}, false, err
 	}
@@ -689,7 +690,7 @@ func (s *Service) evaluateTodoAfterDependents(ctx context.Context, prereqID stri
 			s.todos.mu.RLock()
 			requireAccepted := c.PartOf != "" && s.hasRequestGateLocked(c.PartOf)
 			s.todos.mu.RUnlock()
-			if p, ok, err := s.prerequisiteSatisfied(ctx, prereq, requireAccepted, s.settings(ctx).todosV2On()); err == nil && ok {
+			if p, ok, err := s.prerequisiteSatisfied(ctx, prereq, requireAccepted, true); err == nil && ok {
 				summary := "Prerequisite " + p.Title + " (" + p.ID + ") is now " + p.Reason
 				if len(p.MergedPRs) > 0 {
 					summary += " (" + strings.Join(p.MergedPRs, ", ") + ")"

@@ -1748,10 +1748,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	var remediedPlans []string                 // plan ids remedied this sweep, so the stuck watch sees post-remedy history
 	s.backfillBriefs(ctx, tasks)               // tasks from before briefs get one from what they still have (task_brief.go)
 	groups := allStoppedTaskGroups(tasks)
-	cfg := s.settings(ctx)
-	todosV2 := cfg.todosV2On()
-	recoveryOn := todosV2 || cfg.restartAutoResumeOn()
-	if err := s.runRestartRecovery(ctx, cfg, now, lists); err != nil {
+	if err := s.runRestartRecovery(ctx, s.settings(ctx), now, lists); err != nil {
 		s.logf("restart recovery: %v", err)
 	}
 	backfilled := 0
@@ -1797,13 +1794,14 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			if c.State == proto.StateWorking {
 				s.observeProgressForTask(t, c, now)
 			}
-			if recoveryOn && (c.State == proto.StateWorking || strings.EqualFold(strings.TrimSpace(c.Status), proto.StatusWorking)) {
+			if c.State == proto.StateWorking || strings.EqualFold(strings.TrimSpace(c.Status), proto.StatusWorking) {
 				if err := s.RecordSupervisedTaskActive(ctx, t.ID, c.MachineID, c.SessionID, s.runtimeBootEpoch()); err != nil {
 					s.logf("restart recovery checkpoint %s: %v", t.ID, err)
 				}
 			}
 		}
-		if recoveryOn && ((t.Check != nil && t.Check.Verdict == verdictDone) || (t.Supervision != nil && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == "done")) {
+		if t.Check != nil && t.Check.Verdict == verdictDone ||
+			t.Supervision != nil && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == "done" {
 			if err := s.ResetSupervisedTaskRecovery(ctx, t.ID); err != nil {
 				s.logf("restart recovery reset %s: %v", t.ID, err)
 			}
@@ -1867,9 +1865,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 				s.signal(g)
 			}
 			s.signalCardlessWait(ctx, t, agents, lists, now) // a review the owner cannot answer (#12648)
-			if todosV2 {
-				s.signalPendingReviewNudge(ctx, t, agents, lists, now) // todos_v2 >2h lightweight supervisor nudge (#14620)
-			}
+			s.signalPendingReviewNudge(ctx, t, agents, lists, now)
 		}
 		if g, ok := s.deliveryHoldSignal(ctx, t, now); ok { // an owner hold with no card goes to its supervisor first
 			s.signal(g)

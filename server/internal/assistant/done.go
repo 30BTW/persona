@@ -1189,7 +1189,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 			}
 			var merged []string
 			if err == nil {
-				merged, err = s.todoPrerequisiteMergedPRs(ctx, t, s.settings(ctx).todosV2On())
+				merged, err = s.todoPrerequisiteMergedPRs(ctx, t)
 			}
 			if err == nil && len(merged) > 0 {
 				d.State = deliveryMerged

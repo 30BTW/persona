@@ -236,7 +236,7 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	}
 	var workGuideFeatures nodeproto.WorkGuideFeatures
 	if onDemand != "" {
-		workGuideFeatures.TasksKernel = settings.tasksKernelOn()
+		workGuideFeatures.TasksKernel = true
 		// Consult the loaded tool catalog so built-out or switched-off modules contribute no guidance.
 		_, workGuideFeatures.PersonalTodos = s.modules.MCPTool("personal_todo_list")
 		_, workGuideFeatures.TaskWorkspace = s.modules.MCPTool("workspace_task_trace")

@@ -346,7 +346,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				s.rejectPlannedHandoff(ctx, t, err)
 				continue
 			}
-			s.applyTodosV2DispatchDefaults(ctx, p.Conversation, supervisors[i], t, &todo)
+			s.applyTaskDispatchDefaults(ctx, p.Conversation, supervisors[i], t, &todo)
 			var edit db.TodoEdit
 			if origin := cmp.Or(p.Conversation, supervisors[i]); todo.Origin == "" && origin != "" {
 				edit.Origin = &origin
@@ -368,7 +368,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				}
 			}
 		} else {
-			s.applyTodosV2DispatchDefaults(ctx, p.Conversation, supervisors[i], t, nil)
+			s.applyTaskDispatchDefaults(ctx, p.Conversation, supervisors[i], t, nil)
 			title, retitle := s.taskTitle(ctx, t.Title, t.Prompt) // the assistant's own title stays when it is a real one
 			if t.InboxItem != "" {
 				s.tasks.mu.Lock()
@@ -628,8 +628,8 @@ func automaticStartFailureText(lang i18n.Lang, err error) string {
 	}
 }
 
-// applyTodosV2DispatchDefaults stores direction at approval and applies the Labs audience default.
-func (s *Service) applyTodosV2DispatchDefaults(ctx context.Context, conversation, supervisor string, t *PlanTask, existing *Todo) {
+// applyTaskDispatchDefaults fills in the task direction and audience from its supervisor and origin.
+func (s *Service) applyTaskDispatchDefaults(ctx context.Context, conversation, supervisor string, t *PlanTask, existing *Todo) {
 	effSup := supervisor
 	if effSup == "" {
 		effSup = cmp.Or(t.Supervisor, conversation)
@@ -638,7 +638,7 @@ func (s *Service) applyTodosV2DispatchDefaults(ctx context.Context, conversation
 	if t.DirectionID == "" && (existing == nil || existing.DirectionID == "") && isLeaderSup {
 		t.DirectionID = effSup
 	}
-	if s.settings(ctx).todosV2On() && t.Audience == "" && (existing == nil || existing.Audience == "") {
+	if t.Audience == "" && (existing == nil || existing.Audience == "") {
 		partOf := t.PartOf
 		if partOf == "" && existing != nil {
 			partOf = existing.PartOf
@@ -1763,7 +1763,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			s.restage(rctx, t.TodoID, markLaunchedStage)
 			rcancel()
 		}
-		if !linkedDone && s.supervisedTaskRecoveryEnabled(ctx) {
+		if !linkedDone {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 			if recErr := s.RecordSupervisedTaskActive(rctx, t.TodoID, mid, sid, s.runtimeBootEpoch()); recErr != nil {
 				s.logf("task %s: record active recovery checkpoint: %v", t.TodoID, recErr)

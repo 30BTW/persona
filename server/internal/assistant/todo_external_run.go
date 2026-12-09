@@ -54,10 +54,8 @@ func sameExternalRun(a, b *assistantwire.TodoExternalRun) bool {
 	return a != nil && b != nil && a.Source == b.Source && a.RunID == b.RunID
 }
 
-func (s *Service) externalRunSupervisionEnabled(ctx context.Context) bool {
-	cfg := s.settings(ctx)
-	return cfg.todosV2On() || cfg.tasksKernelOn()
-}
+// externalRunSupervisionEnabled serves the club and fleet callers during graduation.
+func (*Service) externalRunSupervisionEnabled(context.Context) bool { return true }
 
 func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assistantwire.TodoExternalRun, mode string) (Todo, bool, error) {
 	normalized, err := externalbindingadapt.ExternalRun(run)
@@ -115,7 +113,7 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 	}
 	s.todos.mu.RUnlock()
 	now := time.Now().UTC()
-	if normalized.Status == assistantwire.TodoExternalRunStatusDone && s.externalRunSupervisionEnabled(ctx) {
+	if normalized.Status == assistantwire.TodoExternalRunStatusDone {
 		reviewed, err := s.finishExternalRunForReview(ctx, id, before, normalized, now)
 		if err != nil {
 			return s.externalRunWriteFailed(ctx, id, err)
@@ -124,7 +122,7 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 			out, _ := s.todoNow(id)
 			s.todos.writing.Unlock()
 			s.refreshTodoFreshness(ctx, id)
-			s.externalRunTerminalNotice(ctx, out, before, normalized)
+			s.externalRunTerminalNotice(out, before, normalized)
 			return formatTodo(out), true, nil
 		}
 	}
@@ -168,17 +166,17 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 		s.signal(signal)
 	}
 	if st == nil || normalized.Status == assistantwire.TodoExternalRunStatusDone {
-		s.externalRunTerminalNotice(ctx, out, before, normalized)
+		s.externalRunTerminalNotice(out, before, normalized)
 	}
-	s.externalRunWaitingNotice(ctx, out.ID, before, normalized)
+	s.externalRunWaitingNotice(out.ID, before, normalized)
 	return out, true, nil
 }
 
 // externalRunWaitingNotice wakes the supervisor once when a run starts waiting on a confirmation: the run moved into
 // waiting with this update, the to-do still carries exactly it, and the stretch's key (its timestamp) was not told.
-func (s *Service) externalRunWaitingNotice(ctx context.Context, id string, before *assistantwire.TodoExternalRun, after assistantwire.TodoExternalRun) {
+func (s *Service) externalRunWaitingNotice(id string, before *assistantwire.TodoExternalRun, after assistantwire.TodoExternalRun) {
 	if after.Status != assistantwire.TodoExternalRunStatusWaiting || before != nil && sameExternalRun(before, &after) &&
-		before.Status == assistantwire.TodoExternalRunStatusWaiting || !s.externalRunSupervisionEnabled(ctx) {
+		before.Status == assistantwire.TodoExternalRunStatusWaiting {
 		return
 	}
 	current, ok := s.todoNow(id)
@@ -210,7 +208,7 @@ func externalRunWaitingSignal(t Todo, run assistantwire.TodoExternalRun) (superv
 // prepareExternalRunFollowUp builds the delivery edit before the external binding is committed.
 func (s *Service) prepareExternalRunFollowUp(ctx context.Context, t Todo, run assistantwire.TodoExternalRun, at time.Time) (superviseSignal, *db.TodoExternalRunFollowUp, error) {
 	g, ok := externalRunFailureSignal(t, run)
-	if !ok || !s.externalRunSupervisionEnabled(ctx) || !s.supervisionAllowed(ctx, g) || s.reporterStopped(ctx, t.Origin) {
+	if !ok || !s.supervisionAllowed(ctx, g) || s.reporterStopped(ctx, t.Origin) {
 		return superviseSignal{}, nil, nil
 	}
 	key := todoruntime.NewKey(t.ID, g.Key, todoruntime.ExternalRunFollowUp())
@@ -311,9 +309,9 @@ func (s *Service) clearTodoExternalRun(ctx context.Context, id string) (Todo, bo
 }
 
 // externalRunTerminalNotice wakes the supervisor after the run and any new review have been committed.
-func (s *Service) externalRunTerminalNotice(ctx context.Context, t Todo, before *assistantwire.TodoExternalRun, after assistantwire.TodoExternalRun) {
+func (s *Service) externalRunTerminalNotice(t Todo, before *assistantwire.TodoExternalRun, after assistantwire.TodoExternalRun) {
 	if !externalRunTerminal(&after) || before != nil && before.Status == after.Status || t.DoneAt != nil || t.Supervision == nil ||
-		t.Supervision.Supervisor == "" || !s.externalRunSupervisionEnabled(ctx) {
+		t.Supervision.Supervisor == "" {
 		return
 	}
 	current, ok := s.todoNow(t.ID)
@@ -364,7 +362,7 @@ func (s *Service) externalRunFollowUpPaused(ctx context.Context, g superviseSign
 		return false
 	}
 	t, ok := s.todoNow(g.Todo)
-	return !s.externalRunSupervisionEnabled(ctx) || ok && s.reporterStopped(ctx, t.Origin)
+	return ok && s.reporterStopped(ctx, t.Origin)
 }
 
 func externalRunRouteError(w http.ResponseWriter, err error) {
@@ -402,10 +400,6 @@ func (s *Service) todoExternalRunRoute() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if !taskItemRequest(r) && !s.settings(r.Context()).todosV2On() {
-			apierr.WriteCode(w, http.StatusConflict, "todos_v2_required", errors.New("external runs require todos_v2 to be enabled"))
-			return
-		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		dec.DisallowUnknownFields()
 		in, err := freshness.ReadExternalRunWrite(dec, taskItemRequest(r))
@@ -424,10 +418,6 @@ func (s *Service) todoExternalRunRoute() {
 	s.handleTodoAndTask("DELETE /api/v1/todos/{id}/external-run", assistantwire.RouteTaskClearExternalRun, func(w http.ResponseWriter, r *http.Request) {
 		if !todoWriter(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-			return
-		}
-		if !taskItemRequest(r) && !s.settings(r.Context()).todosV2On() {
-			apierr.WriteCode(w, http.StatusConflict, "todos_v2_required", errors.New("external runs require todos_v2 to be enabled"))
 			return
 		}
 		todo, changed, err := s.clearTodoExternalRun(r.Context(), strings.TrimSpace(r.PathValue("id")))
@@ -460,9 +450,6 @@ func (s *Service) toolTodoExternalRun(ctx context.Context, args json.RawMessage)
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %w", err)
-	}
-	if !s.settings(ctx).todosV2On() {
-		return "", errors.New("todo_external_run requires todos_v2 to be enabled")
 	}
 	id := strings.TrimSpace(a.ID)
 	if id == "" {
