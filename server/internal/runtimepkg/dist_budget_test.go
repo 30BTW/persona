@@ -386,7 +386,10 @@ func TestDistBudget(t *testing.T) {
 	// 4-tier priority queue, and incremental navHighlightIndex for compact user_inputs/highlights
 	// (`antigravity/lib/{cold-history,map,runtime}.js`) — adds 16,540 B (474,588 B -> 491,128 B, measured
 	// with Go 1.27.1).
-	const budget = 491_128
+	// Tracking the actual ACP child in `ensureSessionLoaded`, fencing MCP preload retries with `expectedProc`,
+	// and honoring `AbortSignal` in `usageCli` (`integrations/antigravity/lib/acp.js`, #26884) adds 46 B
+	// (491,128 B -> 491,174 B).
+	const budget = 491_174
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
