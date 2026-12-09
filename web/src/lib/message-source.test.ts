@@ -67,6 +67,28 @@ describe("message provenance", () => {
     expect(segments([item(1, { text })])[0].user?.source).toEqual({ ...source, kind: "patrol" });
   });
 
+  it.each([
+    { ...source, kind: "patrol", owner_subscribed: true },
+    { ...source, kind: "followup", owner_subscribed: true },
+    { ...source, owner_quoted: true },
+    { ...source, kind: "patrol", owner_subscribed: false },
+    { ...source, owner_quoted: false },
+  ])("preserves boolean owner metadata %j", (expected) => {
+    const text = '<persona-context kind="message-source" title="">' + JSON.stringify(expected) + '</persona-context>\nReport ready';
+    expect(segments([item(1, { text })])[0].user?.source).toEqual(expected);
+  });
+
+  it("omits absent and non-boolean owner metadata", () => {
+    for (const [metadata, expected] of [
+      [{ ...source }, source],
+      [{ ...source, kind: "patrol", owner_subscribed: "true" }, { ...source, kind: "patrol" }],
+      [{ ...source, owner_quoted: 1 }, source],
+    ]) {
+      const text = '<persona-context kind="message-source" title="">' + JSON.stringify(metadata) + '</persona-context>\nReport ready';
+      expect(segments([item(1, { text })])[0].user?.source).toEqual(expected);
+    }
+  });
+
   it("does not skip malformed outer metadata to guess a nested relay", () => {
     const text = '<persona-context kind="message-source" title="">{invalid}</persona-context>\n' + relay;
     const msg = segments([item(1, { text })])[0].user!;

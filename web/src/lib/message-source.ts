@@ -26,6 +26,8 @@ function sourceMetadata(raw: string): { found: boolean; source?: MessageSource }
         ...(typeof meta.push === "string" ? { push: meta.push } : {}),
         ...(typeof meta.schedule_run_id === "string" ? { schedule_run_id: meta.schedule_run_id } : {}),
         ...(typeof meta.task_result_turn_id === "string" ? { task_result_turn_id: meta.task_result_turn_id } : {}),
+        ...(typeof meta.owner_subscribed === "boolean" ? { owner_subscribed: meta.owner_subscribed } : {}),
+        ...(typeof meta.owner_quoted === "boolean" ? { owner_quoted: meta.owner_quoted } : {}),
       } };
     } catch { return { found: true }; }
   }

@@ -114,6 +114,32 @@ describe("hasOwnerRequestContext", () => {
 });
 
 describe("backgroundFoldCategory", () => {
+  it.each(["patrol", "followup"] as const)("keeps an owner-subscribed %s round visible", (kind) => {
+    expect(roundOf([scheduled(1, kind, "asked"), answer(2)], { kind, push: "asked" })).toBe("patrol");
+    expect(roundOf([scheduled(1, kind, "asked"), answer(2)], { kind, push: "asked", owner_subscribed: true })).toBeUndefined();
+    // Explicit subscription also outranks a quiet-run receipt.
+    const [use, receipt] = quietReceipt(2);
+    expect(roundOf([scheduled(1, kind), use, receipt, answer(4)], { kind, owner_subscribed: true })).toBeUndefined();
+  });
+
+  it("keeps an owner-quoted relay visible without relying on the legacy text marker", () => {
+    expect(roundOf([relayed(1), answer(2)], { kind: "conversation" })).toBe("conversation");
+    expect(roundOf([relayed(1), answer(2)], { kind: "conversation", owner_quoted: true })).toBeUndefined();
+  });
+
+  it("preserves legacy heuristics when both owner booleans are false or absent", () => {
+    for (const flags of [{}, { owner_subscribed: false, owner_quoted: false }]) {
+      expect(roundOf([relayed(1), answer(2)], { kind: "conversation", ...flags })).toBe("conversation");
+      // Historical records still use the canonical text fallback when the field is missing or false.
+      expect(roundOf([relayed(1, "Check the release.", true), answer(2)], { kind: "conversation", ...flags })).toBeUndefined();
+      expect(roundOf([scheduled(1, "patrol", "asked"), answer(2)], { kind: "patrol", push: "asked", ...flags })).toBe("patrol");
+      expect(roundOf([scheduled(1, "patrol"), answer(2)], { kind: "patrol", ...flags })).toBeUndefined();
+      expect(roundOf([scheduled(1, "scheduled_task"), answer(2)], { kind: "scheduled_task", ...flags })).toBe("scheduled_task");
+      const [use, receipt] = quietReceipt(2);
+      expect(roundOf([scheduled(1, "patrol"), use, receipt, answer(4)], { kind: "patrol", ...flags })).toBe("patrol");
+    }
+  });
+
   it("folds an unpromoted supervision round, running or done", () => {
     expect(roundOf([supervision(1), answer(2)], { kind: "supervision" })).toBe("supervision");
     const lines = chatLines([supervision(1), answer(2)], on);
@@ -214,6 +240,18 @@ describe("chatLines full-caliber folding", () => {
       expect(split.activity, name).toHaveLength(1);
       expect(split.activity[0].feed, name).toEqual(feed);
       expect(split.timeline.map((l) => l.kind), name).toEqual(["segment"]);
+    }
+  });
+
+  it("keeps true owner flags visible through chatLines with pushGrading on or off", () => {
+    const rounds: (() => Item)[] = [
+      () => ({ ...scheduled(1, "patrol", "asked"), source: { kind: "patrol", title: "Morning brief", push: "asked", owner_subscribed: true } }),
+      () => ({ ...scheduled(1, "followup", "asked"), source: { kind: "followup", title: "Morning brief", push: "asked", owner_subscribed: true } }),
+      () => ({ ...relayed(1), source: { kind: "conversation", conversation_id: "side-1", owner_quoted: true } }),
+    ];
+    for (const opts of [on, off]) for (const build of rounds) {
+      const lines = chatLines([build(), answer(2), next(9)], opts);
+      expect(kinds(lines)).toEqual(["segment", "segment"]);
     }
   });
 

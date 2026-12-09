@@ -1069,6 +1069,10 @@ export interface MessageSource {
   schedule_run_id?: string;
   /** On a dedicated task result wake in its originating conversation (proto.MessageSource.TaskResultTurnID). */
   task_result_turn_id?: string;
+  /** The owner asked to hear from this source; read-only, and absent reads as false. */
+  owner_subscribed?: boolean;
+  /** A relay carries the owner's verified words; read-only, and absent reads as false. */
+  owner_quoted?: boolean;
 }
 
 /** What a message Persona wrote for the model is (docs/protocol/protocol.md "Messages injected by Persona"). */

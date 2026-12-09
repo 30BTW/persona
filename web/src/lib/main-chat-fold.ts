@@ -100,7 +100,10 @@ export interface BackgroundRound {
  *  unmarked legacy reminder, or a notice that is not done. */
 export function backgroundFoldCategory(round: BackgroundRound): BackgroundFoldCategory | undefined {
   const { items, source, results } = round;
-  if (!items.length || ownerSignal(items, results)) return undefined;
+  // Structured provenance outranks folding heuristics: either true flag explicitly keeps the round visible.
+  const explicitlyOwnerVisible =
+    source?.owner_subscribed === true || source?.owner_quoted === true;
+  if (!items.length || explicitlyOwnerVisible || ownerSignal(items, results)) return undefined;
   const input = items.find((it) => it.role === "user" && it.kind === "text"), injected = input ? injectedOf(input) : null;
   if (source?.kind === "supervision" || !source && injected?.state === "supervise") return "supervision";
   // A relay carrying the owner's own quoted request is a directed request, not progress news.
