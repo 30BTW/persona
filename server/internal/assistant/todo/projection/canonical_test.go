@@ -15,8 +15,10 @@ func TestCanonicalDecisionLaterPreservesIndependentAgentRequest(t *testing.T) {
 	askedAt := now.Add(-time.Minute)
 	until := now.Add(2 * time.Hour)
 	canWait := false
+	var completion state.LegacyCompletion
+	var activity state.LegacyActivity
 	waiting, err := stateadapt.Restore(stateadapt.Record{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: DecisionAskID(askedAt), CanWait: &canWait},
-		state.LegacyCompletion{}, state.LegacyActivity{})
+		completion, activity)
 	if err != nil {
 		t.Fatal(err)
 	}
