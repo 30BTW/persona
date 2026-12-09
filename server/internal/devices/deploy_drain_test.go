@@ -15,6 +15,20 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func TestNextConfirmErrorPrefersTheNodeRefusalOverADeadlineCutoff(t *testing.T) {
+	refusal := errors.New("runner handover is not complete: confirmation refused")
+	if got := nextConfirmError(refusal, context.DeadlineExceeded); got != refusal {
+		t.Fatalf("deadline cutoff hid the node refusal: %v", got)
+	}
+	lost := errors.New("connection lost")
+	if got := nextConfirmError(refusal, lost); got != lost {
+		t.Fatalf("a newer node error must replace the refusal: %v", got)
+	}
+	if got := nextConfirmError(nil, context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("without an earlier refusal the deadline stays: %v", got)
+	}
+}
+
 func withShortDrainTimers(t *testing.T, confirmTimeout, poll, disconnectGrace, maxWait time.Duration) {
 	t.Helper()
 	prevConfirm, prevPoll, prevGrace, prevMax := nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll, nodeUpdateDrainDisconnectGrace, nodeUpdateDrainMaxWait

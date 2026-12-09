@@ -1119,7 +1119,7 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 		}
 		var limited supervisequeue.ReportRateLimitError
 		if errors.As(err, &limited) {
-			return proto.ErrorResult(proto.ToolErrorRateLimited, limited.Error(), limited.RetryAfter)
+			return proto.ErrorResult(proto.ToolErrorRateLimited, limited.Error(), limited.RetryAfterSeconds())
 		}
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
@@ -1329,7 +1329,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	allowed, retryAfter := s.upReports.AllowRetry(machine, session, now, reportLimit, reportWindow)
 	if !allowed {
-		return "", supervisequeue.ReportRateLimitError{Limit: reportLimit, Window: reportWindow, RetryAfter: supervisequeue.RetryAfterSeconds(retryAfter)}
+		return "", supervisequeue.NewReportRateLimitError(reportLimit, reportWindow, supervisequeue.RetryAfterSeconds(retryAfter))
 	}
 	defer func() {
 		if reportErr != nil {

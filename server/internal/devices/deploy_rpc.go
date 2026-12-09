@@ -804,6 +804,17 @@ func confirmNodeUpdate(ctx context.Context, peer *rpc.Peer, version string) erro
 	return err
 }
 
+// nextConfirmError keeps the node's own refusal when the last confirm call was cut off by the deadline. The refusal
+// explains why the replacement was not confirmed; a final context deadline exceeded only says that the wait ended.
+func nextConfirmError(previous, current error) error {
+	if previous != nil && current != nil &&
+		(errors.Is(current, context.DeadlineExceeded) || errors.Is(current, context.Canceled)) &&
+		!errors.Is(previous, context.DeadlineExceeded) && !errors.Is(previous, context.Canceled) {
+		return previous
+	}
+	return current
+}
+
 // confirmSessionHostDeployment polls node.info on a session_host_v1 node until its handover
 // report passes strict manifest, digest and generation verification, then sends node.update.confirm.
 // On any terminal mismatch or timeout, confirmation is withheld so the node watchdog rolls back,
@@ -876,7 +887,7 @@ func (m *Machine) confirmSessionHostDeployment(
 			if err := confirmNodeUpdate(deadline, peer, record.Target); err == nil {
 				return nil
 			} else {
-				lastConfirmErr = err
+				lastConfirmErr = nextConfirmError(lastConfirmErr, err)
 			}
 		} else {
 			lastConfirmErr = nil

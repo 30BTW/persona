@@ -139,16 +139,26 @@ func RetryAfterSeconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
+// NewReportRateLimitError marks a rate-limited report_to_supervisor call with its retry metadata.
+func NewReportRateLimitError(limit int, window time.Duration, retryAfter int) ReportRateLimitError {
+	return ReportRateLimitError{limit: limit, window: window, retryAfter: retryAfter}
+}
+
 // ReportRateLimitError marks a rate-limited report_to_supervisor call so callers receive structured retry metadata.
 type ReportRateLimitError struct {
-	Limit      int
-	Window     time.Duration
-	RetryAfter int
+	limit      int
+	window     time.Duration
+	retryAfter int
 }
 
 func (e ReportRateLimitError) Error() string {
 	return fmt.Sprintf("too many reports: at most %d in %d minutes; put what is left into one report later (retry in %ds)",
-		e.Limit, int(e.Window.Minutes()), max(1, e.RetryAfter))
+		e.limit, int(e.window.Minutes()), max(1, e.retryAfter))
+}
+
+// RetryAfterSeconds is how long the agent should wait before reporting again.
+func (e ReportRateLimitError) RetryAfterSeconds() int {
+	return e.retryAfter
 }
 
 const reportMinimalExample = `{"kind":"progress","text":"...","evidence":["..."]}`

@@ -446,7 +446,7 @@ func (m *Machine) confirmNodeDeployment(ctx context.Context, record *nodeDeployR
 			if err := confirmNodeUpdate(deadline, peer, record.Target); err == nil {
 				return nil
 			} else {
-				lastConfirmErr = err
+				lastConfirmErr = nextConfirmError(lastConfirmErr, err)
 			}
 		} else {
 			lastConfirmErr = nil
