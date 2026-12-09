@@ -132,3 +132,73 @@ func TestStrengthHomeChartHTTPVersionsAndUndo(t *testing.T) {
 		}
 	}
 }
+
+func TestStrengthRecentRecordsOrdersSameDayNewestFirst(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 11, 2, 20, 0, 0, 0, loc)
+	yesterday := time.Date(2026, 11, 1, 10, 0, 0, 0, loc)
+	bench := assistantwire.StrengthExercise{ID: "bench", Name: "Bench Press"}
+	squat := assistantwire.StrengthExercise{ID: "squat", Name: "Squat"}
+
+	t.Run("same day progressive sets keep highest newest PR", func(t *testing.T) {
+		// DB returns sets ordered by at DESC.
+		rows := []assistantwire.StrengthSet{
+			{ExerciseID: bench.ID, Weight: 75, Reps: 5, At: time.Date(2026, 11, 2, 10, 15, 0, 0, loc)},
+			{ExerciseID: bench.ID, Weight: 70, Reps: 5, At: time.Date(2026, 11, 2, 10, 10, 0, 0, loc)},
+			{ExerciseID: bench.ID, Weight: 65, Reps: 5, At: time.Date(2026, 11, 2, 10, 5, 0, 0, loc)},
+			{ExerciseID: bench.ID, Weight: 60, Reps: 5, At: time.Date(2026, 11, 2, 10, 0, 0, 0, loc)},
+			{ExerciseID: bench.ID, Weight: 55, Reps: 5, At: yesterday},
+		}
+		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, now, loc, "en", 11)
+		var records []wire.Component
+		wantTitle := i18n.T("en", "assistant-health_strength.records")
+		for _, sec := range view.Sections {
+			if sec.Title == wantTitle {
+				records = sec.Items
+			}
+		}
+		want := []string{"75 kg × 5", "70 kg × 5", "65 kg × 5"}
+		if len(records) != len(want) {
+			t.Fatalf("records = %+v, want %d items", records, len(want))
+		}
+		for i, w := range want {
+			if records[i].Value != w {
+				t.Errorf("record[%d].Value = %q, want %q (all=%+v)", i, records[i].Value, w, records)
+			}
+		}
+	})
+
+	t.Run("equal timestamp plan sets keep highest PR first", func(t *testing.T) {
+		planAt := time.Date(2026, 11, 2, 12, 0, 0, 0, loc)
+		rows := []assistantwire.StrengthSet{
+			{ExerciseID: bench.ID, Weight: 75, Reps: 5, At: planAt},
+			{ExerciseID: bench.ID, Weight: 70, Reps: 5, At: planAt},
+			{ExerciseID: bench.ID, Weight: 65, Reps: 5, At: planAt},
+			{ExerciseID: bench.ID, Weight: 60, Reps: 5, At: planAt},
+			{ExerciseID: bench.ID, Weight: 55, Reps: 5, At: yesterday},
+		}
+		records := strengthRecentRecords(rows, []assistantwire.StrengthExercise{bench}, now, loc, "en")
+		want := []string{"75 kg × 5", "70 kg × 5", "65 kg × 5"}
+		if len(records) != len(want) {
+			t.Fatalf("records = %+v, want %d items", records, len(want))
+		}
+		for i, w := range want {
+			if records[i].Value != w {
+				t.Errorf("record[%d].Value = %q, want %q", i, records[i].Value, w)
+			}
+		}
+	})
+
+	t.Run("same day records across exercises sort by exact timestamp", func(t *testing.T) {
+		rows := []assistantwire.StrengthSet{
+			{ExerciseID: squat.ID, Weight: 120, Reps: 5, At: time.Date(2026, 11, 2, 18, 0, 0, 0, loc)},
+			{ExerciseID: bench.ID, Weight: 80, Reps: 5, At: time.Date(2026, 11, 2, 9, 0, 0, 0, loc)},
+			{ExerciseID: squat.ID, Weight: 100, Reps: 5, At: yesterday},
+			{ExerciseID: bench.ID, Weight: 70, Reps: 5, At: yesterday},
+		}
+		records := strengthRecentRecords(rows, []assistantwire.StrengthExercise{bench, squat}, now, loc, "en")
+		if len(records) != 2 || records[0].Title != squat.Name || records[1].Title != bench.Name {
+			t.Fatalf("records order = %+v, want %s (18:00) before %s (09:00)", records, squat.Name, bench.Name)
+		}
+	})
+}

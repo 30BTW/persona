@@ -355,15 +355,20 @@ func strengthSlice[T any](vs []T, offset, limit int) []T {
 	return vs[offset:min(offset+limit, len(vs))]
 }
 func strengthRecentRecords(rows []assistantwire.StrengthSet, es []assistantwire.StrengthExercise, now time.Time, loc *time.Location, l i18n.Lang) []wire.Component {
-	out := []wire.Component{}
+	type recentRecord struct {
+		row wire.Component
+		at  time.Time
+	}
+	records := []recentRecord{}
 	from := strengthDay(now, loc).AddDate(0, 0, -29)
 	for _, e := range es {
 		sets := strengthExerciseSets(rows, e.ID)
 		slices.Reverse(sets)
 		best := map[string]float64{"weight": 0, "e1rm": 0}
 		hasBaseline := false
+		var exRecords []recentRecord
 		for _, v := range sets {
-			if v.Warmup {
+			if v.Warmup || v.DeletedAt != nil {
 				continue
 			}
 			b := strengthBest([]assistantwire.StrengthSet{v})
@@ -371,18 +376,22 @@ func strengthRecentRecords(rows []assistantwire.StrengthSet, es []assistantwire.
 			best["weight"], best["e1rm"] = max(best["weight"], b["weight"]), max(best["e1rm"], b["e1rm"])
 			hasBaseline = true
 			if record && !v.At.Before(from) && !v.At.After(now) {
-				out = append(out, wire.Component{Type: "row", Title: e.Name, Subtitle: v.At.In(loc).Format("2006-01-02"), Value: strengthSetLabel(v.Weight, v.Reps)})
+				exRecords = append(exRecords, recentRecord{
+					row: wire.Component{Type: "row", Title: e.Name, Subtitle: v.At.In(loc).Format("2006-01-02"), Value: strengthSetLabel(v.Weight, v.Reps)},
+					at:  v.At,
+				})
 			}
 		}
+		slices.Reverse(exRecords)
+		records = append(records, exRecords...)
 	}
-	slices.SortStableFunc(out, func(a, b wire.Component) int {
-		if a.Subtitle > b.Subtitle {
-			return -1
-		}
-		if a.Subtitle < b.Subtitle {
-			return 1
-		}
-		return 0
+	slices.SortStableFunc(records, func(a, b recentRecord) int {
+		return b.at.Compare(a.at)
 	})
-	return out[:min(3, len(out))]
+	n := min(3, len(records))
+	out := make([]wire.Component, n)
+	for i := range n {
+		out[i] = records[i].row
+	}
+	return out
 }
