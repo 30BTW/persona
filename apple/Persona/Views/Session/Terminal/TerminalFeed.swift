@@ -1,5 +1,9 @@
 import Foundation
 import Observation
+#if os(iOS)
+import OSLog
+import PersonaTerminalVT
+#endif
 
 /// Where the terminal tab's screen comes from (docs/integrations/terminal.md): the hub's live stream of the pane — herdr's frames
 /// applied to a grid of the pane's size, continued from the last frame after a reconnect — or, with a hub, node or
@@ -54,6 +58,11 @@ final class TerminalFeed {
     @ObservationIgnored var now: () -> Date = { Date() }
 
     @ObservationIgnored private let grid = TerminalGrid(cols: 1, rows: 1)
+    #if os(iOS)
+    @ObservationIgnored private let vtShadow: TerminalFeedShadow?
+    // Developer launch argument for local diagnostics.
+    private static let shadowRequested = ProcessInfo.processInfo.arguments.contains("--terminal-vt-shadow")
+    #endif
     @ObservationIgnored private var epoch: String?
     @ObservationIgnored private var seq = 0
     @ObservationIgnored private var subscribed = false
@@ -74,7 +83,19 @@ final class TerminalFeed {
     /// restarts the node), or the computer doesn't answer. Then the terminal says why and tries again, never spins on.
     static let answerLimit: TimeInterval = 10
 
+    #if os(iOS)
+    init(
+        key: SessionKey, shadowEnabled: Bool? = nil,
+        makeShadowEngine: @escaping (Int, Int) throws -> TerminalVT = { try TerminalVT(cols: $0, rows: $1) },
+        emitShadowMetrics: @escaping (TerminalVTShadowObserver.Metrics) -> Void = TerminalFeedShadow.log
+    ) {
+        self.key = key
+        vtShadow = (shadowEnabled ?? Self.shadowRequested)
+            ? TerminalFeedShadow(makeEngine: makeShadowEngine, emit: emitShadowMetrics) : nil
+    }
+    #else
     init(key: SessionKey) { self.key = key }
+    #endif
 
     /// History, then the screen down to its last row with text or the cursor (a shell after `clear` has its prompt
     /// at the top and forty empty rows under it: following the end would show only those).
@@ -366,6 +387,9 @@ final class TerminalFeed {
         self.epoch = epoch
         self.seq = seq
         if !paused { publish() }
+        #if os(iOS)
+        vtShadow?.apply(data, full: full, grid: grid)
+        #endif
         return .applied
     }
 
@@ -451,3 +475,70 @@ final class TerminalFeed {
         if mode == .stream { publish() } else { nextTry = .distantPast }
     }
 }
+
+#if os(iOS)
+@MainActor
+private final class TerminalFeedShadow {
+    nonisolated private static let logger = Logger(subsystem: "persona", category: "terminal-vt-shadow")
+    private let makeEngine: (Int, Int) throws -> TerminalVT
+    private let observer: TerminalVTShadowObserver
+    private var engine: TerminalVT?
+
+    init(makeEngine: @escaping (Int, Int) throws -> TerminalVT, emit: @escaping (TerminalVTShadowObserver.Metrics) -> Void) {
+        self.makeEngine = makeEngine
+        observer = TerminalVTShadowObserver(enabled: true, emit: emit)
+    }
+
+    func apply(_ data: Data, full: Bool, grid: TerminalGrid) {
+        do {
+            if full {
+                engine = try makeEngine(grid.cols, grid.rows)
+                observer.reset()
+            }
+            guard let engine else { return }
+            try engine.feed(data)
+            let snapshot = try engine.snapshot()
+            let position = grid.cursorVisible ? TerminalVTShadowObserver.Position(row: grid.cursorRow, col: grid.cursorCol) : nil
+            observer.observe(snapshot, legacyRows: grid.lines.map { $0.map(Self.cell) }, legacyCursor: position, legacyCols: grid.cols)
+        } catch {
+            // A diff cannot restore a lost shadow stream. Resume comparison at the next whole frame.
+            engine = nil
+            observer.engineFailed()
+        }
+    }
+
+    private static func cell(_ cell: TermCell) -> TerminalVTShadowObserver.Cell {
+        let style = cell.style
+        var flags: TerminalVTStyleFlags = []
+        if style.bold { flags.insert(.bold) }
+        if style.dim { flags.insert(.faint) }
+        if style.italic { flags.insert(.italic) }
+        if style.inverse { flags.insert(.inverse) }
+        if style.hidden { flags.insert(.invisible) }
+        if style.strike { flags.insert(.strikethrough) }
+        let appearance = TerminalVTShadowObserver.Appearance(
+            foreground: color(style.fg), background: color(style.bg), flags: flags,
+            underlined: style.underline, linked: style.link != nil
+        )
+        return .init(grapheme: cell.text, width: Int(cell.width), appearance: appearance)
+    }
+
+    private static func color(_ color: TermColor) -> TerminalVTColor {
+        switch color {
+        case .standard: .default
+        case .indexed(let index): .palette(index)
+        case .rgb(let red, let green, let blue): .rgb(red: red, green: green, blue: blue)
+        }
+    }
+
+    nonisolated static func log(_ metrics: TerminalVTShadowObserver.Metrics) {
+        logger.debug("""
+            frames=\(metrics.comparedFrames, privacy: .public) rows=\(metrics.comparedRows, privacy: .public) \
+            geometry=\(metrics.geometryMismatches, privacy: .public) text=\(metrics.textMismatchedRows, privacy: .public) \
+            width=\(metrics.widthMismatchedRows, privacy: .public) appearance=\(metrics.appearanceMismatchedRows, privacy: .public) \
+            cursorVisibility=\(metrics.cursorVisibilityMismatches, privacy: .public) \
+            cursorPosition=\(metrics.cursorPositionMismatches, privacy: .public) failures=\(metrics.engineFailures, privacy: .public)
+            """)
+    }
+}
+#endif

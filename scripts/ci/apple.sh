@@ -140,10 +140,13 @@ ci_run 'Stage resolved packages for Meta configuration' 60 python3 "$CI_ROOT/scr
   --meta "$PERSONA_META_WEARABLES" --evidence "$DIAGNOSTICS/resolved-variant.txt"
 if [ "$LANE" = vision ]; then
   ci_run 'Build PersonaCore before visionOS package resolution' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh" --simulator
+  ci_run 'Build PersonaTerminalVT before visionOS package resolution' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh" --simulator
 elif [ "$LANE" = ios18 ]; then
   ci_run 'Build PersonaCore for the simulator' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh" --simulator
+  ci_run 'Build PersonaTerminalVT for the simulator' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh" --simulator
 else
   ci_run 'Build PersonaCore XCFramework before package resolution' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh"
+  ci_run 'Build PersonaTerminalVT XCFramework before package resolution' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh"
 fi
 ci_run 'Generate public unsigned Apple config' 60 python3 "$SOURCE/scripts/persona_config.py" xcconfig
 ci_run 'Generate Apple project' 120 xcodegen generate --spec "$SOURCE/apple/project.yml" --project "$SOURCE/apple"
@@ -238,6 +241,7 @@ if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = packages ]; then
   # Real loopback sshd and mock hub, with temporary keys: exercise tunnel recovery before the app builds (#11671).
   ci_run 'PersonaSSH native tunnel integration tests' 900 env PERSONA_SSH_TRACE="$OUTPUT/native-ssh-trace.log" xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaSSH" --scratch-path "$SPM/PersonaSSH"
   ci_run 'PersonaCore strict-concurrency tests and C-binding fixture replay' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaCore" --scratch-path "$SPM/PersonaCore" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaTerminalVT strict-concurrency tests and C-binding fixture replay' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaTerminalVT" --scratch-path "$SPM/PersonaTerminalVT" -Xswiftc -warnings-as-errors
   # The wire layer every app target links, the watch and widgets included (#7895). -warnings-as-errors on the command line
   # also applies to a package's dependencies, so PersonaWire builds without warnings for the packages built on it (#12734).
   ci_run 'PersonaWire unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaWire" --scratch-path "$SPM/PersonaWire" -Xswiftc -warnings-as-errors

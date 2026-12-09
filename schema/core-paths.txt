@@ -63,6 +63,7 @@ headless android/core/terminal-vt-android
 headless apple/Packages/PersonaWire
 headless apple/Packages/PersonaAgentSwitch
 headless apple/Packages/PersonaCore
+headless apple/Packages/PersonaTerminalVT
 headless apple/Packages/PersonaKit
 headless apple/Packages/TasksKernel/Sources/TasksKernel
 headless apple/Packages/PersonaNavigationSchedules

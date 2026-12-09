@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -88,7 +89,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
         self.assertEqual(dependencies, expected)
         self.assertIn({'target': 'PersonaWidgets'}, dependencies)
         self.assertIn({'target': 'PersonaNotify'}, dependencies)
-        self.assertTrue(any('package' in dependency for dependency in dependencies))
+        self.assertIn({'package': 'PersonaTerminalVT'}, dependencies)
         self.assertEqual(set(self.result['targets']), {
             'Persona', 'PersonaTests', 'PersonaWidgets', 'PersonaNotify',
         })
@@ -103,6 +104,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
         tests = self.result['targets']['PersonaTests']
         self.assertEqual(tests, self.base['targets']['PersonaTests'])
         self.assertIn({'target': 'Persona'}, tests['dependencies'])
+        self.assertIn({'package': 'PersonaTerminalVT'}, tests['dependencies'])
         self.assertEqual(tests['settings']['base']['TEST_HOST'], '$(BUILT_PRODUCTS_DIR)/Persona.app/Persona')
         self.assertEqual(tests['settings']['base']['BUNDLE_LOADER'], '$(TEST_HOST)')
         self.assertEqual(self.result['packages'], self.project['packages'])
@@ -282,6 +284,15 @@ class AppleOfflineProjectTests(unittest.TestCase):
             (root / 'source/android/refract/about').mkdir(parents=True)
             shutil.copy2(about, root / 'source/android/refract/about/AboutVersionRow.swift')
             (root / 'source/apple/Config.xcconfig').write_text('')
+            # Exercise the XcodeGen header preparation without staging binaries or running a native build.
+            framework = root / 'source/apple/Packages/PersonaTerminalVT/build/PersonaTerminalVTC.xcframework'
+            vt_headers = framework / 'ios-arm64-simulator/Headers'
+            vt_headers.mkdir(parents=True)
+            (framework / 'Info.plist').write_bytes(plistlib.dumps({
+                'AvailableLibraries': [{'LibraryIdentifier': 'ios-arm64-simulator', 'HeadersPath': 'Headers'}],
+            }))
+            (vt_headers / 'persona_terminal_vt.h').write_text('')
+            (vt_headers / 'module.modulemap').write_text('module PersonaTerminalVTC {}\n')
             environment = dict(os.environ, USER='fixture', PERSONA_CONFIG=str(root / 'config.json'))
             whole = root / 'whole.json'
             with whole.open('w') as output:
@@ -307,6 +318,9 @@ class AppleOfflineProjectTests(unittest.TestCase):
                                        str(root / 'source/apple'), '--project', str(root / 'source/apple')],
                                       env=environment, capture_output=True, text=True, timeout=60)
             self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+            self.assertTrue((vt_headers / 'PersonaTerminalVTC/persona_terminal_vt.h').is_file())
+            self.assertTrue((vt_headers / 'PersonaTerminalVTC/module.modulemap').is_file())
+            self.assertFalse((vt_headers / 'module.modulemap').exists())
             project = root / 'source/apple/PersonaOfflineUnitTests.xcodeproj'
             pbx = (project / 'project.pbxproj').read_text()
             native = pbx.split('/* Begin PBXNativeTarget section */', 1)[1].split(
