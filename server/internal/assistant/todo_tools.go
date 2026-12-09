@@ -117,7 +117,7 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 	if err != nil {
 		return "", err
 	}
-	waitingKind, err := todoWaitingKind(a.WaitingKind)
+	waitingKind, err := tododir.WaitingKind(a.WaitingKind)
 	if err != nil {
 		return "", err
 	}
@@ -476,6 +476,9 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		return "", errConcernMain
 	}
 	now, loc := time.Now(), s.location(ctx)
+	saved := func(t Todo) string {
+		return todoLine(t, now, loc) + tododir.SavedReceipt(s.savedStatus(ctx, t.ID), tododir.UnknownArgs(args, a))
+	}
 	var plan db.TodoEdit
 	if err := setToolDue(&plan, a.Due, now, loc); err != nil {
 		return "", err
@@ -504,19 +507,8 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 	} else if conv != "" {
 		plan.ConversationID = &conv
 	}
-	wk, err := todoWaitingKind(a.WaitingKind)
-	if err != nil {
+	if plan.WaitingKind, plan.WaitingOn, err = tododir.WaitingPlan(a.WaitingKind, a.WaitingOn); err != nil {
 		return "", err
-	}
-	won := strings.TrimSpace(a.WaitingOn)
-	if err := db.ValidateTodoWaiting(wk, won); err != nil {
-		return "", err
-	}
-	if wk != "" {
-		plan.WaitingKind = &wk
-	}
-	if won != "" {
-		plan.WaitingOn = &won
 	}
 	cfg := s.settings(ctx)
 	var blockers todoBlockerBindings
@@ -554,7 +546,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		if err := checkTodoCreateRetry(ctx, s.listTodoBlockers, t, row, bindings, blockers); err != nil {
 			return "", err
 		}
-		return "Already there, not created again: " + todoLine(t, now, loc), nil
+		return "Already there, not created again: " + saved(t), nil
 	}
 	leader, piece, replenishTurn := false, false, false
 	if kind == db.KindConcern {
@@ -583,9 +575,9 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 	}
 	switch {
 	case duplicate:
-		return "Already there, not created again: " + todoLine(t, now, loc), nil
+		return "Already there, not created again: " + saved(t), nil
 	case kind == db.KindConcern:
-		return "Concern recorded (it stays open until you report its outcome with concern_report): " + todoLine(t, now, loc), nil
+		return "Concern recorded (it stays open until you report its outcome with concern_report): " + saved(t), nil
 	case leader:
 		t, err = s.assignNewDirectionTodo(ctx, t)
 		if err != nil {
@@ -595,12 +587,12 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 			s.recordAutopullReplenishTodoCreated(ctx, self, t.ID)
 		}
 		return "Created under your direction (you supervise it; to have an Agent do it, use task_plan with todo_id " + t.ID +
-			"): " + todoLine(t, now, loc) + reuseHintText("todo_create", s.activeReuseHints(ctx, self, 3)), nil
+			"): " + saved(t) + reuseHintText("todo_create", s.activeReuseHints(ctx, self, 3)), nil
 	case piece:
 		return "Created as a piece of " + t.PartOf + " (to have an Agent do it when its turn comes, use task_plan with todo_id " + t.ID +
-			"): " + todoLine(t, now, loc), nil
+			"): " + saved(t), nil
 	default:
-		return "Created: " + todoLine(t, now, loc) + reuseHintText("todo_create", s.activeReuseHints(ctx, self, 3)), nil
+		return "Created: " + saved(t) + reuseHintText("todo_create", s.activeReuseHints(ctx, self, 3)), nil
 	}
 }
 
@@ -673,13 +665,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 			}
 			return err
 		}},
-		{"waiting_kind", a.WaitingKind, func(v string) error {
-			wk, err := todoWaitingKind(v)
-			if err == nil {
-				e.WaitingKind = &wk
-			}
-			return err
-		}},
+		{"waiting_kind", a.WaitingKind, func(v string) error { wk, err := tododir.WaitingKind(v); e.WaitingKind = &wk; return err }},
 		{"waiting_on", a.WaitingOn, func(v string) error { won := strings.TrimSpace(v); e.WaitingOn = &won; return nil }},
 	} {
 		v, set, err := optionalText(f.raw, f.name)
@@ -719,7 +705,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	e.PartOf, e.After = links.PartOf, links.After
 	changed = changed || !pieces.empty()
 	if !changed && !a.TransferSupervision && a.OutwardReply == nil {
-		return "", errors.New("nothing to change: give title, notes, due, remind, priority, project, audience, direction_id, conversation_id, waiting_kind, waiting_on, part_of, after, transfer_supervision or outward_reply")
+		return "", errors.New(tododir.NotSaved(tododir.UnknownArgs(args, a)) + "nothing to change: give title, notes, due, remind, priority, project, audience, direction_id, conversation_id, waiting_kind, waiting_on, part_of, after, transfer_supervision or outward_reply")
 	}
 	if err := validateTodoWaitingEdit(t.WaitingKind, t.WaitingOn, e); err != nil {
 		return "", err
@@ -755,7 +741,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		}
 		out, _ = s.todoNow(t.ID)
 	}
-	receipt := "Updated: " + todoLine(out, now, loc)
+	receipt := "Updated: " + todoLine(out, now, loc) + tododir.SavedReceipt(s.savedStatus(ctx, out.ID), tododir.UnknownArgs(args, a))
 	if notMoved != "" {
 		receipt += "\n" + notMoved
 	}

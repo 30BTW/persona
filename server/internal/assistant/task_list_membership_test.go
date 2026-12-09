@@ -33,22 +33,22 @@ func TestCoreTaskListFiltersPersonalBeforePaging(t *testing.T) {
 		supplies := e.create("Pick up supplies")
 		personal := e.create("Book an appointment")
 		e.must(http.MethodPatch, "/api/v1/todos/"+personal.ID, `{"item_type":"personal","done":true}`)
-		pieceTool(t, e.s, "conv1", "todo_create", map[string]any{"title": "Release check", "waiting_kind": "external", "waiting_on": "the deploy"})
+		receipt := pieceTool(t, e.s, "conv1", "todo_create", map[string]any{"title": "Release check", "waiting_kind": "external", "waiting_on": "the deploy"})
 		release := mustTodo(t, e.s, "Release check")
 
-		want, counts := []string{release.ID, task.ID.String()}, assistantwire.TaskListCounts{Open: 2}
+		want, counts := []string{release.ID + " waiting", task.ID.String() + " idle"}, assistantwire.TaskListCounts{Open: 2} // the wait reads as saved (#27352)
 		if !checklist {
-			want, counts = []string{release.ID, supplies.ID, task.ID.String()}, assistantwire.TaskListCounts{Open: 3, Closed: 1}
+			want, counts = append(want, supplies.ID+" idle"), assistantwire.TaskListCounts{Open: 3, Closed: 1}
 		}
 		list := decodeTaskReply[assistantwire.TaskList](t, e.must(http.MethodGet, "/api/v1/tasks?limit=3&filter=active", ""))
 		var got []string
 		for _, row := range list.Tasks {
-			got = append(got, row.ID.String())
+			got = append(got, row.ID.String()+" "+string(row.Phase))
 		}
 		slices.Sort(got)
 		slices.Sort(want)
-		if !slices.Equal(got, want) || list.NextCursor != "" || list.Counts != counts {
-			t.Fatalf("checklist %v: Core page = %v %+v, want %v %+v", checklist, got, list.Counts, want, counts)
+		if !slices.Equal(got, want) || list.NextCursor != "" || list.Counts != counts || !bytes.Contains([]byte(receipt), []byte("Status the owner sees: Waiting externally · the deploy")) {
+			t.Fatalf("checklist %v: Core page = %v %+v, want %v %+v; receipt %s", checklist, got, list.Counts, want, counts, receipt)
 		}
 	}
 }

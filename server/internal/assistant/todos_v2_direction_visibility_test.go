@@ -566,7 +566,7 @@ func TestTodoUpdateTransferSupervision(t *testing.T) {
 		s, _ := transferEnv(t)
 		task := onBoxTask(t, s, "work0001", "conv1", false, "Checks pass")
 		mustEditDir(t, s, task.ID, "lead0001")
-		if out := mustUpdateTodo(t, s, "server", "conv1", map[string]any{"id": task.ID, "notes": "checked"}); strings.Contains(out, "\n") {
+		if out := mustUpdateTodo(t, s, "server", "conv1", map[string]any{"id": task.ID, "notes": "checked"}); strings.Count(out, "\n") != 1 || !strings.Contains(out, "\nStatus the owner sees: ") {
 			t.Fatalf("notes update: %q", out)
 		}
 	})

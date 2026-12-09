@@ -89,7 +89,8 @@ func (r *reading) legacyPlace() placement {
 	if p.Section != assistantwire.TodoListSectionTodo {
 		return p
 	}
-	// A gate or blocker fills an otherwise idle row before it is ranked or rolled up to a parent.
+	// A gate, a blocker or the to-do's own external wait fills an otherwise idle row before it is ranked or rolled up
+	// to a parent.
 	switch {
 	case r.f.TodosV2 && r.f.RepoGate != nil:
 		p.Reason = assistantwire.TodoReasonPrOpen
@@ -106,6 +107,10 @@ func (r *reading) legacyPlace() placement {
 		if len(r.f.ActiveBlockers) > 0 {
 			p.blocker = &r.f.ActiveBlockers[0]
 		}
+	case r.f.StartQueuedAt.IsZero() && r.f.ledgerWait() != nil: // a queued start goes on: it reads queued
+		p.wait = r.f.ledgerWait()
+		p.Reason = assistantwire.TodoReasonParked
+		p.Line = line(assistantwire.TodoLineKeyParked, assistantwire.TodoLineArgReason, p.wait.Reason)
 	default:
 		if p.Reason == assistantwire.TodoReasonRest && !r.f.StartQueuedAt.IsZero() {
 			return r.queued(p)

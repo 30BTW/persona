@@ -115,7 +115,7 @@ func TestTodoConversationIDAndWaitingTools(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
 		setSettings(t, e.s, func(v *Settings) { v.Leaders = []string{"dir_a", "dir_b"} })
 		res1, err := e.tool("todo_create", map[string]any{"title": "Self-bound room task", "direction_id": "dir_a", "conversation_id": "self", "waiting_kind": "owner_decision", "waiting_on": "Pick option A or B"})
-		if err != nil || !strings.Contains(res1, "conv conv1") || !strings.Contains(res1, "waiting(owner_decision): Pick option A or B") {
+		if err != nil || !strings.Contains(res1, "conv conv1") || !strings.Contains(res1, "waiting(owner_decision): Pick option A or B") || !strings.Contains(res1, "\nStatus the owner sees: Not started") {
 			t.Fatalf("todo_create self: %s %v", res1, err)
 		}
 		id1 := idIn(t, res1)
@@ -124,13 +124,13 @@ func TestTodoConversationIDAndWaitingTools(t *testing.T) {
 			t.Fatalf("stored #1: %+v", got1)
 		}
 		res2, err := e.tool("todo_create", map[string]any{"title": "Second room task", "direction_id": "dir_b", "conversation_id": "conv1", "waiting_kind": "external", "waiting_on": "Waiting on CI green"})
-		if err != nil {
-			t.Fatalf("todo_create #2: %v", err)
+		if err != nil || !strings.Contains(res2, "\nStatus the owner sees: Waiting externally · Waiting on CI green") { // what the task pages show (#27352)
+			t.Fatalf("todo_create #2: %s %v", res2, err)
 		}
 		id2 := idIn(t, res2)
-		res3, err := e.tool("todo_create", map[string]any{"title": "Other room task", "conversation_id": "conv_other"})
-		if err != nil {
-			t.Fatalf("todo_create #3: %v", err)
+		res3, err := e.tool("todo_create", map[string]any{"title": "Other room task", "conversation_id": "conv_other", "status": "waiting for the deploy"})
+		if err != nil || !strings.Contains(res3, "\nNot saved (this tool has no such field): status.") { // said, never dropped unsaid
+			t.Fatalf("todo_create #3: %s %v", res3, err)
 		}
 		id3 := idIn(t, res3)
 		if _, err := e.tool("todo_create", map[string]any{"title": "Invalid", "waiting_on": "orphan"}); err == nil {
@@ -145,8 +145,8 @@ func TestTodoConversationIDAndWaitingTools(t *testing.T) {
 		if detail, err := e.tool("todo_get", map[string]any{"id": id1}); err != nil || !strings.Contains(detail, "conversation_id: conv1") || !strings.Contains(detail, "waiting: owner_decision — Pick option A or B") {
 			t.Fatalf("todo_get: %s %v", detail, err)
 		}
-		if _, err := e.tool("todo_update", map[string]any{"id": id1, "waiting_on": "Pick option C"}); err != nil {
-			t.Fatalf("todo_update waiting_on: %v", err)
+		if res, err := e.tool("todo_update", map[string]any{"id": id1, "waiting_on": "Pick option C", "state": "waiting"}); err != nil || !strings.Contains(res, "\nStatus the owner sees: Not started\nNot saved (this tool has no such field): state.") {
+			t.Fatalf("todo_update waiting_on: %s %v", res, err)
 		}
 		if got, _ := e.todo(id1); got.WaitingOn != "Pick option C" || got.WaitingKind != db.WaitingKindOwnerDecision {
 			t.Fatalf("after todo_update waiting_on: %+v", got)

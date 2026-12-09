@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -175,7 +176,7 @@ func (p todoPlanIn) edit(e *db.TodoEdit) error {
 		e.ConversationID = &conv
 	}
 	if p.WaitingKind != nil {
-		wk, err := todoWaitingKind(*p.WaitingKind)
+		wk, err := tododir.WaitingKind(*p.WaitingKind)
 		if err != nil {
 			return err
 		}
@@ -232,15 +233,6 @@ func todoPriority(p string) (string, error) {
 func todoAudience(a string) (string, error) {
 	trimmed := strings.TrimSpace(a)
 	if err := db.ValidateTodoAudience(trimmed); err != nil {
-		return "", err
-	}
-	return trimmed, nil
-}
-
-// todoWaitingKind validates an optional to-do waiting_kind: "", "owner_decision", "owner_action", or "external" (#21058).
-func todoWaitingKind(k string) (string, error) {
-	trimmed := strings.TrimSpace(k)
-	if err := db.ValidateTodoWaitingKind(trimmed); err != nil {
 		return "", err
 	}
 	return trimmed, nil

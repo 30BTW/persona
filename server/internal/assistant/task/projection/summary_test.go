@@ -145,3 +145,20 @@ func TestIdleSaysWhy(t *testing.T) {
 		t.Fatalf("working task says why it is idle: %+v", working.Idle)
 	}
 }
+
+// A to-do the assistant saved with an outside wait ("waiting for the deploy") reads on the Tasks page as Waiting with
+// what it waits for, the way the page words it ("Waiting · the deploy"), not as Open.
+func TestSummaryShowsTheRecordedExternalWait(t *testing.T) {
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	facts := todoview.Facts{ID: "todo_release", Title: "Release check", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+		WaitingKind: "external", WaitingOn: "the deploy"}
+	got := Summary("assistant", &facts, todoview.View(facts, now), todoview.Wait(facts, now), false)
+	want := &assistantwire.CoreTaskWait{Kind: assistantwire.TaskWaitKindExternal, Reason: "the deploy"}
+	if got.Phase != assistantwire.CoreTaskPhaseWaiting || got.Idle != nil || !reflect.DeepEqual(got.Wait, want) {
+		t.Fatalf("summary = %+v (wait %+v), want waiting on %+v", got, got.Wait, want)
+	}
+	facts.WaitingKind, facts.WaitingOn = "", ""
+	if open := Summary("assistant", &facts, todoview.View(facts, now), todoview.Wait(facts, now), false); open.Phase != assistantwire.CoreTaskPhaseIdle || open.Wait != nil {
+		t.Fatalf("with no wait recorded: %+v", open)
+	}
+}

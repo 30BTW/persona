@@ -65,6 +65,7 @@ func (r *reading) canonicalPlace() placement {
 	f, state := r.f, r.f.Canonical
 	section := string(state.Section)
 	blocker := -1
+	var ledger *assistantwire.TodoWait // the to-do's own external wait, when only it puts the row in Waiting
 	// Generic bindings record their run status separately from local execution. Only an open, idle local
 	// axis can read from that binding. A persisted local review, wait or close keeps its canonical section.
 	external := f.TodosV2 && f.ExternalRun != nil && state.Lifecycle == "open" && state.ExecutionState == "idle"
@@ -95,8 +96,11 @@ func (r *reading) canonicalPlace() placement {
 		blocker = slices.IndexFunc(f.ActiveBlockers, func(b assistantwire.TodoActiveBlocker) bool {
 			return b.State == assistantwire.TodoBlockerStateActive
 		})
-		if blocker >= 0 || f.BlockerReadFailed {
+		switch {
+		case blocker >= 0 || f.BlockerReadFailed:
 			section = "waiting"
+		case section == "todo" && state.ExecutionState == "idle" && f.StartQueuedAt.IsZero() && f.ledgerWait() != nil:
+			section, ledger = "waiting", f.ledgerWait()
 		}
 	}
 	display := canonicalListSections[section]
@@ -141,6 +145,8 @@ func (r *reading) canonicalPlace() placement {
 		case blocker >= 0:
 			p.blocker = &f.ActiveBlockers[blocker]
 			p.wait = copyWait(BlockerWait(*p.blocker))
+		case ledger != nil:
+			p.wait = ledger
 		case state.Section != "waiting":
 			// The stored blocker graph was unavailable. Keep the established read-error affordance.
 			p.wait = copyWait(f.BlockerWaits[0])

@@ -297,6 +297,17 @@ func canonicalWaitEvidence(f *Facts) (*assistantwire.TodoWait, *assistantwire.To
 }
 
 // copyWait is a row's own copy of a wait the facts carry, so the row never shares the facts' value.
+// ledgerWait is the external wait recorded on open to-do f itself (Facts.WaitingKind), nil when there is none. A wait
+// on the owner (owner_decision, owner_action) is not one: it reaches the owner as an ask, never as Waiting. The text
+// recorded with it is the wait's reason, what the to-do waits for in the words it was saved with ("the deploy"); the
+// moment the wait began is not recorded, so it has no since.
+func (f *Facts) ledgerWait() *assistantwire.TodoWait {
+	if f.WaitingKind != string(assistantwire.TodoJourneyWaitingExternal) || f.closed() {
+		return nil
+	}
+	return &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent, Reason: firstLine(f.WaitingOn)}
+}
+
 func copyWait(w assistantwire.TodoWait) *assistantwire.TodoWait {
 	w.PrBlockers = slices.Clone(w.PrBlockers)
 	return &w

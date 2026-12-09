@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todo/duegroups"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1284,7 +1285,7 @@ func (s *Service) todoRoutes() {
 		}
 		filterConvID := strings.TrimSpace(query.Get("conversation_id"))
 		filterRelatedConvID := strings.TrimSpace(query.Get("related_conversation_id"))
-		filterWaitingKind, err := todoWaitingKind(query.Get("waiting_kind"))
+		filterWaitingKind, err := tododir.WaitingKind(query.Get("waiting_kind"))
 		if err != nil {
 			apierr.WriteCode(w, http.StatusBadRequest, "invalid_todo_waiting_kind", err)
 			return
