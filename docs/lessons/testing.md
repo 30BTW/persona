@@ -531,6 +531,15 @@ limit also cut off that log (#8962, fixed by #8968).
   `panic:`, and count a test the PR renamed by its old and new names. A test that fails only with the patch and is
   already known to be flaky counts as unrelated only when its failure rate, run alone many times on each side, matches.
 
+## A capability test over a shared fake breaks when the fake gains the method (2026-12-09, #27100)
+
+Code that offers a feature only on a store with an optional method (`b.h.Store().(revisionedSettings)`) is tested
+with a store that lacks it. `TestSavedAgentSearchStoreFailuresKeepData` used the root `memStore` as that store; #27013
+gave `platformtest.MemStore`, which `memStore` embeds, a `CompareSetting` for its own tests, and the saved-search book
+then (correctly) served the "store without revision support". Hide a method from a type assertion by wrapping the
+value in a struct that embeds only the interface (`struct{ Store }{&memStore{}}`), not by relying on what a shared
+fake happens to lack.
+
 ## A test type that embeds the database or the Service costs every compile of its package (2026-12-06, #24085)
 
 A struct that embeds a type gets a compiler-written wrapper for each method it promotes, for the struct and for its
