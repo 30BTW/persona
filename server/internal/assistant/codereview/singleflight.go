@@ -153,19 +153,38 @@ func (sf *Singleflight) SetWorktree(fl *Flight, machineID wireids.MachineID, wor
 	}
 	sf.mu.Lock()
 	defer sf.mu.Unlock()
+	newWorktree := fl.startInfo.Worktree == ""
 	if fl.startInfo.MachineID == "" {
 		fl.startInfo.MachineID = machineID
 	}
-	if fl.startInfo.Worktree == "" {
+	if newWorktree {
 		fl.startInfo.Worktree = worktree
 	}
 	if fl.startInfo.CloseAction == "" {
 		fl.startInfo.CloseAction = closeAction
 	}
-	if fl.doneOnce && fl.cleanupInFlight == 0 && !fl.cleanupDone && hasPhysicalResources(fl.startInfo) {
+	if !fl.doneOnce {
+		return assistantwire.CodeReviewStartInfo{}, false
+	}
+	if fl.cleanupInFlight == 0 && !fl.cleanupDone && hasPhysicalResources(fl.startInfo) {
 		fl.cleanupInFlight = 1
 		fl.cleanupFailed = false
 		return fl.startInfo, true
+	}
+	if newWorktree {
+		delta := assistantwire.CodeReviewStartInfo{
+			MachineID:   cmp.Or(machineID, fl.startInfo.MachineID),
+			Worktree:    worktree,
+			CloseAction: cmp.Or(closeAction, fl.startInfo.CloseAction),
+		}
+		if fl.cleanupDone {
+			fl.cleanupDone = false
+			fl.cleanupInFlight = 1
+			fl.cleanupFailed = false
+		} else {
+			fl.cleanupInFlight++
+		}
+		return delta, true
 	}
 	return assistantwire.CodeReviewStartInfo{}, false
 }

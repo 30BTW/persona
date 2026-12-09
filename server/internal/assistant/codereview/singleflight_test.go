@@ -341,3 +341,87 @@ func TestSingleflightLatePublishStartCleansDeltaSessionAndPreservesSetWorktree(t
 		})
 	}
 }
+
+func TestSingleflightSetWorktreeAfterClaimCleanupClaimsOrphanWorktree(t *testing.T) {
+	sf := codereview.NewSingleflight()
+
+	// Case 1: Complete runs before worktree.snapshot returns; a cleanup tick calls ClaimCleanup
+	// while startInfo still has no physical resources (marking cleanupDone=true); then SetWorktree
+	// arrives with the newly created worktree. SetWorktree must re-open cleanup and claim it once.
+	fl, _, _ := sf.Acquire(testReviewKey("wt-after-claim-done"))
+	if _, clean := sf.Complete(fl, assistantwire.CodeReviewResult{Cancelled: "cancelled"}); clean {
+		t.Fatal("Complete with no resources should not claim cleanup")
+	}
+	if _, shouldClean, alreadyDone := sf.ClaimCleanup(fl); shouldClean || !alreadyDone {
+		t.Fatalf("ClaimCleanup with no resources = (%v, %v), want (false, true)", shouldClean, alreadyDone)
+	}
+	if !fl.IsCleanupDone() {
+		t.Fatal("expected cleanupDone=true after empty ClaimCleanup")
+	}
+
+	cleanup, clean := sf.SetWorktree(fl, wireids.MachineID("m1"), "/tmp/wt-late-after-done", assistantwire.CodeReviewCloseSessionClose)
+	if !clean || cleanup.Worktree != "/tmp/wt-late-after-done" || cleanup.MachineID != "m1" || cleanup.CloseAction != assistantwire.CodeReviewCloseSessionClose {
+		t.Fatalf("SetWorktree after ClaimCleanup = (%+v, %v), want orphan worktree cleanup", cleanup, clean)
+	}
+	if fl.IsCleanupDone() {
+		t.Fatal("IsCleanupDone must be false while late SetWorktree cleanup is in flight")
+	}
+
+	// Transient failure during late worktree cleanup must leave it retryable via ClaimCleanup.
+	sf.MarkCleanupResult(fl, false)
+	if fl.IsCleanupDone() {
+		t.Fatal("IsCleanupDone must stay false after failed late worktree cleanup")
+	}
+	retry, retryOK, retryDone := sf.ClaimCleanup(fl)
+	if !retryOK || retryDone || retry.Worktree != "/tmp/wt-late-after-done" {
+		t.Fatalf("ClaimCleanup after failed late SetWorktree cleanup = (%+v, %v, %v)", retry, retryOK, retryDone)
+	}
+	sf.MarkCleanupResult(fl, true)
+	if !fl.IsCleanupDone() {
+		t.Fatal("expected IsCleanupDone=true after retry succeeds")
+	}
+
+	// Subsequent PublishStart from failStart carrying the same worktree must not double-clean.
+	if dup, dupClean := sf.PublishStart(fl, assistantwire.CodeReviewStartInfo{
+		MachineID:   wireids.MachineID("m1"),
+		Worktree:    "/tmp/wt-late-after-done",
+		FailureText: "cancelled",
+		CloseAction: assistantwire.CodeReviewCloseSessionClose,
+	}); dupClean {
+		t.Fatalf("PublishStart double-cleaned worktree already cleaned by SetWorktree: %+v", dup)
+	}
+
+	// Case 2: Late SetWorktree arriving while another cleanup is already in flight must claim delta
+	// cleanup for the worktree and preserve sticky failure semantics until both cleanups finish.
+	fl2, _, _ := sf.Acquire(testReviewKey("wt-while-inflight"))
+	if _, clean := sf.PublishStart(fl2, assistantwire.CodeReviewStartInfo{
+		MachineID:         wireids.MachineID("m1"),
+		ReviewerSessionID: wireids.SessionID("rev-only"),
+		CloseAction:       assistantwire.CodeReviewCloseSessionStop,
+	}); clean {
+		t.Fatal("PublishStart must not claim cleanup while waiter is active")
+	}
+	if _, clean := sf.Complete(fl2, assistantwire.CodeReviewResult{Cancelled: "cancelled"}); !clean {
+		t.Fatal("expected primary session cleanup claim")
+	}
+	delta, deltaClean := sf.SetWorktree(fl2, wireids.MachineID("m1"), "/tmp/wt-delta", assistantwire.CodeReviewCloseSessionStop)
+	if !deltaClean || delta.Worktree != "/tmp/wt-delta" || delta.ReviewerSessionID != "" {
+		t.Fatalf("SetWorktree while cleanup in flight = (%+v, %v), want worktree-only delta", delta, deltaClean)
+	}
+	sf.MarkCleanupResult(fl2, true)
+	if fl2.IsCleanupDone() {
+		t.Fatal("IsCleanupDone must stay false while second cleanup is still in flight")
+	}
+	sf.MarkCleanupResult(fl2, false)
+	if fl2.IsCleanupDone() {
+		t.Fatal("sticky failure must keep IsCleanupDone=false")
+	}
+	retry2, ok2, done2 := sf.ClaimCleanup(fl2)
+	if !ok2 || done2 || retry2.Worktree != "/tmp/wt-delta" || retry2.ReviewerSessionID != "rev-only" {
+		t.Fatalf("expected full retry after sticky failure, got (%+v, %v, %v)", retry2, ok2, done2)
+	}
+	sf.MarkCleanupResult(fl2, true)
+	if !fl2.IsCleanupDone() {
+		t.Fatal("expected cleanupDone=true after retry succeeds")
+	}
+}
