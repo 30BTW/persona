@@ -451,3 +451,42 @@ func TestHasV14FeaturesNestedHolders(t *testing.T) {
 		})
 	}
 }
+
+func TestV14ExprFmtSinglePassNoRescanOrAmplification(t *testing.T) {
+	model := map[string]any{
+		"note":  "see {1}",
+		"other": "secret",
+	}
+	tests := []struct {
+		name string
+		expr string
+		want string
+	}{
+		{
+			name: "literal placeholder in substituted value",
+			expr: `{"$expr":["fmt","{0}: {1}",["get","note"],["get","other"]]}`,
+			want: "see {1}: secret",
+		},
+		{
+			name: "swapped placeholders",
+			expr: `{"$expr":["fmt","{0} {1}","{1}","{0}"]}`,
+			want: "{1} {0}",
+		},
+		{
+			name: "chained placeholders do not amplify exponentially",
+			expr: `{"$expr":["fmt","{0}{0}{0}{0}","{1}{1}{1}{1}","{2}{2}{2}{2}","{3}{3}{3}{3}","{4}{4}{4}{4}","0123456789"]}`,
+			want: strings.Repeat("{1}", 16),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EvalExpr(json.RawMessage(tc.expr), model)
+			if err != nil {
+				t.Fatalf("EvalExpr failed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %q (len=%d), want %q (len=%d)", got, len(fmt.Sprint(got)), tc.want, len(tc.want))
+			}
+		})
+	}
+}

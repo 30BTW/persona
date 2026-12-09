@@ -606,10 +606,14 @@ func evalCall(arr []any, model map[string]any, item any, depth int, budget *int)
 			return "", nil
 		}
 		tpl := exprString(vals[0])
-		for i := 1; i < len(vals); i++ {
-			tpl = strings.ReplaceAll(tpl, "{"+strconv.Itoa(i-1)+"}", exprString(vals[i]))
+		if len(vals) == 1 {
+			return tpl, nil
 		}
-		return tpl, nil
+		pairs := make([]string, 0, (len(vals)-1)*2)
+		for i := 1; i < len(vals); i++ {
+			pairs = append(pairs, "{"+strconv.Itoa(i-1)+"}", exprString(vals[i]))
+		}
+		return strings.NewReplacer(pairs...).Replace(tpl), nil
 	case ExprOpConcat:
 		var b strings.Builder
 		for _, v := range vals {
