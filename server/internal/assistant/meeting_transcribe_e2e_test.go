@@ -244,7 +244,7 @@ func waitLong(t *testing.T, what string, d, every time.Duration, ok func() bool)
 
 // The whole meeting: live lines verbatim and in order (a rogue session's invented replies nowhere, Persona's echo and the
 // role-off sentence in the hub's transcript only, the echo marked), captions before lines; then the final pass, the
-// transcript of record the hub's (the echo marked), the minutes from it without the echo and the audio gone after them.
+// transcript of record the hub's (the echo marked), the minutes from it (Persona's answer, not its echo) and the audio gone.
 func TestHubTranscriptionEndToEnd(t *testing.T) {
 	script := voicetest.Script{Sentences: e2eScript, CaptionNoise: 0.1, Rogue: map[int]int{1: 0}}
 	e := newE2EFixture(t, script)
@@ -355,11 +355,11 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 		t.Fatal("no minutes")
 	}
 	e.minutes.mu.Lock()
-	input := strings.Join(e.minutes.inputs, "\n")
+	persona, input := "〔Persona〕 "+e2eAnswer, strings.Join(e.minutes.inputs, "\n") // Persona's answer goes in as its line (#27480)
 	e.minutes.mu.Unlock()
-	for i, s := range wantFinal {
-		if in := strings.Contains(input, s); in != (i != 4) {
-			t.Errorf("the minutes' input has %q: %v", s, in)
+	for i, s := range wantFinal { // and its echo does not: the fifth sentence, part of that answer, only inside that line
+		if in := strings.Contains(strings.ReplaceAll(input, persona, ""), s); in != (i != 4) || !strings.Contains(input, persona) {
+			t.Errorf("the minutes' input has %q: %v (Persona's line: %v)\n%s", s, in, strings.Contains(input, persona), input)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(e.s.knowledge.Dir(), kb.KindRecording, id, "attachments", "audio")); !os.IsNotExist(err) {
