@@ -57,6 +57,9 @@ struct TodoCalendarMonth: View {
     /// every frame of a scroll).
     @State private var dragging: CalendarDragging?
     @State private var drops = MonthDropHolder()
+    /// An iPad's day listed from its "N more to-dos" (#27122), and the to-do tapped in that list: opened once it closes.
+    @State private var dayListed: Date?
+    @State private var dayListOpens: CalendarEntry?
     private static let space = "todo.calendar.month"
     private static let content = "todo.calendar.monthContent"
 
@@ -242,10 +245,7 @@ struct TodoCalendarMonth: View {
                         }
                     }
                     if fit.more > 0 {
-                        Text(wide ? String(localized: "\(fit.more) more") : "+\(fit.more)")
-                            .font(Theme.Font.label)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, Theme.Space.xs)
+                        morePill(day, mine, shown: fit.shown.count, more: fit.more)
                     }
                 }
             } else {
@@ -265,6 +265,72 @@ struct TodoCalendarMonth: View {
                                  count: mine.filter { !$0.done && !$0.isEvent }.count, events: mine.filter(\.isEvent).count))
         .accessibilityAddTraits(listed ? .isSelected : [])
         .accessibilityIdentifier("todo.calendar.monthDay")
+    }
+
+    // MARK: More than a day shows (#27122)
+
+    /// How many more to-dos a day has than it shows, the pill the axis has ("+N" on a phone, red while one it hides is
+    /// overdue). On a phone part of its day, whose tap opens the day's card with them all; on an iPad a button that lists
+    /// the day in a popover, Show Day at its foot (the web's #27121).
+    @ViewBuilder private func morePill(_ day: Date, _ mine: [CalendarEntry], shown: Int, more: Int) -> some View {
+        let overdue = mine.dropFirst(shown).contains { $0.overdue && !$0.done }
+        if wide {
+            let listed = Binding(get: { dayListed.map { calendar.isDate($0, inSameDayAs: day) } == true },
+                                 set: { if !$0, dayListed.map({ calendar.isDate($0, inSameDayAs: day) }) == true { dayListed = nil } })
+            CalendarMorePill(count: more, overdue: overdue) { dayListed = day }
+                .popover(isPresented: listed) {
+                    dayPopover(day, mine)
+                        .presentationCompactAdaptation(.popover)
+                }
+        } else {
+            CalendarMorePill(count: more, overdue: overdue, narrow: true)
+        }
+    }
+
+    /// An iPad's day listed from its pill: its to-dos as the phone's card orders them (what is still to do first, #26076),
+    /// each ticked or opened here, and Show Day, which opens its day level.
+    private func dayPopover(_ day: Date, _ mine: [CalendarEntry]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.flush) {
+            Text(day.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                .font(Theme.Font.bodyStrong)
+                .padding(.horizontal, Theme.Space.l)
+                .padding(.top, Theme.Space.m)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView(.vertical) {
+                CalendarStackList(entries: mine.sorted(by: TodoCalendar.cardOrder), tick: tick) { e in
+                    // opened once the popover is gone: a page pushed while it closes can be dropped
+                    dayListOpens = e
+                    dayListed = nil
+                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            Button {
+                dayListed = nil
+                pickDay(day, .center)
+            } label: {
+                HStack(spacing: Theme.Space.xxs) {
+                    Text("Show Day [To-dos Calendar]")
+                    ThemedIcon(Theme.Icon.disclosure)
+                        .imageScale(.small)
+                }
+                .font(Theme.Font.captionStrong)
+                .foregroundStyle(Theme.accent)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.l)
+                .padding(.vertical, Theme.Space.s)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("todo.calendar.showDay")
+        }
+        .frame(minWidth: Theme.CalendarGrid.wide / 2, alignment: .leading)
+        .onDisappear {
+            guard let e = dayListOpens else { return }
+            dayListOpens = nil
+            open(e)
+        }
     }
 
     // MARK: The day's card (#21698)

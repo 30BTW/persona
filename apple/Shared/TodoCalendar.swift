@@ -260,29 +260,6 @@ nonisolated enum TodoCalendar {
         date.timeIntervalSince(calendar.startOfDay(for: day)) / 60
     }
 
-    /// The timed entries of one day whose rows overlap, grouped: a row is `minutes` long from its start (a to-do's is
-    /// `Theme.CalendarGrid.rowMinutes`), or until its end when that is later. The axis draws a group of one as its row
-    /// and a larger one folded into its first entry's row, which says how many more (#18857).
-    static func clusters(_ timed: [CalendarEntry], minutes: Double) -> [[CalendarEntry]] {
-        var out: [[CalendarEntry]] = []
-        var group: [CalendarEntry] = []
-        var groupEnd = Date.distantPast
-        for e in timed.sorted(by: drawOrder) {
-            if !group.isEmpty && e.start >= groupEnd {
-                out.append(group)
-                group = []
-            }
-            group.append(e)
-            groupEnd = max(groupEnd, blockEnd(e, minutes: minutes))
-        }
-        if !group.isEmpty { out.append(group) }
-        return out
-    }
-
-    static func blockEnd(_ e: CalendarEntry, minutes: Double) -> Date {
-        max(e.end ?? e.start, e.start.addingTimeInterval(minutes * 60))
-    }
-
     /// The moment a finger held `minutes` into `day` means (#18857, a new to-do there): snapped down to `snap` minutes,
     /// within the day.
     static func slot(day: Date, minutes: Double, snap: Int, calendar: Calendar) -> Date {
@@ -309,29 +286,13 @@ nonisolated enum TodoCalendar {
     /// Where a day without anything on it starts.
     static let morning = 8
 
-    /// Minutes either side of the moment where an hour's label gives way to the now line's, at the default hour's height.
-    static let nowLabelRoom = 15
-
     // MARK: The axis's zoom (#18857)
 
-    /// An hour's height on the axis: the text size's `base` times the zoom it was pinched to, between `least` and `most`
-    /// (or `base`, when the text alone makes an hour taller than `most`).
+    /// An hour's least height on the axis (#27122): the text size's `base` times the zoom it was pinched to, between
+    /// `least` and `most` (or `base`, when the text alone makes an hour taller than `most`).
     static func zoomedHour(_ base: Double, zoom: Double, least: Double, most: Double) -> Double {
         let factor = zoom.isFinite && zoom > 0 ? zoom : 1
         return min(max(base * factor, least), max(most, base))
-    }
-
-    /// The room under 24:00 on the axis (#18857): a line's height (`rowMinutes` at an hour's height `hour`) and a
-    /// margin, so a to-do due as late as 23:59, whose line runs past the day's end, is in sight whole once the axis is
-    /// scrolled to its end.
-    static func axisTail(hour: Double, rowMinutes: Double, margin: Double) -> Double {
-        hour * rowMinutes / 60 + margin
-    }
-
-    /// Where the axis is scrolled while it is pinched: the moment `minutes` that was between the fingers stays `y` below
-    /// the top of the part in sight at an hour's height `hour`, within the day's height past that part (`visible`).
-    static func pinchedScroll(minutes: Double, y: Double, hour: Double, visible: Double) -> Double {
-        min(max(minutes / 60 * hour - y, 0), max(hour * 24 - visible, 0))
     }
 
     // MARK: The month

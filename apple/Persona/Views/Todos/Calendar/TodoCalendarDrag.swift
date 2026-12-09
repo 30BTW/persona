@@ -31,8 +31,9 @@ struct CalendarMoves {
 }
 
 /// Where on a day or week's time axis a dragged to-do would land, from the parts' frames in the timeline's coordinate
-/// space: on the axis its top edge `grab` above the finger, in the day's column under the finger; on a day's All Day
-/// row, all day; nowhere above the row or below the axis.
+/// space: on the axis its top edge `grab` above the finger, in the day's column under the finger, at the time the axis's
+/// layout has there (#27122: through the hours as tall as their lines and the bands); on a day's All Day row, all day;
+/// nowhere above the row or below the axis.
 nonisolated struct TimelineDropMap: Equatable {
     /// The timeline's width, the hours' column at its left, how many days.
     var width: CGFloat = 0
@@ -42,8 +43,8 @@ nonisolated struct TimelineDropMap: Equatable {
     var allDay = CGRect.zero
     var axis = CGRect.zero
     var scrolled: CGFloat = 0
-    /// An hour's height on the axis.
-    var hour: CGFloat = 1
+    /// Where the hours and the bands are on the axis.
+    var layout = CalendarAxis()
 
     nonisolated enum Spot: Equatable {
         case allDay(day: Int)
@@ -61,12 +62,21 @@ nonisolated struct TimelineDropMap: Equatable {
     func spot(_ p: CGPoint, grab: CGFloat) -> Spot? {
         if p.y > axis.maxY { return nil }
         if p.y >= axis.minY {
-            let top = p.y - grab - axis.minY + scrolled
-            return .axis(day: day(p.x), minutes: Double(top / hour) * 60)
+            return .axis(day: day(p.x), minutes: layout.minutes(Double(top(p, grab: grab))))
         }
         if p.y >= allDay.minY { return .allDay(day: day(p.x)) }
         return nil
     }
+
+    /// The band under the top edge of what is held at `p` (a dragged to-do's, `grab` above the finger; a new one's
+    /// place): its first hour, nil off the axis or over an hour.
+    func band(_ p: CGPoint, grab: CGFloat) -> Int? {
+        guard p.y >= axis.minY, p.y <= axis.maxY, let part = layout.part(at: Double(top(p, grab: grab))), part.band else { return nil }
+        return part.id
+    }
+
+    /// How far down the axis the top edge held `grab` above `p` is.
+    private func top(_ p: CGPoint, grab: CGFloat) -> CGFloat { p.y - grab - axis.minY + scrolled }
 
     /// Which way the axis scrolls while a finger is near its top or bottom edge (within `edge`): -1 up, 1 down, 0 not.
     /// Below the axis it keeps going down; over the All Day row it stays.

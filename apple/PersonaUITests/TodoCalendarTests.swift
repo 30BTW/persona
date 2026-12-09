@@ -2,12 +2,12 @@ import XCTest
 
 /// The to-dos' calendar (#2029) against the mock hub, whose to-dos are due today at 10:00, 16:00 and two at 18:00, on a
 /// day in two days and yesterday, and one has no due date: the day, the week and the month show them; a to-do's line
-/// opens it, the two at 18:00 fold into one line that lists them (#18857); a day of the week opens that day; the bar
-/// under the calendar goes back to the list; "+" makes a to-do due on the day shown; a to-do's tick marks it done with
-/// Undo (#18857); a to-do dragged to another time, the All Day row, another day of the week or the month is saved with
-/// Undo on its toast (#2045); the screen's left edge still goes back (#18857); a finger held on an empty hour makes a
-/// new to-do there and two fingers pinch the hours (#18857); at the largest text size the screens come up, the hours
-/// taller. TEST_RUNNER_PERSONA_SHOTS=<dir> also saves the screens (TEST_RUNNER_PERSONA_SHOTS_APPEARANCE names them
+/// opens it, the two at 18:00 each on a line of their own, and a band of empty hours opens on a tap (#27122); a day of
+/// the week opens that day; the bar under the calendar goes back to the list; "+" makes a to-do due on the day shown; a
+/// to-do's tick marks it done with Undo (#18857); a to-do dragged to another time, the All Day row, another day of the
+/// week or the month is saved with Undo on its toast (#2045); the screen's left edge still goes back (#18857); a finger
+/// held on an empty hour makes a new to-do there and two fingers pinch the hours (#18857); at the largest text size the
+/// screens come up, the hours taller. TEST_RUNNER_PERSONA_SHOTS=<dir> also saves the screens (TEST_RUNNER_PERSONA_SHOTS_APPEARANCE names them
 /// light / dark).
 final class TodoCalendarTests: XCTestCase {
     private var app: XCUIApplication!
@@ -28,14 +28,22 @@ final class TodoCalendarTests: XCTestCase {
         XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
         if !calendarSwitch.isSelected { calendarSwitch.tap() }
 
-        // The day: today's to-dos on the axis, the two at 18:00 folded into the first one's line ("and 1 more").
-        let folded = entry("博客迁移到 Astro")
-        XCTAssertTrue(folded.waitForExistence(timeout: 60))
-        XCTAssertTrue(folded.label.hasSuffix("还有 1 项"), folded.label)
-        XCTAssertTrue(entry("检查 PR #42").exists)
+        // The day: today's to-dos on the axis, the two at 18:00 each on a line of its own, one under the other (#27122).
+        let blog = entry("博客迁移到 Astro"), weather = entry("天气 App 发 1.3 版")
+        XCTAssertTrue(blog.waitForExistence(timeout: 60))
+        XCTAssertTrue(weather.exists && entry("检查 PR #42").exists)
+        XCTAssertEqual(weather.identifier, "todo.calendar.entry")
+        XCTAssertGreaterThan(weather.frame.minY, blog.frame.maxY - 1, "18:00's two lines: \(blog.frame) \(weather.frame)")
         XCTAssertTrue(app.descendants(matching: .any)["todo.calendar.strip"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["todo.calendar.undated"].exists)
         shot("calendar-day")
+        // the empty hours are bands; one tapped opens into its hours
+        let bands = app.descendants(matching: .any).matching(identifier: "todo.calendar.band")
+        let hours = app.descendants(matching: .any).matching(identifier: "todo.calendar.hour")
+        XCTAssertGreaterThan(bands.count, 0, "no band of empty hours")
+        let shut = hours.count
+        bands.firstMatch.tap()
+        XCTAssertTrue(wait { hours.count > shut }, "the band did not open: \(hours.count) hours")
 
         // The week (a phone's few days), then its month, whose day opens in the week again; its first day as a day.
         level(.week)
@@ -51,17 +59,12 @@ final class TodoCalendarTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["todo.calendar.strip"].waitForExistence(timeout: 10))
         app.buttons["todo.calendar.today"].tap()
 
-        // The folded line lists its to-dos; one of them opens.
-        XCTAssertTrue(folded.waitForExistence(timeout: 10))
-        folded.tap()
-        let weather = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'todo.calendar.stackEntry' AND label BEGINSWITH %@", "天气 App 发 1.3 版,")).firstMatch
+        // The second of 18:00's lines opens its to-do.
         XCTAssertTrue(weather.waitForExistence(timeout: 10))
-        shot("calendar-folded")
         weather.tap()
         XCTAssertTrue(app.switches["todo.plan.due"].waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(folded.waitForExistence(timeout: 10))
+        XCTAssertTrue(weather.waitForExistence(timeout: 10))
 
         // The bar under the calendar goes back to the list; the switch brings the calendar back, still on the day.
         app.descendants(matching: .any)["todo.calendar.undated"].tap()
@@ -385,10 +388,14 @@ final class TodoCalendarTests: XCTestCase {
             XCTAssertTrue(undo.waitForNonExistence(timeout: 10), "\(what): the toast stayed")
         }
 
-        // The day: two hours later (the block's top edge moves with the finger, snapped to the quarter hour).
+        // The day: onto 16:00's line (the block's top edge moves with the finger, at the quarter hour the folded axis
+        // has there, #27122).
         ready()
-        drag(review, to: review.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 2 * Self.hour)))
-        expectSaved("day", at: cal.date(byAdding: .hour, value: 2, to: ten))
+        let four = entry("排查 /orders 接口变慢")
+        XCTAssertTrue(four.exists)
+        drag(review, to: review.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: four.frame.minY - review.frame.minY)))
+        expectSaved("day", at: cal.date(byAdding: .hour, value: 6, to: ten))
 
         // The All Day row: due today, all day.
         ready()
@@ -399,9 +406,11 @@ final class TodoCalendarTests: XCTestCase {
         drag(review, to: row)
         expectSaved("all-day", day: dayKey(ten))
 
-        // Held near the axis's bottom edge it scrolls on: it lands well after the hour under the finger. Last on the day:
-        // the week opens scrolled to its morning again.
+        // Held near the axis's bottom edge it scrolls on: it lands well after the hour under the finger. The bands
+        // opened first, so the axis is taller than the screen. Last on the day: the week opens scrolled to its morning
+        // again.
         if !before {
+            openBands()
             ready()
             let bar = app.descendants(matching: .any)["todo.calendar.undated"]
             XCTAssertTrue(bar.exists)
@@ -553,8 +562,7 @@ final class TodoCalendarTests: XCTestCase {
         if !calendar.isSelected { calendar.tap() }
         XCTAssertTrue(app.descendants(matching: .any)["todo.calendar.strip"].firstMatch.waitForExistence(timeout: 15))
         // an hour taller with the text (#18857), so a to-do's line holds a line of it
-        let hourRow = app.descendants(matching: .any).matching(identifier: "todo.calendar.hour").firstMatch
-        XCTAssertGreaterThan(hourRow.frame.height, Self.hour * 1.2, "the hours at the largest text size")
+        XCTAssertGreaterThan(shortestHour(), Self.hour * 1.2, "the hours at the largest text size")
         shot("large-day")
         for (step, id) in [(Level.week, "todo.calendar.dayHeader"), (.month, "todo.calendar.monthDay"), (.year, "todo.calendar.yearMonth")] {
             level(step)
@@ -577,7 +585,9 @@ final class TodoCalendarTests: XCTestCase {
         XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
         if !calendarSwitch.isSelected { calendarSwitch.tap() }
         XCTAssertTrue(entry("检查 PR #42").waitForExistence(timeout: 60))
-        let slot = try emptyHour()
+        // the empty hours open from their bands (#27122): a held finger means nothing on a band
+        openBands()
+        let (slot, next) = try emptyHour()
         let title = app.textFields["todo.calendar.newTitle"]
         slot.tap()
         XCTAssertFalse(title.waitForExistence(timeout: 2), "a tap made a new to-do")
@@ -590,17 +600,16 @@ final class TodoCalendarTests: XCTestCase {
         app.buttons["sheet-close"].firstMatch.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 10))
 
-        slot.press(forDuration: 0.8, thenDragTo: slot.withOffset(CGVector(dx: 0, dy: Self.hour)), withVelocity: .slow,
-                   thenHoldForDuration: 0.5)
+        slot.press(forDuration: 0.8, thenDragTo: next, withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertTrue(title.waitForExistence(timeout: 10), "no New To-Do; trace: \(trace())")
         let second = try XCTUnwrap(made(), "trace: \(trace())")
         XCTAssertEqual(second.timeIntervalSince(first), 60 * 60, "trace: \(trace())")
         app.buttons["sheet-close"].firstMatch.tap()
     }
 
-    /// A to-do due as late as 23:59 (#18857, the owner's report from a phone): its line runs past the day's end, and
-    /// the axis scrolled to its end shows it whole above the bar under it, with no pull past the end; on the day and a
-    /// phone's few days.
+    /// A to-do due as late as 23:59 (#18857, the owner's report from a phone): its line is in the day's last hour
+    /// (#27122), and the axis scrolled to its end shows it whole above the bar under it, with no pull past the end; on
+    /// the day and a phone's few days.
     @MainActor func testALateToDoScrollsIntoSightWhole() throws {
         guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
             throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
@@ -716,8 +725,9 @@ final class TodoCalendarTests: XCTestCase {
         XCTAssertEqual(springboard.alerts.count + app.alerts.count, 0, "a prompt came up:\n\(springboard.debugDescription)")
     }
 
-    /// The axis pinched (#18857): together, the hours are at their shortest (40 pt); apart, taller, and kept on the device
-    /// (the next launch opens with them). Launched without the zoom other tests start from.
+    /// The axis pinched (#18857): together, the hours are at their shortest (40 pt, #27122: the least an hour takes);
+    /// apart, taller, and kept on the device (the next launch opens with them). Launched without the zoom other tests
+    /// start from.
     @MainActor func testPinchZoomsTheAxis() throws {
         guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
             throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
@@ -736,14 +746,14 @@ final class TodoCalendarTests: XCTestCase {
         let axis = try XCTUnwrap(app.scrollViews.containing(.any, identifier: "todo.calendar.axis").allElementsBoundByIndex
             .min { $0.frame.height < $1.frame.height })
         axis.pinch(withScale: 0.2, velocity: -2)
-        XCTAssertEqual(hourRow.frame.height, 40, accuracy: 1, "together: the shortest hour")
+        XCTAssertEqual(shortestHour(), 40, accuracy: 1, "together: the shortest hour")
         axis.pinch(withScale: 2.5, velocity: 2)
-        let apart = hourRow.frame.height
+        let apart = shortestHour()
         XCTAssertGreaterThan(apart, 70, "apart: taller")
         shot("pinched")
         app.terminate()
         open()
-        XCTAssertEqual(hourRow.frame.height, apart, accuracy: 1, "kept on the device")
+        XCTAssertEqual(shortestHour(), apart, accuracy: 1, "kept on the device")
     }
 
     /// Up and down the levels (#18857, as the system Calendar): the day's Back goes to its month, the month's to its
@@ -911,9 +921,10 @@ final class TodoCalendarTests: XCTestCase {
         return sheet.waitForExistence(timeout: 20)
     }
 
-    /// An hour on the axis (`Theme.CalendarGrid.hour`), and where a month day's first line is from its top (its date and
-    /// the Chinese calendar's day in `Theme.Size.wellS`, under `Theme.Space.xs`, then half a line).
-    private static let hour: CGFloat = 52
+    /// The least an hour takes on the axis (`Theme.CalendarGrid.hour`, #27122), and where a month day's first line is
+    /// from its top (its date and the Chinese calendar's day in `Theme.Size.wellS`, under `Theme.Space.xs`, then half a
+    /// line).
+    private static let hour: CGFloat = 40
     private static let monthFirstLine: CGFloat = 44
 
     /// Launches the app paired with the mock on the to-dos page, in Simplified Chinese and the run's appearance
@@ -987,22 +998,42 @@ final class TodoCalendarTests: XCTestCase {
 
     /// The middle of an hour wholly in sight with no to-do on it or the hour after, at least an hour under the All Day
     /// row and the hour after in sight too: held within a finger of the axis's top or bottom edge, the axis scrolls
-    /// (as a carried to-do does), and the time under the finger moves with it. In the day's column.
-    @MainActor private func emptyHour() throws -> XCUICoordinate {
+    /// (as a carried to-do does), and the time under the finger moves with it. In the day's column; and the same place
+    /// in the hour after (#27122: hours are not all as tall).
+    @MainActor private func emptyHour() throws -> (XCUICoordinate, XCUICoordinate) {
         let allDay = app.staticTexts["全天"].firstMatch
         let bar = app.descendants(matching: .any)["todo.calendar.undated"]
         XCTAssertTrue(allDay.waitForExistence(timeout: 10) && bar.exists)
         let top = allDay.frame.maxY, bottom = bar.frame.minY - Self.hour
-        let taken = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier IN {'todo.calendar.entry', 'todo.calendar.stack'}"))
-            .allElementsBoundByIndex.map(\.frame)
+        let taken = app.descendants(matching: .any).matching(identifier: "todo.calendar.entry").allElementsBoundByIndex.map(\.frame)
         let hours = app.descendants(matching: .any).matching(identifier: "todo.calendar.hour").allElementsBoundByIndex.map(\.frame)
-        let free = try XCTUnwrap(hours.first { h in
-            let both = CGRect(x: h.minX, y: h.minY, width: h.width, height: h.height * 2)
-            return h.minY >= top + Self.hour && both.maxY <= bottom && !taken.contains { $0.intersects(both) }
+            .sorted { $0.minY < $1.minY }
+        let i = try XCTUnwrap(hours.indices.dropLast().first { i in
+            let h = hours[i], next = hours[i + 1]
+            let both = CGRect(x: h.minX, y: h.minY, width: h.width, height: next.maxY - h.minY)
+            return abs(next.minY - h.maxY) < 1 && h.minY >= top + Self.hour && both.maxY <= bottom
+                && !taken.contains { $0.intersects(both) }
         }, "no empty hour in sight: \(hours) taken \(taken)")
-        return app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: free.minX + free.width * 0.6, dy: free.minY + free.height * 0.6))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ h: CGRect) -> XCUICoordinate { origin.withOffset(CGVector(dx: h.minX + h.width * 0.6, dy: h.minY + h.height * 0.6)) }
+        return (at(hours[i]), at(hours[i + 1]))
+    }
+
+    /// Every band of empty hours opened (#27122), one tap each.
+    @MainActor private func openBands() {
+        let bands = app.descendants(matching: .any).matching(identifier: "todo.calendar.band")
+        for _ in 0..<8 where bands.count > 0 {
+            let n = bands.count
+            bands.firstMatch.tap()
+            XCTAssertTrue(wait { bands.count < n }, "a band did not open")
+        }
+        XCTAssertEqual(bands.count, 0, "bands left")
+    }
+
+    /// The shortest hour on the axis (#27122: an hour with a line or two, or one opened from a band, takes the least).
+    @MainActor private func shortestHour() -> CGFloat {
+        app.descendants(matching: .any).matching(identifier: "todo.calendar.hour").allElementsBoundByIndex
+            .map(\.frame.height).filter { $0 > 0 }.min() ?? 0
     }
 
     /// Held still, then carried slowly to `target` and held there a moment before it is let go.

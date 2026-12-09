@@ -283,8 +283,9 @@ struct TodoCalendarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Today's taps: the axis scrolls back to the moment even when today is already shown.
     @State private var todayTaps = 0
-    /// Where the day's or the week's axis is scrolled, shared by its pages (#18857): a day turned in keeps the hours.
-    @State private var axisY: CGFloat?
+    /// The time at the top of the day's or the week's axis, shared by its pages (#18857): a day turned in keeps the
+    /// hours (a time, as each day folds its own empty hours, #27122).
+    @State private var axisAt: Double?
     /// The day level last shown, a day or a few days (a week on an iPad): what a day picked in the month opens in.
     @StoredValue("todos.calendar.dayLevel") private var dayLevel = TodoCalendarMode.day
     /// A phone's month, Stacked and Compact (#21698): a day tapped opens its card, which lists it whole.
@@ -477,7 +478,7 @@ struct TodoCalendarView: View {
                     TodoCalendarTimeline(
                         days: [day], entries: TodoCalendar.on(day, entries, calendar: calendar),
                         narrow: false, showsDayHeader: false, open: openEntry, pickDay: { go(to: $0) }, add: addAt,
-                        moves: moves, tick: tickEntry, refocus: todayTaps, axisY: $axisY, leads: i == 0,
+                        moves: moves, tick: tickEntry, refocus: todayTaps, axisAt: $axisAt, leads: i == 0,
                         holdPage: { pageHeld = $0 })
                 }
             }
@@ -494,7 +495,7 @@ struct TodoCalendarView: View {
                     TodoCalendarTimeline(
                         days: TodoCalendar.days(.week, anchor: around, calendar: calendar, compact: compact), entries: entries,
                         narrow: false, showsDayHeader: true, open: openEntry, pickDay: { show(.day, $0) }, add: addAt,
-                        moves: moves, tick: tickEntry, refocus: todayTaps, axisY: $axisY, leads: i == 0,
+                        moves: moves, tick: tickEntry, refocus: todayTaps, axisAt: $axisAt, leads: i == 0,
                         holdPage: { pageHeld = $0 })
                 }
             }

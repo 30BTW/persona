@@ -8099,6 +8099,42 @@
       },
       "extractionState": "manual"
     },
+    "%lld more to-dos [To-dos Calendar]": {
+      "comment": "The to-dos calendar's pill: how many more to-dos an hour, a day's All Day row or a day of the month has than it shows; a tap shows them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more to-do"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more to-dos"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他 %lld 件のToDo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %lld 条待办"
+          }
+        }
+      }
+    },
     "%lld Picked": {
       "localizations": {
         "en": {
@@ -134456,6 +134492,30 @@
         }
       }
     },
+    "Overdue %@ [To-dos Calendar]": {
+      "comment": "The end of an overdue to-do's line on the calendar's day: when it was due, in red.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overdue %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限切れ %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已逾期 %1$@"
+          }
+        }
+      }
+    },
     "Page HTML [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -134797,6 +134857,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "按标题搜索任务"
+          }
+        }
+      }
+    },
+    "Show %@ [To-dos Calendar]": {
+      "comment": "VoiceOver: a band of empty hours on the calendar's day, folded; opens them. The argument is the hours, as 0:00–9:00.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开 %1$@"
           }
         }
       }

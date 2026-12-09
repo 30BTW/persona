@@ -829,12 +829,31 @@ nonisolated enum Theme {
     /// The to-dos' calendar (#2029, docs/assistant/todos.md "Calendar"): its time axis, its columns and how a to-do's
     /// block is drawn on it.
     enum CalendarGrid {
-        /// An hour on the time axis at the default text size and zoom: a to-do's line takes half of one. It grows with
-        /// the text (#18857), so a line keeps a whole line of it, and is pinched in or out between `hourLeast` (which
-        /// grows with the text too) and `hourMost`.
-        static let hour: CGFloat = 52
-        static let hourLeast: CGFloat = 40
+        /// The least an hour of the time axis takes at the default text size and zoom (#27122, the web's 40 px), and
+        /// the height of each hour of an opened band. It grows with the text (#18857) and is pinched taller, up to
+        /// `hourMost`.
+        static let hour: CGFloat = 40
         static let hourMost: CGFloat = 150
+        /// A to-do's line on the axis (#27122): this far from its top to the next line's top, `Space.xxs` of it between
+        /// them; `linePad` above an hour's first line and below its last. They grow with the text, so a line keeps a
+        /// whole line of it.
+        static let lineStep: CGFloat = 26
+        static let linePad: CGFloat = 3
+        /// A run of empty hours folded into one band (#27122), its hatch's lines this far apart; held over it this long,
+        /// a dragged to-do or a new one's place opens it.
+        static let band: CGFloat = 20
+        static let bandHatch: CGFloat = 7
+        static let bandOpensAfter: Duration = .milliseconds(500)
+        /// The moment's hour has this much more room, its line in the middle of it, between the line before it and the
+        /// line after it.
+        static let nowRoom: CGFloat = 10
+        /// How near the moment's line, or a dragged to-do's time, an hour's label gives way to its time.
+        static let labelRoom: CGFloat = 13
+        /// At most this many to-dos an hour of a day shows, and a day's All Day row (a week's day: `allDayWeekLines`):
+        /// past it, one fewer and the pill that says how many more (#27122).
+        static let hourLines = 6
+        static let allDayLines = 6
+        static let allDayWeekLines = 3
         /// The column of hours at the left of a day: "09:00", "11:00 AM" and the now line's "2:20 PM" fit.
         static let gutter: CGFloat = 60
         /// The same on a phone's week, whose seven columns need the room: the hours alone, and the moment's "14:20".
@@ -863,13 +882,11 @@ nonisolated enum Theme {
         /// Where a new to-do's time snaps to under a finger held on the empty axis, in minutes (#18857), a haptic tick
         /// at each.
         static let snapMinutes = 15
-        /// A to-do's row on the axis (#18857): half an hour high, as the system Calendar draws a reminder, so two half an
-        /// hour apart sit one above the other; those whose rows would overlap fold into one. Hit as a finger's row
-        /// (`tapTargetOutset`), not drawn as one.
+        /// The least time one of the phone's events takes on the axis (#18857): shorter ones are as long, so events
+        /// that start this close sit side by side.
         static let rowMinutes: Double = 30
-        /// The All Day row of a day: its entries in this many columns, at most `allDayRows` rows before "N more".
+        /// The All Day row of a day where the calendar is wide: its entries in this many columns (a phone's, one).
         static let allDayColumns = 2
-        static let allDayRows = 2
         /// The moment's line across a week's other days: faint, the full line on today's.
         static let nowElsewhere: Double = 0.3
         /// How far a finger moves sideways before the pages follow it (an up-and-down move is the axis's scroll).

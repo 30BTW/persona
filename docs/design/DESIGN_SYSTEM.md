@@ -2174,6 +2174,8 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   independently of `assistant_model_pick`. The sheet refreshes every catalog on pull-to-refresh; the composer's effective label redraws
   from fresh hub answers and Model Settings/assistant snapshots, never from a per-second transcript-revision poll. No new token, style, component or navigation pattern.
 
+- **The to-dos calendar's "N more" pill** (iOS `CalendarMorePill`, #27122; the web's #27121): one look wherever the calendar shows fewer to-dos than a place holds (an hour past six lines, the All Day row past six on a day or three on a week's day, a month's day past three): "N more to-dos" and a chevron in `labelMedium`, the accent on its tint (`CalendarGrid.tint`) in a capsule, red (`Theme.danger` on its tint) while one it hides is overdue; "+N" where that does not fit (a phone's month). It replaces the grey "and N more", "N more" and "+N". A button that shows them in place (the axis, the All Day row) or lists the day (an iPad's month); on a phone's month it is part of the day, whose tap opens the day's card. Why a new component: the grey words were missed (to-dos looked lost), and one shape on every place says the same thing.
+
 ### 3.9 Empty states
 
 **Web skill ZIP import** (#5478): the advanced Settings › Assistant › Skills group reuses `Group`, `Row`,
@@ -2570,7 +2572,8 @@ still opens it directly (principle 2).
 | Hold a to-do on the calendar | after 0.35 s held still it follows the finger (a pointer: once it moves) to another time, day or All Day row; saved on release with Undo in the toast; "Change Due Date…" for VoiceOver (`docs/assistant/todos.md`, "Calendar") |
 | Swipe sideways on the calendar (iOS) | the day, a phone's few days and an iPad's week follow the finger and settle on a page; the week's strip turns a week; the month scrolls up and down instead; never from the screen's left edge, which stays the system's Back on the pushed To-dos page (#18857) |
 | Hold an empty hour on the calendar (iOS) | after 0.35 s held still (a pointer too) "New To-Do" appears, ringed in the accent, its time in the hours' column, and follows the finger a quarter hour at a time with a selection tick each; New To-Do opens due where it is let go. A tap there makes nothing; a hold on a to-do picks it up; VoiceOver: each hour's "New To-Do" action (#18857) |
-| Pinch the calendar's hours (iOS) | the day's and the few days' hours grow or shrink about the fingers, 40–150 pt an hour, kept per device; the pages hold still meanwhile (#18857) |
+| Pinch the calendar's hours (iOS) | the least an hour of the day and the few days takes (and an opened band's hours) grows or shrinks about the fingers, 40–150 pt, kept per device; the pages hold still meanwhile (#18857, #27122) |
+| Tap a band of empty hours on the calendar (iOS) | the run of empty hours folded into one hatched band opens into its hours until another day is shown; a dragged to-do or a new one's place held over it half a second opens it too; VoiceOver: the band is a button, "Show 0:00–9:00" (#27122) |
 | Go up or down a level of the calendar (iOS) | the month opens out of its place in the year, a day out of its place in the month (`Theme.Motion.layout`), and closes back into it going up; a fade under Reduce Motion (#18857) |
 | Long press / trailing swipe on an extension's row or tile | its extra actions (`.extensionRowActions`, UI version 6): the menu has them all, usual ones first and destructive ones red and last; the swipe has those marked `swipe`, the destructive one at the edge, never run by a full swipe; one with `confirm` asks in an alert with Cancel; VoiceOver has them as the row's actions |
 
