@@ -223,10 +223,11 @@ func (k *asker) look(ctx context.Context) {
 }
 
 // voiceAnswerable: ix is a question voice can answer (docs/assistant/voice.md "Questions and cards"): not one with fields to fill in or a
-// secret to type, a preview to review, a sender identity or outbound text to confirm, or duplicate answer keys.
+// secret to type, a preview to review (the question's body or an option's), a sender identity or outbound text to confirm, or
+// duplicate answer keys.
 func voiceAnswerable(ix proto.Interaction) bool {
 	return ix.Kind == proto.IxQuestion && len(ix.Questions) > 0 && len(ix.Fields) == 0 && !ix.Secret &&
-		!ix.HasQuestionBody() && !requiresScreenConfirm(ix) && !proto.HasDuplicateQuestionText(ix.Questions)
+		!ix.HasQuestionBody() && !ix.HasOptionPreview() && !requiresScreenConfirm(ix) && !proto.HasDuplicateQuestionText(ix.Questions)
 }
 
 // next asks the next question waiting, when none is being asked.

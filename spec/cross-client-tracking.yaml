@@ -1530,3 +1530,36 @@ items:
         - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
         - harmony/entry/src/main/ets/core/AgentSharing.ts
+  - id: question-option-previews
+    title: Question option previews from Claude Code's AskUserQuestion
+    priority: P2
+    kind: feature
+    client_changes:
+      - Decode the optional additive `questions[].options[].preview` on question interactions.
+      - Show each preview under its option as monospace plain text with its lines and indentation kept, folded when long, outside the option's answer control so reading it never answers.
+    impact: Without it a question whose options are mockups or snippets arrives without them, and the owner chooses without seeing what the options are.
+    rollout: Additive wire field with no feature flag; clients that do not know it keep showing labels and descriptions. Questions with previews offer no one-tap notification answer.
+    clients:
+      server:
+        status: shipped
+        note: "`proto.QuestionOption.Preview`; the Claude Code hook decodes it and the T3 Code bridge copies it; `OneTapQuestion` excludes questions with previews (#27102)."
+      web:
+        status: shipped
+        note: "`QuestionCard` draws each preview under its option with the question body's well and fold (`web/src/views/chat/Interactions.tsx`, #27102)."
+      ios:
+        status: gap
+        note: Ignores the field; the question card shows labels and descriptions only.
+      android:
+        status: gap
+        note: Ignores the field; the question card shows labels and descriptions only.
+      harmony:
+        status: gap
+        note: Ignores the field; the question card shows labels and descriptions only.
+    exit_bar: Every client shows an option's preview under it, lines kept and folded when long, without making the preview an answer control.
+    evidence:
+      issues: [27102]
+      paths:
+        - server/internal/proto/interaction.go
+        - server/internal/node/t3codebridge_questions.go
+        - web/src/views/chat/Interactions.tsx
+        - docs/protocol/protocol.md

@@ -319,7 +319,8 @@ func t3codeInteraction(sessionID string, questions []t3codeQuestion) *proto.Inte
 		}
 		for _, o := range q.Options {
 			if l := strings.TrimSpace(o.Label); l != "" {
-				pq.Options = append(pq.Options, proto.QuestionOption{Label: l, Description: strings.TrimSpace(o.Description)})
+				// The preview as given, as the hook's card carries it: its lines and indentation are a mockup's columns.
+				pq.Options = append(pq.Options, proto.QuestionOption{Label: l, Description: strings.TrimSpace(o.Description), Preview: o.Preview})
 			}
 		}
 		ix.Questions = append(ix.Questions, pq)

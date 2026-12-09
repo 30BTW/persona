@@ -1118,7 +1118,10 @@ export interface Question {
   recommend?: string;
   multi_select?: boolean;
   /** Missing or null for a question asked in free text (Codex request_user_input; a Go nil slice, #1573). */
-  options?: { label: string; description?: string; action?: "defer" | (string & {}) }[] | null;
+  options?: { label: string; description?: string; action?: "defer" | (string & {});
+    /** What the option would look like, as the asker drew it (Claude Code's AskUserQuestion `preview`): plain text
+     *  shown whole in monospace under the option. Absent from an older hub and when the asker gave none. */
+    preview?: string }[] | null;
 }
 
 export interface DialogOption {

@@ -638,7 +638,7 @@ Titles, goals, progress, recent turns, card questions, and Agent titles go insid
 ### 4.7 Questions and cards
 
 - **Source**: opening `GET /api/v1/interactions`, then `interaction` / `interaction_resolved`; bound target only.
-- **Voice-answerable**: `kind == question`, has `questions`, no `fields`, not `secret`. Other cards get one sentence asking the user to tap.
+- **Voice-answerable**: `kind == question`, has `questions`, no `fields`, not `secret`, and nothing to look at first: no question body and no option `preview` (`voiceAnswerable`). Other cards get one sentence asking the user to tap.
 - **Ask**:
   - One card, oldest first; multiple questions one at a time.
   - Fill `ask.md` directly with structured title, question, option names, multi-select. **Do not use `QuestionText`**: it includes descriptions and typing instructions such as "reply with a number", and truncation may omit final options.

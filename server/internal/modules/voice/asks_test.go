@@ -78,27 +78,35 @@ func TestAskAQuestionByVoice(t *testing.T) {
 	}
 }
 
-func TestVoiceQuestionWithBodyNeedsScreenReview(t *testing.T) {
-	hub := agentHub(t)
-	hub.sessions["a1"].status = "working"
-	up := boundUpstream(t, false)
-	pl := testPlugin(t, liveProvider(up), hub.server(t))
-	a := dialApp(t, pl, boundStart("a1", nil), http.Header{extwire.HeaderLang: {"en"}})
-	a.until(ofType("ready"))
-	hub.subscribed("a1")
+// A question with something to look at first, its body or an option's preview, is said by its kind only: voice never
+// asks or answers it.
+func TestVoiceQuestionWithPreviewNeedsScreenReview(t *testing.T) {
+	const question = "Approve the draft?"
+	for name, q := range map[string]proto.Question{
+		"body":           {Question: question, Body: "**Draft wording**", BodyFormat: "markdown", Options: []proto.QuestionOption{{Label: "Wait"}}},
+		"option preview": {Question: question, Options: []proto.QuestionOption{{Label: "Wait"}, {Label: "Send", Preview: "Draft wording v2"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub := agentHub(t)
+			hub.sessions["a1"].status = "working"
+			up := boundUpstream(t, false)
+			pl := testPlugin(t, liveProvider(up), hub.server(t))
+			a := dialApp(t, pl, boundStart("a1", nil), http.Header{extwire.HeaderLang: {"en"}})
+			a.until(ofType("ready"))
+			hub.subscribed("a1")
 
-	const question, body = "Approve the draft?", "**Draft wording**"
-	hub.raise(proto.Interaction{ID: "ix_review", MachineID: "m", SessionID: "a1", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: question, Body: body, BodyFormat: "markdown", Options: []proto.QuestionOption{{Label: "Wait"}}}}})
-	announced := content(up.nextMatch(saying("a question to answer on the screen")))
-	if strings.Contains(announced, question) || strings.Contains(announced, body) {
-		t.Fatalf("voice announced a question that needs screen review: %q", announced)
-	}
-	a.mu.Lock()
-	asked := a.types["ask"]
-	a.mu.Unlock()
-	if asked || len(hub.resolutions()) != 0 {
-		t.Fatalf("voice asked or resolved a question that needs screen review: ask=%t resolutions=%+v", asked, hub.resolutions())
+			hub.raise(proto.Interaction{ID: "ix_review", MachineID: "m", SessionID: "a1", Kind: proto.IxQuestion, Questions: []proto.Question{q}})
+			announced := content(up.nextMatch(saying("a question to answer on the screen")))
+			if strings.Contains(announced, question) || strings.Contains(announced, "Draft wording") {
+				t.Fatalf("voice announced a question that needs screen review: %q", announced)
+			}
+			a.mu.Lock()
+			asked := a.types["ask"]
+			a.mu.Unlock()
+			if asked || len(hub.resolutions()) != 0 {
+				t.Fatalf("voice asked or resolved a question that needs screen review: ask=%t resolutions=%+v", asked, hub.resolutions())
+			}
+		})
 	}
 }
 

@@ -69,7 +69,7 @@ func (ix Interaction) AskedWithoutWaiting() bool { return ix.ToolName == "ask_us
 // checks it beside this. False otherwise.
 func (ix Interaction) OneTapQuestion() (Question, bool) {
 	if ix.Kind != IxQuestion || ix.ToolName == "persona_session_review" || len(ix.Questions) != 1 || len(ix.Fields) > 0 || len(ix.Questions[0].Options) == 0 ||
-		len(ix.ContextView) > 0 || ix.HasQuestionBody() || ix.Private || ix.cannotUndo() {
+		len(ix.ContextView) > 0 || ix.HasQuestionBody() || ix.HasOptionPreview() || ix.Private || ix.cannotUndo() {
 		return Question{}, false
 	}
 	return ix.Questions[0], true
@@ -78,6 +78,14 @@ func (ix Interaction) OneTapQuestion() (Question, bool) {
 // HasQuestionBody reports whether the card carries a non-blank preview to read before answering.
 func (ix Interaction) HasQuestionBody() bool {
 	return slices.ContainsFunc(ix.Questions, func(q Question) bool { return strings.TrimSpace(q.Body) != "" })
+}
+
+// HasOptionPreview reports whether an option of the card shows what it would look like (QuestionOption.Preview):
+// like a body, something to look at before answering, so a notification's one tap does not answer it.
+func (ix Interaction) HasOptionPreview() bool {
+	return slices.ContainsFunc(ix.Questions, func(q Question) bool {
+		return slices.ContainsFunc(q.Options, func(o QuestionOption) bool { return strings.TrimSpace(o.Preview) != "" })
+	})
 }
 
 // WithoutQuestionBodies removes manager-owned previews at an untrusted interaction ingress.
@@ -103,6 +111,10 @@ type QuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
 	Action      string `json:"action,omitempty"` // Optional triage intent; empty means a normal answer.
+	// Preview is what the option would look like (a mockup, a snippet, a config), as the asker drew it: Claude Code's
+	// AskUserQuestion `preview`, which T3 Code passes on too. Plain text the clients show whole, in monospace, under the
+	// option; absent when the asker gave none.
+	Preview string `json:"preview,omitempty"`
 }
 
 type Question struct {

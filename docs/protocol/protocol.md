@@ -1682,7 +1682,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "format":"markdown",       // optional script-ask opt-in: iOS and web draw summary / question text with the reply Markdown renderer; absent keeps literal text
  "created_at":"…","expires_at":"…","tool_name":"AskUserQuestion","tool_use_id":"…",
  "questions":[{"question":"…","body":"…","body_format":"markdown","header":"…","multi_select":false,
-               "options":[{"label":"…","description":"…"}]}],   // question
+               "options":[{"label":"…","description":"…","preview":"…"}]}],   // question
  "plan":"markdown",                                              // plan
  "review_report":"prioritized findings with file/line evidence", // question with tool_name "persona_session_review" (#1808), omitted otherwise
  "review_count":2,                                              // that review's finding count, parsed from its marker; omitted when unknown
@@ -1738,6 +1738,16 @@ its key, and notifications and expired to-dos use the headline for their questio
 format travel with the saved interaction. Channels and expired to-do notes can show a bounded plain-text excerpt.
 The manager accepts these fields through its own `ask_user` admission path and strips both fields from
 runtime, node, and hub or extension bridge cards.
+
+### Option previews
+
+An option may carry `preview`: what that option would look like, drawn by the asker (Claude Code's `AskUserQuestion`
+`preview`, which T3 Code passes on too) as a mockup, a snippet or a config. A node copies it from the runtime's
+question as given; the field is absent when the asker gave none, and older clients ignore it. Clients show it under
+its option as monospace plain text, keeping its lines and indentation, folded like a body when long; pressing the
+preview never answers the card. A question whose options carry a non-blank preview, like one with a body, offers no
+one-tap answer from a notification (`OneTapQuestion`) and is not asked by voice (`voiceAnswerable` in the voice module):
+the previews are read before choosing.
 
 ### Reviewing a session's work (#1808)
 

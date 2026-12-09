@@ -606,6 +606,7 @@ type t3codeQuestion struct {
 		Label       string `json:"label"`
 		Description string `json:"description"`
 		Value       string `json:"value"`
+		Preview     string `json:"preview"` // what the option would look like (Claude Code's AskUserQuestion preview)
 	} `json:"options"`
 	MultiSelect       bool  `json:"multiSelect"`
 	AllowCustomAnswer *bool `json:"allowCustomAnswer"`

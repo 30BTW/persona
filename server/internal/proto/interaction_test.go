@@ -53,3 +53,38 @@ func TestQuestionBodyWireAndOneTap(t *testing.T) {
 		t.Fatalf("stripping changed the original question or kept the preview: %+v", stripped)
 	}
 }
+
+// An option's preview (Claude Code's AskUserQuestion preview) travels whole, an option without one encodes as before,
+// and a question whose options show previews is opened before it is answered, as one with a body is.
+func TestOptionPreviewWireAndOneTap(t *testing.T) {
+	const legacy = `{"label":"Keep","description":"No change"}`
+	var plain QuestionOption
+	if err := json.Unmarshal([]byte(legacy), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := json.Marshal(plain); err != nil || string(raw) != legacy {
+		t.Fatalf("option without a preview = %s, %v", raw, err)
+	}
+	const mockup = "● Parent  0/4\n  ● Child  done\n  ○ Other  not started"
+	var shown QuestionOption
+	if err := json.Unmarshal([]byte(`{"label":"Show it","preview":"● Parent  0/4\n  ● Child  done\n  ○ Other  not started"}`), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if shown.Preview != mockup {
+		t.Fatalf("preview = %q", shown.Preview)
+	}
+	ix := Interaction{Kind: IxQuestion, Questions: []Question{{Question: "Which rule?", Options: []QuestionOption{plain, {Label: "Blank", Preview: " \n\t"}}}}}
+	if ix.HasOptionPreview() {
+		t.Fatal("a blank preview counts as one")
+	}
+	if _, ok := ix.OneTapQuestion(); !ok {
+		t.Fatal("a question without previews is no longer one-tap")
+	}
+	ix.Questions[0].Options = append(ix.Questions[0].Options, shown)
+	if !ix.HasOptionPreview() {
+		t.Fatal("the option's preview is not seen")
+	}
+	if _, ok := ix.OneTapQuestion(); ok {
+		t.Fatal("options with previews must be looked at before answering")
+	}
+}

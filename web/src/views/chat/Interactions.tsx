@@ -16,6 +16,7 @@ import { delegateLines, isDelegating, recommendedLabels, type DelegatedAnswer } 
 import { timeMs } from "../../lib/times";
 import { supervisorHeld } from "../../lib/supervisor-held";
 import { Choice, DigitHint } from "./Choice";
+import { optionPreviewText } from "../../lib/option-preview";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
 import { appArchiveDeps, archiveAgent, archiveSession } from "../../lib/agent-archives";
 import { isSessionReview } from "../../lib/types";
@@ -612,7 +613,10 @@ const questionBodyLinks: Components = {
 };
 const foldedQuestionBodyLinks: Components = { a: ({ children }) => <>{children}</> };
 
-function QuestionBodyPreview({ text, markdown }: { text: string; markdown: boolean }) {
+/** A question's body, or with `option` an option's preview (lib/option-preview.ts): a well folded past the body's limit,
+ *  with Show full text. An option's preview is monospace plain text, its lines and indentation kept (a mockup's columns),
+ *  under its option and lined up with the option's words. */
+function QuestionBodyPreview({ text, markdown, option = false }: { text: string; markdown: boolean; option?: boolean }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -638,7 +642,8 @@ function QuestionBodyPreview({ text, markdown }: { text: string; markdown: boole
   }, [text, markdown]);
 
   return (
-    <div data-question-body className="mb-2 min-w-0 rounded-control bg-inset px-3 py-2 text-meta font-normal leading-relaxed text-ink">
+    <div data-question-body data-option-preview={option || undefined} className={cx("min-w-0 rounded-control bg-inset px-3 py-2 font-normal",
+      option ? "ml-3 font-mono text-label leading-snug text-ink-2" : "mb-2 text-meta leading-relaxed text-ink")}>
       {cut && (
         <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} controls={id}
           className="mb-1 -ml-2 motion-reduce:[&_*]:transition-none" />
@@ -646,7 +651,7 @@ function QuestionBodyPreview({ text, markdown }: { text: string; markdown: boole
       <div id={id} className="question-body-preview relative overflow-clip" data-folded={cut && !open || undefined}
         style={open && cut ? { maxHeight: size.height } : undefined}>
         <span ref={limit} className="question-body-limit" aria-hidden="true" />
-        <div ref={content} className={markdown ? "prose-j prose-sm prose-compact flow-root" : "whitespace-pre-wrap break-words"}>
+        <div ref={content} className={markdown ? "prose-j prose-sm prose-compact flow-root" : cx("whitespace-pre-wrap", option ? "[overflow-wrap:anywhere]" : "break-words")}>
           {markdown ? (
             // Use only the display subset here. Every fence stays ordinary code, including view and diagram fences.
             <ReactMarkdown remarkPlugins={[remarkGfm]} allowedElements={QUESTION_BODY_ELEMENTS} skipHtml unwrapDisallowed
@@ -872,10 +877,21 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       )}
       {q.body?.trim() && <QuestionBodyPreview key={`${ix.id}:${qi}`} text={q.body} markdown={q.body_format?.trim() === "markdown"} />}
       {ix.context_view != null && <ContextView key={ix.id} raw={ix.context_view} />}
-      <div key={qi} className="flex flex-col gap-1.5" style={{ animation: `fade-up 300ms ${EASE} both` }}>
-        {(q.options ?? []).map((o, i) => (
-          <Choice key={o.label} on={(picked[qi] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} pick={picks[qi]?.length ? picks[qi].includes(o.label) : q.recommend === o.label} hint={keys.focused && i < 9 ? i + 1 : undefined} disabled={localOnly && o.action !== "defer"} onClick={() => toggle(o.label)} marker row sending={busy && singleChoiceAutoSubmit && (picked[qi] ?? []).includes(o.label)} />
-        ))}
+      {/* with previews, more room between one option and the next than between an option and its own preview */}
+      <div key={qi} className={cx("flex flex-col", q.options?.some((o) => optionPreviewText(o.preview)) ? "gap-3" : "gap-1.5")} style={{ animation: `fade-up 300ms ${EASE} both` }}>
+        {(q.options ?? []).map((o, i) => {
+          const choice = <Choice key={o.label} on={(picked[qi] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} pick={picks[qi]?.length ? picks[qi].includes(o.label) : q.recommend === o.label} hint={keys.focused && i < 9 ? i + 1 : undefined} disabled={localOnly && o.action !== "defer"} onClick={() => toggle(o.label)} marker row sending={busy && singleChoiceAutoSubmit && (picked[qi] ?? []).includes(o.label)} />;
+          const preview = optionPreviewText(o.preview);
+          // what the option would look like, under it and outside its button: reading it, or selecting its text,
+          // never answers the card. Keyed by the card, as the body is: this card's place may take another card
+          // (QuestionCard is keyed only for decisions), which starts folded.
+          return preview ? (
+            <div key={o.label} className="flex min-w-0 flex-col gap-1">
+              {choice}
+              <QuestionBodyPreview key={ix.id} text={preview} markdown={false} option />
+            </div>
+          ) : choice;
+        })}
         {/* the answer that is none of the options, lined up with them: what is typed takes the place of a pick */}
         {writeOther && (
           <label className="flex min-h-11 items-center gap-2.5 rounded-control px-3 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">

@@ -1593,6 +1593,24 @@ func TestT3CodeAnswersFromACard(t *testing.T) {
 	}
 }
 
+// An option's preview (Claude Code's AskUserQuestion preview, which T3 Code passes on) reaches the card as drawn.
+func TestT3CodeCardKeepsOptionPreviews(t *testing.T) {
+	var questions []t3codeQuestion
+	if err := json.Unmarshal([]byte(`[{"id": "q1", "header": "Rule", "question": "Which rule?", "options": [
+		{"label": "Show it", "description": "Parent shows done", "preview": "● Parent 0/4\n  ● Child  done\n  ○ Other  not started"},
+		{"label": "Keep it", "description": "No change"}]}]`), &questions); err != nil {
+		t.Fatal(err)
+	}
+	ix := t3codeInteraction("t3code-thr-1", questions)
+	if ix == nil || len(ix.Questions) != 1 || len(ix.Questions[0].Options) != 2 {
+		t.Fatalf("card = %+v", ix)
+	}
+	opts := ix.Questions[0].Options
+	if opts[0].Preview != "● Parent 0/4\n  ● Child  done\n  ○ Other  not started" || opts[1].Preview != "" {
+		t.Fatalf("previews = %q, %q", opts[0].Preview, opts[1].Preview)
+	}
+}
+
 // t3codeQuestionThreads: a full-access thread and an approval-required one, both running.
 func t3codeQuestionThreads() []map[string]any {
 	return []map[string]any{

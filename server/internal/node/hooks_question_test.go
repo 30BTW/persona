@@ -524,3 +524,19 @@ func TestHookAskUserQuestionDuplicateGuard(t *testing.T) {
 		t.Fatalf("answers lost: %v", updated)
 	}
 }
+
+// Claude Code's option previews reach the card as they were drawn, lines and indentation kept.
+func TestClaudeQuestionKeepsOptionPreviews(t *testing.T) {
+	const mockup = "┌ Parent 0/4\n│  ● Child  done\n└  ○ Other  not started"
+	input, _ := json.Marshal(map[string]any{"questions": []any{map[string]any{"question": "Which rule?", "header": "Rule",
+		"options": []any{map[string]any{"label": "Show it", "description": "Parent shows done", "preview": mockup},
+			map[string]any{"label": "Keep it"}}}}})
+	var ix proto.Interaction
+	if !questionInteraction(hookInput{ToolName: "AskUserQuestion", ToolInput: input}, &ix) {
+		t.Fatal("not a question")
+	}
+	opts := ix.Questions[0].Options
+	if len(opts) != 2 || opts[0].Preview != mockup || opts[0].Description != "Parent shows done" || opts[1].Preview != "" {
+		t.Fatalf("options = %+v", opts)
+	}
+}

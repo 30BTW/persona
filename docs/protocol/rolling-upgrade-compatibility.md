@@ -685,6 +685,18 @@ headline on notifications and expired to-dos.
 | New client, older manager or legacy question | With the fields absent, the existing question display and answer flow apply. Callers use the new fields when advertised by the current tool catalog. |
 | Older and newer nodes or runtimes, new manager | Only the manager's `ask_user` accepts previews. New nodes and the manager discard them at runtime and node ingress. |
 
+### Question option previews
+
+`questions[].options[].preview` is an optional field on question interactions (protocol.md, "Option previews"). It
+needs no feature flag: it is additive and every pair below keeps the existing answer flow, which keys answers by the
+question text and the option label.
+
+| Pair | What happens |
+| --- | --- |
+| Older client, new hub | The client ignores the field and shows the options with their labels and descriptions, as before. |
+| New client, older node or hub | The field is absent and the options show as before. A node before it drops the preview it reads from Claude Code's hook or T3 Code; a hub or manager before it drops the field when it re-encodes the card. |
+| Older hub, new manager | Notifications from the older hub may still offer one-tap answers for a question whose options carry previews. |
+
 ### UI v15 negotiation
 
 The View schema adds `visible` on sections and components, `label` and `tone` on graph edges, graph `steps`, and
