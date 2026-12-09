@@ -6,8 +6,9 @@ package persona.core.terminal
  * scrolled off is only what the phone noticed moving up between two frames ([TerminalGrid.scrolled]; docs/integrations/terminal.md
  * section 11 "Scrollback on the phone"). At most [limit] rows are kept, the oldest go first.
  */
-class ScrollbackGrid(private val limit: Int = LIMIT) {
-    private val grid = TerminalGrid(1, 1)
+class ScrollbackGrid internal constructor(private val grid: TerminalGridEngine, private val limit: Int) {
+    @JvmOverloads constructor(limit: Int = LIMIT) : this(TerminalGrid(1, 1), limit)
+
     private val kept = ArrayList<TermRow>()
     private var snapshot: List<TermRow> = grid.lines
 
@@ -19,7 +20,7 @@ class ScrollbackGrid(private val limit: Int = LIMIT) {
     val scrollback: List<TermRow> get() = kept.toList()
     val scrollbackSize: Int get() = kept.size
     /** On the live screen; null while hidden. */
-    val cursor: TerminalCursor? get() = if (grid.cursorVisible) TerminalCursor(grid.cursorRow, grid.cursorCol) else null
+    val cursor: TerminalCursor? get() = grid.cursor
 
     /**
      * One frame of [bytes] at [cols] × [rows]. With [keep], rows that moved up off the screen are kept: only between

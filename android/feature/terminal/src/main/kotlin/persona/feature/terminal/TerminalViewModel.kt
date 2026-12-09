@@ -1,5 +1,6 @@
 package persona.feature.terminal
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -84,7 +85,11 @@ class TerminalViewModel(val key: SessionKey, private val transport: TerminalTran
     private val _resumeFailures = MutableSharedFlow<String?>(extraBufferCapacity = 1)
     /** Resume session failed: the hub's words, or null when it gave none. */
     val resumeFailures = _resumeFailures.asSharedFlow()
-    private val frames = TerminalFrames()
+    private val frames = TerminalFrames(shadowEnabled = BuildConfig.TERMINAL_VT_SHADOW, reportShadow = { counts ->
+        if (counts.comparedFrames == 1L || counts.comparedFrames % 120 == 0L) {
+            Log.d("TerminalVtShadow", counts.toString())
+        }
+    })
     private val modifiers = TerminalModifiers()
     private val legacyKeys = KeyBatcher()
     private var legacySending: Job? = null
@@ -106,6 +111,8 @@ class TerminalViewModel(val key: SessionKey, private val transport: TerminalTran
     private var revision = 0
     private var appliedPhone: TerminalSize? = null
     private val now get() = System.nanoTime() / 1_000_000
+
+    override fun onCleared() { frames.close() }
 
     /** The destination runs this only while STARTED; cancellation releases control before returning. */
     suspend fun run(): Unit = coroutineScope {

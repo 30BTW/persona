@@ -14,6 +14,7 @@ usage() {
     'The check fetches that exact public commit, verifies its deterministic source archive and never skips.' \
     'Also requires rustup and NDK 29.0.14206865: core:rustcore tests build the host JNI library;' \
     'core:rustcore-android packages arm64-v8a and x86_64 for the debug APK.' \
+    'Terminal VT tests also build a host JNI library (Clang on Linux, Xcode tools on macOS).' \
     'SDK setup: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;29.0.14206865"' \
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
@@ -29,6 +30,7 @@ usage() {
     'No instrumentation/device tests or release signing.' \
     'ANDROID_CI_TIMEOUT_SECONDS: timeout per check (default 3600; kill grace 30s).' \
     'ANDROID_CI_MAX_WORKERS: Gradle worker limit (default 2).' \
+    'PERSONA_TERMINAL_VT_JOBS: jobs per Terminal VT native build (1 or 2, default 2).' \
     'Cache GRADLE_USER_HOME/caches and GRADLE_USER_HOME/wrapper (default ~/.gradle),' \
     'plus ~/.m2/repository for Robolectric runtime downloads; keep the SDK installed.' \
     'Reports: android/**/build/reports/{lint-results*,tests/**}; test XML under' \
@@ -66,8 +68,10 @@ else
 fi
 TIME_LIMIT=${ANDROID_CI_TIMEOUT_SECONDS:-3600}
 WORKERS=${ANDROID_CI_MAX_WORKERS:-2}
+export PERSONA_TERMINAL_VT_JOBS=${PERSONA_TERMINAL_VT_JOBS:-2}
 [[ $TIME_LIMIT =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_TIMEOUT_SECONDS must be a positive integer'
 [[ $WORKERS =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_MAX_WORKERS must be a positive integer'
+[[ $PERSONA_TERMINAL_VT_JOBS == 1 || $PERSONA_TERMINAL_VT_JOBS == 2 ]] || fail 'PERSONA_TERMINAL_VT_JOBS must be 1 or 2'
 
 # Avoid a Python TOML dependency so the entry point works with Python 3.9 too.
 VERSIONS=$(python3 -B - "$ROOT/android/gradle/libs.versions.toml" <<'PY'

@@ -36,6 +36,7 @@ include(":core:demo")
 include(":feature:machines")
 include(":feature:files")
 include(":app", ":core:contracts", ":core:domain", ":core:terminal", ":core:rustcore", ":core:rustcore-android")
+include(":core:terminal-vt", ":core:terminal-vt-android")
 
 include(
     ":core:navigation", ":core:hub", ":core:data", ":core:designsystem", ":core:chatlist",

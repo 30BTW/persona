@@ -610,6 +610,8 @@ gradle :core:navigation core
 gradle :core:rustcore core
 gradle :core:rustcore-android core
 gradle :core:terminal core
+gradle :core:terminal-vt core
+gradle :core:terminal-vt-android core
 gradle :feature:agents core
 gradle :feature:assistant core
 gradle :feature:chat core

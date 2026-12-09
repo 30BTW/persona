@@ -2,10 +2,20 @@ package persona.feature.terminal
 
 import persona.core.contracts.TerminalEvent
 import persona.core.terminal.*
+import persona.core.terminalvt.GhosttyTerminalEngine
+import persona.core.terminalvt.TerminalVtShadowComparator
+import persona.core.terminalvt.TerminalVtShadowCounters
+import persona.core.terminalvt.android.AndroidTerminalVt
 import java.util.Base64
 
-internal class TerminalFrames {
+internal class TerminalFrames(
+    shadowEnabled: Boolean = false,
+    private val createShadow: (Int, Int) -> GhosttyTerminalEngine = { cols, rows -> AndroidTerminalVt.create(cols, rows, 0) },
+    private val reportShadow: (TerminalVtShadowCounters) -> Unit = {},
+) : AutoCloseable {
     private val screen = ScrollbackGrid()
+    private var comparator = if (shadowEnabled) TerminalVtShadowComparator() else null
+    private var shadow: GhosttyTerminalEngine? = null
     var epoch: String? = null
         private set
     var seq = 0
@@ -33,9 +43,42 @@ internal class TerminalFrames {
         val bytes = try { Base64.getDecoder().decode(frame.data.orEmpty()) } catch (_: IllegalArgumentException) { return gap() }
         screen.apply(frame.full, frame.cols, frame.rows, bytes, keep)
         epoch = frameEpoch; seq = frameSeq
+        compareShadow(frame.full, bytes)
         return Result.Applied
     }
-    @Synchronized fun forget() { epoch = null; seq = 0 }
+
+    private fun compareShadow(full: Boolean, bytes: ByteArray) {
+        val observer = comparator ?: return
+        try {
+            val engine = shadow?.also { if (full) it.reset(screen.cols, screen.rows) }
+                ?: if (full) createShadow(screen.cols, screen.rows).also { shadow = it } else return
+            val snapshot = engine.feed(bytes)
+            reportShadow(observer.compare(screen.cols, screen.screen, screen.cursor, snapshot))
+        } catch (_: LinkageError) {
+            close()
+        } catch (_: RuntimeException) {
+            close()
+        }
+    }
+
+    private fun discardShadow() {
+        val engine = shadow ?: return
+        shadow = null
+        try {
+            engine.close()
+        } catch (_: LinkageError) {
+            comparator = null
+        } catch (_: RuntimeException) {
+            comparator = null
+        }
+    }
+
+    @Synchronized override fun close() {
+        comparator = null
+        discardShadow()
+    }
+
+    @Synchronized fun forget() { epoch = null; seq = 0; discardShadow() }
     /** Back to watching the pane at the computer's size: the rows kept while driving it go. */
     @Synchronized fun forgetScrollback() { screen.forgetScrollback() }
     private fun gap(): Result { forget(); return Result.Gap }

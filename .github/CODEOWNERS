@@ -11,6 +11,8 @@
 /android/core/moduleapi/ @chyroc @szupzj18
 /android/core/rustcore/ @chyroc @szupzj18
 /android/core/rustcore-android/ @chyroc @szupzj18
+/android/core/terminal-vt/ @chyroc @szupzj18
+/android/core/terminal-vt-android/ @chyroc @szupzj18
 /apple/modules-core-only.yml @chyroc @szupzj18
 /apple/modules.yml @chyroc @szupzj18
 /apple/Packages/PersonaAgentSwitch/ @chyroc @szupzj18

@@ -58,6 +58,8 @@ headless android/core/domain
 headless android/core/inbox
 headless android/core/rustcore
 headless android/core/rustcore-android
+headless android/core/terminal-vt
+headless android/core/terminal-vt-android
 headless apple/Packages/PersonaWire
 headless apple/Packages/PersonaAgentSwitch
 headless apple/Packages/PersonaCore
