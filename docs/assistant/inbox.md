@@ -648,6 +648,7 @@ On owner Inbox reads, the manager supplies optional projections for clients that
 
 - `linked_tasks` contains the Core Task ID, title and phase. The manager picks the most specific open entity binding first, then a saved item link, a forwarding receipt, an Agent association or a to-do backlink. An open entity binding includes `binding_id` and `following: true`. A closed task can still appear through an item-level association.
 - `linked_personal_todos` contains the ID, title and completion of each personal to-do with a backlink to this row. Historical rows shared by both views keep their existing IDs.
+  While the Personal To-dos module is not loaded, Tasks lists every owner to-do (`docs/assistant/todos.md` "Core Task read API", #26743), so every linked to-do is in `linked_tasks`, once, and `linked_personal_todos` is empty: the owner opens them where the Tasks page lists them, never on a page that only offers to turn the module on.
 - `external_entities` lists bindable references from the most specific source entity outward. GitHub and GitLab pull requests and issues offer binding by default and `agent_if_live` delivery. Feishu threads and chats and email threads offer `supervisor_first` delivery with binding opt-in.
 
 The manager reads links in batches and attaches the projection at response time, before computing the Inbox delta. Task-only changes can therefore update a row on the next delta read.
