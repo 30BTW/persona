@@ -1,7 +1,11 @@
 // Category content renderer for Settings v2 (#23352, #23508, #24153):
 // Routes all 18 Settings v2 categories and in-place subpages to their polished pages
 // while preserving lazy boundaries for heavy tabs.
+import { Suspense } from "react";
+import { lazyPage } from "../../lib/lazy-page";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
+import { Loading } from "../../ui/atoms";
+import { PageBoundary } from "../PageBoundary";
 import type { ModelsPage } from "../settings/models-pages";
 import type { SettingsSection } from "../settings/nav";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
@@ -20,11 +24,16 @@ import { SkillsPage } from "./SkillsPage";
 import { DevicesPage, HubPage, IntegrationsPage, LabsPage, ModulesPage } from "./SystemIntegrationsPages";
 import type { V2CategoryId, V2ModuleSubpageMeta } from "./registry";
 
+const AdmissionSettingsPage = lazyPage(() =>
+  import("./AdmissionSettingsPage").then((m) => m.AdmissionSettingsPage),
+);
+
 export interface CategoryContentProps {
   category: V2CategoryId;
   sub: string | null;
   activeModuleSub: V2ModuleSubpageMeta | null;
   isRecoverySubpage: boolean;
+  isAdmissionSubpage?: boolean;
   modelsPage: ModelsPage;
   agentSection: SettingsSection | null;
   manager: string | undefined;
@@ -46,6 +55,7 @@ export function CategoryContent({
   sub,
   activeModuleSub,
   isRecoverySubpage,
+  isAdmissionSubpage = false,
   modelsPage,
   agentSection,
   manager,
@@ -82,11 +92,21 @@ export function CategoryContent({
     case "knowledge":
       return <KnowledgePage manager={linkedManager} />;
     case "automation":
+      if (isAdmissionSubpage) {
+        return (
+          <PageBoundary page="admission">
+            <Suspense fallback={<Loading />}>
+              <AdmissionSettingsPage manager={linkedManager} />
+            </Suspense>
+          </PageBoundary>
+        );
+      }
       return (
         <AutomationPage
           manager={linkedManager}
           onTriageModel={() => onNavigate("models", { sub: "agent.triage", view: "uses" })}
           onOpenTaskWorkspace={() => onNavigate("modules", { sub: "task-workspace" })}
+          onOpenAdmission={() => onNavigate("automation", { sub: "admission" })}
         />
       );
     case "safety":

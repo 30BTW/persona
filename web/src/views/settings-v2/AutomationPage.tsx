@@ -138,9 +138,10 @@ export interface AutomationPageProps {
   manager?: string;
   onTriageModel: () => void;
   onOpenTaskWorkspace: () => void;
+  onOpenAdmission?: () => void;
 }
 
-export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace }: AutomationPageProps) {
+export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, onOpenAdmission }: AutomationPageProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
   return (
     <ConfigurationManager manager={manager}>
@@ -151,6 +152,7 @@ export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace }: 
           owner={owner}
           onTriageModel={onTriageModel}
           onOpenTaskWorkspace={onOpenTaskWorkspace}
+          onOpenAdmission={onOpenAdmission}
         />
       )}
     </ConfigurationManager>
@@ -162,11 +164,13 @@ function AutomationPageInner({
   owner,
   onTriageModel,
   onOpenTaskWorkspace,
+  onOpenAdmission,
 }: {
   manager: string;
   owner: string;
   onTriageModel: () => void;
   onOpenTaskWorkspace: () => void;
+  onOpenAdmission?: () => void;
 }) {
   useModuleStates();
   const defaultId = useKnownDefault();
@@ -693,6 +697,16 @@ function AutomationPageInner({
             onChange={(val) => void saveWorkspaceCleanupRetention(val)}
           />
           <TaskTrust manager={manager} machineName={(id) => machines.find((m) => m.id === id)?.name || id} />
+          {onOpenAdmission && (
+            <Row
+              icon="shield"
+              anchor="admission-gate"
+              label={t("settings-admission.title")}
+              hint={t("settings-admission.entry_hint")}
+              wrapHint
+              onClick={onOpenAdmission}
+            />
+          )}
           {info.tasks_kernel === true && moduleOn("task-workspace") && (
             <Row
               anchor="task-workspace-moved"

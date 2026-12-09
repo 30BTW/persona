@@ -8,6 +8,7 @@ const retiredPages = ["Extensions", "Channels", "Connectors", "HubConnector", "F
 // each module, and the modules allowed to import it statically (admin/ is an entry of its own)
 const pages: Record<string, string[]> = {
   SettingsV2Entry: [],
+  AdmissionSettingsPage: [],
   IntegrationDetail: [],
   Integrations: [],
   ExtensionMarket: ["admin/pages/Extensions.tsx"],

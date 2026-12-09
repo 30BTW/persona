@@ -214,7 +214,8 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
 
   const activeModuleSub = routeCategory === "modules" && sub ? findModuleSubpage(sub) : null;
   const isRecoverySubpage = routeCategory === "hub" && (sub === "recovery" || resolvedRoute?.anchor === "hub-recovery");
-  const isSubpage = activeModuleSub !== null || isRecoverySubpage;
+  const isAdmissionSubpage = routeCategory === "automation" && (sub === "admission" || resolvedRoute?.anchor === "admission");
+  const isSubpage = activeModuleSub !== null || isRecoverySubpage || isAdmissionSubpage;
   const isIntegrationDetail = Boolean(integration && isIntegrationDetailRoute(integration.view));
 
   // Continuous scroll mode activates only on desktop when toggled ON and not inside a deep subpage/detail view.
@@ -322,7 +323,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     const to = cat === "integrations" && !opts?.sub
       ? preserveSafeUi(integrationHref({ kind: "list" }, undefined, "all") + (opts?.anchor ? `#${opts.anchor}` : ""), location)
       : buildV2Href(cat, opts);
-    if (streamActive && !opts?.sub && !opts?.view && opts?.anchor !== "hub-recovery") {
+    if (streamActive && !opts?.sub && !opts?.view && opts?.anchor !== "hub-recovery" && opts?.anchor !== "admission") {
       history.replaceState(categoryState(history.state), "", BASE + to);
       setLoc(readLoc());
       setSpiedCategory(cat);
@@ -392,6 +393,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const goBack = () => {
     if (activeModuleSub) return navigateCategory("modules");
     if (isRecoverySubpage) return navigateCategory("hub");
+    if (isAdmissionSubpage) return navigateCategory("automation");
     if (routeCategory === "integrations" && integration && integration.view.kind !== "list") {
       return openIntegration({ scope: integrationScope(), view: { kind: "list" }, filter: integration.filter }, "root");
     }
@@ -420,13 +422,17 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     ? activeModuleSub.label()
     : isRecoverySubpage
       ? t("settings-recovery.title")
-      : categoryLabel(activeMeta);
+      : isAdmissionSubpage
+        ? t("settings-admission.title")
+        : categoryLabel(activeMeta);
 
   const pageSubtitle = activeModuleSub
     ? activeModuleSub.hint()
     : isRecoverySubpage
       ? t("settings-v2.recovery_subtitle")
-      : categoryHint(activeMeta);
+      : isAdmissionSubpage
+        ? t("settings-admission.subtitle")
+        : categoryHint(activeMeta);
 
   const headerControls = !phone ? (
     <>
@@ -491,12 +497,16 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
         <button
           type="button"
           data-settings-subpage-back=""
-          onClick={() => navigateCategory(activeModuleSub ? "modules" : "hub")}
+          onClick={() => navigateCategory(activeModuleSub ? "modules" : isAdmissionSubpage ? "automation" : "hub")}
           className="sv2-subpage-back"
         >
           <Icon name="chevronLeft" size={12} stroke={2.2} />
           <span>
-            {activeModuleSub ? t("settings-v2.back_to_modules") : t("settings-v2.back_to_hub")}
+            {activeModuleSub
+              ? t("settings-v2.back_to_modules")
+              : isAdmissionSubpage
+                ? t("settings-admission.back_to_automation")
+                : t("settings-v2.back_to_hub")}
           </span>
         </button>
       )}
@@ -520,6 +530,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
       sub={isCurrentRoute ? sub : null}
       activeModuleSub={isCurrentRoute ? activeModuleSub : null}
       isRecoverySubpage={isCurrentRoute ? isRecoverySubpage : false}
+      isAdmissionSubpage={isCurrentRoute ? isAdmissionSubpage : false}
       modelsPage={isCurrentRoute ? modelsPage : "connections"}
       agentSection={isCurrentRoute ? agentSection : null}
       manager={manager}

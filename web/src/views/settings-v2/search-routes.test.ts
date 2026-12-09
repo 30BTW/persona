@@ -126,8 +126,8 @@ describe("Settings v2 search destinations", () => {
     const extraOwners: Record<string, SettingsV2Route["category"]> = {
       // AppearanceCustomization + AppearancePage
       "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance",
-      // MemoryPage, RepositoriesPage, SkillsPage
-      knows: "memory", repositories: "repositories", "cli-skills": "skills", "saved-prompts": "skills",
+      // MemoryPage, RepositoriesPage, SkillsPage, AutomationPage (Admission subpage)
+      knows: "memory", repositories: "repositories", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
     };
     expect(new Set(V2_EXTRA_SEARCH.map(({ anchor }) => anchor))).toEqual(new Set(Object.keys(extraOwners)));
     for (const { anchor, labelKey } of V2_EXTRA_SEARCH) {

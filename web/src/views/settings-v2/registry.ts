@@ -171,6 +171,7 @@ export const V2_EXTRA_SEARCH: readonly {
   { category: "repositories", anchor: "repositories", labelKey: "settings-repositories.title", keywordsKey: "settings-v2.search_repositories_keywords" },
   { category: "skills", anchor: "cli-skills", labelKey: "settings-v2.skills_cli_title", keywordsKey: "settings-v2.search_cli_skills_keywords" },
   { category: "skills", anchor: "saved-prompts", labelKey: "settings-savedprompts.title", keywordsKey: "settings-v2.search_saved_prompts_keywords" },
+  { category: "automation", anchor: "admission", labelKey: "settings-admission.title", keywordsKey: "settings-admission.search_keywords" },
 ];
 
 const norm = (s: string) => s.toLocaleLowerCase().replace(/\s+/g, "");
