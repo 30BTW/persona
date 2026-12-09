@@ -43,6 +43,15 @@ class OnlyLowersTests(unittest.TestCase):
         self.assertEqual(only_lowers({"version": 2}, {"version": "2"}), ['version: 2 -> "2"'])
         self.assertEqual(only_lowers({"a": True}, {"a": False}), ["a: true -> false"])
 
+    def test_duplicated_list_entries_and_bool_int_swaps_are_rejected(self):
+        self.assertEqual(only_lowers({"files": ["a.md", "a.md"]}, {"files": ["a.md"]}), [])
+        self.assertEqual(only_lowers({"files": ["a.md"]}, {"files": ["a.md", "a.md"]}),
+                         ['files: adds "a.md"'])
+        self.assertEqual(only_lowers({"a": 1}, {"a": True}), ["a: 1 -> true"])
+        self.assertEqual(only_lowers({"a": 0}, {"a": False}), ["a: 0 -> false"])
+        self.assertEqual(only_lowers({"a": True}, {"a": 1}), ["a: true -> 1"])
+        self.assertEqual(only_lowers({"files": [1]}, {"files": [True]}), ["files: adds true"])
+
 
 class DomainCountsTests(unittest.TestCase):
     """The domain rules' baseline is text: a count's limit is its line plus one per allowance, and each allowance is an
@@ -55,7 +64,10 @@ class DomainCountsTests(unittest.TestCase):
                          {"internal/a core-any": 3, "internal/b app-exported-record": 13,
                           "internal/b app-exported-record Seat": 1, "internal/c app-named-primitive": 1,
                           "internal/c app-named-primitive Kind": 1})
-        for bad in (b"internal/a core-any three\n", b"internal/a core-any 3 #12\n", b"internal/a core-any Seat\n"):
+        for bad in (b"internal/a core-any three\n", b"internal/a core-any 3 #12\n", b"internal/a core-any Seat\n",
+                    b"internal/a core-any 2\ninternal/a core-any 1\n",
+                    b"internal/b app-exported-record Seat #4512\ninternal/b app-exported-record Seat #9999\n",
+                    "internal/b app-exported-record Seat #²\n".encode("utf-8")):
             with self.subTest(line=bad), self.assertRaises(ValueError):
                 lower_baselines.domain_counts(bad)
 

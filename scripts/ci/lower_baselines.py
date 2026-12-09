@@ -23,6 +23,7 @@ scripts/test) are not here yet: they are lowered and verified on a Mac.
 Exit codes: 0 every ratchet was lowered, already at its counts or skipped; 1 one was left alone; 2 bad arguments.
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -52,23 +53,35 @@ class Ratchet:
         self.parse = parse  # bytes of a baseline file -> its counts, for only_lowers
 
 
+def _is_ascii_digits(text):
+    return text.isascii() and text.isdigit()
+
+
 def domain_counts(data):
     """The domain rules' baseline (server/internal/archguard/testdata/domain_layers/baseline.txt) as counts: each
     count's limit, its "<key> <rule> <count>" line plus one per "<key> <rule> <Type> #PR ..." allowance, as
     {"<key> <rule>": limit}, and each allowance as {"<key> <rule> <Type>": 1}. An allowance the count takes in (its
     type landed) keeps the limit and removes its own entry; nothing may add one. Comments and blank lines are left out."""
     counts = {}
+    seen_counts = set()
     for line in data.decode("utf-8").splitlines():
         fields = line.split()
         if not fields or fields[0].startswith("#"):
             continue
-        if len(fields) == 3 and fields[2].isdigit():
+        if len(fields) == 3 and _is_ascii_digits(fields[2]):
             key = " ".join(fields[:2])
+            if key in seen_counts:
+                raise ValueError("duplicate count line: " + line)
+            seen_counts.add(key)
             counts[key] = counts.get(key, 0) + int(fields[2])
-        elif len(fields) > 3 and not fields[2].isdigit() and all(f.startswith("#") and f[1:].isdigit() for f in fields[3:]):
+        elif len(fields) > 3 and not _is_ascii_digits(fields[2]) and all(
+                f.startswith("#") and _is_ascii_digits(f[1:]) for f in fields[3:]):
             key = " ".join(fields[:2])
+            allowance = " ".join(fields[:3])
+            if allowance in counts:
+                raise ValueError("duplicate allowance line: " + line)
             counts[key] = counts.get(key, 0) + 1
-            counts[" ".join(fields[:3])] = 1
+            counts[allowance] = 1
         else:
             raise ValueError("neither <key> <rule> <count> nor <key> <rule> <Type> #PR ...: " + line)
     return counts
@@ -82,7 +95,7 @@ def key_counts(data):
         fields = line.split("#", 1)[0].split()
         if not fields:
             continue
-        if len(fields) != 2 or not fields[1].isdigit() or fields[0] in counts:
+        if len(fields) != 2 or not _is_ascii_digits(fields[1]) or fields[0] in counts:
             raise ValueError("not a <key> <count> line of its own: " + line)
         counts[fields[0]] = int(fields[1])
     return counts
@@ -191,12 +204,19 @@ def only_lowers(old, new, where=""):
                 problems.extend(only_lowers(old[key], new[key], "{0}{1}/".format(where, key)))
         return problems
     if isinstance(old, list) and isinstance(new, list):
-        return ["{0}: adds {1}".format(where.rstrip("/"), json.dumps(item, ensure_ascii=False))
-                for item in new if item not in old]
+        remaining = Counter(json.dumps(item, sort_keys=True, ensure_ascii=False) for item in old)
+        problems = []
+        for item in new:
+            encoded = json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if remaining[encoded] > 0:
+                remaining[encoded] -= 1
+            else:
+                problems.append("{0}: adds {1}".format(where.rstrip("/"), json.dumps(item, ensure_ascii=False)))
+        return problems
     numbers = all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (old, new))
     if numbers and new <= old:
         return []
-    if new == old:
+    if type(old) is type(new) and new == old:
         return []
     return ["{0}: {1} -> {2}".format(where.rstrip("/"), json.dumps(old, ensure_ascii=False),
                                      json.dumps(new, ensure_ascii=False))]
