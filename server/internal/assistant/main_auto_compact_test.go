@@ -670,11 +670,7 @@ func TestMainAutoCompactTurnEndPreemptsQueuedSupervisionAndDrainsAfterDone(t *te
 		got := events()
 		return len(got) == 1 && got[0] == "compact"
 	})
-	waitFor(t, "drain goroutine finished deferring", func() bool {
-		s.relays.mu.Lock()
-		defer s.relays.mu.Unlock()
-		return !s.relays.draining[mainID] && s.relays.drainActive[mainID] == 0
-	})
+	waitFor(t, "drain goroutine finished deferring", func() bool { return drainFinished(s, mainID) })
 	if s.queuedFor(mainID) != 1 {
 		t.Fatalf("queued relays during compaction = %d, want 1", s.queuedFor(mainID))
 	}
@@ -693,11 +689,7 @@ func TestMainAutoCompactTurnEndPreemptsQueuedSupervisionAndDrainsAfterDone(t *te
 	runningRow.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: started}
 	f.setSessions("server", runningRow)
 	s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{runningRow}})
-	waitFor(t, "running compaction drain settled", func() bool {
-		s.relays.mu.Lock()
-		defer s.relays.mu.Unlock()
-		return !s.relays.draining[mainID] && s.relays.drainActive[mainID] == 0
-	})
+	waitFor(t, "running compaction drain settled", func() bool { return drainFinished(s, mainID) })
 	if got := events(); len(got) != 1 || got[0] != "compact" {
 		t.Fatalf("unexpected RPCs while compaction running: %v", got)
 	}

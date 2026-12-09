@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,6 +175,11 @@ func TestPassingStartFailureExhaustsRetriesThenWakesTheSupervisor(t *testing.T) 
 // stuckEscalateAfter, the main conversation is woken, once.
 func TestDefiniteStartFailureWakesTheSupervisorThenEscalatesToMain(t *testing.T) {
 	s, f, _ := failedStartReviewService(t, false)
+	// The wake's digest waits until the supervisor is set and the escalation queued, as when this all runs at once: under
+	// load it went first, to the main conversation, and left the escalation for a time 31 minutes ahead (#28071).
+	s.supervise.digestMu.Lock()
+	release := sync.OnceFunc(s.supervise.digestMu.Unlock)
+	t.Cleanup(release) // a failure before the release must not leave the digest locked
 	todo := autoRetryTask(t, s, f, errors.New("session.start: directory /code/none does not exist"), 99)
 	if n := startCount(f); n != 1 {
 		t.Fatalf("starts = %d, want no automatic retry of a definite failure", n)
@@ -201,6 +207,7 @@ func TestDefiniteStartFailureWakesTheSupervisorThenEscalatesToMain(t *testing.T)
 	if got := s.stuckWatch(ctx, now.Add(stuckEscalateAfter+10*time.Minute), nil); len(got) != 0 {
 		t.Fatalf("escalated twice: %+v", got)
 	}
+	release()
 	waitFor(t, "the escalation in the main conversation", func() bool {
 		for _, n := range f.notices() {
 			if strings.Contains(n, todo.ID) && strings.Contains(n, "升级给主对话") { // i18n-ignore: the supervision prompt's words

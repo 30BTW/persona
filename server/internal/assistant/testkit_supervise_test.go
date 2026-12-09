@@ -1678,11 +1678,7 @@ func drainQueuedDigest(t *testing.T, s *Service, f *fakeHub) {
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	f.setSessions("server", idle)
 	s.drainRelays("server", []proto.Session{idle})
-	waitFor(t, "drain completed", func() bool {
-		s.relays.mu.Lock()
-		defer s.relays.mu.Unlock()
-		return !s.relays.draining["conv1"]
-	})
+	waitFor(t, "drain completed", func() bool { return !drainingNow(s, "conv1") })
 }
 
 // deliveryReviewService is a supervised task with a GitHub PR, the hub running oldHub and the forge as given, with
