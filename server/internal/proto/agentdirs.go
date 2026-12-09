@@ -32,14 +32,17 @@ func ValidDirPattern(p string) bool {
 
 // CleanDirPattern trims spaces and trailing slashes; false when nothing is left or the pattern would cover
 // everything (home, the root, or above home, however it is spelled, or a glob every folder matches: "*", "**",
-// "/*", "/**", or "~/**").
+// "/*", "/**", "~/**", or multi-segment recursive wildcards such as "/**/**" and "/**/*").
 func CleanDirPattern(p string) (string, bool) {
 	p = strings.TrimSpace(p)
 	clean := filepath.Clean(p)
-	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(clean, "/"), "*") == "" {
+	slash := filepath.ToSlash(clean)
+	bare := strings.TrimPrefix(slash, "/")
+	if blocksEverything(p) || strings.Trim(bare, "*") == "" ||
+		(strings.Contains(bare, "**") && strings.Trim(bare, "/*") == "") {
 		return "", false
 	}
-	if rest, ok := strings.CutPrefix(filepath.ToSlash(clean), "~/"); ok && strings.Contains(rest, "**") && strings.Trim(rest, "/*") == "" {
+	if rest, ok := strings.CutPrefix(slash, "~/"); ok && strings.Contains(rest, "**") && strings.Trim(rest, "/*") == "" {
 		return "", false
 	}
 	return strings.TrimRight(p, "/"), true

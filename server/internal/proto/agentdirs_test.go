@@ -54,6 +54,31 @@ func TestAgentDirPatterns(t *testing.T) {
 	}
 }
 
+func TestCleanDirPatternRejectsRecursiveWildcardCatchAlls(t *testing.T) {
+	for _, everything := range []string{
+		"/**/**", "/**/*", "/*/**", "**/*", "**/**", "*/**",
+		"//**//*//", "/a/../**/*",
+		"~/**/**", "~/*/**", "~/**/*", "~/a/../**",
+	} {
+		if got, ok := CleanDirPattern(everything); ok {
+			t.Errorf("CleanDirPattern(%q) = (%q, true), want rejected catch-all", everything, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"~/*":         "~/*",
+		"/opt/*":      "/opt/*",
+		"/opt/**":     "/opt/**",
+		"~/work/**":   "~/work/**",
+		"/*/*":        "/*/*",
+		"*botfarm*":   "*botfarm*",
+		"/opt/a/../b": "/opt/a/../b",
+	} {
+		if got, ok := CleanDirPattern(in); !ok || got != want {
+			t.Errorf("CleanDirPattern(%q) = (%q, %v), want (%q, true)", in, got, ok, want)
+		}
+	}
+}
+
 // A home reached through a link: either name of it is the same folder, in the dir and in the pattern.
 func TestDirPatternMatchedOnLinkedHome(t *testing.T) {
 	const home, real = "/home/me", "/data/home/me"
