@@ -684,13 +684,30 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   a busy thread steers or queues them, and Persona reports `queued: true` only when its returned `status` is `"queued"`. T3 Code's MCP
   timeline leaves a message's attachments out, so a thread read through it (one whose row names no Claude transcript, above) shows the
   message's text in Persona and its pictures in T3 Code.
+- **Titles and renaming** (`node/t3codebridge_titles.go`, #26856): T3 Code titles a thread a caller launches with the title the caller
+  gives, else the message's first line, and keeps it as a name chosen on purpose unless the launch asks T3 Code to name the thread. A
+  to-do's New Agent opens its message with one of Persona's context blocks, so its threads were listed in both apps under the block's
+  opening tag, never replaced. Each start (`t3 thread start`, `t3_thread_launch` with a mode or pictures, a waiting session's first
+  message) now passes a launch title: the first line of what the message says once Persona's context blocks and injected lines are left
+  out (the block's title for a message that is only a block), cut to 80 characters, `Pictures` for pictures only. T3 Code is also asked
+  to name the thread with its own title model, as its app names the threads it starts: where `t3_thread_launch` takes `generateTitle`
+  (`tools/list`, read when the bridge starts; T3 Code 0.1.12 and later), with `t3 thread start --generate-title` or
+  `generateTitle: true`; on an older T3 Code (0.1.11), with `t3_thread_update` (`action: "regenerate_title"`) once the thread is
+  launched, in the background so the start answers at once: with the bridge's own session at approval-required, above it with a
+  full-access session signed in for that request (`Persona title <id>`) and revoked after it. A request that fails is logged and the
+  thread keeps its launch title. Rename in Persona (`caps.rename`) is `t3_thread_update` (`action: "rename"`), sent the same way
+  (`Persona rename <id>`); a rename whose sign-in fails is refused with a line saying to rename the thread in T3 Code. A title T3 Code
+  gives, generated or renamed in T3 Code, reaches Persona with the thread list (every 2 seconds); Persona's automatic Agent naming leaves
+  T3 Code rows alone. Threads started before this keep their titles until renamed (T3 Code's Regenerate title names them). Checked
+  against a T3 Code 0.1.11 server: its `t3_thread_launch` takes no `generateTitle`, and `regenerate_title` and a rename of a full-access
+  thread went through with a full-access session.
 - **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the bridge's session's ceiling allows only for threads at approval-required; a
   thread above it is stopped with a full-access session signed in for that stop (`Persona stop <id>`) and revoked after it, as an answer
   is (above); measured on T3 Code 0.1.11, the bridge's own session is refused there (`runtime_mode_escalation_denied`). A stop whose
   sign-in fails is refused with a line saying to stop the thread in T3 Code. Closing archives the thread.
 - **Tokens**: every token stays on this computer, in the node's memory: the bridge's own session, issued with the t3 command line and
   revoked when the bridge stops (the engine is switched away from T3 Code, the node stops), and each full-access session, signed in on
-  the loopback origin for one message with pictures, start, answer, stop or steer and revoked right after it, found by its name in
+  the loopback origin for one message with pictures, start, answer, stop, steer, rename or title request and revoked right after it, found by its name in
   `t3 auth session list`. None is written to disk or sent to the hub. A full-access session a node that died left behind is listed in
   T3 Code's Settings › Sharing & access under its name.
 - **Not supported**: answering approvals (T3 Code's MCP tools cannot; they show as Needs you and are answered in T3 Code), changing a

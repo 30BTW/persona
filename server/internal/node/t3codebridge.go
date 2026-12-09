@@ -48,6 +48,9 @@ import (
 //     options when it runs its provider and model, read from the server's settings file beside its state for the
 //     default for all projects; and with the thinking effort and permission mode the start picked, never in a broader
 //     mode (t3codebridge_modes.go).
+//   - A new thread is titled from what its first message says, not from the context blocks it may open with, and T3
+//     Code is asked to name it with its own title model; a rename in Persona renames the thread in T3 Code
+//     (t3codebridge_titles.go). T3 Code's titles reach Persona with its thread list.
 //   - A message with pictures goes through T3 Code's MCP attachment tools instead, sent with a full-access session the
 //     bridge signs in for that message and revokes after (t3codebridge_pictures.go).
 //
@@ -405,6 +408,10 @@ type t3codeBridge struct {
 	// (t3codeClaudeSessions); "" when not known. claude is what was read from it, used by refresh only.
 	stateDB string
 	claude  t3codeClaudeRead
+	// namesAtLaunch: T3 Code names a thread from its first message when its launch asks it to (t3_thread_launch's
+	// generateTitle, `t3 thread start --generate-title`, T3 Code 0.1.12 and later); read from tools/list when the bridge
+	// starts. Without it a thread is asked to name itself once launched (t3codebridge_titles.go).
+	namesAtLaunch bool
 
 	mu       sync.Mutex
 	threadOf map[string]string             // Persona session_id -> T3 thread id
@@ -479,6 +486,7 @@ func (b *t3codeBridge) run(ctx context.Context, version string) error {
 	if err := b.mcp.initialize(ctx); err != nil {
 		return err
 	}
+	b.namesAtLaunch = b.mcp.toolTakes(ctx, "t3_thread_launch", "generateTitle")
 	b.peer = rpc.New("t", b.conn)
 	b.peer.OnRequest = b.request
 	served := make(chan error, 1)
@@ -490,7 +498,7 @@ func (b *t3codeBridge) run(ctx context.Context, version string) error {
 		"agent":    "codex",
 		"version":  version,
 		"instance": newUUID(),
-		"caps":     map[string]any{"send": true, "steer": true, "interrupt": true, "start": true, "close": true},
+		"caps":     map[string]any{"send": true, "steer": true, "interrupt": true, "start": true, "close": true, "rename": true},
 	}
 	if err := b.peer.Call(ctx, "runtime.hello", hello, nil); err != nil {
 		return fmt.Errorf("hello: %w", err)

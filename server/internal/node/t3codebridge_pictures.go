@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -120,21 +119,8 @@ func (b *t3codeBridge) launchPictures(ctx context.Context, p t3codeProject, text
 	return launched, err
 }
 
-// t3codeLaunchTitle is the title `t3 thread start` gives a thread: its message's first line, cut to 80 characters;
-// "Pictures" for a message of pictures only.
-func t3codeLaunchTitle(text string) string {
-	line := t3codeTitleOf(text)
-	if line == "" {
-		return "Pictures"
-	}
-	if utf8.RuneCountInString(line) <= 80 {
-		return line
-	}
-	return strings.TrimSpace(string([]rune(line)[:79])) + "…"
-}
-
 // withFullAccess signs in at full access for what (its session's name says it: "pictures", "start", "answer", "stop",
-// "steer") and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
+// "steer", "rename", "title") and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
 func (b *t3codeBridge) withFullAccess(ctx context.Context, what string, do func(m *t3codeMCP) error) error {
 	fa, err := b.signInFullAccess(ctx, what)
 	if err != nil {

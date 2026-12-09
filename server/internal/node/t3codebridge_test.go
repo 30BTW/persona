@@ -80,6 +80,12 @@ type fakeT3Code struct {
 	mcpSends          []string // "<mcp|full> <thread> <mode> <message>"
 	threadSendHandler func(w http.ResponseWriter, id json.RawMessage, args map[string]any, fullAccess bool) bool
 	pictureStatus     string // status answered by t3_thread_send_attachments ("starting" when "")
+
+	// Titles (t3codebridge_titles.go).
+	namesNot bool              // t3_thread_launch takes no generateTitle and `t3 thread start` no --generate-title (T3 Code 0.1.11)
+	titles   []string          // "<cli|mcp|full> <title> [generate]" of each start, the title it was launched with
+	updates  []string          // "<mcp|full> <thread> <action> [<title>]" of each t3_thread_update
+	started  map[string]string // thread -> the runtime mode it was launched in, for threads not listed yet
 }
 
 // t3codeFakeLaunched is the thread t3_thread_launch makes: T3 Code names one launched for an MCP caller "mcp:" and a
@@ -325,6 +331,9 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Header.Get("Mcp-Session-Id") != "mcp-session-1":
 		w.WriteHeader(http.StatusBadRequest)
 		return
+	case msg.Method == "tools/list":
+		f.toolList(w, msg.ID)
+		return
 	}
 	args := msg.Params.Arguments
 	if fullAccess && msg.Params.Name != "" {
@@ -383,6 +392,8 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 		writeT3Tool(w, msg.ID, map[string]any{"sequence": 1})
 	case "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "t3_thread_launch":
 		f.pictureTool(w, msg.ID, msg.Params.Name, args, fullAccess)
+	case "t3_thread_update":
+		f.threadUpdate(w, msg.ID, args, fullAccess)
 	default:
 		writeT3Failure(w, msg.ID, "invalid_request", "unknown tool")
 	}
@@ -555,6 +566,13 @@ func (f *fakeT3Code) pictureTool(w http.ResponseWriter, id json.RawMessage, tool
 			}
 		}
 		f.launches = append(f.launches, how+" "+ran+" "+cmp.Or(strings.Join(opts, ","), "-")+" "+mode+"/"+interaction)
+		if _, takes := args["generateTitle"]; takes && f.namesNot {
+			writeT3Failure(w, id, "invalid_request", "Unknown argument generateTitle.")
+			return
+		}
+		f.titles = append(f.titles, strings.Join(slices.DeleteFunc([]string{how, fmt.Sprint(args["title"]),
+			map[bool]string{true: "generate"}[args["generateTitle"] == true]}, func(s string) bool { return s == "" }), " "))
+		f.launchedIn(t3codeFakeLaunched, mode)
 		msg, _ := args["message"].(string)
 		f.launched = append(f.launched, strings.Join(append([]string{fmt.Sprint(args["projectId"]), fmt.Sprint(args["title"]), msg}, pics...), " "))
 		writeT3Tool(w, id, map[string]any{"threadId": t3codeFakeLaunched, "projectId": args["projectId"], "runId": "run-10", "status": "starting",
@@ -724,6 +742,73 @@ func writeT3Failure(w http.ResponseWriter, id json.RawMessage, code, message str
 	writeT3Result(w, id, map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": string(raw)}}})
 }
 
+// toolList answers tools/list: the tools the bridge reads the arguments of, t3_thread_launch's with generateTitle unless
+// the server is older (namesNot).
+func (f *fakeT3Code) toolList(w http.ResponseWriter, id json.RawMessage) {
+	f.mu.Lock()
+	names := !f.namesNot
+	f.mu.Unlock()
+	launch := map[string]any{"projectId": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"},
+		"message": map[string]any{"type": "string"}}
+	if names {
+		launch["generateTitle"] = map[string]any{"type": "boolean"}
+	}
+	writeT3Result(w, id, map[string]any{"tools": []map[string]any{
+		{"name": "t3_thread_list", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+		{"name": "t3_thread_launch", "inputSchema": map[string]any{"type": "object", "properties": launch, "required": []string{"title"}}},
+	}})
+}
+
+// threadUpdate answers t3_thread_update as T3 Code: held to the caller's mode ceiling, a rename takes the title given
+// and regenerate_title names the thread from its first message.
+func (f *fakeT3Code) threadUpdate(w http.ResponseWriter, id json.RawMessage, args map[string]any, fullAccess bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	tid, _ := args["threadId"].(string)
+	action, _ := args["action"].(string)
+	title, _ := args["title"].(string)
+	if f.threads == nil {
+		f.threads = t3codeFakeThreads()
+	}
+	i := slices.IndexFunc(f.threads, func(th map[string]any) bool { return th["threadId"] == tid })
+	if i < 0 {
+		mode, ok := f.started[tid]
+		if !ok {
+			writeT3Failure(w, id, "thread_not_found", "No thread "+tid+".")
+			return
+		}
+		f.threads = append(f.threads, map[string]any{"threadId": tid, "projectId": "proj-1", "status": "running",
+			"runtimeMode": mode, "interactionMode": "default", "itemCount": 1, "updatedAt": "2026-11-20T11:00:00.000Z"})
+		i = len(f.threads) - 1
+	}
+	if mode := fmt.Sprint(f.threads[i]["runtimeMode"]); !fullAccess && !t3codeWithinCeiling(mode) {
+		writeT3Failure(w, id, "runtime_mode_escalation_denied", "Thread runs in "+mode+"/default, above this caller's approval-required/default limit.")
+		return
+	}
+	how := map[bool]string{true: "full", false: "mcp"}[fullAccess]
+	switch action {
+	case "rename":
+		f.updates = append(f.updates, strings.Join([]string{how, tid, action, title}, " "))
+		f.threads[i]["title"] = title
+	case "regenerate_title":
+		f.updates = append(f.updates, strings.Join([]string{how, tid, action}, " "))
+		f.threads[i]["title"] = "Generated title"
+	default:
+		writeT3Failure(w, id, "invalid_request", "Unknown action.")
+		return
+	}
+	f.threads[i]["updatedAt"] = "2026-11-20T12:00:00.000Z"
+	writeT3Tool(w, id, map[string]any{"threadId": tid, "action": action, "title": f.threads[i]["title"], "sequence": 1})
+}
+
+// launchedIn notes the runtime mode the thread threadID was launched in. f.mu held.
+func (f *fakeT3Code) launchedIn(threadID, mode string) {
+	if f.started == nil {
+		f.started = map[string]string{}
+	}
+	f.started[threadID] = mode
+}
+
 // cli stands in for the t3 command line.
 func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byte, error) {
 	f.mu.Lock()
@@ -773,20 +858,37 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 		}
 		return json.Marshal(map[string]any{"threadId": args[3], "status": delivery, "delivery": delivery})
 	case strings.HasPrefix(joined, "thread start --json "):
-		// t3 thread start --json [--provider <instance> --model <model> [--option <id>=<value>]...] <project> -
-		rest, flags, opts := args[3:], map[string]string{}, []string{}
+		// t3 thread start --json --title=<title> [--generate-title] [--provider <instance> --model <model>
+		// [--option <id>=<value>]...] <project> -
+		rest, flags, opts, generate := args[3:], map[string]string{}, []string{}, false
 		for len(rest) > 2 && strings.HasPrefix(rest[0], "--") {
-			if rest[0] == "--option" {
+			if v, ok := strings.CutPrefix(rest[0], "--title="); ok {
+				flags["--title"], rest = v, rest[1:]
+				continue
+			}
+			switch rest[0] {
+			case "--generate-title":
+				if f.namesNot {
+					return nil, errors.New("t3 thread: unknown flag --generate-title")
+				}
+				generate, rest = true, rest[1:]
+				continue
+			case "--option":
 				opts = append(opts, rest[1])
-			} else {
+			default:
 				flags[rest[0]] = rest[1]
 			}
 			rest = rest[2:]
 		}
+		title, titled := flags["--title"]
+		delete(flags, "--title")
 		if len(rest) != 2 || rest[1] != "-" || (flags["--provider"] == "") != (flags["--model"] == "") || len(flags) > 2 ||
-			(len(opts) > 0 && flags["--provider"] == "") {
+			(len(opts) > 0 && flags["--provider"] == "") || !titled || strings.TrimSpace(title) == "" {
 			return nil, errors.New("t3 thread: unexpected arguments " + joined)
 		}
+		f.titles = append(f.titles, strings.Join(slices.DeleteFunc([]string{"cli", title, map[bool]string{true: "generate"}[generate]},
+			func(s string) bool { return s == "" }), " "))
+		f.launchedIn(cmp.Or(f.startID, "thr-new"), "full-access")
 		project := rest[0]
 		ran, defOpts, err := f.startModel(project, flags["--provider"], flags["--model"])
 		if err != nil {
@@ -1342,6 +1444,7 @@ func TestT3CodeStartsWithPictures(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newT3CodeBridge(m, nil, t.Logf)
+	b.namesAtLaunch = m.toolTakes(context.Background(), "t3_thread_launch", "generateTitle") // as run
 	b.projects = map[string]t3codeProject{"proj-1": {ID: "proj-1", Title: "Demo App", WorkspaceRoot: "/code/demo"},
 		"proj-2": {ID: "proj-2", Title: "Demo App Docs", WorkspaceRoot: "/code/demo/docs"}}
 	png := "\x89PNG\r\n\x1a\nred"

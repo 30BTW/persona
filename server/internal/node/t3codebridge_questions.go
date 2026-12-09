@@ -77,6 +77,11 @@ func (b *t3codeBridge) actOnThread(ctx context.Context, threadID, what, tool str
 	b.mu.Lock()
 	mode := b.threads[threadID].RuntimeMode
 	b.mu.Unlock()
+	return b.actInMode(ctx, mode, what, tool, args, out)
+}
+
+// actInMode is actOnThread for a thread whose runtime mode is known to be mode ("": not known, as above the ceiling).
+func (b *t3codeBridge) actInMode(ctx context.Context, mode, what, tool string, args map[string]any, out any) error {
 	if t3codeWithinCeiling(mode) {
 		if err := b.mcp.call(ctx, tool, args, out); !t3codeEscalationDenied(err) {
 			return err
