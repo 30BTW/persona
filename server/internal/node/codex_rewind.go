@@ -132,16 +132,25 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	if err != nil {
 		return nil, err
 	}
+	// Fail before the native mutation if this node cannot materialize the canonical conversation,
+	// and verify expected_history / target_item_id against the freshly materialized history.
+	if err := n.refreshCodexAppHistory(id); err != nil {
+		return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
+	}
+	f, err := n.file(id)
+	if err != nil {
+		return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
+	}
+	if _, _, rerr := f.RefreshSpan(); rerr != nil {
+		return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", rerr)
+	}
+	if o.ExpectedHistory != "" {
+		if cur := f.End().History; cur != "" && cur != o.ExpectedHistory {
+			return nil, rewindError(rewindMismatch, "The conversation changed before rewinding. Reload and try again.")
+		}
+	}
 	resolved := o
-	if targetID := strings.TrimSpace(o.TargetItemID); targetID != "" && strings.TrimSpace(o.Prompt) == "" {
-		if err := n.refreshCodexAppHistory(id); err != nil {
-			return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
-		}
-		f, err := n.file(id)
-		if err != nil {
-			return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
-		}
-		_, _, _ = f.RefreshSpan()
+	if targetID := strings.TrimSpace(o.TargetItemID); targetID != "" && (strings.TrimSpace(o.Prompt) == "" || o.Occurrence < 1) {
 		pText, occ, after, _, rerr := resolveCodexTargetItem(f, targetID)
 		if rerr != nil {
 			return nil, rerr
@@ -151,14 +160,6 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	target, prompt, err := codexRewindTarget(turns, resolved)
 	if err != nil {
 		return nil, err
-	}
-	// Fail before the native mutation if this node cannot materialize the canonical conversation.
-	if err := n.refreshCodexAppHistory(id); err != nil {
-		return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
-	}
-	f, err := n.file(id)
-	if err != nil {
-		return nil, rewindError(rewindFailed, "Could not read the current Codex history: %v", err)
 	}
 	var reverted struct {
 		Thread remoteThreadData `json:"thread"`

@@ -380,3 +380,162 @@ func TestCodexRewindDismissesPendingPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexRewindTargetItemIDAndFreshExpectedHistory(t *testing.T) {
+	setupPaginatedContinuation := func(t *testing.T, n *Node, home string, turns []historyTurn) string {
+		t.Helper()
+		id := paginatedCodex(t, n, home, remoteRaw, turns)
+		src, _ := n.codexSource(id)
+		segment := strings.TrimSuffix(src.path, ".jsonl") + "_" + remoteOther + ".jsonl"
+		header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"history_base":{"thread_id":%q,"end_ordinal_exclusive":100}}}`+"\n", remoteRaw, remoteRaw)
+		if err := os.WriteFile(segment, []byte(header), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeCodexApp(t, home, home, fmt.Sprintf("UPDATE threads SET rollout_path = '%s'", segment))
+		invalidateCodexPaginated(home)
+		return id
+	}
+
+	t.Run("rejects stale expected_history after canonical refresh before thread/revert", func(t *testing.T) {
+		n := remoteTestNode(t)
+		home := t.TempDir()
+		f, _ := connectRemoteFixture(t, n, home, "rewind-stale", remoteRaw)
+		turns := []historyTurn{
+			{thread: remoteRaw, id: "a", ordinal: 0, status: "completed", items: [][2]string{userItem("ua", "first"), answerItem("aa", "First answer")}},
+			{thread: remoteRaw, id: "b", ordinal: 1, status: "completed", items: [][2]string{userItem("ub", "second"), answerItem("ab", "Second answer")}},
+		}
+		id := setupPaginatedContinuation(t, n, home, turns)
+		before, err := n.file(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := before.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		staleHistory := before.End().History
+		if staleHistory == "" {
+			t.Fatal("expected non-empty initial history token")
+		}
+		itemsBefore, _, _ := before.Page(0, 100)
+		var firstTargetID string
+		for _, it := range itemsBefore {
+			if it.Role == "user" && it.Text == "first" {
+				firstTargetID = it.ID
+				break
+			}
+		}
+		if firstTargetID == "" {
+			t.Fatalf("could not locate first user item id in %+v", itemsBefore)
+		}
+
+		advanced := false
+		f.mu.Lock()
+		f.response = func(method string, p map[string]any) (any, bool) {
+			switch method {
+			case "thread/read":
+				if !advanced {
+					// Simulate a concurrent rollback/replacement in SQLite after rewind() entered rewindCodex:
+					// turn "b" is replaced by "b2", causing refreshCodexAppHistory to rewrite canonical history
+					// with a new Span.History token.
+					advanced = true
+					turns = []historyTurn{
+						turns[0],
+						{
+							thread: remoteRaw, id: "b2", ordinal: 1, status: "completed",
+							items: [][2]string{userItem("ub2", "replaced second"), answerItem("ab2", "Replaced answer")},
+						},
+					}
+					writeCodexHistory(t, home, turns)
+				}
+				return map[string]any{"thread": map[string]any{
+					"id":     remoteRaw,
+					"status": map[string]any{"type": "idle"},
+				}}, true
+			case "thread/turns/list":
+				rows := make([]codexRewindTurn, 0, len(turns))
+				for _, turn := range turns {
+					prompt := map[string]string{"a": "first", "b": "second", "b2": "replaced second"}[turn.id]
+					rows = append(rows, rewindTurn(turn.id, prompt))
+				}
+				return map[string]any{"data": rows}, true
+			case "thread/revert", "thread/rollback":
+				turns = turns[:0]
+				writeCodexHistory(t, home, turns)
+				return map[string]any{}, true
+			}
+			return nil, false
+		}
+		f.mu.Unlock()
+
+		_, err = n.rewind(t.Context(), id, rewindOpts{
+			TargetItemID:    firstTargetID,
+			ExpectedHistory: staleHistory,
+			Restore:         RestoreConversation,
+		})
+		if got := rewindCode(t, err); got != rewindMismatch {
+			t.Fatalf("stale expected_history code = %q (%v), want %q", got, err, rewindMismatch)
+		}
+		if f.count("thread/revert") != 0 || f.count("thread/rollback") != 0 {
+			t.Fatalf("native revert ran despite stale expected_history: revert=%d rollback=%d", f.count("thread/revert"), f.count("thread/rollback"))
+		}
+	})
+
+	t.Run("resolves target_item_id when prompt is set with occurrence 0", func(t *testing.T) {
+		n := remoteTestNode(t)
+		home := t.TempDir()
+		f, _ := connectRemoteFixture(t, n, home, "rewind-target-id", remoteRaw)
+		turns := []historyTurn{
+			{thread: remoteRaw, id: "a", ordinal: 0, status: "completed", items: [][2]string{userItem("ua", "first"), answerItem("aa", "First answer")}},
+			{thread: remoteRaw, id: "b", ordinal: 1, status: "completed", items: [][2]string{userItem("ub", "second"), answerItem("ab", "Second answer")}},
+		}
+		id := setupPaginatedContinuation(t, n, home, turns)
+		before, err := n.file(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := before.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		itemsBefore, _, _ := before.Page(0, 100)
+		var secondTargetID string
+		for _, it := range itemsBefore {
+			if it.Role == "user" && it.Text == "second" {
+				secondTargetID = it.ID
+				break
+			}
+		}
+		if secondTargetID == "" {
+			t.Fatalf("could not locate second user item id in %+v", itemsBefore)
+		}
+
+		f.mu.Lock()
+		f.response = func(method string, p map[string]any) (any, bool) {
+			switch method {
+			case "thread/turns/list":
+				rows := make([]codexRewindTurn, 0, len(turns))
+				for _, turn := range turns {
+					prompt := map[string]string{"a": "first", "b": "second"}[turn.id]
+					rows = append(rows, rewindTurn(turn.id, prompt))
+				}
+				return map[string]any{"data": rows}, true
+			case "thread/revert", "thread/rollback":
+				turns = turns[:1]
+				writeCodexHistory(t, home, turns)
+				return map[string]any{}, true
+			}
+			return nil, false
+		}
+		f.mu.Unlock()
+
+		res, err := n.rewind(t.Context(), id, rewindOpts{
+			TargetItemID:    secondTargetID,
+			Prompt:          "second",
+			Occurrence:      0,
+			ExpectedHistory: before.End().History,
+			Restore:         RestoreConversation,
+		})
+		if err != nil || res["prompt"] != "second" || f.count("thread/revert") != 1 {
+			t.Fatalf("rewind with target_item_id + prompt + occurrence=0: res=%v err=%v revert=%d", res, err, f.count("thread/revert"))
+		}
+	})
+}
