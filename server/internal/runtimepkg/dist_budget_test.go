@@ -389,7 +389,11 @@ func TestDistBudget(t *testing.T) {
 	// Tracking the actual ACP child in `ensureSessionLoaded`, fencing MCP preload retries with `expectedProc`,
 	// and honoring `AbortSignal` in `usageCli` (`integrations/antigravity/lib/acp.js`, #26884) adds 46 B
 	// (491,128 B -> 491,174 B).
-	const budget = 491_174
+	// Keeping the former product name's file tag and MCP server in the compatibility files (#26967) exports
+	// the shared `fileTagPattern` literal in `integrations/antigravity/lib/compat.js` and builds the nav-index
+	// regex from it in `integrations/antigravity/lib/runtime.js`; the packed regular files grow 79 B
+	// (491,174 B -> 491,253 B, measured with Go 1.27.1; issue #26976).
+	const budget = 491_253
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
