@@ -339,6 +339,60 @@ nonisolated enum Theme {
         static let immersive = Color.black
     }
 
+    #if os(iOS)
+    /// Conversation image export (`ChatExportRenderer`, `ChatExportSheet`, #26837): floating card canvas, hairline
+    /// border, elevation shadow, irreversible solid/mosaic redaction tones and subtle diagonal watermark ink.
+    enum Export {
+        static let canvasLight = UIColor(red: 0.949, green: 0.957, blue: 0.973, alpha: 1)
+        static let canvasDark = UIColor(red: 0.055, green: 0.059, blue: 0.075, alpha: 1)
+        static let cardLight = UIColor.white
+        static let cardDark = UIColor(red: 0.102, green: 0.106, blue: 0.125, alpha: 1)
+        static let cardBorderLight = UIColor(white: 0, alpha: 0.06)
+        static let cardBorderDark = UIColor(white: 1, alpha: 0.09)
+        static let shadowLight = UIColor(white: 0, alpha: 0.08)
+        static let shadowDark = UIColor(white: 0, alpha: 0.42)
+        static let shadowBlurLight: CGFloat = 14
+        static let shadowBlurDark: CGFloat = 18
+        static let shadowOffsetYLight: CGFloat = 4
+        static let shadowOffsetYDark: CGFloat = 6
+
+        /// Irreversible solid redaction bar ink on standard card surfaces.
+        static let solidMaskLight = UIColor(red: 0.173, green: 0.176, blue: 0.196, alpha: 0.88)
+        static let solidMaskDark = UIColor(red: 0.722, green: 0.733, blue: 0.769, alpha: 0.80)
+        static let solidMaskBubbleAlpha: CGFloat = 0.82
+
+        /// Deterministic neutral tones for irreversible mosaic cells on light and dark cards.
+        static let mosaicLightPalette: [UIColor] = [
+            UIColor(red: 0.820, green: 0.831, blue: 0.855, alpha: 1),
+            UIColor(red: 0.690, green: 0.706, blue: 0.741, alpha: 1),
+            UIColor(red: 0.557, green: 0.573, blue: 0.612, alpha: 1),
+            UIColor(red: 0.420, green: 0.435, blue: 0.478, alpha: 1),
+        ]
+        static let mosaicDarkPalette: [UIColor] = [
+            UIColor(red: 0.255, green: 0.267, blue: 0.302, alpha: 1),
+            UIColor(red: 0.337, green: 0.353, blue: 0.396, alpha: 1),
+            UIColor(red: 0.439, green: 0.455, blue: 0.506, alpha: 1),
+            UIColor(red: 0.549, green: 0.569, blue: 0.620, alpha: 1),
+        ]
+        static let mosaicBubbleAlphas: [CGFloat] = [0.22, 0.38, 0.54, 0.70]
+        static let mosaicBorderLight = UIColor(white: 0, alpha: 0.12)
+        static let mosaicBorderDark = UIColor(white: 1, alpha: 0.14)
+        static let mosaicCellPoints: CGFloat = 3.5
+
+        /// Diagonal tiled watermark ink, angle and brick-grid spacing.
+        static let watermarkLight = UIColor(red: 0.11, green: 0.13, blue: 0.18, alpha: 0.075)
+        static let watermarkDark = UIColor(red: 0.90, green: 0.92, blue: 0.96, alpha: 0.085)
+        static let watermarkAngle: CGFloat = -28 * .pi / 180
+        static let watermarkStepX: CGFloat = 176
+        static let watermarkStepY: CGFloat = 108
+        static let watermarkFontSize: CGFloat = 13
+        static let watermarkTracking: CGFloat = 0.6
+
+        /// Export sheet control dock constraints for accessibility text sizes.
+        static let controlsMaxHeight: CGFloat = 340
+    }
+    #endif
+
     /// The type scale: every text in the app is one of these levels, all Dynamic Type text styles, so they follow the
     /// system's text size and the app's own Small / Standard / Large (`TextSize`, which moves the Dynamic Type size a step).
     /// As in BeautifulUI, levels differ more by weight and color than by size: a row's title is the body's size in
