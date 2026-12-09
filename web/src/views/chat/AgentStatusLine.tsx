@@ -15,18 +15,35 @@ function pathParts(path: string | undefined): string[] {
 export function workingLocation(session: Session) {
   const folder = session.workspace_cwd || session.cwd;
   const repo = session.repo_root || session.worktree;
+  // The branch follows the agent's current directory (#26986); the repo/folder name stays anchored to the start
+  // place so the project identity and #2368 grouping do not move when the agent cd's into a linked worktree. When a
+  // current place is reported it is authoritative even for a detached HEAD (current_branch omitted/empty): falling
+  // back to the start branch there would show the wrong branch. Only a node with no current_* fields keeps the
+  // start branch.
+  const hasCurrentPlace = Boolean(session.current_worktree || session.current_cwd);
+  // An explicit current_branch wins (including "" for a detached HEAD sent as such); when the key is absent a reported
+  // current place means detached/unknown there (never fall back to the start branch), and only an old node without
+  // current fields keeps session.branch.
+  const branch = session.current_branch !== undefined
+    ? session.current_branch
+    : hasCurrentPlace ? "" : (session.branch ?? "");
   if (!repo) {
     const name = pathParts(folder).at(-1) ?? folder;
-    return name ? { name, subfolder: "", branch: "", folder } : null;
+    return name ? { name, subfolder: "", branch, folder } : null;
   }
   const root = pathParts(session.worktree || repo);
   const cwd = pathParts(folder);
   return {
     name: pathParts(repo).at(-1) ?? repo,
     subfolder: root.every((part, index) => cwd[index] === part) ? cwd.slice(root.length).join("/") : "",
-    branch: session.branch ?? "",
+    branch,
     folder,
   };
+}
+
+/** The directory the Git panel should inspect: where the agent works now, else the start directory (#26986). */
+export function gitPanelCwd(session: Session): string {
+  return session.current_cwd || session.current_worktree || session.cwd || "";
 }
 
 export function sessionQuota(accounts: UsageAccount[], session: Session, now: number) {
@@ -71,14 +88,14 @@ export function AgentStatusLine({ session, showSource, assistant, items, onCompa
   return (
     <div data-composer-usage className="@container/agent-status min-w-0 px-2 pt-0.5">
       <div className="flex min-w-0 items-center gap-3">
-        {place && (session.repo_root || session.worktree ? (
+        {place && (session.repo_root || session.worktree || session.current_worktree || session.current_cwd ? (
           <button
             type="button"
             data-composer-source
             className={`touch-hit ${placeClass}`}
             title={placeLabel || undefined}
             aria-label={`${t("chat-agent-status.agent_status_repository")}: ${placeLabel}`}
-            onClick={() => togglePanel({ kind: "git", mid: session.machine_id, sid: session.session_id, cwd: session.cwd })}
+            onClick={() => togglePanel({ kind: "git", mid: session.machine_id, sid: session.session_id, cwd: gitPanelCwd(session) })}
           >
             {placeContent}
           </button>

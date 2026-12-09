@@ -176,15 +176,24 @@ function SwarmRoster({ mid, sid }: { mid: string; sid: string }) {
 }
 
 function Environment({ session, machineName, onInfo }: Pick<OverviewProps, "session" | "machineName"> & { onInfo: () => void }) {
-  const worktree = Boolean(session.worktree && session.repo_root && session.worktree !== session.repo_root);
-  const worktreePath = worktree && (session.worktree !== session.cwd || !session.branch);
+  // The environment card follows the agent's current directory after a `cd` into a worktree (#26986); the start
+  // worktree fields still drive the sidebar grouping elsewhere.
+  const currentCwd = session.current_cwd || session.cwd;
+  const hasCurrentPlace = Boolean(session.current_worktree || session.current_cwd);
+  // An explicit current_branch wins; absent with a current place means detached there (do not show the start branch).
+  const currentBranch = session.current_branch !== undefined
+    ? session.current_branch
+    : hasCurrentPlace ? "" : session.branch;
+  const currentWorktree = session.current_worktree || session.worktree;
+  const worktree = Boolean(currentWorktree && session.repo_root && currentWorktree !== session.repo_root);
+  const worktreePath = worktree && (currentWorktree !== currentCwd || !currentBranch);
   const rows: { label: string; icon: IconName; value: string | undefined; badge?: string }[] = [
     { label: t("chat-sessioninfo.machine"), icon: "monitor", value: machineName },
-    { label: t("chat-sessiondialogs.folder"), icon: "folder", value: shortPath(session.cwd) },
-    { label: t("chat-sessioninfo.branch"), icon: "git", value: session.branch, badge: worktree && !worktreePath ? t("chat-sessionoverview.worktree") : undefined },
+    { label: t("chat-sessiondialogs.folder"), icon: "folder", value: shortPath(currentCwd) },
+    { label: t("chat-sessioninfo.branch"), icon: "git", value: currentBranch, badge: worktree && !worktreePath ? t("chat-sessionoverview.worktree") : undefined },
   ];
   if (worktreePath) {
-    rows.push({ label: t("chat-sessionoverview.worktree"), icon: "folder", value: shortPath(session.worktree) });
+    rows.push({ label: t("chat-sessionoverview.worktree"), icon: "folder", value: shortPath(currentWorktree) });
   }
   return (
     <section className="py-3">

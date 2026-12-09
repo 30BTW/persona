@@ -176,6 +176,16 @@ type SessionHierarchy struct {
 	// none and the manager takes the line's. Use Session.ActivitySummary / ActivityOriginal / SetActivityParts.
 	ActivitySummary  string `json:"activity_summary,omitempty"`
 	ActivityOriginal string `json:"activity_original,omitempty"`
+	// CurrentCwd is the directory the agent is working in now, when it differs from the row's start Cwd (an agent ran
+	// `cd` into a linked worktree). Cwd/WorkspaceCwd/RepoRoot/Worktree/Branch keep the start placement and the
+	// #2368 grouping anchor; these current_* fields drive the composer's branch line and the Git panel's scope
+	// (#26986). Stored here so ordinary Session rows stay inside their 1,536-byte allocation size class; encoded as the
+	// top-level "current_cwd" key. Empty when the current place equals the start place or is unknown.
+	CurrentCwd string `json:"current_cwd,omitempty"`
+	// CurrentWorktree is the top of the git working tree CurrentCwd is in, physical like Worktree.
+	CurrentWorktree string `json:"current_worktree,omitempty"`
+	// CurrentBranch is the branch checked out at CurrentCwd ("" when detached or unknown).
+	CurrentBranch string `json:"current_branch,omitempty"`
 }
 
 // ConversationTopicSummary is the lightweight Conversation Topics rollup attached to an assistant conversation row
@@ -322,7 +332,8 @@ func (h *SessionHierarchy) empty() bool {
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
-		h.ActivitySummary == "" && h.ActivityOriginal == ""
+		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
+		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -468,6 +479,27 @@ func (s *Session) SetActivityParts(summary, original string) {
 	}
 	h := s.hierarchy()
 	h.ActivitySummary, h.ActivityOriginal = summary, original
+	s.setHierarchy(h)
+}
+
+// CurrentGitPlace is the agent's present working-tree place (#26986): the physical cwd it runs in now, its git
+// working-tree top and the branch checked out there. Empty strings mean "unknown / same as start". The start
+// placement fields (Cwd/Worktree/Branch) stay untouched so #2368 grouping keeps anchoring the conversation where it
+// began. Copy-on-write like the other sparse fields.
+func (s *Session) CurrentGitPlace() (cwd, worktree, branch string) {
+	if s.Hierarchy == nil {
+		return "", "", ""
+	}
+	return s.Hierarchy.CurrentCwd, s.Hierarchy.CurrentWorktree, s.Hierarchy.CurrentBranch
+}
+
+func (s *Session) SetCurrentGitPlace(cwd, worktree, branch string) {
+	if s.Hierarchy != nil && s.Hierarchy.CurrentCwd == cwd &&
+		s.Hierarchy.CurrentWorktree == worktree && s.Hierarchy.CurrentBranch == branch {
+		return
+	}
+	h := s.hierarchy()
+	h.CurrentCwd, h.CurrentWorktree, h.CurrentBranch = cwd, worktree, branch
 	s.setHierarchy(h)
 }
 

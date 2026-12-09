@@ -49,6 +49,12 @@ func listKeySized(list []proto.Session, size int) string {
 		w.quote(s.Branch, '/')
 		w.quote(s.SpaceID, '/')
 		w.quote(s.SpaceKind, '\n')
+		if h := s.Hierarchy; h != nil && (h.CurrentCwd != "" || h.CurrentWorktree != "" || h.CurrentBranch != "") {
+			w.b.WriteString("current-place:")
+			w.quote(h.CurrentCwd, '/')
+			w.quote(h.CurrentWorktree, '/')
+			w.quote(h.CurrentBranch, '\n')
+		}
 		if h := s.Hierarchy; h != nil { // the node's of it: when it began, the parent a blocked runtime child asks for
 			w.b.WriteString("lineage:")
 			w.quote(h.AskingParentSessionID, '/')

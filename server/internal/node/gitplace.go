@@ -41,6 +41,42 @@ func fillGitPlace(s *proto.Session) {
 	}
 }
 
+// fillCurrentGitPlace records where the agent works NOW (#26986), separately from fillGitPlace's start placement: a
+// session whose agent ran `cd` into a linked worktree must show that worktree's branch on the composer line and open
+// the Git panel there, while RepoRoot/Worktree/Branch and Cwd keep the #2368 start anchor the sidebar groups by.
+// currentCwd is already the best observed current directory (transcript's latest cwd, then the pane/agent foreground
+// cwd); empty or equal to the start cwd means there is nothing new to say, so no sparse hierarchy is allocated. The
+// git lookup goes through the same bounded, cached read fillGitPlace uses.
+func fillCurrentGitPlace(s *proto.Session, currentCwd string) {
+	if s == nil || s.Assistant || currentCwd == "" || !filepath.IsAbs(currentCwd) {
+		return
+	}
+	cwd := filepath.Clean(currentCwd)
+	startCwd := filepath.Clean(s.Cwd)
+	if cwd == startCwd || samePath(cwd, startCwd) {
+		return
+	}
+	p := gitPlaces.lookup(cwd)
+	if p.worktree == "" {
+		return
+	}
+	// Only a move to a different git working tree (the reported `cd` into a linked worktree) needs new wire fields:
+	// an ordinary cd into a subfolder of the same tree leaves branch/worktree correct and must not allocate a sparse
+	// hierarchy or grow every row's payload. Compare physical roots, as fillGitPlace stores them.
+	if p.worktree == s.Worktree && p.branch == s.Branch {
+		return
+	}
+	s.SetCurrentGitPlace(realPath(cwd), p.worktree, p.branch)
+}
+
+// samePath reports whether two absolute paths name the same directory after symlink resolution, best effort. The
+// cheap lexical equality is checked by the caller first; this catches macOS /var vs /private/var spellings.
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
 // readGitPlace finds the .git nearest above cwd and reads it the way git does, without running git (this runs for every
 // listed session): a .git folder is a main checkout; a .git file points at a linked worktree's (or a submodule's) git
 // dir, whose commondir, when it has one, is the main checkout's .git. Paths are as cwd and git's files write them

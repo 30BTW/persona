@@ -1414,6 +1414,9 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "worktree":"<top of the git working tree cwd is in>",         // optional (#1805): the node reads it, and repo_root when no host names it, off git's files (node/gitplace.go): repo_root is the main checkout, a linked worktree resolves to its main repository
                    // both are physical directories (symbolic links resolved, #4492), whichever way cwd is written and whichever way a host wrote the repo_root it named: every session of a repository names the same repo_root, and worktree equals repo_root for the main checkout
  "branch":"<branch checked out in worktree>",                // optional (#1805): "" / absent when detached or not a git checkout; the apps group machine → project (repo_root) → worktree (labelled branch) → sessions
+ "current_cwd":"<directory the agent works in now>",        // optional (#26986): the transcript's latest cwd (or the pane/agent foreground cwd), when it differs from the start cwd; physical. Drives the composer branch line and the Git panel scope
+ "current_worktree":"<top of the git working tree current_cwd is in>",  // optional (#26986): physical like worktree
+ "current_branch":"<branch checked out at current_cwd>",    // optional (#26986): "" when detached/unknown. The start cwd/repo_root/worktree/branch above keep the #2368 grouping anchor and are unchanged; older nodes omit current_* and clients fall back to the start fields
  "status":"idle|working|blocked|done|unknown|offline",   // offline = not running in herdr, only a transcript, can be resumed
  "pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent_name":"j-3f2a",
  "pane_index":0,   // optional (#2320): this pane's positional index within its tab, from 0, top-left is 0 (the other panes were all split from it; with Agents, it's the group's initiator);
