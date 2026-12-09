@@ -106,8 +106,6 @@ struct AgentSharingActiveLinkRow: View {
     let onStop: (AgentShareMetadata) -> Void
     let onEdit: (AgentShareMetadata) -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     private var isCopied: Bool { model.copiedShareID == share.shareID }
 
     var body: some View {
@@ -125,10 +123,7 @@ struct AgentSharingActiveLinkRow: View {
             }
 
             if let urlString = share.publicURL {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.s))
-                    : AnyLayout(HStackLayout(spacing: Theme.Space.s))
-                layout {
+                HStack(spacing: Theme.Space.s) {
                     Text(verbatim: urlString)
                         .font(Theme.Font.code)
                         .foregroundStyle(.primary)

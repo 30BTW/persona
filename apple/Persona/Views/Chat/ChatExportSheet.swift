@@ -10,7 +10,6 @@ struct ChatExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppModel.self) private var model
     let request: ExportRequest
     let pick: MessagePick
@@ -164,7 +163,7 @@ struct ChatExportSheet: View {
 
     private var controls: some View {
         VStack(spacing: Theme.Space.s) {
-            if dynamicTypeSize.isAccessibilitySize || showingTerms {
+            if showingTerms {
                 ScrollView {
                     controlCards
                 }
