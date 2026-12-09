@@ -30,6 +30,8 @@ export const CAPABILITY_TASKS_CONTRACTS: string = 'tasks_contracts_v1';
 export const CAPABILITY_TASKS_WRITE_ROUTES: string = 'tasks_write_routes_v1';
 export const CAPABILITY_TASKS_INBOX: string = 'tasks_inbox_v1';
 export const CAPABILITY_TASKS_SEARCH: string = 'tasks_search_v1';
+export const CAPABILITY_MODULES: string = 'modules';
+export const CAPABILITY_MODULE_PERSONAL_TODOS: string = 'module.personal-todos';
 
 export const TASK_REVISION_HEADER: string = 'X-Persona-Tasks-Revision';
 export const TASKS_MANAGER_HEADER: string = 'X-Persona-Manager';
@@ -76,6 +78,7 @@ export interface TasksKernelManagerEntry {
   readonly tasks_write_routes_v1?: boolean;
   readonly tasks_inbox_v1?: boolean;
   readonly tasks_search_v1?: boolean;
+  readonly module_features?: readonly string[];
 }
 
 export interface TasksKernelCapability {
@@ -92,12 +95,18 @@ export interface TasksKernelCapabilityInput {
   readonly targetManager?: string;
 }
 
+export interface TasksKernelWaitPrerequisite {
+  readonly id: string;
+  readonly title: string;
+}
+
 export interface TasksKernelWaitInfo {
   readonly kind: TasksKernelWaitKind;
   readonly rawKind: string;
   readonly reason: string;
   readonly wake_at: string;
   readonly until: string;
+  readonly blocked_by?: TasksKernelWaitPrerequisite[];
 }
 
 export interface TasksKernelItemSummary {
@@ -147,11 +156,26 @@ export interface TasksKernelDecisionItem {
   readonly links?: CardDeliverableLink[];
 }
 
+export type TasksKernelGateKind = 'todo_done' | 'pr_merged' | 'manual_wait';
+export const TASKS_KERNEL_GATE_KINDS: readonly TasksKernelGateKind[] = ['todo_done', 'pr_merged', 'manual_wait'];
+
 export interface TasksKernelGateItem {
   readonly id: string;
   readonly kind: string;
   readonly target: string;
   readonly state: string;
+  readonly target_title?: string;
+  readonly target_status?: string;
+}
+
+export interface TasksKernelDependentItem {
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface TasksKernelGateInput {
+  readonly kind: TasksKernelGateKind;
+  readonly target: string;
 }
 
 export interface TasksKernelLinkItem {
@@ -264,6 +288,7 @@ export interface TasksKernelDetailResponse {
   readonly decisions: TasksKernelDecisionItem[];
   readonly links: TasksKernelLinkItem[];
   readonly gates: TasksKernelGateItem[];
+  readonly blocks: TasksKernelDependentItem[];
   readonly deliverableLinks?: CardDeliverableLink[];
 }
 
@@ -655,6 +680,46 @@ export function buildCoreTaskRetryRequest(id: string, manager?: string): TasksKe
   };
 }
 
+export function buildCoreTaskAddGateRequest(
+  id: string,
+  input: TasksKernelGateInput,
+  manager?: string
+): TasksKernelHttpRequest {
+  const body: Record<string, Object> = {};
+  body['kind'] = input.kind;
+  body['target'] = (input.target || '').trim();
+  return {
+    path: '/api/v1/tasks/' + enc((id || '').trim()) + '/gates',
+    method: 'POST',
+    headers: buildTasksManagerHeaders(manager),
+    body
+  };
+}
+
+export function buildCoreTaskSatisfyGateRequest(
+  id: string,
+  gateId: string,
+  manager?: string
+): TasksKernelHttpRequest {
+  return {
+    path: '/api/v1/tasks/' + enc((id || '').trim()) + '/gates/' + enc((gateId || '').trim()) + '/satisfy',
+    method: 'POST',
+    headers: buildTasksManagerHeaders(manager)
+  };
+}
+
+export function buildCoreTaskRemoveGateRequest(
+  id: string,
+  gateId: string,
+  manager?: string
+): TasksKernelHttpRequest {
+  return {
+    path: '/api/v1/tasks/' + enc((id || '').trim()) + '/gates/' + enc((gateId || '').trim()),
+    method: 'DELETE',
+    headers: buildTasksManagerHeaders(manager)
+  };
+}
+
 export function extractTasksHttpHeaders(
   headers: Record<string, string | readonly string[] | undefined> | undefined
 ): { readonly etag: string; readonly revision: string } {
@@ -680,12 +745,25 @@ function parseTaskWait(raw: Object | undefined): TasksKernelWaitInfo | undefined
   if (!obj) return undefined;
   const rawKind = asStr(obj, 'kind').trim();
   if (!rawKind) return undefined;
+  const blockedRaw = Array.isArray(obj['blocked_by']) ? (obj['blocked_by'] as Object[]) : [];
+  const blockedBy: TasksKernelWaitPrerequisite[] = [];
+  const seenBlocked = new Set<string>();
+  for (let i = 0; i < blockedRaw.length; i++) {
+    const pObj = asObj(blockedRaw[i]);
+    if (!pObj) continue;
+    const pId = asStr(pObj, 'id').trim();
+    const pTitle = asStr(pObj, 'title').trim();
+    if (!pId || seenBlocked.has(pId)) continue;
+    seenBlocked.add(pId);
+    blockedBy.push({ id: pId, title: pTitle });
+  }
   return {
     kind: normalizeTasksKernelWaitKind(rawKind),
     rawKind,
     reason: asStr(obj, 'reason').trim(),
     wake_at: asStr(obj, 'wake_at').trim(),
-    until: asStr(obj, 'until').trim()
+    until: asStr(obj, 'until').trim(),
+    blocked_by: blockedBy.length > 0 ? blockedBy : undefined
   };
 }
 
@@ -918,12 +996,28 @@ export function parseCoreTaskDetailResponse(
     const gObj = asObj(g);
     const gId = asStr(gObj, 'id').trim();
     if (!gId) continue;
+    const targetTitle = asStr(gObj, 'target_title').trim();
+    const targetStatus = asStr(gObj, 'target_status').trim().toLowerCase();
     gates.push({
       id: gId,
       kind: asStr(gObj, 'kind').trim(),
       target: asStr(gObj, 'target').trim(),
-      state: asStr(gObj, 'state').trim()
+      state: asStr(gObj, 'state').trim(),
+      target_title: targetTitle || undefined,
+      target_status: targetStatus || undefined
     });
+  }
+
+  const blocksRaw = raw && Array.isArray(raw['blocks']) ? (raw['blocks'] as Object[]) : [];
+  const blocks: TasksKernelDependentItem[] = [];
+  const seenBlocks = new Set<string>();
+  for (const b of blocksRaw) {
+    const bObj = asObj(b);
+    const bId = asStr(bObj, 'id').trim();
+    const bTitle = asStr(bObj, 'title').trim();
+    if (!bId || !bTitle || seenBlocks.has(bId)) continue;
+    seenBlocks.add(bId);
+    blocks.push({ id: bId, title: bTitle });
   }
 
   const rawLinksObjs: Record<string, Object>[] = [];
@@ -966,6 +1060,7 @@ export function parseCoreTaskDetailResponse(
     decisions,
     links,
     gates,
+    blocks,
     deliverableLinks
   };
 }
@@ -1997,8 +2092,35 @@ export function buildHandOffToExistingAgentRequest(
 }
 
 /**
- * Resolves which side of split To-dos an item belongs to (`#25208`/`#25216`):
- * `rowKind === 'task'` or agent tasks (or unknown/unloaded IDs) open on `'core_tasks'`, personal items on `'personal_todos'`.
+ * Checks whether the Personal To-dos module (`module.personal-todos`) is loaded on the target manager
+ * (parity with `web/src/lib/todos-split.ts` and `apple/Persona/Features/TasksKernel/TodosSplit.swift`, #26743).
+ * When the target manager advertises `modules` in its roster `module_features`, that list is authoritative.
+ * Otherwise falls back to hub `features` for the default manager only.
+ */
+export function hasPersonalTodosModule(input: TasksKernelCapabilityInput): boolean {
+  const features = input.features || [];
+  const roster = input.roster || [];
+  const target = (input.targetManager || '').trim();
+  const defaultMgr = (input.defaultManager || '').trim();
+
+  if (roster.length > 0) {
+    const lookupId = target || defaultMgr;
+    const entry = lookupId
+      ? roster.find((m: TasksKernelManagerEntry) => m.id.trim() === lookupId)
+      : undefined;
+    if (entry && Array.isArray(entry.module_features) && entry.module_features.includes(CAPABILITY_MODULES)) {
+      return entry.module_features.includes(CAPABILITY_MODULE_PERSONAL_TODOS);
+    }
+  }
+  const isDefault = !target || !defaultMgr || target === defaultMgr;
+  return isDefault && features.includes(CAPABILITY_MODULE_PERSONAL_TODOS);
+}
+
+/**
+ * Resolves which side of split To-dos an item belongs to (`#25208`/`#25216`/`#26743`):
+ * While Personal To-dos (`module.personal-todos`) is not on (`personalTodosOn === false`), Core Tasks is
+ * every to-do's single home and every item opens on `'core_tasks'`.
+ * Otherwise `rowKind === 'task'` or agent tasks (or unknown/unloaded IDs) open on `'core_tasks'`, personal items on `'personal_todos'`.
  */
 export function resolveSplitTodoSide(
   item: {
@@ -2007,8 +2129,10 @@ export function resolveSplitTodoSide(
     readonly isAgentTask?: boolean;
     readonly hasActiveAgent?: boolean;
     readonly hasWorkFlag?: boolean;
-  } | null | undefined
+  } | null | undefined,
+  personalTodosOn: boolean = true
 ): CoreTasksSplitTab {
+  if (!personalTodosOn) return 'core_tasks';
   if (!item) return 'core_tasks';
   if ((item.rowKind || '').trim().toLowerCase() === 'task') {
     return 'core_tasks';
@@ -2031,8 +2155,10 @@ export function resolveTodoRowSplitSide(
     readonly hasActiveAgent?: boolean;
     readonly hasWorkFlag?: boolean;
   } | null | undefined,
-  loadedSide?: CoreTasksSplitTab
+  loadedSide?: CoreTasksSplitTab,
+  personalTodosOn: boolean = true
 ): CoreTasksSplitTab {
+  if (!personalTodosOn) return 'core_tasks';
   if (loadedSide) return loadedSide;
   if (!row) return 'core_tasks';
   return resolveSplitTodoSide({
@@ -2041,7 +2167,136 @@ export function resolveTodoRowSplitSide(
     isAgentTask: row.isAgentTask,
     hasActiveAgent: row.hasActiveAgent,
     hasWorkFlag: row.hasWorkFlag
-  });
+  }, personalTodosOn);
+}
+
+// ── Task dependencies / blockers by title (#26743, #26775) ─────────────────────────────────
+
+const PR_BLOCKER_PATH_RE: RegExp =
+  /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|pulls|merge_requests|-\/merge_requests)\/(\d+)/;
+
+const SAFE_HTTP_URL_RE: RegExp = /^https?:\/\/[^/\s]+(?:\/[^\s]*)?$/i;
+
+/** Returns only blockers currently in force (`state === 'active'`). */
+export function activeCoreTaskGates(gates: readonly TasksKernelGateItem[] | undefined | null): TasksKernelGateItem[] {
+  if (!gates || gates.length === 0) return [];
+  const out: TasksKernelGateItem[] = [];
+  for (let i = 0; i < gates.length; i++) {
+    if (gates[i].state === 'active') {
+      out.push(gates[i]);
+    }
+  }
+  return out;
+}
+
+/** Validates an http/https pull request blocker link, returning the trimmed URL or empty string. */
+export function safePullRequestBlockerUrl(raw: string | undefined | null): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  return SAFE_HTTP_URL_RE.test(clean) ? clean : '';
+}
+
+/** Formats a pull request link as `owner/repo#12` for GitHub/GitLab URLs, else returns the trimmed string. */
+export function formatPullRequestBlockerName(raw: string | undefined | null): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const m = PR_BLOCKER_PATH_RE.exec(clean);
+  return m ? m[1] + '#' + m[2] : clean;
+}
+
+/** Maps a `todo_done` blocker's `target_status` (`open` | `done` | `cancelled`) to a localized label key. */
+export function blockerTargetStatusLabelKey(status: string | undefined | null): string {
+  const clean = (status || '').trim().toLowerCase();
+  if (clean === 'done') return 'core_tasks_phase_done';
+  if (clean === 'cancelled') return 'core_tasks_phase_cancelled';
+  return 'core_tasks_blocker_status_open';
+}
+
+/**
+ * Formats what a waiting task waits for in plain words (#26743, #26775):
+ * 1. `wait.blocked_by` titles ("Blocked by <title>" / "Blocked by <title> (+N more)")
+ * 2. `wait.reason`
+ * 3. Localized wait kind fallback (for `dependency`, "Waiting on prerequisite")
+ */
+export function formatCoreTaskWaitSummary(
+  wait: TasksKernelWaitInfo | undefined | null,
+  translate: (key: string) => string
+): string {
+  if (!wait) return '';
+  const titles: string[] = [];
+  if (wait.blocked_by && wait.blocked_by.length > 0) {
+    for (let i = 0; i < wait.blocked_by.length; i++) {
+      const t = (wait.blocked_by[i].title || '').trim();
+      if (t) titles.push(t);
+    }
+  }
+  if (titles.length === 1) {
+    return translate('core_tasks_blocked_by').replace('{title}', titles[0]);
+  }
+  if (titles.length > 1) {
+    return translate('core_tasks_blocked_by_more')
+      .replace('{title}', titles[0])
+      .replace('{count}', String(titles.length - 1));
+  }
+  const reason = (wait.reason || '').trim();
+  if (reason) return reason;
+  return translate(coreTaskWaitLabelKey(wait.kind));
+}
+
+export function canSubmitBlockerInput(kind: TasksKernelGateKind, targetText: string): boolean {
+  const clean = (targetText || '').trim();
+  if (!clean) return false;
+  if (kind === 'pr_merged') return safePullRequestBlockerUrl(clean).length > 0;
+  if (kind === 'manual_wait') return true;
+  return false;
+}
+
+export const CORE_TASK_BLOCKER_PICKER_LIMIT: number = 50;
+
+/**
+ * Filters open task candidates for the Add Blocker picker (#26743, #26775):
+ * excludes the task itself, tasks already blocking it, and terminal tasks; searches loaded titles
+ * locally and appends deduped remote search hits.
+ */
+export function filterBlockerTaskCandidates(opts: {
+  readonly loaded: readonly TasksKernelItemSummary[];
+  readonly found?: readonly TasksKernelItemSummary[];
+  readonly query?: string;
+  readonly currentTaskId: string;
+  readonly activeGates: readonly TasksKernelGateItem[];
+  readonly limit?: number;
+}): TasksKernelItemSummary[] {
+  const excluded = new Set<string>();
+  const selfId = (opts.currentTaskId || '').trim();
+  if (selfId) excluded.add(selfId);
+  for (let i = 0; i < opts.activeGates.length; i++) {
+    const g = opts.activeGates[i];
+    if (g.kind === 'todo_done' && g.target.trim()) {
+      excluded.add(g.target.trim());
+    }
+  }
+  const q = (opts.query || '').trim().toLocaleLowerCase();
+  const limit = opts.limit !== undefined && opts.limit > 0 ? opts.limit : CORE_TASK_BLOCKER_PICKER_LIMIT;
+  const out: TasksKernelItemSummary[] = [];
+  const seen = new Set<string>();
+
+  const consider = (row: TasksKernelItemSummary, checkQuery: boolean): void => {
+    if (out.length >= limit) return;
+    if (!row.id || !row.title.trim() || excluded.has(row.id) || seen.has(row.id)) return;
+    if (isTerminalCoreTaskPhase(row.phase)) return;
+    if (checkQuery && q && !row.title.toLocaleLowerCase().includes(q)) return;
+    seen.add(row.id);
+    out.push(row);
+  };
+
+  for (let i = 0; i < opts.loaded.length; i++) {
+    consider(opts.loaded[i], true);
+  }
+  const found = opts.found || [];
+  for (let i = 0; i < found.length; i++) {
+    consider(found[i], false);
+  }
+  return out;
 }
 
 export function resolveCoreTasksTitleKey(tasksKernelEnabled: boolean): string {

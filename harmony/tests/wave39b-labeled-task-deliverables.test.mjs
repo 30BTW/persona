@@ -533,7 +533,7 @@ test('UI components wire CardLinksView and DelegateNotes across escalated permis
 
   const coreTasksSrc = readEts('components/CoreTasksView.ets');
   assert.match(coreTasksSrc, /\(dec\.links \|\| \[\]\)\.map/);
-  assert.match(coreTasksSrc, /d\.gates\.length > 0 \|\| d\.links\.length > 0 \|\| \(d\.deliverableLinks && d\.deliverableLinks\.length > 0\) \|\| d\.criteriaCount > 0 \|\| d\.roundsCount > 0/);
+  assert.match(coreTasksSrc, /d\.links\.length > 0 \|\| \(d\.deliverableLinks && d\.deliverableLinks\.length > 0\) \|\| d\.criteriaCount > 0 \|\| d\.roundsCount > 0/);
   assert.match(coreTasksSrc, /this\.openTaskLink\(address,\s*d\.task\.manager\)/);
 
   const todoDecisionsSrc = readEts('components/TodoDecisionsSection.ets');
