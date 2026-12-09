@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 )
 
@@ -83,7 +84,7 @@ type Window struct {
 }
 
 // ErrUnsupported: no quota plugin reads this launcher's gateway.
-var ErrUnsupported = errors.New("这个网关没有能查的额度：没有装能读它的额度扩展")
+var ErrUnsupported = i18n.Err("quota.unsupported")
 
 // KeyPlaceholder stands for the launcher's key in a plugin's request (its URL, headers or body).
 const KeyPlaceholder = "${launcher_key}"
@@ -114,7 +115,7 @@ type Response struct {
 func Root(base string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("网关地址 %q 不对", base)
+		return nil, i18n.Err("quota.bad_gateway", i18n.Args{"base": i18n.Verbatim(fmt.Sprintf("%q", base))})
 	}
 	escaped := strings.TrimRight(u.EscapedPath(), "/")
 	u.Path = strings.TrimRight(u.Path, "/")
@@ -154,7 +155,7 @@ func Target(base, raw string) (*url.URL, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != root.Scheme || !strings.EqualFold(u.Host, root.Host) || u.User != nil {
-		return nil, fmt.Errorf("只能向这个启动器自己的网关（%s://%s）发请求", root.Scheme, root.Host)
+		return nil, i18n.Err("quota.other_origin", i18n.Args{"origin": i18n.Verbatim(root.Scheme + "://" + root.Host)})
 	}
 	u.Fragment = ""
 	return u, nil
@@ -170,7 +171,7 @@ func Do(ctx context.Context, client *http.Client, base, key string, r Request) (
 		method = http.MethodGet
 	}
 	if !slices.Contains(methods, method) {
-		return Response{}, fmt.Errorf("不支持的方法 %s", r.Method)
+		return Response{}, i18n.Err("quota.bad_method", i18n.Args{"method": i18n.Verbatim(r.Method)})
 	}
 	put := func(s string) string { return strings.ReplaceAll(s, KeyPlaceholder, key) }
 	expandedBody := ""
@@ -178,7 +179,7 @@ func Do(ctx context.Context, client *http.Client, base, key string, r Request) (
 		expandedBody = put(r.Body)
 	}
 	if len(r.Body) > RequestBodyMost || len(expandedBody) > RequestBodyMost {
-		return Response{}, errors.New("请求体太大")
+		return Response{}, i18n.Err("quota.request_too_large")
 	}
 	target, err := Target(base, r.URL)
 	if err != nil {
@@ -219,10 +220,10 @@ func Do(ctx context.Context, client *http.Client, base, key string, r Request) (
 	origin := target.Scheme + "://" + strings.ToLower(target.Host)
 	c.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if next.URL.Scheme+"://"+strings.ToLower(next.URL.Host) != origin || next.URL.User != nil {
-			return errors.New("网关把请求转到了别的地址，没有跟过去")
+			return i18n.Err("quota.redirect_elsewhere")
 		}
 		if len(via) >= 5 {
-			return errors.New("重定向太多")
+			return i18n.Err("quota.too_many_redirects")
 		}
 		return nil
 	}
@@ -294,7 +295,7 @@ func readResponseBody(resp *http.Response, key string) ([]byte, bool, error) {
 			return nil, false, errors.New(takeKey(err.Error(), key))
 		}
 		if len(data) > ResponseBodyMost {
-			return nil, false, errors.New("网关的回答太大")
+			return nil, false, i18n.Err("quota.response_too_large")
 		}
 		return data, true, nil
 	}
@@ -306,7 +307,7 @@ func readResponseBody(resp *http.Response, key string) ([]byte, bool, error) {
 		return nil, false, errors.New(takeKey(err.Error(), key))
 	}
 	if len(data) > ResponseBodyMost {
-		return nil, false, errors.New("网关的回答太大")
+		return nil, false, i18n.Err("quota.response_too_large")
 	}
 	return data, false, nil
 }

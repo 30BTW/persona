@@ -132,7 +132,6 @@
   "internal/modules/voice/session_upstream.go": 4,
   "internal/modules/voice/target.go": 3,
   "internal/modules/voice/tools.go": 5,
-  "internal/quota/quota.go": 8,
   "internal/update/build.go": 6,
   "internal/update/image.go": 6,
   "internal/update/watch.go": 1,
