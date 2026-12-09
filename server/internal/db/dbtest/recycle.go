@@ -38,20 +38,23 @@ import (
 // In a run under Main, Return checks and empties the database after it returns (#26136): it closes the test's sessions
 // and renames the database first, and leaves the rest, about 0.1 s a database, to go on while the binary's next tests
 // run, instead of holding up the cleanup of the test that ends. Copy hands out only a database found the same as a fresh
-// copy: one waiting, else the one a return under way for the same template is checking, once it has (it waits for it),
-// else a new Clone. Main waits for the returns under way before the run's done drops what is left, so none outlives the
-// binary. A database found different is dropped then, and Main's summary (-v) says why, naming the test that gave it back
-// (ForTest) and the database's name in that test. Outside Main (a test of this package that does not ask for it) Return
-// does it all before it returns and says why it dropped one, as before.
+// copy: one waiting, else a new Clone. It does not wait for a return under way: the next test mostly starts while the
+// last one's database is still being checked, and waiting for that took about 70 ms a test where a new Clone takes about
+// 20 ms (#26136); the database checked waits for a later test instead. Main waits for the returns under way before the
+// run's done drops what is left, so none outlives the binary. A database found different is dropped then, and Main's
+// summary (-v) says why, naming the test that gave it back (ForTest) and the database's name in that test. Outside Main
+// (a test of this package that does not ask for it) Return does it all before it returns and says why it dropped one, as
+// before.
 //
-// At most maxWaiting databases wait for the next test, counting one that a return under way is checking. One waiting has
-// no connection; one being checked has the one that checks it. A run so has no more than maxWaiting databases and one
-// connection more than its tests hold at once, but for a moment after a check found one different: its place is free
-// while it is still being dropped, on a connection of its own. The run's done drops the one waiting at the end, and a
-// killed run's is swept with its other leftovers (its name is a Scratch one).
+// At most maxWaiting databases wait for the next tests, counting those that returns under way are checking. One waiting
+// has no connection; one being checked has the one that checks it. A run so has no more than maxWaiting databases, and
+// maxWaiting connections, more than its tests hold at once, but for a moment after a check found one different: its
+// place is free while it is still being dropped, on a connection of its own. The run's done drops those waiting at the
+// end, and a killed run's are swept with its other leftovers (their names are Scratch ones).
 
-// maxWaiting is how many returned databases a test binary keeps for the next tests, counting those still being checked.
-const maxWaiting = 1
+// maxWaiting is how many returned databases a test binary keeps for the next tests, counting those still being checked:
+// two, so that one can be checked while another waits for the next test.
+const maxWaiting = 2
 
 // volatile are the catalog columns Postgres changes as a database is used, with no change to its structure: a TRUNCATE
 // gives a table new files, VACUUM and ANALYZE update sizes and freeze horizons. A database's name and OID are its own.
@@ -74,13 +77,10 @@ type shape struct {
 // parked is a returned database waiting for the next test that needs a copy of template.
 type parked struct{ template, name string }
 
-// returning is a database Return took back of template and is checking: it holds a place among the maxWaiting until done
-// is closed, when the database waits for the next test or was found different (and is being dropped). who names it in a
-// refusal (returnedBy).
-type returning struct {
-	template, who string
-	done          chan struct{}
-}
+// returning is a database Return took back of template and is checking: it holds a place among the maxWaiting until
+// checked ends it, when the database waits for the next test or was found different (and is being dropped). who names it
+// in a refusal (returnedBy).
+type returning struct{ template, who string }
 
 type recycler struct {
 	mu        sync.Mutex
@@ -96,10 +96,8 @@ type recycler struct {
 	refused   int            // databases Return dropped for a difference from a fresh copy, or a failure
 	why       []string       // why it dropped them, each with who gave it back (returnedBy)
 
-	// For tests: called as a return under way starts to check its database, with the context it checks it with, and as
-	// Copy starts to wait for one.
+	// For tests: called as a return under way starts to check its database, with the context it checks it with.
 	checking func(context.Context)
-	awaiting func()
 }
 
 // catalogQuery digests the catalogs of the database it runs in; built once from the server's catalogs.
@@ -115,12 +113,12 @@ func newRecycler() *recycler {
 
 // Copy returns the URL of a database next to own (the URL of a run's database, Main's) with template's contents for one
 // test, which hands it back with Return when it ends: a database an earlier test returned, when one of template is
-// waiting or being checked (Copy waits for the check), under a new name, else a new Clone. Nothing may be connected to
-// template.
+// waiting, under a new name, else a new Clone (never one still being checked: the file's doc). Nothing may be connected
+// to template.
 func Copy(ctx context.Context, own, template string) (string, error) {
 	r := bin
 	name := Scratch(own)
-	if from, ok := r.take(ctx, template); ok {
+	if from, ok := r.take(template); ok {
 		err := withAdmin(ctx, own, func(admin *pgx.Conn) error { return rename(ctx, admin, from, name) })
 		if err == nil {
 			r.lend(name, template, true)
@@ -280,38 +278,18 @@ func (r *recycler) refuseLocked(who string, err error) {
 	r.why = append(r.why, "("+who+"): "+err.Error())
 }
 
-// take hands out a returned database of template: one waiting, else the one a return under way for template is
-// checking once it has (it waits for it, or for ctx); false when there is none.
-func (r *recycler) take(ctx context.Context, template string) (string, bool) {
-	for {
-		r.mu.Lock()
-		for i, p := range r.waiting {
-			if p.template == template {
-				r.waiting = slices.Delete(r.waiting, i, i+1)
-				r.mu.Unlock()
-				return p.name, true
-			}
-		}
-		var done chan struct{}
-		for _, ret := range r.returning {
-			if ret.template == template {
-				done = ret.done
-				break
-			}
-		}
-		r.mu.Unlock()
-		if done == nil {
-			return "", false
-		}
-		if r.awaiting != nil {
-			r.awaiting()
-		}
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return "", false
+// take hands out a database of template waiting for the next test; false when there is none. It does not wait for a
+// return under way (the file's doc).
+func (r *recycler) take(template string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, p := range r.waiting {
+		if p.template == template {
+			r.waiting = slices.Delete(r.waiting, i, i+1)
+			return p.name, true
 		}
 	}
+	return "", false
 }
 
 func (r *recycler) lend(name, template string, again bool) {
@@ -355,13 +333,13 @@ func (r *recycler) reserve(template, who string) (*returning, bool) {
 	if len(r.waiting)+len(r.returning) >= maxWaiting {
 		return nil, false
 	}
-	ret := &returning{template: template, who: who, done: make(chan struct{})}
+	ret := &returning{template: template, who: who}
 	r.returning = append(r.returning, ret)
 	return ret, r.late
 }
 
 // checked ends ret: with err nil, database name waits in its place for the next test of its template; else the place is
-// free and why is kept. A Copy waiting for ret goes on.
+// free and why is kept.
 func (r *recycler) checked(ret *returning, name string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -371,7 +349,6 @@ func (r *recycler) checked(ret *returning, name string, err error) {
 	} else {
 		r.refuseLocked(ret.who, err)
 	}
-	close(ret.done)
 }
 
 // rename closes every session connected to database from and renames it to. A session that connects again in between

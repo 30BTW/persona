@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,8 +164,8 @@ func (r *recycleRun) value(t *testing.T, u string, sql string) string {
 
 // A database a test filled and left with a session open comes back to the next test as a fresh copy of the template
 // would be: empty but for the template's rows, every sequence where it started, under a new name; the session that was
-// left open is closed, and the old name reaches nothing, once Return has returned. The next Copy waits for the check
-// still under way, if it is, and gets that database.
+// left open is closed, and the old name reaches nothing, once Return has returned. The next Copy once the check is done
+// gets that database.
 func TestAReturnedDatabaseComesBackAsAFreshCopy(t *testing.T) {
 	r := newRecycleRun(t)
 	a, oid := r.copy(t)
@@ -193,6 +194,7 @@ func TestAReturnedDatabaseComesBackAsAFreshCopy(t *testing.T) {
 		_ = c.Close(r.ctx)
 		t.Fatal("the old name still reaches the database")
 	}
+	bin.settle()
 	b, again := r.copy(t)
 	if again != oid || b == a {
 		t.Fatalf("not recycled: %s (%d), was %s (%d)", b, again, a, oid)
@@ -362,25 +364,29 @@ func TestAChangedDatabaseIsRefused(t *testing.T) {
 	}
 }
 
-// One database at most waits between tests, counting one being checked: two given back at once leave one, which the
-// next test gets, and none of them keeps a connection once its return is done. Return refuses a database Copy never
-// gave.
-func TestOneDatabaseWaits(t *testing.T) {
+// At most maxWaiting databases wait between tests, counting those being checked: one more given back at once leaves
+// maxWaiting, the first of which the next test gets, and none of them keeps a connection once its return is done. Return
+// refuses a database Copy never gave.
+func TestAtMostMaxWaitingDatabasesWait(t *testing.T) {
 	r := newRecycleRun(t)
 	a, oidA := r.copy(t)
-	b, oidB := r.copy(t)
-	if oidA == oidB {
-		t.Fatal("two tests share a database")
+	var given []string
+	var oids []uint32
+	for range maxWaiting {
+		u, oid := r.copy(t)
+		if oid == oidA || slices.Contains(oids, oid) {
+			t.Fatal("two tests share a database")
+		}
+		given, oids = append(given, u), append(oids, oid)
 	}
-	if err := Return(r.ctx, r.own, a); err != nil {
-		t.Fatal(err)
-	}
-	if err := Return(r.ctx, r.own, b); err != nil {
-		t.Fatal(err)
+	for _, u := range append([]string{a}, given...) {
+		if err := Return(r.ctx, r.own, u); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bin.settle()
-	if n := r.scratches(t); n != 1 {
-		t.Fatalf("%d test databases left, want the one waiting", n)
+	if n := r.scratches(t); n != maxWaiting {
+		t.Fatalf("%d test databases left, want the %d waiting", n, maxWaiting)
 	}
 	var conns int
 	if err := r.admin.QueryRow(r.ctx, `SELECT count(*) FROM pg_stat_activity WHERE starts_with(datname, $1)`,
@@ -390,8 +396,12 @@ func TestOneDatabaseWaits(t *testing.T) {
 	if conns != 0 {
 		t.Fatalf("%d connections to the database waiting", conns)
 	}
-	if _, oid := r.copy(t); oid != oidA || r.exists(t, oidB) {
-		t.Fatalf("got %d, want the first one (%d); the second is there: %v", oid, oidA, r.exists(t, oidB))
+	if last := oids[len(oids)-1]; r.exists(t, last) {
+		t.Fatalf("the database given back past the %d waiting (%d) is there", maxWaiting, last)
+	}
+	kept := append([]uint32{oidA}, oids[:maxWaiting-1]...) // the checks end in any order
+	if _, oid := r.copy(t); !slices.Contains(kept, oid) {
+		t.Fatalf("got %d, want one of those waiting (%v)", oid, kept)
 	}
 	if err := Return(r.ctx, r.own, a); err == nil {
 		t.Fatal("a database given back twice was taken")
@@ -399,10 +409,11 @@ func TestOneDatabaseWaits(t *testing.T) {
 }
 
 // In a run under Main, Return closes the test's sessions and renames the database before it returns, and checks and
-// empties it after: a Copy of the same template meanwhile waits for that check, and gets the database once the check is
-// done, never before. The test's cleanup cancels the context it gave Return as soon as Return returns (each fixture's
-// defer cancel()): the check goes on with that context's deadline but not its cancellation, and keeps the database.
-func TestACopyWaitsForTheCheckUnderWay(t *testing.T) {
+// empties it after. A Copy of the same template meanwhile does not wait for that check: it gets a new database at once,
+// and the database being checked waits for the test after, never handed out before its check is done. The test's
+// cleanup cancels the context it gave Return as soon as Return returns (each fixture's defer cancel()): the check goes on
+// with that context's deadline but not its cancellation, and keeps the database.
+func TestACopyDoesNotWaitForTheCheckUnderWay(t *testing.T) {
 	r := newRecycleRun(t)
 	a, oid := r.copy(t)
 	r.exec(t, a, `INSERT INTO parent (v) SELECT 'p' || i FROM generate_series(1, 5) i`)
@@ -411,8 +422,8 @@ func TestACopyWaitsForTheCheckUnderWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer leaked.Close(context.Background())
-	checking, release, awaiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var released, waited sync.Once
+	checking, release := make(chan struct{}), make(chan struct{})
+	var released sync.Once
 	t.Cleanup(func() { released.Do(func() { close(release) }) }) // before settle: cleanups run last first
 	type checkContext struct {
 		err      error
@@ -426,7 +437,6 @@ func TestACopyWaitsForTheCheckUnderWay(t *testing.T) {
 		d, ok := ctx.Deadline()
 		checkedWith <- checkContext{ctx.Err(), d, ok}
 	}
-	bin.awaiting = func() { waited.Do(func() { close(awaiting) }) }
 	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -441,12 +451,6 @@ func TestACopyWaitsForTheCheckUnderWay(t *testing.T) {
 		t.Fatal("Return waits for the check")
 	}
 	cancel()
-	bin.mu.Lock()
-	underWay := len(bin.returning)
-	bin.mu.Unlock()
-	if underWay != 1 { // else no check comes to wait for
-		t.Fatalf("%d returns under way once Return returned, want the one checking the database", underWay)
-	}
 	<-checking
 	if _, err := leaked.Exec(r.ctx, `SELECT 1`); err == nil {
 		t.Fatal("the session left open still works")
@@ -455,38 +459,31 @@ func TestACopyWaitsForTheCheckUnderWay(t *testing.T) {
 		_ = c.Close(r.ctx)
 		t.Fatal("the old name still reaches the database")
 	}
-	type copied struct {
-		u   string
-		err error
+	fresh, freshOid := r.copy(t) // the check is still held: Copy returning at all says it did not wait for it
+	if freshOid == oid {
+		t.Fatal("the database being checked was handed out")
 	}
-	got := make(chan copied, 1)
-	go func() {
-		u, err := Copy(r.ctx, r.own, r.template)
-		got <- copied{u, err}
-	}()
-	select {
-	case c := <-got:
-		t.Fatalf("a database handed out while the one returned is being checked: %s, %v", c.u, c.err)
-	case <-awaiting:
+	if n := r.value(t, fresh, `SELECT count(*)::text FROM parent`); n != "0" {
+		t.Fatalf("%s rows in the new database", n)
 	}
 	released.Do(func() { close(release) })
 	if with := <-checkedWith; with.err != nil || !with.ok || !with.deadline.Equal(deadline) {
 		t.Errorf("checked with a context ended %v, deadline %v (%v), want the deadline Return was given (%v) and no end",
 			with.err, with.deadline, with.ok, deadline)
 	}
-	c := <-got
-	if c.err != nil {
-		t.Fatal(c.err)
+	bin.settle()
+	bin.checking = nil
+	next, again := r.copy(t)
+	if again != oid {
+		t.Fatalf("got %d, want the database returned and checked (%d)", again, oid)
 	}
-	bin.checking, bin.awaiting = nil, nil
-	if again := r.oid(t, databaseOf(c.u)); again != oid {
-		t.Fatalf("got %d, want the database returned (%d)", again, oid)
-	}
-	if n := r.value(t, c.u, `SELECT count(*)::text FROM parent`); n != "0" {
+	if n := r.value(t, next, `SELECT count(*)::text FROM parent`); n != "0" {
 		t.Fatalf("%s rows of the last test", n)
 	}
-	if err := r.give(t, c.u); err != nil {
-		t.Fatalf("refused the second time: %v", err)
+	for _, u := range []string{fresh, next} {
+		if err := r.give(t, u); err != nil {
+			t.Fatalf("refused: %v", err)
+		}
 	}
 	if recycled, refused, _ := bin.counts(); recycled != 1 || refused != 0 {
 		t.Fatalf("recycled %d, refused %d", recycled, refused)
