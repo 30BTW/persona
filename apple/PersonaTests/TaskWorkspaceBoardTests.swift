@@ -49,7 +49,7 @@ struct TaskWorkspaceBoardTests {
             return (data, response)
         }
 
-        func makeTransport() -> TaskTransport {
+        nonisolated func makeTransport() -> TaskTransport {
             TaskTransport(baseURL: URL(string: "https://hub.example")!) { req in
                 try await self.handle(req)
             }
@@ -97,7 +97,7 @@ struct TaskWorkspaceBoardTests {
     }
     """#
 
-    private static let coreListJSON = #"""
+    nonisolated private static let coreListJSON = #"""
     {
       "tasks": [
         {
@@ -127,7 +127,7 @@ struct TaskWorkspaceBoardTests {
     }
     """#
 
-    private static let boardJSON = #"""
+    nonisolated private static let boardJSON = #"""
     {
       "status_groups": [
         {

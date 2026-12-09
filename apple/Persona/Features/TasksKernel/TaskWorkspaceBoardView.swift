@@ -128,7 +128,7 @@ nonisolated enum TaskWorkspaceBoardProjection {
     }
 
     /// Builds direction filter strip items from the projected direction columns.
-    static func directionFilterItems(from columns: [TaskWorkspaceBoardColumnModel]) -> [CapsuleFilterItemData] {
+    @MainActor static func directionFilterItems(from columns: [TaskWorkspaceBoardColumnModel]) -> [CapsuleFilterItemData] {
         let totalOpen = columns.reduce(0) { $0 + $1.openCount }
         var items: [CapsuleFilterItemData] = [
             CapsuleFilterItemData(
