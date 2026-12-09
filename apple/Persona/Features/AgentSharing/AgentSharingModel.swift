@@ -153,6 +153,12 @@ final class AgentSharingModel {
     var hasTransport: Bool { transport != nil }
     var targetKind: AgentShareTargetKind { isAssistant ? .assistant : .agent }
 
+    /// The speaker word before a message in this sheet (`AgentSharingCopy.role`): `label` is the frozen assistant name
+    /// of the response the message came from (the catalog's, the preview's or the sealed messages').
+    func speaker(_ role: String, label: String?) -> String {
+        AgentSharingCopy.role(role, kind: targetKind, assistantName: label)
+    }
+
     func setConfigurationError(_ code: String) {
         errorCode = code
     }
@@ -1067,6 +1073,7 @@ final class AgentSharingModel {
             if merged.firstMessageAt == nil { merged.firstMessageAt = base.firstMessageAt }
             if merged.lastMessageAt == nil { merged.lastMessageAt = base.lastMessageAt }
             if base.recentMessages?.isEmpty == false { merged.recentMessages = base.recentMessages }
+            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
             merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
             merged.requiresInsecureTransportAck = merged.requiresInsecureTransportAck || base.requiresInsecureTransportAck
             if merged.transportWarning == nil { merged.transportWarning = base.transportWarning }
@@ -1159,6 +1166,7 @@ final class AgentSharingModel {
             }
             var merged = page
             merged.messages = Self.dedupeMessages(base.messages + page.messages)
+            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
             if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
             sealed = merged
         } catch is CancellationError {
@@ -1251,6 +1259,7 @@ final class AgentSharingModel {
             if merged.omissions.isEmpty { merged.omissions = base.omissions }
             if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
             merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
+            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
             if merged.messages.count > 10_000 {
                 invalidatePreview()
                 throw AgentShareError(code: "source_limit")

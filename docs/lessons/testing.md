@@ -318,6 +318,12 @@ Pitfalls, odd behavior, and the tradeoffs made at the time (originally in `CLAUD
   (Operation not permitted). UI tests tap Allow in springboard after launch (`ShellAvatarTests.launch`); run such a test once before manual screenshots.
 - System permission dialogs left by a previous launch survive app uninstall/reinstall; restart with `simctl shutdown` (manual `simctl launch` without `-pairURL` triggers notification permission).
 - `xcrun simctl launch` only foregrounds an already-running app; new launch arguments do not apply. Use `--terminate-running-process` before screenshots.
+- `-openAssistantSharing YES` opens the share sheet one second after the conversation key is known, which on a warm
+  launch is before the assistant's manager is: the sheet then says the conversation "has to be readable now"
+  (`authority_unavailable`) instead of showing the form (2026-12-09, #27435). Launch through the runtime CLI, wait for
+  `personactl.py online`, then `personactl.py tap --id assistant-top-share`. The app also switches its icon when
+  `-ui.scheme` changes between launches, and the system's "You have changed the icon" alert covers the first screenshot
+  in the new appearance: launch once in that appearance and dismiss the alert before the shots.
 - `MOCK_EXTENSIONS=1` keeps plugin settings, secrets, and switches in process memory (2026-11-04, #1711). After light-mode `ExtensionSettingsTests`, "Example Notes" is configured;
   an immediate dark run fails at the start of `testSetUpAnExtension` because "Needs setup" is absent, looking like broken code. Restart the mock by port between modes/reruns (like `MOCK_WECHAT`).
 - Resetting a mock does not reset the app's outbox or drafts (2026-11-12, #4475). `/mock/reset` is a **GET**; a POST can return a generic success without restoring the fixture.

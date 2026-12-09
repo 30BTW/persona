@@ -21,10 +21,16 @@ enum AgentSharingCopy {
         }
     }
 
-    static func role(_ role: String) -> String {
-        role == "user"
-            ? String(localized: "User [Agent Sharing]")
-            : String(localized: "Assistant [Agent Sharing]")
+    /// The speaker word before a shared message, as the web's dialog and public page say it (#27435, #27354). The
+    /// owner's messages say the user word. In an assistant-conversation share the assistant's say the name frozen on
+    /// the share (`agent_label` of the catalog, preview or sealed messages they came from), Persona when the hub sent
+    /// none; never the owner's current assistant name, which a frozen share may not match. An Agent session's say the
+    /// generic Agent word, whatever label it carries.
+    static func role(_ role: String, kind: AgentShareTargetKind, assistantName: String?) -> String {
+        if role == "user" { return String(localized: "User [Agent Sharing]") }
+        guard kind == .assistant else { return String(localized: "Assistant [Agent Sharing]") }
+        let name = assistantName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? PersonaBrandLockup.product : name
     }
 
     static func selectionMode(_ mode: AgentShareSelection.Mode) -> String {
@@ -784,11 +790,13 @@ struct AgentSharingCandidateClaimCard: View {
 /// Read-only preview card for one sanitized shared message; renders Markdown losslessly and keeps work details collapsed by default (Super Rule 2).
 struct AgentSharingMessageCard: View {
     let message: AgentSharePublicMessage
+    /// The speaker word above it (`AgentSharingModel.speaker`).
+    let speaker: String
     @State private var workExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text(AgentSharingCopy.role(message.role))
+            Text(speaker)
                 .font(Theme.Font.captionStrong)
                 .foregroundStyle(.secondary)
             AgentSharingMarkdown(text: message.text)
@@ -866,7 +874,8 @@ struct AgentSharingSelectableRow: View, Equatable {
     enum ControlStyle: Equatable { case radio, checkbox }
 
     let id: String
-    let role: String
+    /// The speaker word above the message (`AgentSharingModel.speaker`).
+    let speaker: String
     let text: String
     let control: ControlStyle
     let selected: Bool
@@ -874,7 +883,7 @@ struct AgentSharingSelectableRow: View, Equatable {
     let onTap: () -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.role == rhs.role && lhs.text == rhs.text
+        lhs.id == rhs.id && lhs.speaker == rhs.speaker && lhs.text == rhs.text
             && lhs.control == rhs.control && lhs.selected == rhs.selected && lhs.disabled == rhs.disabled
     }
 
@@ -888,7 +897,7 @@ struct AgentSharingSelectableRow: View, Equatable {
                     .foregroundStyle(selected ? Theme.accent : .secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text(AgentSharingCopy.role(role))
+                    Text(speaker)
                         .font(Theme.Font.captionStrong)
                         .foregroundStyle(.secondary)
                     AgentSharingMarkdown(text: text, compact: true)

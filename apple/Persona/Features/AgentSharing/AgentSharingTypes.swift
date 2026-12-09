@@ -183,6 +183,9 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
     var transportWarning: String?
     var messages: [AgentShareCatalogMessage]
     var nextCursor: String?
+    /// The assistant's name frozen on an assistant-conversation snapshot (#27354); nil for an Agent session and from
+    /// older hubs. The sheet names the assistant's messages with it (`AgentSharingCopy.role`).
+    var agentLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case canShare = "can_share"
@@ -206,6 +209,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         case transportWarning = "transport_warning"
         case messages
         case nextCursor = "next_cursor"
+        case agentLabel = "agent_label"
     }
 
     init(canShare: Bool, reason: String? = nil, canIncludeFuture: Bool = false, canClaim: Bool = false,
@@ -215,7 +219,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
          omissionCounts: [String: Int] = [:], firstMessageAt: String? = nil, lastMessageAt: String? = nil,
          recentMessages: [AgentSharePublicMessage]? = nil, automatedSummaryWarning: Bool = false,
          requiresInsecureTransportAck: Bool = false, transportWarning: String? = nil,
-         messages: [AgentShareCatalogMessage] = [], nextCursor: String? = nil) {
+         messages: [AgentShareCatalogMessage] = [], nextCursor: String? = nil, agentLabel: String? = nil) {
         self.canShare = canShare
         self.reason = reason
         self.canIncludeFuture = canIncludeFuture
@@ -237,6 +241,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         self.transportWarning = transportWarning
         self.messages = messages
         self.nextCursor = nextCursor
+        self.agentLabel = agentLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -262,6 +267,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         transportWarning = try c.decodeIfPresent(String.self, forKey: .transportWarning)
         messages = try c.decodeIfPresent([AgentShareCatalogMessage].self, forKey: .messages) ?? []
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        agentLabel = try c.decodeIfPresent(String.self, forKey: .agentLabel)
     }
 }
 
@@ -480,6 +486,9 @@ nonisolated struct AgentSharePreview: Codable, Equatable, Sendable {
     var nextCursor: String?
     var requiresInsecureTransportAck: Bool
     var transportWarning: String?
+    /// The assistant's name frozen on the share an assistant-conversation preview would make or update (#27354); nil
+    /// for an Agent session and from older hubs.
+    var agentLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case previewID = "preview_id"
@@ -496,12 +505,13 @@ nonisolated struct AgentSharePreview: Codable, Equatable, Sendable {
         case nextCursor = "next_cursor"
         case requiresInsecureTransportAck = "requires_insecure_transport_ack"
         case transportWarning = "transport_warning"
+        case agentLabel = "agent_label"
     }
 
     init(previewID: String, expiresAt: String, policyVersion: Int, canCreate: Bool = true, reason: String? = nil,
          selectedCount: Int, omittedCount: Int, omissions: [String] = [], omissionCounts: [String: Int] = [:],
          automatedSummaryWarning: Bool = false, messages: [AgentSharePublicMessage], nextCursor: String? = nil,
-         requiresInsecureTransportAck: Bool = false, transportWarning: String? = nil) {
+         requiresInsecureTransportAck: Bool = false, transportWarning: String? = nil, agentLabel: String? = nil) {
         self.previewID = previewID
         self.expiresAt = expiresAt
         self.policyVersion = policyVersion
@@ -516,6 +526,7 @@ nonisolated struct AgentSharePreview: Codable, Equatable, Sendable {
         self.nextCursor = nextCursor
         self.requiresInsecureTransportAck = requiresInsecureTransportAck
         self.transportWarning = transportWarning
+        self.agentLabel = agentLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -534,6 +545,7 @@ nonisolated struct AgentSharePreview: Codable, Equatable, Sendable {
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
         requiresInsecureTransportAck = try c.decodeIfPresent(Bool.self, forKey: .requiresInsecureTransportAck) ?? false
         transportWarning = try c.decodeIfPresent(String.self, forKey: .transportWarning)
+        agentLabel = try c.decodeIfPresent(String.self, forKey: .agentLabel)
     }
 }
 
@@ -625,19 +637,25 @@ nonisolated struct AgentShareMessagePage: Codable, Equatable, Sendable {
     var contentVersion: Int64
     var messages: [AgentSharePublicMessage]
     var nextCursor: String?
+    /// The assistant's name frozen on a sealed assistant-conversation share (#27354); nil for an Agent session and
+    /// from older hubs.
+    var agentLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case revision
         case contentVersion = "content_version"
         case messages
         case nextCursor = "next_cursor"
+        case agentLabel = "agent_label"
     }
 
-    init(revision: Int64, contentVersion: Int64, messages: [AgentSharePublicMessage] = [], nextCursor: String? = nil) {
+    init(revision: Int64, contentVersion: Int64, messages: [AgentSharePublicMessage] = [], nextCursor: String? = nil,
+         agentLabel: String? = nil) {
         self.revision = revision
         self.contentVersion = contentVersion
         self.messages = messages
         self.nextCursor = nextCursor
+        self.agentLabel = agentLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -646,6 +664,7 @@ nonisolated struct AgentShareMessagePage: Codable, Equatable, Sendable {
         contentVersion = try c.decode(Int64.self, forKey: .contentVersion)
         messages = try c.decodeIfPresent([AgentSharePublicMessage].self, forKey: .messages) ?? []
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        agentLabel = try c.decodeIfPresent(String.self, forKey: .agentLabel)
     }
 }
 

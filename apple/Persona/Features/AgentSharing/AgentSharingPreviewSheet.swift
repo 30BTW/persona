@@ -155,7 +155,7 @@ struct AgentSharingPreviewSheet: View {
 
             LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
                 ForEach(preview.messages) { message in
-                    AgentSharingMessageCard(message: message)
+                    AgentSharingMessageCard(message: message, speaker: model.speaker(message.role, label: preview.agentLabel))
                         .id(message.messageID)
                 }
             }

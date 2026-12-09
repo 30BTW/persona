@@ -2295,6 +2295,137 @@ struct AgentSharingTests {
         #expect(settings.savedNotice == .reverted)
     }
 
+    // MARK: - Speaker Labels (#27435)
+
+    @Test func speakerLabelNamesTheAssistantOnlyInAnAssistantShare() {
+        let user = String(localized: "User [Agent Sharing]")
+        let agent = String(localized: "Assistant [Agent Sharing]")
+        #expect(agent != PersonaBrandLockup.product)
+
+        // An assistant-conversation share names the assistant with the share's frozen label…
+        #expect(AgentSharingCopy.role("assistant", kind: .assistant, assistantName: "Nova") == "Nova")
+        #expect(AgentSharingCopy.role("assistant", kind: .assistant, assistantName: "  Nova\n") == "Nova")
+        // …and with Persona when the hub sent none (an older hub), never the generic Agent word.
+        #expect(AgentSharingCopy.role("assistant", kind: .assistant, assistantName: nil) == "Persona")
+        #expect(AgentSharingCopy.role("assistant", kind: .assistant, assistantName: " ") == "Persona")
+
+        // An Agent session keeps the generic word, with or without a label.
+        #expect(AgentSharingCopy.role("assistant", kind: .agent, assistantName: nil) == agent)
+        #expect(AgentSharingCopy.role("assistant", kind: .agent, assistantName: "Claude Code") == agent)
+
+        // The owner is the user word in both kinds.
+        #expect(AgentSharingCopy.role("user", kind: .assistant, assistantName: "Nova") == user)
+        #expect(AgentSharingCopy.role("user", kind: .assistant, assistantName: nil) == user)
+        #expect(AgentSharingCopy.role("user", kind: .agent, assistantName: "Claude Code") == user)
+    }
+
+    @Test func catalogPreviewAndSealedMessagesCarryTheFrozenAssistantLabel() throws {
+        let catalogJSON = #"{"can_share":true,"complete":true,"agent_label":"Nova","messages":[]}"#
+        let previewJSON = #"{"expires_at":"2026-12-06T12:15:00Z","policy_version":1,"selected_count":1,"omitted_count":0,"agent_label":"Nova","messages":[]}"#
+        let pageJSON = #"{"revision":1,"content_version":1,"agent_label":"Nova","messages":[]}"#
+        #expect(try JSON.decoder.decode(AgentShareCatalog.self, from: Data(catalogJSON.utf8)).agentLabel == "Nova")
+        #expect(try JSON.decoder.decode(AgentSharePreview.self, from: Data(previewJSON.utf8)).agentLabel == "Nova")
+        #expect(try JSON.decoder.decode(AgentShareMessagePage.self, from: Data(pageJSON.utf8)).agentLabel == "Nova")
+
+        // An older hub (and every Agent-session response) sends none.
+        let strip = { (json: String) in Data(json.replacingOccurrences(of: #""agent_label":"Nova","#, with: "").utf8) }
+        #expect(try JSON.decoder.decode(AgentShareCatalog.self, from: strip(catalogJSON)).agentLabel == nil)
+        #expect(try JSON.decoder.decode(AgentSharePreview.self, from: strip(previewJSON)).agentLabel == nil)
+        #expect(try JSON.decoder.decode(AgentShareMessagePage.self, from: strip(pageJSON)).agentLabel == nil)
+    }
+
+    /// The sheet names each message from the response it came from (catalog, preview, sealed messages), by its kind:
+    /// an assistant share with a label, without one (Persona), and an Agent session with and without metadata (Agent).
+    @Test(arguments: [
+        (AgentShareTargetKind.assistant, "Nova" as String?, "Nova"),
+        (AgentShareTargetKind.assistant, nil as String?, "Persona"),
+        (AgentShareTargetKind.agent, "Claude Code" as String?, String(localized: "Assistant [Agent Sharing]")),
+        (AgentShareTargetKind.agent, nil as String?, String(localized: "Assistant [Agent Sharing]")),
+    ])
+    func sheetNamesSpeakersByShareKind(kind: AgentShareTargetKind, label: String?, expected: String) async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.siteResponse = try JSON.decoder.decode(AgentSharingSite.self, from: Data(Self.defaultSiteJSON.utf8))
+        transport.catalogResponse = AgentShareCatalog(
+            canShare: true, snapshotID: "snap", snapshotVersion: "ver", expiresAt: "2026-12-06T12:15:00Z", complete: true,
+            totalMessages: 2,
+            recentMessages: [
+                AgentSharePublicMessage(messageID: "m-1", role: "user", text: "Plan a trip", execution: nil),
+                AgentSharePublicMessage(messageID: "m-2", role: "assistant", text: "Here is a plan", execution: nil),
+            ],
+            messages: [
+                AgentShareCatalogMessage(messageID: "m-1", role: "user", text: "Plan a trip", selectable: true),
+                AgentShareCatalogMessage(messageID: "m-2", role: "assistant", text: "Here is a plan", selectable: true),
+            ],
+            agentLabel: label
+        )
+        transport.previewResponse = AgentSharePreview(
+            previewID: "pv", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1, selectedCount: 2, omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "m-2", role: "assistant", text: "Here is a plan", execution: nil)],
+            agentLabel: label
+        )
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: kind == .assistant, now: { clock.now },
+                        openAtDefaults: isolatedDefaults())
+        await model.list()
+        let catalog = try #require(model.catalog)
+        #expect(model.targetKind == kind)
+        #expect(model.speaker("assistant", label: catalog.agentLabel) == expected)
+        #expect(model.speaker("user", label: catalog.agentLabel) == String(localized: "User [Agent Sharing]"))
+
+        await model.loadPreview()
+        let preview = try #require(model.preview)
+        #expect(model.speaker("assistant", label: preview.agentLabel) == expected)
+
+        let page = AgentShareMessagePage(
+            revision: 1, contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "m-2", role: "assistant", text: "Here is a plan", execution: nil)],
+            agentLabel: label
+        )
+        #expect(model.speaker("assistant", label: page.agentLabel) == expected)
+    }
+
+    @Test func pagingKeepsTheFrozenAssistantLabelWhenALaterPageLeavesItOut() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.siteResponse = try JSON.decoder.decode(AgentSharingSite.self, from: Data(Self.defaultSiteJSON.utf8))
+        let firstCatalog = AgentShareCatalog(
+            canShare: true, snapshotID: "snap", snapshotVersion: "ver", expiresAt: "2026-12-06T12:15:00Z", complete: true,
+            totalMessages: 2,
+            messages: [AgentShareCatalogMessage(messageID: "m-2", role: "assistant", text: "Newer", selectable: true)],
+            nextCursor: "cur-2", agentLabel: "Nova"
+        )
+        transport.catalogResponse = firstCatalog
+        transport.previewResponse = AgentSharePreview(
+            previewID: "pv", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1, selectedCount: 2, omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "m-2", role: "assistant", text: "Newer", execution: nil)],
+            nextCursor: "cur-older", agentLabel: "Nova"
+        )
+        transport.previewPageResponse = AgentSharePreview(
+            previewID: "pv", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1, selectedCount: 2, omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "m-1", role: "user", text: "Older", execution: nil)]
+        )
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
+        await model.list()
+        #expect(model.catalog?.agentLabel == "Nova")
+
+        var older = firstCatalog
+        older.messages = [AgentShareCatalogMessage(messageID: "m-1", role: "user", text: "Older", selectable: true)]
+        older.nextCursor = nil
+        older.agentLabel = nil
+        transport.catalogResponse = older
+        await model.moreCatalog()
+        #expect(model.catalog?.messages.map(\.messageID) == ["m-2", "m-1"])
+        #expect(model.catalog?.agentLabel == "Nova")
+
+        await model.loadPreview()
+        await model.morePreview()
+        #expect(model.preview?.messages.map(\.messageID) == ["m-1", "m-2"])
+        #expect(model.preview?.agentLabel == "Nova")
+        #expect(model.speaker("assistant", label: model.preview?.agentLabel) == "Nova")
+    }
+
     // MARK: - Helpers
 
     private func isolatedDefaults() -> UserDefaults {

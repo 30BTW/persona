@@ -3469,10 +3469,10 @@ The dialog serves everyday owners: plain words, never enrollment, owners, hubs' 
   `target_kind` on the public read (legacy Agent shares normalize to `agent`): an assistant-conversation share names the
   assistant with the frozen snapshot `agent_label` — the same name as the header badge, defaulting to "Persona" — while
   an Agent-session share keeps the generic Agent role word; an older hub without the field fails safe to Agent. The owner
-  is "You". The dialog, its preview and the public viewer read the same `agent_label`. Two switches: Include work details
-  and Keep adding new messages, the same for both kinds. Expiry and where the page opens fold under **Link settings**,
-  whose header says the current choice; creating and editing use the same expiry choices (editing adds Keep, and days
-  past the 30-day cap are off).
+  is "You". The dialog, its preview, the iPhone and iPad share sheet (#27435) and the public viewer read the same
+  `agent_label`. Two switches: Include work details and Keep adding new messages, the same for both kinds. Expiry and
+  where the page opens fold under **Link settings**, whose header says the current choice; creating and editing use the
+  same expiry choices (editing adds Keep, and days past the 30-day cap are off).
 - **Optional preview, no checkboxes.** Preview opens the exact public content; nothing requires it. An HTTP sharing
   address shows its warning beside the button, and pressing Create link is the go-ahead. A disabled main button
   always says why beside it (choose a message, pick where to start, nothing changed yet).

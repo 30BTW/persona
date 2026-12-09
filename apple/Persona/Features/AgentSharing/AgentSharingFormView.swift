@@ -202,7 +202,7 @@ struct AgentSharingFormView: View {
                         .foregroundStyle(.secondary)
                     ForEach(model.recentMessages) { item in
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                            Text(AgentSharingCopy.role(item.role))
+                            Text(model.speaker(item.role, label: catalog.agentLabel))
                                 .font(Theme.Font.captionStrong)
                                 .foregroundStyle(.secondary)
                             AgentSharingMarkdown(text: item.text, compact: true)
@@ -246,7 +246,7 @@ struct AgentSharingFormView: View {
                 }()
                 AgentSharingSelectableRow(
                     id: message.messageID,
-                    role: message.role,
+                    speaker: model.speaker(message.role, label: catalog.agentLabel),
                     text: message.text,
                     control: model.selection.mode == .from ? .radio : .checkbox,
                     selected: isSelected,
@@ -312,7 +312,7 @@ struct AgentSharingFormView: View {
                         let atLimit = model.removedIDs.count >= 1000 && !marked
                         AgentSharingSelectableRow(
                             id: message.messageID,
-                            role: message.role,
+                            speaker: model.speaker(message.role, label: sealed.agentLabel),
                             text: message.text,
                             control: .checkbox,
                             selected: marked,
