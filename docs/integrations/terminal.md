@@ -1198,19 +1198,19 @@ Searched control frames (`terminal.frame`: seq/full/width/height/encoding/bytes 
 `pane get` / `pane process-info` / `pane layout`, `herdr api schema` / `snapshot`, `pane read --raw` (empty), `terminal attach` (needs tty; without, prints `?…l` resets then exits). No mouse mode.
 Binary contains internal `mouse_tracking_enabled`, not exposed; web can't automatically switch local selection/program input.
 
-### Selection versus program (program by default, Shift local)
+### Selection versus program (local by default, Shift program)
 
-Like Moshi (full herdr client sends mouse to herdr first, which decides whether program accepts):
+Because herdr does not yet expose `mouse_tracking_enabled`, plain shells (bash/zsh) drop forwarded mouse events silently. The web therefore defaults to local selection so direct drag-to-copy and right-click work out of the box (#27676):
 
 | Setting (Terminal Settings › Mouse, `persona.terminal.mouse`) | Without Shift | With Shift |
 | --- | --- | --- |
-| Send to program (default, no key stored) | Send press/drag/release, left/middle/right, Ctrl/Alt modifiers; no page selection/context menu | xterm local drag selection, right-click Persona menu |
-| Select locally | Previous behavior: drag selects, right-click menu, non-drag click still `terminal_input.click` | Send to program (Shift routes, no longer sent as modifier) |
+| Select locally (default, no key stored) | xterm local drag selection, right-click Persona menu, non-drag click still `terminal_input.click` | Send press/drag/release, left/middle/right, Ctrl/Alt modifiers to program (Shift routes, no longer sent as modifier) |
+| Send to program | Send press/drag/release, left/middle/right, Ctrl/Alt modifiers; no page selection/context menu | xterm local drag selection, right-click Persona menu |
 
 - ⌘ (meta) and touch always stay local: ⌘-click links opens as before; touch scrolls/long-press selects, tap `click`.
-- Send only while driving, nothing in View Only; after Shift selection, the next program mouse-down clears selection first.
-- Caveat: **default direct shell dragging doesn't select text** (program mouse mode off); hold Shift or choose Select locally. Trade-off without mode information;
-  if herdr exposes it later, only forward when program mouse mode is enabled.
+- Send only while driving, nothing in View Only; after a local selection, the next program mouse-down clears selection first.
+- Trade-off without mode information: in a TUI that wants mouse input (such as vim or tmux), hold Shift or switch Terminal Settings › Mouse to **Send to program**;
+  if herdr exposes `mouse_tracking_enabled` later, forward automatically when program mouse mode is enabled.
 - Drag: one `drag` per new cell (`CellThrottle`), tracked outside terminal and clamped to nearest edge; always send `up`, including on window blur.
 - Hover (`move`) **not implemented**: without knowing `?1003`, every mouse move would waste link messages; add once mode is known if needed.
 - Double/triple clicks: no special handling; live `down`/`up` retains timing and program counts it.

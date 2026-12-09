@@ -559,3 +559,30 @@ describe("Single pane with the Desktop output experiment", () => {
     expect(typed.writes).toEqual(["Hub screen"]);
   });
 });
+
+describe("terminal mouse mode default and persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("defaults to local selection, persists explicit program mode, and clears storage when returning to local", () => {
+    const first = new TerminalFeed("m1", "s1");
+    expect(first.snapshot().mouse).toBe("local");
+    expect(localStorage.getItem("persona.terminal.mouse")).toBeNull();
+
+    first.setMouse("program");
+    expect(first.snapshot().mouse).toBe("program");
+    expect(localStorage.getItem("persona.terminal.mouse")).toBe("program");
+
+    const reloaded = new TerminalFeed("m1", "s1");
+    expect(reloaded.snapshot().mouse).toBe("program");
+
+    reloaded.setMouse("local");
+    expect(reloaded.snapshot().mouse).toBe("local");
+    expect(localStorage.getItem("persona.terminal.mouse")).toBeNull();
+  });
+});

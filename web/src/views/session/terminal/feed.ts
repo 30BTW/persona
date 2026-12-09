@@ -1456,7 +1456,7 @@ export class TerminalFeed {
 
   /** "Mouse" in "Terminal settings" (remembered): who gets the pointer while driving. */
   setMouse(mode: MouseMode) {
-    if (mode === "program") localStorage.removeItem(MOUSE_KEY);
+    if (mode === "local") localStorage.removeItem(MOUSE_KEY);
     else localStorage.setItem(MOUSE_KEY, mode);
     this.patch({ mouse: mode });
   }

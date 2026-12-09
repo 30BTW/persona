@@ -175,8 +175,9 @@ export function PaneTerminal({
   const drawn = Boolean(v?.screen);
   const older = v?.older ?? [];
   const showKeyBar = Boolean(feed && v && keyBar && switching && v.wants);
-  // the header's saved commands: where they are asked for and the key bar (which has them) is not shown
-  const headerCommands = Boolean(shortcutsInHeader && feed && v && switching && v.wants && !showKeyBar);
+  // the header's saved commands: where they are asked for and the key bar (which has them) is off;
+  // kept mounted while switching so toggling Take control / View only never shifts ModeSwitch horizontally (#27676)
+  const headerCommands = Boolean(shortcutsInHeader && feed && v && switching && !keyBar);
   useEffect(() => {
     if (!typing || !headerCommands) setHeaderShortcuts(false);
   }, [typing, headerCommands]);
@@ -379,7 +380,6 @@ export function PaneTerminal({
           </>,
           slot,
         )}
-      {feed && v && !driving && v.loaded && !v.offline && <HistoryStatus v={v} onLoad={() => void feed.loadOlder()} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={viewport}
@@ -439,6 +439,7 @@ export function PaneTerminal({
                 </button>
               </div>
             )}
+            {!driving && v.loaded && !v.offline && !find.open && <HistoryStatus v={v} scheme={scheme} onLoad={() => void feed.loadOlder()} />}
           </div>
         )}
         {v?.paused && (
@@ -752,44 +753,62 @@ function ResumeLine({ mid, sid, closed }: { mid: string; sid: string; closed: bo
 
 /**
  * Over the terminal while watching (iOS historyStatus): scrolling up reads the page before (or a click does), and
- * where history ends.
+ * where history ends. Rendered as a right-aligned floating overlay pill inside the viewport stack so toggling
+ * Take control / View only causes zero vertical CLS and leaves the top-left shell prompt unobstructed (#27676).
  */
-function HistoryStatus({ v, onLoad }: { v: FeedView; onLoad: () => void }) {
-  const cls = "flex h-7 shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2 whitespace-nowrap text-[11.5px] text-ink-3";
-  if (v.loadingOlder)
+function HistoryStatus({ v, scheme, onLoad }: { v: FeedView; scheme?: "light" | "dark"; onLoad: () => void }) {
+  const pill =
+    "inline-flex h-6 max-w-full items-center gap-1.5 self-end whitespace-nowrap rounded-full bg-surface/90 px-2.5 text-submeta text-ink-3 shadow-raised backdrop-blur-sm";
+  const motion = { animation: "fade-in 160ms ease-out both" };
+  if (v.loadingOlder) {
+    const text = t("session-terminalpanel.loading_older");
     return (
-      <div className={cls}>
+      <div data-history-status="" data-terminal-scheme={scheme} role="status" title={text} className={pill} style={motion}>
         <Spinner size={11} />
-        {t("session-terminalpanel.loading_older")}
+        <span className="truncate">{text}</span>
       </div>
     );
-  if (v.dropped) return <div className={cls}>{t("session-terminalpanel.history_dropped")}</div>;
-  if (v.atLimit) return <div className={cls}>{t("session-terminalpanel.history_limit")}</div>;
-  if (!v.hasOlder) return <div className={cls}>{t("session-terminalpanel.history_start")}</div>;
+  }
+  if (v.dropped || v.atLimit || !v.hasOlder) {
+    const text = v.dropped
+      ? t("session-terminalpanel.history_dropped")
+      : v.atLimit
+        ? t("session-terminalpanel.history_limit")
+        : t("session-terminalpanel.history_start");
+    return (
+      <div data-history-status="" data-terminal-scheme={scheme} title={text} className={pill} style={motion}>
+        <span className="truncate">{text}</span>
+      </div>
+    );
+  }
+  const text = t("session-terminalpanel.load_older");
   return (
-    <div className={cls}>
-      <button type="button" onClick={onLoad} className="inline-flex h-6 items-center gap-1 rounded-chip px-2 hover:bg-hover hover:text-ink-2">
-        <Icon name="up" size={12} />
-        {t("session-terminalpanel.load_older")}
-      </button>
-    </div>
+    <button
+      type="button"
+      data-history-status=""
+      data-terminal-scheme={scheme}
+      title={text}
+      onClick={onLoad}
+      className={cx(pill, "pointer-events-auto gap-1 transition-colors duration-150 hover:bg-surface hover:text-ink-2")}
+      style={motion}
+    >
+      <Icon name="up" size={12} className="shrink-0" />
+      <span className="truncate">{text}</span>
+    </button>
   );
 }
 
 /**
- * What the terminal is doing when the "Take control" / "View only" switch does not say it (#3667): "Taking control…" while taking it, "View only" when
- * it can only be watched or "Take control" was asked for but the keys do not go in (declined, taken, lost). Otherwise nothing:
- * the switch's own words say it, and the grid is in its hint.
+ * Read-only indicator when no "Take control" / "View only" switch is shown (#3667). When the switch is mounted,
+ * transient taking-control state lives inside ModeSwitch so nothing mounts beside it and shifts the segmented control
+ * horizontally (#27676).
  */
 function SizeLabel({ v, switching }: { v: FeedView; switching: boolean }) {
-  if (!v.ready || !v.loaded) return null;
-  if (v.control === "starting") return <span className="hidden shrink-0 whitespace-nowrap text-[11.5px] text-ink-3 @md:inline">{t("session-terminalpanel.size_starting")}</span>;
-  // The switch is the truth only when it shows what happens: "Take control" while the keys go in, or "View only" chosen.
-  if (switching && (v.typing || !v.wants)) return null;
+  if (!v.ready || !v.loaded || switching) return null;
   const title =
     v.mode !== "poll" ? t("session-terminalpanel.size_watch_hint") : v.pollFast ? t("session-terminalpanel.size_poll_fast_hint") : t("session-terminalpanel.size_poll_hint");
   return (
-    <span title={title} className="hidden shrink-0 whitespace-nowrap text-[11.5px] text-ink-3 @md:inline">
+    <span title={title} className="hidden shrink-0 whitespace-nowrap text-submeta text-ink-3 @md:inline">
       {t("session-terminalpanel.size_watch_only")}
     </span>
   );
@@ -803,14 +822,16 @@ function SizeLabel({ v, switching }: { v: FeedView; switching: boolean }) {
  */
 function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) => void }) {
   const drive = v.wants;
+  const starting = v.control === "starting";
   const read = v.mode === "poll";
   // a screen read has a grid of its own only fitted (the panel's xterm is not the pane's size)
   const grid = read ? (v.control === "fitted" ? v.fit : null) : v.cols && v.rows ? { cols: v.cols, rows: v.rows } : null;
   const pace = !read ? "" : v.pollFast ? t("session-terminalpanel.size_poll_fast_hint") : t("session-terminalpanel.size_poll_hint");
   const lines = (...parts: string[]) => parts.filter(Boolean).join("\n");
   const control = read && !grid ? t("session-terminalpanel.mode_control_read_hint") : t("session-terminalpanel.mode_control_hint");
+  const status = starting ? t("session-terminalpanel.size_starting") : v.wants && !v.typing && v.loaded ? t("session-terminalpanel.size_watch_only") : "";
   const options: [string, boolean, string][] = [
-    [t("session-terminalpanel.mode_control"), true, lines(control, grid ? t("session-terminalpanel.grid_panel", grid) : "", pace)],
+    [t("session-terminalpanel.mode_control"), true, lines(status, control, grid ? t("session-terminalpanel.grid_panel", grid) : "", pace)],
     [t("session-terminalpanel.mode_watch"), false, lines(t("session-terminalpanel.mode_watch_hint"), grid && !read ? t("session-terminalpanel.grid_pane", grid) : "", pace)],
   ];
   return (
@@ -821,23 +842,28 @@ function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) =
       className="flex h-7 shrink-0 items-center rounded-control p-0.5"
       thumbClassName="rounded-chip"
     >
-      {options.map(([label, value, title]) => (
-        <button
-          key={label}
-          type="button"
-          role="radio"
-          aria-checked={drive === value}
-          data-selected={drive === value}
-          title={title}
-          onClick={() => onChange(value)}
-          className={cx(
-            "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-[12px] font-medium transition-colors duration-150",
-            drive === value ? "text-ink" : "text-ink-3 hover:text-ink",
-          )}
-        >
-          {label}
-        </button>
-      ))}
+      {options.map(([label, value, title]) => {
+        const busy = value && drive && starting;
+        return (
+          <button
+            key={label}
+            type="button"
+            role="radio"
+            aria-checked={drive === value}
+            aria-busy={busy || undefined}
+            data-selected={drive === value}
+            data-starting={busy ? "" : undefined}
+            title={title}
+            onClick={() => onChange(value)}
+            className={cx(
+              "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-label font-medium transition-colors duration-150",
+              drive === value ? (busy ? "text-ink-2 chat-shimmer" : "text-ink") : "text-ink-3 hover:text-ink",
+            )}
+          >
+            {label}
+          </button>
+        );
+      })}
     </SegmentedTrack>
   );
 }

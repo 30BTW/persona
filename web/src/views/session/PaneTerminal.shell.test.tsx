@@ -30,7 +30,30 @@ const env = vi.hoisted(() => ({
   machines: [{ id: "m1", name: "Server", online: true }],
   sessions: {},
   features: ["terminal_panes", "terminal_control", "terminal_stream"],
-  feeds: [] as { typeText: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> }[],
+  feeds: [] as { typeText: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn>; loadOlder: ReturnType<typeof vi.fn> }[],
+  snapshot: {
+    mode: "stream" as const,
+    loaded: true,
+    ready: true,
+    offline: false,
+    stale: false,
+    paused: false,
+    wants: true,
+    control: "active" as "active" | "starting" | "off" | "declined" | "busy" | "fitted",
+    typing: true,
+    wrap: false,
+    older: [] as string[],
+    hasOlder: false,
+    loadingOlder: false,
+    atLimit: false,
+    cols: 120,
+    rows: 40,
+    fontFamily: "monospace",
+    fontSize: 13,
+    palette: {},
+    mods: { ctrl: "off", alt: "off", shift: "off", usedWhileHeld: false },
+    selection: false,
+  },
 }));
 
 vi.mock("../../lib/store", async (original) => ({
@@ -40,22 +63,18 @@ vi.mock("../../lib/store", async (original) => ({
   refresh: vi.fn(async () => {}),
 }));
 
-const SNAPSHOT = {
-  mode: "stream" as const, loaded: true, ready: true, offline: false, stale: false, paused: false, wants: true, control: "active" as const,
-  typing: true, wrap: false, older: [], hasOlder: false, loadingOlder: false, atLimit: false, cols: 120, rows: 40, fontFamily: "monospace",
-  fontSize: 13, palette: {}, mods: { ctrl: "off", alt: "off", shift: "off", usedWhileHeld: false }, selection: false,
-};
 vi.mock("./terminal/feed", () => ({
   TerminalFeed: class {
     cwd = "";
     driving = true;
     typeText = vi.fn();
     focus = vi.fn();
+    loadOlder = vi.fn(async () => {});
     constructor() {
       env.feeds.push(this);
     }
     subscribe = () => () => {};
-    snapshot = () => SNAPSHOT;
+    snapshot = () => env.snapshot;
     mount = vi.fn(async () => {});
     dispose = vi.fn();
     retry = vi.fn();
@@ -84,6 +103,29 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("persona.terminal.keyBar", "0"); // a mouse: no key bar
   env.feeds.length = 0;
+  env.snapshot = {
+    mode: "stream",
+    loaded: true,
+    ready: true,
+    offline: false,
+    stale: false,
+    paused: false,
+    wants: true,
+    control: "active",
+    typing: true,
+    wrap: false,
+    older: [],
+    hasOlder: false,
+    loadingOlder: false,
+    atLimit: false,
+    cols: 120,
+    rows: 40,
+    fontFamily: "monospace",
+    fontSize: 13,
+    palette: {},
+    mods: { ctrl: "off", alt: "off", shift: "off", usedWhileHeld: false },
+    selection: false,
+  };
   host = document.createElement("div");
   slot = document.createElement("span");
   document.body.append(slot, host);
@@ -166,5 +208,48 @@ describe("the open tab in the header's ⋯", () => {
     expect(rows[1]).toContain("Close tab");
     expect(rows.some((r) => r.includes(t("session-terminalpanel.close_this_pane")))).toBe(false);
     expect(rows.some((r) => r.includes(t("session-terminalpanel.settings")))).toBe(true);
+  });
+});
+
+describe("zero-CLS Take control / View only transitions (#27676)", () => {
+  it("keeps the header shortcuts button mounted and disabled in View only when the key bar is off, and unmounted in both states when the key bar is on", async () => {
+    env.snapshot = { ...env.snapshot, wants: false, control: "off", typing: false };
+    await draw();
+    const [btn] = buttons(SHORTCUTS());
+    expect(btn).toBeTruthy();
+    expect(slot.contains(btn)).toBe(true);
+    expect(btn.disabled).toBe(true);
+
+    // With the key bar enabled, View only must not suddenly mount a header shortcuts button either.
+    act(() => root.unmount());
+    localStorage.setItem("persona.terminal.keyBar", "1");
+    root = createRoot(host);
+    await draw();
+    expect(buttons(SHORTCUTS()).filter((b) => slot.contains(b))).toEqual([]);
+  });
+
+  it("shows Taking control… inside ModeSwitch without mounting a sibling SizeLabel in the header flow", async () => {
+    env.snapshot = { ...env.snapshot, wants: true, control: "starting", typing: false };
+    await draw();
+    expect(slot.textContent).not.toContain(t("session-terminalpanel.size_starting"));
+    const control = slot.querySelector<HTMLButtonElement>(`button[role="radio"][aria-checked="true"]`)!;
+    expect(control.textContent).toBe(t("session-terminalpanel.mode_control"));
+    expect(control.getAttribute("aria-busy")).toBe("true");
+    expect(control.hasAttribute("data-starting")).toBe(true);
+    expect(control.title).toContain(t("session-terminalpanel.size_starting"));
+  });
+
+  it("renders HistoryStatus as an absolute overlay pill rather than a flow-displacing bar above the viewport", async () => {
+    env.snapshot = { ...env.snapshot, wants: false, control: "off", typing: false, hasOlder: true };
+    await draw();
+    const pill = host.querySelector<HTMLButtonElement>("[data-history-status]")!;
+    expect(pill).toBeTruthy();
+    expect(pill.textContent).toContain(t("session-terminalpanel.load_older"));
+    expect(pill.parentElement?.className).toContain("absolute");
+    // The outer panel root only holds the single flex viewport wrapper — no h-7 sibling above it.
+    const panelRoot = host.firstElementChild!;
+    expect(panelRoot.children).toHaveLength(1);
+    await act(async () => pill.click());
+    expect(env.feeds.at(-1)!.loadOlder).toHaveBeenCalledTimes(1);
   });
 });
