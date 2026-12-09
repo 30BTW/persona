@@ -7,7 +7,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { currentLanguage, formatDate, t } from "../../i18n";
 import { api, ApiError, enc, errorText, getToken, isAbort } from "../../lib/api";
 import { BASE } from "../../lib/base";
+import { fileName } from "../../lib/files";
 import { writableHere } from "../../lib/files-nav";
+import { sameTreePath } from "../../lib/files-tree";
 import { isWindowsDriveRoot, normalizeWindowsFolder, pathBreadcrumbs } from "../../lib/folder-picker";
 import { openPanel } from "../../lib/panel";
 import { hubHas, useStore } from "../../lib/store";
@@ -276,17 +278,17 @@ function classifyTargetPath(dir: MachineFileListResponse | null, name: string): 
   return { sensitive: false, reason: "" };
 }
 
-type DirectoryTarget = { path?: string; routed?: boolean };
+type DirectoryTarget = { path?: string; file?: string; routed?: boolean };
 
-export function FileBrowserPanel({ path, routed, ...props }: MachineToolProps & DirectoryTarget) {
+export function FileBrowserPanel({ path, file, routed, ...props }: MachineToolProps & DirectoryTarget) {
   return (
     <MachineTool {...props}>
-      {(machine) => <FileBrowser machine={machine} path={path} routed={routed} />}
+      {(machine) => <FileBrowser machine={machine} path={path} file={file} routed={routed} />}
     </MachineTool>
   );
 }
 
-function FileBrowser({ machine, path, routed }: { machine?: Machine } & DirectoryTarget) {
+function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & DirectoryTarget) {
   const [roots, setRoots] = useState<MachineFileRoot[]>([]);
   const [rootsLoading, setRootsLoading] = useState(false);
   const [rootsError, setRootsError] = useState("");
@@ -358,6 +360,7 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
   const fileGenRef = useRef(0);
   const dirAbort = useRef<AbortController | null>(null);
   const fileAbort = useRef<AbortController | null>(null);
+  const autoOpenedFileRef = useRef("");
 
   const resetEditor = useCallback(() => {
     setEditing(false);
@@ -471,6 +474,7 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
   useEffect(() => {
     scopeGenRef.current += 1;
     fileGenRef.current += 1;
+    autoOpenedFileRef.current = "";
     setLegacy(false);
     select(null);
     setInfo(null);
@@ -583,6 +587,23 @@ function FileBrowser({ machine, path, routed }: { machine?: Machine } & Director
     setMode(nextMode);
     void loadFile(machine.id, entry.path, nextMode, tailLines);
   }, [machine?.id, machine?.online, abortFileLoad, browse, loadFile, tailLines, resetEditor]);
+
+  useEffect(() => {
+    if (!file) {
+      autoOpenedFileRef.current = "";
+      return;
+    }
+    if (!machine?.online || !dir) return;
+    const key = `${machine.id}\0${file}`;
+    if (autoOpenedFileRef.current === key) return;
+    const match = dir.entries.find(
+      (entry) =>
+        !isNavigableDir(entry) &&
+        (entry.path === file || sameTreePath(entry.path, file) || (file.startsWith("~/") && entry.name === fileName(file))),
+    );
+    autoOpenedFileRef.current = key;
+    if (match) openEntry(match);
+  }, [machine?.id, machine?.online, dir, file, openEntry]);
 
   const switchMode = useCallback((nextMode: ViewMode) => {
     setMode(nextMode);

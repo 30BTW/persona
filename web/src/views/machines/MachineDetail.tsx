@@ -671,7 +671,13 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
         {/* the extensions' sections (docs/extensions/extensions.md "UI slots" machine_section), after the machine's own */}
         <MachineExtensionSections mid={mid} heading={(title, right) => <Heading title={title} right={right} />} />
       </>}
-      <MachineToolView machine={m} view={subview} mode={mode} path={address.name === "machine" && address.mid === mid ? address.path : undefined} />
+      <MachineToolView
+        machine={m}
+        view={subview}
+        mode={mode}
+        path={address.name === "machine" && address.mid === mid ? address.path : undefined}
+        file={address.name === "machine" && address.mid === mid ? address.file : undefined}
+      />
     </Page>
   );
 }

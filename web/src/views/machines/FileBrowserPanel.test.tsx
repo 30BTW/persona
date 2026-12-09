@@ -891,6 +891,45 @@ describe("FileBrowserPanel", () => {
     expect(get.mock.calls.filter(([url]) => String(url).endsWith("/machines/b/files/list?path=%2Fprojects%2Fquiet"))).toHaveLength(2);
   });
 
+  it("auto-selects and previews a requested companion file when opening a routed directory", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/files/roots")) return json({ roots: [] });
+      if (url.includes("/files/list")) {
+        return json({
+          path: "/reports",
+          canonical_path: "/reports",
+          entries: [
+            { name: "report.pdf", path: "/reports/report.pdf", kind: "file", size: 120, mode: "-rw-r--r--", perm: 0o644 },
+            { name: "data.json", path: "/reports/data.json", kind: "file", size: 24, mode: "-rw-r--r--", perm: 0o644 },
+          ],
+          total: 2,
+        });
+      }
+      if (url.includes("/files/preview")) {
+        return json({
+          path: "/reports/data.json",
+          canonical_path: "/reports/data.json",
+          name: "data.json",
+          size: 24,
+          bytes_read: 24,
+          binary: false,
+          editable: true,
+          truncated: false,
+          mode: "-rw-r--r--",
+          perm: 0o644,
+          text: '{"status":"ok"}',
+        });
+      }
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => root.render(<FileBrowserPanel machine={{ id: "m1", name: "M1", online: true }} path="/reports" file="/reports/data.json" routed />));
+    await flush();
+    expect(host.textContent).toContain('"status":"ok"');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/files/preview") && String(url).includes(encodeURIComponent("/reports/data.json")))).toBe(true);
+  });
+
   it("shows offline notice without issuing file requests when selected machine is offline", async () => {
     act(() => root.render(<FileBrowserPanel machines={[{ id: "m2", name: "OfflineBox", online: false }]} />));
     await flush();

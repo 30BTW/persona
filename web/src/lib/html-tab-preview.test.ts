@@ -7,7 +7,7 @@ import {
   rewriteHtmlTabLinks,
   sandboxForTab,
 } from "./html-tab-preview";
-import { htmlFileViewPath, machineLocation } from "./machine-route";
+import { htmlFileViewPath, machineFileViewPath, machineLocation } from "./machine-route";
 
 describe("HTML tab preview", () => {
   it("round-trips the machine and path through the preview route", () => {
@@ -16,6 +16,20 @@ describe("HTML tab preview", () => {
     const parts = url.pathname.slice(1).split("/").map(decodeURIComponent);
     expect(parts[1]).toBe("m/1");
     expect(machineLocation(parts, url.search)).toEqual({ subview: "html", path });
+  });
+
+  it("round-trips non-HTML companion file destinations without credentials", () => {
+    for (const [folder, file] of [
+      ["/reports/2026", "/reports/2026/a #1.pdf"],
+      [String.raw`C:\Reports`, String.raw`C:\Reports\data.json`],
+    ]) {
+      const target = machineFileViewPath("m/1", file);
+      expect(target).not.toContain("token=");
+      const url = new URL(target, "https://example.com");
+      const parts = url.pathname.slice(1).split("/").map(decodeURIComponent);
+      expect(parts[1]).toBe("m/1");
+      expect(machineLocation(parts, url.search)).toEqual({ subview: "files", path: folder, file });
+    }
   });
 
   it("resolves report links relative to the current file on the source machine", () => {

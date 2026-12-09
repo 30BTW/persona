@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { apiBlob, enc, errorText, fileDownloadURL, isAbort } from "../../lib/api";
 import { dirName, fileName } from "../../lib/files";
+import { machineFileViewPath } from "../../lib/machine-route";
 import { rewriteHtmlTabLinks, sandboxForTab } from "../../lib/html-tab-preview";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
@@ -28,7 +29,7 @@ export function HtmlFileView({ mid, path, onToggleSidebar }: { mid: string; path
       .then((blob) => blob.text())
       .then((html) => {
         if (signal.aborted) return;
-        const prepared = rewriteHtmlTabLinks(html, mid, path, (target) => fileDownloadURL(mid, target, undefined, { inline: true }));
+        const prepared = rewriteHtmlTabLinks(html, mid, path, (target) => machineFileViewPath(mid, target));
         setPreview({ status: "ready", ...prepared });
       })
       .catch((error: unknown) => {
