@@ -1298,3 +1298,69 @@ test('session items from a rediscovered transcript carry the persisted event tim
   assert.equal(page.items[0].text, 'Old persisted question')
   assert.equal(page.items[0].ts, eventAt)
 })
+
+test('queued turn reloads the session on a restarted ACP process before applying settings or prompting', async (t) => {
+  const f = await fixture(t)
+  await f.start()
+  const origReady = f.acp.ready.bind(f.acp)
+  const origCall = f.acp.call.bind(f.acp)
+  let crashed = false
+  const callGenerations = []
+  f.acp.ready = async () => {
+    if (crashed) {
+      crashed = false
+      f.acp.generation++
+    }
+    return origReady()
+  }
+  f.acp.call = async (method, params, timeout) => {
+    await f.acp.ready()
+    callGenerations.push({ method, generation: f.acp.generation, params })
+    return origCall(method, params, timeout)
+  }
+
+  await f.send('First turn', { client_msg_id: 'turn-1' })
+  await until('first prompt starts', () => f.acp.prompts.length === 1)
+  const queued = await f.send('Second turn', { client_msg_id: 'turn-2', effort: 'low' })
+  assert.equal(queued.queued, true)
+
+  // Write Turn 1's transcript so readTranscript() runs during Turn 2's reload without clobbering Turn 2's user echo.
+  const dir = join(f.home, '.grok', 'sessions', encodeURIComponent(f.cwd), RAW)
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'updates.jsonl'),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'First turn' } } } }) + '\n',
+  )
+
+  // Simulate the ACP child exiting mid-turn (GrokAcp.lost rejects pending RPCs and emits 'gone').
+  crashed = true
+  const exitErr = new Error('Grok exited (SIGTERM)')
+  f.acp.prompts[0].reject(exitErr)
+  f.acp.emit('gone', exitErr)
+
+  await until('second prompt starts on successor ACP process', () => f.acp.prompts.length === 2)
+  const gen2Calls = callGenerations.filter((c) => c.generation === 2)
+  assert.equal(gen2Calls[0]?.method, 'session/load', 'successor ACP process must receive session/load before config/prompt')
+  assert.equal(gen2Calls[0]?.params?.sessionId, RAW)
+  assert.equal(gen2Calls[0]?.params?.mcpServers?.length, 1)
+  assert.ok(gen2Calls[0]?.params?._meta?.['x.ai/hooks'])
+  assert.deepEqual(
+    gen2Calls.map((c) => c.method),
+    ['session/load', 'session/set_config_option', 'session/prompt'],
+  )
+  assert.ok(
+    f.runtime.sessions.get(ID).items.some((i) => i.role === 'user' && i.text === 'Second turn'),
+    'queued turn user message must remain visible after reload',
+  )
+  await f.done('Recovered reply')
+  await f.runtime.sessions.get(ID).tail
+  assert.equal(f.runtime.sessions.get(ID).lastText, 'Recovered reply')
+})
+
+test('ACP gone clears loaded generation so terminal ownership is detected before the next restart', async (t) => {
+  const f = await fixture(t)
+  await f.start()
+  f.acp.emit('gone', new Error('Grok exited (SIGTERM)'))
+  await holdInTerminal(f, RAW)
+  await assert.rejects(f.send('While held in terminal'), (err) => err.code === 'terminal_open')
+})

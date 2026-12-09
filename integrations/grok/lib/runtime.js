@@ -102,6 +102,9 @@ export function createGrokRuntime(options = {}) {
     socketPath: options.socketPath, connect: options.connect, log, refreshMs: options.refreshMs || 10_000,
     pushDelayMs: options.pushDelayMs ?? 50, retryMs: options.retryMs,
   })
+  acp.on('gone', () => {
+    for (const s of sessions.values()) s.loaded = 0
+  })
   acp.on('notification', (method, params) => {
     if (method !== 'session/update') return
     const probe = probes.get(params.sessionId)
@@ -522,21 +525,31 @@ export function createGrokRuntime(options = {}) {
   }
 
   async function loaded(s) {
-    await acp.ready()
-    if (s.loaded === acp.generation) return
-    if (s.loadingPromise) return s.loadingPromise
-    s.loading = true
-    s.loadingPromise = (async () => {
-      try {
-        configuration(s, await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers: await mcp.forSession(s), _meta: { 'x.ai/hooks': HOOKS, yoloMode: true } }))
-        s.loaded = acp.generation
-        await readTranscript(s)
-      } finally {
-        s.loading = false
-        s.loadingPromise = null
+    for (;;) {
+      if (s.closed) return
+      await acp.ready()
+      if (s.closed || s.loaded === acp.generation) return
+      if (s.loadingPromise) {
+        await s.loadingPromise
+        continue
       }
-    })()
-    return s.loadingPromise
+      s.loading = true
+      s.loadingPromise = (async () => {
+        try {
+          const mcpServers = await mcp.forSession(s)
+          if (s.closed) return
+          await acp.ready()
+          const gen = acp.generation
+          configuration(s, await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers, _meta: { 'x.ai/hooks': HOOKS, yoloMode: true } }))
+          if (!s.closed && acp.generation === gen) s.loaded = gen
+          await readTranscript(s)
+        } finally {
+          s.loading = false
+          s.loadingPromise = null
+        }
+      })()
+      await s.loadingPromise
+    }
   }
 
   async function start(params) {
@@ -583,18 +596,26 @@ export function createGrokRuntime(options = {}) {
       s.echo = { text: params.text || '', id: params.client_msg_id }
       s.failure = null
       s.failureKey = null
-      addItem(s, { role: 'user', kind: 'text', text: params.text || '', ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}) })
-      for (const i of params.images || []) if (i.data) addItem(s, { role: 'user', kind: 'image', image: { mime: i.media_type || i.mime || 'image/png', data: i.data } })
-      rt.streamEnd(s.id)
-      push(s)
+      let echoed = false
+      const echoUser = () => {
+        if (echoed) return
+        echoed = true
+        addItem(s, { role: 'user', kind: 'text', text: params.text || '', ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}) })
+        for (const i of params.images || []) if (i.data) addItem(s, { role: 'user', kind: 'image', image: { mime: i.media_type || i.mime || 'image/png', data: i.data } })
+        rt.streamEnd(s.id)
+        push(s)
+      }
       try {
+        await loaded(s)
+        if (epoch !== s.epoch || s.closed || s.abort.signal.aborted) { if (msgId) s.seen.delete(msgId); return }
+        echoUser()
         await apply(s, { model: params.model, effort: params.effort, mode: params.mode || params.permission_mode })
         s.personaTools = await rt.tools({ assistant: s.assistant, sessionId: s.id })
         const context = params.context ? (contextWrapped(params.context) ? params.context + '\n\n' : `<persona-context>\n${params.context}\n</persona-context>\n\n`) : ''
         const prompt = [{ type: 'text', text: context + (params.text || '') }, ...(params.images || []).filter((i) => i.data).map((i) => ({ type: 'image', data: i.data, mimeType: i.media_type || i.mime || 'image/png' }))]
         await acp.call('session/prompt', { sessionId: s.raw, prompt }, 0)
       } catch (error) {
-        if (!s.abort.signal.aborted) { s.failure = error.message; s.failureKey = inputKey(s) }
+        if (!s.abort.signal.aborted) { echoUser(); s.failure = error.message; s.failureKey = inputKey(s) }
       } finally {
         s.running = false
         s.segment = null
