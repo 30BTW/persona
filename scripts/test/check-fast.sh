@@ -222,8 +222,13 @@ HAVE_PY=0; have python3 && HAVE_PY=1
 HAVE_BUN=0; have bun && HAVE_BUN=1
 # Go's build cache key holds each package's directory unless -trimpath is set: add it, so worktrees share compiled
 # packages (#10614). The helper keeps a user-set GOFLAGS; without the helper GOFLAGS stays as it was.
+# job_go and job_go_guards run go test with GO_TEST_GOFLAGS: the same plus the helper's --test flags, so the test
+# binaries they build carry no DWARF debug information (#26136); go build, go vet and sdk/go's tests keep GOFLAGS.
+# docs/operations/testing.md, "Test binaries without debug information".
+GO_TEST_GOFLAGS=${GOFLAGS-}
 if [ "$HAVE_GO" -eq 1 ] && GO_TRIMPATH_FLAGS=$(sh scripts/test/go_trimpath.sh 2>/dev/null); then
   export GOFLAGS="$GO_TRIMPATH_FLAGS"
+  GO_TEST_GOFLAGS=$(sh scripts/test/go_trimpath.sh --test 2>/dev/null) || GO_TEST_GOFLAGS=$GOFLAGS
 fi
 # A job that sets JOB_SLOT (go, web) runs its steps in a machine-wide slot of that kind (#10714); with the slots off
 # (PERSONA_HEAVY_SLOTS=0), or without the helper or python3, they run directly, as before.
@@ -552,6 +557,7 @@ GO_RUNNER=../scripts/test/go_test_partitioned.py  # from server/
 job_go() {  # $1 = a package dir (internal/foo, cmd/bar, plugins/baz) or ALL for ./...
   [ "$HAVE_GO" -eq 1 ] || skip "go not found"
   JOB_SLOT=go
+  local -x GOFLAGS="$GO_TEST_GOFLAGS"
   local _pattern _label _inner _go=(go)
   if [ "$1" = ALL ]; then _pattern=./...; _label="go test ./..."; else _pattern="./$1/..."; _label="go test ./$1/..."; fi
   _inner=$((TIMEOUT_GO_TEST - 10)); [ "$_inner" -lt 5 ] && _inner=5
@@ -600,6 +606,7 @@ GO_GUARD_TESTS='^(TestHubAnswersOnlyItsOwnRoutes|TestHubDoesNotImportTheManager|
 job_go_guards() {
   [ "$HAVE_GO" -eq 1 ] || skip "go not found"
   JOB_SLOT=go
+  local -x GOFLAGS="$GO_TEST_GOFLAGS"
   local _inner=$((TIMEOUT_GO_TEST - 10)) _rc=0 _base="" _pkgs=() _p
   [ "$_inner" -lt 5 ] && _inner=5
   [ "$ALL" -eq 1 ] || _base=$MB

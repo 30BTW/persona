@@ -96,8 +96,10 @@ class CheckFastServerInputsTests(unittest.TestCase):
         (bin_dir / "npm").chmod(0o755)
         self.go_log = bin_dir / "calls.log"
         self.gofmt_log = bin_dir / "gofmt.log"
-        # The fake go records GOOS only as check-fast's Windows vet sets it.
-        self.env = {**{key: value for key, value in os.environ.items() if key not in ("GOOS", "GOARCH")},
+        # The fake go records GOOS only as check-fast's Windows vet sets it; the test binaries' DWARF switch (#26136)
+        # stays at its default.
+        self.env = {**{key: value for key, value in os.environ.items()
+                       if key not in ("GOOS", "GOARCH", "PERSONA_GO_TEST_DWARF")},
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GO_LOG": str(self.go_log),
                     "FAKE_GOFMT_LOG": str(self.gofmt_log)}
 
@@ -681,9 +683,10 @@ class CheckFastServerInputsTests(unittest.TestCase):
         self.assertIn("server|build ./internal/assistant", self.go_calls())
         self.assertIn(self.ASSISTANT_INFO_COMPONENTS + " (internal/assistant/kbsent)", out)
 
-    def test_go_runs_with_trimpath_and_the_callers_flags(self):
-        # Worktrees share compiled packages only under -trimpath (#10614): check-fast adds it with
-        # scripts/test/go_trimpath.sh, which keeps a user-set GOFLAGS.
+    def go_flags_of_each_call(self):
+        """Run check-fast with the real GOFLAGS helper on a change to one server package, a top-level server/ file and
+        sdk/go; return its go test calls in server/ and its other go calls (vet, build, sdk/go's go test), each as
+        [cwd, GOFLAGS, args]."""
         shutil.copy(ROOT / "scripts/test/go_trimpath.sh", self.repo / "scripts/test/go_trimpath.sh")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "helper")
@@ -694,14 +697,41 @@ class CheckFastServerInputsTests(unittest.TestCase):
             'printf "%s|%s|%s\\n" "${PWD##*/}" "$GOFLAGS" "$*" >> "$FAKE_GO_LOG"\n')
         self.env["GOFLAGS"] = "-mod=readonly"
         self.write("server/internal/foo/x.go", "package foo\n")
+        self.write("server/notes.txt", "notes\n")  # no package group covers it: go build ./...
+        self.write("sdk/go/x.go", "package sdk\n")  # sdk/go's own go test
         self.check_fast()
         calls = [line.split("|", 2) for line in self.go_log.read_text().splitlines()]
         tests = [call for call in calls if call[0] == "server" and call[2].startswith("test ")]
         self.assertEqual(3, len(tests), calls)  # the package and the two guard calls
         vets = [call for call in calls if call[0] == "server" and call[2].startswith("vet ")]
         self.assertEqual(2, len(vets), calls)  # the module and the changed group for Windows
-        for _, goflags, _ in tests + vets:
-            self.assertEqual("-mod=readonly -trimpath", goflags)
+        builds = [call for call in calls if call[0] == "server" and call[2].startswith("build ")]
+        self.assertEqual(1, len(builds), calls)
+        sdk_tests = [call for call in calls if call[0] == "go" and call[2].startswith("test ")]
+        self.assertEqual(1, len(sdk_tests), calls)
+        return tests, vets + builds + sdk_tests
+
+    def test_go_runs_with_trimpath_and_the_callers_flags(self):
+        # Worktrees share compiled packages only under -trimpath (#10614): check-fast adds it with
+        # scripts/test/go_trimpath.sh, which keeps a user-set GOFLAGS. Its go test runs also take the helper's --test
+        # flags, so the test binaries carry no DWARF (#26136); go vet, go build and sdk/go's tests keep the plain value.
+        dwarf_off = "-gcflags=github.com/nwverse/persona/server/internal/assistant=-dwarf=false -ldflags=-w"
+        tests, others = self.go_flags_of_each_call()
+        for _, goflags, args in tests:
+            with self.subTest(call=args):
+                self.assertEqual("-mod=readonly -trimpath " + dwarf_off, goflags)
+        for _, goflags, args in others:
+            with self.subTest(call=args):
+                self.assertEqual("-mod=readonly -trimpath", goflags)
+
+    def test_the_dwarf_switch_keeps_the_plain_value_for_go_test(self):
+        # PERSONA_GO_TEST_DWARF=1 keeps the debug information (#26136): every call sees the plain value. That the
+        # partitioned runner still splits a command under the --test value is test_go_trimpath.py's check.
+        self.env["PERSONA_GO_TEST_DWARF"] = "1"
+        tests, others = self.go_flags_of_each_call()
+        for _, goflags, args in tests + others:
+            with self.subTest(call=args):
+                self.assertEqual("-mod=readonly -trimpath", goflags)
 
     @unittest.skipIf(fcntl is None, "heavy build slots need fcntl (not on Windows)")
     def test_go_and_vitest_run_in_a_heavy_slot_outside_their_timeout(self):

@@ -579,8 +579,9 @@ start from the effective `GOFLAGS` (the environment, else `go env -w`). The watc
 own environment, else its default (`docs/operations/pr-review-automation.md`); either one overrides a
 `go env -w GOFLAGS`, so opt out there by setting `GOFLAGS` in the watcher's environment. `scripts/test/go_trimpath.sh`
 holds the rule for the shell scripts. Their steps that change one flag do it on the command line (`go vet -ldflags=`,
-`go build -mod=readonly`), never by replacing `GOFLAGS`. The server test launcher passes the value on explicitly: the
-temporary `HOME` it gives the tests would hide a `go env -w` setting.
+`go build -mod=readonly`), never by replacing `GOFLAGS` (the test steps in the next section extend it instead). The
+server test launcher passes the value on explicitly: the temporary `HOME` it gives the tests would hide a
+`go env -w` setting.
 
 Tests find repository files from the working directory (`go test` runs in the package directory), never through
 `runtime.Caller`: under `-trimpath` its file names are module paths (#1133).
@@ -593,7 +594,67 @@ go env -w GOFLAGS=-trimpath
 
 The trade-off: binaries and stack traces then name source files by module path
 (`github.com/nwverse/persona/server/...`) instead of the local directory, so a debugger (Delve, an IDE) needs a
-source path mapping to open them. Release builds already use `-trimpath` (`docs/operations/release.md`).
+source path mapping to open them. Release builds already use `-trimpath` (`docs/operations/release.md`). Most server
+test binaries that the CI scripts and `scripts/check-fast.sh` build leave out DWARF; see the next section.
+
+## Test binaries without debug information
+
+The CI server shards, the PR gate's affected Go tests, check-fast's `go test` runs in `server/` and the CI tag steps
+that test `internal/assistant` build their test binaries without DWARF debug information (#26136), as listed below.
+`scripts/test/go_trimpath.sh --test` prints their `GOFLAGS`: the value above plus two flags.
+
+- `-gcflags=github.com/nwverse/persona/server/internal/assistant=-dwarf=false`: the compiler writes no DWARF for the
+  assistant root package, the module's largest compile, or for its test variant.
+- `-ldflags=-w`: the linker writes none into each test binary the command names.
+
+Where it applies:
+
+- `scripts/ci/server.sh`: every shard (plain and core only) and the five steps that test `internal/assistant` with a
+  `persona_without_*` tag.
+- `scripts/ci/affected.sh`: the affected Go tests.
+- `scripts/check-fast.sh`: its `go test` runs in `server/` (the package groups and the repo-wide guards).
+
+Where it does not: `go build` and `go vet` everywhere; the `sdk/go` and sample extension tests; the build lane and the
+other tag steps of `scripts/ci/server.sh`, which do not build the assistant's test binary; the steps that build
+programs as a release does (`scripts/ci/core-install.py`, `scripts/ci/core-only-smoke.py`); every release and
+production build (`scripts/release/`); `scripts/test/test-server.sh`; `scripts/test/relay_sim_e2e.sh`; the
+prompt-sizes ratchet of `scripts/ci/lower_baselines.py`; and the reruns of check-fast's `--compare-main`, which take
+its plain `GOFLAGS`. The PR watcher's default `GOFLAGS` already leaves DWARF out of every package; it sets `-gcflags`
+and `-ldflags`, so the helper passes it through unchanged (`docs/operations/pr-review-automation.md`).
+
+Measured on one machine (32 CPUs), three interleaved uncached `go test -c` builds of `./internal/assistant` with its
+dependencies cached: wall time 41.1-41.7 s became 39.1-39.3 s (median 41.4 to 39.2 s, 5% less), user CPU 245-254 s
+became 216-222 s (mean 249 to 220 s, 12% less), and peak memory 12.9-13.4 GiB became 11.0-11.4 GiB (median 13.2 to
+11.2 GiB, 15% less). CI builds that test binary about nine times per run.
+
+The cost: a debugger (Delve, gdb, an IDE) cannot read these test binaries or their core dumps. Panic and race stack
+traces, `runtime.Caller`, profiles and build information keep working: they come from the line table and the build
+information section, which both flags keep (`-w` drops DWARF only, unlike `-s`). The build information also records
+the `-gcflags` setting.
+
+The pattern names one package. With `all=`, every package would compile one way for these steps and another for
+`go build` and `go vet` on the same build cache. Even with one package, the non-test `internal/assistant` that
+`go vet` and `go build` compile is a different cache entry from the one the tests of its importers compile. A run that
+does both (`scripts/check-fast.sh`, `scripts/ci/full.sh` on one machine) compiles it, and the packages that import it
+directly, once each way.
+
+The flags are added only when `GOFLAGS` (the environment, else `go env -w`) sets neither `-gcflags` nor `-ldflags`:
+a caller's own flags win and pass through unchanged.
+
+To keep the debug information, set `PERSONA_GO_TEST_DWARF=1` (any value but empty or `0`). `--test` then prints the
+same as the helper without `--test`:
+
+```sh
+PERSONA_GO_TEST_DWARF=1 scripts/check-fast.sh
+PERSONA_GO_TEST_DWARF=1 bash scripts/ci/server.sh managers
+```
+
+These scripts set `GOFLAGS` only for their own steps, so a `dlv test` or `go test` you start yourself keeps DWARF,
+including a rerun line that check-fast prints. If your own `GOFLAGS` carries `-ldflags=-w`, a debugger cannot read the
+binary even when it passes its own `-gcflags`: pass `-ldflags=` on its command line, as in
+`dlv test --build-flags=-ldflags=`, or set `GOFLAGS` to a value without it. An empty `GOFLAGS` does not help when the
+value comes from `go env -w`: Go then reads that one. The PR watcher does not pass the switch on: to keep DWARF there,
+give it a `GOFLAGS` with its own `-gcflags` or `-ldflags` (`-ldflags=`, for example).
 
 ## Heavy build slots
 

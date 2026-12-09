@@ -219,6 +219,11 @@ class BudgetTests(unittest.TestCase):
         self.assertIn('"$vet_budget" bash -c', script)
         self.assertNotIn("'Affected Go tests with Postgres' 600", script)
         self.assertIn('AFFECTED_VET_WORKERS', script)
+        # Only the Go tests build their test binaries without DWARF (#26136); vet, check-fast and full.sh keep GOFLAGS.
+        self.assertIn('GOFLAGS="$TEST_GOFLAGS" ci_run \'Affected Go tests with Postgres\' "$test_budget" python3 '
+                      'scripts/ci/server-shards.py affected', script)
+        self.assertEqual(1, script.count('"$TEST_GOFLAGS"'))
+        self.assertNotIn('export TEST_GOFLAGS', script)
 
 
 class AffectedCommandTests(unittest.TestCase):
@@ -289,6 +294,10 @@ if mode == "invalid-json":
 elif mode == "full":
     print(json.dumps({"full": True, "changed": ["new-area/tool.go"], "go_packages": [],
                       "go_guards": False, "budgets": {}}))
+elif mode == "go":
+    print(json.dumps({"full": False, "changed": ["server/internal/wire/a.go"],
+                      "go_packages": ["example.com/server/internal/wire"], "go_guards": False,
+                      "budgets": {"test_seconds": 900, "vet_seconds": 300, "vet_workers": 0}}))
 else:
     print(json.dumps({"full": False, "changed": ["server/internal/wire/a.go"], "go_packages": [],
                       "go_guards": False, "budgets": {"test_seconds": 900, "vet_seconds": 300,
@@ -324,6 +333,30 @@ else:
     def test_check_fast_planning_exit_2_runs_full(self):
         self.assert_full(self.run_affected(PLAN_MODE="small", FAST_RC="2"),
                          "check-fast could not plan the change")
+
+    def test_only_the_go_tests_build_without_dwarf(self):
+        # The affected Go tests take go_trimpath.sh --test's value (#26136); go vet and check-fast beside them keep
+        # GOFLAGS, and no program they start sees TEST_GOFLAGS. Each fake records "<name>|<GOFLAGS>|<exported or not>".
+        record = '"$GOFLAGS" "${TEST_GOFLAGS+exported}" >> "$CALLS"\n'
+        (self.root / "scripts/test/go_trimpath.sh").write_text(
+            '#!/bin/sh\nif [ "$*" = --test ]; then printf "%s\\n" "$GOFLAGS -test-flags"; '
+            'else printf "%s\\n" "$GOFLAGS"; fi\n')
+        (self.root / "scripts/test/check-fast.sh").write_text("#!/bin/bash\nprintf 'check-fast|%s|%s\\n' " + record)
+        go = self.root / "bin/go"  # go vet and go list (no package builds for Windows here)
+        go.write_text("#!/bin/sh\nprintf 'go %s|%s|%s\\n' \"$1\" " + record)
+        go.chmod(0o755)
+        (self.root / "scripts/ci/postgres.py").write_text("")
+        (self.root / "scripts/ci/server-shards.py").write_text(
+            "import os\nwith open(os.environ['CALLS'], 'a') as calls:\n"
+            "    calls.write('server-shards|%s|%s\\n' % (os.environ.get('GOFLAGS', ''),\n"
+            "                'exported' if 'TEST_GOFLAGS' in os.environ else ''))\n")
+        (self.root / "server").mkdir()
+        result = self.run_affected(PLAN_MODE="go", GOFLAGS="-mod=readonly")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.full_ran.exists())
+        rows = sorted(line for line in self.calls.read_text().splitlines() if "|" in line)
+        self.assertEqual(rows, ["check-fast|-mod=readonly|", "go list|-mod=readonly|", "go vet|-mod=readonly|",
+                                "server-shards|-mod=readonly -test-flags|"])
 
     def test_a_small_plan_without_go_packages_runs_only_check_fast(self):
         result = self.run_affected(PLAN_MODE="small", FAST_RC="0")

@@ -12,6 +12,10 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 GOFLAGS=$(sh scripts/test/go_trimpath.sh)
 export GOFLAGS
+# The affected Go tests build their test binaries without DWARF debug information (#26136): TEST_GOFLAGS, not exported,
+# so run_full's full.sh and the vet and check-fast beside the tests keep GOFLAGS.
+# docs/operations/testing.md, "Test binaries without debug information".
+TEST_GOFLAGS=$(sh scripts/test/go_trimpath.sh --test)
 base="${CI_AFFECTED_BASE:-origin/main}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/persona-affected.XXXXXX")"
 container="persona-ci-db-$(basename "$work" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
@@ -108,7 +112,7 @@ if [ -s "$work/packages.txt" ] || [ "$need_guards" = 1 ]; then
       -p 127.0.0.1::5432 postgres:18-alpine \
       -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
     ci_run 'Postgres readiness' 90 python3 scripts/ci/postgres.py "$container" "$work/database.json"
-    ci_run 'Affected Go tests with Postgres' "$test_budget" python3 scripts/ci/server-shards.py affected \
+    GOFLAGS="$TEST_GOFLAGS" ci_run 'Affected Go tests with Postgres' "$test_budget" python3 scripts/ci/server-shards.py affected \
       --packages-file "$work/packages.txt" ${guards[@]+"${guards[@]}"} --database-file "$work/database.json"
   ) || server_rc=$?
 fi
