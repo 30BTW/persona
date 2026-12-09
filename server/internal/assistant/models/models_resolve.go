@@ -218,7 +218,9 @@ func modelRunSourceSupported(source, agent string, builtinCompanion bool) bool {
 // modelRunViewSupported reports whether launcher name is known to the manager and backed by a CLI or verified built-in
 // Antigravity companion that model.run can execute (on machine when one is set, or on any machine otherwise).
 func (c *Component) modelRunViewSupported(ctx context.Context, name, machine string) bool {
-	for _, v := range c.LauncherViews(ctx) {
+	// Catalog reconciliation resolves model bindings and can reach this check again.
+	views := c.LauncherViewsFrom(ctx, c.ZshrcLaunchers(ctx, false), c.StoredLaunchers(ctx))
+	for _, v := range views {
 		if v.Name != name {
 			continue
 		}

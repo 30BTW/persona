@@ -23,12 +23,12 @@ import (
 
 type gatewaySyncTestHost struct {
 	*launcherInventoryHost
-	store       *platformtest.MemStore
+	store       platform.Store
 	agentModels []proto.AgentModel
 	presets     []LauncherPreset
 }
 
-func newGatewaySyncTest(t *testing.T, store *platformtest.MemStore) (*Component, *gatewaySyncTestHost) {
+func newGatewaySyncTest(t *testing.T, store platform.Store) (*Component, *gatewaySyncTestHost) {
 	t.Helper()
 	if store == nil {
 		store = &platformtest.MemStore{}
@@ -100,6 +100,43 @@ func decodeGatewayView(t *testing.T, r *httptest.ResponseRecorder) LauncherView 
 		t.Fatalf("launcher response = %d %s (%v)", r.Code, r.Body, err)
 	}
 	return data.Launcher
+}
+
+// Stop a recursive catalog read at its second scan so a regression fails the test before the stack overflows.
+type gatewayBindingReadStore struct {
+	platformtest.MemStore
+	modelScans int
+}
+
+func (s *gatewayBindingReadStore) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
+	if prefix == ModelKeyPrefix {
+		s.modelScans++
+		if s.modelScans > 1 {
+			return nil, fmt.Errorf("gateway model bindings read recursively")
+		}
+	}
+	return s.MemStore.SettingsPrefix(ctx, prefix)
+}
+
+func TestGatewayCatalogWithInheritedCLIBinding(t *testing.T) {
+	store := &gatewayBindingReadStore{}
+	c, _ := newGatewaySyncTest(t, store)
+	l := gatewayTestLauncher("https://gateway.example.com")
+	l.Agent, l.API = "codex", "responses" // This launcher's background model calls run through its CLI.
+	l.GatewayCatalog = &gatewayModelCatalog{SyncedAt: time.Now(), Models: []proto.ProviderModel{{ID: "listed"}}}
+	putGatewayTestLauncher(t, c, l)
+	for purpose, binding := range map[string]assistantwire.ModelBinding{
+		"inbox.triage":   {Provider: LauncherProvider(l.Name)},
+		"agent.delegate": {Model: "delegate-model"},
+	} {
+		if err := c.PutSetting(t.Context(), ModelRecordKey(purpose), ModelRecord{Binding: binding}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := gatewayView(t, c, http.MethodGet, gatewayTestPath)
+	if store.modelScans != 1 || v.ModelSync == nil || !slices.Contains(v.ModelSync.Unlisted, "delegate-model") {
+		t.Fatalf("gateway binding scans = %d, catalog sync = %+v", store.modelScans, v.ModelSync)
+	}
 }
 
 func TestManagedGatewayModelSyncReconcilesCatalog(t *testing.T) {

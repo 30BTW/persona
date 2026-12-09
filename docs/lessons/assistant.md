@@ -1367,6 +1367,12 @@ Antigravity's legacy MCP proxy answers an empty `persona_call` itself. The MCP s
 index, so testing that path alone misses the legacy proxy's reply limit. Check the proxy with a large catalog and
 keep deferred schemas discoverable through a narrower lookup.
 
+## Checking launcher capabilities during model resolution (#26791)
+
+Building a gateway's model catalog resolves inherited model bindings. If resolving a CLI binding builds the catalog
+again to check the launcher's capabilities, a model-only delegate override can overflow the manager's stack. Read the
+managed and discovered launcher snapshots for that check. Only the outer catalog read needs to reconcile model bindings.
+
 ## A CLI that ends normally may have answered with its own error (#18444)
 
 Reply translation on an Antigravity launcher failed with a generic 502 while the connection test said the launcher
