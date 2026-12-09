@@ -1306,3 +1306,104 @@ test('sessions archived in opencode (time_archived set) are not revived by creat
     return !ids.includes('ses_created_arch') && !ids.includes('ses_pinned_arch')
   })
 })
+
+test('ensureAssistantMcp releases routes on registration error, coalesces concurrent starts, and cleans up mid-registration deletes', async (t) => {
+  const n = await startFakeNode(t, { tools: [] })
+  const d = fakeDb()
+  const host = createOpencodeHost(
+    { openDb: d.openDb, pid: 4254, home: '/home/u' },
+    { socketPath: n.path, retryMs: 20, pushDelayMs: 5, answerFirst: 'local' },
+  )
+  t.after(() => host.stop())
+
+  const dir1 = '/home/u/.persona/assistant'
+  const dir2 = '/home/u/.persona/assistant-del'
+  const mcpAdded = []
+  let seq = 0
+  let addCount = 0
+  let releaseConcurrentAdd
+  let concurrentAddEntered
+  const concurrentAddReady = new Promise((resolve) => { concurrentAddEntered = resolve })
+  let secondConcurrentCreated
+  const secondConcurrentCreateReady = new Promise((resolve) => { secondConcurrentCreated = resolve })
+  let releaseDeletedAdd
+  let deletedAddEntered
+  const deletedAddReady = new Promise((resolve) => { deletedAddEntered = resolve })
+
+  const ctx1 = fakeCtx(dir1)
+  const ctx2 = fakeCtx(dir2)
+  const makeCreate = () => async () => {
+    const id = `ses_mcp_${++seq}`
+    if (seq === 3) secondConcurrentCreated()
+    return { id, title: '' }
+  }
+  const makeMcpAdd = () => async (args) => {
+    addCount++
+    mcpAdded.push(args)
+    if (args.directory === dir1 && addCount === 1) {
+      throw new Error('synthetic mcp add failure')
+    }
+    if (args.directory === dir1 && addCount === 2) {
+      concurrentAddEntered()
+      await new Promise((resolve) => { releaseConcurrentAdd = resolve })
+      return {}
+    }
+    if (args.directory === dir2 && mcpAdded.filter((a) => a.directory === dir2).length === 1) {
+      deletedAddEntered()
+      await new Promise((resolve) => { releaseDeletedAdd = resolve })
+      return {}
+    }
+    return {}
+  }
+  ctx1.session.create = makeCreate()
+  ctx2.session.create = makeCreate()
+  ctx1.mcp = { add: makeMcpAdd() }
+  ctx2.mcp = { add: makeMcpAdd() }
+  host.register(ctx1)
+  host.register(ctx2)
+  await n.ready
+
+  const pingRoute = (config) => fetch(config.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...config.headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  })
+
+  // 1. Failed ctx.mcp.add must release its allocated HTTP MCP route instead of leaking it.
+  await n.peer.call('session.start', { cwd: dir1, assistant: true })
+  assert.equal(mcpAdded.length, 1)
+  const failedRes = await pingRoute(mcpAdded[0].config)
+  assert.equal(failedRes.status, 404, 'failed MCP registration must release its allocated route')
+
+  // 2. Two concurrent starts in the same directory must coalesce into a single MCP registration.
+  const firstConcurrent = n.peer.call('session.start', { cwd: dir1, assistant: true })
+  await concurrentAddReady
+  const secondConcurrent = n.peer.call('session.start', { cwd: dir1, assistant: true })
+  await secondConcurrentCreateReady
+  await new Promise((resolve) => setImmediate(resolve))
+  releaseConcurrentAdd()
+  await Promise.all([firstConcurrent, secondConcurrent])
+  const dir1Adds = mcpAdded.filter((a) => a.directory === dir1)
+  assert.equal(dir1Adds.length, 2, 'concurrent starts must not register duplicate routes for the same directory')
+  assert.equal((await pingRoute(dir1Adds[1].config)).status, 200)
+
+  // 3. Deleting the owning session mid-registration must release the route and allow a later session to wire the directory.
+  t.after(() => { releaseConcurrentAdd?.(); releaseDeletedAdd?.() })
+  const doomedStart = n.peer.call('session.start', { cwd: dir2, assistant: true })
+  await deletedAddReady
+  const deletedSessionId = `ses_mcp_${seq}`
+  host.runtime.sessionsChanged(0)
+  await until('doomed session listed', () => n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === deletedSessionId))
+  ctx1.emit('session.deleted', { sessionID: deletedSessionId })
+  await until('session.deleted handled by forget()', () => !n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === deletedSessionId))
+  releaseDeletedAdd()
+  await doomedStart
+  const doomedRoute = mcpAdded.find((a) => a.directory === dir2)
+  assert.equal((await pingRoute(doomedRoute.config)).status, 404, 'route for a session deleted mid-registration must be released')
+
+  // A subsequent live session in dir2 must register a fresh, working MCP route.
+  await n.peer.call('session.start', { cwd: dir2, assistant: true })
+  const dir2Adds = mcpAdded.filter((a) => a.directory === dir2)
+  assert.equal(dir2Adds.length, 2, 'directory must not remain poisoned after mid-registration delete')
+  assert.equal((await pingRoute(dir2Adds[1].config)).status, 200)
+})
