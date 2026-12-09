@@ -124,10 +124,11 @@ type Connector struct {
 	devGen    uint64 // bumped on Reload, UseSecrets, forgetDevice, and committed device-store loads/saves
 	devLoaded bool
 	// devUnreadable: the last read of the secrets failed (the store is down, or the secret no longer opens).
-	devUnreadable bool
-	saving        sync.Mutex // serializes saves and changes to the persisted baseline
-	savedDev      []byte     // last loaded or successfully saved bytes, guarded by saving
-	pending       *devicePending
+	devUnreadable  bool
+	devSavingToken bool       // true while updateDevice has a non-empty token save in flight, guarded by mu
+	saving         sync.Mutex // serializes saves and changes to the persisted baseline
+	savedDev       []byte     // last loaded or successfully saved bytes, guarded by saving
+	pending        *devicePending
 }
 
 // noteRate records how many requests GitHub still allows, per quota (X-RateLimit-Resource): the hour's core requests

@@ -199,18 +199,30 @@ func (c *Connector) updateDevice(ctx context.Context, change func(*deviceLogin) 
 		return err
 	}
 	raw, err := json.Marshal(next)
-	c.mu.Unlock()
 	if err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	writingToken := next.Token != ""
+	if writingToken {
+		c.devSavingToken = true
+	}
+	c.mu.Unlock()
 	if !bytes.Equal(raw, c.savedDev) {
-		if err := s.Save(ctx, raw); err != nil {
-			return err
+		err = s.Save(ctx, raw)
+		if err == nil {
+			c.savedDev = bytes.Clone(raw)
 		}
-		c.savedDev = bytes.Clone(raw)
 	}
 	// A sign-in can match the saved bytes after a failed sign-out cleared the token in memory.
 	c.mu.Lock()
+	if writingToken {
+		c.devSavingToken = false
+	}
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
 	switch {
 	case c.devGen == gen:
 		c.dev, c.devLoaded, c.devUnreadable = next, true, false
@@ -245,8 +257,10 @@ func (c *Connector) LoginStep(ctx context.Context, step string, _ map[string]str
 	return connectorwire.Prompt{}, fmt.Errorf("unknown step %q", step)
 }
 
-// startDevice asks GitHub for a code for the user to enter.
-func (c *Connector) startDevice(ctx context.Context) (connectorwire.Prompt, error) {
+var errDeviceLoginStale = errors.New("device login superseded")
+
+// fetchDeviceCode asks GitHub for a fresh device code without installing it yet.
+func (c *Connector) fetchDeviceCode(ctx context.Context) (devicePending, error) {
 	var r struct {
 		DeviceCode      string `json:"device_code"`
 		UserCode        string `json:"user_code"`
@@ -256,34 +270,68 @@ func (c *Connector) startDevice(ctx context.Context) (connectorwire.Prompt, erro
 		Error           string `json:"error"`
 	}
 	if err := c.postForm(ctx, "/login/device/code", url.Values{"client_id": {ghCLIClientID}, "scope": {deviceScopes}}, &r); err != nil {
-		return connectorwire.Prompt{}, err
+		return devicePending{}, err
 	}
 	if r.DeviceCode == "" {
 		why := r.Error
 		if why == "" {
 			why = "no device code"
 		}
-		return connectorwire.Prompt{}, fmt.Errorf("GitHub 没给验证码（%s）", why)
+		return devicePending{}, fmt.Errorf("GitHub 没给验证码（%s）", why)
 	}
-	p := devicePending{code: r.DeviceCode, userCode: r.UserCode, uri: r.VerificationURI, interval: max(r.Interval, 5),
-		expires: time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)}
+	return devicePending{code: r.DeviceCode, userCode: r.UserCode, uri: r.VerificationURI, interval: max(r.Interval, 5),
+		expires: time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)}, nil
+}
+
+// startDevice asks GitHub for a code for the user to enter.
+func (c *Connector) startDevice(ctx context.Context) (connectorwire.Prompt, error) {
+	c.mu.Lock()
+	wasDevice := c.source == SourceDevice
+	c.mu.Unlock()
+	p, err := c.fetchDeviceCode(ctx)
+	if err != nil {
+		return connectorwire.Prompt{}, err
+	}
 	prompt := p.prompt("")
 	c.mu.Lock()
+	if wasDevice && c.source != SourceDevice {
+		c.mu.Unlock()
+		return connectorwire.Prompt{Step: "device", Error: "先选「设备码登录」"}, nil
+	}
 	c.pending = &p
 	c.mu.Unlock()
 	return prompt, nil
 }
 
+// pendingPromptLocked reports whether p is still the active device login under c.mu, returning either its prompt or a
+// non-completing prompt reflecting the current state.
+func (c *Connector) pendingPromptLocked(p *devicePending) (connectorwire.Prompt, bool) {
+	if c.source != SourceDevice {
+		return connectorwire.Prompt{Step: "device", Error: "先选「设备码登录」"}, false
+	}
+	if c.pending != p {
+		if c.pending != nil {
+			return c.pending.prompt(""), false
+		}
+		return connectorwire.Prompt{Step: "device", Error: notSignedIn}, false
+	}
+	return p.prompt(""), true
+}
+
 // pollDevice asks GitHub once whether the user has entered the code; the same step while not yet.
 func (c *Connector) pollDevice(ctx context.Context) (connectorwire.Prompt, error) {
 	c.mu.Lock()
+	if c.source != SourceDevice {
+		c.mu.Unlock()
+		return connectorwire.Prompt{Step: "device", Error: "先选「设备码登录」"}, nil
+	}
 	p := c.pending
 	c.mu.Unlock()
 	if p == nil {
 		return c.startDevice(ctx)
 	}
 	if time.Now().After(p.expires) {
-		return c.restartDevice(ctx, "验证码过期了，换了一个新的")
+		return c.restartPending(ctx, p, "验证码过期了，换了一个新的")
 	}
 	var r struct {
 		AccessToken string `json:"access_token"`
@@ -299,30 +347,59 @@ func (c *Connector) pollDevice(ctx context.Context) (connectorwire.Prompt, error
 	case r.AccessToken != "":
 	case r.Error == "authorization_pending":
 		c.mu.Lock()
-		prompt := p.prompt("")
+		prompt, _ := c.pendingPromptLocked(p)
 		c.mu.Unlock()
 		return prompt, nil
 	case r.Error == "slow_down":
 		c.mu.Lock()
-		p.interval = max(r.Interval, p.interval+5)
-		prompt := p.prompt("")
+		if c.source == SourceDevice && c.pending == p {
+			p.interval = max(r.Interval, p.interval+5)
+		}
+		prompt, _ := c.pendingPromptLocked(p)
 		c.mu.Unlock()
 		return prompt, nil
 	case r.Error == "expired_token":
-		return c.restartDevice(ctx, "验证码过期了，换了一个新的")
+		return c.restartPending(ctx, p, "验证码过期了，换了一个新的")
 	case r.Error == "access_denied":
-		return c.restartDevice(ctx, "在 GitHub 上取消了授权")
+		return c.restartPending(ctx, p, "在 GitHub 上取消了授权")
 	default:
-		return c.restartDevice(ctx, "GitHub 没有授权（"+r.Error+"）")
+		return c.restartPending(ctx, p, "GitHub 没有授权（"+r.Error+"）")
 	}
-	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = r.AccessToken }); err != nil {
+	err = c.updateDevice(ctx, func(d *deviceLogin) error {
+		if c.source != SourceDevice || c.pending != p {
+			return errDeviceLoginStale
+		}
+		d.Token = r.AccessToken
+		return nil
+	})
+	if errors.Is(err, errDeviceLoginStale) {
+		c.mu.Lock()
+		prompt, _ := c.pendingPromptLocked(p)
+		c.mu.Unlock()
+		return prompt, nil
+	}
+	if err != nil {
 		return connectorwire.Prompt{}, err
 	}
 	c.mu.Lock()
-	c.newCredential(r.AccessToken)
+	if prompt, active := c.pendingPromptLocked(p); !active {
+		c.mu.Unlock()
+		return prompt, nil
+	}
+	cred := c.newCredential(r.AccessToken)
 	c.pending = nil
 	c.mu.Unlock()
 	c.check(ctx)
+	c.mu.Lock()
+	if c.source != SourceDevice {
+		c.mu.Unlock()
+		return connectorwire.Prompt{Step: "device", Error: "先选「设备码登录」"}, nil
+	}
+	if c.acct.cred != cred {
+		c.mu.Unlock()
+		return connectorwire.Prompt{Step: "device", Error: notSignedIn}, nil
+	}
+	c.mu.Unlock()
 	st := c.Status(ctx)
 	if st.State != connectorwire.StateOK {
 		return connectorwire.Prompt{Step: "device", Error: st.Error}, nil
@@ -330,12 +407,25 @@ func (c *Connector) pollDevice(ctx context.Context) (connectorwire.Prompt, error
 	return connectorwire.Prompt{Done: true, Account: st.Account}, nil
 }
 
-func (c *Connector) restartDevice(ctx context.Context, why string) (connectorwire.Prompt, error) {
-	p, err := c.startDevice(ctx)
-	if err == nil && p.Error == "" {
-		p.Error = why
+func (c *Connector) restartPending(ctx context.Context, p *devicePending, why string) (connectorwire.Prompt, error) {
+	c.mu.Lock()
+	if prompt, active := c.pendingPromptLocked(p); !active {
+		c.mu.Unlock()
+		return prompt, nil
 	}
-	return p, err
+	c.mu.Unlock()
+	next, err := c.fetchDeviceCode(ctx)
+	if err != nil {
+		return connectorwire.Prompt{}, err
+	}
+	c.mu.Lock()
+	if prompt, active := c.pendingPromptLocked(p); !active {
+		c.mu.Unlock()
+		return prompt, nil
+	}
+	c.pending = &next
+	c.mu.Unlock()
+	return next.prompt(why), nil
 }
 
 // Logout forgets the device flow's token. A computer's gh login is not
@@ -349,9 +439,12 @@ func (c *Connector) Logout(ctx context.Context) error {
 }
 
 func (c *Connector) forgetDevice(ctx context.Context) error {
+	c.mu.Lock()
+	c.pending = nil
+	c.mu.Unlock()
 	c.deviceState(ctx)
 	c.mu.Lock()
-	had := c.dev.Token != ""
+	had := c.dev.Token != "" || c.devSavingToken
 	if c.source == SourceDevice {
 		c.newCredential("")
 	}

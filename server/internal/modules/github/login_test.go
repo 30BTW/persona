@@ -649,3 +649,393 @@ func TestSaveDeviceFailureDoesNotPoisonInMemoryState(t *testing.T) {
 		}
 	})
 }
+
+func TestPollDeviceIgnoresSupersededFlow(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("UseMachine during in-flight token poll does not persist or hijack machine auth", func(t *testing.T) {
+		pollStarted := make(chan struct{})
+		releasePoll := make(chan struct{})
+		var (
+			mu       sync.Mutex
+			seenAuth []string
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			case "/login/oauth/access_token":
+				close(pollStarted)
+				<-releasePoll
+				_, _ = w.Write([]byte(`{"access_token":"gho_abandoned","token_type":"bearer"}`))
+			case "/user":
+				auth := r.Header.Get("Authorization")
+				mu.Lock()
+				seenAuth = append(seenAuth, auth)
+				mu.Unlock()
+				switch auth {
+				case "Bearer gho_machine":
+					_, _ = w.Write([]byte(`{"login":"mac-user"}`))
+				case "Bearer gho_abandoned":
+					_, _ = w.Write([]byte(`{"login":"device-user"}`))
+				default:
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		sec := &gatedSecrets{}
+		c := New(Config{}, "", nil)
+		c.web, c.api = srv.URL, srv.URL
+		c.UseSecrets(sec)
+		if _, err := c.LoginStep(ctx, "", nil); err != nil {
+			t.Fatalf("start device: %v", err)
+		}
+
+		type pollResult struct {
+			p   connectorwire.Prompt
+			err error
+		}
+		pollDone := make(chan pollResult, 1)
+		go func() {
+			p, err := c.LoginStep(ctx, "device", nil)
+			pollDone <- pollResult{p: p, err: err}
+		}()
+		<-pollStarted
+
+		c.UseMachine(ctx, "mac", "Mac", func(context.Context, string) (string, error) {
+			return "gho_machine", nil
+		})
+		close(releasePoll)
+
+		res := <-pollDone
+		if res.err != nil {
+			t.Fatalf("pollDevice err = %v", res.err)
+		}
+		if res.p.Done {
+			t.Fatalf("stale pollDevice completed after UseMachine: %+v", res.p)
+		}
+		if c.Source() != SourceMachine {
+			t.Fatalf("source = %q, want %q", c.Source(), SourceMachine)
+		}
+		if got := c.deviceState(ctx).Token; got != "" {
+			t.Fatalf("stale pollDevice left device token in memory: %q", got)
+		}
+		sec.mu.Lock()
+		raw := append([]byte(nil), sec.data...)
+		saves := sec.saves
+		sec.mu.Unlock()
+		var kept deviceLogin
+		_ = json.Unmarshal(raw, &kept)
+		if kept.Token != "" || saves != 0 {
+			t.Fatalf("stale pollDevice persisted token: saves=%d data=%s", saves, raw)
+		}
+
+		c.check(ctx)
+		if st := c.Status(ctx); st.State != connectorwire.StateOK || st.Account != "mac-user" {
+			t.Fatalf("status after UseMachine = %+v, want mac-user", st)
+		}
+		mu.Lock()
+		gotAuth := append([]string(nil), seenAuth...)
+		mu.Unlock()
+		for _, auth := range gotAuth {
+			if auth == "Bearer gho_abandoned" {
+				t.Fatalf("machine connector sent abandoned device token: %v", gotAuth)
+			}
+		}
+	})
+
+	t.Run("Logout during in-flight token poll does not resurrect session", func(t *testing.T) {
+		pollStarted := make(chan struct{})
+		releasePoll := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			case "/login/oauth/access_token":
+				close(pollStarted)
+				<-releasePoll
+				_, _ = w.Write([]byte(`{"access_token":"gho_abandoned","token_type":"bearer"}`))
+			case "/user":
+				_, _ = w.Write([]byte(`{"login":"device-user"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		sec := &gatedSecrets{}
+		c := New(Config{}, "", nil)
+		c.web, c.api = srv.URL, srv.URL
+		c.UseSecrets(sec)
+		if _, err := c.LoginStep(ctx, "", nil); err != nil {
+			t.Fatalf("start device: %v", err)
+		}
+
+		type pollResult struct {
+			p   connectorwire.Prompt
+			err error
+		}
+		pollDone := make(chan pollResult, 1)
+		go func() {
+			p, err := c.LoginStep(ctx, "device", nil)
+			pollDone <- pollResult{p: p, err: err}
+		}()
+		<-pollStarted
+
+		if err := c.Logout(ctx); err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+		close(releasePoll)
+
+		res := <-pollDone
+		if res.err != nil {
+			t.Fatalf("pollDevice err = %v", res.err)
+		}
+		if res.p.Done {
+			t.Fatalf("stale pollDevice completed after Logout: %+v", res.p)
+		}
+		if got := c.deviceState(ctx).Token; got != "" {
+			t.Fatalf("Logout token resurrected in memory: %q", got)
+		}
+		sec.mu.Lock()
+		raw := append([]byte(nil), sec.data...)
+		saves := sec.saves
+		sec.mu.Unlock()
+		var kept deviceLogin
+		_ = json.Unmarshal(raw, &kept)
+		if kept.Token != "" || saves != 0 {
+			t.Fatalf("Logout token persisted: saves=%d data=%s", saves, raw)
+		}
+		c.check(ctx)
+		if st := c.Status(ctx); st.State != connectorwire.StateNotSignedIn {
+			t.Fatalf("status after Logout = %+v, want StateNotSignedIn", st)
+		}
+	})
+
+	t.Run("Logout during in-flight pollDevice secrets save erases persisted token", func(t *testing.T) {
+		saveStarted := make(chan struct{})
+		releaseSave := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			case "/login/oauth/access_token":
+				_, _ = w.Write([]byte(`{"access_token":"gho_abandoned","token_type":"bearer"}`))
+			case "/user":
+				_, _ = w.Write([]byte(`{"login":"device-user"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		sec := &gatedSecrets{
+			data: []byte(`{}`),
+			onSave: func(call int, _ []byte) error {
+				if call == 1 {
+					close(saveStarted)
+					<-releaseSave
+				}
+				return nil
+			},
+		}
+		c := New(Config{}, "", nil)
+		c.web, c.api = srv.URL, srv.URL
+		c.UseSecrets(sec)
+		_ = c.deviceState(ctx)
+		if _, err := c.LoginStep(ctx, "", nil); err != nil {
+			t.Fatalf("start device: %v", err)
+		}
+
+		type pollResult struct {
+			p   connectorwire.Prompt
+			err error
+		}
+		pollDone := make(chan pollResult, 1)
+		go func() {
+			p, err := c.LoginStep(ctx, "device", nil)
+			pollDone <- pollResult{p: p, err: err}
+		}()
+		<-saveStarted
+
+		logoutDone := make(chan error, 1)
+		go func() {
+			logoutDone <- c.Logout(ctx)
+		}()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			c.mu.Lock()
+			cleared := c.pending == nil
+			c.mu.Unlock()
+			if cleared {
+				break
+			}
+			runtime.Gosched()
+		}
+		close(releaseSave)
+
+		if err := <-logoutDone; err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+		res := <-pollDone
+		if res.err != nil {
+			t.Fatalf("pollDevice err = %v", res.err)
+		}
+		if res.p.Done {
+			t.Fatalf("pollDevice reported Done after concurrent Logout during save: %+v", res.p)
+		}
+		if got := c.deviceState(ctx).Token; got != "" {
+			t.Fatalf("token remained in memory after concurrent Logout: %q", got)
+		}
+		sec.mu.Lock()
+		raw := append([]byte(nil), sec.data...)
+		sec.mu.Unlock()
+		var kept deviceLogin
+		_ = json.Unmarshal(raw, &kept)
+		if kept.Token != "" {
+			t.Fatalf("token remained persisted after concurrent Logout: %s", raw)
+		}
+		c.check(ctx)
+		if st := c.Status(ctx); st.State != connectorwire.StateNotSignedIn {
+			t.Fatalf("status after concurrent Logout = %+v, want StateNotSignedIn", st)
+		}
+	})
+
+	t.Run("UseMachine during in-flight poll error does not restart device flow", func(t *testing.T) {
+		pollStarted := make(chan struct{})
+		releasePoll := make(chan struct{})
+		var (
+			mu    sync.Mutex
+			codes int
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				mu.Lock()
+				codes++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			case "/login/oauth/access_token":
+				close(pollStarted)
+				<-releasePoll
+				_, _ = w.Write([]byte(`{"error":"access_denied"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		c := New(Config{}, "", nil)
+		c.web, c.api = srv.URL, srv.URL
+		c.UseSecrets(&memSecrets{})
+		if _, err := c.LoginStep(ctx, "", nil); err != nil {
+			t.Fatalf("start device: %v", err)
+		}
+
+		pollDone := make(chan error, 1)
+		go func() {
+			_, err := c.LoginStep(ctx, "device", nil)
+			pollDone <- err
+		}()
+		<-pollStarted
+
+		c.UseMachine(ctx, "mac", "Mac", func(context.Context, string) (string, error) {
+			return "gho_machine", nil
+		})
+		close(releasePoll)
+
+		if err := <-pollDone; err != nil {
+			t.Fatalf("pollDevice err = %v", err)
+		}
+		mu.Lock()
+		gotCodes := codes
+		mu.Unlock()
+		if gotCodes != 1 {
+			t.Fatalf("stale pollDevice requested %d device codes, want 1", gotCodes)
+		}
+		c.mu.Lock()
+		pending := c.pending
+		c.mu.Unlock()
+		if pending != nil {
+			t.Fatalf("stale pollDevice installed pending device code after UseMachine: %+v", pending)
+		}
+	})
+
+	t.Run("restarted device flow is not clobbered by stale poll", func(t *testing.T) {
+		pollStarted := make(chan struct{})
+		releasePoll := make(chan struct{})
+		var (
+			mu    sync.Mutex
+			codes int
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				mu.Lock()
+				codes++
+				n := codes
+				mu.Unlock()
+				if n == 1 {
+					_, _ = w.Write([]byte(`{"device_code":"dc1","user_code":"FIRST-1111","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"device_code":"dc2","user_code":"SECOND-2222","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			case "/login/oauth/access_token":
+				close(pollStarted)
+				<-releasePoll
+				_, _ = w.Write([]byte(`{"error":"expired_token"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		c := New(Config{}, "", nil)
+		c.web, c.api = srv.URL, srv.URL
+		c.UseSecrets(&memSecrets{})
+		if _, err := c.LoginStep(ctx, "", nil); err != nil {
+			t.Fatalf("start first device flow: %v", err)
+		}
+
+		type pollResult struct {
+			p   connectorwire.Prompt
+			err error
+		}
+		pollDone := make(chan pollResult, 1)
+		go func() {
+			p, err := c.LoginStep(ctx, "device", nil)
+			pollDone <- pollResult{p: p, err: err}
+		}()
+		<-pollStarted
+
+		p2, err := c.LoginStep(ctx, "", nil)
+		if err != nil || p2.UserCode != "SECOND-2222" {
+			t.Fatalf("start second device flow: %+v %v", p2, err)
+		}
+		close(releasePoll)
+
+		res := <-pollDone
+		if res.err != nil {
+			t.Fatalf("stale pollDevice err = %v", res.err)
+		}
+		if res.p.UserCode != "SECOND-2222" {
+			t.Fatalf("stale pollDevice returned %+v, want active prompt SECOND-2222", res.p)
+		}
+		mu.Lock()
+		gotCodes := codes
+		mu.Unlock()
+		if gotCodes != 2 {
+			t.Fatalf("stale pollDevice requested %d device codes, want 2", gotCodes)
+		}
+		c.mu.Lock()
+		pending := c.pending
+		c.mu.Unlock()
+		if pending == nil || pending.code != "dc2" {
+			t.Fatalf("active pending flow clobbered: %+v", pending)
+		}
+	})
+}
