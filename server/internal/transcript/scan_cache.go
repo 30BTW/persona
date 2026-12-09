@@ -18,15 +18,18 @@ import (
 // appended since: blocks fall at the same offsets as in a cold scan, so the result is the same as one.
 
 const (
-	scanBlock       = 4 << 20
-	scanCacheFiles  = 32
-	scanCacheIdle   = 10 * time.Minute
-	scanCheckWindow = 64 << 10
-	scanSample      = 4 << 10
+	scanBlock             = 4 << 20
+	scanCacheFiles        = 32
+	scanCacheIdle         = 10 * time.Minute
+	scanCheckWindow       = 64 << 10
+	scanSample            = 4 << 10
+	scanNotifLookahead    = 300
+	scanHandbackLookahead = 200
 )
 
-// scanKeep is how far past its block a block reads, so a marker split across two blocks is found.
-var scanKeep = int64(max(len(seedNotification), len(seedStdout), len(seedHandback)) - 1)
+// scanKeep is how far past its block a block reads so split markers and their trailing task IDs
+// (<task-id>...</task-id> or "senderTaskId":"...") stay intact across block boundaries.
+var scanKeep = int64(max(scanNotifLookahead-1, len(seedHandback)+scanHandbackLookahead-1, len(seedStdout)-1))
 
 // scanRead counts the bytes scans read (tests).
 var scanRead atomic.Int64
@@ -122,14 +125,17 @@ func scanLinesCached(path string, fh *os.File, st os.FileInfo) (starts []int64, 
 		s = idx.state.clone()
 		from = idx.resume
 	}
-	if err := scanBlocks(fh, &s, from, size); err != nil {
+	scanned, err := scanBlocksRange(fh, &s, from, size)
+	if err != nil {
 		e.idx = nil
 		return nil, nil, nil, nil, nil, nil, 0, err
 	}
 	e.idx = nil
-	if resume := scanResume(size); s.firstDone && int64(len(s.first)) < resume {
-		if check, ok := checksumAt(fh, resume); ok {
-			e.idx = &scanIndex{ino: ino, size: size, mtime: st.ModTime(), resume: resume, check: check, state: s.upTo(resume)}
+	if scanned == size {
+		if resume := scanResume(size); s.firstDone && int64(len(s.first)) < resume {
+			if check, ok := checksumAt(fh, resume); ok {
+				e.idx = &scanIndex{ino: ino, size: size, mtime: st.ModTime(), resume: resume, check: check, state: s.upTo(resume)}
+			}
 		}
 	}
 	return scanFinish(fh, s)
@@ -157,7 +163,8 @@ func checksumAt(fh *os.File, off int64) (uint32, bool) {
 	sample := func(end, n int64) bool {
 		from := max(end-n, 0)
 		b := buf[:end-from]
-		if _, err := fh.ReadAt(b, from); err != nil && err != io.EOF {
+		got, err := fh.ReadAt(b, from)
+		if (err != nil && err != io.EOF) || got != len(b) {
 			return false
 		}
 		h.Write(b)
@@ -189,19 +196,31 @@ func (s scanState) upTo(off int64) scanState {
 
 // scanBlocks scans the blocks from offset from (a block boundary; 0 with an empty state) to size into s.
 func scanBlocks(fh *os.File, s *scanState, from, size int64) error {
+	_, err := scanBlocksRange(fh, s, from, size)
+	return err
+}
+
+func scanBlocksRange(fh *os.File, s *scanState, from, size int64) (int64, error) {
 	buf := make([]byte, scanBlock+scanKeep)
 	if len(s.starts) == 0 {
 		s.starts = append(s.starts, 0)
 	}
 	claude := s.firstDone && !isCodexLine(s.first) // the first line is read and is no Codex rollout's
+	scanned := from
 	for off := from; off < size; off += scanBlock {
 		n := min(scanBlock+scanKeep, size-off)
-		if _, err := fh.ReadAt(buf[:n], off); err != nil && err != io.EOF {
-			return err
+		got, err := fh.ReadAt(buf[:n], off)
+		if err != nil && err != io.EOF {
+			return scanned, err
 		}
-		scanRead.Add(n)
-		data := buf[:n]
-		own := min(int64(scanBlock), n) // bytes this block owns; the rest is the next block's start, read for markers
+		if got == 0 {
+			break
+		}
+		actual := int64(got)
+		scanRead.Add(actual)
+		data := buf[:actual]
+		own := min(int64(scanBlock), actual) // bytes this block owns; the rest is the next block's start, read for markers
+		scanned = off + own
 		if !s.firstDone {
 			if j := bytes.IndexByte(data[:own], '\n'); j >= 0 {
 				s.first, s.firstDone = append(s.first, data[:j]...), true
@@ -225,12 +244,12 @@ func scanBlocks(fh *os.File, s *scanState, from, size int64) error {
 					background: bytes.Equal(m, seedBackgrounded)}
 				// A backgrounded command's id, and whether the line is one, are read with the line (codexPendingAt).
 				if bytes.Equal(m, seedHandback) {
-					near := data[i+j+len(m) : min(len(data), i+j+len(m)+200)]
+					near := data[i+j+len(m) : min(len(data), i+j+len(m)+scanHandbackLookahead)]
 					if z := bytes.IndexByte(near, '"'); z > 0 {
 						h.id = string(near[:z])
 					}
 				} else if !h.bash && !h.ultracode && !h.background { // the task id follows the marker: "<task-notification>\n<task-id>…</task-id>"
-					near := data[i+j : min(len(data), i+j+300)]
+					near := data[i+j : min(len(data), i+j+scanNotifLookahead)]
 					if a := bytes.Index(near, []byte("<task-id>")); a >= 0 {
 						if z := bytes.Index(near[a:], []byte("</task-id>")); z > 0 {
 							h.id = string(near[a+len("<task-id>") : a+z])
@@ -251,8 +270,11 @@ func scanBlocks(fh *os.File, s *scanState, from, size int64) error {
 			i += int64(j) + 1
 			s.starts = append(s.starts, off+i)
 		}
+		if actual <= int64(scanBlock) && (err == io.EOF || actual < n) {
+			break
+		}
 	}
-	return nil
+	return scanned, nil
 }
 
 // scanFinish turns a scan's findings into scanLines' results. starts and the line lists are the caller's own.
