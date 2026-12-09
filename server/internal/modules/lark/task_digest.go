@@ -204,7 +204,13 @@ func (c *keyedCoalescer[E]) Add(ctx context.Context, key string, e E) {
 	if messageID == "" || cardPostedAt.IsZero() || now.Sub(cardPostedAt) >= c.renotify {
 		// No card recorded yet, or the current card has only been silently edited for at least
 		// renotify (edits do not notify): post a fresh summary card.
-		c.postSummary(ctx, w, key, windowOpened, messageID, now, card, fallback, true)
+		if err := c.postSummary(ctx, w, key, windowOpened, messageID, now, card, fallback, true); err != nil {
+			if messageID == "" {
+				c.armUnpostedRetry(w, key, windowOpened, err)
+			} else if botcard.Transient(err) {
+				c.armFlush(w, windowOpened, messageID)
+			}
+		}
 		return
 	}
 	if err := c.driver.digestUpdate(ctx, messageID, card); err != nil {
@@ -229,7 +235,13 @@ func (c *keyedCoalescer[E]) Add(ctx context.Context, key string, e E) {
 			replaceID = ""
 		}
 		// Fall back to posting a fresh summary so the result is not silently lost.
-		c.postSummary(ctx, w, key, windowOpened, replaceID, now, card, fallback, true)
+		if err := c.postSummary(ctx, w, key, windowOpened, replaceID, now, card, fallback, true); err != nil {
+			if replaceID == "" {
+				c.armUnpostedRetry(w, key, windowOpened, err)
+			} else if botcard.Transient(err) {
+				c.armFlush(w, windowOpened, replaceID)
+			}
+		}
 		return
 	}
 	c.driver.rememberSummary(ctx, messageID, key)

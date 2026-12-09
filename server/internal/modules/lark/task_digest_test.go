@@ -851,3 +851,62 @@ func TestKeyedCoalescerReapsExpiredIdleWindows(t *testing.T) {
 		t.Fatalf("after reap count=%d oldKept=%v newPresent=%v, want only k-new", got, oldKept, newPresent)
 	}
 }
+
+func TestKeyedCoalescerRecoversFailedSummaryPost(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("MessageGone fallback postSummary failure arms bounded retry", func(t *testing.T) {
+		c, d, _ := newTestCoalescer(t)
+		k := "mac\x00s1"
+		c.Add(ctx, k, "a1") // posts p1
+		d.advance(time.Minute)
+		d.updateErr = fmt.Errorf("feishu update card: 230011 The message has been withdrawn")
+		d.postErr = errors.New("temporary post failure")
+		c.Add(ctx, k, "a2") // MessageGone clears p1, fallback postSummary fails transiently
+
+		d.postErr = nil
+		d.fireTimers()
+		if got := d.postsSnapshot(); len(got) != 2 || got[1] != "p2" {
+			t.Fatalf("posts after retry = %v, want [p1 p2]", got)
+		}
+	})
+
+	t.Run("unposted window summary post failure arms bounded retry", func(t *testing.T) {
+		c, d, _ := newTestCoalescer(t)
+		k := "mac\x00s1"
+		// Permanent failure on arrival 1 leaves messageID empty with no retry armed.
+		d.postErr = &botcard.APIError{Code: 230001, Msg: "invalid card"}
+		c.Add(ctx, k, "a1")
+		if got := len(d.timers); got != 0 {
+			t.Fatalf("permanent first failure armed %d timers, want 0", got)
+		}
+
+		// Arrival 2 hits a transient postSummary failure on the unposted window.
+		d.advance(time.Minute)
+		d.postErr = errors.New("temporary post failure")
+		c.Add(ctx, k, "a2")
+
+		d.postErr = nil
+		d.fireTimers()
+		if got := d.postsSnapshot(); len(got) != 1 || got[0] != "p1" {
+			t.Fatalf("posts after unposted summary retry = %v, want [p1]", got)
+		}
+	})
+
+	t.Run("renotify postSummary failure while card tracked arms trailing flush", func(t *testing.T) {
+		c, d, _ := newTestCoalescer(t)
+		k := "mac\x00s1"
+		c.Add(ctx, k, "a1") // posts p1 and arms initial idle flush timer
+		d.fireTimers()      // initial timer fires idle (dirty==false) and does not re-arm
+
+		d.advance(digestRenotify + time.Minute)
+		d.postErr = errors.New("temporary post failure")
+		c.Add(ctx, k, "a2") // past renotify: postSummary fails while p1 is still tracked
+
+		d.postErr = nil
+		d.fireTimers()
+		if got := d.postsSnapshot(); len(got) != 2 || got[1] != "p2" {
+			t.Fatalf("posts after trailing flush = %v, want [p1 p2]", got)
+		}
+	})
+}
