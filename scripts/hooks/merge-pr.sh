@@ -167,7 +167,7 @@ python3 "$root/scripts/hooks/core-change-check.py" --snapshot "$tmp/pr.json" --f
 python3 "$root/scripts/ci/merge_wire_types.py" --root "$root" --base "$base_sha" --head "$head" \
   || { echo "merge-pr: #$pr not merged: type the weak fields above in the PR first" >&2; exit 1; }
 # The assistant root package only shrinks (#22545): the merge may not add root files or Service fields without
-# allowance rows (scripts/ci/merge_assistant_root.py runs TestAssistantRootOnlyShrinks on the merge). Needs Go.
+# allowance rows (scripts/ci/merge_assistant_root.py counts the merge with the base's copy of the ratchet). Needs Go.
 python3 "$root/scripts/ci/merge_assistant_root.py" --root "$root" --base "$base_sha" --head "$head" \
   || { echo "merge-pr: #$pr not merged: fix the assistant root package failures above in the PR first" >&2; exit 1; }
 # From outside the repository, by name: gh then only merges on GitHub. (--delete-branch inside a worktree also checks

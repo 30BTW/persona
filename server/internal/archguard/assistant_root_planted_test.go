@@ -388,3 +388,128 @@ func TestAssistantRootGoodPathsExist(t *testing.T) {
 		}
 	}
 }
+
+// A line count within its limit but above the merge base's is the change's rise, and the message says so: "above its
+// limit" only when the count is.
+func TestAssistantRootSaysWhatRoseOverTheMergeBase(t *testing.T) {
+	roomy := plantedLists(t, strings.Replace(plantedBaseline, "src_lines 15", "src_lines 30", 1), "")
+	files := plantedRoot()
+	files["service.go"] = append(files["service.go"], "// x\n"...)
+	base := &assistantRootBase{tree: plantedTree(t, plantedRoot())}
+	v := judgeAssistantRoot(plantedTree(t, files), roomy, base)
+	failuresWith(t, v, "RULE assistant-root-src-lines internal/assistant gained 1 source lines over the merge base's 15 "+
+		"(16 now; limit 30: baseline 30 + 0 allowances in the tree). WHY ")
+	if strings.Contains(v.failures[0], "above its limit") {
+		t.Errorf("a count within its limit said to be above it: %s", v.failures[0])
+	}
+	// Above the limit it stays "above its limit", the merge base's count beside it.
+	failuresWith(t, judgeAssistantRoot(plantedTree(t, files), plantedLists(t, plantedBaseline, ""), base),
+		plantedSrcLines+"16 source lines, above its limit 15: baseline 15 + 0 allowances in the tree; 15 at the merge base. WHY ")
+	// Without a merge base only the limit is held, and room under it passes.
+	failuresWith(t, judgeAssistantRoot(plantedTree(t, files), roomy, nil))
+}
+
+// writePlantedSide writes a tree TestAssistantRootMerge reads: the root package's files under internal/assistant and,
+// when baseline is not "", the lists under internal/archguard/testdata.
+func writePlantedSide(t *testing.T, dir string, files map[string][]byte, baseline, pending string) {
+	t.Helper()
+	pkg := filepath.Join(dir, filepath.FromSlash(assistantRootPkg))
+	testdata := filepath.Join(dir, "internal", "archguard", "testdata")
+	for _, d := range []string{pkg, testdata} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(pkg, name), src, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if baseline == "" {
+		return
+	}
+	for name, text := range map[string]string{assistantRootBaseline: baseline, assistantRootPending: pending} {
+		if err := os.WriteFile(filepath.Join(testdata, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The merge check (scripts/ci/merge_assistant_root.py) has the base's copy of the ratchet count the merge from
+// outside: the two trees in a directory judge as judgeAssistantRoot judges the same trees and lists in memory, the
+// judgment TestAssistantRootOnlyShrinks makes with CI_BASE_SHA (reading the merge base's side with assistantRootAt,
+// which this does not run), and a merge whose lists are gone or do not read is an error, not a RULE line the check
+// could take for the base's own failure. A key this copy does not know is skipped with a notice.
+func TestAssistantRootJudgesAMergeFromOutside(t *testing.T) {
+	const pending = "cutoff 4600\nsrc_files 4512 allowed.go\n"
+	judge := func(merged map[string][]byte, baseline, mergedPending, baseBaseline string) (assistantRootVerdict, error) {
+		t.Helper()
+		dir := t.TempDir()
+		writePlantedSide(t, filepath.Join(dir, "base"), plantedRoot(), baseBaseline, pending)
+		writePlantedSide(t, filepath.Join(dir, "merged"), merged, baseline, mergedPending)
+		return judgeAssistantRootMerge(dir)
+	}
+	grown := with(plantedRoot(), map[string]string{"new.go": ""})
+	v, err := judge(grown, plantedBaseline, pending, plantedBaseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseLists := plantedLists(t, plantedBaseline, pending)
+	want := judgeAssistantRoot(plantedTree(t, grown), baseLists,
+		&assistantRootBase{tree: plantedTree(t, plantedRoot()), lists: &baseLists})
+	if !slices.Equal(v.failures, want.failures) || !slices.Equal(v.summary, want.summary) {
+		t.Errorf("from outside:\n%q\nwith CI_BASE_SHA:\n%q", v.failures, want.failures)
+	}
+	failuresWith(t, v, "internal/assistant gained new.go (3 source files, limit 2", plantedSrcLines+"16 source lines")
+	// The row's own file passes as a row; the lists are held to the base's: a raise fails.
+	v, err = judge(with(plantedRoot(), map[string]string{"allowed.go": ""}), plantedBaseline, pending, plantedBaseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failuresWith(t, v, plantedSrcLines+"16 source lines")
+	v, err = judge(plantedRoot(), strings.Replace(plantedBaseline, "src_files 2", "src_files 3", 1), pending, plantedBaseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failuresWith(t, v, "raises src_files from 2 to 3")
+	// A base without the lists holds the merge to its own lists and the base's tree.
+	v, err = judge(plantedRoot(), plantedBaseline, pending, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failuresWith(t, v)
+	// No lists, or lists that do not read, are errors.
+	for _, c := range []struct{ baseline, pending, want string }{
+		{"", "", "the merge has no testdata/assistant_root.txt"},
+		{plantedBaseline, "", "the merge has no testdata/assistant_root.txt or testdata/assistant_root_pending.txt"},
+		{"src_files x\n", pending, "the merge's lists do not read"},
+	} {
+		if _, err := judge(plantedRoot(), c.baseline, c.pending, plantedBaseline); err == nil ||
+			!strings.Contains(err.Error(), c.want) {
+			t.Errorf("lists %q / %q: error %v, want …%s…", c.baseline, c.pending, err, c.want)
+		}
+	}
+	if _, err := judge(plantedRoot(), plantedBaseline, pending, "src_files x\n"); err == nil ||
+		!strings.Contains(err.Error(), "the lists at the base do not read") {
+		t.Errorf("unreadable base lists: error %v", err)
+	}
+	// A key the change adds, in either list, is the change's own code's to judge: skipped here, with a notice; its known
+	// keys are still held, and a known key's line still has to be there.
+	v, err = judge(grown, plantedBaseline+"new_key 4  # the change's own\n", pending+"new_key 4601 thing\n",
+		plantedBaseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failuresWith(t, v, "internal/assistant gained new.go (3 source files, limit 2", plantedSrcLines+"16 source lines")
+	notices := strings.Join(v.notices, "\n")
+	for _, want := range []string{`"new_key 4", a key this copy of the ratchet does not know`,
+		`"new_key 4601 thing", a key`} {
+		if !strings.Contains(notices, want) {
+			t.Errorf("notices %q, want …%s…", v.notices, want)
+		}
+	}
+	if _, err := judge(plantedRoot(), strings.Replace(plantedBaseline, "src_files 2", "source_files 2", 1), pending,
+		plantedBaseline); err == nil || !strings.Contains(err.Error(), "has no src_files line") {
+		t.Errorf("a renamed key: error %v", err)
+	}
+}

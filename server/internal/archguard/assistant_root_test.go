@@ -291,9 +291,17 @@ func fieldNames(f *ast.Field) []string {
 // readAssistantRoot is the *.go files directly in dir, by base name.
 func readAssistantRoot(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	files, err := readAssistantRootFiles(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return files
+}
+
+func readAssistantRootFiles(dir string) (map[string][]byte, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	files := map[string][]byte{}
 	for _, e := range entries {
@@ -302,11 +310,11 @@ func readAssistantRoot(t *testing.T, dir string) map[string][]byte {
 		}
 		src, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		files[e.Name()] = src
 	}
-	return files
+	return files, nil
 }
 
 // An assistantRootRow is one allowance: a file or field an open PR (ref a PR number) or an issue (issue-N) adds. grant
@@ -503,11 +511,19 @@ func judgeAssistantRoot(now assistantRootTree, lists assistantRootLists, base *a
 				why += fmt.Sprintf("; %d at the merge base", base.tree.counts[k.key])
 			}
 			what := fmt.Sprintf("internal/assistant gained %s (%d %s, %s)", strings.Join(gained, ", "), count, k.what, why)
-			if len(gained) == 0 {
+			switch {
+			case len(gained) > 0:
+			case count > limit:
 				what = fmt.Sprintf("internal/assistant has %d %s, above its %s", count, k.what, why)
 				if baseLimit < 0 {
 					what += " (with CI_BASE_SHA set to the merge base, as check-fast's diff mode sets it, this names the new ones)"
 				}
+			default:
+				// Within its limit but above the merge base's count (a line count, which names nothing): the change
+				// added them, whatever room the baseline had left, so the message says that and not "above its limit".
+				was := base.tree.counts[k.key]
+				what = fmt.Sprintf("internal/assistant gained %d %s over the merge base's %d (%d now; limit %d: "+
+					"baseline %d + %d allowances in the tree)", count-was, k.what, was, count, limit, baseline, admitted)
 			}
 			v.failures = append(v.failures, assistantRootMessage(k, what))
 		}
@@ -622,7 +638,13 @@ func TestAssistantRootOnlyShrinks(t *testing.T) {
 	if mergeBase := domainMergeBase(t); mergeBase != "" {
 		base = assistantRootAt(t, mergeBase, dir)
 	}
-	v := judgeAssistantRoot(now, lists, base)
+	reportAssistantRoot(t, judgeAssistantRoot(now, lists, base))
+}
+
+// reportAssistantRoot logs v's summary and notices and fails the test with each of its failures (RULE lines, which
+// scripts/ci/merge_assistant_root.py reads).
+func reportAssistantRoot(t *testing.T, v assistantRootVerdict) {
+	t.Helper()
 	t.Log("internal/assistant: " + strings.Join(v.summary, ", "))
 	for _, n := range v.notices {
 		t.Log("notice: " + n)
@@ -630,6 +652,114 @@ func TestAssistantRootOnlyShrinks(t *testing.T) {
 	for _, f := range v.failures {
 		t.Error(f)
 	}
+}
+
+// assistantRootMerge is for scripts/ci/merge_assistant_root.py, which has the base's copy of this ratchet count a
+// merge, never the change's own: a change can edit this file or a helper it calls, or add an archguard file whose
+// TestMain exits 0, and so pass its own growth. Given a directory, TestAssistantRootMerge reads two trees under it,
+// base/ and merged/, each the root package's .go files (internal/assistant) and the ratchet's lists
+// (internal/archguard/testdata) as that side has them, paths from server/, and holds merged to its lists and to base
+// as its merge base, as TestAssistantRootOnlyShrinks does with CI_BASE_SHA set to the base. It writes nothing;
+// without the flag it is skipped.
+var assistantRootMerge = flag.String("assistant-root-merge", "",
+	"count the merge under this directory, base/ and merged/, with this copy of the ratchet (scripts/ci/merge_assistant_root.py)")
+
+func TestAssistantRootMerge(t *testing.T) {
+	if *assistantRootMerge == "" {
+		t.Skip("only with -assistant-root-merge (scripts/ci/merge_assistant_root.py)")
+	}
+	v, err := judgeAssistantRootMerge(*assistantRootMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportAssistantRoot(t, v)
+}
+
+// judgeAssistantRootMerge is TestAssistantRootMerge's verdict on dir. The merged tree must have both lists, and the
+// base's may lack them (the change that adds the ratchet is held to its own lists). A tree that does not parse, a list
+// that does not read or a merged tree without them is an error, never a RULE line: the merge check refuses it instead
+// of taking it for the base's own failure. A merged list's line whose key this copy does not know is skipped with a
+// notice (assistantRootKnownLines).
+func judgeAssistantRootMerge(dir string) (assistantRootVerdict, error) {
+	var none assistantRootVerdict
+	read := func(side string) (assistantRootTree, string, string, error) {
+		root := filepath.Join(dir, side)
+		files, err := readAssistantRootFiles(filepath.Join(root, filepath.FromSlash(assistantRootPkg)))
+		if err != nil {
+			return assistantRootTree{}, "", "", err
+		}
+		tree, err := measureAssistantRoot(files)
+		if err != nil {
+			return tree, "", "", fmt.Errorf("the root package %s: %v", side, err)
+		}
+		text := func(name string) string {
+			b, err := os.ReadFile(filepath.Join(root, "internal", "archguard", "testdata", name))
+			if err != nil {
+				return ""
+			}
+			return string(b)
+		}
+		return tree, text(assistantRootBaseline), text(assistantRootPending), nil
+	}
+	now, baselineText, pendingText, err := read("merged")
+	if err != nil {
+		return none, err
+	}
+	if now.counts["src_files"] == 0 || now.counts["service_fields"] == 0 {
+		return none, fmt.Errorf("counted nothing in merged/%s: %v", assistantRootPkg, now.counts)
+	}
+	if baselineText == "" || pendingText == "" {
+		return none, fmt.Errorf("the merge has no testdata/%s or testdata/%s (or an empty one): the ratchet's lists "+
+			"stay while it does", assistantRootBaseline, assistantRootPending)
+	}
+	baselineText, skipped := assistantRootKnownLines(baselineText)
+	pendingText, skippedRows := assistantRootKnownLines(pendingText)
+	lists, problems := parseAssistantRootLists(baselineText, pendingText)
+	if len(problems) > 0 {
+		return none, fmt.Errorf("the merge's lists do not read: %s", strings.Join(problems, "; "))
+	}
+	then, baseBaseline, basePending, err := read("base")
+	if err != nil {
+		return none, err
+	}
+	base := &assistantRootBase{tree: then}
+	if baseBaseline != "" {
+		baseLists, problems := parseAssistantRootLists(baseBaseline, basePending)
+		if len(problems) > 0 {
+			return none, fmt.Errorf("the lists at the base do not read: %s", strings.Join(problems, "; "))
+		}
+		base.lists = &baseLists
+	}
+	v := judgeAssistantRoot(now, lists, base)
+	for _, line := range append(skipped, skippedRows...) {
+		v.notices = append(v.notices, fmt.Sprintf("the merge's lists have %q, a key this copy of the ratchet does not "+
+			"know: skipped here, and judged by the merge's own copy once it lands", line))
+	}
+	return v, nil
+}
+
+// assistantRootUnknownKey is the shape of a key in the lists, known or not.
+var assistantRootUnknownKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// assistantRootKnownLines is a merged list's text without the lines whose key this copy of the ratchet does not know
+// ("<key> <count>" in the baseline, "<key> <ref> <name>" and a grant in the pending file), and those lines. The change
+// that adds a key brings the code that judges it, which counts the merges after it lands; the base's copy judges its
+// own keys, and still wants a line for each of them, so a renamed key or a moved list is refused until the code that
+// reads it has landed.
+func assistantRootKnownLines(text string) (string, []string) {
+	var kept strings.Builder
+	var skipped []string
+	for _, raw := range strings.SplitAfter(text, "\n") {
+		if f := strings.Fields(listLine(raw)); len(f) >= 2 && len(f) <= 4 && f[0] != "cutoff" &&
+			assistantRootUnknownKey.MatchString(f[0]) {
+			if _, known := assistantRootKeyOf(f[0]); !known {
+				skipped = append(skipped, listLine(raw))
+				continue
+			}
+		}
+		kept.WriteString(raw)
+	}
+	return kept.String(), skipped
 }
 
 func readTestdata(t *testing.T, name string) string {
@@ -677,8 +807,11 @@ func assistantRootAt(t *testing.T, mergeBase, dir string) *assistantRootBase {
 		name, ok := strings.CutPrefix(path, prefix)
 		return name, ok && !strings.Contains(name, "/") && strings.HasSuffix(name, ".go")
 	}
-	touched := strings.Fields(domainGit(t, "diff", "--name-only", "--no-renames", mergeBase, "--", assistantRootPkg))
-	untracked := strings.Fields(domainGit(t, "ls-files", "--others", "--exclude-standard", "--full-name", "--", assistantRootPkg))
+	// NUL-separated (-z): git quotes a name with a byte outside ASCII otherwise, and a name may hold a space.
+	touched := strings.Split(domainGit(t, "diff", "--name-only", "--no-renames", "-z", mergeBase, "--",
+		assistantRootPkg), "\x00")
+	untracked := strings.Split(domainGit(t, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
+		assistantRootPkg), "\x00")
 	var tracked []string
 	for _, path := range touched {
 		if _, ok := inRoot(path); ok {

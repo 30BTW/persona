@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -153,6 +154,33 @@ class AssistantRootRatchetTests(unittest.TestCase):
         self.assertEqual(only_lowers(counts, after), [])  # at the counts: the baseline's own, or lower when main fell
         self.assertLessEqual(after["src_files"], counts["src_files"])
 
+    def test_a_count_above_its_line_does_not_keep_the_others_up(self):
+        # src_files put far under its count fails the update; src_lines put far above its count still comes down, and
+        # the run still exits 1 with the failing key named, as main-watch reads it.
+        ratchet = next(r for r in lower_baselines.RATCHETS if r.name == "assistant-root")
+        if lower_baselines.missing_needs(ROOT, ratchet):
+            self.skipTest(lower_baselines.missing_needs(ROOT, ratchet))
+        path = ROOT / ratchet.files[0]
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        counts = lower_baselines.assistant_root_counts(original)
+        text = original.decode("utf-8")
+        for key, value in (("src_files", 0), ("src_lines", counts["src_lines"] + 10 ** 7)):
+            line = "%-16s %d" % (key, counts[key])
+            self.assertIn(line, text)
+            text = text.replace(line, "%-16s %d" % (key, value), 1)
+        path.write_text(text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = lower_baselines.main(["--only", "assistant-root"])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("assistant-root: partly lowered: lowered " + ratchet.files[0], out.getvalue())
+        self.assertIn("RULE assistant-root-files", out.getvalue())
+        self.assertIn("1 partly lowered and still failing", out.getvalue())
+        after = lower_baselines.assistant_root_counts(path.read_bytes())
+        self.assertEqual(after["src_files"], 0)
+        self.assertLess(after["src_lines"], counts["src_lines"] + 10 ** 7)
+
 
 class LowerTests(unittest.TestCase):
     def setUp(self):
@@ -229,6 +257,52 @@ class LowerTests(unittest.TestCase):
         outcome, detail = self.lower(writes("base/counts.json", {}), files=("none/*.json",))
         self.assertEqual(outcome, "left alone")
         self.assertIn("no baseline file", detail)
+
+    def test_a_partial_ratchet_keeps_what_a_failed_update_lowered(self):
+        lowered_then_failed = [PY, "-c", "import sys; open('base/counts.json', 'w').write('{\"a.go\": 2, \"b.go\": 1}'); "
+                               "print('RULE b.go is above its baseline'); sys.exit(1)"]
+        outcome, detail = self.lower(lowered_then_failed, partial=True)
+        self.assertEqual(outcome, "partly lowered")
+        self.assertIn("lowered base/counts.json; its update failed (exit 1)", detail)
+        self.assertIn("RULE b.go is above its baseline", detail)
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 2, "b.go": 1})
+        # A dry run says so and writes nothing.
+        self.write("base/counts.json", {"a.go": 3, "b.go": 1})
+        outcome, detail = self.lower(lowered_then_failed, dry_run=True, partial=True)
+        self.assertEqual(outcome, "partly lowered")
+        self.assertIn("would lower base/counts.json", detail)
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+        # Without the flag the same update is put back, as every other ratchet's is.
+        outcome, _ = self.lower(lowered_then_failed)
+        self.assertEqual(outcome, "left alone")
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+
+    def test_a_partial_ratchet_still_puts_back_a_raise_a_timeout_or_nothing(self):
+        raised_then_failed = [PY, "-c", "import sys; open('base/counts.json', 'w').write('{\"a.go\": 4}'); sys.exit(1)"]
+        outcome, detail = self.lower(raised_then_failed, partial=True)
+        self.assertEqual(outcome, "left alone")
+        self.assertIn("a.go: 3 -> 4", detail)
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+        outcome, detail = self.lower([PY, "-c", "import sys; print('a count rose'); sys.exit(1)"], partial=True)
+        self.assertEqual(outcome, "left alone")
+        self.assertIn("nothing written", detail)
+        slow = [PY, "-c", "import time; open('base/counts.json', 'w').write('{\"a.go\": 1}'); time.sleep(30)"]
+        outcome, detail = self.lower(slow, timeout=2, partial=True)
+        self.assertEqual(outcome, "left alone")
+        self.assertIn("timed out after 2 s", detail)
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+
+    def test_a_partial_lowering_fails_the_run(self):
+        failed = [PY, "-c", "import sys; open('base/counts.json', 'w').write('{\"a.go\": 2, \"b.go\": 1}'); sys.exit(1)"]
+        demo = Ratchet("demo", "demo counts", ["base/*.json"], failed, partial=True)
+        out = io.StringIO()
+        with mock.patch.object(lower_baselines, "RATCHETS", (demo,)), contextlib.redirect_stdout(out):
+            code = lower_baselines.main(["--root", str(self.root)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("demo: partly lowered", out.getvalue())
+        self.assertIn("lowered 0, 0 already at the counts, 0 left alone, 0 skipped, 1 partly lowered and still failing",
+                      out.getvalue())
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 2, "b.go": 1})
 
     def test_a_dry_run_writes_nothing(self):
         self.assertEqual(self.lower(writes("base/counts.json", {"a.go": 1}), dry_run=True),

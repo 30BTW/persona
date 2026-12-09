@@ -292,7 +292,10 @@ TABLE = (
          ("scripts/ci/test_web_token_ratchet.py",)),
         (("scripts/ci/wire_types_ratchet.py", "scripts/ci/merge_wire_types.py", "scripts/ci/wire_types_baseline.json",
           "server/internal/archguard/wirecount/*"), ("scripts/ci/test_wire_types_ratchet.py",)),
-        (("scripts/ci/merge_assistant_root.py",), ("scripts/ci/test_merge_assistant_root.py",)),
+        # merge_assistant_root.py reads Git through changed_ratchets.py's Repository, and runs the ratchet's
+        # TestAssistantRootMerge, which its tests run with Go and look for in the ratchet's file.
+        (("scripts/ci/merge_assistant_root.py", "scripts/ci/changed_ratchets.py",
+          "server/internal/archguard/assistant_root_test.go"), ("scripts/ci/test_merge_assistant_root.py",)),
         (("scripts/ci/migration_enum_baseline.json", "server/internal/db/migrations/*"),
          ("scripts/ci/test_migration_enum_check.py", "scripts/ci/test_migration_contract_check.py")),
         (("scripts/test/go_trimpath.sh",), ("scripts/ci/test_ci.py", "scripts/test/test_check_fast_inputs.py")),

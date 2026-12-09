@@ -14,13 +14,17 @@ Each ratchet is lowered by its own update command, so its counting stays in one 
 command only lowered: every number in each of its baseline files at or under what it was, no new entry and no new
 file (a removed entry or file is a count gone to zero). A result that raises or adds anything is put back and the
 ratchet reported as left alone, as is one whose update fails: a count above its baseline, a file the web font ratchet
-would let take sizes that moved to it, or a prompt-size move between pieces is a change's business, not tidying. A
-ratchet whose tools are missing here (go, or web/node_modules) is skipped and says so.
+would let take sizes that moved to it, or a prompt-size move between pieces is a change's business, not tidying. The
+assistant root ratchet is the exception to the second: its update lowers each count on its own before it fails on one
+above its baseline, so a failed update that only lowered is kept and reported as partly lowered, with the failure, and
+the run still exits 1; one key over its line no longer keeps the room under the others. A ratchet whose tools are
+missing here (go, or web/node_modules) is skipped and says so.
 
 Apple's ratchets (TokenRatchetTests and the other PersonaTests baselines, the isolation and performance baselines under
 scripts/test) are not here yet: they are lowered and verified on a Mac.
 
-Exit codes: 0 every ratchet was lowered, already at its counts or skipped; 1 one was left alone; 2 bad arguments.
+Exit codes: 0 every ratchet was lowered, already at its counts or skipped; 1 one was left alone or only partly lowered;
+2 bad arguments.
 """
 import argparse
 from collections import Counter
@@ -41,7 +45,8 @@ class Ratchet:
     """One count ratchet: its baseline files (glob patterns under the root), the command that lowers them, and how a
     baseline file reads as counts (JSON unless it says otherwise)."""
 
-    def __init__(self, name, what, files, command, cwd=".", env=None, needs=(), timeout=600, parse=json.loads):
+    def __init__(self, name, what, files, command, cwd=".", env=None, needs=(), timeout=600, parse=json.loads,
+                 partial=False):
         self.name = name
         self.what = what
         self.files = files
@@ -51,6 +56,9 @@ class Ratchet:
         self.needs = needs  # commands that must be on PATH, or paths (with a "/") that must exist under the root
         self.timeout = timeout
         self.parse = parse  # bytes of a baseline file -> its counts, for only_lowers
+        # Whether an update that fails keeps what it lowered (partly lowered, still exit 1): one that writes its
+        # lowerings before it judges and fails only on the counts above their baselines.
+        self.partial = partial
 
 
 def _is_ascii_digits(text):
@@ -184,7 +192,7 @@ RATCHETS = (
     Ratchet("assistant-root", "files, test files, Service fields and methods, and lines of the assistant root package",
             ["server/internal/archguard/testdata/assistant_root.txt"],
             ["go", "test", "-count=1", "-run", "^TestAssistantRootOnlyShrinks$", "./internal/archguard/"], cwd="server",
-            env={"ASSISTANT_ROOT_UPDATE": "1"}, needs=("go",), parse=assistant_root_counts),
+            env={"ASSISTANT_ROOT_UPDATE": "1"}, needs=("go",), parse=assistant_root_counts, partial=True),
     Ratchet("assistant-host-width", "methods each assistant component's Host interface declares, and the platform's "
             "own interfaces", ["server/internal/archguard/testdata/assistant_host_width.txt"],
             ["go", "test", "-count=1", "-run", "^TestAssistantHostWidthOnlyShrinks$", "./internal/archguard/"],
@@ -288,7 +296,7 @@ def tail(text):
 
 
 def lower(root, ratchet, dry_run=False):
-    """(outcome, detail): outcome is lowered, unchanged, left alone or skipped."""
+    """(outcome, detail): outcome is lowered, unchanged, partly lowered, left alone or skipped."""
     reason = missing_needs(root, ratchet)
     if reason:
         return "skipped", reason
@@ -298,10 +306,12 @@ def lower(root, ratchet, dry_run=False):
     code, output = run_command(root, ratchet)
     after = snapshot(root, set(before) | baseline_files(root, ratchet))
     before = {path: before.get(path) for path in after}  # a file the update created is restored by removing it
+    failed = None
     if code is None or code != 0:
+        failed = "timed out after {0} s".format(ratchet.timeout) if code is None else "failed (exit {0})".format(code)
+    if failed and (code is None or not ratchet.partial or after == before):
         restore(root, before)
-        what = "timed out after {0} s".format(ratchet.timeout) if code is None else "failed (exit {0})".format(code)
-        return "left alone", "its update {0}; nothing written:\n{1}".format(what, tail(output))
+        return "left alone", "its update {0}; nothing written:\n{1}".format(failed, tail(output))
     problems = []
     for path in sorted(after):
         old, new = before.get(path), after[path]
@@ -319,6 +329,12 @@ def lower(root, ratchet, dry_run=False):
     changed = sorted(path for path in after if after[path] != before.get(path))
     if dry_run:
         restore(root, before)
+    if failed:
+        # A partial ratchet's update lowered what it could and failed on the rest: the lowering stays, the failure is
+        # reported, and the run fails, so a count above its baseline is still seen (main-watch reads the exit code).
+        return "partly lowered", ("{0} {1}; its update {2}, so the counts above their baselines stay a change's "
+                                  "business:\n{3}".format("would lower" if dry_run else "lowered", ", ".join(changed),
+                                                          failed, tail(output)))
     if not changed:
         return "unchanged", "already at the counts"
     return "lowered", ("would lower " if dry_run else "lowered ") + ", ".join(changed)
@@ -346,15 +362,16 @@ def main(argv=None):
                                                                          ", ".join(names)))
         chosen = [names[name] for name in wanted]
     root = Path(args.root).resolve()
-    tally = {"lowered": 0, "unchanged": 0, "left alone": 0, "skipped": 0}
+    tally = {"lowered": 0, "unchanged": 0, "partly lowered": 0, "left alone": 0, "skipped": 0}
     for ratchet in chosen:
         outcome, detail = lower(root, ratchet, args.dry_run)
         tally[outcome] += 1
         print("lower_baselines: {0}: {1}: {2}".format(ratchet.name, outcome, detail), flush=True)
     verb = "would lower" if args.dry_run else "lowered"
-    print("lower_baselines: {0} {1}, {2} already at the counts, {3} left alone, {4} skipped".format(
-        verb, tally["lowered"], tally["unchanged"], tally["left alone"], tally["skipped"]))
-    return 1 if tally["left alone"] else 0
+    partly = ", {0} partly lowered and still failing".format(tally["partly lowered"]) if tally["partly lowered"] else ""
+    print("lower_baselines: {0} {1}, {2} already at the counts, {3} left alone, {4} skipped{5}".format(
+        verb, tally["lowered"], tally["unchanged"], tally["left alone"], tally["skipped"], partly))
+    return 1 if tally["left alone"] or tally["partly lowered"] else 0
 
 
 if __name__ == "__main__":

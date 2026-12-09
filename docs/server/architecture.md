@@ -1500,13 +1500,24 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   The `Service` fields are the ones declared in `type Service struct` (an embedded type counts once); fields of the
   state structs it holds (the books) are not counted, and the line counts hold those. When a line count turned hard,
   its baseline took the merge base's count, no more. `Service` methods are printed only, and turn hard when the
-  components take `Service`'s methods. `scripts/hooks/merge-pr.sh` runs it on the merge result
-  (`scripts/ci/merge_assistant_root.py`) and refuses a PR that adds what no row admits. With `CI_BASE_SHA`, which
-  check-fast's diff mode sets, the counts are held to the
-  merge base's too, the message names the new files or fields, and the baseline may rise only by the allowances that
-  landed (a fold). A line count has no allowance rows. A
+  components take `Service`'s methods. `scripts/hooks/merge-pr.sh` counts the merge result
+  (`scripts/ci/merge_assistant_root.py`) and refuses a PR that adds what no row admits. The base's copy of the ratchet
+  counts it, never the PR's own: the root package's files and the lists, at the base and as the merge leaves them, are
+  read from Git into a temporary directory that the base's `TestAssistantRootMerge` reads, in a worktree that holds
+  the base's files and nothing else. No git hook runs there (with `core.hooksPath` set to `scripts/hooks`, the merge's
+  hooks would be the PR's), and a root `.go` file or a list that is a symbolic link is refused (Go compiles what it
+  points to; Git holds only its name). So a PR that edits the ratchet, adds an archguard `TestMain` that exits 0 or
+  brings a hook does not judge its own merge; a PR that changes archguard's code is told that the base's code counted
+  it. The base's code judges, so a change it cannot read waits for code that can: a key the base's copy does not know
+  is skipped with a notice, but a renamed key or moved lists are refused until code that reads both has landed,
+  retiring the ratchet (its test and lists gone) is refused, and a fix to an archguard that does not build at the base
+  lands before a change to the root package, not with it. With `CI_BASE_SHA`, which check-fast's diff mode sets, the
+  counts are held to the merge base's too, the message names the new files or fields, or says how many lines a line
+  count gained over the merge base's count (whatever room its baseline had left: "above its limit" only when the count
+  is), and the baseline may rise only by the allowances that landed (a fold). A line count has no allowance rows. A
   count that falls passes with a notice: `python3 scripts/ci/lower_baselines.py --only assistant-root` lowers the
-  baseline ("Count ratchets" in `docs/operations/testing.md`).
+  baseline ("Count ratchets" in `docs/operations/testing.md`); while a count is above its line it still lowers the
+  others, and fails.
 - **A component's `Host` only narrows**: `TestAssistantHostWidthOnlyShrinks`
   (`server/internal/archguard/assistant_host_width_test.go`, #24451) counts every `type Host interface` under
   `server/internal/assistant` with `go/parser`, every file whatever its build constraints, against
