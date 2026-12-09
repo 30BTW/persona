@@ -328,15 +328,53 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 		return a, nil
 	}
 
-	// The newest comments: ask for the last page's worth, and the page before it when the last page is short.
+	// The newest comments: ask for the last page's worth, follow Link when a newer page exists,
+	// recover via page 1 if an overestimated page is empty, and fetch the prior page when short.
 	var cs []remark
 	page := max(1, (a.it.Comments+99)/100)
-	if _, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, page), &cs); err != nil {
+	h, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, page), &cs)
+	if err != nil {
 		return readAnswer{}, err
 	}
+	last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+	if err != nil {
+		return readAnswer{}, err
+	}
+	var cachedPage int
+	var cached []remark
+	if last > page {
+		cachedPage, cached = page, cs
+		cs = nil
+		if _, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, last), &cs); err != nil {
+			return readAnswer{}, err
+		}
+		page = last
+	} else if len(cs) == 0 && page > 1 {
+		var first []remark
+		h1, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=1", base), &first)
+		if err != nil {
+			return readAnswer{}, err
+		}
+		last1, err := listLastPage(strings.Join(h1.Values("Link"), ", "))
+		if err != nil {
+			return readAnswer{}, err
+		}
+		if last1 == 1 {
+			cs, page = first, 1
+		} else {
+			cachedPage, cached = 1, first
+			if _, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, last1), &cs); err != nil {
+				return readAnswer{}, err
+			}
+			page = last1
+		}
+	}
+	commentTotal := (page-1)*100 + len(cs)
 	if page > 1 && len(cs) < comments {
 		var prev []remark
-		if _, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, page-1), &prev); err != nil {
+		if cachedPage == page-1 {
+			prev = cached
+		} else if _, err := c.Get(ctx, fmt.Sprintf("%s/comments?per_page=100&page=%d", base, page-1), &prev); err != nil {
 			return readAnswer{}, err
 		}
 		cs = append(prev, cs...)
@@ -358,7 +396,7 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 			all[j], all[j-1] = all[j-1], all[j]
 		}
 	}
-	a.total = max(a.it.Comments, len(cs)) + keptReviews
+	a.total = max(a.it.Comments, commentTotal, len(cs)) + keptReviews
 	if len(all) > comments {
 		all = all[:comments]
 	}
@@ -568,15 +606,33 @@ func (c *Connector) checks(ctx context.Context, repo string, number int, ref str
 		}
 		ref = pr.Head.SHA
 	}
-	var res struct {
-		Total int        `json:"total_count"`
-		Runs  []checkRun `json:"check_runs"`
+	var runs []checkRun
+	total := 0
+	for page := 1; page <= 10; page++ { // GitHub caps check-runs at 1000
+		var res struct {
+			Total int        `json:"total_count"`
+			Runs  []checkRun `json:"check_runs"`
+		}
+		path := fmt.Sprintf("/repos/%s/commits/%s/check-runs?per_page=100", repo, url.PathEscape(ref))
+		if page > 1 {
+			path += fmt.Sprintf("&page=%d", page)
+		}
+		if _, err := c.Get(ctx, path, &res); err != nil {
+			return checksAnswer{}, err
+		}
+		if page == 1 {
+			total = res.Total
+		}
+		runs = append(runs, res.Runs...)
+		if len(res.Runs) == 0 || (res.Total > 0 && len(runs) >= res.Total) || (res.Total == 0 && len(res.Runs) < 100) {
+			break
+		}
 	}
-	if _, err := c.Get(ctx, fmt.Sprintf("/repos/%s/commits/%s/check-runs?per_page=100", repo, url.PathEscape(ref)), &res); err != nil {
-		return checksAnswer{}, err
+	if len(runs) > total {
+		total = len(runs)
 	}
-	a := checksAnswer{repo: repo, ref: ref, total: res.Total, runs: res.Runs, logs: map[int]jobLog{}}
-	for i, r := range res.Runs {
+	a := checksAnswer{repo: repo, ref: ref, total: total, runs: runs, logs: map[int]jobLog{}}
+	for i, r := range runs {
 		if !r.failed() || len(a.logs) >= failedLogs || r.App.Slug != "github-actions" {
 			continue
 		}
@@ -669,6 +725,10 @@ func tail(s string, n int) string {
 	s = s[len(s)-n:]
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[i+1:]
+	} else {
+		for len(s) > 0 && !utf8.RuneStart(s[0]) {
+			s = s[1:]
+		}
 	}
 	return "[…]\n" + s
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // fakeAPI is GitHub's REST API on made-up data: example-org/example-repo, alice and bob. Paths not listed are 404s.
@@ -269,4 +270,107 @@ func TestReadToolsPaginationConclusionsAndNumbers(t *testing.T) {
 
 	checksOut := call(t, c, "github_checks", `{"repo":"example-org/example-repo","number":20}`)
 	mustContain(t, checksOut, "workflow: startup_failure", "Invalid workflow file.", "yaml error on line 4")
+}
+
+func TestReadCommentsLinkPaginationChecksPagesAndTailUTF8(t *testing.T) {
+	t.Run("follows Link header when issue.comments lags behind new page", func(t *testing.T) {
+		var commentReqs []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/example-org/example-repo/issues/31":
+				_, _ = w.Write([]byte(`{"number":31,"title":"Lagging count","state":"open","user":{"login":"alice"},
+					"body":"desc","html_url":"https://github.com/example-org/example-repo/issues/31","created_at":"2026-01-01T00:00:00Z",
+					"updated_at":"2026-01-03T00:00:00Z","comments":100}`))
+			case "/repos/example-org/example-repo/issues/31/comments":
+				commentReqs = append(commentReqs, r.URL.RequestURI())
+				if r.URL.Query().Get("page") == "2" {
+					_, _ = w.Write([]byte(`[{"id":3101,"user":{"login":"alice"},"body":"newest-101","created_at":"2026-01-02T10:01:00Z"}]`))
+					return
+				}
+				w.Header().Set("Link", `<https://api.github.com/repos/example-org/example-repo/issues/31/comments?per_page=100&page=2>; rel="next", <https://api.github.com/repos/example-org/example-repo/issues/31/comments?per_page=100&page=2>; rel="last"`)
+				var items []string
+				for i := 1; i <= 100; i++ {
+					items = append(items, fmt.Sprintf(`{"id":%d,"user":{"login":"bob"},"body":"comment-%d","created_at":"2026-01-02T09:%02d:%02dZ"}`,
+						3000+i, i, i/60, i%60))
+				}
+				_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+		c.api = srv.URL
+		out := call(t, c, "github_read", `{"repo":"example-org/example-repo","number":31,"comments":2}`)
+		mustContain(t, out, "--- 101 comments and reviews, newest first (the newest 2)", "newest-101", "comment-100")
+		if len(commentReqs) != 2 {
+			t.Errorf("comment requests = %v, want page 1 and page 2 without refetching page 1", commentReqs)
+		}
+	})
+
+	t.Run("recovers when issue.comments overcounts past last page", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/example-org/example-repo/issues/32":
+				_, _ = w.Write([]byte(`{"number":32,"title":"Deleted comments","state":"open","user":{"login":"alice"},
+					"body":"desc","html_url":"https://github.com/example-org/example-repo/issues/32","created_at":"2026-01-01T00:00:00Z",
+					"updated_at":"2026-01-03T00:00:00Z","comments":201}`))
+			case "/repos/example-org/example-repo/issues/32/comments":
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = w.Write([]byte(`[{"id":3201,"user":{"login":"carol"},"body":"surviving-comment","created_at":"2026-01-02T08:00:00Z"}]`))
+					return
+				}
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+		c.api = srv.URL
+		out := call(t, c, "github_read", `{"repo":"example-org/example-repo","number":32,"comments":5}`)
+		mustContain(t, out, "surviving-comment")
+	})
+
+	t.Run("github_checks paginates past first 100 check runs", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/example-org/example-repo/commits/abcdef0123456789/check-runs":
+				if r.URL.Query().Get("page") == "2" {
+					_, _ = w.Write([]byte(`{"total_count":101,"check_runs":[{"id":901,"name":"late-job","status":"completed","conclusion":"failure",
+						"html_url":"https://github.com/example-org/example-repo/actions/runs/9/job/901","app":{"slug":"github-actions"},
+						"output":{"title":"Late failure."}}]}`))
+					return
+				}
+				var runs []string
+				for i := 1; i <= 100; i++ {
+					runs = append(runs, fmt.Sprintf(`{"id":%d,"name":"job-%d","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}`, i, i))
+				}
+				_, _ = w.Write([]byte(`{"total_count":101,"check_runs":[` + strings.Join(runs, ",") + `]}`))
+			case "/repos/example-org/example-repo/actions/jobs/901/logs":
+				_, _ = w.Write([]byte("page-2 failure output\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+		c.api = srv.URL
+		out := call(t, c, "github_checks", `{"repo":"example-org/example-repo","ref":"abcdef0123456789"}`)
+		mustContain(t, out, "101 checks on abcdef012345", "late-job: failure", "Late failure.", "page-2 failure output")
+	})
+
+	t.Run("tail preserves valid UTF-8 on long single-line multibyte logs", func(t *testing.T) {
+		line := strings.Repeat("中", 30) // 90 bytes, 3 bytes per rune, no newline
+		got := tail(line, 10)           // 10 % 3 != 0 -> lands mid-rune
+		if !utf8.ValidString(got) {
+			t.Fatalf("tail produced invalid UTF-8: %q", got)
+		}
+		if !strings.HasPrefix(got, "[…]\n") || !strings.HasSuffix(got, "中中中") {
+			t.Fatalf("unexpected tail output: %q", got)
+		}
+	})
 }
