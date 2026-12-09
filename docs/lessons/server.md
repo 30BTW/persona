@@ -3694,3 +3694,17 @@ replace the codesign runs, stayed unchanged.
   with a prefix (`LoadMacSign`, `MacSigner`) and check every name the file and its tests declare against the package.
 - Build and vet the change merged with the latest `main` before merging: a new caller of an old name elsewhere breaks
   the build only after the merge.
+
+## Clearing a count or a hard-coded text red where it stands (2026-12-09, #27747, #27754)
+
+- `app-exported-record` counts an exported type name that has an exported field. In an application package that
+  predates the rules, keep the name, make the fields private and give each one a method of the same name, as
+  `settings.BatchPlan` does: call sites change only by `()` (`plan.Summary()`), a function field becomes a method value
+  (`plan.Edit`), and the assistant root stays line for line. Two structs with the same fields that differ only in a
+  list's type are one generic type (`settings.AgentRulePlan[T]`).
+- `i18n.Err` keeps `Error()` as the default language's text, so a sentinel that other code compares by text, even
+  across an RPC (`strings.Contains(err.Error(), quota.ErrUnsupported.Error())`), moves into a catalog unchanged, and
+  `errors.Is` still holds because it is the same pointer. An error that an `http.Client` wraps (`CheckRedirect`) and
+  `Do` flattens to text stays in the default language. Pin "word for word" with a test that compares
+  `i18n.Localize(err, "")` and zh-Hans against the old literal, and run it once against the old file: only the en
+  and ja cases may fail.
