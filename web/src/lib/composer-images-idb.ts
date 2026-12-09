@@ -26,7 +26,8 @@ const MAX_DRAFTS = 50;
 let connection: Promise<IDBDatabase> | undefined;
 
 function database(): Promise<IDBDatabase> {
-  return connection ??= new Promise<IDBDatabase>((resolve, reject) => {
+  if (connection) return connection;
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     let blocked = false;
     const request = indexedDB.open(imageDraftPrefix + "db", 1);
     request.onupgradeneeded = () => {
@@ -34,28 +35,38 @@ function database(): Promise<IDBDatabase> {
       store.createIndex(BY_AGE, ["updatedAt", "bytes"]);
     };
     request.onblocked = () => { blocked = true; reject(new Error("Image draft database is blocked")); };
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error ?? new Error("Image draft database open failed"));
     request.onsuccess = () => {
       const db = request.result;
       if (blocked) { db.close(); return; }
-      const close = () => { db.close(); connection = undefined; };
+      const close = () => {
+        db.close();
+        if (connection === opening) connection = undefined;
+      };
       db.onversionchange = close;
       db.onclose = close;
       resolve(db);
     };
   }).catch((error) => {
-    connection = undefined;
+    if (connection === opening) connection = undefined;
     throw error;
   });
+  connection = opening;
+  return opening;
 }
 
 function transact(db: IDBDatabase, mode: IDBTransactionMode, work: (store: IDBObjectStore) => void): Promise<void> {
   return new Promise((resolve, reject) => {
+    let failed: unknown;
     const tx = db.transaction(STORE, mode);
     tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error);
+    tx.onabort = () => reject(failed ?? tx.error ?? new Error("Image draft transaction aborted"));
     try { work(tx.objectStore(STORE)); }
-    catch (error) { tx.abort(); reject(error); }
+    catch (error) {
+      failed = error;
+      try { tx.abort(); } catch { /* transaction may already be aborted */ }
+      reject(error);
+    }
   });
 }
 
@@ -170,12 +181,19 @@ export async function writeImageDraft(key: string, attachments: Attachment[], cu
   const owner = imageDraftOwner();
   if (!owner) return;
   if (!attachments.length) return removeDraft(owner, key, current);
+  let openFailed = false;
   try {
     const images = await Promise.all(attachments.map(serialize));
     if (!current()) return;
     const bytes = images.reduce((sum, image) => sum + approximateBytes(image), 0);
     if (bytes > MAX_BYTES) return removeDraft(owner, key, current);
-    const db = await database();
+    let db: IDBDatabase;
+    try {
+      db = await database();
+    } catch (error) {
+      openFailed = true;
+      throw error;
+    }
     if (!current()) return;
     writtenOwners.add(owner);
     await writeBounded(db, { owner, draftKey: key, updatedAt: Date.now(), bytes, images });
@@ -183,7 +201,14 @@ export async function writeImageDraft(key: string, attachments: Attachment[], cu
   } catch {
     // A quota error, blocked database, or an unavailable source leaves the live copy intact.
     // Forget an older disk snapshot so it cannot reappear after the failed update.
-    if (current()) await removeDraft(owner, key, current);
+    if (!current()) return;
+    forget(key, owner);
+    if (openFailed) return;
+    try {
+      await removeDraft(owner, key, current);
+    } catch {
+      // The marker is already cleared; ignore follow-up cleanup errors when the DB is unavailable.
+    }
   }
 }
 
