@@ -442,9 +442,41 @@ func foldLogicalActivity(root *proto.Session, c *db.LogicalConversation, candida
 func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.AssistantConversationsResult {
 	merged := make([]proto.Session, 0, len(live))
 	at := make(map[string]int, len(live))
+	var pendingActivity map[string]time.Time
+	recordActivity := func(rootKey string, c *db.LogicalConversation, candidate proto.Session) {
+		if i, exists := at[rootKey]; exists {
+			foldLogicalActivity(&merged[i], c, candidate)
+			return
+		}
+		latest := candidate.UpdatedAt
+		if c != nil && c.UpdatedAt.After(latest) {
+			latest = c.UpdatedAt
+		}
+		if latest.IsZero() {
+			return
+		}
+		if pendingActivity == nil {
+			pendingActivity = map[string]time.Time{}
+		}
+		if latest.After(pendingActivity[rootKey]) {
+			pendingActivity[rootKey] = latest
+		}
+	}
+	applyPending := func(rootKey string, row *proto.Session) {
+		if t, ok := pendingActivity[rootKey]; ok {
+			if t.After(row.UpdatedAt) {
+				row.UpdatedAt = t
+			}
+			delete(pendingActivity, rootKey)
+		}
+	}
 	for _, row := range live {
 		c, kind := o.classifyLogical(row.MachineID, row.SessionID)
-		if kind == logicalPrivate || kind == logicalUnavailable {
+		if kind == logicalUnavailable {
+			continue
+		}
+		if kind == logicalPrivate {
+			recordActivity(canonicalKey(o.canonical, c.MachineID, c.SessionID), c, row)
 			continue
 		}
 		if kind == logicalRoot {
@@ -452,6 +484,9 @@ func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.Ass
 			foldLogicalActivity(&row, c, row)
 		}
 		key := canonicalKey(o.canonical, row.MachineID, row.SessionID)
+		if kind == logicalRoot {
+			applyPending(key, &row)
+		}
 		if _, exists := at[key]; !exists {
 			at[key] = len(merged)
 		}
@@ -483,13 +518,16 @@ func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.Ass
 				}
 				if logical != nil {
 					rootKey := canonicalKey(o.canonical, logical.MachineID, logical.SessionID)
+					if kind == logicalPrivate {
+						recordActivity(rootKey, logical, allowed)
+						continue // activity only; never emit the private physical id
+					}
 					if i, exists := at[rootKey]; exists {
 						foldLogicalActivity(&merged[i], logical, allowed)
 					}
-					if kind == logicalPrivate {
-						continue // activity only; never emit the private physical id
-					}
 					allowed.MachineID, allowed.SessionID = logical.MachineID, logical.SessionID
+					foldLogicalActivity(&allowed, logical, allowed)
+					applyPending(rootKey, &allowed)
 				}
 				key := canonicalKey(o.canonical, allowed.MachineID, allowed.SessionID)
 				if seen[key] {

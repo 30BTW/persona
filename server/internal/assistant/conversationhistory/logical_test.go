@@ -187,3 +187,91 @@ func TestFindRejectsPrivateAndDeletedSegments(t *testing.T) {
 		t.Errorf("index-error Find error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestRunFoldsLogicalAndPrivateActivityForHistoryOnlyAndOutOfOrderRoots(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-30 * 24 * time.Hour)
+
+	t.Run("history_private_segment_before_root", func(t *testing.T) {
+		root := logicalFixtureConversation("machine-a", "root-chat", time.Time{}, false)
+		index := &logicalIndexFixture{convs: map[[2]string]*db.LogicalConversation{
+			{"machine-a", "root-chat"}:   root,
+			{"machine-a", "segment-two"}: root,
+		}}
+		// sessions.history returns rows newest-first, so the newer continuation segment arrives before the older root.
+		rows := []sessionhistory.Row{
+			testRow("segment-two", now.Add(-20*24*time.Hour), func(r *sessionhistory.Row) {
+				r.Session.MachineID = "machine-a"
+			}),
+			testRow("root-chat", now.Add(-40*24*time.Hour), func(r *sessionhistory.Row) {
+				r.Session.MachineID = "machine-a"
+				r.Session.Title = "Archived root"
+			}),
+		}
+		opts := NewOptions(true, []string{"machine-a"}, func(m string) string { return m },
+			historyCallFor(rows), func() time.Time { return now }).
+			Logical(index.lookup, func(a, b string) bool { return a == b }).
+			Read(since, time.Time{}, 50, 0, "")
+		res := Run(context.Background(), opts, nil)
+		if res.Total != 1 || len(res.Items) != 1 || res.Items[0].ID != "root-chat" {
+			t.Fatalf("result = %+v, want [root-chat]", res.Items)
+		}
+		if !res.Items[0].Updated.Equal(now.Add(-20 * 24 * time.Hour)) {
+			t.Fatalf("updated = %v, want private segment timestamp %v", res.Items[0].Updated, now.Add(-20*24*time.Hour))
+		}
+	})
+
+	t.Run("history_root_folds_logical_index_updated_at", func(t *testing.T) {
+		indexedAt := now.Add(-10 * 24 * time.Hour)
+		root := logicalFixtureConversation("machine-a", "root-chat", indexedAt, false)
+		index := &logicalIndexFixture{convs: map[[2]string]*db.LogicalConversation{
+			{"machine-a", "root-chat"}: root,
+		}}
+		rows := []sessionhistory.Row{
+			testRow("root-chat", now.Add(-40*24*time.Hour), func(r *sessionhistory.Row) {
+				r.Session.MachineID = "machine-a"
+				r.Session.Title = "History root"
+			}),
+		}
+		opts := NewOptions(true, []string{"machine-a"}, func(m string) string { return m },
+			historyCallFor(rows), func() time.Time { return now }).
+			Logical(index.lookup, func(a, b string) bool { return a == b }).
+			Read(since, time.Time{}, 50, 0, "")
+		res := Run(context.Background(), opts, nil)
+		if res.Total != 1 || len(res.Items) != 1 || res.Items[0].ID != "root-chat" {
+			t.Fatalf("result = %+v, want [root-chat]", res.Items)
+		}
+		if !res.Items[0].Updated.Equal(indexedAt) {
+			t.Fatalf("updated = %v, want logical index timestamp %v", res.Items[0].Updated, indexedAt)
+		}
+	})
+
+	t.Run("live_private_segment_folds_onto_history_root", func(t *testing.T) {
+		root := logicalFixtureConversation("machine-a", "root-chat", time.Time{}, false)
+		index := &logicalIndexFixture{convs: map[[2]string]*db.LogicalConversation{
+			{"machine-a", "root-chat"}:   root,
+			{"machine-a", "segment-two"}: root,
+		}}
+		liveAt := now.Add(-2 * time.Hour)
+		live := []proto.Session{
+			{MachineID: "machine-a", SessionID: "segment-two", UpdatedAt: liveAt},
+		}
+		rows := []sessionhistory.Row{
+			testRow("root-chat", now.Add(-40*24*time.Hour), func(r *sessionhistory.Row) {
+				r.Session.MachineID = "machine-a"
+				r.Session.Title = "Old root"
+			}),
+		}
+		opts := NewOptions(true, []string{"machine-a"}, func(m string) string { return m },
+			historyCallFor(rows), func() time.Time { return now }).
+			Logical(index.lookup, func(a, b string) bool { return a == b }).
+			Read(since, time.Time{}, 50, 0, "")
+		res := Run(context.Background(), opts, live)
+		if res.Total != 1 || len(res.Items) != 1 || res.Items[0].ID != "root-chat" {
+			t.Fatalf("result = %+v, want [root-chat]", res.Items)
+		}
+		if !res.Items[0].Updated.Equal(liveAt) {
+			t.Fatalf("updated = %v, want live private segment timestamp %v", res.Items[0].Updated, liveAt)
+		}
+	})
+}
