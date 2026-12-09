@@ -155,10 +155,6 @@ func normalizeOwnerStyleTarget(source, conversationID string) ownerStyleTarget {
 	return ownerStyleTarget{source: src, conversation: conv}
 }
 
-func (s *Service) ownerStyleSamplesForTarget(ctx context.Context, target ownerStyleTarget, callerVis *assistantwire.InboxVisibilityConfig, hasCallerVis bool) []string {
-	return s.ownerStyleGuidanceForTarget(ctx, target, callerVis, hasCallerVis).Samples
-}
-
 func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerStyleTarget, callerVis *assistantwire.InboxVisibilityConfig, hasCallerVis bool) ownerStyleGuidance {
 	if s == nil || target.empty() || ctx.Err() != nil {
 		return ownerStyleGuidance{}

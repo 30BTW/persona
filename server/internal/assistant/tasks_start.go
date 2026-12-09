@@ -57,10 +57,6 @@ type automaticPlanRelease struct {
 	replacement *TaskPlan
 }
 
-func (s *Service) startPlanWithRelease(ctx context.Context, id string, edits []PlanTask, remember bool, automatic *automaticPlanRelease) (_ *TaskPlan, err error) {
-	return s.startPlanWithReleaseOptions(ctx, id, edits, remember, automatic, planStartOptions{})
-}
-
 func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, edits []PlanTask, remember bool, automatic *automaticPlanRelease, opts planStartOptions) (_ *TaskPlan, err error) {
 	// An automatic start and a delayed tap must share one admission and its saved result.
 	s.tasks.planStarts.acquire(id)

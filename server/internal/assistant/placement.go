@@ -189,7 +189,6 @@ func (p *placement) isPending() bool {
 	return p != nil && p.effectiveStatus() == placementStatusPending
 }
 func (p *placement) isFailed() bool { return p != nil && p.effectiveStatus() == placementStatusFailed }
-func (p *placement) isChosen() bool { return p != nil && p.effectiveStatus() == placementStatusChosen }
 
 func placementOf(ctx context.Context) *placement {
 	p, _ := ctx.Value(placementKey{}).(*placement)

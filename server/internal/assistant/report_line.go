@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // A supervised task's agent reports in its own words: often in another language than the user's, in Markdown, with
@@ -51,7 +52,7 @@ func (s *Service) reportLineFromModel(ctx context.Context, title, kind, text str
 	out, err := s.models().PurposeModel("agent.triage").Complete(ctx,
 		prompts.RenderAgentReportLine(prompts.AgentReportLine{Language: answerLanguage(locale), Max: max}),
 		prompts.RenderAgentReportLineInput(prompts.AgentReportLineInput{Language: answerLanguage(locale), Task: clip(oneLine(title), 120), Kind: kind,
-			Text: clipMiddleRunes(text, 1500)}), 300)
+			Text: textfmt.ClipMiddle(text, 1500)}), 300)
 	if err != nil {
 		if !ai.IsPaused(err) {
 			s.logf("report line: %v", err)

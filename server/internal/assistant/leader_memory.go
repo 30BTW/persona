@@ -174,10 +174,6 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	return name, entries
 }
 
-func (s *Service) leaderProjectMemorySection(ctx context.Context, machine, session string) string {
-	return s.leaderProjectMemorySectionWith(ctx, machine, session, nil)
-}
-
 func (s *Service) leaderProjectMemorySectionWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) string {
 	projectName, entries := s.leaderProjectMemoryEntriesWith(ctx, machine, session, dedup)
 	return renderLeaderProjectSection(answerLanguage(s.hello(ctx).Locale), projectName, entries, prompts.RenderLeaderProjectMemory)

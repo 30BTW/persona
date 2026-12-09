@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // An agent's question comes here before the user (fleet_delegate.go, docs/assistant/assistant.md "Assistant answers questions first"): a model
@@ -210,7 +211,7 @@ func (s *Service) delegateInput(ctx context.Context, ix proto.Interaction, c pro
 	}
 	in.Asks, in.Reply = s.recentTurns(ctx, ix.MachineID, ix.SessionID)
 	if in.Reply == "" {
-		in.Reply = clipMiddleRunes(strings.TrimSpace(c.LastText), 800)
+		in.Reply = textfmt.ClipMiddle(strings.TrimSpace(c.LastText), 800)
 	}
 	if (ix.ToolName == workCardTool || ix.ToolName == "ask_user") && ix.Summary != "" && in.Reply == "" {
 		in.Reply = ix.Summary
@@ -229,7 +230,7 @@ func (s *Service) recentTurns(ctx context.Context, machine, sid string) (asks []
 	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 3, "fold_work": true}, &res); err != nil {
 		return nil, ""
 	}
-	return cardpolicy.RecentTurnsSummary(res.Items, clipMiddleRunes)
+	return cardpolicy.RecentTurnsSummary(res.Items, textfmt.ClipMiddle)
 }
 
 // todoOfSession is the open todo the agent machine/sid works for, a task or not.

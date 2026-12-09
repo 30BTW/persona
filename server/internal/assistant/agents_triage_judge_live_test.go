@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -61,7 +62,7 @@ type triageScenario struct {
 // judgeInput is sc as triageTurnModel reads it.
 func (sc triageScenario) judgeInput() triageJudgeInput {
 	in := prompts.AgentTriageInput{Now: "2026-11-10 10:00 Tue", Agent: sc.Agent, Machine: "mac", Ask: sc.Ask,
-		Reply: clipMiddleRunes(sc.Reply, 1500), Answered: sc.Answered, ApprovedWait: sc.ApprovedWait, ApprovedThen: sc.ApprovedThen}
+		Reply: textfmt.ClipMiddle(sc.Reply, 1500), Answered: sc.Answered, ApprovedWait: sc.ApprovedWait, ApprovedThen: sc.ApprovedThen}
 	others := map[string]proto.WorkAgent{}
 	for _, o := range sc.Others {
 		in.Others = append(in.Others, prompts.AgentTriageOther{ID: o.ID, Label: o.Label, Line: o.Line})
@@ -234,7 +235,7 @@ func TestTriageJudgeModelInput(t *testing.T) {
 	ask := "I'll need your pick between the two palettes."
 	long := strings.Repeat("Before. ", 200) + ask + strings.Repeat(" After.", 250)
 	j := triageJudgeInput{System: prompts.AgentTriage{Owner: "Alex"}, Lang: i18n.En,
-		Input: prompts.AgentTriageInput{Now: "2026-11-10 10:00 Tue", Agent: "Copy", Machine: "mac", Reply: clipMiddleRunes(long, 1500)}}
+		Input: prompts.AgentTriageInput{Now: "2026-11-10 10:00 Tue", Agent: "Copy", Machine: "mac", Reply: textfmt.ClipMiddle(long, 1500)}}
 	if strings.Contains(j.Input.Reply, ask) {
 		t.Fatal("the request must sit outside the model's clipped reply")
 	}

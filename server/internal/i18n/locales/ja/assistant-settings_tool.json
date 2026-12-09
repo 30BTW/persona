@@ -218,6 +218,8 @@
   "change_main_background_folded": "「バックグラウンドのラウンドを折りたたむ」：{before} → {after}",
   "title_fold_routine_relay_replies": "通常の転送メッセージへの返信を折りたたむ",
   "change_fold_routine_relay_replies": "「通常の転送メッセージへの返信を折りたたむ」：{before} → {after}",
+  "title_main_background_holds_turn": "バックグラウンドのラウンドは次の発言まで待つ",
+  "change_main_background_holds_turn": "「バックグラウンドのラウンドは次の発言まで待つ」：{before} → {after}",
   "title_main_compact_window": "メインチャットとリーダー会話の圧縮ウィンドウ",
   "change_main_compact_window": "「メインチャットとリーダー会話の圧縮ウィンドウ」：{before} → {after}",
   "main_compact_window_launcher": "ランチャーに従う",

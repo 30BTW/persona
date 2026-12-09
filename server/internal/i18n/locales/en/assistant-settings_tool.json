@@ -218,6 +218,8 @@
   "change_main_background_folded": "“Fold background rounds”: {before} → {after}",
   "title_fold_routine_relay_replies": "Fold routine relay replies",
   "change_fold_routine_relay_replies": "“Fold routine relay replies”: {before} → {after}",
+  "title_main_background_holds_turn": "Background rounds wait for my next message",
+  "change_main_background_holds_turn": "“Background rounds wait for my next message”: {before} → {after}",
   "title_main_compact_window": "Compaction window for the main chat and leader conversations",
   "change_main_compact_window": "“Compaction window for the main chat and leader conversations”: {before} → {after}",
   "main_compact_window_launcher": "Follow the launcher",

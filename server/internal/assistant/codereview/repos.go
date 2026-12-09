@@ -223,14 +223,6 @@ func RepoLabels(roots []string) []string {
 	return out
 }
 
-func clipMiddleRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= 2*n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n]) + "\n…\n" + string(r[len(r)-n:])
-}
-
 // AppendOtherReposNote appends a bounded note naming sibling changed repos not included in this review round.
 func AppendOtherReposNote(findings string, otherRepos []string) string {
 	if len(otherRepos) == 0 {
@@ -248,7 +240,7 @@ func AppendOtherReposNote(findings string, otherRepos []string) string {
 		return note
 	}
 	budget := max(FindingMaxRunes-utf8.RuneCountInString(note)-2, 1)
-	return clipMiddleRunes(findings, budget) + "\n\n" + note
+	return textfmt.ClipMiddle(findings, budget) + "\n\n" + note
 }
 
 type dirListReq struct {

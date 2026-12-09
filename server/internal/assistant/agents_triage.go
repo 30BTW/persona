@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
@@ -65,7 +64,7 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 	}
 	in := prompts.AgentTriageInput{
 		Now: time.Now().In(s.location(ctx)).Format("2006-01-02 15:04 Mon"), Agent: agentLabel(c), Machine: name,
-		Cwd: c.Cwd, Ask: clipMiddleRunes(ask, 500), Reply: clipMiddleRunes(reply, 1500), Others: others,
+		Cwd: c.Cwd, Ask: textfmt.ClipMiddle(ask, 500), Reply: textfmt.ClipMiddle(reply, 1500), Others: others,
 		Project: strings.Join(first(s.projectsFor(ctx, machine, c.SessionID, c.Cwd), 3), "、"),
 	}
 	s.work.mu.Lock()
@@ -276,16 +275,6 @@ func (s *Service) lastTurnRead(ctx context.Context, machine, sid string) (ask, a
 	}
 	ask, answer = turnExchange(res.Items)
 	return ask, answer, res.Items, nil
-}
-
-// clipMiddleRunes keeps a long text's first and last n runes: a last answer says what was done first and what is
-// left last.
-func clipMiddleRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= 2*n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n]) + "\n…\n" + string(r[len(r)-n:])
 }
 
 func first[T any](s []T, n int) []T {

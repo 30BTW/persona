@@ -164,7 +164,7 @@ func (s *Service) spawnedTurnSettled(ctx context.Context, sess proto.Session, fa
 	msg := relayMsg{From: sid, FromTitle: name, Tool: spawnNoticeTool, Text: prompts.RenderSpawnNotice(n), Hop: hop, Answer: answer, At: time.Now().UTC()}
 	what := "ended without reporting back"
 	if failed {
-		what = "failed"
+		msg.State, what = "failed", "failed"
 	}
 	s.logf("spawned conversation %s %s: telling %s", short(sid), what, short(c.Parent))
 	s.relayOrQueue(ctx, c.Parent, msg)

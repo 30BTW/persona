@@ -1168,6 +1168,9 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 }
 
 func (s *Service) deliverRelayWithReply(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, error) {
+	if s.holdMainBackground(ctx, to, msg) {
+		return superviseRoundReply{}, nil // kept beside the main chat: it goes in with the owner's own next message there
+	}
 	res, round, err := s.sendRelay(ctx, machine, to, msg)
 	if err != nil {
 		return res, err

@@ -284,6 +284,9 @@ func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *r
 	if _, hold, _ := s.maybeCompactMainBeforeRelay(ctx, machine, to, *msg, false); hold {
 		return &rpc.Error{Code: assistantwire.CodeConversationCompacting, Message: i18n.T(s.lang(ctx), "assistant-start.compacting")}
 	}
+	if s.holdMainBackground(ctx, to, *msg) {
+		return nil // kept beside the main chat: it goes in with the owner's own next message there
+	}
 	tried := time.Now().UTC()
 	if msg.Tool != superviseTool {
 		res, err := s.deliverRelayWithReply(ctx, machine, to, *msg)
@@ -371,6 +374,9 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		return queued, relayRetryGap, err
 	}
 	*head = msg
+	if s.holdMainBackground(ctx, to, msg) {
+		return msg, 0, nil // kept beside the main chat: it goes in with the owner's own next message there
+	}
 	if msg.Tool != superviseTool {
 		res, err := s.deliverRelayWithReply(ctx, machine, to, msg)
 		if err == nil && res.Queued && msg.standalonePermission() {

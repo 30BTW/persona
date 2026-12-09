@@ -202,6 +202,9 @@ type Settings struct {
 	MainBackgroundFolded *bool `json:"main_background_folded,omitempty"`
 	// FoldRoutineRelayReplies opts the main chat into quiet completed relay reports when its background rounds fold.
 	FoldRoutineRelayReplies *bool `json:"fold_routine_relay_replies,omitempty"`
+	// MainBackgroundHoldsTurn: a background message into the main conversation waits beside it for the owner's own next
+	// message instead of starting a round (main_background.go; supervisequeue.HoldsMainTurn). nil is off (the default).
+	MainBackgroundHoldsTurn *bool `json:"main_background_holds_turn,omitempty"`
 	// MainCompactWindow: the compaction window, in tokens, the main conversation and each leader conversation are held to
 	// when their launcher declares a larger one (#7314, #15318, main_compact_window.go); nil is 400000, 0 follows the
 	// launcher.
@@ -1092,6 +1095,11 @@ func (v Settings) foldRoutineRelayReplies() bool {
 	return v.FoldRoutineRelayReplies != nil && *v.FoldRoutineRelayReplies
 }
 
+// mainBackgroundHoldsTurn reports whether assistant.main_background_holds_turn is enabled (off by default).
+func (v Settings) mainBackgroundHoldsTurn() bool {
+	return v.MainBackgroundHoldsTurn != nil && *v.MainBackgroundHoldsTurn
+}
+
 // recentTaskChats: the apps' sidebar Recent lists the scheduled tasks' chats too (recent_task_chats, off by default).
 func (s *Service) recentTaskChats(ctx context.Context) bool {
 	v := s.settings(ctx).RecentTaskChats
@@ -1311,9 +1319,10 @@ type assistantView struct {
 	KBTopics bool `json:"kb_topics"`
 	// Dashboards is in effect (off until the owner turns it on).
 	Dashboards bool `json:"dashboards"`
-	// MainBackgroundFolded is in effect, like MainTasksQuiet.
+	// MainBackgroundFolded and MainBackgroundHoldsTurn are in effect, like MainTasksQuiet.
 	MainBackgroundFolded    bool `json:"main_background_folded"`
 	FoldRoutineRelayReplies bool `json:"fold_routine_relay_replies"`
+	MainBackgroundHoldsTurn bool `json:"main_background_holds_turn"`
 	// RecentTaskChats is in effect, like DoneNeedsDelivery.
 	RecentTaskChats              bool     `json:"recent_task_chats"`
 	WorkGuide                    bool     `json:"work_guide"`
@@ -1493,6 +1502,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutopullReplenishIdleDirections: autopullReplenishIdleDirectionsOf(v),
 		MainBackgroundFolded:            quietOn(v.MainBackgroundFolded),
 		FoldRoutineRelayReplies:         v.foldRoutineRelayReplies(),
+		MainBackgroundHoldsTurn:         v.mainBackgroundHoldsTurn(),
 		WorkGuide:                       v.workGuideOn(),
 		PromptRuntimeSlim:               autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.prompt_runtime_slim", v.PromptRuntimeSlim),
 		ConversationTopicsContext:       settings.BoolOn(v.ConversationTopicsContext),

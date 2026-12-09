@@ -138,10 +138,6 @@ func (s *Service) todoDeliveryPRs(ctx context.Context, t Todo) ([]string, error)
 	return deliveryPRURLsExcept(t, bound, excluded), nil
 }
 
-func deliveryPRURLs(t Todo, bound []repository.TaskRepository) []string {
-	return deliveryPRURLsExcept(t, bound, nonDeliveryPRKeys(bound))
-}
-
 func deliveryPRURLsExcept(t Todo, bound []repository.TaskRepository, excluded map[string]bool) []string {
 	seen := map[string]bool{}
 	var out []string

@@ -93,6 +93,19 @@ func relayKind(msg relayMsg) string {
 	return roundNotice
 }
 
+// holdMainBackground holds main-chat background relays in relayState.Later when assistant.main_background_holds_turn is on.
+// Falls through (false) when disabled, non-main, delivery-tracked (TodoDeliveryID/TaskResultID), urgent/owner/card, or on save failure.
+func (s *Service) holdMainBackground(ctx context.Context, to string, msg relayMsg) bool {
+	cfg := s.settings(ctx)
+	if !cfg.mainBackgroundHoldsTurn() || to == "" || to != cfg.Main || msg.TodoDeliveryID != "" ||
+		msg.Tool == superviseTool && supervisequeue.HasDeliveryTrackedSignal(msg.Signals) ||
+		!supervisequeue.HoldsMainTurn(msg.Tool, msg.State, msg.Card, msg.Urgent || relaypriority.IsUrgent(msg.Priority, false), msg.Quote != nil || msg.Handover != "", msg.Answers != "", msg.Interject, msg.Owner) {
+		return false
+	}
+	_, ok := s.keepRelayLater(to, msg)
+	return ok
+}
+
 // queuedAs is msg taking queued message old's place: it has waited since old was queued.
 func (msg relayMsg) queuedAs(old relayMsg) relayMsg {
 	msg.QueuedAt, msg.Depth = old.QueuedAt, old.Depth

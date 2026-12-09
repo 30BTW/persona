@@ -218,6 +218,8 @@
   "change_main_background_folded": "「后台轮次默认折叠」：{before} → {after}",
   "title_fold_routine_relay_replies": "折叠普通转发回复",
   "change_fold_routine_relay_replies": "“折叠普通转发回复”：{before} → {after}",
+  "title_main_background_holds_turn": "后台轮次等我下一句话再进来",
+  "change_main_background_holds_turn": "「后台轮次等我下一句话再进来」：{before} → {after}",
   "title_main_compact_window": "主对话和 Leader 对话的压缩窗口",
   "change_main_compact_window": "「主对话和 Leader 对话的压缩窗口」：{before} → {after}",
   "main_compact_window_launcher": "跟随启动器",

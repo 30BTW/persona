@@ -91,8 +91,6 @@ func cleanInvestigationFindings(in []investigationFinding) ([]investigationFindi
 	return out, nil
 }
 
-func validInvestigationFindingID(id string) bool { return taskapp.ValidInvestigationFindingID(id) }
-
 func findingDropID(question string) (string, bool) { return taskapp.FindingDropID(question) }
 
 func (d findingDisposition) followUpIDs() []string {

@@ -259,10 +259,6 @@ func (s *Service) rollbackResumeTodo(ctx context.Context, todoID, mid, sid strin
 
 func eventMayResume(c proto.Session) error { return taskapp.EventMayResume(c, agentLabel(c)) }
 
-func userResumeOnly(archived bool, cause proto.StopCause) string {
-	return taskapp.UserResumeOnly(archived, cause)
-}
-
 func contextFull(c proto.Session) bool { return taskapp.ContextFull(c) }
 
 func compactable(c proto.Session) bool {
@@ -270,8 +266,6 @@ func compactable(c proto.Session) bool {
 }
 
 const codexAppSpace = "codex_app"
-
-func notCompactable(c proto.Session) string { return taskapp.NotCompactable(c, codexAppSpace) }
 
 func compactFailed(c proto.Session, am Device, err error, resumed bool) error {
 	return taskapp.CompactFailed(agentLabel(c), am.Name, err, resumed, agentQuit(err))

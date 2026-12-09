@@ -696,6 +696,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.FoldRoutineRelayReplies != nil {
 			v.FoldRoutineRelayReplies = in.FoldRoutineRelayReplies
 		}
+		if in.MainBackgroundHoldsTurn != nil {
+			v.MainBackgroundHoldsTurn = in.MainBackgroundHoldsTurn
+		}
 		if in.MainCompactWindow != nil {
 			v.MainCompactWindow = in.MainCompactWindow
 		}

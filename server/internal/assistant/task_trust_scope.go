@@ -35,9 +35,8 @@ func toSettingsTrustHomes(homes map[string]trustHome) map[string]settings.TrustH
 	return out
 }
 
-func trustDir(dir string, h trustHome) string            { return settings.TrustDir(dir, h.asSettings()) }
-func trustTreeDir(dir string, h trustHome) bool          { return settings.TrustTreeDir(dir, h.asSettings()) }
-func splitTrustKey(key string) (m, d, a string, ok bool) { return settings.SplitTrustKey(key) }
+func trustDir(dir string, h trustHome) string   { return settings.TrustDir(dir, h.asSettings()) }
+func trustTreeDir(dir string, h trustHome) bool { return settings.TrustTreeDir(dir, h.asSettings()) }
 func trustCovers(have map[string]bool, homes map[string]trustHome, key string) bool {
 	return settings.TrustCovers(have, toSettingsTrustHomes(homes), key)
 }

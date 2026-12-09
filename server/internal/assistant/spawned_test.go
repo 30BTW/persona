@@ -41,6 +41,23 @@ func TestSpawnedConversationFailureTellsParent(t *testing.T) {
 	}
 }
 
+func TestMainBackgroundHoldsTurnSpawnNoticeDelivery(t *testing.T) {
+	h := newSpawnHarness(t)
+	setSettings(t, h.s, func(v *Settings) { v.Main = h.parent.SessionID; v.MainBackgroundHoldsTurn = new(true) })
+	failID := h.spawn(t)
+	h.ended(proto.Session{SessionID: failID, MachineID: "server", Assistant: true, Status: proto.StatusDone,
+		Title: "竞品定价", TurnError: "API Error: 503", TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: time.Now()})
+	if got := h.noticesToParent(); len(got) != 1 || !strings.Contains(got[0], "API Error: 503") || len(laterFor(h.s, h.parent.SessionID)) != 0 {
+		t.Fatalf("failed spawn notice: delivered=%q later=%d, want 1 delivered and 0 held", got, len(laterFor(h.s, h.parent.SessionID)))
+	}
+	silentID := h.spawn(t)
+	h.ended(proto.Session{SessionID: silentID, MachineID: "server", Assistant: true, Status: proto.StatusDone,
+		Title: "静默结束", LastText: "查完了。", UpdatedAt: time.Now()})
+	if got := h.noticesToParent(); len(got) != 1 || len(laterFor(h.s, h.parent.SessionID)) != 1 {
+		t.Fatalf("silent spawn notice: delivered=%d later=%d, want 1 delivered and 1 held", len(got), len(laterFor(h.s, h.parent.SessionID)))
+	}
+}
+
 // One that ends a turn without ever reporting back leaves one notice too; one that reported back with
 // conversation_send leaves none.
 func TestSpawnedConversationSilentEndTellsParent(t *testing.T) {
