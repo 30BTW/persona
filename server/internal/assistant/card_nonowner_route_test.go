@@ -24,7 +24,17 @@ import (
 // background reviewer when configured (TestSupervisingConversationsRouteTheirOwnInternalCards).
 func TestAgentPermissionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor = "bg1" })
+	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server" })
+	e.f.mu.Lock()
+	e.f.known["bg1"] = true
+	e.f.mu.Unlock()
+	convs := []proto.Session{
+		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "bg1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+	}
+	e.sessions("server", convs...)
+	e.f.setSessions("server", convs...)
 	now := time.Now().UTC()
 
 	// Unsupervised agent permission -> main conversation (conv1), no owner push.
@@ -361,7 +371,17 @@ func TestLocalNonActionPermissionsUseNonOwnerRoute(t *testing.T) {
 // own permission; the reviewer answers as the assistant and never as the user.
 func TestSupervisingConversationsRouteTheirOwnInternalCards(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor = "bg1" })
+	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server" })
+	e.f.mu.Lock()
+	e.f.known["bg1"] = true
+	e.f.mu.Unlock()
+	convs := []proto.Session{
+		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "bg1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+	}
+	e.sessions("server", convs...)
+	e.f.setSessions("server", convs...)
 	for _, source := range []string{"lead1", "conv1", "bg1"} {
 		ix := askPermission("ix_own_"+source, source)
 		ix.MachineID = "server"

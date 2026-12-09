@@ -11,15 +11,23 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// selfSupervisionEnv is a hub whose main conversation (conv1) has a background reviewer (bg1) and a leader (lead1),
+// selfSupervisionEnv is a hub whose main conversation (conv1) has a live background reviewer (bg1) and a leader (lead1),
 // and whose conversations' latest turn is input.
 func selfSupervisionEnv(t *testing.T, input proto.Item) *routeEnv {
 	t.Helper()
 	e := newRouteEnv(t, nil, true)
-	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor = "bg1" })
+	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server" })
 	e.f.mu.Lock()
+	e.f.known["bg1"] = true
 	e.f.items = []proto.Item{input}
 	e.f.mu.Unlock()
+	convs := []proto.Session{
+		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "bg1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+	}
+	e.sessions("server", convs...)
+	e.f.setSessions("server", convs...)
 	return e
 }
 

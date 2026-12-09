@@ -43,7 +43,8 @@ func (s *Service) nonOwnerCardTarget(ctx context.Context, machine, sessionID str
 			}
 		}
 	}
-	if cfg.Main != "" && sessionID == cfg.Main && cfg.BackgroundSupervisor != "" && cfg.BackgroundSupervisor != cfg.Main {
+	if cfg.Main != "" && sessionID == cfg.Main && cfg.BackgroundSupervisor != "" && cfg.BackgroundSupervisor != cfg.Main &&
+		s.backgroundReviewerAvailable(ctx, cfg, cfg.BackgroundSupervisor) {
 		return cfg.BackgroundSupervisor, false
 	}
 	return cfg.Main, standalone
