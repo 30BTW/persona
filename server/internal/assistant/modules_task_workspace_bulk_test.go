@@ -31,9 +31,6 @@ func TestTaskWorkspaceBulkEditsPostgres(t *testing.T) {
 
 	const reorganize = taskWorkspacePrefix + "/reorganize?manager=assistant"
 	body := fmt.Sprintf(`{"ids":[%q,%q],"part_of":%q,"direction_id":"dir_release","include_children":true}`, moving.ID, sibling.ID, parent.ID)
-	if w := e.do(http.MethodPost, "/api/v1/todos/reorganize", body); w.Code != http.StatusConflict {
-		t.Fatalf("legacy reorganization with To-dos v2 off: %d %s", w.Code, w.Body)
-	}
 	result := workspaceConfigJSON[assistantwire.WorkspaceReorganizeResult](t, e, http.MethodPost, reorganize, body)
 	parents := map[string]string{moving.ID: parent.ID, sibling.ID: parent.ID, child.ID: moving.ID}
 	if len(result.Updated) != len(parents) || len(result.TransferredIDs) != 0 {

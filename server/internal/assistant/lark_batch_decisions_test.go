@@ -1293,10 +1293,8 @@ func TestLarkBatchDecisionReloadFailureNotAllClear(t *testing.T) {
 	}
 }
 
-// TestLarkBatchDecisionTodosV2BlockerGuard verifies that pendingDecisionGroups ignores legacy
-// todo_blockers rows when todos_v2=false (while still allowing /decisions to work via PR/parent/
-// singleton grouping) and uses shared_blocker grouping when todos_v2=true.
-func TestLarkBatchDecisionTodosV2BlockerGuard(t *testing.T) {
+// TestLarkBatchDecisionSharedBlockerGrouping verifies that saved blockers group related decisions.
+func TestLarkBatchDecisionSharedBlockerGrouping(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todos := newLarkBatchDecisionEnv(t, 2)
 	wireFakeFeishuForBatch(f, i18n.En, "https://hub.example.com")
@@ -1315,22 +1313,6 @@ func TestLarkBatchDecisionTodosV2BlockerGuard(t *testing.T) {
 	}
 	s.setStore(func() Store { return st })
 
-	// With todos_v2=false (default): legacy v2 blocker rows MUST be ignored; /decisions still works!
-	off, on := false, true
-	setSettings(t, s, func(v *Settings) { v.TodosV2 = &off })
-	offGroups := s.pendingDecisionGroups(ctx, false)
-	for _, g := range offGroups.Groups {
-		if g.CauseKind == assistantwire.TodoDecisionCauseKindSharedBlocker {
-			t.Fatalf("todos_v2=false must not group by legacy shared_blocker rows: %+v", offGroups.Groups)
-		}
-	}
-	cardsOff, _ := s.decisionGroupsCards(ctx)
-	if len(cardsOff) != 1 || !strings.Contains(cardsOff[0].JSON(), "Other safe recommendations") {
-		t.Fatalf("todos_v2=false /decisions should still render singleton group cleanly:\n%s", cardsOff[0].JSON())
-	}
-
-	// With todos_v2=true: active blocker rows ARE used for shared_blocker grouping.
-	setSettings(t, s, func(v *Settings) { v.TodosV2 = &on })
 	onGroups := s.pendingDecisionGroups(ctx, false)
 	foundBlocker := false
 	for _, g := range onGroups.Groups {

@@ -107,7 +107,7 @@ func TestStageTaskRuntimeLandedDoesNotWaitForDeploy(t *testing.T) {
 	}
 }
 
-func TestReportTaskRuntimeSurvivesToggleAndReload(t *testing.T) {
+func TestReportTaskRuntimeSurvivesReloadWithSavedLabsPreferences(t *testing.T) {
 	st := repositorystore.New(todoTestDB(t))
 	s, f, todo := newSupervisedServiceOn(t, st)
 	a := todo.Agents[0]
@@ -132,13 +132,10 @@ func TestReportTaskRuntimeSurvivesToggleAndReload(t *testing.T) {
 	}
 	for _, on := range []bool{false, true} {
 		setSettings(t, s, func(v *Settings) { v.TodosV2 = models.BoolPtr(on) })
-		// Start without applying the fake hub's default settings over the stored toggle.
+		// Start without applying the fake hub's default settings over the stored preferences.
 		s = New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 		if err := s.ensureTodosLoaded(t.Context()); err != nil {
 			t.Fatal(err)
-		}
-		if got := s.settings(t.Context()).todosV2On(); got != on {
-			t.Fatalf("reloaded todos_v2 = %v, want %v", got, on)
 		}
 		after := read(s)
 		for _, key := range []string{"phase", "wait_state", "stage", "delivery"} {

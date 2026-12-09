@@ -32,13 +32,13 @@ func (s *moduleUsageProbe) TasksKernelModuleUsage(context.Context) (db.TasksKern
 	return s.usage, s.err
 }
 
-func TestTaskModuleSeedSkipsOffAndCompletedBoots(t *testing.T) {
+func TestTaskModuleSeedWaitsForReadableProfileAndSkipsCompletedBoots(t *testing.T) {
 	memory := &platformtest.MemStore{}
 	probe := &moduleUsageProbe{moduleSeedStore: memory}
 	ctx := t.Context()
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, false, true, t.Logf))
 	if probe.probes != 0 || !slices.Equal(probe.reads, []string{execpoolhost.PoolsSettingKey}) || memory.Puts() != 0 {
-		t.Fatalf("Task Kernel off: %d probes, read %v, %d writes", probe.probes, probe.reads, memory.Puts())
+		t.Fatalf("unreadable profile: %d probes, read %v, %d writes", probe.probes, probe.reads, memory.Puts())
 	}
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, true, false, t.Logf))
 	assertTaskModuleSeeded(t, memory, true)

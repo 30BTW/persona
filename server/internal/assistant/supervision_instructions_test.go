@@ -24,20 +24,13 @@ func TestGoldenSupervisionInstructions(t *testing.T) {
 	golden(t, "supervision_instructions", prompts.RenderSupervisionInstructions())
 }
 
-func TestSupervisionPolicyGatesUserCheckOnTasksKernel(t *testing.T) {
-	const legacyRule = "Pass deployed work yourself; use `user_check` for visual checks or active-work close confirmation."
+func TestSupervisionPolicyUsesTaskKernelWithSavedOptOut(t *testing.T) {
 	const kernelRule = "Close independently verified, merged engineering PRs (including Web/UI) directly with `task_review(verdict=\"accepted\")`. " +
 		"Use `user_check: true` only for deliverables the owner must directly consume or confirm (for example, research or analysis reports, design evaluations, and explicit owner-requested review) or for active-work close confirmation."
 	role := supervisionrole.RoleMain()
-	disabled := Settings{TasksKernel: labsPreference{state: labsOff}}
-	legacy := disabled.supervisionPolicyFor(role)
-	if !strings.Contains(legacy, legacyRule) || strings.Contains(legacy, kernelRule) {
-		t.Fatal("an explicit opt-out must keep the legacy user_check rule")
-	}
-	// Task Kernel is on by default (#25291): the default policy is the enabled one.
-	enabled := Settings{TasksKernel: labsPreference{state: labsOn}}
-	if got, want := enabled.supervisionPolicyFor(role), strings.Replace(legacy, legacyRule, kernelRule, 1); got != want || supervisionPolicy(role) != got {
-		t.Error("Task Kernel, on by default, must replace only the legacy user_check rule with the tightened rule")
+	legacyProfile := Settings{TasksKernel: labsPreference{state: labsOff}}
+	if got := legacyProfile.supervisionPolicyFor(role); !strings.Contains(got, kernelRule) || supervisionPolicy(role) != got {
+		t.Error("the Task Kernel user_check rule must apply to a saved opt-out")
 	}
 }
 

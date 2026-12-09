@@ -16,8 +16,8 @@ type MCPToolSettings struct {
 }
 
 // NewMCPToolSettings applies the catalog defaults and captures the roles that can affect discovery.
-func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, todosV2, ownerReplyApproval *bool,
-	tasksKernel, settingsV2, waitUntil bool, machine, main, mainMachine, background, backgroundMachine string, leaders []string) MCPToolSettings {
+func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, ownerReplyApproval *bool,
+	todosV2, tasksKernel, settingsV2, waitUntil bool, machine, main, mainMachine, background, backgroundMachine string, leaders []string) MCPToolSettings {
 	if main == "" {
 		mainMachine = ""
 	}
@@ -34,7 +34,7 @@ func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, todosV
 		// ST4 (#23568) defaults tool_folding on for an unset switch; the change projection must use the same
 		// resolution as Service.ToolFoldingOn so the default-on -> explicit-false rollback rotates the discovery cursor.
 		toolFolding: toolfold.ToolFoldingEnabled(toolFolding), loadAllTools: BoolOn(loadAllTools), workGuide: workGuide == nil || *workGuide,
-		dashboards: BoolOn(dashboards), todosV2: todosV2 == nil || *todosV2, ownerReplyApproval: BoolOn(ownerReplyApproval),
+		dashboards: BoolOn(dashboards), todosV2: todosV2, ownerReplyApproval: BoolOn(ownerReplyApproval),
 		tasksKernel: tasksKernel, settingsV2: settingsV2, waitUntil: waitUntil, machine: machine, main: main, mainMachine: mainMachine,
 		background: background, backgroundMachine: backgroundMachine, leaders: leaderSet,
 	}

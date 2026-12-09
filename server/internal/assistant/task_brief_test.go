@@ -71,12 +71,12 @@ func TestTaskPlanRequiresABrief(t *testing.T) {
 	}
 }
 
-func TestTaskBriefContractAcrossTodoModes(t *testing.T) {
-	t.Run("memory", func(t *testing.T) { testTaskBriefContractAcrossTodoModes(t, nil) })
-	t.Run("postgres", func(t *testing.T) { testTaskBriefContractAcrossTodoModes(t, todoTestDB(t)) })
+func TestTaskBriefContractWithSavedLabsPreferences(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { testTaskBriefContractWithSavedLabsPreferences(t, nil) })
+	t.Run("postgres", func(t *testing.T) { testTaskBriefContractWithSavedLabsPreferences(t, todoTestDB(t)) })
 }
 
-func testTaskBriefContractAcrossTodoModes(t *testing.T, store Store) {
+func testTaskBriefContractWithSavedLabsPreferences(t *testing.T, store Store) {
 	t.Helper()
 	s, _, _ := briefServiceOn(t, store, "prepare the weekly report")
 	ctx := t.Context()
@@ -127,9 +127,6 @@ func testTaskBriefContractAcrossTodoModes(t *testing.T, store Store) {
 	setTodosV2Enabled(t, s, false)
 	for _, on := range []bool{false, true} {
 		setTodosV2Enabled(t, s, on)
-		if s.settings(ctx).todosV2On() != on {
-			t.Fatalf("todos_v2 did not switch to %t", on)
-		}
 		raw, err := s.todoView(ctx, todo.ID)
 		if err != nil {
 			t.Fatal(err)

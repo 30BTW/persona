@@ -302,8 +302,8 @@ func TestTodosV2CausalTrace_EndToEndChronologicalSynthesis(t *testing.T) {
 	}
 }
 
-func TestTodosV2CausalTrace_GateAndNotFound(t *testing.T) {
-	// todos_v2=false returns 409 Conflict with zero side effects.
+func TestTodosV2CausalTrace_FoundAndNotFound(t *testing.T) {
+	// The trace is available with a saved Labs opt-out.
 	sOff, _, _ := newCausalTraceTestEnv(t, false)
 	sOff.todos.mu.Lock()
 	sOff.todos.loaded = true
@@ -313,8 +313,8 @@ func TestTodosV2CausalTrace_GateAndNotFound(t *testing.T) {
 	sOff.todos.mu.Unlock()
 
 	wOff := getCausalTrace(sOff, "todo_gate", nil)
-	if wOff.Code != http.StatusConflict {
-		t.Fatalf("expected 409 Conflict when todos_v2=false, got %d: %s", wOff.Code, wOff.Body.String())
+	if wOff.Code != http.StatusOK {
+		t.Fatalf("expected 200 with a saved opt-out, got %d: %s", wOff.Code, wOff.Body.String())
 	}
 
 	// Unknown todo under todos_v2=true returns 404 todo_not_found.

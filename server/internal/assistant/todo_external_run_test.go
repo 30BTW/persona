@@ -294,18 +294,13 @@ func TestTodoExternalRunReviewRefreshesAfterStoredUnlink(t *testing.T) {
 	}
 }
 
-func TestTodoExternalRunV2GateAndTool(t *testing.T) {
+func TestTodoExternalRunToolWithSavedOptOut(t *testing.T) {
 	s, _, _ := briefService(t, "External run feature gate")
 	setTodosV2Enabled(t, s, false)
 	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Gated"}); bad {
 		t.Fatal(out)
 	}
 	todo, _ := todoByTitle(s, "Gated")
-	if w := serve(s, http.MethodPut, "/api/v1/todos/"+todo.ID+"/external-run",
-		externalRunBody("workflow", "run-gated", assistantwire.TodoExternalRunStatusRunning, time.Now().UTC())); w.Code != http.StatusConflict {
-		t.Fatalf("v2 off accepted a link: %d %s", w.Code, w.Body.String())
-	}
-	setTodosV2Enabled(t, s, true)
 	if !externalRunToolAdvertised(t, s) {
 		t.Fatal("todo_external_run is not advertised with todos_v2")
 	}
@@ -338,7 +333,7 @@ func TestTodoExternalRunDBConflictIs409(t *testing.T) {
 	}
 }
 
-func TestTodoExternalRunRollbackIgnoresRun(t *testing.T) {
+func TestTodoExternalRunKeepsProjectionWithSavedOptOut(t *testing.T) {
 	s, _, _ := briefService(t, "Roll back the external-run feature")
 	setTodosV2Enabled(t, s, true)
 	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Rollback"}); bad {
@@ -357,14 +352,8 @@ func TestTodoExternalRunRollbackIgnoresRun(t *testing.T) {
 	setTodosV2Enabled(t, s, false)
 
 	list := listForExternalRun(t, s)
-	if len(list.Todos) != 1 || list.Todos[0].View.Section != assistantwire.TodoListSectionTodo || list.Counts.InProgress != 0 {
-		t.Fatalf("rolled-back projection = %+v", list)
-	}
-	if tr := triageTodo(listedTodo{Todo: got}, nil, time.Now(), time.Time{}, time.UTC, false); tr.Section != triageOther || tr.Rule != ruleRest {
-		t.Fatalf("rolled-back triage = %+v", tr)
-	}
-	if last := triageLastActivity(listedTodo{Todo: got}, nil, time.Time{}, false); last.Equal(runAt) {
-		t.Fatalf("legacy last activity used the external run: %v", last)
+	if len(list.Todos) != 1 || list.Todos[0].View.Section != assistantwire.TodoListSectionWorking || list.Counts.InProgress != 1 {
+		t.Fatalf("projection with saved opt-out = %+v", list)
 	}
 	if last := triageLastActivity(listedTodo{Todo: got}, nil, time.Time{}, true); !last.Equal(runAt) {
 		t.Fatalf("v2 last activity ignored the external run: %v", last)
@@ -374,9 +363,6 @@ func TestTodoExternalRunRollbackIgnoresRun(t *testing.T) {
 	}
 	if !todoHasWork(got, true) {
 		t.Fatal("v2 todoHasWork ignored the external run")
-	}
-	if s.todoCompleteNeedsConfirm(context.Background(), got, "") {
-		t.Fatal("rolled-back completion confirmation counted the external run")
 	}
 }
 
@@ -591,66 +577,52 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 }
 
 func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
-	for _, pause := range []string{"reporter stopped", "todos v2 and Task Kernel off"} {
-		t.Run(pause, func(t *testing.T) {
-			ctx := t.Context()
-			store := &externalRunRelayFault{DB: todoTestDB(t)}
-			s, todo, at := externalRunFollowUpFixture(t, overrideDB(store.DB, store))
-			store.blocked.Store(true)
-			route := "/api/v1/todos/" + todo.ID + "/external-run"
-			body := externalRunBody("workflow", "run-follow-up", assistantwire.TodoExternalRunStatusFailed, at.Add(time.Second))
-			if w := serve(s, http.MethodPut, route, body); w.Code != http.StatusOK || !store.hit.Load() {
-				t.Fatalf("terminal PUT: %d %s, relay fault was hit: %t", w.Code, w.Body.String(), store.hit.Load())
-			}
-			current := todoNow(s, todo.ID)
-			if current.ExternalRun == nil {
-				t.Fatal("the terminal binding was not committed")
-			}
-			g, ok := externalRunFailureSignal(current, *current.ExternalRun)
-			if !ok {
-				t.Fatal("the failed run has no follow-up")
-			}
-			key := todoruntime.NewKey(todo.ID, g.Key, todoruntime.ExternalRunFollowUp())
-			requireTodoDeliveryState(t, s, key, todoruntime.Queued())
+	ctx := t.Context()
+	store := &externalRunRelayFault{DB: todoTestDB(t)}
+	s, todo, at := externalRunFollowUpFixture(t, overrideDB(store.DB, store))
+	store.blocked.Store(true)
+	route := "/api/v1/todos/" + todo.ID + "/external-run"
+	body := externalRunBody("workflow", "run-follow-up", assistantwire.TodoExternalRunStatusFailed, at.Add(time.Second))
+	if w := serve(s, http.MethodPut, route, body); w.Code != http.StatusOK || !store.hit.Load() {
+		t.Fatalf("terminal PUT: %d %s, relay fault was hit: %t", w.Code, w.Body.String(), store.hit.Load())
+	}
+	current := todoNow(s, todo.ID)
+	if current.ExternalRun == nil {
+		t.Fatal("the terminal binding was not committed")
+	}
+	g, ok := externalRunFailureSignal(current, *current.ExternalRun)
+	if !ok {
+		t.Fatal("the failed run has no follow-up")
+	}
+	key := todoruntime.NewKey(todo.ID, g.Key, todoruntime.ExternalRunFollowUp())
+	requireTodoDeliveryState(t, s, key, todoruntime.Queued())
 
-			if pause == "reporter stopped" {
-				s.markReporter(ctx, "server", todo.Origin)
-				if w := serve(s, http.MethodPost, "/api/v1/assistant/conversations/"+todo.Origin+"/stop", ""); w.Code != http.StatusOK {
-					t.Fatalf("stop: %d %s", w.Code, w.Body.String())
-				}
-			} else { // either one keeps external runs supervised; Task Kernel is on by default (#25291)
-				setSettings(t, s, func(v *Settings) { v.TodosV2 = new(false); v.TasksKernel.state = labsOff })
-			}
-			simulateSupervisionRestart(t, s)
-			store.blocked.Store(false)
-			restarted, _, _ := briefServiceOn(t, overrideDB(store.DB, store), "Resume the release")
-			quietDigest(restarted)
-			// The fake hub seeds fresh settings on construction; restore the flags for this pause.
-			setSettings(t, restarted, func(v *Settings) { v.TodosV2 = new(pause == "reporter stopped"); v.TasksKernel.state = labsOff })
-			if pause == "reporter stopped" && !restarted.reporterStopped(ctx, todo.Origin) {
-				t.Fatal("the reporting conversation did not stay stopped across restart")
-			}
-			if err := restarted.replayTodoOutbox(ctx); err != nil {
-				t.Fatal(err)
-			}
-			requireTodoDeliveryState(t, restarted, key, todoruntime.Queued())
-			if _, found := storedSupervisePending(t, restarted)[g.id()]; found {
-				t.Fatal("the follow-up reached the relay while paused")
-			}
+	s.markReporter(ctx, "server", todo.Origin)
+	if w := serve(s, http.MethodPost, "/api/v1/assistant/conversations/"+todo.Origin+"/stop", ""); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body.String())
+	}
+	simulateSupervisionRestart(t, s)
+	store.blocked.Store(false)
+	restarted, _, _ := briefServiceOn(t, overrideDB(store.DB, store), "Resume the release")
+	quietDigest(restarted)
+	if !restarted.reporterStopped(ctx, todo.Origin) {
+		t.Fatal("the reporting conversation did not stay stopped across restart")
+	}
+	if err := restarted.replayTodoOutbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireTodoDeliveryState(t, restarted, key, todoruntime.Queued())
+	if _, found := storedSupervisePending(t, restarted)[g.id()]; found {
+		t.Fatal("the follow-up reached the relay while paused")
+	}
 
-			if pause == "reporter stopped" {
-				restarted.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: todo.Origin})
-			} else {
-				setTodosV2Enabled(t, restarted, true)
-			}
-			if err := restarted.replayTodoOutbox(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if pending, found := storedSupervisePending(t, restarted)[g.id()]; !found ||
-				pending.Key != g.Key || len(pending.Deliveries) != 1 || pending.Deliveries[0] != key {
-				t.Fatalf("the original follow-up did not resume: %+v", pending)
-			}
-		})
+	restarted.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: todo.Origin})
+	if err := restarted.replayTodoOutbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pending, found := storedSupervisePending(t, restarted)[g.id()]; !found ||
+		pending.Key != g.Key || len(pending.Deliveries) != 1 || pending.Deliveries[0] != key {
+		t.Fatalf("the original follow-up did not resume: %+v", pending)
 	}
 }
 

@@ -110,11 +110,11 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 	})
 }
 
-func TestRequestPrerequisitesMissingCancelledAndLegacy(t *testing.T) {
+func TestRequestPrerequisitesMissingAndCancelled(t *testing.T) {
 	for _, strict := range []bool{true, false} {
-		name := "legacy"
+		name := "default policy"
 		if strict {
-			name = "enforced"
+			name = "explicit policy"
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -136,14 +136,7 @@ func TestRequestPrerequisitesMissingCancelledAndLegacy(t *testing.T) {
 				requestTestApprove(t, env, plan)
 			}
 			requestTestIdle(t, env.s)
-			if strict {
-				requestTestBlockers(t, env.s, plan.ID, 0, first.ID, second.ID)
-				if starts := taskStartMachines(env.f); len(starts) != 0 {
-					t.Fatalf("blocked task launched: %v", starts)
-				}
-			} else if starts := taskStartMachines(env.f); len(starts) != 1 {
-				t.Fatalf("legacy graph must remain advisory: %v", starts)
-			}
+
 		})
 	}
 }

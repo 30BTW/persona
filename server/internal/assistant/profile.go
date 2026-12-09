@@ -228,13 +228,12 @@ type Settings struct {
 	ConversationTopicsContext *bool `json:"conversation_topics_context,omitempty"`
 	// ConversationTopicsAuto enables automatic topic organization after settled turns. An unset preference is off.
 	ConversationTopicsAuto *bool `json:"conversation_topics_auto,omitempty"`
-	// TasksKernel enables the Task Kernel (#19908). Unset defaults to on. Explicit false opts out.
+	// TasksKernel retains the old Labs preference for binary rollback.
 	TasksKernel labsPreference `json:"tasks_kernel,omitzero"`
 	// SettingsV2 enables the new Settings layout (#23334). An unset preference defaults to on.
 	// An explicit false opts out.
 	SettingsV2 labsPreference `json:"settings_v2,omitzero"`
-	// TodosV2 enables the unified New To-dos & Tasks experience (#14538, #14584). An unset preference defaults to on.
-	// An explicit false opts out.
+	// TodosV2 retains the old Labs preference for binary rollback.
 	TodosV2 *bool `json:"todos_v2,omitempty"`
 	// RestartAutoResume resumes only supervised sessions proven interrupted by a manager or node restart.
 	// nil is off (the default). It is independent of todos_v2; when both are on this stricter path is used.
@@ -607,8 +606,8 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	}
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
-		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.TodosV2, v.OwnerReplyApproval,
-			v.tasksKernelOn(), v.settingsV2On(), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
+		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
+			v.todosV2On(), v.tasksKernelOn(), v.settingsV2On(), v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
 	before := mcpSettings(v)
@@ -679,10 +678,10 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 	return v.memoryExtensionStandingBytes()
 }
 
-func (v Settings) workGuideOn() bool   { return v.WorkGuide == nil || *v.WorkGuide }
-func (v Settings) todosV2On() bool     { return v.TodosV2 == nil || *v.TodosV2 }
-func (v Settings) tasksKernelOn() bool { return v.TasksKernel.state != labsOff }
-func (v Settings) settingsV2On() bool  { return v.SettingsV2.state != labsOff }
+func (v Settings) workGuideOn() bool  { return v.WorkGuide == nil || *v.WorkGuide }
+func (Settings) todosV2On() bool      { return true }
+func (Settings) tasksKernelOn() bool  { return true }
+func (v Settings) settingsV2On() bool { return v.SettingsV2.state != labsOff }
 
 func (v Settings) hasTaskWorkspaceSettings() bool {
 	return len(v.Leaders) > 0 || string(v.OwnerWordsTriageEnabled) == "true" ||

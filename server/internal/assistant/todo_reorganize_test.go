@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -213,41 +211,8 @@ func TestTodoReorganizeIncludeChildrenSubtreeAndTransferSupervision(t *testing.T
 	}
 }
 
-func TestTodoReorganizeTodosV2LosslessRollback(t *testing.T) {
-	s, _, _ := briefService(t, "Reorganize todos under todos_v2 and roll back losslessly")
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		if w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body)); w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
-	getTodos := func() (map[string]map[string]any, map[string]any) {
-		t.Helper()
-		r := httptest.NewRequest("GET", "/api/v1/todos", nil)
-		r.Header.Set(RoleHeader, "full")
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		var payload struct {
-			Todos  []map[string]any `json:"todos"`
-			Counts map[string]any   `json:"counts"`
-		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &payload) != nil {
-			t.Fatalf("GET /api/v1/todos: code=%d body=%s", w.Code, w.Body.String())
-		}
-		byID := make(map[string]map[string]any, len(payload.Todos))
-		for _, item := range payload.Todos {
-			id, _ := item["id"].(string)
-			byID[id] = item
-		}
-		return byID, payload.Counts
-	}
-	stable := func(v any) any {
-		m := maps.Clone(v.(map[string]any))
-		delete(m, "next_change_at")
-		delete(m, "rank")
-		return m
-	}
+func TestTodoReorganizePreservesAgentAndSupervisor(t *testing.T) {
+	s, _, _ := briefService(t, "Reorganize a task without disrupting its Agent")
 	ctx := context.Background()
 	parent := mustCreateReorgTodo(t, s, "Parent initiative", "", "", "", "", nil)
 	child := mustCreateReorgTodo(t, s, "Child task", "", "conv1", "plan_1", "", nil)
@@ -259,23 +224,8 @@ func TestTodoReorganizeTodosV2LosslessRollback(t *testing.T) {
 	}
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"dir_alpha"} })
 	mustReorgOK(t, s, fmt.Sprintf(`{"ids":[%q],"part_of":%q,"direction_id":"dir_alpha"}`, child.ID, parent.ID), "reorganize")
-	onRows, onCounts := getTodos()
-	setTodosV2(false, true)
-	if off := reorganizeRequest(s, "full", fmt.Sprintf(`{"ids":[%q],"direction_id":"dir_other"}`, child.ID)); off.Code != http.StatusConflict {
-		t.Fatalf("reorganize with todos_v2 off: %d %s", off.Code, off.Body.String())
-	}
-	offRows, offCounts := getTodos()
-	if len(offRows) != len(onRows) || !reflect.DeepEqual(offCounts, onCounts) {
-		t.Fatalf("rollback changed rows/counts: %d/%d %v/%v", len(offRows), len(onRows), offCounts, onCounts)
-	}
-	for id, onRow := range onRows {
-		if offRow, ok := offRows[id]; !ok || !reflect.DeepEqual(stable(offRow["view"]), stable(onRow["view"])) {
-			t.Fatalf("todo %s view changed on rollback", id)
-		}
-	}
-	setTodosV2(true, false)
 	if got, ok := s.todoNow(child.ID); !ok || got.PartOf != parent.ID || got.DirectionID != "dir_alpha" || got.Origin != "conv1" ||
 		got.Supervision == nil || got.Supervision.Supervisor != "conv1" || len(got.Agents) != 1 || got.Agents[0].SessionID != "sess_live" || got.Agents[0].ReleasedAt != nil {
-		t.Fatalf("child state lost after re-enable: ok=%v %+v", ok, got)
+		t.Fatalf("child state lost after reorganization: ok=%v %+v", ok, got)
 	}
 }

@@ -100,13 +100,10 @@ func TestInboxTaskRoutes(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	store := repositorystore.New(database)
-	setup := func(kernel bool) *assistant.Service {
-		t.Helper()
-		if err := store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": kernel, "leaders": []string{"dir_example"}}); err != nil {
-			t.Fatal(err)
-		}
-		return assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	if err := store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": false, "leaders": []string{"dir_example"}}); err != nil {
+		t.Fatal(err)
 	}
+	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	now := time.Now().UTC()
 	past := now.Add(-72 * time.Hour)
 	pr := w.ExternalRef{Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "example/project"},
@@ -135,8 +132,6 @@ func TestInboxTaskRoutes(t *testing.T) {
 	const taskPath = "/api/v1/tasks/todo_parent"
 	const linkPath = taskPath + "/inbox-items"
 	selection := w.TaskInboxLinkInput{Items: []w.TaskInboxSelection{{ID: "review-one"}, {ID: "review-two"}, {ID: "local-note"}}, MarkDone: true, ForwardOnce: true}
-	request[struct{}](t, setup(false), "POST", linkPath, "full", selection, 409)
-	svc := setup(true)
 	request[struct{}](t, svc, "POST", linkPath, "read", selection, 403)
 	request[struct{}](t, svc, "POST", "/api/v1/tasks/todo_personal/inbox-items", "full", selection, 404)
 	stale := w.TaskInboxLinkInput{Items: []w.TaskInboxSelection{{ID: "review-one"}, {ID: "review-two", Version: "stale"}}}

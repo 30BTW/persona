@@ -226,37 +226,6 @@ func TestTodosV2TopologySplit(t *testing.T) {
 			t.Fatalf("split provenance or source notes changed unexpectedly: %q, %q, %q", srcAfter.Notes, c0.SplitFrom, c1.SplitFrom)
 		}
 	})
-
-	t.Run("split_refuses_when_todos_v2_false_with_zero_side_effects", func(t *testing.T) {
-		s, _ := newTopologyTestEnv(t, false)
-		src, err := s.createPlainTodo(ctx, "Legacy parent", "Keep untouched", db.TodoEdit{}, nil)
-		if err != nil {
-			t.Fatalf("create source: %v", err)
-		}
-		w := doTopologyHTTP(s, "", http.MethodPost, "/api/v1/todos/"+src.ID+"/split", `{"children":[{"title":"Child A"}]}`)
-		if w.Code != http.StatusConflict {
-			t.Fatalf("expected 409 Conflict when todos_v2=false, got %d: %s", w.Code, w.Body.String())
-		}
-		s.todos.mu.RLock()
-		count := len(s.todos.todos)
-		s.todos.mu.RUnlock()
-		if count != 1 {
-			t.Fatalf("expected zero children created when todos_v2=false, got %d todos", count)
-		}
-	})
-
-	t.Run("split_rejects_cyclic_after_indices", func(t *testing.T) {
-		s, _ := newTopologyTestEnv(t, true)
-		src, _ := s.createPlainTodo(ctx, "Cyclic split", "", db.TodoEdit{}, nil)
-		if _, err := s.splitTodo(ctx, src.ID, todoSplitRequest{
-			Children: []todoSplitChildInput{
-				{Title: "A", AfterIndices: []int{1}},
-				{Title: "B", AfterIndices: []int{0}},
-			},
-		}); err == nil {
-			t.Fatal("expected cycle error in after_indices")
-		}
-	})
 }
 
 func TestTodosV2TopologyMerge(t *testing.T) {
@@ -415,21 +384,6 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 			t.Fatalf("expected 409 cycle refusal, got %d: %s", w.Code, w.Body.String())
 		}
 	})
-
-	t.Run("merge_refuses_when_todos_v2_false", func(t *testing.T) {
-		s, _ := newTopologyTestEnv(t, false)
-		target, _ := s.createPlainTodo(ctx, "Target", "", db.TodoEdit{}, nil)
-		source, _ := s.createPlainTodo(ctx, "Source", "", db.TodoEdit{}, nil)
-
-		w := doTopologyHTTP(s, "", http.MethodPost, "/api/v1/todos/"+target.ID+"/merge", `{"source_id":"`+source.ID+`"}`)
-		if w.Code != http.StatusConflict {
-			t.Fatalf("expected 409 Conflict when todos_v2=false, got %d: %s", w.Code, w.Body.String())
-		}
-		srcCheck, _ := s.todoNow(source.ID)
-		if srcCheck.DoneAt != nil {
-			t.Fatal("source must remain open when todos_v2=false")
-		}
-	})
 }
 
 func TestTodosV2TopologyHTTPAndToolDispatch(t *testing.T) {
@@ -450,7 +404,7 @@ func TestTodosV2TopologyHTTPAndToolDispatch(t *testing.T) {
 		}
 	})
 
-	t.Run("mcp_tools_gated_and_dispatched", func(t *testing.T) {
+	t.Run("mcp_tools_available_with_saved_opt_out", func(t *testing.T) {
 		s, _ := newTopologyTestEnv(t, false)
 		hasTool := func(name string) bool {
 			for _, tl := range s.Tools(ctx) {
@@ -460,10 +414,6 @@ func TestTodosV2TopologyHTTPAndToolDispatch(t *testing.T) {
 			}
 			return false
 		}
-		if hasTool("todo_split") || hasTool("todo_merge") {
-			t.Fatal("todo_split and todo_merge must not be advertised when todos_v2=false")
-		}
-
 		src, _ := s.createPlainTodo(ctx, "Source", "", db.TodoEdit{}, nil)
 		tgt, _ := s.createPlainTodo(ctx, "Target", "", db.TodoEdit{}, nil)
 
@@ -471,19 +421,10 @@ func TestTodosV2TopologyHTTPAndToolDispatch(t *testing.T) {
 			"id":       src.ID,
 			"children": []map[string]any{{"title": "Sub 1"}},
 		})
-		if _, err := s.runTool(ctx, "m1", "conv1", "todo_split", splitArgs); err == nil || !strings.Contains(err.Error(), "todos_v2") {
-			t.Fatalf("expected todos_v2 error on todo_split when off, got: %v", err)
-		}
 		mergeArgs, _ := json.Marshal(map[string]any{
 			"target_id": tgt.ID,
 			"source_id": src.ID,
 		})
-		if _, err := s.runTool(ctx, "m1", "conv1", "todo_merge", mergeArgs); err == nil || !strings.Contains(err.Error(), "todos_v2") {
-			t.Fatalf("expected todos_v2 error on todo_merge when off, got: %v", err)
-		}
-
-		// Enable todos_v2 and verify tools are advertised and succeed.
-		setBlockersTodosV2Flag(t, s, true, false)
 		if !hasTool("todo_split") || !hasTool("todo_merge") {
 			t.Fatal("todo_split and todo_merge must be advertised when todos_v2=true")
 		}

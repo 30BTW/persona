@@ -31,16 +31,15 @@ func TestTodosV2SettingsBroadcastOnlyAfterEffectiveChanges(t *testing.T) {
 		event bool
 	}{
 		{`{"todos_v2":false,"expected_todos_v2":false}`, http.StatusConflict, false},
-		{`{"todos_v2":false,"expected_todos_v2":true}`, http.StatusOK, true},
+		{`{"todos_v2":false,"expected_todos_v2":true}`, http.StatusConflict, false},
 		{`{"todos_v2_fold_children":true,"todos_v2_can_wait_sla_hours":48}`, http.StatusOK, false},
-		{`{"todos_v2":true,"expected_todos_v2":false}`, http.StatusOK, true},
+		{`{"todos_v2":true,"expected_todos_v2":true}`, http.StatusOK, false},
 		{`{"todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":72}`, http.StatusOK, true},
 		{`{"todos_v2_auto_seen":"off","todos_v2_fold_children":false}`, http.StatusOK, true},
 		{`{"todos_v2_quiet_hours":"22:00-08:00"}`, http.StatusOK, true},
 		{`{"todos_v2_digest_window_minutes":60}`, http.StatusOK, true},
 		{`{"todos_v2_digest_window_minutes":60}`, http.StatusOK, false},
 		{`{"recent_task_chats":true}`, http.StatusOK, false},
-		{`{"todos_v2":false,"expected_todos_v2":true}`, http.StatusOK, true},
 		{`{"todos_v2":true}`, http.StatusInternalServerError, false},
 	} {
 		if tc.code == http.StatusInternalServerError {
@@ -223,22 +222,6 @@ func TestTodosV2AttentionPushGateQuietHoursAndImmunity(t *testing.T) {
 	now := time.Date(2026, 11, 26, 23, 15, 0, 0, shanghai)
 	s.setTodosV2AttentionClock(func() time.Time { return now })
 
-	// 1. todos_v2=false completely bypasses quiet hours and digest window.
-	nBypass := Notification{Kind: NotifyPush, SessionID: "s1", Level: assistantwire.LevelP1}
-	s.applyTodosV2PushAttention(ctx, &nBypass)
-	if nBypass.Level != assistantwire.LevelP1 {
-		t.Fatalf("todos_v2=false should bypass, got level=%q", nBypass.Level)
-	}
-
-	// Enable todos_v2=true.
-	on := true
-	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		v.TodosV2 = &on
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	// 2. Inside overnight quiet hours: routine P1 and unset level downgrade to LevelP2.
 	if _, err := s.pushResult(ctx, Notification{SessionID: "s1", Title: "Routine", Level: assistantwire.LevelP1}); err != nil {
 		t.Fatal(err)
@@ -370,20 +353,6 @@ func TestTodosV2AttentionDecisionGroups(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
 		return w
-	}
-
-	// 1. Gated under todos_v2=true: returns 409 Conflict when disabled.
-	if w := getGroups(); w.Code != http.StatusConflict {
-		t.Fatalf("GET /api/v1/todos/decisions/groups with todos_v2=false: status=%d body=%s, want 409", w.Code, w.Body.String())
-	}
-
-	// Enable todos_v2=true.
-	on := true
-	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		v.TodosV2 = &on
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 
 	now := time.Now().UTC()

@@ -4,8 +4,6 @@ package assistant
 
 import (
 	"context"
-	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +14,6 @@ import (
 
 func TestSupervisePendingReviewNudgeTodosV2(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
-	setTodosV2Enabled(t, s, false)
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
@@ -36,21 +33,6 @@ func TestSupervisePendingReviewNudgeTodosV2(t *testing.T) {
 		}
 		p := s.todoProjectionOf(ctx, list, at)
 		return p.byID()[todo.ID], p.counts()
-	}
-
-	// With todos_v2 off there is no review_nudge, and the legacy projection stays just_finished.
-	legacyView, legacyCounts := projectAt(since.Add(3 * time.Hour))
-	if legacyView.Section != assistantwire.TodoListSectionJustFinished || legacyCounts.NeedsYou != 0 {
-		t.Fatalf("legacy projection = %+v counts=%+v", legacyView, legacyCounts)
-	}
-	s.superviseWatch(ctx, since.Add(3*time.Hour))
-	if slices.Contains(pendingKinds(s, todo.ID), sigReviewNudge) {
-		t.Fatalf("todos_v2=false emitted %s: %v", sigReviewNudge, pendingKinds(s, todo.ID))
-	}
-
-	// Enable todos_v2 via the settings endpoint.
-	if w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2":true,"expected_todos_v2":false}`); w.Code != http.StatusOK {
-		t.Fatalf("enable todos_v2: code=%d body=%s", w.Code, w.Body.String())
 	}
 
 	// < 2h: stays in working, no nudge yet.
@@ -98,12 +80,4 @@ func TestSupervisePendingReviewNudgeTodosV2(t *testing.T) {
 		t.Fatalf("todos_v2 >24h should not queue %s after escalation: %v", sigReviewNudge, pendingKinds(s, todo.ID))
 	}
 
-	// Turning todos_v2 back off immediately restores the exact legacy projection.
-	if w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2":false,"expected_todos_v2":true}`); w.Code != http.StatusOK {
-		t.Fatalf("disable todos_v2: code=%d body=%s", w.Code, w.Body.String())
-	}
-	afterRollback, rollbackCounts := projectAt(since.Add(3 * time.Hour))
-	if !reflect.DeepEqual(afterRollback, legacyView) || !reflect.DeepEqual(rollbackCounts, legacyCounts) {
-		t.Fatalf("rollback mismatch:\ngot:  %+v %+v\nwant: %+v %+v", afterRollback, rollbackCounts, legacyView, legacyCounts)
-	}
 }

@@ -174,30 +174,3 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 		t.Fatalf("expected 1 immediate sweep (%d queries) on single DELETE unblock, got %d", perSweep, gotSweeps)
 	}
 }
-
-func TestTodosV2BlockerConsistencyFlagOffNoSideEffects(t *testing.T) {
-	st := newCountingBlockerQueueStore()
-	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, st)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	s.briefsOptional = true
-
-	setTodosV2Enabled(t, s, false)
-	ctx := context.Background()
-	td := mustCreateTodo(t, ctx, s, "Flag off task", "No side effects")
-
-	w := doBlockerHTTP(s, http.MethodDelete, "/api/v1/todos/"+td.ID+"/blockers/blk_any", "full", "")
-	if w.Code != http.StatusConflict {
-		t.Fatalf("expected 409 when todos_v2=false, got %d body=%s", w.Code, w.Body.String())
-	}
-	sum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{
-		URL:   "https://github.com/example/repo/pull/42",
-		State: "merged",
-	})
-	if err != nil || sum.Evaluated != 0 || len(sum.UnblockedTodoIDs) != 0 {
-		t.Fatalf("expected zero-op reconcile when todos_v2=false, got sum=%+v err=%v", sum, err)
-	}
-	if got := st.sweeps.Load(); got != 0 {
-		t.Fatalf("expected 0 sweeps when todos_v2=false, got %d", got)
-	}
-}

@@ -42,7 +42,9 @@ func todoViewRows(t *testing.T, e *todoEnv) (plain, worked, closed, failed strin
 	plain, worked, closed, failed = e.create("Water the roses").ID, e.create("Prune the hedge").ID, e.create("Order compost").ID,
 		e.create("Book the ferry").ID
 	e.must("PUT", "/api/v1/todos/"+worked+"/agents/server/s1", "")
-	e.must("PATCH", "/api/v1/todos/"+closed, `{"done":true}`)
+	if done, err := e.s.reviewDoneTodoWithSupervision(t.Context(), closed, "Reviewed the delivery", true, nil, true); err != nil || !done {
+		t.Fatalf("accept delivery: closed=%v err=%v", done, err)
+	}
 	if err := e.s.failTodo(context.Background(), failed, "The computer is offline"); err != nil {
 		t.Fatal(err)
 	}

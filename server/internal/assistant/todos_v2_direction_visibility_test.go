@@ -121,34 +121,6 @@ func TestTodosV2DirectionVisibilityHTTPListPaginatedAndSingle(t *testing.T) {
 			t.Fatalf("decode %s: %v", path, err)
 		}
 	}
-	assertNoEffectiveDirectionKeys := func(label string, rawItems ...json.RawMessage) {
-		t.Helper()
-		for _, raw := range rawItems {
-			var obj map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &obj); err != nil {
-				t.Fatalf("%s: decode item: %v", label, err)
-			}
-			for _, k := range []string{"effective_direction_id", "effective_direction_name"} {
-				if _, has := obj[k]; has {
-					t.Fatalf("%s: unexpected %s in %s", label, k, string(raw))
-				}
-			}
-		}
-	}
-	var offList, offPaged struct {
-		Todos []json.RawMessage `json:"todos"`
-	}
-	var offSingle, rbSingle struct {
-		Todo json.RawMessage `json:"todo"`
-	}
-	getJSON("/api/v1/todos", &offList)
-	assertNoEffectiveDirectionKeys("todos_v2=false full list", offList.Todos...)
-	getJSON("/api/v1/todos?limit=3", &offPaged)
-	assertNoEffectiveDirectionKeys("todos_v2=false paged", offPaged.Todos...)
-	getJSON("/api/v1/todos/"+inheritedChildID, &offSingle)
-	assertNoEffectiveDirectionKeys("todos_v2=false single", offSingle.Todo)
-
-	setTodosV2Enabled(t, s, true)
 	type wantDir struct{ id, name string }
 	wantByID := map[string]wantDir{
 		explicitParentID: {"conv_lead_a", "Android parity"}, inheritedChildID: {"conv_lead_a", "Android parity"},
@@ -229,9 +201,6 @@ func TestTodosV2DirectionVisibilityHTTPListPaginatedAndSingle(t *testing.T) {
 		getJSON("/api/v1/todos/"+id, &single)
 		checkDir("GET /api/v1/todos", id, single.Todo)
 	}
-	setTodosV2Enabled(t, s, false)
-	getJSON("/api/v1/todos/"+inheritedChildID, &rbSingle)
-	assertNoEffectiveDirectionKeys("todos_v2 rollback single", rbSingle.Todo)
 }
 
 func TestTodosV2DirectionVisibilityTodoCreateAutoPopulate(t *testing.T) {

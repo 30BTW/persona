@@ -50,7 +50,7 @@ func TestSnapshotIsNowAndDoesNotWait(t *testing.T) {
 	})
 }
 
-func TestSnapshotTaskListHintFollowsTaskKernel(t *testing.T) {
+func TestSnapshotTaskListHintUsesGraduatedKernel(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	e.create("Review the plan")
 	s := e.s
@@ -62,7 +62,7 @@ func TestSnapshotTaskListHintFollowsTaskKernel(t *testing.T) {
 	}{
 		{"default", "开放任务", "task_list", labsPreference{}},
 		{"enabled", "开放任务", "task_list", labsPreference{state: labsOn}},
-		{"disabled", "开放待办", "todo_list", labsPreference{state: labsOff}},
+		{"saved opt-out", "开放任务", "task_list", labsPreference{state: labsOff}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setSettings(t, s, func(cfg *Settings) { cfg.TasksKernel = tc.setting })

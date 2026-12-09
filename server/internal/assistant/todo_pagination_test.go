@@ -279,13 +279,6 @@ func TestTodosV2FoldedMetadataIncludesClosedHistoryOutsideTheWindow(t *testing.T
 	if got := rows["todo_child"].ParentTitle; got != "Current goal" {
 		t.Errorf("folded child parent title = %q, want Current goal", got)
 	}
-	setTodosV2ForTest(t, s, false, true)
-	list = read()
-	if list.Board != nil || slices.ContainsFunc(list.Todos, func(row listedTodo) bool {
-		return row.ChildSummary != nil || row.ParentTitle != ""
-	}) {
-		t.Fatal("v2 metadata survived rolling back the flag")
-	}
 }
 
 func TestTodosClosedLimitBoundsClosedButKeepsOpenAndWholeListNumbers(t *testing.T) {

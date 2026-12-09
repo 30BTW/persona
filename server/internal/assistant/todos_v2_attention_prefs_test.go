@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -122,7 +121,7 @@ func TestTodosV2AttentionPrefsSettingsReadWriteAndValidation(t *testing.T) {
 	// Persist non-default values together with todos_v2=true and verify reload from store.
 	putRaw(`{"todos_v2":true,"expected_todos_v2":true,"todos_v2_auto_seen":"subtasks","todos_v2_pending_review_sla_hours":0,"todos_v2_can_wait_sla_hours":72,"todos_v2_fold_children":false}`, http.StatusOK)
 	// Stale expected_todos_v2 still returns 409 conflict cleanly.
-	putRaw(`{"todos_v2":false,"expected_todos_v2":false}`, http.StatusConflict)
+	putRaw(`{"todos_v2":true,"expected_todos_v2":false}`, http.StatusConflict)
 
 	reloaded := newServiceOn(t, f, st)
 	got := getView(reloaded)
@@ -159,11 +158,9 @@ func TestTodosV2AttentionPrefsAutoSeenModesAndUndo(t *testing.T) {
 		return td.ID
 	}
 
-	setPrefs := func(todosV2 bool, mode string) {
+	setPrefs := func(mode string) {
 		t.Helper()
 		if _, err := s.updateSettings(ctx, func(v *Settings) error {
-			on := todosV2
-			v.TodosV2 = &on
 			v.TodosV2AutoSeen = mode
 			return nil
 		}); err != nil {
@@ -177,21 +174,8 @@ func TestTodosV2AttentionPrefsAutoSeenModesAndUndo(t *testing.T) {
 	}
 	parentID := makeDoneTodo("Parent goal", "", db.AudienceHuman)
 
-	// 1. todos_v2=false bypasses auto-seen even when mode is all_autonomous.
-	setPrefs(false, "all_autonomous")
-	offTop := makeDoneTodo("Off top autonomous", "", db.AudienceAutonomous)
-	offSub := makeDoneTodo("Off sub autonomous", parentID, db.AudienceAutonomous)
-	autoSee(offTop)
-	autoSee(offSub)
-	if cur, _ := s.todoNow(offTop); cur.SeenAt != nil {
-		t.Fatalf("todos_v2=false unexpectedly auto-saw top task")
-	}
-	if cur, _ := s.todoNow(offSub); cur.SeenAt != nil {
-		t.Fatalf("todos_v2=false unexpectedly auto-saw subtask")
-	}
-
 	// 2. todos_v2=true, mode="off": neither top-level nor subtask is auto-seen.
-	setPrefs(true, "off")
+	setPrefs("off")
 	modeOffTop := makeDoneTodo("Mode off top", "", db.AudienceAutonomous)
 	modeOffSub := makeDoneTodo("Mode off sub", parentID, db.AudienceAutonomous)
 	autoSee(modeOffTop)
@@ -204,7 +188,7 @@ func TestTodosV2AttentionPrefsAutoSeenModesAndUndo(t *testing.T) {
 	}
 
 	// 3. todos_v2=true, mode="subtasks": only part_of autonomous subtasks are auto-seen.
-	setPrefs(true, "subtasks")
+	setPrefs("subtasks")
 	subModeTop := makeDoneTodo("Subtasks mode top autonomous", "", db.AudienceAutonomous)
 	subModeChild := makeDoneTodo("Subtasks mode child autonomous", parentID, db.AudienceAutonomous)
 	subModeHumanChild := makeDoneTodo("Subtasks mode child human", parentID, db.AudienceHuman)
@@ -233,7 +217,7 @@ func TestTodosV2AttentionPrefsAutoSeenModesAndUndo(t *testing.T) {
 
 	// 4. todos_v2=true, mode="all_autonomous": both top-level and subtask autonomous are auto-seen,
 	// while AutoSeenUndone still blocks re-auto-seeing.
-	setPrefs(true, "all_autonomous")
+	setPrefs("all_autonomous")
 	allModeTop := makeDoneTodo("All mode top autonomous", "", db.AudienceAutonomous)
 	allModeChild := makeDoneTodo("All mode child autonomous", parentID, db.AudienceAutonomous)
 	autoSee(allModeTop)
@@ -317,12 +301,10 @@ func TestTodosV2AttentionPrefsPendingReviewSLA(t *testing.T) {
 	}
 	s.todos.mu.Unlock()
 
-	setSLA := func(v2 bool, hours int) {
+	setSLA := func(hours int) {
 		t.Helper()
 		if _, err := s.updateSettings(ctx, func(v *Settings) error {
-			on := v2
 			h := hours
-			v.TodosV2 = &on
 			v.TodosV2PendingReviewSLAHours = &h
 			return nil
 		}); err != nil {
@@ -340,30 +322,20 @@ func TestTodosV2AttentionPrefsPendingReviewSLA(t *testing.T) {
 	}
 
 	// 15h old pending_review:
-	// - todos_v2=false (even with SLA=12 saved) -> legacy just_finished
-	setSLA(false, 12)
-	if got := sectionOf(); got != assistantwire.TodoListSectionJustFinished {
-		t.Fatalf("todos_v2=false 15h pending_review section = %q, want just_finished", got)
-	}
 	// - todos_v2=true, SLA=24 -> working
-	setSLA(true, 24)
+	setSLA(24)
 	if got := sectionOf(); got != assistantwire.TodoListSectionWorking {
 		t.Fatalf("todos_v2=true SLA=24 15h pending_review section = %q, want working", got)
 	}
 	// - todos_v2=true, SLA=12 -> needs_you
-	setSLA(true, 12)
+	setSLA(12)
 	if got := sectionOf(); got != assistantwire.TodoListSectionNeedsYou {
 		t.Fatalf("todos_v2=true SLA=12 15h pending_review section = %q, want needs_you", got)
 	}
 	// - todos_v2=true, SLA=0 -> needs_you immediately
-	setSLA(true, 0)
+	setSLA(0)
 	if got := sectionOf(); got != assistantwire.TodoListSectionNeedsYou {
 		t.Fatalf("todos_v2=true SLA=0 pending_review section = %q, want needs_you", got)
-	}
-	// - todos_v2=false rollback -> legacy just_finished
-	setSLA(false, 0)
-	if got := sectionOf(); got != assistantwire.TodoListSectionJustFinished {
-		t.Fatalf("rollback todos_v2=false pending_review section = %q, want just_finished", got)
 	}
 }
 
@@ -440,12 +412,10 @@ func TestTodosV2AttentionPrefsCanWaitSLA(t *testing.T) {
 		}},
 	}}
 
-	setSLA := func(v2 bool, hours int) {
+	setSLA := func(hours int) {
 		t.Helper()
 		if _, err := s.updateSettings(ctx, func(v *Settings) error {
-			on := v2
 			h := hours
-			v.TodosV2 = &on
 			v.TodosV2CanWaitSLAHours = &h
 			return nil
 		}); err != nil {
@@ -461,25 +431,19 @@ func TestTodosV2AttentionPrefsCanWaitSLA(t *testing.T) {
 	}
 
 	// 30h old can_wait decision:
-	// - todos_v2=false (even with SLA=24 saved) -> stays can_wait
-	setSLA(false, 24)
-	checkView(true)
 	// - todos_v2=true, SLA=48 -> stays can_wait
-	setSLA(true, 48)
+	setSLA(48)
 	checkView(true)
 	// - todos_v2=true, SLA=24 -> loses deferred urgency
-	setSLA(true, 24)
+	setSLA(24)
 	checkView(false)
 	// - todos_v2=true, SLA=0 -> never escalates (can_wait)
-	setSLA(true, 0)
-	checkView(true)
-	// - todos_v2=false rollback -> stays can_wait
-	setSLA(false, 24)
+	setSLA(0)
 	checkView(true)
 }
 
-func TestTodosV2AttentionPrefsFoldChildrenAndRollback(t *testing.T) {
-	s, _, _ := briefService(t, "Board projection fold_children preference and rollback")
+func TestTodosV2AttentionPrefsFoldChildrenWithSavedOptOut(t *testing.T) {
+	s, _, _ := briefService(t, "Board projection fold_children preference")
 	setTodosV2Enabled(t, s, false)
 
 	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Fold Pref"}); bad {
@@ -507,26 +471,11 @@ func TestTodosV2AttentionPrefsFoldChildrenAndRollback(t *testing.T) {
 	s.todos.todos[childBlocked.ID].StartError = "launch error"
 	s.todos.mu.Unlock()
 
-	// Save non-default preferences while todos_v2 is still OFF: legacy response must stay untouched.
+	// Save non-default preferences with a saved Labs opt-out.
 	w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2_fold_children":false,"todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":24,"todos_v2_auto_seen":"off"}`)
 	if w.Code != http.StatusOK {
-		t.Fatalf("PUT prefs while off: code=%d body=%s", w.Code, w.Body.String())
+		t.Fatalf("PUT prefs: code=%d body=%s", w.Code, w.Body.String())
 	}
-	baselineResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if baselineResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos baseline: code=%d body=%s", baselineResp.Code, baselineResp.Body.String())
-	}
-	baselineBytes := append([]byte(nil), baselineResp.Body.Bytes()...)
-	var baselineRaw map[string]json.RawMessage
-	if err := json.Unmarshal(baselineBytes, &baselineRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, hasBoard := baselineRaw["board"]; hasBoard {
-		t.Fatalf("todos_v2=false must omit board even when prefs are set")
-	}
-
-	// Enable todos_v2=true with fold_children=false -> all 3 open todos appear flat.
-	setTodosV2ForTest(t, s, true, false)
 	flatResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
 	if flatResp.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/todos flat: code=%d body=%s", flatResp.Code, flatResp.Body.String())
@@ -594,20 +543,8 @@ func TestTodosV2AttentionPrefsFoldChildrenAndRollback(t *testing.T) {
 		t.Fatalf("fold_children=true did not fold %s under %s: %+v", childQuiet.ID, goal.ID, foldedPayload.Board.StatusGroups[0].Entries)
 	}
 
-	// Rollback todos_v2=false -> exact byte-for-byte match with baseline.
-	setTodosV2ForTest(t, s, false, true)
-	rollbackResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if rollbackResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos rollback: code=%d body=%s", rollbackResp.Code, rollbackResp.Body.String())
-	}
-	if !bytes.Equal(rollbackResp.Body.Bytes(), baselineBytes) {
-		t.Fatalf("rollback bytes diverged from baseline:\ngot:  %s\nwant: %s", rollbackResp.Body.String(), string(baselineBytes))
-	}
-
-	// Re-enable todos_v2=true -> saved preferences survive intact.
-	setTodosV2ForTest(t, s, true, false)
 	_, afterView := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
 	if !afterView.TodosV2 || afterView.TodosV2AutoSeen != "off" || afterView.TodosV2PendingReviewSLAHours != 12 || afterView.TodosV2CanWaitSLAHours != 24 || !afterView.TodosV2FoldChildren {
-		t.Fatalf("re-enabled preferences mismatch: %+v", afterView)
+		t.Fatalf("saved preferences mismatch: %+v", afterView)
 	}
 }

@@ -56,44 +56,6 @@ func TestTodoBlockerReadinessRejectsUnavailablePrerequisites(t *testing.T) {
 	}
 }
 
-func TestTodosV2BlockersBypassWhenFlagOff(t *testing.T) {
-	st := newMemBlockerStore()
-	s, _ := newQuietServiceOn(t, st)
-	setTodosV2Enabled(t, s, false)
-	ctx := context.Background()
-
-	task := mustCreateTodo(t, ctx, s, "Wait on external PR", "")
-
-	// addTodoBlocker must bypass with zero DB writes when todos_v2=false.
-	row, err := s.AddTodoBlocker(ctx, task.ID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/50", "")
-	if err != nil || row != nil {
-		t.Fatalf("todos_v2=false addTodoBlocker = (%+v, %v), want (nil, nil)", row, err)
-	}
-	if active, _ := st.ListActiveTodoBlockers(ctx); len(active) != 0 {
-		t.Fatalf("todos_v2=false wrote blockers to store: %+v", active)
-	}
-
-	// Even if a blocker already exists in storage, reconcilePersistedTodoBlockers and sharedActiveTodoBlockerGroups must bypass.
-	mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
-		ID: "blk_preexisting", TodoID: task.ID, Kind: todoBlockerKindPRMerged,
-		TargetRef: "https://github.com/example/repo/pull/50",
-	})
-	woke := false
-	s.setTodoBlockerUnblockedHook(func(_ context.Context, _ string) { woke = true })
-
-	summary, err := s.reconcilePersistedTodoBlockers(ctx, "")
-	if err != nil {
-		t.Fatalf("reconcilePersistedTodoBlockers off: %v", err)
-	}
-	if len(summary.ResolvedIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 || woke {
-		t.Fatalf("todos_v2=false reconciled unexpectedly: summary=%+v woke=%v", summary, woke)
-	}
-	shared, err := s.sharedActiveTodoBlockerGroups(ctx)
-	if err != nil || len(shared) != 0 {
-		t.Fatalf("todos_v2=false sharedActiveTodoBlockerGroups = (%+v, %v), want empty", shared, err)
-	}
-}
-
 func TestTodosV2BlockersExternalPRAutoWakeAndSharedAggregation(t *testing.T) {
 	st := newMemBlockerStore()
 	s, _ := newQuietServiceOn(t, st)

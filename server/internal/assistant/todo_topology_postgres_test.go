@@ -391,7 +391,7 @@ func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
 		rows[1].State != db.TodoBlockerStateActive || rows[1].ID == before.ID {
 		t.Fatalf("editing After reused an old wait: %+v, %v", rows, err)
 	}
-	setBlockersTodosV2Flag(t, e.s, false, true)
+	setTodosV2Enabled(t, e.s, false)
 	durable := mustTodoRow(t, ctx, st.DB, publish.ID)
 	if !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
 		t.Fatalf("v1 After does not match the canonical binding: %+v", durable)
@@ -435,11 +435,10 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 		t.Fatal(err)
 	}
 	requireDirection(second)
-	setBlockersTodosV2Flag(t, e.s, false, true)
+	setTodosV2Enabled(t, e.s, false)
 	requireDirection(second)
 	e.must(http.MethodPatch, "/api/v1/todos/"+task.ID, `{"direction_id":""}`)
 	requireDirection("")
-	setBlockersTodosV2Flag(t, e.s, true, false)
 	restarted := newServiceOn(t, e.f, st)
 	row, ok, err := restarted.viewedTodo(ctx, task.ID)
 	if err != nil || !ok || row.PartOf != parent.ID || row.EffectiveDirectionID != "" {

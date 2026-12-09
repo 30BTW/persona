@@ -5,10 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,77 +20,53 @@ func TestCoreTaskToolLoading(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001"}
-		v.ToolFolding = ptr(false) // exact legacy eager/deferred sets are asserted below
+		v.ToolFolding = ptr(false) // exercise DeferLoading marks
+		v.TasksKernel.state = labsOff
 	})
-	discover := func(ctx context.Context, session, revision string) ([]proto.Tool, string) {
+	discover := func(ctx context.Context, session string) []proto.Tool {
 		t.Helper()
-		in, err := json.Marshal(map[string]any{"assistant": true, "session_id": session, "revision": revision})
+		in, err := json.Marshal(map[string]any{"assistant": true, "session_id": session})
 		if err != nil {
 			t.Fatal(err)
 		}
 		list := visibilityDiscovery(t, s, ctx, string(in))
-		return list.Tools, list.Revision
-	}
-	setKernel := func(body string) {
-		t.Helper()
-		w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", body)
-		if w.Code != http.StatusOK {
-			t.Fatalf("update Task Kernel: %d %s", w.Code, w.Body)
-		}
+		return list.Tools
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	main, revision := discover(ctx, "main0001", "")
-	leader, _ := discover(ctx, "lead0001", "")
-	setKernel(`{"tasks_kernel":false}`)
-	beforeMain, next := discover(ctx, "main0001", revision)
-	beforeLeader, _ := discover(ctx, "lead0001", "")
-	for _, name := range []string{"task_get", "task_list"} {
-		if toolListed(beforeMain, name) || toolListed(beforeLeader, name) || s.isOwnTool(ctx, name) {
-			t.Fatalf("%s is visible with Task Kernel off", name)
-		}
-	}
-
-	setKernel(`{"tasks_kernel":null}`)
-	resetMain, resetRevision := discover(ctx, "main0001", next)
-	resetLeader, _ := discover(ctx, "lead0001", "")
-	if next == revision || resetRevision == next || !reflect.DeepEqual(resetMain, main) || !reflect.DeepEqual(resetLeader, leader) {
-		t.Fatal("opting out and resetting did not refresh and restore the default tool catalogs")
-	}
+	main, leader := discover(ctx, "main0001"), discover(ctx, "lead0001")
 	for _, name := range toolfold.TaskKernelToolNames {
-		if !toolListed(main, name) || !s.isOwnTool(ctx, name) {
+		if !toolListed(main, name) || !toolListed(leader, name) || !s.isOwnTool(ctx, name) {
 			t.Errorf("Task Kernel tool %s is unavailable", name)
 		}
 	}
-	newEager := []string{"task_create", "task_get", "task_list", "task_update"}
-	newDeferred := []string{"agent_archive", "agent_supervise", "agent_transfer", "direction_name",
+	taskEager := []string{"task_create", "task_get", "task_list", "task_update"}
+	taskDeferred := []string{"agent_archive", "agent_supervise", "agent_transfer", "direction_name",
 		"task_scope", "todo_get", "todo_list", "todo_update", "todo_create"}
 	for _, tc := range []struct {
 		role        string
-		before, on  []proto.Tool
+		tools       []proto.Tool
 		legacyEager []string
 	}{
-		{"main", beforeMain, main, toolfold.LegacyCoreTools},
-		{"leader", beforeLeader, leader, slices.Concat(toolfold.LegacyCoreTools, toolfold.LegacyLeaderCoreTools)},
+		{"main", main, toolfold.LegacyCoreTools},
+		{"leader", leader, slices.Concat(toolfold.LegacyCoreTools, toolfold.LegacyLeaderCoreTools)},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			var want []string
-			for _, tool := range tc.before {
-				eager := slices.Contains(tc.legacyEager, tool.Name) && tool.Name != toolfold.SettingsToolName // Settings v2 (#25006)
-				if tool.DeferLoading == eager {
-					t.Errorf("Task Kernel off: %s deferred=%v", tool.Name, tool.DeferLoading)
-				}
-				if !toolListed(tc.on, tool.Name) || (strings.HasPrefix(tool.Name, "todo_") && !s.isOwnTool(ctx, tool.Name)) {
-					t.Errorf("legacy tool %s is unavailable", tool.Name)
-				}
-				if eager && !slices.Contains(newDeferred, tool.Name) {
+			for _, tool := range tc.tools {
+				if slices.Contains(tc.legacyEager, tool.Name) && tool.Name != toolfold.SettingsToolName && !slices.Contains(taskDeferred, tool.Name) {
 					want = append(want, tool.Name)
 				}
 			}
-			want = append(want, newEager...)
+			for _, name := range []string{"todo_create", "todo_get", "todo_list", "todo_update"} {
+				if !toolListed(tc.tools, name) || !s.isOwnTool(ctx, name) {
+					t.Errorf("legacy tool %s is unavailable", name)
+				}
+			}
+			want = append(want, taskEager...)
 			slices.Sort(want)
 			var got []string
-			for _, tool := range tc.on {
+			for _, tool := range tc.tools {
 				if !tool.DeferLoading {
 					got = append(got, tool.Name)
 				}
@@ -101,12 +74,6 @@ func TestCoreTaskToolLoading(t *testing.T) {
 			slices.Sort(got)
 			if !slices.Equal(got, want) {
 				t.Errorf("Task Kernel on: eager tools = %v, want %v", got, want)
-			}
-			// Measure the complete eager definitions, including their schemas.
-			beforeBytes, onBytes := eagerToolBytes(t, tc.before), eagerToolBytes(t, tc.on)
-			t.Logf("eager definitions: %d -> %d JSON bytes", beforeBytes, onBytes)
-			if onBytes >= beforeBytes {
-				t.Errorf("eager definitions grew: %d -> %d bytes", beforeBytes, onBytes)
 			}
 		})
 	}
@@ -119,7 +86,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 		}
 	}
 	setSettings(t, s, func(v *Settings) { v.LoadAllTools = ptr(true) })
-	full, _ := discover(ctx, "main0001", "")
+	full := discover(ctx, "main0001")
 	for _, tool := range full {
 		if tool.DeferLoading {
 			t.Errorf("load_all_tools deferred %s", tool.Name)
@@ -128,14 +95,4 @@ func TestCoreTaskToolLoading(t *testing.T) {
 	if len(full) != len(main) || !toolListed(full, "task_list") || !toolListed(full, "todo_create") {
 		t.Fatal("load_all_tools changed the visible inventory")
 	}
-}
-
-func eagerToolBytes(t *testing.T, tools []proto.Tool) int {
-	t.Helper()
-	eager := slices.DeleteFunc(slices.Clone(tools), func(tool proto.Tool) bool { return tool.DeferLoading })
-	raw, err := json.Marshal(eager)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(raw)
 }

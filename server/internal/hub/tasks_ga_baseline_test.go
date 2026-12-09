@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Exercise the same ID on two Managers before any list or owner lookup, including a replacement waiting for its snapshot.
@@ -110,36 +112,80 @@ func TestTasksGAMixedManagerColdReads(t *testing.T) {
 	})
 }
 
-// The published Integrations graduation and the live To-dos CAS supply the HTTP contract for the Tasks cutover.
 func TestTasksGASettingsConflictEnvelope(t *testing.T) {
 	const id = assistantwire.AssistantID
+	const saved = `{"integrations_v2":false,"todos_v2":false,"tasks_kernel":false,"timezone":"UTC","main":"current-main"}`
 	store := &settingsStore{vals: map[string][]byte{
-		"assistant": []byte(`{"integrations_v2":false,"todos_v2":true,"timezone":"UTC","main":"current-main"}`),
+		"assistant":         []byte(saved),
+		"assistant.origins": []byte(`{"another-conversation":{"origin":"user","ext":"example-extension"}}`),
 	}}
-	var broadcasts int
-	bus := settingsRecordingHub{permissionTestHub{assistantLink{newTestHub(t)}}, func(assistantwire.SettingsChangedEvent) { broadcasts++ }}
+	bus := &tasksGASettingsHub{permissionTestHub: permissionTestHub{assistantLink{newTestHub(t)}}}
 	svc := assistant.New(assistant.Options{ID: id, Hub: bus, Store: func() assistant.Store { return store }})
+	request := func(method, patch string, lang i18n.Lang) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/v1/assistant", strings.NewReader(patch)).WithContext(t.Context())
+		r.Header.Set(ManagerHeader, id)
+		r.Header.Set(assistantwire.RoleHeader, "full")
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(langRecorder{w, lang}, r)
+		return w
+	}
+	t.Run("GET advertises both flags even when stored off", func(t *testing.T) {
+		w := request(http.MethodGet, "", i18n.En)
+		var view struct {
+			TodosV2     bool `json:"todos_v2"`
+			TasksKernel bool `json:"tasks_kernel"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || w.Code != http.StatusOK || !view.TodosV2 || !view.TasksKernel {
+			t.Fatalf("GET: HTTP %d, flags %+v, decode %v", w.Code, view, err)
+		}
+	})
 	for _, tc := range []struct{ name, patch, code string }{
-		{"graduated off wins over stale expectation", `{"integrations_v2":false,"expected_integrations_v2":false,"launcher":"codex","main":"another-conversation","timezone":"Asia/Tokyo"}`, "integrations_v2_graduated"},
-		{"stale graduated setting", `{"integrations_v2":true,"expected_integrations_v2":false,"timezone":"Asia/Tokyo"}`, "configuration_conflict"},
-		{"stale To-dos setting", `{"todos_v2":true,"expected_todos_v2":false,"timezone":"Asia/Tokyo"}`, "configuration_conflict"},
+		{"Integrations off before CAS", `"integrations_v2":false,"expected_integrations_v2":false,"todos_v2":true,"expected_todos_v2":false`, "integrations_v2_graduated"},
+		{"Integrations stale", `"integrations_v2":true,"expected_integrations_v2":false`, "configuration_conflict"},
+		{"To-dos off", `"todos_v2":false`, "todos_v2_graduated"},
+		{"Task Kernel off", `"tasks_kernel":false`, "tasks_kernel_graduated"},
+		{"To-dos off before CAS", `"todos_v2":false,"expected_todos_v2":false,"tasks_kernel":true,"expected_tasks_kernel":false`, "todos_v2_graduated"},
+		{"Task Kernel off before CAS", `"tasks_kernel":false,"expected_tasks_kernel":false,"todos_v2":true,"expected_todos_v2":false`, "tasks_kernel_graduated"},
+		{"To-dos stale", `"todos_v2":true,"expected_todos_v2":false`, "configuration_conflict"},
+		{"Task Kernel stale", `"tasks_kernel":true,"expected_tasks_kernel":false`, "configuration_conflict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(tc.patch))
-			r.Header.Set(ManagerHeader, id)
-			r.Header.Set(assistantwire.RoleHeader, "full")
-			w := httptest.NewRecorder()
-			svc.ServeHTTP(w, r)
-			var failure struct {
-				Code  string `json:"code"`
-				Error string `json:"error"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &failure); err != nil || w.Code != http.StatusConflict || failure.Code != tc.code || failure.Error == "" {
-				t.Fatalf("HTTP %d %s, want 409 with code %q and an error message (decode: %v)", w.Code, w.Body, tc.code, err)
+			patch := `{` + tc.patch + `,"launcher":"claude","main":"another-conversation","timezone":"Asia/Tokyo"}`
+			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+				w := request(http.MethodPut, patch, lang)
+				var failure struct {
+					Code  string `json:"code"`
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &failure); err != nil || w.Code != http.StatusConflict || failure.Code != tc.code || failure.Error == "" {
+					t.Fatalf("%s: HTTP %d %s, want 409 with code %q and an error message (decode: %v)", lang, w.Code, w.Body, tc.code, err)
+				}
+				if strings.HasSuffix(tc.code, "_graduated") {
+					key := "assistant-profile." + tc.code
+					if want := i18n.T(lang, key); want == key || failure.Error != want {
+						t.Errorf("%s error = %q, want %q", lang, failure.Error, want)
+					}
+				}
 			}
 		})
 	}
-	if store.puts != 0 || broadcasts != 0 {
-		t.Fatalf("rejected patches made %d writes and %d settings broadcasts", store.puts, broadcasts)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.puts != 0 || string(store.vals["assistant"]) != saved || bus.broadcasts.Load() != 0 || bus.snapshots.Load() != 0 {
+		t.Fatalf("rejected patches made %d writes, %d broadcasts and %d snapshots", store.puts, bus.broadcasts.Load(), bus.snapshots.Load())
 	}
+}
+
+type tasksGASettingsHub struct {
+	permissionTestHub
+	broadcasts, snapshots atomic.Int32
+}
+
+func (h *tasksGASettingsHub) Broadcast(context.Context, assistantwire.Broadcast) {
+	h.broadcasts.Add(1)
+}
+
+func (h *tasksGASettingsHub) Snapshot(context.Context, assistantwire.Snapshot) (assistantwire.SnapshotResult, error) {
+	h.snapshots.Add(1)
+	return assistantwire.SnapshotResult{}, nil
 }

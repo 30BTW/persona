@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -560,23 +559,23 @@ func TestTodosV2BoardProjectionSidebarTree(t *testing.T) {
 	}
 }
 
-func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
+func TestTodosV2BoardProjectionHTTPWithSavedOptOut(t *testing.T) {
 	s, _, _ := briefService(t, "Board projection HTTP test")
 	setTodosV2Enabled(t, s, false)
 	// todo_create takes only a direction_id that names a current direction (#25905).
 	setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha") })
 
-	// Empty list: todos_v2=false omits board; todos_v2=true emits empty board.
+	// An empty list includes an empty board.
 	emptyOff := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
 	if emptyOff.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos (empty, off): %d %s", emptyOff.Code, emptyOff.Body.String())
+		t.Fatalf("GET /api/v1/todos (empty): %d %s", emptyOff.Code, emptyOff.Body.String())
 	}
 	var emptyOffMap map[string]json.RawMessage
 	if err := json.Unmarshal(emptyOff.Body.Bytes(), &emptyOffMap); err != nil {
-		t.Fatalf("decode empty off: %v", err)
+		t.Fatalf("decode empty list: %v", err)
 	}
-	if _, has := emptyOffMap["board"]; has {
-		t.Fatalf("todos_v2=false must omit board on empty list, got: %s", emptyOffMap["board"])
+	if _, has := emptyOffMap["board"]; !has {
+		t.Fatalf("empty list did not include the board: %s", emptyOff.Body)
 	}
 
 	// Create a goal with a folded child and a surfaced needs_you child.
@@ -607,22 +606,6 @@ func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 	s.todos.todos[childBlocked.ID].StartError = "agent failed to launch"
 	s.todos.mu.Unlock()
 
-	// 1. Baseline (todos_v2=false): board must be omitted.
-	baselineResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if baselineResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos baseline: %d %s", baselineResp.Code, baselineResp.Body.String())
-	}
-	baselineBytes := append([]byte(nil), baselineResp.Body.Bytes()...)
-	var baselineTop map[string]json.RawMessage
-	if err := json.Unmarshal(baselineBytes, &baselineTop); err != nil {
-		t.Fatalf("decode baseline: %v", err)
-	}
-	if _, has := baselineTop["board"]; has {
-		t.Fatalf("baseline todos_v2=false must omit board, got: %s", baselineTop["board"])
-	}
-
-	// 2. Enable todos_v2=true: board must be emitted with exact folding, surfacing, direction group, and sidebar tree.
-	setTodosV2ForTest(t, s, true, false)
 	onResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
 	if onResp.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/todos on: %d %s", onResp.Code, onResp.Body.String())
@@ -635,7 +618,7 @@ func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 		t.Fatalf("decode on payload: %v", err)
 	}
 	if onPayload.Board == nil {
-		t.Fatal("todos_v2=true expected non-nil board in GET /api/v1/todos")
+		t.Fatal("expected non-nil board in GET /api/v1/todos")
 	}
 	b := onPayload.Board
 	// Both the goal and its blocking child surface in Needs you. The list and board totals count their goal once.
@@ -674,16 +657,6 @@ func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 	}
 	if len(b.SidebarTree) != 2 {
 		t.Fatalf("sidebar_tree = %+v, want 2 visible open nodes", b.SidebarTree)
-	}
-
-	// 3. Rollback todos_v2=false: response must omit board and match baseline byte-for-byte.
-	setTodosV2ForTest(t, s, false, true)
-	rollbackResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if rollbackResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos rollback: %d %s", rollbackResp.Code, rollbackResp.Body.String())
-	}
-	if !bytes.Equal(rollbackResp.Body.Bytes(), baselineBytes) {
-		t.Fatalf("todos_v2 rollback GET /api/v1/todos bytes diverged from baseline:\ngot:  %s\nwant: %s", rollbackResp.Body.String(), string(baselineBytes))
 	}
 }
 

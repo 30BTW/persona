@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing.T) {
+func TestTodoReadinessPostgresProtectsApprovedPRWaitWithSavedOptOut(t *testing.T) {
 	database := todoTestDB(t)
 	s, f := workspaceQueueService(t, database)
 	ctx := t.Context()
@@ -41,17 +41,17 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing
 		t.Fatalf("persisted blockers = %+v, %v", rows, err)
 	}
 
-	setBlockersTodosV2Flag(t, s, false, true)
+	setTodosV2Enabled(t, s, false)
 	s.sweepAdmissionQueue(ctx)
 	s.startPlanTask(plan.ID, plan.Conversation, 0, task, false)
-	waitFor(t, "rollback queue sweep to settle", func() bool { return s.taskStarting.Load() == 0 })
+	waitFor(t, "queue sweep to settle", func() bool { return s.taskStarting.Load() == 0 })
 	reloaded, err := s.loadPlan(ctx, plan.ID)
 	if err != nil || reloaded.Tasks[0].Queue == nil || len(f.started()) != 0 {
-		t.Fatalf("rollback released an active PR blocker: plan=%+v starts=%d err=%v", reloaded, len(f.started()), err)
+		t.Fatalf("queue sweep released an active PR blocker: plan=%+v starts=%d err=%v", reloaded, len(f.started()), err)
 	}
 	row, ok, err := s.viewedTodo(ctx, task.TodoID)
-	if err != nil || !ok || row.Wait == nil || row.Wait.URL != prURL || len(row.ActiveBlockers) != 0 {
-		t.Fatalf("rollback hid the approved wait or exposed Labs fields: wait=%+v blockers=%+v, %v", row.Wait, row.ActiveBlockers, err)
+	if err != nil || !ok || row.Wait == nil || row.Wait.URL != prURL || len(row.ActiveBlockers) != 1 {
+		t.Fatalf("expected the durable PR wait and its blocker: wait=%+v blockers=%+v, %v", row.Wait, row.ActiveBlockers, err)
 	}
 	if err := s.applyPRStatus(ctx, Todo{}, TodoPRStatus{URL: prURL, State: "merged", CheckedAt: s.todoViewNow()}); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -50,7 +49,7 @@ func TestTodosV2SettingsLifecycle(t *testing.T) {
 	put(s.managerIdentity(), "read", `{"todos_v2":false}`, http.StatusForbidden)
 
 	// An older client expecting off gets a conflict against the unset preference.
-	conflictBody := put(s.managerIdentity(), "full", `{"todos_v2":false,"expected_todos_v2":false}`, http.StatusConflict)
+	conflictBody := put(s.managerIdentity(), "full", `{"todos_v2":true,"expected_todos_v2":false}`, http.StatusConflict)
 	var errResp struct {
 		Code string `json:"code"`
 	}
@@ -65,55 +64,14 @@ func TestTodosV2SettingsLifecycle(t *testing.T) {
 		t.Fatalf("GET after conflict: %d %s", w.Code, w.Body.String())
 	}
 
-	setTodosV2ForTest(t, s, false, true)
-	w, state = permissionSettingsRequest(t, s, "GET", "/api/v1/assistant", s.managerIdentity(), "full", "")
-	if w.Code != http.StatusOK || state.TodosV2 || state.SettingsRevision == "" || state.SettingsRevision == defaultRevision {
-		t.Fatalf("GET after rollback: %d %s", w.Code, w.Body.String())
-	}
-
-	// Toggling performs zero destructive migration on existing to-dos.
+	// A rejected patch leaves existing to-dos intact.
 	after, ok := todoByTitle(s, "Release checklist")
 	if !ok || !reflect.DeepEqual(after, item) {
 		t.Fatalf("setting change mutated saved to-do: got %+v, want %+v", after, item)
 	}
 }
 
-func TestTodosV2PersistsForSelectedManager(t *testing.T) {
-	st := &memStore{}
-	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, st)
-	s.id = "example-manager"
-
-	setTodosV2ForTest(t, s, false, true)
-	w, view := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.id, "full", `{"timezone":"UTC"}`)
-	if w.Code != http.StatusOK || view.TodosV2 {
-		t.Fatalf("sparse PUT lost opt-out: %d %s", w.Code, w.Body.String())
-	}
-
-	reloaded := newServiceOn(t, f, st)
-	reloaded.id = s.id
-	w, view = permissionSettingsRequest(t, reloaded, "GET", "/api/v1/assistant", s.id, "full", "")
-	if w.Code != http.StatusOK || view.Manager != s.id || view.TodosV2 {
-		t.Fatalf("lost manager opt-out on reload: %d %s", w.Code, w.Body.String())
-	}
-	if settings, ok := reloaded.savedSettings(t.Context()); !ok || settings.TodosV2 == nil || *settings.TodosV2 {
-		t.Fatal("opt-out was not saved as explicit false")
-	}
-
-	setTodosV2ForTest(t, reloaded, true, false)
-	reloadedOn := newServiceOn(t, f, st)
-	reloadedOn.id = s.id
-	w, view = permissionSettingsRequest(t, reloadedOn, "GET", "/api/v1/assistant", s.id, "full", "")
-	if w.Code != http.StatusOK || view.Manager != s.id || !view.TodosV2 {
-		t.Fatalf("lost re-enabled preference on reload: %d %s", w.Code, w.Body.String())
-	}
-}
-
-// TestTodosV2AudienceLosslessRollback verifies the full additive audience lifecycle (#14619):
-// todos_v2 off (baseline) -> enable todos_v2 -> write human/autonomous via HTTP API & MCP tools
-// (todo_create, todo_update, task_plan) -> disable todos_v2 -> assert zero data loss, untouched legacy
-// wire fields & identical projection/counts -> re-enable todos_v2 -> assert audience values survive intact.
-func TestTodosV2AudienceLosslessRollback(t *testing.T) {
+func TestTodosV2AudienceThroughCompatibilityRoutes(t *testing.T) {
 	s, _, _ := briefService(t, "Prepare the architecture memo and run CI cleanup")
 
 	req := func(s *Service, method, path, body string) *httptest.ResponseRecorder {
@@ -127,14 +85,6 @@ func TestTodosV2AudienceLosslessRollback(t *testing.T) {
 		return w
 	}
 
-	setTodosV2 := func(want bool, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
 	getTodos := func() (map[string]map[string]any, map[string]any) {
 		t.Helper()
 		w := req(s, "GET", "/api/v1/todos", "")
@@ -170,7 +120,7 @@ func TestTodosV2AudienceLosslessRollback(t *testing.T) {
 		return payload.Todo
 	}
 
-	// 1. Baseline with todos_v2=false: legacy to-do omits "audience" on the wire.
+	// Exercise a to-do with no explicit audience.
 	setTodosV2Enabled(t, s, false)
 	w := req(s, "POST", "/api/v1/todos", `{"title":"Legacy baseline item","notes":"created before todos_v2"}`)
 	if w.Code != http.StatusOK {
@@ -187,9 +137,6 @@ func TestTodosV2AudienceLosslessRollback(t *testing.T) {
 	if _, hasKey := beforeRows[legacyID]["audience"]; hasKey {
 		t.Fatalf("legacy todo should omit empty audience key on wire, got: %v", beforeRows[legacyID])
 	}
-
-	// 2. Enable todos_v2.
-	setTodosV2(true, false)
 
 	// 3a. HTTP POST with audience="human" and invalid audience rejection.
 	w = req(s, "POST", "/api/v1/todos", `{"title":"Bad audience","audience":"robot"}`)
@@ -287,60 +234,29 @@ func TestTodosV2AudienceLosslessRollback(t *testing.T) {
 	}
 
 	// Snapshot list, views, and counts while todos_v2=true.
-	onRows, onCounts := getTodos()
-	if len(onRows) != 5 {
-		t.Fatalf("expected 5 todos while todos_v2=true, got %d", len(onRows))
+	rows, _ := getTodos()
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 todos while todos_v2=true, got %d", len(rows))
 	}
 
-	// 4. Disable todos_v2 (rollback).
-	setTodosV2(false, true)
-
-	// 5. Assert zero data loss, identical projection/counts, untouched legacy wire fields, and clean single-item read.
-	offRows, offCounts := getTodos()
-	if len(offRows) != len(onRows) {
-		t.Fatalf("rollback changed todo count: off=%d on=%d", len(offRows), len(onRows))
-	}
-	if !reflect.DeepEqual(offCounts, onCounts) {
-		t.Fatalf("rollback changed counts: off=%v on=%v", offCounts, onCounts)
-	}
-	for id, onRow := range onRows {
-		offRow, exists := offRows[id]
-		if !exists {
-			t.Fatalf("todo %s lost after rollback", id)
-		}
-		// A time-derived cursor can move between two reads; compare placement and content, not that cursor or rank.
-		stable := func(v any) any {
-			m := maps.Clone(v.(map[string]any))
-			delete(m, "next_change_at")
-			delete(m, "rank")
-			return m
-		}
-		if !reflect.DeepEqual(stable(offRow["view"]), stable(onRow["view"])) {
-			t.Fatalf("todo %s view changed on rollback: off=%v on=%v", id, offRow["view"], onRow["view"])
-		}
+	for id, row := range rows {
 		for _, legacyKey := range []string{"id", "title", "notes", "created_at", "updated_at", "spaces", "agents", "quiet", "view"} {
-			if _, ok := offRow[legacyKey]; !ok {
-				t.Errorf("todo %s missing legacy wire key %q after rollback", id, legacyKey)
+			if _, ok := row[legacyKey]; !ok {
+				t.Errorf("todo %s missing legacy wire key %q", id, legacyKey)
 			}
 		}
 	}
-	if _, hasKey := offRows[legacyID]["audience"]; hasKey {
-		t.Fatalf("legacy todo unexpectedly gained audience key after rollback: %v", offRows[legacyID])
+	if _, hasKey := rows[legacyID]["audience"]; hasKey {
+		t.Fatalf("legacy todo unexpectedly gained audience key: %v", rows[legacyID])
 	}
-	if _, hasKey := offRows[mcpCleared.ID]["audience"]; hasKey {
-		t.Fatalf("cleared todo unexpectedly kept audience key after rollback: %v", offRows[mcpCleared.ID])
+	if _, hasKey := rows[mcpCleared.ID]["audience"]; hasKey {
+		t.Fatalf("cleared todo unexpectedly kept audience key: %v", rows[mcpCleared.ID])
 	}
 	singleHuman := getTodoItem(httpHumanID)
 	if singleHuman["audience"] != db.AudienceHuman {
 		t.Fatalf("GET /api/v1/todos/%s audience = %v, want %q", httpHumanID, singleHuman["audience"], db.AudienceHuman)
 	}
 
-	// 6. Re-enable todos_v2 and confirm all stored audience values remain intact.
-	setTodosV2(true, false)
-	reEnabledRows, reEnabledCounts := getTodos()
-	if !reflect.DeepEqual(reEnabledCounts, onCounts) {
-		t.Fatalf("counts changed after re-enable: got=%v want=%v", reEnabledCounts, onCounts)
-	}
 	wantAudience := map[string]string{
 		legacyID:       "",
 		mcpCleared.ID:  "",
@@ -351,23 +267,19 @@ func TestTodosV2AudienceLosslessRollback(t *testing.T) {
 	for id, want := range wantAudience {
 		td, ok := s.todoNow(id)
 		if !ok {
-			t.Fatalf("todo %s missing after re-enable", id)
+			t.Fatalf("todo %s missing", id)
 		}
 		if td.Audience != want {
-			t.Fatalf("todo %s audience after re-enable = %q, want %q", id, td.Audience, want)
+			t.Fatalf("todo %s audience = %q, want %q", id, td.Audience, want)
 		}
-		gotWire, _ := reEnabledRows[id]["audience"].(string)
+		gotWire, _ := rows[id]["audience"].(string)
 		if gotWire != want {
-			t.Fatalf("todo %s wire audience after re-enable = %q, want %q", id, gotWire, want)
+			t.Fatalf("todo %s wire audience = %q, want %q", id, gotWire, want)
 		}
-	}
-	// Ensure context-based read also sees todos_v2 enabled cleanly.
-	if !s.settings(context.Background()).todosV2On() {
-		t.Fatalf("expected todosV2On to be true after re-enable")
 	}
 }
 
-func TestTodosV2CriticalPathRankingAndRollback(t *testing.T) {
+func TestTodosV2CriticalPathRanking(t *testing.T) {
 	s, _, _ := briefService(t, "Critical path ranking regression")
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -411,14 +323,6 @@ func TestTodosV2CriticalPathRankingAndRollback(t *testing.T) {
 	}
 	s.todos.mu.Unlock()
 
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
 	getViews := func() map[string]assistantwire.TodoSummary {
 		t.Helper()
 		r := httptest.NewRequest("GET", "/api/v1/todos", nil)
@@ -446,35 +350,14 @@ func TestTodosV2CriticalPathRankingAndRollback(t *testing.T) {
 		return out
 	}
 
-	// With todos_v2 off, the older ask ranks ahead of the newer blocker.
-	setTodosV2Enabled(t, s, false)
-	legacyViews := getViews()
-	if legacyViews[older.ID].Section != assistantwire.TodoListSectionNeedsYou ||
-		legacyViews[blocker.ID].Section != assistantwire.TodoListSectionNeedsYou {
-		t.Fatalf("expected both in needs_you: older=%+v blocker=%+v", legacyViews[older.ID], legacyViews[blocker.ID])
-	}
-	if !(legacyViews[older.ID].Rank < legacyViews[blocker.ID].Rank) {
-		t.Fatalf("legacy order mismatch: older.rank=%d blocker.rank=%d",
-			legacyViews[older.ID].Rank, legacyViews[blocker.ID].Rank)
-	}
-
-	// Enable todos_v2: blocker (2 downstream open tasks) ranks ahead of older (0 downstream).
-	setTodosV2(true, false)
 	v2Views := getViews()
 	if !(v2Views[blocker.ID].Rank < v2Views[older.ID].Rank) {
 		t.Fatalf("todos_v2 critical-path order mismatch: blocker.rank=%d older.rank=%d",
 			v2Views[blocker.ID].Rank, v2Views[older.ID].Rank)
 	}
-
-	// Disable todos_v2: legacy order and views are restored instantaneously.
-	setTodosV2(false, true)
-	rollbackViews := getViews()
-	if !reflect.DeepEqual(rollbackViews, legacyViews) {
-		t.Fatalf("rollback views mismatch:\ngot:  %+v\nwant: %+v", rollbackViews, legacyViews)
-	}
 }
 
-func TestTodosV2SharedBlockersAndRollback(t *testing.T) {
+func TestTodosV2SharedBlockers(t *testing.T) {
 	s, _, _ := briefService(t, "Shared blockers aggregation and rollback")
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -550,14 +433,6 @@ func TestTodosV2SharedBlockersAndRollback(t *testing.T) {
 	})
 	s.todos.mu.Unlock()
 
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
 	getRawList := func() map[string]json.RawMessage {
 		t.Helper()
 		r := httptest.NewRequest("GET", "/api/v1/todos", nil)
@@ -574,15 +449,6 @@ func TestTodosV2SharedBlockersAndRollback(t *testing.T) {
 		return raw
 	}
 
-	// 1. With todos_v2 off, shared_blockers is omitted.
-	setTodosV2Enabled(t, s, false)
-	legacyRaw := getRawList()
-	if _, has := legacyRaw["shared_blockers"]; has {
-		t.Fatalf("todos_v2=false must omit shared_blockers key, got: %s", legacyRaw["shared_blockers"])
-	}
-
-	// 2. Enable todos_v2: shared_blockers returns exact deterministic groups (count >= 2 only).
-	setTodosV2(true, false)
 	v2Raw := getRawList()
 	rawBlockers, has := v2Raw["shared_blockers"]
 	if !has {
@@ -620,32 +486,12 @@ func TestTodosV2SharedBlockersAndRollback(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shared_blockers mismatch:\ngot:  %+v\nwant: %+v", got, want)
 	}
-
-	// 3. Disable todos_v2 (rollback): shared_blockers key is immediately omitted again.
-	setTodosV2(false, true)
-	rollbackRaw := getRawList()
-	if _, has := rollbackRaw["shared_blockers"]; has {
-		t.Fatalf("rollback to todos_v2=false must omit shared_blockers key, got: %s", rollbackRaw["shared_blockers"])
-	}
 }
 
-// TestTodosV2DirectionIDLosslessRollback verifies the full additive direction_id lifecycle (#14660):
-// todos_v2 off (baseline) -> enable todos_v2 -> write/change/clear direction_id on personal, working
-// supervised (with active agent), and completed to-dos via HTTP POST/PATCH and MCP todo_create/todo_update/task_plan
-// (asserting supervision.supervisor, active agents, and origin never change) -> disable todos_v2 ->
-// assert zero data loss and identical legacy projection/counts -> re-enable todos_v2 -> assert direction_id preserved.
-func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
+func TestTodosV2DirectionIDThroughCompatibilityRoutes(t *testing.T) {
 	s, _, _ := briefService(t, "Organize directions without interrupting running tasks")
 	req := func(method, path, body string) *httptest.ResponseRecorder { return doTodoHTTP(s, method, path, body) }
 
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
 	getTodos := func() (map[string]map[string]any, map[string]any) {
 		t.Helper()
 		w := req("GET", "/api/v1/todos", "")
@@ -681,7 +527,7 @@ func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 		return payload.Todo
 	}
 
-	// 1. Baseline with todos_v2=false: legacy to-do omits "direction_id" on the wire.
+	// Exercise a to-do with no explicit direction_id.
 	setTodosV2Enabled(t, s, false)
 	w := req("POST", "/api/v1/todos", `{"title":"Legacy baseline reminder","notes":"before todos_v2"}`)
 	if w.Code != http.StatusOK {
@@ -699,8 +545,6 @@ func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 		t.Fatalf("legacy todo should omit empty direction_id key on wire, got: %v", beforeRows[legacyID])
 	}
 
-	// 2. Enable todos_v2.
-	setTodosV2(true, false)
 	// todo_create, todo_update and task_plan take only a direction_id that names a current direction (#25905).
 	setSettings(t, s, func(v *Settings) {
 		v.Leaders = append(v.Leaders, "dir_mcp", "dir_running", "dir_running_final", "dir_done_final")
@@ -865,61 +709,30 @@ func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 	}
 
 	// Snapshot list, views, and counts while todos_v2=true.
-	onRows, onCounts := getTodos()
-	if len(onRows) != 5 {
-		t.Fatalf("expected 5 todos while todos_v2=true, got %d", len(onRows))
+	rows, _ := getTodos()
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 todos while todos_v2=true, got %d", len(rows))
 	}
 
-	// 4. Disable todos_v2 (rollback).
-	setTodosV2(false, true)
-
-	// 5. Assert zero data loss, identical projection/counts, untouched legacy wire fields, and clean single-item read.
-	offRows, offCounts := getTodos()
-	if len(offRows) != len(onRows) {
-		t.Fatalf("rollback changed todo count: off=%d on=%d", len(offRows), len(onRows))
-	}
-	if !reflect.DeepEqual(offCounts, onCounts) {
-		t.Fatalf("rollback changed counts: off=%v on=%v", offCounts, onCounts)
-	}
-	for id, onRow := range onRows {
-		offRow, exists := offRows[id]
-		if !exists {
-			t.Fatalf("todo %s lost after rollback", id)
-		}
-		// The time-derived cursor and rank can move between two reads; compare placement and content instead.
-		stable := func(v any) any {
-			m := maps.Clone(v.(map[string]any))
-			delete(m, "next_change_at")
-			delete(m, "rank")
-			return m
-		}
-		if !reflect.DeepEqual(stable(offRow["view"]), stable(onRow["view"])) {
-			t.Fatalf("todo %s view changed on rollback: off=%v on=%v", id, offRow["view"], onRow["view"])
-		}
+	for id, row := range rows {
 		for _, legacyKey := range []string{"id", "title", "notes", "created_at", "updated_at", "spaces", "agents", "quiet", "view"} {
-			if _, ok := offRow[legacyKey]; !ok {
-				t.Errorf("todo %s missing legacy wire key %q after rollback", id, legacyKey)
+			if _, ok := row[legacyKey]; !ok {
+				t.Errorf("todo %s missing legacy wire key %q", id, legacyKey)
 			}
 		}
 	}
-	if _, hasKey := offRows[legacyID]["direction_id"]; hasKey {
-		t.Fatalf("legacy todo unexpectedly gained direction_id key after rollback: %v", offRows[legacyID])
+	if _, hasKey := rows[legacyID]["direction_id"]; hasKey {
+		t.Fatalf("legacy todo unexpectedly gained direction_id key: %v", rows[legacyID])
 	}
-	if _, hasKey := offRows[mcpCleared.ID]["direction_id"]; hasKey {
-		t.Fatalf("cleared todo unexpectedly kept direction_id key after rollback: %v", offRows[mcpCleared.ID])
+	if _, hasKey := rows[mcpCleared.ID]["direction_id"]; hasKey {
+		t.Fatalf("cleared todo unexpectedly kept direction_id key: %v", rows[mcpCleared.ID])
 	}
 	singleWorking := getTodoItem(workingTodo.ID)
 	if singleWorking["direction_id"] != "dir_running_final" {
 		t.Fatalf("GET /api/v1/todos/%s direction_id = %v, want %q", workingTodo.ID, singleWorking["direction_id"], "dir_running_final")
 	}
-	assertWorkingUntouched("rollback off", "dir_running_final")
+	assertWorkingUntouched("after reads", "dir_running_final")
 
-	// 6. Re-enable todos_v2 and confirm all stored direction_id values remain intact.
-	setTodosV2(true, false)
-	reEnabledRows, reEnabledCounts := getTodos()
-	if !reflect.DeepEqual(reEnabledCounts, onCounts) {
-		t.Fatalf("counts changed after re-enable: got=%v want=%v", reEnabledCounts, onCounts)
-	}
 	wantDirection := map[string]string{
 		legacyID:       "",
 		mcpCleared.ID:  "",
@@ -930,20 +743,19 @@ func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 	for id, want := range wantDirection {
 		td, ok := s.todoNow(id)
 		if !ok {
-			t.Fatalf("todo %s missing after re-enable", id)
+			t.Fatalf("todo %s missing", id)
 		}
 		if td.DirectionID != want {
-			t.Fatalf("todo %s direction_id after re-enable = %q, want %q", id, td.DirectionID, want)
+			t.Fatalf("todo %s direction_id = %q, want %q", id, td.DirectionID, want)
 		}
-		gotWire, _ := reEnabledRows[id]["direction_id"].(string)
+		gotWire, _ := rows[id]["direction_id"].(string)
 		if gotWire != want {
-			t.Fatalf("todo %s wire direction_id after re-enable = %q, want %q", id, gotWire, want)
+			t.Fatalf("todo %s wire direction_id = %q, want %q", id, gotWire, want)
 		}
 	}
-	assertWorkingUntouched("re-enable", "dir_running_final")
 }
 
-func TestTodosV2RepoGateHTTPGatingAndRollback(t *testing.T) {
+func TestTodosV2RepoGateHTTP(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	st := &fakeTodoRepoStore{
@@ -1128,15 +940,6 @@ func TestTodosV2RepoGateHTTPGatingAndRollback(t *testing.T) {
 		return payload.Todo
 	}
 
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
-
 	decodeGate := func(row map[string]any) *assistantwire.RepoGate {
 		t.Helper()
 		raw, ok := row["repo_gate"]
@@ -1154,20 +957,6 @@ func TestTodosV2RepoGateHTTPGatingAndRollback(t *testing.T) {
 		return &g
 	}
 
-	// Phase 1: with todos_v2 off, repo_gate is omitted.
-	setTodosV2Enabled(t, s, false)
-	before := getTodosRaw()
-	for _, id := range []string{blockedID, readyID, refOnlyID, unboundID} {
-		if _, has := before[id]["repo_gate"]; has {
-			t.Fatalf("todos_v2=false: todo %s unexpectedly emitted repo_gate: %v", id, before[id]["repo_gate"])
-		}
-	}
-	if _, has := getTodoItemRaw(blockedID)["repo_gate"]; has {
-		t.Fatalf("todos_v2=false: GET /api/v1/todos/%s unexpectedly emitted repo_gate", blockedID)
-	}
-
-	// Phase 2: enable todos_v2=true -> repo_gate is computed strictly for bound todos.
-	setTodosV2(true, false)
 	enabled := getTodosRaw()
 
 	wantBlocked := &assistantwire.RepoGate{
@@ -1241,7 +1030,7 @@ func TestTodosV2RepoGateHTTPGatingAndRollback(t *testing.T) {
 	assertPRHistory := func(row map[string]any) {
 		t.Helper()
 		for _, key := range []string{"pr_url", "pr_status", "other_prs"} {
-			if want := before[blockedID][key]; want == nil || !reflect.DeepEqual(row[key], want) {
+			if want := enabled[blockedID][key]; want == nil || !reflect.DeepEqual(row[key], want) {
 				t.Errorf("%s = %v, want original PR history %v", key, row[key], want)
 			}
 		}
@@ -1269,21 +1058,6 @@ func TestTodosV2RepoGateHTTPGatingAndRollback(t *testing.T) {
 		}
 		assertPRHistory(result.row)
 	}
-
-	// Phase 3: lossless rollback to todos_v2=false -> repo_gate immediately disappears again.
-	setTodosV2(false, true)
-	after := getTodosRaw()
-	for _, id := range []string{blockedID, readyID, refOnlyID, unboundID} {
-		if _, has := after[id]["repo_gate"]; has {
-			t.Fatalf("after rollback todos_v2=false: todo %s unexpectedly kept repo_gate: %v", id, after[id]["repo_gate"])
-		}
-	}
-
-	// Verify saved todos were never mutated by toggling todos_v2.
-	if gotTitle, _ := after[blockedID]["title"].(string); !strings.Contains(gotTitle, "Cross-repo feature") {
-		t.Fatalf("unexpected title after rollback: %q", gotTitle)
-	}
-	assertPRHistory(after[blockedID])
 }
 
 func TestTodosV2RepoGateUnlinkedTargetNeedsExplicitPR(t *testing.T) {
@@ -1348,12 +1122,6 @@ func TestTodosV2RepoGateUnlinkedTargetNeedsExplicitPR(t *testing.T) {
 		}
 	}
 	setTodosV2Enabled(t, s, false)
-	assertSnapshotState("PR 检查失败") // i18n-ignore: legacy task snapshot label
-
-	w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2":true,"expected_todos_v2":false}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT todos_v2=true: %d %s", w.Code, w.Body.String())
-	}
 	assertSnapshotState("还没开始") // i18n-ignore: task snapshot label
 
 	r := httptest.NewRequest("GET", "/api/v1/todos", nil)

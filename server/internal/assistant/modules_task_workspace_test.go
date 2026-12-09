@@ -78,17 +78,15 @@ func TestTaskWorkspaceModuleSwitch(t *testing.T) {
 	assert(taskWorkspaceEnv(t, st), false)
 	put(modulesKey, ModuleSwitch{Enabled: []string{taskWorkspaceID}})
 	put(settingsKey, map[string]bool{"tasks_kernel": false})
-	off := taskWorkspaceEnv(t, st)
-	assert(off, false)
-	put(settingsKey, map[string]bool{"tasks_kernel": true})
-	assert(off, false)
 	on := taskWorkspaceEnv(t, st)
 	if err := on.s.ensureTodosLoaded(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	assert(on, compiled)
 	st.FailKey(settingsKey, errors.New("cannot read settings"))
-	assert(taskWorkspaceEnv(t, st), false)
+	if got := slices.Contains(taskWorkspaceEnv(t, st).s.moduleFeatures(), "module."+taskWorkspaceID); got != compiled {
+		t.Fatalf("published Workspace flag with an unreadable profile = %v, want %v", got, compiled)
+	}
 	st.FailKey(settingsKey, nil)
 	put(modulesKey, ModuleSwitch{Disabled: []string{taskWorkspaceID}})
 	assert(on, compiled)
@@ -217,12 +215,9 @@ func TestTaskWorkspaceBoardPostgres(t *testing.T) {
 	stale := read(t, "?stale=true")
 	setSettings(t, e.s, func(v *Settings) { v.TodosV2 = new(false) })
 	if got := read(t, "?stale=true"); !reflect.DeepEqual(got, stale) {
-		t.Fatalf("module board changed with the legacy v2 switch: got %+v, want %+v", got, stale)
+		t.Fatalf("module board changed with a saved To-dos v2 opt-out: got %+v, want %+v", got, stale)
 	}
-	legacyOff := e.must(http.MethodGet, "/api/v1/todos", "")
-	if bytes.Contains(legacyOff.Body.Bytes(), []byte(`"board":`)) {
-		t.Fatalf("module board enabled the legacy board: %s", legacyOff.Body)
-	}
+
 }
 
 func TestTaskWorkspaceBoardRepositoryUnionPostgres(t *testing.T) {

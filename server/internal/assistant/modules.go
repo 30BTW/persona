@@ -101,43 +101,10 @@ func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, lo
 	var cfg Settings
 	_, err := st.Setting(ctx, settingsKey, &cfg)
 	if err != nil && logf != nil {
-		logf("modules: reading the Tasks Kernel setting: %v", err)
+		logf("modules: reading assistant settings for inheritance: %v", err)
 	}
-	tasksKernelOn := err == nil && cfg.tasksKernelOn()
-	sw = ModuleSwitch(settings.SeedModuleSwitch(ctx, st, db.ModuleSwitch(sw), tasksKernelOn, tasksKernelOn && cfg.hasTaskWorkspaceSettings(), logf))
-	off := sw.Off(mods)
-	if !tasksKernelOn {
-		off = withTasksKernelOff(off)
-	}
-	return off
-}
-
-// effectiveModuleOff is the shared switch and Tasks Kernel policy. If the Tasks Kernel read fails,
-// startup keeps its experiments off while the HTTP view reports the read failure.
-func effectiveModuleOff(ctx context.Context, st Store, sw ModuleSwitch, optIn []string) ([]string, error) {
-	off := sw.off(optIn)
-	withoutTasksKernel := withTasksKernelOff(off)
-	if len(off) == len(withoutTasksKernel) {
-		return off, nil
-	}
-	var cfg Settings
-	var err error
-	if st != nil {
-		_, err = st.Setting(ctx, settingsKey, &cfg)
-	}
-	if err != nil || !cfg.tasksKernelOn() {
-		return withoutTasksKernel, err
-	}
-	return off, nil
-}
-
-func withTasksKernelOff(off []string) []string {
-	for _, id := range modapi.TasksExperimentModules() {
-		if !slices.Contains(off, id) {
-			off = append(off, id)
-		}
-	}
-	return off
+	sw = ModuleSwitch(settings.SeedModuleSwitch(ctx, st, db.ModuleSwitch(sw), err == nil, cfg.hasTaskWorkspaceSettings(), logf))
+	return sw.Off(mods)
 }
 
 // storedModuleSwitch reads the row for persona_settings. A missing row or stored null is the default: every module on

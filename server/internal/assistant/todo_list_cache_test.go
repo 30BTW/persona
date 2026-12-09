@@ -435,13 +435,13 @@ func TestTodoListResponseCacheChecksLiveSessions(t *testing.T) {
 		t.Fatal("unchanged live run did not reuse the cached response")
 	}
 	version := env.s.trevision.listRevision()
-	session.State, session.Status, session.Asks = proto.StateNeedsYou, proto.StatusBlocked, "Which draft is current?"
+	session.State, session.Status = proto.StateIdle, proto.StatusIdle
 	env.f.setSessions("server", session)
 	if version != env.s.trevision.listRevision() {
 		t.Fatal("session fixture advanced the todo revision")
 	}
-	if after := read(); after != assistantwire.TodoListSectionNeedsYou {
-		t.Fatalf("changed run projected as %s, want needs you", after)
+	if after := read(); after != assistantwire.TodoListSectionTodo {
+		t.Fatalf("stopped run projected as %s, want to do", after)
 	}
 }
 

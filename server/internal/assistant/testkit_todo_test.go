@@ -1616,6 +1616,7 @@ func planArgsWithStep(t *testing.T, step string) json.RawMessage {
 	return raw
 }
 
+// setTodosV2Enabled writes the stored Labs preference used by rollback binaries.
 func setTodosV2Enabled(t *testing.T, s *Service, on bool) {
 	t.Helper()
 	setSettings(t, s, func(v *Settings) {
@@ -3525,18 +3526,6 @@ func (m *memBlockerStore) IncrementTodoBlockerAttempts(_ context.Context, id str
 	m.blockers[id] = r
 	cp := r
 	return &cp, nil
-}
-
-func setBlockersTodosV2Flag(t *testing.T, s *Service, want, expected bool) {
-	t.Helper()
-	body, err := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT todos_v2=%v: code=%d body=%s", want, w.Code, w.Body.String())
-	}
 }
 
 func newMergeTrainTask(t *testing.T, s *Service, title, prURL string) Todo {

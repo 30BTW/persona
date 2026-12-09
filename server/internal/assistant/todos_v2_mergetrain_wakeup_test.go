@@ -35,7 +35,7 @@ func pendingMergeTrainTurn(s *Service, todoID string) (superviseSignal, bool) {
 	return superviseSignal{}, false
 }
 
-func TestTodosV2MergeTrainEndpointSnapshotGateAndScope(t *testing.T) {
+func TestTodosV2MergeTrainEndpointSnapshotAndScope(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	s := e.s
 	ctx := context.Background()
@@ -43,14 +43,6 @@ func TestTodosV2MergeTrainEndpointSnapshotGateAndScope(t *testing.T) {
 	setTodosV2Enabled(t, s, false)
 	e.sessions("server", scopeListed()...)
 
-	// todos_v2=false must reject GET /api/v1/todos/mergetrain with 409 Conflict.
-	wOff := getMergeTrainHTTP(t, s, "full")
-	if wOff.Code != http.StatusConflict {
-		t.Fatalf("todos_v2=false GET /api/v1/todos/mergetrain: code=%d want=409 body=%s", wOff.Code, wOff.Body.String())
-	}
-
-	// Enable todos_v2=true.
-	setMergeTrainTodosV2Flag(t, s, true, false)
 	now := time.Now().UTC()
 
 	// Hidden todo originates from health conversation "h0"; visible todo originates from "conv1".

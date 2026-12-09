@@ -29,12 +29,12 @@ type tasksKernelUsageStore interface {
 }
 
 // SeedModuleSwitch retains opt-in modules with saved usage at startup. The caller holds the manager's writer lease
-// and passes the effective Task Kernel setting and workspace preferences from the assistant settings row.
-func SeedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, tasksKernelOn, workspaceConfigured bool, logf func(string, ...any)) db.ModuleSwitch {
+// and passes the workspace preferences. Task module inheritance waits for a readable assistant profile.
+func SeedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, logf func(string, ...any)) db.ModuleSwitch {
 	var add []string
 	var markSeeded bool
 	var taskErr error
-	if tasksKernelOn {
+	if profileReadable {
 		add, markSeeded, taskErr = tasksKernelSeed(ctx, st, sw, workspaceConfigured)
 	}
 	savedPools, poolErr := savedExecutionPools(ctx, st, sw)

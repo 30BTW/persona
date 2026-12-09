@@ -238,12 +238,14 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 	// 4. Responsible set via real PATCH, no linked agent, pending review -> review.
 	reviewRespID := e.task("External session pending review", func(td *Todo) {
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: reviewPending}
+		td.DirectionID = "conv_lead_a"
 	})
 	e.must("PATCH", "/api/v1/todos/"+reviewRespID, `{"responsible":{"kind":"session","name":"ci-watch"}}`)
 
 	// 5. Responsible set via real PATCH, no linked agent, needs_user -> needs_you.
 	needsRespID := e.task("External person needs owner", func(td *Todo) {
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: reviewNeedsUser}
+		td.DirectionID = "conv_lead_a"
 	})
 	e.must("PATCH", "/api/v1/todos/"+needsRespID, `{"responsible":{"kind":"person","name":"Riley"}}`)
 
@@ -251,12 +253,14 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 	//    - linked needs_you agent wins over fresh responsible.
 	linkedNeedsID := e.task("Linked agent needs you", func(td *Todo) {
 		td.Supervision = &Supervision{Supervisor: "conv_lead_b"}
+		td.DirectionID = "conv_lead_b"
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-needs"}}
 	})
 	e.must("PATCH", "/api/v1/todos/"+linkedNeedsID, `{"responsible":{"kind":"person","name":"Alex"}}`)
 	//    - linked working agent stays working even when to-do updated_at is stale.
 	linkedWorkID := e.task("Linked agent working", func(td *Todo) {
 		td.Supervision = &Supervision{Supervisor: "conv_lead_b"}
+		td.DirectionID = "conv_lead_b"
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-work"}}
 	})
 	e.must("PATCH", "/api/v1/todos/"+linkedWorkID, `{"responsible":{"kind":"session","name":"ext-1"}}`)
@@ -267,6 +271,7 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 	//    - linked stale idle agent is stuck (linked agent precedence).
 	linkedStaleID := e.task("Linked idle agent stale", func(td *Todo) {
 		td.Supervision = &Supervision{Supervisor: "conv_lead_b"}
+		td.DirectionID = "conv_lead_b"
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-idle"}}
 	})
 	e.must("PATCH", "/api/v1/todos/"+linkedStaleID, `{"responsible":{"kind":"session","name":"ext-2"}}`)

@@ -18,7 +18,7 @@ import (
 // GET /api/v1/todos and GET /api/v1/todos/{id} emit the server-computed strongly-typed TodoWait on waiting and
 // parked rows and omit it on non-waiting rows (#16168).
 func TestTodosRoutesEmitTypedWait(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
 		setTodosV2Enabled(t, e.s, false)
 		ctx := context.Background()
 		now := time.Now().UTC().Truncate(time.Second)
@@ -107,15 +107,20 @@ func TestTodosRoutesEmitTypedWait(t *testing.T) {
 			t.Fatalf("unexpected parked wait: %+v", pw)
 		}
 
-		aw := byID[agentWaitID].Wait
-		if aw == nil {
-			t.Fatalf("agent-wait todo missing wait: %s", body)
-		}
-		if aw.Kind != assistantwire.TodoWaitKindAgent || aw.WaitingOn != "Auth API Worker" ||
-			aw.Reason != "Waiting for backend auth PR to merge" ||
-			aw.WakeCondition != "Rebase and run login tests" ||
-			!aw.WakeAt.Equal(wakeAt) {
-			t.Fatalf("unexpected agent wait: %+v", aw)
+		// A session-only wait is projected from live data when there is no state record.
+		if database == nil {
+			aw := byID[agentWaitID].Wait
+			if aw == nil {
+				t.Fatalf("agent-wait todo missing wait: %s", body)
+			}
+			if aw.Kind != assistantwire.TodoWaitKindAgent || aw.WaitingOn != "Auth API Worker" ||
+				aw.Reason != "Waiting for backend auth PR to merge" ||
+				aw.WakeCondition != "Rebase and run login tests" ||
+				!aw.WakeAt.Equal(wakeAt) {
+				t.Fatalf("unexpected agent wait: %+v", aw)
+			}
+		} else if byID[agentWaitID].Wait != nil {
+			t.Fatal("the session snapshot should not create a persisted wait")
 		}
 
 		// GET /api/v1/todos/{id} must return the exact same wait object as the list.

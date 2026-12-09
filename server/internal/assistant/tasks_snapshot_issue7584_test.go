@@ -264,10 +264,8 @@ func TestSnapshotListsAQuestionTodoOnceItsAskRecordIsPruned(t *testing.T) {
 	}
 }
 
-// A failed start is stored done with its start error, but the app's To-dos count it open while it waits on the owner
-// (triageCountsAsOpen) in the legacy view: the snapshot's open count and roster do the same and mark it, so one failing to start no
-// longer takes one off the count and puts it back when it is taken up again (#10365). One older than the triage keeps
-// it waiting, one whose row's work finished in a related to-do (superseded), and a cancelled one stay out.
+// The snapshot counts recoverable failed starts as open, including older failures. Cancelled and superseded
+// starts stay out of the roster.
 func TestSnapshotCountsAFailedStartOpenAsTheAppDoes(t *testing.T) {
 	s := newStorelessService(t, newFakeHub().withMachine())
 	setTodosV2Enabled(t, s, false)
@@ -297,11 +295,11 @@ func TestSnapshotCountsAFailedStartOpenAsTheAppDoes(t *testing.T) {
 	s.todos.mu.Unlock()
 
 	rows, total := s.snapshotOpenTodos(ctx, "")
-	if total != 2 || len(rows) != 2 {
-		t.Fatalf("open count = %d (%v), want todo_open and todo_failed", total, rows)
+	if total != 3 || len(rows) != 3 {
+		t.Fatalf("open count = %d (%v), want the two recoverable starts and the open task", total, rows)
 	}
 	text := fitSnapshot(prompts.Snapshot{Now: now, Zone: "UTC", OpenTodos: rows, OpenTodosTotal: total, OpenTodosLoaded: true})
-	if !strings.Contains(text, "开放待办：共 2 件") || !strings.Contains(text, "todo_failed「fixture todo_failed」（没开起来）") ||
+	if !strings.Contains(text, "开放待办：共 3 件") || !strings.Contains(text, "todo_failed「fixture todo_failed」（没开起来）") ||
 		!strings.Contains(text, "todo_open「fixture todo_open」") || strings.Contains(text, "todo_open「fixture todo_open」（没开起来）") {
 		t.Fatalf("roster:\n%s", text)
 	}

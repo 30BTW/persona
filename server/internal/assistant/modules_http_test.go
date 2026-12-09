@@ -78,10 +78,9 @@ func TestModuleSwitchHTTP(t *testing.T) {
 		t.Fatalf("loaded after restart = %+v", v)
 	}
 	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": false}))
-	if v := view(http.MethodGet, ""); !v.RestartRequired || !slices.Contains(v.Loaded, taskWorkspaceID) {
-		t.Fatalf("loaded experiment with Tasks Kernel switched off = %+v", v)
+	if v := view(http.MethodGet, ""); v.RestartRequired || !slices.Contains(v.Loaded, taskWorkspaceID) {
+		t.Fatalf("loaded module with a saved Tasks Kernel opt-out = %+v", v)
 	}
-	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true}))
 	const disableDefault = `{"module":"default-on-test","state":"disabled"}`
 	for range 2 {
 		if v := view(http.MethodPut, disableDefault); !v.RestartRequired || !slices.Equal(v.Disabled, []string{defaultOn}) ||

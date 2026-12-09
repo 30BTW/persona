@@ -96,8 +96,8 @@ func TestAssistantModulesOverBus(t *testing.T) {
 	if err := store.PutSetting(ctx, "assistant", map[string]bool{"tasks_kernel": false}); err != nil {
 		t.Fatal(err)
 	}
-	if got := request(http.MethodGet, manager, "", http.StatusOK); got.RestartRequired || !slices.Equal(got.Enabled, []string{"task-workspace"}) {
-		t.Fatalf("selected manager with the Task Kernel off = %+v", got)
+	if got := request(http.MethodGet, manager, "", http.StatusOK); got.RestartRequired != compiled || !slices.Equal(got.Enabled, []string{"task-workspace"}) {
+		t.Fatalf("selected manager with a saved Tasks Kernel opt-out = %+v", got)
 	}
 	if got := request(http.MethodGet, assistantwire.AssistantID, "", http.StatusOK); len(got.Enabled) != 0 {
 		t.Fatalf("write reached the built-in manager: %+v", got)

@@ -1,29 +1,27 @@
 # Tasks GA regression baseline
 
-These samples serve maintainers preparing the Server and Web cutover. They cover settings writes, a Manager database with
+These samples serve maintainers verifying the Server and Web cutover. They cover settings writes, a Manager database with
 pending inheritance, and the route a person reaches from an old To-dos link. [GA tracker](https://github.com/nwverse/persona/issues/27236) · [Tasks architecture](https://github.com/nwverse/persona/issues/19908)
 
 ## Settings conflict and inheritance samples
 
-Use an explicitly addressed `PUT /api/v1/assistant` with an ordinary preference such as `timezone` alongside the Labs
-field. Each `409` has a machine-readable `code` and a nonempty `error` message. The shipped Integrations handler rejects
-`integrations_v2: false` as `integrations_v2_graduated`, even when `expected_integrations_v2: false` is also stale.
-Writing `integrations_v2: true` with that stale expectation returns `configuration_conflict`. The current `todos_v2` CAS
-returns the same conflict code when `expected_todos_v2` differs from the effective value. The tested patches leave the
-store and settings event stream untouched. [Integrations handler](../../../server/internal/assistant/integrations_compat.go) · [HTTP fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
+The GA Manager reports `todos_v2: true` and `tasks_kernel: true` on GET. The old preferences remain in storage for
+binary rollback. An explicitly addressed `PUT /api/v1/assistant` with either flag set to `false` returns `409` with
+`todos_v2_graduated` or `tasks_kernel_graduated`, even when an accompanying expectation is stale. A `true` write with
+the corresponding `expected_todos_v2: false` or `expected_tasks_kernel: false` returns `409 configuration_conflict`.
+Each conflict contains a nonempty `error` message. The fixture includes a launcher, a conversation opened by an
+extension, and a time zone in the same patch. Rejection takes place before model saves, conversation-origin changes,
+settings writes, broadcasts, or snapshot publication. [Integrations handler](../../../server/internal/assistant/integrations_compat.go) · [HTTP fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
 
-At cutover, apply the graduation sample to an explicit `false` for either field. Expect `todos_v2_graduated` or
-`tasks_kernel_graduated` and reject the entire patch before model saves, conversation-origin changes, settings writes, or
-broadcasts. Apply the stale-expectation sample to `true` with the corresponding `expected_todos_v2: false` or
-`expected_tasks_kernel: false` and expect `configuration_conflict`. Check that GET reports both flags as `true` while
-stored `false` values survive for binary rollback. [GA tracker](https://github.com/nwverse/persona/issues/27236)
+An accepted `true` write or a `tasks_kernel: null` reset can accompany other settings and preserves the saved Labs
+values. The six attention preferences are independently writable. [Profile lifecycle](../../../server/internal/assistant/profile_tasks_kernel_test.go) · [GA tracker](https://github.com/nwverse/persona/issues/27236)
 
-The PostgreSQL sample starts with both Labs flags explicitly `false`, an untyped dated reminder, saved direction usage,
-and an explicit Task Workspace opt-out. Today, boot leaves both modules off, keeps the preferences, and leaves the seed
-marker absent. Enabling Task Kernel then inherits Personal To-dos once and honors the Task Workspace opt-out. Use the same
-pre-upgrade state at cutover. Clean installs keep both modules off, and explicit choices take precedence over inherited
-usage. PR 2 covers undated plain-text items and saved directions without notes. The GA release notes need to mention that
-previously opted-out, unseeded databases can inherit a module for the first time when eligible usage exists. [PostgreSQL fixture](../../../server/internal/assistant/task/taskapp/tasks_ga_inheritance_baseline_test.go) · [GA tracker](https://github.com/nwverse/persona/issues/27236)
+The PostgreSQL fixture starts with both Labs flags stored as `false`, an untyped dated reminder, and saved direction
+usage. The first GA boot inherits both optional modules when no choices are saved. An explicit Task Workspace opt-out
+keeps that module off. A second boot retains the inherited choice after removal of the evidence. Both boots preserve
+the Labs values for binary rollback. Fresh databases keep both modules off. PR 2 covers undated plain-text items and
+saved directions without notes. The GA release notes should mention that previously opted-out, unseeded databases can
+inherit a module for the first time when eligible usage exists. [PostgreSQL fixture](../../../server/internal/assistant/task/taskapp/tasks_ga_inheritance_baseline_test.go) · [GA tracker](https://github.com/nwverse/persona/issues/27236)
 
 ## Manager and address samples
 
@@ -40,9 +38,9 @@ item links. An explicit calendar link still reaches the personal calendar addres
 
 ## Web rollback handoff with #24893
 
-The issue is open. Its original rollout acceptance promised an identical To-dos experience with the switch off. Batch A
-and later changes already route to Tasks on a capable Manager even with Personal To-dos off. Resolve the following Web
-promises with the #24893 owner before cutting over. [Original promise and progress](https://github.com/nwverse/persona/issues/24893) · [Batch A](https://github.com/nwverse/persona/pull/24913) · [Module-off correction](https://github.com/nwverse/persona/pull/24980)
+The original rollout acceptance promised an identical To-dos experience with the switch off. The Phase 2B handoff
+records how GA changes that promise. Batch A and later changes already route to Tasks on a capable Manager even with
+Personal To-dos off. [Phase 2B handoff](https://github.com/nwverse/persona/issues/24893#issuecomment-7553066182) · [Batch A](https://github.com/nwverse/persona/pull/24913) · [Module-off correction](https://github.com/nwverse/persona/pull/24980)
 
 | Area | Current Web or Server boundary | Handoff for GA |
 | --- | --- | --- |

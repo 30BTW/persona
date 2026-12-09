@@ -41,6 +41,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		LeaderOrder                  *[]string               `json:"leader_order"`
 		ExpectedWorkGuide            *bool                   `json:"expected_work_guide"`
 		ExpectedTodosV2              *bool                   `json:"expected_todos_v2"`
+		TasksKernel                  *bool                   `json:"tasks_kernel"`
+		ExpectedTasksKernel          *bool                   `json:"expected_tasks_kernel"`
 		ExpectedIntegrationsV2       *bool                   `json:"expected_integrations_v2"`
 		ExpectedAgentsHighlights     *bool                   `json:"expected_agents_highlights"`
 		ExpectedTimelineHighlights   *bool                   `json:"expected_timeline_highlights"`
@@ -117,9 +119,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-schedule.bad_permission_mode", i18n.Args{"mode": strconv.Quote(in.DefaultPermissionMode)}))
 		return
 	}
-	tasksKernelTouched := in.TasksKernel.isSet() || jsonHasKey(raw, "tasks_kernel")
 	if (in.Permission != nil || in.WorkGuide != nil || in.PromptRuntimeSlim != nil || in.ConversationTopicsContext != nil || in.ConversationTopicsAuto != nil ||
-		in.TodosV2 != nil || in.RestartAutoResume != nil || tasksKernelTouched || in.SettingsV2.isSet() ||
+		in.TodosV2 != nil || in.RestartAutoResume != nil || in.TasksKernel != nil || jsonHasKey(raw, "tasks_kernel") || in.SettingsV2.isSet() ||
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
@@ -127,6 +128,23 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil ||
 		in.MemoryDreaming != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
+		return
+	}
+	// The graduated fields are compatibility inputs. Keep the saved Labs values for binary rollback.
+	switch {
+	case in.TodosV2 != nil && !*in.TodosV2:
+		apierr.WriteCode(w, http.StatusConflict, "todos_v2_graduated", i18n.Err("assistant-profile.todos_v2_graduated"))
+		return
+	case in.TasksKernel != nil && !*in.TasksKernel:
+		apierr.WriteCode(w, http.StatusConflict, "tasks_kernel_graduated", i18n.Err("assistant-profile.tasks_kernel_graduated"))
+		return
+	}
+	if !acceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
+		return
+	}
+	if (in.TodosV2 != nil && in.ExpectedTodosV2 != nil && !*in.ExpectedTodosV2) ||
+		(in.TasksKernel != nil && in.ExpectedTasksKernel != nil && !*in.ExpectedTasksKernel) {
+		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", i18n.Err("extension-status.settings_moved"))
 		return
 	}
 	if err := settings.ValidateVisualAnswers(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, &in.VisualAnswersDensity); err != nil {
@@ -444,9 +462,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !acceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
-		return
-	}
 	if !readable {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 		return
@@ -508,7 +523,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		v.LabsSeen = seen
 		if err := settings.CheckLabsConflicts(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, v.VisualAnswersDensity,
 			settings.BoolLock("work guide", in.WorkGuide, in.ExpectedWorkGuide, v.workGuideOn()),
-			settings.BoolLock("todos_v2", in.TodosV2, in.ExpectedTodosV2, v.todosV2On()),
 			settings.BoolLock("agents_highlights", in.AgentsHighlights, in.ExpectedAgentsHighlights, v.agentsHighlightsOn()),
 			settings.BoolLock("timeline_highlights", in.TimelineHighlights, in.ExpectedTimelineHighlights, v.timelineHighlightsOn()),
 			settings.BoolLock("collaboration_roles", in.CollaborationRoles, in.ExpectedCollaborationRoles, v.collaborationRolesOn()),
@@ -697,14 +711,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.ConversationTopicsAuto != nil {
 			v.ConversationTopicsAuto = in.ConversationTopicsAuto
 		}
-		if tasksKernelTouched {
-			v.TasksKernel = in.TasksKernel
-		}
 		if in.SettingsV2.isSet() {
 			v.SettingsV2 = in.SettingsV2
-		}
-		if in.TodosV2 != nil {
-			v.TodosV2 = in.TodosV2
 		}
 		if in.RestartAutoResume != nil {
 			v.RestartAutoResume = in.RestartAutoResume
@@ -969,7 +977,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
-		saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() ||
 		settingsV2Changed ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||

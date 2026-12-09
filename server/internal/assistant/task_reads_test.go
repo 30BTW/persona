@@ -46,10 +46,6 @@ func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 		oldPath := "/api/v1/todos/" + old.ID
 		e.must(http.MethodPatch, oldPath, `{"done":true}`)
 		const listPath = "/api/v1/tasks?limit=1"
-		if w := e.do(http.MethodGet, listPath, ""); w.Code != http.StatusConflict {
-			t.Fatalf("disabled task list: %d %s", w.Code, w.Body)
-		}
-		enableCoreTaskReads(t, e.s)
 		open := createLegacyTask(t, e, "Current task")
 		legacyList := e.must(http.MethodGet, "/api/v1/todos?closed_limit=1", "")
 		var oldList todosList
@@ -299,7 +295,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 		parentPhase assistantwire.TodoPhase
 	}{
 		{"canonical", true, assistantwire.TodoPhaseWorking},
-		{"legacy", false, assistantwire.TodoPhaseNeedsYou},
+		{"saved opt-out", false, assistantwire.TodoPhaseWorking},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setTodosV2Enabled(t, e.s, tc.v2)
@@ -314,7 +310,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 			if legacyViews[parent.ID].Phase != tc.parentPhase || legacyViews[accepted.ID].Section != assistantwire.TodoListSectionJustFinished || legacy.Counts.NeedsYou != 1 {
 				t.Fatalf("legacy parent = %q, accepted section = %q, needs_you = %d", legacyViews[parent.ID].Phase, legacyViews[accepted.ID].Section, legacy.Counts.NeedsYou)
 			}
-			if tc.v2 && legacyViews[external.ID].Phase != assistantwire.TodoPhaseReady {
+			if legacyViews[external.ID].Phase != assistantwire.TodoPhaseReady {
 				t.Fatalf("finished external run legacy phase = %q, want ready", legacyViews[external.ID].Phase)
 			}
 			legacyRevision := e.must(http.MethodGet, legacyRevisionPath, "").Header().Get("ETag")
@@ -455,7 +451,7 @@ func TestCoreTaskDetailExposesOptionalStage(t *testing.T) {
 	}
 }
 
-func TestCoreTaskReadsGateWaitsWithLegacyViewDisabled(t *testing.T) {
+func TestCoreTaskReadsGateWaitsWithSavedOptOut(t *testing.T) {
 	e := newTodoEnv(t, todoTestDB(t))
 	todoViewClock(e)
 	prerequisite := createLegacyTask(t, e, "Prepare the samples")
@@ -470,8 +466,8 @@ func TestCoreTaskReadsGateWaitsWithLegacyViewDisabled(t *testing.T) {
 	legacyList := e.must(http.MethodGet, "/api/v1/todos", "")
 	var legacy struct{ Todo listedTodo }
 	if err := json.Unmarshal(before.Body.Bytes(), &legacy); err != nil || legacy.Todo.View == nil ||
-		legacy.Todo.Wait != nil || legacy.Todo.View.Phase != assistantwire.TodoPhaseTodo {
-		t.Fatalf("expected the legacy idle view: %s (%v)", before.Body, err)
+		legacy.Todo.Wait == nil || legacy.Todo.View.Phase != assistantwire.TodoPhaseWaiting {
+		t.Fatalf("expected the compatibility route to show the gate wait: %s (%v)", before.Body, err)
 	}
 
 	enableCoreTaskReads(t, e.s)

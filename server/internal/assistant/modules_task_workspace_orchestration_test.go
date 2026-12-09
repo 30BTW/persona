@@ -213,9 +213,6 @@ func TestTaskWorkspaceSplitMergePostgres(t *testing.T) {
 	setTodosV2Enabled(t, e.s, false)
 	splitPath := taskWorkspacePrefix + "/tasks/" + source.ID + "/split?manager=assistant"
 	splitBody := fmt.Sprintf(`{"children":[{"title":"Prepare changes","copy_repo_links":true},{"title":"Verify changes","after_indices":[0],"move_blocker_ids":[%q]}]}`, blocker.ID)
-	if w := e.do(http.MethodPost, "/api/v1/todos/"+source.ID+"/split", splitBody); w.Code != http.StatusConflict {
-		t.Fatalf("legacy split ignored To-dos v2 off: %d %s", w.Code, w.Body)
-	}
 	// The source blocker is cancelled after the children and their bindings are written.
 	allowSplit := rejectTopologyWrite(t, st, "todo_blockers", "workspace_split_test_active", "state <> 'cancelled'")
 	if w := e.do(http.MethodPost, splitPath, splitBody); w.Code != http.StatusInternalServerError {

@@ -20,10 +20,6 @@ func TestCoreTaskWritesShareTheTodoLedger(t *testing.T) {
 	e, st := topologyPostgres(t)
 	setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
 	const tasks = "/api/v1/tasks"
-	if w := e.do(http.MethodPost, tasks, `{"title":"Disabled task"}`); w.Code != http.StatusConflict {
-		t.Fatalf("disabled create: %d %s", w.Code, w.Body)
-	}
-	enableCoreTaskReads(t, e.s)
 	created := decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, tasks, `{"title":"Review the schedule","notes":"Initial draft"}`)).Task
 	if created.ID == "" || created.Manager != assistantwire.AssistantID {
 		t.Fatalf("create receipt: %+v", created)
@@ -66,20 +62,6 @@ func TestCoreTaskWritesShareTheTodoLedger(t *testing.T) {
 	e.must(http.MethodDelete, core, "")
 	if w := e.do(http.MethodGet, old, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("deleted Task survived on the legacy route: %d %s", w.Code, w.Body)
-	}
-}
-
-func TestCoreTaskWriteRoutesRequireTheKernel(t *testing.T) {
-	e := newTodoEnv(t, nil)
-	setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
-	for _, pattern := range assistantwire.TaskWriteRoutes {
-		method, path, _ := strings.Cut(pattern, " ")
-		path = strings.NewReplacer("{id}", "todo_example", "{ask}", "ask", "{did}", "dec_example",
-			"{mid}", "computer", "{sid}", "session", "{gid}", "blk_example").Replace(path)
-		w := e.do(method, path, "")
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), assistantwire.CodeTaskContractsUnavailable) {
-			t.Errorf("%s %s with Tasks Kernel off: %d %s", method, path, w.Code, w.Body)
-		}
 	}
 }
 
@@ -189,7 +171,7 @@ func TestCoreTaskDecisionsAndExternalRunsShareLegacyState(t *testing.T) {
 func TestCoreTaskGateCommandsUsePersistedBlockers(t *testing.T) {
 	e, st := topologyPostgres(t)
 	enableCoreTaskReads(t, e.s)
-	setBlockersTodosV2Flag(t, e.s, false, true)
+	setTodosV2Enabled(t, e.s, false)
 	upstream, downstream := e.create("Prepare package"), e.create("Publish package")
 	path := "/api/v1/tasks/" + downstream.ID + "/gates"
 	manual := decodeTaskReply[assistantwire.TaskGateReply](t, e.must(http.MethodPost, path, `{"kind":"manual_wait","target":"approval"}`)).Gate
@@ -225,7 +207,6 @@ func TestCoreTaskGateCommandsUsePersistedBlockers(t *testing.T) {
 	if err != nil || !ready.ready() {
 		t.Fatalf("explicit gate removal did not release the Task: %+v (%v)", ready, err)
 	}
-	setBlockersTodosV2Flag(t, e.s, true, false)
 	legacyPath := "/api/v1/todos/" + downstream.ID + "/blockers"
 	legacy := decodeTaskReply[addTodoBlockerResponse](t, e.must(http.MethodPost, legacyPath, `{"kind":"manual_wait","target_ref":"review"}`))
 	e.must(http.MethodPost, path+"/"+string(legacy.Blocker.ID)+"/satisfy", "")

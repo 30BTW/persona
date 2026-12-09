@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -79,6 +80,7 @@ func todoAskCases(t *testing.T) []todoAskCase {
 type askScene struct {
 	s      *Service
 	f      *fakeHub
+	db     *db.DB
 	row    string            // the to-do whose row the path names
 	values map[string]string // the fixture's made-up values → the hub's
 	own    string            // the id of the ask that waits, as the row lists it
@@ -103,6 +105,12 @@ func ryokanDecision() map[string]any {
 		"cost_of_waiting": "Rooms for that weekend sell out"}
 }
 
+func storeCannotAskState(t *testing.T, database *db.DB, id string, at time.Time) {
+	storeTodoViewState(t, database, id, db.TodoStateRecord{
+		Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(at), CanWait: new(false),
+	})
+}
+
 // todoAskScene sets up what state names (spec/fixtures/todo-asks/README.md "States").
 func todoAskScene(t *testing.T, state string) askScene {
 	t.Helper()
@@ -114,8 +122,9 @@ func todoAskScene(t *testing.T, state string) askScene {
 		sc.own = askRetryPrefix + sc.values[fixtureRound]
 		return sc
 	}
-	s, f, todo := newDecisionAnswerServiceOn(t, todoTestDB(t))
-	sc := askScene{s: s, f: f, row: todo.ID, values: map[string]string{}}
+	database := todoTestDB(t)
+	s, f, todo := newDecisionAnswerServiceOn(t, database)
+	sc := askScene{s: s, f: f, db: database, row: todo.ID, values: map[string]string{}}
 	if state == "cannot" {
 		setTodosV2Enabled(t, s, false)
 		if _, err := s.acceptAskLocked(todo.ID); err != nil { // the book is read before it is written
@@ -127,6 +136,7 @@ func todoAskScene(t *testing.T, state string) askScene {
 			Reason: "The ryokan takes no bookings from abroad"}
 		s.saveAcceptLocked(ctx)
 		s.accept.mu.Unlock()
+		storeCannotAskState(t, database, todo.ID, asked)
 		sc.values[fixtureRound] = viewRound(t, s, todo.ID, askDecisionPrefix)
 		sc.own = askDecisionPrefix + sc.values[fixtureRound]
 		return sc
@@ -442,10 +452,12 @@ func TestTodoAskDeclineCannotWithReview(t *testing.T) {
 	s := sc.s
 	setTodosV2Enabled(t, s, false)
 	s.accept.mu.Lock()
-	s.accept.asks[sc.row] = &acceptAsk{Conclusion: true, Outcome: outcomeCannot, NoCard: true, AskedAt: time.Now().UTC(),
+	asked := time.Now().UTC()
+	s.accept.asks[sc.row] = &acceptAsk{Conclusion: true, Outcome: outcomeCannot, NoCard: true, AskedAt: asked,
 		Reason: "The ryokan takes no bookings from abroad"}
 	s.saveAcceptLocked(context.Background())
 	s.accept.mu.Unlock()
+	storeCannotAskState(t, sc.db, sc.row, asked)
 	own := askDecisionPrefix + viewRound(t, s, sc.row, askDecisionPrefix)
 	if own == sc.own {
 		t.Fatalf("the row still lists the decision's ask %s", own)

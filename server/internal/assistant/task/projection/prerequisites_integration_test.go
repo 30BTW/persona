@@ -375,18 +375,4 @@ func TestHTTPPlanAndTodoPrerequisitesLifecycle(t *testing.T) {
 	if !reflect.DeepEqual(listRow.Prerequisites, wantAllDone) || !reflect.DeepEqual(detailRow.Prerequisites, wantAllDone) || !reflect.DeepEqual(planPrereqs, wantAllDone) {
 		t.Fatalf("all-done prerequisites mismatch:\nlist=%+v\ndetail=%+v\nplan=%+v\nwant=%+v", listRow.Prerequisites, detailRow.Prerequisites, planPrereqs, wantAllDone)
 	}
-
-	// 4. The legacy projection still includes prerequisites with zero blocker DB queries.
-	do(http.MethodPut, "/api/v1/assistant", `{"todos_v2":false,"expected_todos_v2":true,"tasks_kernel":false}`)
-	st.blockerQueries.Store(0)
-	listRow, detailRow, plainRow, planPrereqs, _ = readTodosAndPlan()
-	if calls := st.blockerQueries.Load(); calls != 0 {
-		t.Fatalf("legacy projection made %d blocker DB queries, want 0", calls)
-	}
-	if !reflect.DeepEqual(listRow.Prerequisites, wantAllDone) || !reflect.DeepEqual(detailRow.Prerequisites, wantAllDone) || !reflect.DeepEqual(planPrereqs, wantAllDone) {
-		t.Fatalf("legacy prerequisites mismatch:\nlist=%+v\ndetail=%+v\nplan=%+v", listRow.Prerequisites, detailRow.Prerequisites, planPrereqs)
-	}
-	if len(plainRow.Prerequisites) != 0 {
-		t.Fatalf("legacy plain task leaked prerequisites: %+v", plainRow.Prerequisites)
-	}
 }

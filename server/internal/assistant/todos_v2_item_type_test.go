@@ -100,7 +100,7 @@ func TestTodosV2ItemTypeInferenceAndExplicit(t *testing.T) {
 	}
 }
 
-func TestTodosV2ItemTypeHTTPAndToolGatingAndRollback(t *testing.T) {
+func TestTodosV2ItemTypeHTTPAndTools(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	st := &fakeTodoRepoStore{
@@ -194,29 +194,6 @@ func TestTodosV2ItemTypeHTTPAndToolGatingAndRollback(t *testing.T) {
 		return payload.Todo
 	}
 
-	setTodosV2 := func(want, expected bool) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"todos_v2": want, "expected_todos_v2": expected})
-		w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", s.managerIdentity(), "full", string(body))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT todos_v2=%t: code=%d body=%s", want, w.Code, w.Body.String())
-		}
-	}
-
-	// Phase 1: with todos_v2 off, item_type is omitted.
-	setTodosV2Enabled(t, s, false)
-	before := getTodosRaw()
-	for _, id := range []string{plainID, repoID, originID} {
-		if _, has := before[id]["item_type"]; has {
-			t.Fatalf("todos_v2=false: todo %s unexpectedly emitted item_type: %v", id, before[id]["item_type"])
-		}
-	}
-	if _, has := getTodoItemRaw(originID)["item_type"]; has {
-		t.Fatalf("todos_v2=false: GET /api/v1/todos/%s unexpectedly emitted item_type", originID)
-	}
-
-	// Phase 2: enable todos_v2=true -> inferred & explicit item_type are returned, tools accept & validate item_type.
-	setTodosV2(true, false)
 	enabled := getTodosRaw()
 	if got := enabled[plainID]["item_type"]; got != db.ItemTypePersonal {
 		t.Fatalf("plainID item_type = %v, want %q", got, db.ItemTypePersonal)
@@ -274,20 +251,6 @@ func TestTodosV2ItemTypeHTTPAndToolGatingAndRollback(t *testing.T) {
 		"item_type": "bogus",
 	}); err == nil {
 		t.Fatal("expected todo_update with invalid item_type to fail")
-	}
-
-	// Phase 3: lossless rollback off -> on -> off.
-	setTodosV2(false, true)
-	rolledBack := getTodosRaw()
-	for _, id := range []string{plainID, repoID, originID, createdID} {
-		if _, has := rolledBack[id]["item_type"]; has {
-			t.Fatalf("after rollback todos_v2=false: todo %s unexpectedly emitted item_type: %v", id, rolledBack[id]["item_type"])
-		}
-	}
-	// Re-enabling todos_v2 restores the stored explicit value.
-	setTodosV2(true, false)
-	if got := getTodoItemRaw(createdID)["item_type"]; got != db.ItemTypePersonal {
-		t.Fatalf("after re-enabling todos_v2: item_type = %v, want personal", got)
 	}
 }
 
@@ -460,18 +423,18 @@ func TestTodosV2TodoCompleteDirectAndLiveAgentConfirmation(t *testing.T) {
 		}
 	})
 
-	t.Run("opting out keeps side-effect confirmation boundaries", func(t *testing.T) {
+	t.Run("saved opt-out keeps side-effect confirmation boundaries", func(t *testing.T) {
 		e := newTodoEnv(t, nil)
-		setTodosV2ForTest(t, e.s, false, true)
+		setTodosV2Enabled(t, e.s, false)
 		putTodo(e.s, Todo{
 			ID:          "todo_rollback_direct",
-			Title:       "Same-session rollup after rollback",
+			Title:       "Same-session rollup",
 			Origin:      "conv1",
 			Supervision: &Supervision{Supervisor: "conv1"},
 		})
 		res, err := directComplete(t, e, "conv1", "todo_rollback_direct")
 		if err != nil || !strings.HasPrefix(res, "Completed: ") {
-			t.Fatalf("post-rollback same-session completion: res=%q err=%v", res, err)
+			t.Fatalf("with saved opt-out same-session completion: res=%q err=%v", res, err)
 		}
 		if got := todoNow(e.s, "todo_rollback_direct"); got.DoneAt == nil {
 			t.Fatal("expected todo_rollback_direct to be marked done")
@@ -479,7 +442,7 @@ func TestTodosV2TodoCompleteDirectAndLiveAgentConfirmation(t *testing.T) {
 
 		putTodo(e.s, Todo{
 			ID:          "todo_rollback_cross",
-			Title:       "Cross-session rollup after rollback",
+			Title:       "Cross-session rollup",
 			Origin:      "conv2",
 			Supervision: &Supervision{Supervisor: "conv2"},
 		})
@@ -487,13 +450,13 @@ func TestTodosV2TodoCompleteDirectAndLiveAgentConfirmation(t *testing.T) {
 		go answerArchiveCard(t, e.s, false, shown)
 		res, err = e.tool("todo_complete", map[string]any{"id": "todo_rollback_cross"})
 		if err != nil || !strings.Contains(res, "declined") {
-			t.Fatalf("post-rollback cross-session completion: res=%q err=%v", res, err)
+			t.Fatalf("with saved opt-out cross-session completion: res=%q err=%v", res, err)
 		}
 		if card := <-shown; card.ToolName != "todo_complete" {
-			t.Fatalf("expected todo_complete card after rollback, got: %+v", card)
+			t.Fatalf("expected todo_complete card, got: %+v", card)
 		}
 		if got := todoNow(e.s, "todo_rollback_cross"); got.DoneAt != nil {
-			t.Fatal("completed cross-session task after rollback despite decline")
+			t.Fatal("completed cross-session task despite decline")
 		}
 	})
 }

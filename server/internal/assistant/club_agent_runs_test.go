@@ -261,8 +261,8 @@ func TestClubAgentSendLinksTheNamedTodoAndRestarts(t *testing.T) {
 	}
 }
 
-// Nothing changes for callers that do not use it: an error result, todo_id "none", a send to an unfollowed session,
-// and todos_v2 off leave the to-dos alone; the tool list gains the optional arguments only when to-dos can follow runs.
+// Starting a run follows it by default. An explicit opt-out, a failed start, and a send to an unfollowed session
+// leave the task ledger untouched.
 func TestClubAgentTrackingIsOptional(t *testing.T) {
 	s, ext := clubService(t)
 	clubCallTool(t, s, clubAgentSendTool, map[string]any{"session_key": clubTestKey, "text": "hi"})
@@ -283,20 +283,17 @@ func TestClubAgentTrackingIsOptional(t *testing.T) {
 		}
 		return ""
 	}
+	setSettings(t, s, func(v *Settings) { v.TodosV2, v.TasksKernel.state = ptr(false), labsOff })
 	if got := schema(); !strings.Contains(got, `"todo_id"`) || !strings.Contains(got, `"todo_title"`) || !strings.Contains(got, `"account_id"`) ||
 		!strings.Contains(got, `"required":["account_id","text"]`) {
-		t.Fatalf("schema with to-dos on: %s", got)
-	}
-	setSettings(t, s, func(v *Settings) { v.TodosV2, v.TasksKernel.state = ptr(false), labsOff })
-	if got := schema(); strings.Contains(got, "todo_id") {
-		t.Fatalf("schema with to-dos off: %s", got)
+		t.Fatalf("schema with saved Tasks Labs opt-outs: %s", got)
 	}
 	ext.mu.Lock()
 	ext.fail = false
 	ext.mu.Unlock()
 	clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Do it"})
-	if _, ok := s.clubAgentRunOf(clubTestKey); ok {
-		t.Fatal("followed a run with to-dos off")
+	if _, ok := s.clubAgentRunOf(clubTestKey); !ok {
+		t.Fatal("a saved Labs opt-out blocked default tracking")
 	}
 }
 

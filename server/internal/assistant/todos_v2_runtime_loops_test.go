@@ -290,7 +290,7 @@ func TestTodosV2RuntimeLoopsBlockedByPRValidation(t *testing.T) {
 	}
 }
 
-func TestTodosV2RuntimeLoopsBypassWhenFlagOff(t *testing.T) {
+func TestTodosV2RuntimeLoopsReconcileWithSavedOptOut(t *testing.T) {
 	st := newMemRuntimeLoopStore()
 	s, f := newQuietServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
@@ -304,48 +304,6 @@ func TestTodosV2RuntimeLoopsBypassWhenFlagOff(t *testing.T) {
 
 	const prURL = "https://github.com/nwverse/persona/pull/99"
 
-	// 1. todo_create ignores blocked_by_pr when todos_v2=false (no error, no DB writes).
-	createArgs, _ := json.Marshal(map[string]any{
-		"title":         "Legacy todo with blocked_by_pr ignored",
-		"blocked_by_pr": []string{prURL},
-	})
-	if _, err := s.toolTodo(ctx, "mac", "conv1", "todo_create", createArgs); err != nil {
-		t.Fatalf("todo_create with todos_v2=false should ignore blocked_by_pr, got err=%v", err)
-	}
-	if active, err := st.ListActiveTodoBlockers(ctx); err != nil || len(active) != 0 {
-		t.Fatalf("expected 0 blockers written when todos_v2=false, got len=%d err=%v", len(active), err)
-	}
-
-	// 2. task_plan ignores blocked_by_pr when todos_v2=false.
-	planArgs, _ := json.Marshal(map[string]any{
-		"tasks": []map[string]any{
-			{
-				"title":         "Legacy plan task",
-				"prompt":        "Run checks",
-				"role":          "worker",
-				"readonly":      true,
-				"machine":       "mac",
-				"cwd":           "/work/app",
-				"blocked_by_pr": []string{prURL},
-			},
-		},
-	})
-	if _, err := s.toolTaskPlanFrom(ctx, "mac", "conv1", planArgs); err != nil {
-		t.Fatalf("task_plan with todos_v2=false should ignore blocked_by_pr, got err=%v", err)
-	}
-	plans, err := st.TaskPlans(ctx, "conv1")
-	if err != nil || len(plans) == 0 {
-		t.Fatalf("expected saved plan for conv1, err=%v", err)
-	}
-	var savedTasks []PlanTask
-	if err := json.Unmarshal(plans[0].Tasks, &savedTasks); err != nil {
-		t.Fatal(err)
-	}
-	if len(savedTasks) == 0 || len(savedTasks[0].BlockedByPR) != 0 {
-		t.Fatalf("expected BlockedByPR cleared when todos_v2=false, got tasks=%+v", savedTasks)
-	}
-
-	// 3. A persisted explicit wait still settles when todos_v2 is off.
 	task := setupSupervisedRecoveryTask(t, s, f, "Flag-off task", "s-off-loop", "assistant", []string{"Done."})
 	if _, err := st.UpsertTodoBlocker(ctx, db.TodoBlockerRow{
 		ID:        "blk_off_1",
@@ -372,6 +330,6 @@ func TestTodosV2RuntimeLoopsBypassWhenFlagOff(t *testing.T) {
 	}
 
 	if rows, err := st.ListTodoBlockersByTodo(ctx, task.ID); err != nil || len(rows) != 1 || rows[0].State != db.TodoBlockerStateSatisfied {
-		t.Fatalf("merged PR did not settle the persisted wait with Labs off: %+v, %v", rows, err)
+		t.Fatalf("merged PR did not settle the persisted wait with a saved opt-out: %+v, %v", rows, err)
 	}
 }

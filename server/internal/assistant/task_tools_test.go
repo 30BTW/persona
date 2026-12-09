@@ -81,10 +81,6 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 			t.Helper()
 			return callAssistantMCP(t, ctx, e.s, "server", "owner", "task_list", args)
 		}
-		if off := call(`{}`); !off.IsError || !strings.Contains(off.Content[0].Text, "unknown tool task_list") {
-			t.Fatalf("disabled task_list: %+v", off)
-		}
-		enableCoreTaskReads(t, e.s)
 		create := func(body string) assistantwire.TaskID {
 			t.Helper()
 			return decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, "/api/v1/tasks", body)).Task.ID
@@ -191,10 +187,6 @@ func TestCoreTaskMCPWritesShareTheTodoLedger(t *testing.T) {
 		t.Helper()
 		return callAssistantMCP(t, ctx, e.s, "server", "owner", name, args)
 	}
-	if off := call("task_create", `{"title":"Kernel is off"}`); !off.IsError || !strings.Contains(off.Content[0].Text, "unknown tool task_create") {
-		t.Fatalf("disabled task_create: %+v", off)
-	}
-	enableCoreTaskReads(t, e.s)
 	setSettings(t, e.s, func(v *Settings) { v.TodosV2 = ptr(false) })
 	if refused := call("task_create", `{"title":"Piece","part_of":"todo_parent"}`); !refused.IsError || !strings.Contains(refused.Content[0].Text, "part_of") {
 		t.Fatalf("flat create accepted a hierarchy request: %+v", refused)

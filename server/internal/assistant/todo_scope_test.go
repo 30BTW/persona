@@ -52,8 +52,6 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		"I can't sleep since the new dose, please book the clinic"
 	health := identity.HealthDir("/home/owner")
 	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
-		// The legacy view carries live run questions into the list text used below.
-		setTodosV2Enabled(t, e.s, false)
 		ctx := context.Background()
 		// Universal-main supervision requires the fixture's supervisor to be the actual main conversation (#5732).
 		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
@@ -116,6 +114,12 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		if _, err := e.s.putTaskBrief(ctx, briefRecord{Request: &BriefRequest{Text: asked, At: time.Now().UTC(), Conversation: "h0"},
 			StartedBy: briefByOwner, Conversation: "h0", Goal: clinic}, handed.ID); err != nil {
 			t.Fatal(err)
+		}
+		if database != nil {
+			for id, sid := range map[string]string{asking: "h1", step: "h4", plain: "s1"} {
+				storeTodoViewState(t, database, id, db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_agent_input",
+					AskID: "run:server/" + sid + "@" + at.Format(time.RFC3339Nano), WaitActor: "owner"})
+			}
 		}
 		if database != nil { // the owner answers each asking run's card: a decision of its to-do
 			for _, c := range []struct{ sid, q, a string }{{"h1", scopeAsk, scopeAnswer}, {"s1", form, "The blue one"}} {

@@ -175,7 +175,7 @@ func TestTaskPlanPieces(t *testing.T) {
 		}
 		synctest.Wait()
 		back := mustTodo(t, s, "Back end")
-		if back.PartOf != root.ID || !slices.Equal(back.After, []string{api.ID}) || len(back.Agents) != 1 {
+		if back.PartOf != root.ID || !slices.Equal(back.After, []string{api.ID}) || len(back.Agents) != 0 {
 			t.Fatalf("the new task's to-do: %+v", back)
 		}
 

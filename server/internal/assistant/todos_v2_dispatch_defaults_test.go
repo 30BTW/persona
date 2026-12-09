@@ -65,24 +65,6 @@ func dispatchTaskArgs(title string, over map[string]any) map[string]any {
 	return map[string]any{"tasks": []map[string]any{task}}
 }
 
-func TestTodosV2DispatchDefaultsRetainDirectionWithLabsOff(t *testing.T) {
-	s, _ := transferEnv(t)
-	setTodosV2Enabled(t, s, false)
-	leadTodo := dispatchNewTodo(t, s, "lead0001", dispatchTaskArgs("Off leader task", nil))
-	if leadTodo.Audience != "" || leadTodo.DirectionID != "lead0001" || leadTodo.Origin != "lead0001" ||
-		leadTodo.Supervision == nil || leadTodo.Supervision.Supervisor != "lead0001" {
-		t.Fatalf("legacy leader dispatch unexpected: %+v", leadTodo)
-	}
-	args := dispatchTaskArgs("Off delegated task", nil)
-	args["supervisor"] = "lead0001"
-	if delegated := dispatchNewTodo(t, s, "conv1", args); delegated.Audience != "" || delegated.DirectionID != "lead0001" {
-		t.Fatalf("legacy delegated dispatch unexpected: audience=%q direction_id=%q", delegated.Audience, delegated.DirectionID)
-	}
-	if bgTodo := dispatchNewTodo(t, s, "conv1", dispatchTaskArgs("Off background task", map[string]any{"user_requested": false})); bgTodo.Audience != "" || bgTodo.DirectionID != "" {
-		t.Fatalf("todos_v2=false background must bypass defaults: audience=%q direction_id=%q", bgTodo.Audience, bgTodo.DirectionID)
-	}
-}
-
 func TestTodosV2DispatchDefaultsOnLeaderAndSupervised(t *testing.T) {
 	ctx := context.Background()
 	s, _ := transferEnv(t)
@@ -147,7 +129,7 @@ func TestTodosV2DispatchDefaultsRespectExplicitAndReusedValues(t *testing.T) {
 	}
 }
 
-func TestTodosV2DispatchDefaultsAutoSeenEndToEndAndRollback(t *testing.T) {
+func TestTodosV2DispatchDefaultsAutoSeenEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	s, f := transferEnv(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -182,16 +164,12 @@ func TestTodosV2DispatchDefaultsAutoSeenEndToEndAndRollback(t *testing.T) {
 	if afterReaccept, _ := s.todoNow(td.ID); afterReaccept.SeenAt != nil || !afterReaccept.AutoSeenUndone {
 		t.Fatalf("re-accept overwrote AutoSeenUndone: seen=%v undone=%t", afterReaccept.SeenAt, afterReaccept.AutoSeenUndone)
 	}
-	beforeRollback, _ := s.todoNow(td.ID)
-	rollbackAgents := append([]TodoAgent(nil), beforeRollback.Agents...)
-	setTodosV2ForTest(t, s, false, true)
-	if postRollback := dispatchNewTodo(t, s, "lead0001", dispatchTaskArgs("Post-rollback leader task", nil)); postRollback.Audience != "" || postRollback.DirectionID != "lead0001" {
-		t.Fatalf("legacy view must retain direction and leave audience unset: aud=%q dir=%q", postRollback.Audience, postRollback.DirectionID)
-	}
+	afterUndo, _ := s.todoNow(td.ID)
+	agentsAfterUndo := append([]TodoAgent(nil), afterUndo.Agents...)
 	if existing, ok := s.todoNow(td.ID); !ok || existing.Origin != "lead0001" || existing.Supervision == nil || existing.Supervision.Supervisor != "lead0001" ||
-		!reflect.DeepEqual(existing.Agents, rollbackAgents) || agentRecords(t, existing.Agents) != agentRecords(t, origAgents) ||
+		!reflect.DeepEqual(existing.Agents, agentsAfterUndo) || agentRecords(t, existing.Agents) != agentRecords(t, origAgents) ||
 		existing.DirectionID != "lead0001" || existing.Audience != db.AudienceAutonomous || !existing.AutoSeenUndone {
-		t.Fatalf("existing todo corrupted after rollback: ok=%v %+v", ok, existing)
+		t.Fatalf("existing todo changed after review: ok=%v %+v", ok, existing)
 	}
 }
 

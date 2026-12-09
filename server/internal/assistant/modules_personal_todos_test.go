@@ -76,12 +76,10 @@ func TestPersonalTodosModuleSwitch(t *testing.T) {
 			}
 		}
 	}
-	assert(personalTodoEnv(t, st), false)
-	enable := ModuleSwitch{Enabled: []string{personalModuleID}}
-	setPersonalModule(t, st, false, enable)
 	old := personalTodoEnv(t, st)
 	assert(old, false)
-	setPersonalModule(t, st, true, enable)
+	enable := ModuleSwitch{Enabled: []string{personalModuleID}}
+	setPersonalModule(t, st, false, enable)
 	assert(old, false) // saving settings does not change the running manager
 	assert(personalTodoEnv(t, st), personalModuleCompiled())
 	setPersonalModule(t, st, true, ModuleSwitch{Disabled: []string{personalModuleID}})

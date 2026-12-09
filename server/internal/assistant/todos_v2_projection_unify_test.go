@@ -133,31 +133,6 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	if leadDir.Counts.NeedsYou != p.counts().NeedsYou {
 		t.Fatalf("direction tree needs_you (%d) != projection counts.NeedsYou (%d)", leadDir.Counts.NeedsYou, p.counts().NeedsYou)
 	}
-
-	// Flip todos_v2=false: legacy todo_triage path must be preserved (aged pending_review is review, not needs_you;
-	// active persistent blocker is ignored so idle task becomes stuck).
-	setProjectionUnifySettings(t, e.s, false, intPtr(12), intPtr(24))
-	legacyTree := e.s.directionTree(ctx, now)
-	var legacyDir *treeDirection
-	for i := range legacyTree.Directions {
-		if legacyTree.Directions[i].ID == "conv_lead_a" {
-			legacyDir = &legacyTree.Directions[i]
-			break
-		}
-	}
-	if legacyDir == nil {
-		t.Fatalf("legacy direction conv_lead_a missing")
-	}
-	legacyStates := map[string]string{}
-	for _, task := range legacyDir.Tasks {
-		legacyStates[task.ID] = task.State
-	}
-	if legacyStates[agedReviewID] != treeReview {
-		t.Fatalf("todos_v2=false: aged pending_review should use legacy review state, got %q", legacyStates[agedReviewID])
-	}
-	if legacyStates[blockedID] != treeStuck {
-		t.Fatalf("todos_v2=false: idle task with ignored persistent blocker should be legacy stuck, got %q", legacyStates[blockedID])
-	}
 }
 
 func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
@@ -222,34 +197,6 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	if _, ok := stuckTodos[blockedID]; ok {
 		t.Fatalf("unexpected stuck report for active-blocked task: %+v", stuckTodos[blockedID])
 	}
-
-	// Verify todos_v2=false preserves legacy leader_reports behavior (active persistent blocker ignored -> fires stuck).
-	stLegacy := newMemBlockerStore()
-	eLegacy := directionBlockerEnv(t, stLegacy)
-	eLegacy.leaders("conv_lead_a")
-	eLegacy.s.leaderReportsSync(ctx, now.Add(-24*time.Hour), false)
-	setProjectionUnifySettings(t, eLegacy.s, false, intPtr(12), intPtr(24))
-
-	legacyBlockedID := eLegacy.leaderTask("Legacy idle task", "conv_lead_a")
-	eLegacy.worked(legacyBlockedID)
-	eLegacy.s.todos.mu.Lock()
-	eLegacy.s.todos.todos[legacyBlockedID].CreatedAt = idleAt.Add(-time.Hour)
-	eLegacy.s.todos.todos[legacyBlockedID].UpdatedAt = idleAt
-	eLegacy.s.todos.todos[legacyBlockedID].Supervision.UpdatedAt = idleAt
-	eLegacy.s.todos.mu.Unlock()
-	if _, err := eLegacy.s.AddTodoBlocker(ctx, legacyBlockedID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/77", ""); err != nil {
-		t.Fatalf("AddTodoBlocker legacy: %v", err)
-	}
-	legacyGot := eLegacy.reports(now, true)
-	foundLegacyStuck := false
-	for _, r := range legacyGot {
-		if r.Kind == assistantwire.LeaderStuck && r.Todo == legacyBlockedID {
-			foundLegacyStuck = true
-		}
-	}
-	if !foundLegacyStuck {
-		t.Fatalf("todos_v2=false: expected legacy stuck report for idle task, got %+v", legacyGot)
-	}
 }
 
 func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
@@ -259,12 +206,6 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 		TodosV2PendingReviewSLAHours: intPtr(12),
 		TodosV2CanWaitSLAHours:       intPtr(24),
 	}
-	cfgLegacy := Settings{
-		TodosV2:                      models.BoolPtr(false),
-		TodosV2PendingReviewSLAHours: intPtr(12),
-		TodosV2CanWaitSLAHours:       intPtr(24),
-	}
-
 	// 1. snapshotFailedStartsWithConfig: supervised failed start counts open under todos_v2=true,
 	// superseded failed start is closed, someday failed start (>48h) is not open.
 	failedAt := now.Add(-2 * time.Hour)
@@ -325,8 +266,7 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 		t.Fatalf("todos_v2=true: someday failed start must not count as open: %+v", openV2)
 	}
 
-	// 2. snapshotDoneRuleWithConfig: honors custom PendingReviewSLAHours and CanWaitSLAHours under todos_v2=true,
-	// while todos_v2=false preserves legacy todo_triage behavior.
+	// 2. snapshotDoneRuleWithConfig: honors custom PendingReviewSLAHours and CanWaitSLAHours.
 	agedPendingSince := now.Add(-15 * time.Hour)
 	agedPending := Todo{
 		ID:        "todo_aged_pending",
@@ -343,10 +283,6 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	if rule, _ := snapshotDoneRuleWithConfig(agedPending, nil, nil, nil, nil, now, time.UTC, cfgV2); rule != ruleOwnerDecides {
 		t.Fatalf("todos_v2=true aged pending_review (>12h SLA): want %q, got %q", ruleOwnerDecides, rule)
 	}
-	if rule, _ := snapshotDoneRuleWithConfig(agedPending, nil, nil, nil, nil, now, time.UTC, cfgLegacy); rule != ruleFinishedUnseen {
-		t.Fatalf("todos_v2=false aged pending_review: want legacy %q, got %q", ruleFinishedUnseen, rule)
-	}
-
 	freshPendingSince := now.Add(-3 * time.Hour)
 	freshPending := Todo{
 		ID:        "todo_fresh_pending",
@@ -373,10 +309,6 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	}
 	if rule, _ := snapshotDoneRuleWithConfig(plainTodo, nil, canWaitAged, nil, nil, now, time.UTC, cfgV2); rule != ruleOwnerDecides {
 		t.Fatalf("todos_v2=true can_wait past 24h SLA: want %q, got %q", ruleOwnerDecides, rule)
-	}
-	// Legacy ignores ForBriefing and immediately treats outcomeDecide as ruleOwnerDecides.
-	if rule, _ := snapshotDoneRuleWithConfig(plainTodo, nil, canWaitFresh, nil, nil, now, time.UTC, cfgLegacy); rule != ruleOwnerDecides {
-		t.Fatalf("todos_v2=false can_wait should preserve legacy %q, got %q", ruleOwnerDecides, rule)
 	}
 }
 
@@ -415,7 +347,7 @@ func TestTodosV2TasksSnapshotUsesProjectedCanWait(t *testing.T) {
 		for _, task := range s.snapshotTasks(t.Context(), "") {
 			order = append(order, task.ID)
 			want := taskStateLabel("owner_wait")
-			if v2 && task.ID == "todo_deferred" {
+			if task.ID == "todo_deferred" {
 				want = "可稍后处理" // i18n-ignore: expected model snapshot text
 				if task.Health == taskStateLabel("owner_wait") {
 					t.Errorf("deferred task still has an active owner wait in its health: %+v", task)
@@ -425,7 +357,7 @@ func TestTodosV2TasksSnapshotUsesProjectedCanWait(t *testing.T) {
 				t.Errorf("snapshot v2=%v: %s state = %q, want %q", v2, task.ID, task.State, want)
 			}
 		}
-		if len(order) != 2 || v2 && order[0] != "todo_escalated" {
+		if len(order) != 2 || order[0] != "todo_escalated" {
 			t.Errorf("snapshot v2=%v task order = %v", v2, order)
 		}
 	}
@@ -603,30 +535,6 @@ func TestTodosV2ProjectionUnifyParentChildSummary(t *testing.T) {
 			if item.ChildSummary == nil || *item.ChildSummary != (assistantwire.TodoChildSummary{Total: 1, Open: 0, Done: 1}) {
 				t.Fatalf("allDoneParent child_summary: want {Total:1 Done:1}, got %+v", item.ChildSummary)
 			}
-		}
-	}
-
-	// todos_v2=false: child_summary must remain nil and omitted from JSON for parents too.
-	setProjectionUnifySettings(t, s, false, intPtr(24), intPtr(48))
-	listOff, err := s.listedTodos(ctx, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = s.viewed(ctx, listOff, now)
-	for _, item := range listOff {
-		if item.ChildSummary != nil {
-			t.Fatalf("todos_v2=false: item %s must have nil child_summary, got %+v", item.ID, item.ChildSummary)
-		}
-		raw, err := json.Marshal(item)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatal(err)
-		}
-		if _, has := m["child_summary"]; has {
-			t.Fatalf("todos_v2=false: item %s JSON must omit child_summary", item.ID)
 		}
 	}
 }

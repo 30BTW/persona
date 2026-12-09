@@ -148,15 +148,6 @@ func TestTaskModuleGrandfatheringPostgres(t *testing.T) {
 		checkTaskModuleBoot(t, store, both, &assistant.ModuleSwitch{Disabled: []string{}, Enabled: both}, true)
 	})
 
-	t.Run("Task Kernel off leaves existing usage unevaluated", func(t *testing.T) {
-		ctx := t.Context()
-		mustSeedSetting(t, store.TruncateForTest(ctx))
-		seedTaskModuleRows(t, store, personalTodo+"; "+outsideDirection)
-		mustSeedSetting(t, store.PutSetting(ctx, "assistant", json.RawMessage(`{"tasks_kernel":false,"leaders":["leader"]}`)))
-		checkTaskModuleBoot(t, store, nil, nil, false)
-		mustSeedSetting(t, store.PutSetting(ctx, "assistant", json.RawMessage(`{}`)))
-		checkTaskModuleBoot(t, store, both, &assistant.ModuleSwitch{Disabled: []string{}, Enabled: both}, true)
-	})
 }
 
 func taskModulePostgresStore(t *testing.T) *repositorystore.Store {

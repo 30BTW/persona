@@ -29,7 +29,7 @@ func (s *Service) getModulesHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.writeModuleSwitchView(w, r, sw, s.optInModules())
+	s.writeModuleSwitchView(w, sw, s.optInModules())
 }
 
 func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
@@ -89,15 +89,10 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.writeModuleSwitchView(w, r, sw, optIn)
+	s.writeModuleSwitchView(w, sw, optIn)
 }
 
-func (s *Service) writeModuleSwitchView(w http.ResponseWriter, r *http.Request, sw ModuleSwitch, optIn []string) {
-	off, err := effectiveModuleOff(r.Context(), s.store(), sw, optIn)
-	if err != nil {
-		apierr.Write(w, http.StatusInternalServerError, err)
-		return
-	}
+func (s *Service) writeModuleSwitchView(w http.ResponseWriter, sw ModuleSwitch, optIn []string) {
 	loaded := []string{}
 	for _, mod := range s.modules.Modules() {
 		loaded = append(loaded, mod.ID)
@@ -105,6 +100,6 @@ func (s *Service) writeModuleSwitchView(w http.ResponseWriter, r *http.Request, 
 	slices.Sort(loaded)
 	apierr.WriteJSON(w, assistantwire.ModuleSwitchView{
 		Enabled: append([]string{}, sw.Enabled...), Disabled: sw.Disabled, OptIn: optIn, Loaded: loaded,
-		RestartRequired: !s.modules.MatchesSwitch(off),
+		RestartRequired: !s.modules.MatchesSwitch(sw.off(optIn)),
 	})
 }

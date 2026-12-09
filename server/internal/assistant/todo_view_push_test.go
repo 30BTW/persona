@@ -47,6 +47,14 @@ func todoViewsNow(e *todoEnv) map[string]assistantwire.TodoSummary {
 	return out
 }
 
+func storeRunAwaitingOwner(t *testing.T, database *db.DB, todoID, askID string) {
+	if database != nil {
+		storeTodoViewState(t, database, todoID, db.TodoStateRecord{
+			Lifecycle: "open", ExecutionState: "waiting_agent_input", AskID: askID, WaitActor: "owner",
+		})
+	}
+}
+
 // asking is run c waiting on the owner since at, as the hub lists it.
 func asking(c proto.Session, at time.Time) proto.Session {
 	c.Status, c.State, c.PendingInteractions = proto.StatusBlocked, proto.StateNeedsYou, 1
@@ -57,7 +65,7 @@ func asking(c proto.Session, at time.Time) proto.Session {
 // A linked run that comes to ask files its to-do under Needs you: the apps are told once. Its latest line alone, or
 // a run no to-do links, tells them nothing; the same lists again neither.
 func TestTodoViewPushFollowsLinkedRuns(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
 		setTodosV2Enabled(t, e.s, false)
 		clock := todoViewClock(e)
 		began := time.Now().UTC().Add(-time.Minute)
@@ -97,6 +105,7 @@ func TestTodoViewPushFollowsLinkedRuns(t *testing.T) {
 
 		// The linked run asks: one push, and the list files it under Needs you.
 		asks := asking(step, began.Add(40*time.Second))
+		storeRunAwaitingOwner(t, database, id, "run:server/s1@"+asks.StateSince.Format(time.RFC3339Nano))
 		e.sessions("server", asks, asking(other, began.Add(35*time.Second)))
 		if n := settled(); n != sent+1 {
 			t.Fatalf("the linked run asking sent %d todos events, want 1", n-sent)
@@ -120,7 +129,7 @@ func TestTodoViewPushFollowsLinkedRuns(t *testing.T) {
 
 // Many runs on two computers come to ask at once: the apps are told once, after the settle.
 func TestTodoViewPushOnceForManyRuns(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
 		setTodosV2Enabled(t, e.s, false)
 		clock := todoViewClock(e)
 		began := time.Now().UTC().Add(-time.Minute)
@@ -133,11 +142,11 @@ func TestTodoViewPushOnceForManyRuns(t *testing.T) {
 			}
 			e.sessions(machine, runs[machine]...)
 		}
-		ids := map[string]bool{}
+		ids := map[string]string{}
 		for machine, list := range runs {
 			for _, c := range list {
 				id := e.create("Chore for " + c.SessionID).ID
-				ids[id] = true
+				ids[c.SessionID] = id
 				e.must("PUT", "/api/v1/todos/"+id+"/agents/"+machine+"/"+c.SessionID, "")
 			}
 		}
@@ -150,6 +159,7 @@ func TestTodoViewPushOnceForManyRuns(t *testing.T) {
 				changed := make([]proto.Session, len(list))
 				for i, c := range list {
 					changed[i] = asking(c, began.Add(time.Duration(10+round)*time.Second))
+					storeRunAwaitingOwner(t, database, ids[c.SessionID], "run:"+machine+"/"+c.SessionID+"@"+changed[i].StateSince.Format(time.RFC3339Nano))
 				}
 				e.sessions(machine, changed...)
 			}
@@ -158,8 +168,9 @@ func TestTodoViewPushOnceForManyRuns(t *testing.T) {
 		if n := todosSent(e); n != sent+1 {
 			t.Fatalf("six runs asking at once sent %d todos events, want 1", n-sent)
 		}
-		for id, v := range todoViewsNow(e) {
-			if ids[id] && v.Section != assistantwire.TodoListSectionNeedsYou {
+		views := todoViewsNow(e)
+		for _, id := range ids {
+			if v := views[id]; v.Section != assistantwire.TodoListSectionNeedsYou {
 				t.Errorf("%s: %+v", id, v)
 			}
 		}
@@ -173,7 +184,9 @@ func TestTodoViewPushWhenJustFinishedEnds(t *testing.T) {
 		setTodosV2Enabled(t, e.s, false)
 		clock := todoViewClock(e)
 		id := e.create("Order compost").ID
-		e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
+		if closed, err := e.s.reviewDoneTodoWithSupervision(t.Context(), id, "Reviewed the delivery", true, nil, true); err != nil || !closed {
+			t.Fatalf("accept delivery: closed=%v err=%v", closed, err)
+		}
 		clock.advance(time.Minute)
 		v := todoViewsNow(e)[id]
 		if v.Section != assistantwire.TodoListSectionJustFinished || v.NextChangeAt.IsZero() {
@@ -288,9 +301,9 @@ func workingRun(id string, began time.Time, activity string) proto.Session {
 		StateSince: began, UpdatedAt: began, Activity: activity}
 }
 
-// A step's run that comes to ask files the to-do it is a step of under Needs you: the apps are told once.
+// A step's run that comes to ask triggers a single update.
 func TestTodoViewPushFollowsAStep(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
 		setTodosV2Enabled(t, e.s, false)
 		clock := todoViewClock(e)
 		began := time.Now().UTC().Add(-time.Minute)
@@ -306,13 +319,15 @@ func TestTodoViewPushFollowsAStep(t *testing.T) {
 		}
 		sent := todosSent(e)
 
-		e.sessions("server", asking(run, began.Add(40*time.Second)))
+		asks := asking(run, began.Add(40*time.Second))
+		storeRunAwaitingOwner(t, database, step, "run:server/s1@"+asks.StateSince.Format(time.RFC3339Nano))
+		e.sessions("server", asks)
 		clock.advance(todoViewSettle + todosSettle)
 		if n := todosSent(e); n != sent+1 {
 			t.Fatalf("the step's run asking sent %d todos events, want 1", n-sent)
 		}
-		if v := todoViewsNow(e)[parent]; v.Section != assistantwire.TodoListSectionNeedsYou || len(v.Asks) != 1 {
-			t.Fatalf("the parent after its step's run asks: %+v", v)
+		if v := todoViewsNow(e)[step]; v.Section != assistantwire.TodoListSectionNeedsYou || len(v.Asks) != 1 {
+			t.Fatalf("the step after its run asks: %+v", v)
 		}
 	})
 }
@@ -447,7 +462,9 @@ func TestTodoViewOldReadKeepsTheClock(t *testing.T) {
 		}
 		old := e.s.todoProjectionOf(ctx, list, clock.Now())
 
-		e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
+		if closed, err := e.s.reviewDoneTodoWithSupervision(t.Context(), id, "Reviewed the delivery", true, nil, true); err != nil || !closed {
+			t.Fatalf("accept delivery: closed=%v err=%v", closed, err)
+		}
 		clock.advance(todosSettle)
 		v := todoViewsNow(e)[id] // the apps' read after the push
 		if v.Section != assistantwire.TodoListSectionJustFinished || v.NextChangeAt.IsZero() {
@@ -467,7 +484,7 @@ func TestTodoViewOldReadKeepsTheClock(t *testing.T) {
 // A difference a list read finds (a run whose change reached no recheck) is told once todoViewSettle passed, as one
 // push; a push before that tells it, and nothing more goes out.
 func TestTodoViewReadFoundWaitsTheSettle(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
 		setTodosV2Enabled(t, e.s, false)
 		clock := todoViewClock(e)
 		began := time.Now().UTC().Add(-time.Minute)
@@ -482,7 +499,9 @@ func TestTodoViewReadFoundWaitsTheSettle(t *testing.T) {
 		sent := todosSent(e)
 
 		// The node's list changes with no word to the manager: the next read finds the run asking.
-		e.f.setSessions("server", asking(run, began.Add(40*time.Second)))
+		asks := asking(run, began.Add(40*time.Second))
+		storeRunAwaitingOwner(t, database, id, "run:server/s1@"+asks.StateSince.Format(time.RFC3339Nano))
+		e.f.setSessions("server", asks)
 		if v := todoViewsNow(e)[id]; v.Section != assistantwire.TodoListSectionNeedsYou {
 			t.Fatalf("the read after the run asks: %+v", v)
 		}
@@ -513,8 +532,10 @@ func TestTodoViewPushFollowsACard(t *testing.T) {
 	for _, store := range []string{"memory", "store"} {
 		t.Run(store, func(t *testing.T) {
 			ft := newFleetTest(t)
+			var database *db.DB
 			if store == "store" {
-				ft = newFleetTestOn(t, todoTestDB(t))
+				database = todoTestDB(t)
+				ft = newFleetTestOn(t, database)
 			}
 			e := &todoEnv{t: t, s: ft.s, f: ft.f}
 			setTodosV2Enabled(t, e.s, false)
@@ -536,6 +557,7 @@ func TestTodoViewPushFollowsACard(t *testing.T) {
 
 			ix := proto.Interaction{ID: "ix_trim", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion,
 				Summary: "Trim the top too?", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
+			storeRunAwaitingOwner(t, database, id, ix.ID)
 			ft.hold(ix)
 			ft.s.tellApps(ix)
 			clock.advance(todoViewSettle + todosSettle)

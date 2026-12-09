@@ -4,62 +4,42 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strconv"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func TestTasksKernelSettingsLifecycle(t *testing.T) {
+func TestTasksGASettingsLifecycle(t *testing.T) {
 	store := &memStore{}
+	mustDo(t, store.PutSetting(t.Context(), settingsKey, json.RawMessage(`{"todos_v2":false,"tasks_kernel":false}`)))
 	hub := newFakeHub().withMachine()
 	service := newServiceOn(t, hub, store)
 	service.id = "example-manager"
-	check := func(s *Service, method, body string, wantKernel, wantTodosV2 bool) string {
+	check := func(s *Service, method, body, zone string) {
 		t.Helper()
 		response, state := permissionSettingsRequest(t, s, method, "/api/v1/assistant", s.id, "full", body)
-		var wire struct {
-			TasksKernel json.RawMessage `json:"tasks_kernel"`
-		}
-		if response.Code != http.StatusOK {
-			t.Fatalf("%s %s: got %d %s, want 200", method, body, response.Code, response.Body)
-		}
-		if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil {
-			t.Fatal(err)
-		}
-		if string(wire.TasksKernel) != strconv.FormatBool(wantKernel) || state.TodosV2 != wantTodosV2 {
-			t.Fatalf("%s %s: got tasks_kernel=%q and todos_v2=%t, want %t and %t", method, body, wire.TasksKernel, state.TodosV2, wantKernel, wantTodosV2)
+		if response.Code != http.StatusOK || !state.TodosV2 || !state.TasksKernel || state.Timezone != zone {
+			t.Fatalf("%s %s: HTTP %d, flags %t/%t, timezone %q, want 200, both flags on and timezone %q",
+				method, body, response.Code, state.TodosV2, state.TasksKernel, state.Timezone, zone)
 		}
 		if method == http.MethodPut {
 			snapshot := hub.lastSnapshot()
-			if snapshot.Seq == 0 || snapshot.TasksKernel != wantKernel {
-				t.Fatalf("%s %s: snapshot %d has tasks_kernel=%t, want %t", method, body, snapshot.Seq, snapshot.TasksKernel, wantKernel)
+			if snapshot.Seq == 0 || !snapshot.TasksKernel {
+				t.Fatalf("%s: snapshot %d has tasks_kernel=%t, want true", body, snapshot.Seq, snapshot.TasksKernel)
 			}
 		}
-		return state.SettingsRevision
 	}
-
-	defaultRevision := check(service, http.MethodGet, "", true, true)
-	if got := check(service, http.MethodPut, `{"tasks_kernel":false}`, false, true); got != defaultRevision {
-		t.Fatalf("disabling tasks_kernel changed the to-do settings revision to %q, want %q", got, defaultRevision)
-	}
-	if !slices.Contains(hub.events, string(assistantwire.SettingsChangedEventType)) {
-		t.Fatal("disabling tasks_kernel did not broadcast a settings change")
-	}
-
+	check(service, http.MethodPut, `{"todos_v2":true,"expected_todos_v2":true,"tasks_kernel":true,"expected_tasks_kernel":true,"timezone":"UTC"}`, "UTC")
+	check(service, http.MethodPut, `{"tasks_kernel":null,"expected_tasks_kernel":false,"timezone":"Asia/Tokyo"}`, "Asia/Tokyo")
 	reloaded := newServiceOn(t, hub, store)
 	reloaded.id = service.id
-	check(reloaded, http.MethodGet, "", false, true)
-	todosOptOutRevision := check(reloaded, http.MethodPut, `{"todos_v2":false}`, false, false)
+	check(reloaded, http.MethodGet, "", "Asia/Tokyo")
 
 	var stored map[string]json.RawMessage
-	if ok, err := store.Setting(t.Context(), settingsKey, &stored); err != nil || !ok || string(stored["tasks_kernel"]) != "false" {
-		t.Fatalf("explicit false was not persisted: tasks_kernel=%s, found=%t, err=%v", stored["tasks_kernel"], ok, err)
+	if ok, err := store.Setting(t.Context(), settingsKey, &stored); err != nil || !ok ||
+		string(stored["todos_v2"]) != "false" || string(stored["tasks_kernel"]) != "false" {
+		t.Fatalf("saved rollback preferences: todos_v2=%s tasks_kernel=%s (found %t, error %v)", stored["todos_v2"], stored["tasks_kernel"], ok, err)
 	}
-	if got := check(reloaded, http.MethodPut, `{"tasks_kernel":null}`, true, false); got != todosOptOutRevision {
-		t.Fatalf("resetting tasks_kernel changed the to-do settings revision to %q, want %q", got, todosOptOutRevision)
-	}
-	check(newServiceOn(t, hub, store), http.MethodGet, "", true, false)
 }
 
 func TestTasksKernelManagerHelloNamesWireSupport(t *testing.T) {
@@ -79,6 +59,7 @@ func TestTasksKernelSettingsValidation(t *testing.T) {
 	}{
 		{"string", manager, "full", `{"tasks_kernel":"true","todos_v2":false}`, http.StatusBadRequest},
 		{"number", manager, "full", `{"tasks_kernel":1}`, http.StatusBadRequest},
+		{"non-boolean expectation", manager, "full", `{"tasks_kernel":true,"expected_tasks_kernel":"true"}`, http.StatusBadRequest},
 		{"untargeted reset", "", "full", `{"tasks_kernel":null}`, http.StatusBadRequest},
 		{"other manager", "another", "full", `{"tasks_kernel":true}`, http.StatusForbidden},
 		{"read-only role", manager, "read", `{"tasks_kernel":true}`, http.StatusForbidden},
