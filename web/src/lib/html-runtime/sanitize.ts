@@ -80,12 +80,14 @@ const SVG_ATTRS = new Set([
   "spacing", "side",
 ]);
 
+const hasOwn = (obj: object, key: string): boolean => Object.prototype.hasOwnProperty.call(obj, key);
+
 /** An element the card may not draw here, and nothing under it: script, iframe, object, link, meta, base, and the rest. */
 export function drawnTag(tag: string, ns: string): { tag: string; ns: string } | null {
   if (ns === "svg") return SVG_TAGS.has(tag) ? { tag, ns } : null;
   const t = tag.toLowerCase();
   if (HTML_TAGS.has(t)) return { tag: t, ns: "" };
-  if (t in HTML_AS) return { tag: HTML_AS[t], ns: "" };
+  if (hasOwn(HTML_AS, t)) return { tag: HTML_AS[t], ns: "" };
   return null;
 }
 
@@ -118,7 +120,7 @@ export function drawnAttr(tag: string, ns: string, name: string, value: string, 
   }
   const n = name.toLowerCase();
   if (n.startsWith("on") || n === "href" || n === "srcset" || n === "action" || n === "formaction" || n === "poster" || n === "background") return null;
-  if (!(HTML_ATTRS.has(n) || isAria(n) || isData(n) || ELEMENT_ATTRS[tag]?.has(n))) return null;
+  if (!(HTML_ATTRS.has(n) || isAria(n) || isData(n) || (hasOwn(ELEMENT_ATTRS, tag) && ELEMENT_ATTRS[tag].has(n)))) return null;
   if (n === "style") return safeCss(value, true);
   if (n === "popover") {
     const v = value.trim().toLowerCase();
@@ -200,7 +202,7 @@ const PROPS: Record<string, Set<string>> = {
   selectedIndex: new Set(["select"]),
 };
 function cleanProp(tag: string, name: string, value: unknown): [string, unknown] | null {
-  if (!PROPS[name]?.has(tag)) return null;
+  if (!hasOwn(PROPS, name) || !PROPS[name].has(tag)) return null;
   if (name === "value") return [name, String(value ?? "").slice(0, 64 * 1024)];
   if (name === "selectedIndex") return [name, Number(value) | 0];
   return [name, Boolean(value)];

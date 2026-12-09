@@ -6,7 +6,7 @@ import { frameMessageFits, guestEvent } from "./host";
 import { cardHeight, FRAME_MIN, frameHeight, HEIGHT_DEFAULT, HEIGHT_MAX } from "./height";
 import { CSS_BYTES_MOST, NODES_MOST } from "./limits";
 import { BODY_ID, HEAD_ID } from "./protocol";
-import { drawnAttr, FRAME_SANDBOX, frameCsp, frameNonce, frameShell, LimitError, safeCss, Sanitizer } from "./sanitize";
+import { drawnAttr, drawnTag, FRAME_SANDBOX, frameCsp, frameNonce, frameShell, LimitError, safeCss, Sanitizer } from "./sanitize";
 
 describe("the display frame", () => {
   it("is sandboxed with allow-scripts and nothing else", () => {
@@ -262,6 +262,27 @@ describe("the sanitizer", () => {
       ["p", 10, "checked", true],
       ["p", 10, "value", "5"],
     ]);
+  });
+
+  it("rejects prototype-chain tag, attribute, and property names without bypassing allowlists or throwing", () => {
+    for (const protoTag of ["constructor", "CONSTRUCTOR", "__proto__", "toString", "valueOf"]) {
+      expect(drawnTag(protoTag, ""), protoTag).toBeNull();
+      expect(drawnAttr(protoTag, "", "custom", "1"), protoTag).toBeNull();
+    }
+    const s = new Sanitizer();
+    expect(s.clean([insert(el(10, "constructor")), insert(el(11, "__proto__"))])).toEqual([]);
+    expect(s.has(10)).toBe(false);
+    expect(s.has(11)).toBe(false);
+
+    s.clean([insert(el(20, "input", [], [], "", { constructor: 1, toString: "x", value: "ok" }))]);
+    expect(s.has(20)).toBe(true);
+    expect(s.clean([
+      ["p", 20, "constructor", 1],
+      ["p", 20, "toString", "x"],
+      ["p", 20, "valueOf", 1],
+      ["p", 20, "hasOwnProperty", true],
+      ["p", 20, "__proto__", {}],
+    ])).toEqual([]);
   });
 
   it("stops a card that draws past its bounds", () => {
