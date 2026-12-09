@@ -539,7 +539,7 @@ func TestScheduledMergedTurnRetryKeepsLiveRound(t *testing.T) {
 
 				failed := working
 				failed.Status, failed.State = proto.StatusDone, proto.StateIdle
-				failed.TurnError, failed.TurnErrorKind = "authentication failed", proto.TurnErrorUser
+				failed.TurnError, failed.TurnErrorKind = "the model service answered nothing", proto.TurnErrorNoOutput
 				if tc.limit {
 					reset := now.Add(time.Hour)
 					failed.TurnError, failed.TurnErrorKind, failed.TurnErrorResetsAt = limitText, proto.TurnErrorUsageLimit, &reset

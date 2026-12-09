@@ -45,8 +45,8 @@ var startWrappers = map[string]string{
 	// Host.StartResolvedFrom: its caller, the launcher repair, is the entry.
 	"startResolvedFrom": "the resolved launch executor named by its origin (start_host.go), called by the models' launcher repair",
 	// A scheduled task's run opens its conversation through the root (schedule_wire.go, #23799), which the schedule
-	// component reaches as Host.StartTaskConversation: its caller, runTaskTracked, is the entry.
-	"startTaskConversation": "a scheduled task's conversation start (schedule_wire.go), called by the schedule's runTaskTracked",
+	// component reaches as Host.StartTaskConversation: its caller, runTaskOnce, is the entry.
+	"startTaskConversation": "a scheduled task's conversation start (schedule_wire.go), called by the schedule's runTaskOnce",
 }
 
 // supervisedStarts are the entry points that give their work a ledger, and the function that does it: it must call
@@ -82,7 +82,7 @@ var startOptOuts = map[string]string{
 	"startChatAgent":            "the Lark bot's start card: the user started the Agent by hand in the chat",
 	"handoffMain":               "the machine handoff reserves the user's own main conversation on a fresh installation, without a turn: the main conversation is the supervisor",
 	"startInboxAgentAuthorized": "an inbox event's policy-authorized agent: its result is the draft in the inbox, which the user reviews",
-	"runTaskTracked":            "a scheduled task's own conversation: its runs report through notify_user, and the schedule follows them (schedule/schedule.go)",
+	"runTaskOnce":               "a scheduled task's own conversation: its runs report through notify_user, and the schedule follows them (schedule/schedule.go)",
 	"runAutoReview":             "an independent reviewer of a supervised task: the review is part of that task's supervision",
 	"startSessionReview":        "an explicit independent reviewer: its source session's owner asked for it and answers its result card",
 	"deliverSessionReview":      "the owner chose Send on a finished review card: an explicit message or resume of the source session",
