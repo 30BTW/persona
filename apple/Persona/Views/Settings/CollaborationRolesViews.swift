@@ -448,7 +448,8 @@ private struct CollaborationRoleBindingFields: View {
         .onChange(of: providerID) { _, _ in updateAgents() }
         .task(id: providerID) { await loadList(for: providerID) }
 
-        Picker("Source", selection: Binding(get: { selectedSource?.id ?? "" }, set: selectSource)) {
+        // Use a closure to avoid the Xcode 26.0 IRGen crash on isolated method values (docs/lessons/ios.md, #4157).
+        Picker("Source", selection: Binding(get: { selectedSource?.id ?? "" }, set: { selectSource($0) })) {
             if let selectedAgent {
                 ForEach(selectedAgent.sources) { source in
                     Text(selectedAgent.sourceLabels[source.id] ?? source.name).tag(source.id)
