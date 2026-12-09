@@ -412,7 +412,10 @@ func TestDistBudget(t *testing.T) {
 	// DB-less zombies, protecting active loaded `session.start` and fresh external sessions, and marking
 	// historical DB-less transcripts read-only with cached `conversations/` detection in
 	// `integrations/antigravity/lib/runtime.js` adds 1,320 B (492,910 B -> 494,230 B, measured with Go 1.27.1).
-	const budget = 494_230
+	// Packed runtime drift after the #27161 accounting (opencode supervision
+	// hardening #27265 and the shell-gates/grok/opencode fixes) nets +293 B
+	// (494,230 B -> 494,523 B, Go 1.27.1 at c8ed6fc72e; issue #27219).
+	const budget = 494_523
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
