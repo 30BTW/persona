@@ -437,12 +437,12 @@ struct ForwardGroupBlock: View {
                     .accessibilityLabel(ForwardMessage.byline(r) + ": " + r.forwardSummary)
                     .accessibilityHint(String(localized: "Opens the original message"))
                 }
-                if refs.count > visible.count {
-                    Button(String(localized: "\(refs.count - visible.count) More [Forwarded Messages]")) {
-                        withAnimation(Theme.Motion.state) { open = true }
+                if refs.count > Self.shown {
+                    // Show All N / Show Less, N all the forwarded messages (3.10.1 `.all`, #23900), in the bubble's ink.
+                    DisclosureButton(kind: .all(refs.count), open: open, identifier: "forwarded.more", tint: tint) {
+                        withAnimation(Theme.Motion.state) { open.toggle() }
                     }
-                    .buttonStyle(.plain)
-                    .font(Theme.Font.labelStrong).foregroundStyle(tint).lineLimit(1)
+                    .transformPreference(Text.LayoutKey.self) { $0 = [] } // a control's words, not the message's
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

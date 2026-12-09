@@ -631,12 +631,12 @@ struct MeetingThreadView: View {
                 .lineLimit(all ? nil : Theme.Recording.materialLines)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if long, !all {
-                Button { _ = whole.insert(id) } label: { Text("Show All").lineLimit(1) }
-                    .font(Theme.Font.secondaryStrong)
-                    .buttonStyle(.borderless)
-                    .scaledFrame(minHeight: Theme.Size.tapTarget)
-                    .accessibilityIdentifier("meeting-thread-material-all")
+            if long {
+                // A long material cut to its first lines: the shared Full Text fold, both ways (3.10.1 `.full`, #23900).
+                DisclosureButton(kind: .full, open: all, identifier: "meeting-thread-material-all") {
+                    withAnimation(Theme.Motion.standard) { if all { whole.remove(id) } else { _ = whole.insert(id) } }
+                }
+                .scaledFrame(minHeight: Theme.Size.tapTarget)
             }
         }
     }

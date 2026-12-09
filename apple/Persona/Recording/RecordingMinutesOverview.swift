@@ -264,19 +264,18 @@ struct MinutesTopicCard: View {
         }
     }
 
-    /// Show N More, or Show Less once open: one line, in the accent, a finger's height. VoiceOver hears which topic.
+    /// Show All N (the topic's bullets) / Show Less (3.10.1 `.all`, #23900): one line, a finger's height. VoiceOver
+    /// hears which topic.
     private var fold: some View {
-        let more = String(localized: "Show \(topic.folded) More")
-        return Button {
+        Button {
             withAnimation(reduceMotion ? nil : (unfolded ? Theme.Motion.conceal : Theme.Motion.reveal)) { unfolded.toggle() }
         } label: {
-            Text(unfolded ? String(localized: "Show Less") : more).lineLimit(1).minimumScaleFactor(0.8)
+            DisclosureLabel(kind: .all(topic.bullets.count), open: unfolded)
         }
-        .font(Theme.Font.captionStrong)
         .buttonStyle(.plain)
-        .foregroundStyle(Theme.accent)
         .tapTargetHeight()
-        .accessibilityLabel(unfolded ? String(localized: "Show less of \(topic.title)") : String(localized: "Show \(topic.folded) more in \(topic.title)"))
+        .accessibilityValue(unfolded ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
+        .accessibilityHint(topic.title)
         .accessibilityIdentifier(unfolded ? "minutes-topic-less" : "minutes-topic-more")
     }
 

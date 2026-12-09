@@ -293,18 +293,20 @@ struct MachineDetailView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if sessions.count > shown.count {
+                    if sessions.count > Self.agentsShown {
                         Divider()
+                        // Show All N / Show Less, both ways (3.10.1 `.all`, #23900).
                         Button {
-                            withAnimation(Theme.Motion.layout) { allAgents = true }
+                            withAnimation(Theme.Motion.layout) { allAgents.toggle() }
                         } label: {
-                            Text("Show All \(sessions.count)").font(Theme.Font.secondaryMedium).lineLimit(1)
+                            DisclosureLabel(kind: .all(sessions.count), open: allAgents)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, Theme.Space.m)
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(Theme.accent)
+                        .accessibilityValue(allAgents ? String(localized: "Expanded") : String(localized: "Collapsed [Readiness Card ee6046]"))
+                        .accessibilityIdentifier("machine.agents.all")
                     }
                 }
                 .card(padding: 0)
