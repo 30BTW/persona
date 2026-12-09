@@ -57,6 +57,12 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 	dirNames := s.directionNames(ctx, cfg, titles, false)
 	sessionDirs := s.highlightsDirectionSessions(ctx, cfg, currentDir)
 	todosByID, activeTodoBySession := s.highlightsTodoIndex(ctx, nowTime)
+	supervisedRefs := map[[2]string]bool{} // todoReport's rule: a task the assistant handed out, open or done within quietKeep
+	if rep := s.todoReport(ctx); rep != nil {
+		for _, l := range slices.Concat(rep.Links, rep.Completed) {
+			supervisedRefs[[2]string{l.MachineID, l.SessionID}] = l.Supervised
+		}
+	}
 
 	cards, _ := s.visiblePendingCards()
 	reviewers := s.reviewerSessions()
@@ -106,13 +112,10 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 			spacePin := sess.SpaceName != "" && pinSpaces[m.ID+"/"+sess.SpaceName]
 
 			var todoOpen, todoUrgent bool
-			var todoTitle string
-			var dirID string
+			var todoTitle, dirID string
 			if tid := todoIDForSession(&sess, activeTodoBySession[key]); tid != "" {
 				if info, ok := todosByID[tid]; ok {
-					todoOpen = true
-					todoUrgent = info.urgent
-					todoTitle = info.title
+					todoOpen, todoUrgent, todoTitle = true, info.urgent, info.title
 					if currentDir(info.directionID) {
 						dirID = info.directionID
 					}
@@ -137,13 +140,13 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 				PinSpace:          spacePin,
 				Folded:            sess.FoldedUnder() != "" || sess.IsSubagent || sess.IsCodexSubagent(),
 				HiddenByDirectory: sess.HiddenByDirectory() || s.hiddenByDirectory(m.ID, sess),
-				IsBotmux:          isBotmuxSession(&sess),
 				ShowBotmux:        showBotmux,
 				TodoOpen:          todoOpen,
 				TodoUrgent:        todoUrgent,
 				TodoTitle:         todoTitle,
 				DirectionMember:   dirID != "",
 				DirectionTitle:    dirTitle,
+				Supervised:        supervisedRefs[key],
 			})
 		}
 	}
@@ -225,10 +228,4 @@ func (s *Service) highlightsDirectionSessions(ctx context.Context, cfg Settings,
 	}
 	b.mu.Unlock()
 	return out
-}
-
-func isBotmuxSession(sess *proto.Session) bool {
-	return sess.Host == "botmux" ||
-		strings.HasPrefix(sess.PaneID, "botmux:") ||
-		strings.HasPrefix(sess.SessionID, "pane:botmux:")
 }
