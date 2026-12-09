@@ -7,6 +7,7 @@ import { BASE } from "../../lib/base";
 import { extRoot } from "../../lib/extension-api";
 import { itemHeaders } from "../../lib/manager-choice";
 import { getSession } from "../../lib/store";
+import { openSignedSocket } from "../../lib/url-sign";
 import { BrowserVoiceAudio } from "./audio";
 import type { VoiceContexts } from "./audio-contexts";
 import type { VoiceDeps } from "./conversation";
@@ -22,9 +23,9 @@ export function browserDeps(mid: string, sid: string, extensionID: string, conte
   return {
     socketURL: () => {
       const token = getToken();
-      return token ? voiceSocketURL(location, BASE, extRoot(), extensionID, token, manager) : null;
+      return token ? voiceSocketURL(location, BASE, extRoot(), extensionID, manager) : null;
     },
-    openSocket: (url) => new WebSocket(url) as unknown as ReturnType<VoiceDeps["openSocket"]>,
+    openSocket: (url) => openSignedSocket(url) as unknown as ReturnType<VoiceDeps["openSocket"]>,
     audio: (outputRate) => {
       // Continue and Retry make their own, inside their click
       const click = made;

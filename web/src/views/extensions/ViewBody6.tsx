@@ -11,7 +11,9 @@ import {
   type UIGauge, type UIImageSource, type UIRowAction, type UIRowControl, type UISpark, type UITile,
 } from "../../lib/extension-ui-v6";
 import { t } from "../../i18n";
+import { useSignedURL } from "../../lib/url-sign";
 import { Button, cx, Dialog, Menu, Pill, Spinner, Switch } from "../../ui/atoms";
+import { SignedImg } from "../../ui/SignedImg";
 import { Icon, type IconName } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { contextMenuProps } from "../../ui/context-menu";
@@ -263,7 +265,7 @@ export function ImageItem({ item, compact, onImageFailed }: { item: UIItem; comp
   const broken = !src || failed === src;
   const zoom = !item.no_zoom && !broken;
   const img = src && !broken && (
-    <img
+    <SignedImg
       src={src}
       alt={alt}
       loading="lazy"
@@ -307,13 +309,14 @@ export function ImageItem({ item, compact, onImageFailed }: { item: UIItem; comp
 
 /** A small picture (a thumbnail, an avatar, a tile's): the hub's or an https one; null when it cannot be loaded. */
 export function useImage(src: UIImageSource | undefined, onImageFailed?: () => void) {
-  const url = imageSrc(src);
+  const raw = imageSrc(src);
+  const signed = useSignedURL(raw);
   const [failed, setFailed] = useState<string | undefined>(undefined);
-  const ok = !!url && failed !== url;
+  const ok = !!raw && failed !== raw;
   return {
-    url: ok ? url : undefined,
+    url: ok ? signed : undefined,
     onError: () => {
-      setFailed(url);
+      setFailed(raw);
       if (isHubImage(src)) onImageFailed?.();
     },
   };

@@ -6,9 +6,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../lib/api";
+import { api, setToken } from "../../lib/api";
 import { onDraftEvent, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
 import type { Session } from "../../lib/types";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignResponse } from "../../test/url-sign-fixture";
 import { QueuePanel } from "./QueuePanel";
 
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: vi.fn() }));
@@ -602,44 +604,70 @@ describe("QueuePanel status, always-visible Send now and photo thumbnails (#1087
     expect(host.querySelector("[data-queue-header]")).toBeNull();
   });
 
-  it("renders thumbnails for server-saved photo paths and falls back from thumb to inline download to icon", () => {
-    const raw = withPhotos("shot1");
-    render(<QueuePanel session={{ ...session, queued: [raw] }} draftKey="qp-10871-thumb" canEdit />);
-    const img = rows()[0].querySelector<HTMLImageElement>("[data-queue-photo-thumb]")!;
-    expect(img).not.toBeNull();
-    expect(img.src).toContain("/file/thumb?");
-    expect(img.src).toContain(encodeURIComponent(photo("shot1")));
+  it("renders thumbnails for server-saved photo paths and falls back from thumb to inline download to icon", async () => {
+    resetSignedURLCache();
+    setToken("tok-test");
+    vi.mocked(api).mockImplementation((path, init) =>
+      path === "/auth/url-sign" ? (Promise.resolve(mockUrlSignResponse(init)) as ReturnType<typeof api>) : Promise.resolve({} as never),
+    );
+    try {
+      const raw = withPhotos("shot1");
+      render(<QueuePanel session={{ ...session, queued: [raw] }} draftKey="qp-10871-thumb" canEdit />);
+      await settle();
+      const img = rows()[0].querySelector<HTMLImageElement>("[data-queue-photo-thumb]")!;
+      expect(img).not.toBeNull();
+      expect(img.src).toContain("/file/thumb?");
+      expect(img.src).toContain(encodeURIComponent(photo("shot1")));
+      expect(img.src).toContain("sig=v1.test");
+      expect(img.src).not.toContain("token=");
 
-    // first error: fall back to inline file download
-    errorImg(img);
-    const inlineImg = rows()[0].querySelector<HTMLImageElement>("[data-queue-photo-thumb]")!;
-    expect(inlineImg.src).toContain("/file/download?");
-    expect(inlineImg.src).toContain("inline=1");
+      // first error: fall back to inline file download
+      errorImg(img);
+      await settle();
+      const inlineImg = rows()[0].querySelector<HTMLImageElement>("[data-queue-photo-thumb]")!;
+      expect(inlineImg.src).toContain("/file/download?");
+      expect(inlineImg.src).toContain("inline=1");
+      expect(inlineImg.src).toContain("sig=v1.test");
 
-    // second error: fall back gracefully to photo icon
-    errorImg(inlineImg);
-    expect(rows()[0].querySelector("[data-queue-photo-thumb]")).toBeNull();
-    expect(rows()[0].querySelector("[data-queue-photo-fallback] svg")).not.toBeNull();
+      // second error: fall back gracefully to photo icon
+      errorImg(inlineImg);
+      expect(rows()[0].querySelector("[data-queue-photo-thumb]")).toBeNull();
+      expect(rows()[0].querySelector("[data-queue-photo-fallback] svg")).not.toBeNull();
+    } finally {
+      resetSignedURLCache();
+    }
   });
 
-  it("uses local preview data URLs when freshly queued and collapses more than three photos into a +N badge", () => {
-    const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
-    const fivePhotos = withPhotos("p1", "p2", "p3", "p4", "p5");
-    render(
-      <QueuePanel
-        session={{ ...session, queued: [fivePhotos] }}
-        draftKey="qp-10871-multi"
-        canEdit
-        pending={[{ id: "local", raw: fivePhotos, before: [], images: [{ mime: "image/png", data: "iVBORw0KGgo=" }] }]}
-      />,
+  it("uses local preview data URLs when freshly queued and collapses more than three photos into a +N badge", async () => {
+    resetSignedURLCache();
+    setToken("tok-test");
+    vi.mocked(api).mockImplementation((path, init) =>
+      path === "/auth/url-sign" ? (Promise.resolve(mockUrlSignResponse(init)) as ReturnType<typeof api>) : Promise.resolve({} as never),
     );
-    const thumbs = [...rows()[0].querySelectorAll<HTMLImageElement>("[data-queue-photo-thumb]")];
-    expect(thumbs).toHaveLength(3);
-    expect(thumbs[0].getAttribute("src")).toBe(dataUrl);
-    expect(thumbs[1].getAttribute("src")).toContain(encodeURIComponent(photo("p2")));
-    expect(thumbs[2].getAttribute("src")).toContain(encodeURIComponent(photo("p3")));
-    const overflow = rows()[0].querySelector<HTMLElement>("[data-queue-photo-overflow]");
-    expect(overflow?.textContent).toBe("+2");
+    try {
+      const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+      const fivePhotos = withPhotos("p1", "p2", "p3", "p4", "p5");
+      render(
+        <QueuePanel
+          session={{ ...session, queued: [fivePhotos] }}
+          draftKey="qp-10871-multi"
+          canEdit
+          pending={[{ id: "local", raw: fivePhotos, before: [], images: [{ mime: "image/png", data: "iVBORw0KGgo=" }] }]}
+        />,
+      );
+      await settle();
+      const thumbs = [...rows()[0].querySelectorAll<HTMLImageElement>("[data-queue-photo-thumb]")];
+      expect(thumbs).toHaveLength(3);
+      expect(thumbs[0].getAttribute("src")).toBe(dataUrl);
+      expect(thumbs[1].getAttribute("src")).toContain(encodeURIComponent(photo("p2")));
+      expect(thumbs[1].getAttribute("src")).toContain("sig=v1.test");
+      expect(thumbs[2].getAttribute("src")).toContain(encodeURIComponent(photo("p3")));
+      expect(thumbs[2].getAttribute("src")).toContain("sig=v1.test");
+      const overflow = rows()[0].querySelector<HTMLElement>("[data-queue-photo-overflow]");
+      expect(overflow?.textContent).toBe("+2");
+    } finally {
+      resetSignedURLCache();
+    }
   });
 });
 

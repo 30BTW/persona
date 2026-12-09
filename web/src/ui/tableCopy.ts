@@ -69,8 +69,7 @@ export function tableToTsv(root: ParentNode): string | undefined {
 }
 
 /** The table's HTML for the clipboard: one drawing of each formula (the visual span, not MathML as well), and no
- *  device token. File links in a session chat carry `?token=` because an <img> can't send a header; the pasted
- *  markup must not. */
+ *  query credentials (`token` / `sig`). Media elements may carry a short-lived `?sig=`; the pasted markup must not. */
 export function tableHtml(table: HTMLTableElement): string {
   const copy = table.cloneNode(true) as HTMLTableElement;
   copy.querySelectorAll(".katex-mathml").forEach((el) => el.remove());
@@ -85,7 +84,7 @@ export function tableHtml(table: HTMLTableElement): string {
   return copy.outerHTML;
 }
 
-/** Drop a `token` query. Anything else (path, cwd, inline) stays, so the address still names the file. */
+/** Drop `token` and `sig` query parameters. Anything else (path, cwd, inline) stays, so the address still names the file. */
 export function withoutToken(url: string): string {
   let parsed: URL;
   try {
@@ -93,8 +92,9 @@ export function withoutToken(url: string): string {
   } catch {
     return url;
   }
-  if (!parsed.searchParams.has("token")) return url;
+  if (!parsed.searchParams.has("token") && !parsed.searchParams.has("sig")) return url;
   parsed.searchParams.delete("token");
+  parsed.searchParams.delete("sig");
   const tail = `${parsed.pathname}${parsed.search}${parsed.hash}`;
   if (/^https?:\/\//i.test(url)) return parsed.toString();
   if (url.startsWith("//")) return `//${parsed.host}${tail}`;

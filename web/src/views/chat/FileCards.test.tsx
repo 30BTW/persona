@@ -1,7 +1,16 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setToken } from "../../lib/api";
 import type { PathStat } from "../../lib/path-presence";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignFetch } from "../../test/url-sign-fixture";
 import { DocumentCards, FileCards, ReplyFiles } from "./FileCards";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 const stats: Record<string, PathStat> = {
   "/w/报告.docx": { kind: "file", size: 2048 },
@@ -15,15 +24,34 @@ vi.mock("../../lib/path-presence", async (orig) => ({
 }));
 
 describe("documents an answer names (iOS DocumentCards)", () => {
-  beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => "tok" }));
+  beforeEach(() => {
+    resetSignedURLCache();
+    setToken("tok");
+    vi.stubGlobal("fetch", mockUrlSignFetch());
+  });
+  afterEach(() => {
+    resetSignedURLCache();
+    vi.unstubAllGlobals();
+  });
 
-  it("draws each as a card with its first page from file/thumb, its name and what it is", () => {
-    const html = renderToStaticMarkup(<DocumentCards files={[{ kind: "file", path: "/w/报告.docx", name: "报告.docx" }]} mid="m1" cwd="/w" />);
-    expect(html).toContain('data-testid="document-card"');
-    expect(html).toMatch(/src="\/api\/v1\/machines\/m1\/file\/thumb\?path=%2Fw%2F%E6%8A%A5%E5%91%8A\.docx&amp;cwd=%2Fw&amp;size=128/);
-    expect(html).toContain("报告.docx");
-    expect(html).toContain("Word 文档");
-    expect(html).toContain('title="/w/报告.docx"');
+  it("draws each as a card with its first page from file/thumb, its name and what it is", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<DocumentCards files={[{ kind: "file", path: "/w/报告.docx", name: "报告.docx" }]} mid="m1" cwd="/w" />));
+      for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+      expect(host.querySelector('[data-testid="document-card"]')).not.toBeNull();
+      const src = host.querySelector("img")?.getAttribute("src") ?? "";
+      expect(src).toMatch(/^\/api\/v1\/machines\/m1\/file\/thumb\?path=%2Fw%2F%E6%8A%A5%E5%91%8A\.docx&cwd=%2Fw&size=128.*&sig=v1\.test$/);
+      expect(src).not.toContain("token=");
+      expect(host.textContent).toContain("报告.docx");
+      expect(host.textContent).toContain("Word 文档");
+      expect(host.querySelector('[title="/w/报告.docx"]')).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 
   it("folds the files that are there into one row (#25541) and leaves out the missing", () => {
@@ -43,7 +71,7 @@ describe("documents an answer names (iOS DocumentCards)", () => {
 });
 
 describe("files sent with your message (#8361, iOS AttachedFileCards)", () => {
-  beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => "tok" }));
+  beforeEach(() => setToken("tok"));
   const files = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: "file", path: `/u/${i + 1}.pdf`, name: `${i + 1}.pdf`, size: 10 }));
 
   it("shows four or fewer whole", () => {

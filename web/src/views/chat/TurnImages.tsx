@@ -8,6 +8,7 @@ import { openPanel, useReadOnlyFile } from "../../lib/panel";
 import type { TurnImage } from "../../lib/turn-images";
 import { copyText } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SignedImg } from "../../ui/SignedImg";
 import { edgeMask, useEdgeFade } from "./edge-fade";
 import type { ViewerAction, ViewerImage } from "./ImageViewer";
 import { ImageViewer } from "./LazyImageViewer";
@@ -87,7 +88,7 @@ function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; 
           <Icon name="image" size={18} />
         </span>
       ) : (
-        <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(thumb)} className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.05]" />
+        <SignedImg src={thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(thumb)} className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.05]" />
       )}
       <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
         {img.label}

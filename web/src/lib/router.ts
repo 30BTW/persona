@@ -57,6 +57,8 @@ export type Route =
   | { name: "published"; draft?: string }
   // where a published page's owner sign-in redirects to mint a one-time claim URL (/artifacts/sign-in?return_to=...)
   | { name: "artifact-sign-in"; returnTo?: string }
+  // tokenless file open / download handoff (/file?machine=...&path=... or /file?target=...)
+  | { name: "file-open"; mid?: string; path?: string; cwd?: string; inline?: boolean; target?: string; download?: boolean; fileName?: string }
   | { name: "routines" }
   | { name: "kb"; kind?: string; id?: string }
   | { name: "machines" }
@@ -214,6 +216,24 @@ export function parse(path: string, search = "", hash = ""): Route {
     const returnTo = new URLSearchParams(search).get("return_to")?.trim() || undefined;
     return returnTo ? { name: "artifact-sign-in", returnTo } : { name: "artifact-sign-in" };
   }
+  if (p[0] === "file" && p.length === 1) {
+    const q = new URLSearchParams(search);
+    const mid = q.get("machine")?.trim() || undefined;
+    const filePath = q.get("path")?.trim() || undefined;
+    const cwd = q.get("cwd") || undefined;
+    const target = q.get("target")?.trim() || undefined;
+    const fileName = q.get("name")?.trim() || undefined;
+    return {
+      name: "file-open",
+      ...(mid && { mid }),
+      ...(filePath && { path: filePath }),
+      ...(cwd && { cwd }),
+      ...(q.get("inline") === "1" && { inline: true }),
+      ...(target && { target }),
+      ...(q.get("download") === "1" && { download: true }),
+      ...(fileName && { fileName }),
+    };
+  }
   if (p[0] === "notifications" && p.length <= 2) return inboxHistory(p[1]);
   if (p[0] === "routines") return { name: "routines" };
   // An entry of a kind only a feature module draws is unknown while that module is off. Existing recordings are the
@@ -336,6 +356,18 @@ export function routePath(r: Route): string {
       return r.draft ? `/published?draft=${encodeURIComponent(r.draft)}` : "/published";
     case "artifact-sign-in":
       return r.returnTo ? `/artifacts/sign-in?return_to=${encodeURIComponent(r.returnTo)}` : "/artifacts/sign-in";
+    case "file-open": {
+      const q = new URLSearchParams();
+      if (r.mid) q.set("machine", r.mid);
+      if (r.path) q.set("path", r.path);
+      if (r.cwd) q.set("cwd", r.cwd);
+      if (r.inline) q.set("inline", "1");
+      if (r.target) q.set("target", r.target);
+      if (r.download) q.set("download", "1");
+      if (r.fileName) q.set("name", r.fileName);
+      const query = q.toString();
+      return query ? `/file?${query}` : "/file";
+    }
     case "routines":
       return "/routines";
     case "kb":

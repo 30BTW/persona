@@ -7,6 +7,8 @@
 // and an outline of its headings ("Contents" in the header) that scrolls to the one picked.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, enc, getToken } from "../../lib/api";
+import { fileOpenRoutePath, isHubApiURL, onDownloadLinkClick } from "../../lib/url-sign";
+import { SignedImg } from "../../ui/SignedImg";
 import { BASE } from "../../lib/base";
 import { ago } from "../../lib/format";
 import { DOC_LABEL, docKind, linkRoute, newContext, type ContextRef } from "../../lib/links";
@@ -317,7 +319,7 @@ function DocBody({
   url: string;
 }) {
   const manager = useLinkManager();
-  const markdown = useMemo(() => (content.kind === "markdown" ? prepareMarkdown(content.markdown, content.title, getToken(), BASE, manager) : ""), [content, manager]);
+  const markdown = useMemo(() => (content.kind === "markdown" ? prepareMarkdown(content.markdown, content.title, "", BASE, manager) : ""), [content, manager]);
   const meta = metaLine(info);
   return (
     <div ref={bodyRef} style={{ animation: `fade-in 200ms ease-out both` }}>
@@ -350,8 +352,8 @@ function Unsupported({ content, url }: { content: Extract<DocContent, { kind: "u
   return (
     <div className="flex flex-col items-center gap-3 pt-12 text-center" style={{ animation: `fade-up 300ms ${EASE} both` }}>
       {imageSrc ? (
-        <a href={imageSrc} target="_blank" rel="noreferrer noopener" className="block w-full">
-          <img src={imageSrc} alt={content.title} className="w-full rounded-card bg-inset shadow-hairline" />
+        <a href={isHubApiURL(imageSrc) ? fileOpenRoutePath(imageSrc) : imageSrc} target="_blank" rel="noreferrer noopener" className="block w-full">
+          <SignedImg src={imageSrc} alt={content.title} className="w-full rounded-card bg-inset shadow-hairline" />
         </a>
       ) : (
         <span className="flex size-14 items-center justify-center rounded-[14px] bg-field text-ink-2">
@@ -365,8 +367,9 @@ function Unsupported({ content, url }: { content: Extract<DocContent, { kind: "u
       <div className="mt-2 flex flex-wrap justify-center gap-2">
         {fileHref && (
           <a
-            href={fileHref}
-            download
+            href={isHubApiURL(fileHref) ? fileOpenRoutePath(fileHref, { download: true, name: content.title }) : fileHref}
+            download={content.title || true}
+            onClick={(e) => (isHubApiURL(fileHref) ? onDownloadLinkClick(e, fileHref, content.title) : undefined)}
             className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-[12.5px] font-medium whitespace-nowrap text-surface"
           >
             <Icon name="arrowDown" size={14} stroke={2.1} /> {t("link-linkpanel.download")}

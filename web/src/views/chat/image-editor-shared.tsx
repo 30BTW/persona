@@ -2,6 +2,7 @@
 // ComposerImageStage (#17173). Stays strictly inside lazy editor / overlay chunks (never imported on the first screen).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
+import { isHubApiURL, signURL } from "../../lib/url-sign";
 import type { DraftImage } from "../../lib/drafts";
 import {
   boxRect,
@@ -304,21 +305,37 @@ export function useImageEditorCore({
       setLoaded({ src, img: cached });
       return;
     }
+    const ac = new AbortController();
     let live = true;
-    const el = new Image();
-    el.src = src;
-    el.decode().then(
-      () => {
-        decodedCache?.current.set(src, el);
-        if (live) setLoaded({ src, img: el });
-      },
-      () => {
-        if (!live) return;
+    const load = (resolved: string) => {
+      if (!live) return;
+      if (!resolved) {
         onDecodeErrorRef.current?.();
-      },
-    );
+        return;
+      }
+      const el = new Image();
+      el.src = resolved;
+      el.decode().then(
+        () => {
+          decodedCache?.current.set(src, el);
+          if (live) setLoaded({ src, img: el });
+        },
+        () => {
+          if (!live) return;
+          onDecodeErrorRef.current?.();
+        },
+      );
+    };
+    if (isHubApiURL(src)) {
+      void signURL(src, { signal: ac.signal }).then(load, () => {
+        if (live) onDecodeErrorRef.current?.();
+      });
+    } else {
+      load(src);
+    }
     return () => {
       live = false;
+      ac.abort();
     };
   }, [src, decodedCache]);
 

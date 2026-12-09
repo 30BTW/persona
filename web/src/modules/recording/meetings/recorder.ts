@@ -23,8 +23,9 @@
 // long) shows on the page and the shell's panel with End and Keep Recording; Keep Recording tells the hub (POST
 // …/keep), which silences that reminder for an hour.
 import { t } from "../../../i18n";
-import { api, getToken } from "../../../lib/api";
+import { api } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
+import { openSignedSocket } from "../../../lib/url-sign";
 import { setDesktopRecording } from "../../../lib/desktop-live";
 import { holdReload } from "../../../lib/new-version";
 import { browserKeptSound, finalRefusal, finishKept, RATE, sendKept, uploadBody, type FinishOutcome, type KeptMeeting, type KeptSound } from "./kept-sound";
@@ -134,7 +135,7 @@ const RECENT_MS = 10 * 60_000;
 const browserDeps: RecorderDeps = {
   openAudio: openMeetingAudio,
   socketURL: (id) => socketURL(id),
-  openSocket: (url) => new WebSocket(url) as unknown as Socket,
+  openSocket: (url) => openSignedSocket(url) as unknown as Socket,
   upload: (id, body, opts) => api(`/recordings/${id}`, { method: "PUT", json: body, keepalive: opts?.keepalive }),
   postLive: (id, body) => api(`/recordings/${id}/live`, { method: "POST", json: body }),
   keep: (id, reason) => api(`/recordings/${id}/keep`, { method: "POST", json: { reason } }),
@@ -150,8 +151,7 @@ const browserDeps: RecorderDeps = {
 
 
 function socketURL(id: string): string {
-  const token = getToken();
-  return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${BASE}/api/v1/recordings/${id}/audio${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+  return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${BASE}/api/v1/recordings/${id}/audio`;
 }
 
 let current: Recording | null = null;

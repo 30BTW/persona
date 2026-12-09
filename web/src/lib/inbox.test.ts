@@ -285,13 +285,13 @@ describe("小工具", () => {
     expect(itemPath("mail:acc/1:t 1:5")).toBe("/inbox/mail:acc%2F1:t%201:5");
   });
 
-  it("hub 的图片带上 token", () => {
-    expect(withToken("/api/v1/lark/media/k", "jd_x")).toBe("/api/v1/lark/media/k?token=jd_x");
-    expect(withToken("/api/v1/lark/media/k?size=48", "jd_x")).toBe("/api/v1/lark/media/k?size=48&token=jd_x");
+  it("keeps hub media URLs tokenless under any sub-path", () => {
+    expect(withToken("/api/v1/lark/media/k", "jd_x")).toBe("/api/v1/lark/media/k");
+    expect(withToken("/api/v1/lark/media/k?size=48", "jd_x")).toBe("/api/v1/lark/media/k?size=48");
     expect(withToken("https://example.com/a.png", "jd_x")).toBe("https://example.com/a.png");
     expect(withToken(undefined, "jd_x")).toBeUndefined();
     // under a reverse proxy's sub-path (docs/web/web.md "Subpaths")
-    expect(withToken("/api/v1/lark/media/k", "jd_x", "/persona")).toBe("/persona/api/v1/lark/media/k?token=jd_x");
+    expect(withToken("/api/v1/lark/media/k", "jd_x", "/persona")).toBe("/persona/api/v1/lark/media/k");
     expect(withToken("https://example.com/a.png", "jd_x", "/persona")).toBe("https://example.com/a.png");
   });
 

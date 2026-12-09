@@ -4,7 +4,8 @@
 // dumpling (MochiFace) is drawn locally and also shows while a chosen package is not there. An older hub without /looks gets the packages
 // from /personas and the choice stays this browser's. The picker UI lives in PersonaPicker.tsx so it stays off the cold first screen.
 import { useEffect, useSyncExternalStore } from "react";
-import { api, ApiError, errorText, getToken } from "../../lib/api";
+import { api, ApiError, errorText } from "../../lib/api";
+import { signURL } from "../../lib/url-sign";
 import { afterFirstMessages } from "../../lib/first-screen-gate";
 import {
   BUILTIN_PERSONA, isBuiltinPersona, localized, lookPackages, normalizePersonaChoice, personaFileURL,
@@ -152,16 +153,20 @@ export function readPersonasAgain() {
 
 /** Every file of the package in the browser's cache before it is shown; false when one did not come. */
 function preload(p: PersonaInfo): Promise<boolean> {
-  const token = getToken();
   return Promise.all(
-    personaFiles(p.manifest).map(
-      (f) =>
-        new Promise<boolean>((done) => {
-          const img = new Image();
-          img.onload = () => done(true);
-          img.onerror = () => done(false);
-          img.src = personaFileURL(p, f, token);
-        }),
+    personaFiles(p.manifest).map((f) =>
+      signURL(personaFileURL(p, f))
+        .then(
+          (signed) =>
+            new Promise<boolean>((done) => {
+              if (!signed) return done(false);
+              const img = new Image();
+              img.onload = () => done(true);
+              img.onerror = () => done(false);
+              img.src = signed;
+            }),
+        )
+        .catch(() => false),
     ),
   ).then((all) => all.every(Boolean));
 }

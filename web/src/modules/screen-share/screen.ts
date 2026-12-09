@@ -50,11 +50,13 @@ export function screenTarget(href: string, stored: () => string = getToken): { t
   return { target: { mid, token: token || stored(), embedded, name: name || mid, keep, unlock, ...(panel ? { panel } : {}) }, rest };
 }
 
-/** The WebSocket that carries the screen's VNC through the hub's port relay (docs/operations/ports.md): a Mac's Screen
- *  Sharing on 5900, or a Linux desktop's VNC on the port its node reported (#18142; lib/desktop.ts desktopVNCPort). */
-export function screenSocket(location: { protocol: string; host: string }, mid: string, token: string, port: number = DEFAULT_VNC_PORT): string {
+/** The tokenless WebSocket URL that carries the screen's VNC through the hub's port relay (docs/operations/ports.md):
+ *  a Mac's Screen Sharing on 5900, or a Linux desktop's VNC on the port its node reported (#18142; lib/desktop.ts
+ *  desktopVNCPort). Callers sign via `signSocketURL` before opening the socket. */
+export function screenSocket(location: { protocol: string; host: string }, mid: string, port: number = DEFAULT_VNC_PORT, pair?: string): string {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/ports/${port}/connect?token=${encodeURIComponent(token)}`;
+  const query = pair ? `?pair=${encodeURIComponent(pair)}` : "";
+  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/ports/${port}/connect${query}`;
 }
 
 /** The account's short name, from its home directory (/Users/<name> on a Mac, /home/<name> on Linux, #18142): what

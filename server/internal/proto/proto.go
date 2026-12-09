@@ -134,6 +134,7 @@ var Features = []string{
 	"launcher_secret_references",
 
 	"assistant_conversation_delete", // Delete ordinary and archived former main chats; retain task references and computer transcripts.
+	"url_sign",                      // POST /api/v1/auth/url-sign: short-lived single-resource signed URLs (?sig=...) and WebSocket subprotocol auth
 }
 
 // CodeWorktreeUnsupported: worktree.prepare / worktree.create on an engine that has no checkouts (a runtime such as

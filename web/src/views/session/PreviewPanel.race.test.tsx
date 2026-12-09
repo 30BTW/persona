@@ -29,9 +29,12 @@ const hub = vi.hoisted(() => ({
 
 vi.mock("../../lib/api", async (original) => {
   const real = await original<typeof import("../../lib/api")>();
+  const { mockUrlSignResponse } = await import("../../test/url-sign-fixture");
   return {
     ...real,
-    api: vi.fn((path: string, init?: { signal?: AbortSignal }) => {
+    getToken: () => "tok",
+    api: vi.fn((path: string, init?: { signal?: AbortSignal; json?: unknown }) => {
+      if (path === "/auth/url-sign") return Promise.resolve(mockUrlSignResponse(init));
       if (path.includes("/preview/servers")) {
         const d = defer<PreviewServers>();
         hub.servers.set(path, d);

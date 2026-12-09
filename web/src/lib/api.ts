@@ -626,12 +626,12 @@ export function attachSession(mid: string, sid: string): Promise<unknown> {
   return api(`${sessionPath(mid, sid)}/attach`, { method: "POST" });
 }
 
-// An <img> can't send a header: the hub also takes the token as a query parameter (it never logs queries).
+// Tokenless session image URL: callers that fetch send Authorization headers; <img> elements sign via lib/url-sign.ts.
 export function imageURL(mid: string, sid: string, itemID: string, options?: { preview: number; version?: string }) {
-  const original = `${BASE}/api/v1${sessionPath(mid, sid)}/items/${enc(itemID)}/image?token=${enc(getToken())}`;
+  const original = `${BASE}/api/v1${sessionPath(mid, sid)}/items/${enc(itemID)}/image`;
   if (!options) return original;
   const version = options.version ? `&v=${enc(options.version)}` : "";
-  return `${original}&preview=${options.preview}${version}`;
+  return `${original}?preview=${options.preview}${version}`;
 }
 
 /** An item whole, when the page carries it cut (Item.full_size): `GET …/items/{id}/full`. */
@@ -646,20 +646,16 @@ export async function visualizationHTML(mid: string, sid: string, itemID: string
   return blob.text();
 }
 
-/** A machine file's bytes by Range (docs/protocol/protocol.md "File preview"): `<video>` / `<audio>` seek through it, a viewer
- * fetches it whole. `inline` lets the browser show it in place (images, media, PDF only; anything else downloads). */
+/** Tokenless machine file download route (docs/protocol/protocol.md "File preview"): fetch callers send Authorization
+ * headers, while browser links/media use short-lived single-file signed URLs (`lib/url-sign.ts`). */
 export function fileDownloadURL(mid: string, path: string, cwd?: string, opts: { inline?: boolean } = {}) {
-  return `${BASE}/api/v1/machines/${enc(mid)}/file/download?path=${enc(path)}&cwd=${enc(cwd ?? "")}${opts.inline ? "&inline=1" : ""}&token=${enc(getToken())}`;
+  return `${BASE}/api/v1/machines/${enc(mid)}/file/download?path=${enc(path)}&cwd=${enc(cwd ?? "")}${opts.inline ? "&inline=1" : ""}`;
 }
 
-/** A machine file's thumbnail, at most `size` px on its long side, or 404 `no_thumbnail`.
- * A caller that adds the file's version can reuse the URL across reloads with `thumb=v2-<node_version>`.
- * This bypasses legacy cache entries and changes after a node upgrade. Bump the prefix if web processing changes.
- * A path-only caller or an unknown node version uses a page-load epoch. A stored version can be corrected once by
- * the machine list. An epoch chosen from this page's list or from the page-load fallback stays fixed for the page.
- * A local node rebuild with the same version relies on the processing version in the ETag after the one-day cache expires. */
+/** Tokenless machine file thumbnail route, at most `size` px on its long side, or 404 `no_thumbnail`.
+ * Media elements sign this URL via `lib/url-sign.ts` instead of embedding the long-lived device token. */
 export function fileThumbURL(mid: string, path: string, cwd?: string, size = 256, opts?: { versioned?: boolean }) {
-  return `${BASE}/api/v1/machines/${enc(mid)}/file/thumb?path=${enc(path)}&cwd=${enc(cwd ?? "")}&size=${size}&token=${enc(getToken())}&thumb=${enc(thumbEpoch(mid, !!opts?.versioned))}`;
+  return `${BASE}/api/v1/machines/${enc(mid)}/file/thumb?path=${enc(path)}&cwd=${enc(cwd ?? "")}&size=${size}&thumb=${enc(thumbEpoch(mid, !!opts?.versioned))}`;
 }
 
 export function isAbort(e: unknown): e is DOMException {

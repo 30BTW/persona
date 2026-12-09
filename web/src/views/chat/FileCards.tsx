@@ -15,6 +15,7 @@ import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { MediaPlayer } from "../../ui/Media";
 import { FileGlyph } from "../session/files/parts";
+import { SignedImg } from "../../ui/SignedImg";
 import { edgeMask, useEdgeFade } from "./edge-fade";
 import { FileImagePreview } from "./FileImagePreview";
 import { t } from "../../i18n";
@@ -318,7 +319,7 @@ function DocumentCard({
         {failed ? (
           <FileGlyph name={f.name} size={18} />
         ) : (
-          <img
+          <SignedImg
             src={resolveThumbURL ? resolveThumbURL(f.path, 128) : fileThumbURL(mid, f.path, cwd, 128)}
             alt=""
             loading="lazy"

@@ -3,9 +3,11 @@
 // rehypePathLinks, which also links a code span that is a whole path (`src/a.ts:12`).
 import { Children, cloneElement, isValidElement, memo, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { fileDownloadURL } from "../lib/api";
+import { BASE } from "../lib/base";
 import { isImagePath, isMachineRef, resolveRef } from "../lib/files";
-import { htmlFileViewPath, isHtmlFilePath } from "../lib/machine-route";
+import { htmlFileViewPath, isHtmlFilePath, machinePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
+import { fileOpenRoutePath } from "../lib/url-sign";
 import { useReviewSourceContext } from "./review-source-context";
 import { codePathRef, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";
 import { pathStat, usePathLinks } from "../lib/path-presence";
@@ -47,11 +49,13 @@ export function openPathRef(e: React.MouseEvent, mid: string, cwd: string | unde
   open({ kind: "file", mid, path: resolveRef(cwd ?? "", path) || path, cwd, line, ...(sid ? { sid } : {}), ...(readOnly ? { readOnly: true } : {}) });
 }
 
-/** Where a path link points for the browser itself (HTML files open in the sandboxed tab viewer; other files inline-download). */
-export function pathHref(mid: string, cwd: string | undefined, path: string, line?: number) {
+/** Where a path link points for the browser itself: tokenless SPA route (HTML reports open in the sandboxed tab viewer;
+ *  directories open the machine file browser; other files open via `/file?...` which signs on load). */
+export function pathHref(mid: string, cwd: string | undefined, path: string, line?: number, kind?: string) {
   const resolved = resolveRef(cwd ?? "", path) || path;
-  if (!line && isHtmlFilePath(resolved)) return htmlFileViewPath(mid, resolved);
-  return fileDownloadURL(mid, resolved, cwd, { inline: true });
+  if (!line && (!kind || kind === "file") && isHtmlFilePath(resolved)) return htmlFileViewPath(mid, resolved);
+  if (kind === "dir") return BASE + machinePath(mid, { subview: "files", path: resolved });
+  return fileOpenRoutePath(fileDownloadURL(mid, resolved, cwd, { inline: true }));
 }
 
 export function MachinePathLink({ mid, cwd, path, line, sid, readOnly, title, detected, children }: {
@@ -75,7 +79,7 @@ export function MachinePathLink({ mid, cwd, path, line, sid, readOnly, title, de
   return (
     <>
       <a
-        href={html ? htmlFileViewPath(mid, resolved) : fileDownloadURL(mid, resolved, cwd, { inline: true })}
+        href={pathHref(mid, cwd, path, line, kind)}
         title={title ?? (showGlyph ? path : undefined)}
         target="_blank"
         rel="noreferrer noopener"

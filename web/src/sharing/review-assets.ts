@@ -1,6 +1,7 @@
 import { fileDownloadURL } from "../lib/api";
 import { isMachineRef, resolveRef } from "../lib/files";
 import { withToken } from "../lib/media-url";
+import { fetchWithAuth, fileOpenRoutePath } from "../lib/url-sign";
 
 const MAX_ASSET_BYTES = 8 * 1024 * 1024;
 const IMAGE_EXT_MIME: Record<string, string> = {
@@ -123,7 +124,7 @@ export async function resolveLocalReviewAssets(
   return Promise.all(
     candidates.map(async (c): Promise<ResolvedReviewAsset> => {
       try {
-        const res = await fetch(fileDownloadURL(mid, c.resolvedPath, cwd, { inline: true }), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, c.resolvedPath, cwd, { inline: true }), { signal });
         if (!res.ok) {
           return { ...c, sizeBytes: 0, dataBase64: "", status: "failed" };
         }
@@ -211,7 +212,8 @@ export function rewriteReviewMarkdownAssets(
                 if (!rawRef || !isMachineRef(rawRef)) return full;
                 const mapped = lookup(rawRef);
                 if (!mapped) return full;
-                return `${head}${mapped}${title ?? ""}${tail}`;
+                const dest = head.startsWith("!") ? mapped : fileOpenRoutePath(mapped);
+                return `${head}${dest}${title ?? ""}${tail}`;
               },
             ),
       )

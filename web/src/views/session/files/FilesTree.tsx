@@ -15,6 +15,7 @@ import { hubHas, useStore } from "../../../lib/store";
 import { useFsLive } from "../../../lib/use-fs-live";
 import { Button, cx, Loading, Spinner } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { SignedImg } from "../../../ui/SignedImg";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { RowCheck, rowClick, RowEnd, rowFrameProps, type OpTarget, type RowOps } from "./FileOps";
 import { Empty, FileGlyph, GitBadge, GitDot } from "./parts";
@@ -405,7 +406,7 @@ function ThumbGlyph({ mid, cwd, path, entry }: { mid: string; cwd: string; path:
         <FileGlyph name={entry.name} />
       </span>
       {asked && !failed && (
-        <img
+        <SignedImg
           src={src}
           alt=""
           decoding="async"

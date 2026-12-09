@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSession } from "../../lib/agents";
 import type { Session } from "../../lib/types";
+import { mockUrlSignResponse } from "../../test/url-sign-fixture";
 import type { LarkConversation } from "./legacy-lark-chats";
 
 vi.mock("../../lib/store", async (original) => ({ ...(await original<typeof import("../../lib/store")>()), useLarkOn: () => true }));
@@ -64,6 +65,7 @@ beforeEach(() => {
   reads.length = 0;
   prefsOnHub = { pins: [] };
   localStorage.clear();
+  localStorage.setItem("persona.token", "tok-test");
   conversations = { conversations: [chat("c9", 9), chat("c5", 5)] };
   pinned = [chat("p1", 1)];
   sessions = [
@@ -77,6 +79,9 @@ beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/auth/url-sign")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(mockUrlSignResponse(init)), headers: new Headers() };
+    }
     reads.push(url);
     let body: unknown = {};
     if (url.includes("/agents/prefs")) body = init?.body ? JSON.parse(String(init.body)) : prefsOnHub;

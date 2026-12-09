@@ -94,18 +94,21 @@ describe("the live screen's page", () => {
     expect(screenTarget("https://hub.example/inbox#token=x", () => "stored").target).toBeNull();
   });
 
-  it("connects through the hub's port relay", () => {
-    expect(screenSocket({ protocol: "http:", host: "hub.example:18660" }, "mac book", "a&b")).toBe(
-      "ws://hub.example:18660/api/v1/machines/mac%20book/ports/5900/connect?token=a%26b",
+  it("connects through the hub's port relay without embedding a token in the URL", () => {
+    expect(screenSocket({ protocol: "http:", host: "hub.example:18660" }, "mac book")).toBe(
+      "ws://hub.example:18660/api/v1/machines/mac%20book/ports/5900/connect",
     );
-    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "m", "t")).toMatch(/^wss:\/\//);
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "m")).toMatch(/^wss:\/\//);
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "m", 5900, "p 1")).toBe(
+      "wss://hub.example/api/v1/machines/m/ports/5900/connect?pair=p%201",
+    );
   });
 
   it("connects to the port a Linux desktop reported, not a fixed 5900 (#18142)", () => {
-    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", "t", 5901)).toBe(
-      "wss://hub.example/api/v1/machines/box/ports/5901/connect?token=t",
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", 5901)).toBe(
+      "wss://hub.example/api/v1/machines/box/ports/5901/connect",
     );
-    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", "t", 15900)).toContain("/ports/15900/connect");
+    expect(screenSocket({ protocol: "https:", host: "hub.example" }, "box", 15900)).toContain("/ports/15900/connect");
   });
 
   it("guesses the account from the home directory", () => {

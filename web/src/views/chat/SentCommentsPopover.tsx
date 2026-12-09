@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import type { Item } from "../../lib/types";
 import { EASE, toast } from "../../ui/atoms";
+import { SignedImg } from "../../ui/SignedImg";
 import { placeBeside } from "../../ui/place-beside";
 import { CommentBlock, type SentComment } from "./CommentCard";
 import { useInlineImageSrc } from "./Steps";
@@ -78,5 +79,5 @@ export function SentCommentsPopover({ comments, mid, sid, chipRef, popRef, autoF
 
 function CommentPicture({ item, mid, sid }: { item: Item; mid: string; sid: string }) {
   const src = useInlineImageSrc(item, mid, sid);
-  return src ? <img src={src} alt={t("chat-comments.attachment")} loading="lazy" decoding="async" className="max-h-48 max-w-full rounded-control object-contain" /> : null;
+  return src ? <SignedImg src={src} alt={t("chat-comments.attachment")} loading="lazy" decoding="async" className="max-h-48 max-w-full rounded-control object-contain" /> : null;
 }

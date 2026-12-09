@@ -1,5 +1,6 @@
 import { cx, EASE, Spinner } from "./atoms";
 import { Icon } from "./icons";
+import { SignedImg } from "./SignedImg";
 import { t } from "../i18n";
 
 type AttachmentTrayProps = {
@@ -57,7 +58,7 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
             className="relative block size-full overflow-hidden rounded-chip bg-field"
           >
             {a.url && (
-              <img
+              <SignedImg
                 src={a.url}
                 alt=""
                 aria-hidden="true"
@@ -85,10 +86,10 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
               onClick={() => onOpen(a.id)}
               className="block size-full cursor-pointer rounded-[7px]"
             >
-              <img src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className="size-full rounded-[7px] object-cover" />
+              <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className="size-full rounded-[7px] object-cover" />
             </button>
           ) : (
-            <img src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className="size-full rounded-[7px] object-cover" />
+            <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className="size-full rounded-[7px] object-cover" />
           )
         ) : <><Icon name="read" size={16} className="shrink-0 text-ink-3" /><span className="min-w-0 truncate text-label text-ink-2">{a.name}</span></>}
         {onRemove && (

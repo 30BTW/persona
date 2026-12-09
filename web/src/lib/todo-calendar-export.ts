@@ -11,7 +11,7 @@ function utcStamp(ms: number): string {
 function summary(title: string): string {
   // File and image links can carry credentials and private host, machine, session and path names.
   const safeTitle = title.replace(/(?:https?:\/\/|\/)[^\s<>"]+/gi, url =>
-    url.includes("/api/v1/") && /[?&]token=/i.test(url) ? "…" : url);
+    url.includes("/api/v1/") && /[?&](?:token|sig)=/i.test(url) ? "…" : url);
   return safeTitle.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
     .replace(/\\/g, "\\\\").replace(/\r\n|[\r\n]/g, "\\n").replace(/[,;]/g, "\\$&");
 }

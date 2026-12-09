@@ -12,6 +12,8 @@ import { startConversation } from "../../lib/assistant-start";
 import { clock, safeWebURL } from "../../lib/format";
 import { isSameOriginBlobURL, MEDIA_CTRL_CHARS, safeApiPath } from "../../lib/safe-media-url";
 import { comparePosition, isDone, mergeMessages, withToken, type InboxItem, type LarkMessage, type LarkPage, type LarkPart } from "../../lib/inbox";
+import { isHubApiURL, openHubFileInNewTab } from "../../lib/url-sign";
+import { SignedImg } from "../../ui/SignedImg";
 import { cardText, emojiLabel, partRuns } from "../../lib/inbox-page";
 import { LARK_ATTACHMENT_REPLY_FEATURE, LARK_ATTACHMENTS_FEATURE, routeAllowed, type LarkAttachment } from "../../lib/lark-attachments";
 import { larkPath, olAccount } from "../../lib/lark-accounts";
@@ -1275,7 +1277,7 @@ function QuoteLine({ m, display, className = "" }: { m: LarkMessage; display: La
       <span className="min-w-0 flex-1 truncate">
         {q.sender_name ? t("inbox-larkthread.quoted_sender", { name: q.sender_name }) : ""}{quoteSummary(display, q)}
       </span>
-      {src && <img src={src} alt="" decoding="async" className="size-5 shrink-0 rounded-[6px] object-cover" />}
+      {src && <SignedImg src={src} alt="" decoding="async" className="size-5 shrink-0 rounded-[6px] object-cover" />}
     </p>
   );
 }
@@ -1664,10 +1666,14 @@ export function safeMediaURL(src?: string): string | undefined {
   return safeApiPath(trimmed) ?? safeWebURL(trimmed);
 }
 
-/** A picture of the hub's (a relative /api/ URL with the token) at full size in a tab of its own. */
+/** A picture of the hub's (via the tokenless /file handoff) or a safe http(s) URL at full size in a tab of its own. */
 export function openMedia(src: string) {
   const safe = safeMediaURL(src);
   if (!safe) return;
+  if (isHubApiURL(safe)) {
+    openHubFileInNewTab(safe);
+    return;
+  }
   window.open(safe, "_blank", "noopener,noreferrer");
 }
 
@@ -1775,13 +1781,13 @@ function Block({ p, mid }: { p: LarkPart; mid?: string }) {
       const src = p.url && isSameOriginBlobURL(p.url) ? p.url : safeImageURL(p.url, manager);
       return src ? (
         <button type="button" onClick={() => (tools ? tools.openImage(src) : openMedia(src))} aria-label={t("inbox-larkthread.open_image")} className="w-fit">
-          <img src={src} alt={t("inbox-larkthread.image")} decoding="async" style={pictureBox(meta)} className="max-h-64 max-w-[min(280px,100%)] rounded-[8px] object-contain shadow-hairline" />
+          <SignedImg src={src} alt={t("inbox-larkthread.image")} decoding="async" style={pictureBox(meta)} className="max-h-64 max-w-[min(280px,100%)] rounded-[8px] object-contain shadow-hairline" />
         </button>
       ) : <span className="text-ink-3">{t("inbox-larkthread.image_placeholder")}</span>;
     }
     case "emotion": {
       const src = safeImageURL(p.url, manager);
-      return src ? <img src={src} alt={p.text || t("inbox-larkthread.sticker")} decoding="async" className="size-20 object-contain" /> : <span>{emojiLabel(p.refId ?? "", p.text)}</span>;
+      return src ? <SignedImg src={src} alt={p.text || t("inbox-larkthread.sticker")} decoding="async" className="size-20 object-contain" /> : <span>{emojiLabel(p.refId ?? "", p.text)}</span>;
     }
     case "file":
       return <FilePart p={p} />;

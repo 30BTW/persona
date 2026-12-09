@@ -109,8 +109,8 @@ describe("ScreenVideoStream", () => {
       { type: "ended", why: "closed" },
       { type: "ended", why: "closed" },
     ]);
-    expect(videoSocket({ protocol: "https:", host: "hub.example" }, "m 1", "t&k", "p1")).toBe(
-      "wss://hub.example/api/v1/machines/m%201/screen/video/connect?token=t%26k&pair=p1&refusals=close",
+    expect(videoSocket({ protocol: "https:", host: "hub.example" }, "m 1", "p1")).toBe(
+      "wss://hub.example/api/v1/machines/m%201/screen/video/connect?pair=p1&refusals=close",
     );
   });
 

@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { errorText, fullItem, imageURL } from "../../lib/api";
+import { fetchWithAuth } from "../../lib/url-sign";
 import { imagePayload, MAX_IMAGE } from "../../lib/attachments";
 import { imageLimitsFor } from "../../lib/image-limits";
 import { sendDraft, type DraftImage } from "../../lib/drafts";
@@ -62,7 +63,7 @@ async function readImage(mid: string, sid: string, item: Item): Promise<DraftIma
   const name = `${item.id.replace(/[^\w-]+/g, "_")}.${(item.image?.mime ?? "image/png").split("/")[1] ?? "png"}`;
   if (item.image?.data) return { name, mime: item.image.mime, data: item.image.data };
   try {
-    const r = await fetch(imageURL(mid, sid, item.id));
+    const r = await fetchWithAuth(imageURL(mid, sid, item.id));
     const blob = r.ok ? await r.blob() : null;
     if (!blob || !blob.type.startsWith("image/") || blob.size > MAX_IMAGE) return null;
     return { name, ...(await imagePayload(new File([blob], name, { type: blob.type }))) };

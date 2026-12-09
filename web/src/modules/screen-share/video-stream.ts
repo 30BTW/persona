@@ -5,6 +5,7 @@
 // paused: the helper sends no heartbeat then), 15 s before the first message, on a picture that doesn't decode, or when
 // the stream closes. The transport and the decoder are passed in, so it tests without a socket or WebCodecs.
 import { BASE } from "../../lib/base";
+import { isHubApiURL, signSocketURL } from "../../lib/url-sign";
 import { decoderSetup } from "./video-bitstream";
 import { decodeOptions } from "./video-probe";
 import type { Budget } from "./data-use";
@@ -318,58 +319,93 @@ export class ScreenVideoStream {
   }
 }
 
-/** The WebSocket of the Mac's live-screen video channel (#3954): bound to the RFB connection that carried `pair` and
- *  signed in, so no password travels anywhere new. `refusals=close`: a refused stream opens and closes at once with
- *  4000 + the HTTP status and the node's code (#8320), since a page can't read a refused handshake's status. */
-export function videoSocket(location: { protocol: string; host: string }, mid: string, token: string, pair: string): string {
+/** The tokenless WebSocket URL of the Mac's live-screen video channel (#3954): bound to the RFB connection that carried
+ *  `pair` and signed in, so no password travels anywhere new. `refusals=close`: a refused stream opens and closes at once
+ *  with 4000 + the HTTP status and the node's code (#8320), since a page can't read a refused handshake's status. */
+export function videoSocket(location: { protocol: string; host: string }, mid: string, pair: string): string {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/screen/video/connect?token=${encodeURIComponent(token)}&pair=${encodeURIComponent(pair)}&refusals=close`;
+  return `${scheme}://${location.host}${BASE}/api/v1/machines/${encodeURIComponent(mid)}/screen/video/connect?pair=${encodeURIComponent(pair)}&refusals=close`;
 }
 
-/** The relay WebSocket as a video transport. */
-export function relayTransport(url: string): VideoTransport {
-  const ws = new WebSocket(url);
-  ws.binaryType = "arraybuffer";
+/** The relay WebSocket as a video transport (signs hub `/api/v1/...` URLs with a short-lived `?sig=` before connecting). */
+export function relayTransport(url: string, opts?: { token?: string }): VideoTransport {
   const queue: Uint8Array[] = [];
+  const ac = new AbortController();
+  let ws: WebSocket | null = null;
   let closed = false;
   const detach = () => {
+    if (!ws) return;
     ws.onopen = null;
     ws.onmessage = null;
     ws.onclose = null;
   };
   const t: VideoTransport = {
     send: (b) => {
-      if (closed || ws.readyState >= WebSocket.CLOSING) return;
-      if (ws.readyState === WebSocket.OPEN) ws.send(b);
+      if (closed || (ws && ws.readyState >= WebSocket.CLOSING)) return;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(b);
       else queue.push(b);
     },
     close: () => {
       if (closed) return;
       closed = true;
+      ac.abort();
       queue.length = 0;
       detach();
-      ws.close();
+      ws?.close();
     },
     onBytes: () => {},
     onClosed: () => {},
   };
-  ws.onopen = () => {
-    if (closed || ws.readyState !== WebSocket.OPEN) {
+  const attach = (signedURL: string) => {
+    if (closed) return;
+    if (!signedURL) {
+      closed = true;
       queue.length = 0;
+      t.onClosed();
       return;
     }
-    for (const b of queue.splice(0)) ws.send(b);
+    const sock = new WebSocket(signedURL);
+    sock.binaryType = "arraybuffer";
+    ws = sock;
+    sock.onopen = () => {
+      if (closed || sock.readyState !== WebSocket.OPEN) {
+        queue.length = 0;
+        return;
+      }
+      for (const b of queue.splice(0)) sock.send(b);
+    };
+    sock.onmessage = (e) => {
+      if (!closed && e.data instanceof ArrayBuffer) t.onBytes(new Uint8Array(e.data));
+    };
+    sock.onclose = (e) => {
+      queue.length = 0;
+      detach();
+      if (!closed) {
+        closed = true;
+        t.onClosed(e.code >= 4000 && e.code < 5000 ? e.reason : undefined);
+      }
+    };
   };
-  ws.onmessage = (e) => {
-    if (!closed && e.data instanceof ArrayBuffer) t.onBytes(new Uint8Array(e.data));
-  };
-  ws.onclose = (e) => {
-    queue.length = 0;
-    detach();
-    if (!closed) {
-      closed = true;
-      t.onClosed(e.code >= 4000 && e.code < 5000 ? e.reason : undefined);
-    }
-  };
+
+  let needsSign = false;
+  try {
+    const parsed = new URL(url);
+    needsSign = isHubApiURL(`${parsed.pathname}${parsed.search}`) && !parsed.searchParams.has("sig");
+  } catch {
+    needsSign = false;
+  }
+  if (needsSign) {
+    void signSocketURL(url, { signal: ac.signal, token: opts?.token })
+      .then(attach)
+      .catch(() => {
+        if (!closed) {
+          closed = true;
+          queue.length = 0;
+          t.onClosed();
+        }
+      });
+  } else {
+    attach(url);
+  }
   return t;
 }

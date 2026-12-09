@@ -3,7 +3,7 @@
 // GET /conversations/{id}/messages) plugs into Persona's Messages tab without custom client code.
 // Optional capabilities (send, read, pinned, accounts, threads, reactions, chat_pins, etc.) are strictly gated.
 import { useEffect, useSyncExternalStore } from "react";
-import { api, ApiError, enc, errorText, getToken } from "./api";
+import { api, ApiError, enc, errorText } from "./api";
 import type {
   MessagingAccount,
   MessagingAccounts,
@@ -96,30 +96,24 @@ export function resolveMessagingCapabilities(
   };
 }
 
-function withToken(url: string): string {
-  const token = getToken();
-  if (!token) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}token=${enc(token)}`;
-}
-
-/** Builds an authenticated URL for a relative media path under a messaging source. */
+/** Builds a tokenless hub URL for a relative media path under a messaging source. */
 export function messagingMediaUrl(sourceId: string, path: string, account?: string): string {
   if (!path) return "";
   if (path.startsWith("https://") || path.startsWith("http://")) return path;
-  if (path.startsWith("/api/v1/")) return withToken(BASE + path);
+  if (path.startsWith("/api/v1/")) return BASE + path;
   const clean = path.replace(/^\/+/, "");
   const sep = clean.includes("?") ? "&" : "?";
   const withAcc = account ? `${clean}${sep}account=${enc(account)}` : clean;
-  return withToken(`${BASE}/api/v1/messaging/${enc(sourceId)}/${withAcc}`);
+  return `${BASE}/api/v1/messaging/${enc(sourceId)}/${withAcc}`;
 }
 
-/** Resolves the avatar URL for a messaging conversation or person (prefers hub-derived avatar_url). */
+/** Resolves a tokenless avatar URL for a messaging conversation or person (prefers hub-derived avatar_url). */
 export function messagingAvatarUrl(
   sourceId: string,
   row: { avatar?: string; avatar_url?: string },
   account?: string,
 ): string | undefined {
-  if (row.avatar_url) return withToken(BASE + row.avatar_url);
+  if (row.avatar_url) return BASE + row.avatar_url;
   if (!row.avatar) return undefined;
   return messagingMediaUrl(sourceId, row.avatar, account);
 }

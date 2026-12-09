@@ -11,9 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 import { readView, type UIAction, type UIItem } from "../../lib/extension-ui";
-import { ApiError } from "../../lib/api";
+import { ApiError, setToken } from "../../lib/api";
 import { toGCJ02 } from "../../lib/gcj02";
 import { answerMapTilesForTests } from "../../lib/map-tiles";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignFetch } from "../../test/url-sign-fixture";
 import { forgetMapStores, formatMapDistance, formatMapDuration, MapCanvas } from "./ViewBody12";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,6 +113,9 @@ const mount = async (item: UIItem, opts: { compact?: boolean; onPress?: (a: UIAc
 
 describe("UI 12: vector map canvas", () => {
   beforeEach(() => {
+    resetSignedURLCache();
+    setToken("tok-test");
+    vi.stubGlobal("fetch", mockUrlSignFetch());
     forgetMapStores();
     answerMapTilesForTests(async () => ({})); // no base map unless a test names one
     host = document.createElement("div");
@@ -122,6 +127,8 @@ describe("UI 12: vector map canvas", () => {
     act(() => root.unmount());
     host.remove();
     document.querySelectorAll("[role=dialog]").forEach((d) => d.remove());
+    resetSignedURLCache();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -295,10 +302,13 @@ describe("UI 12: vector map canvas", () => {
       tiles: "/api/v1/map-tiles/{z}/{x}/{y}?v=test", coords: "wgs84", attribution: "© Example Tiles", min_zoom: 3, max_zoom: 18,
     }));
     await mount(drawItem());
-    await act(async () => {});
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
     const images = [...host.querySelectorAll("[data-map-tiles] image")];
     expect(images.length).toBeGreaterThan(0);
-    for (const image of images) expect(image.getAttribute("href")).toMatch(/\/api\/v1\/map-tiles\/\d+\/\d+\/\d+\?v=test&token=/);
+    for (const image of images) {
+      expect(image.getAttribute("href")).toMatch(/\/api\/v1\/map-tiles\/\d+\/\d+\/\d+\?v=test&sig=v1\.test$/);
+      expect(image.getAttribute("href")).not.toContain("token=");
+    }
     expect(host.querySelector("[data-map-attribution]")?.textContent).toBe("© Example Tiles");
     expect(host.querySelectorAll("[data-map-svg] line")).toHaveLength(0);
     const layer = host.querySelector("[data-map-tiles]")!;
@@ -329,7 +339,7 @@ describe("UI 12: vector map canvas", () => {
       tiles: "/api/v1/map-tiles/{z}/{x}/{y}?v=amap", coords: "gcj02", attribution: "© AMap", min_zoom: 3, max_zoom: 18,
     }));
     await mount(drawItem(), { owner: "amap" });
-    await act(async () => {});
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
     // The origin's pin sits in its tile where AMap draws the shifted point, not where the WGS-84 one would be.
     const pin = host.querySelector<HTMLElement>('[data-map-marker="origin"]')!;
     const px = parseFloat(pin.style.left);

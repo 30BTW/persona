@@ -4,7 +4,7 @@
 // in localStorage, so the sign-in page and the first paint show it before the
 // hub answers. The installed app's icon (the PWA's manifest) stays the app icon: it is fixed when the app is installed.
 import { useSyncExternalStore } from "react";
-import { getToken } from "./api";
+import { signURL } from "./url-sign";
 import { setFaviconBase } from "./attention-signals";
 import { avatarFile, BUILTIN_PERSONA, normalizePersonaChoice, personaFileURL, type PersonaInfo } from "./persona";
 
@@ -82,7 +82,7 @@ export function setLookIcon(info: PersonaInfo | null): void {
   const mine = ++seq;
   const made = Promise.all([false, true].map((dark) => {
     const f = avatarFile(info.manifest, SIDE, dark);
-    return f ? rasterize(personaFileURL(info, f, getToken())) : Promise.reject(new Error("no avatar"));
+    return f ? signURL(personaFileURL(info, f)).then((u) => (u ? rasterize(u) : Promise.reject(new Error("no avatar")))) : Promise.reject(new Error("no avatar"));
   }));
   made.then(
     ([light, dark]) => mine === seq && set({ key, light, dark }),

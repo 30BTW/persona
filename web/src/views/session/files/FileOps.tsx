@@ -4,6 +4,7 @@
 // tree (FilesTree). Each action shows only when the hub says it can (`upload_dir`, `file_edit`).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, credentialOwner, enc, errorText, fileDownloadURL, getToken, isAbort, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
+import { downloadHubFile } from "../../../lib/url-sign";
 import { onManagerChoice, shownManager, useShownManager } from "../../../lib/manager-choice";
 import { t } from "../../../i18n";
 import {
@@ -553,13 +554,7 @@ export function useFileOps({ mid, cwd, path = cwd, workspace = cwd, onChanged }:
   const download = useCallback(
     (targets: OpTarget[]) => {
       const save = (path: string, name: string) => {
-        const a = document.createElement("a");
-        a.href = fileDownloadURL(mid, path, cwd);
-        a.download = name;
-        a.rel = "noopener";
-        document.body.append(a);
-        a.click();
-        a.remove();
+        void downloadHubFile(fileDownloadURL(mid, path, cwd), name).catch((e) => !isAbort(e) && toast(opErrorText(e), "error"));
       };
       if (targets.length === 1 && !targets[0].dir) return save(targets[0].path, targets[0].name);
       if (!canZip) {

@@ -23,21 +23,21 @@ describe("machine file URLs", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
-  it("carries the token in the query, since media elements send no header", async () => {
+  it("builds tokenless file download and thumbnail URLs (no long-lived token in query)", async () => {
     await noteVersions({ ...node, node_version: "v1.2.3+dirty" });
     const { fileDownloadURL, fileThumbURL } = await import("./api");
-    expect(fileDownloadURL("m 1", "a b.mp4", "/w")).toBe("/api/v1/machines/m%201/file/download?path=a%20b.mp4&cwd=%2Fw&token=jd%20test");
+    expect(fileDownloadURL("m 1", "a b.mp4", "/w")).toBe("/api/v1/machines/m%201/file/download?path=a%20b.mp4&cwd=%2Fw");
     expect(fileDownloadURL("m1", "/x.pdf", undefined, { inline: true })).toBe(
-      "/api/v1/machines/m1/file/download?path=%2Fx.pdf&cwd=&inline=1&token=jd%20test",
+      "/api/v1/machines/m1/file/download?path=%2Fx.pdf&cwd=&inline=1",
     );
     expect(fileThumbURL("m1", "~/p.heic", "", 128, { versioned: true })).toBe(
-      "/api/v1/machines/m1/file/thumb?path=~%2Fp.heic&cwd=&size=128&token=jd%20test&thumb=v2-v1.2.3%2Bdirty",
+      "/api/v1/machines/m1/file/thumb?path=~%2Fp.heic&cwd=&size=128&thumb=v2-v1.2.3%2Bdirty",
     );
   });
 
   it("bypasses thumbnail URLs from before the node-version epoch", async () => {
     await noteVersions(node);
-    const url = "/api/v1/machines/m1/file/thumb?path=%2Fw%2Fportrait.jpg&cwd=%2Fw&size=128&token=jd%20test";
+    const url = "/api/v1/machines/m1/file/thumb?path=%2Fw%2Fportrait.jpg&cwd=%2Fw&size=128";
     const current = await filesThumb();
     expect(current).not.toBe(`${url}&v=100-`);
     expect(current).not.toBe(`${url}&thumb=v2-m2a4v7x0-oldpage&v=100-`);

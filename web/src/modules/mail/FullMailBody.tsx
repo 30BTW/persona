@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText, isAbort } from "../../lib/api";
+import { fileOpenRoutePath, onDownloadLinkClick } from "../../lib/url-sign";
 import { bytes, clock, safeWebURL } from "../../lib/format";
 import { isDone, itemKey, withToken, type InboxItem } from "../../lib/inbox";
 import { defaultManager, itemHeaders, useItemManager, withManager } from "../../lib/manager-choice";
@@ -156,7 +157,17 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
                 </>
               );
               const cls = "flex max-w-full items-center gap-2 rounded-[8px] bg-surface px-2.5 py-1.5 text-[12.5px] text-ink shadow-card";
-              return url ? <a key={i} href={url} download={a.filename} className={cx(cls, "hover:bg-hover")}>{body}</a> : <span key={i} className={cls}>{body}</span>;
+              return url ? (
+                <a
+                  key={i}
+                  href={fileOpenRoutePath(url, { download: true, name: a.filename })}
+                  download={a.filename}
+                  onClick={(e) => onDownloadLinkClick(e, url, a.filename)}
+                  className={cx(cls, "hover:bg-hover")}
+                >
+                  {body}
+                </a>
+              ) : <span key={i} className={cls}>{body}</span>;
             })}
           </div>
         </div>

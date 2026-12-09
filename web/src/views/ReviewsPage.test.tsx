@@ -300,7 +300,8 @@ describe("ReviewsPage Review Center Workspace", () => {
     const rewritten = rewriteReviewMarkdownAssets(md, "rev_asset", [
       { id: "asset_1", original_ref: "diagrams/v3_1/arch.png", filename: "arch.png" },
     ]);
-    expect(rewritten).toContain("/api/v1/review-shares/rev_asset/assets/asset_1?token=synthetic-token");
+    expect(rewritten).toContain("/api/v1/review-shares/rev_asset/assets/asset_1)");
+    expect(rewritten).not.toContain("token=");
     expect(rewritten).toContain("![code-ignored](diagrams/v3_1/arch.png)");
 
     const scrolled: string[] = [];
@@ -312,8 +313,15 @@ describe("ReviewsPage Review Center Workspace", () => {
     try {
       vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (input) => {
+        vi.fn<typeof fetch>(async (input, init) => {
           const u = new URL(String(input), "https://hub.invalid");
+          if (u.pathname === "/api/v1/auth/url-sign") {
+            const body = JSON.parse(String(init?.body ?? "{}")) as { urls?: string[] };
+            return jsonResp({
+              urls: (body.urls ?? []).map((x) => `${x}${x.includes("?") ? "&" : "?"}sig=v1.test`),
+              expires_at: new Date(Date.now() + 300_000).toISOString(),
+            });
+          }
           if (u.pathname === "/api/v1/review-shares") {
             return jsonResp({ reviews: [] });
           }
@@ -393,7 +401,8 @@ describe("ReviewsPage Review Center Workspace", () => {
       await waitFor(() => Boolean(host.querySelector('img[src*="/api/v1/review-shares/rev_asset/assets/asset_1"]')));
 
       const img = host.querySelector<HTMLImageElement>('img[src*="/api/v1/review-shares/rev_asset/assets/asset_1"]')!;
-      expect(img.src).toContain("token=synthetic-token");
+      expect(img.src).toContain("sig=v1.test");
+      expect(img.src).not.toContain("token=");
 
       const thread = host.querySelector('[data-review-thread-id="cmt_asset"]')!;
       const sectionBtn = [...thread.querySelectorAll("button")].find((b) =>

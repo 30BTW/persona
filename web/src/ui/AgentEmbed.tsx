@@ -5,6 +5,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { errorText, fileDownloadURL, isAbort, READ_TIMEOUT_MS } from "../lib/api";
+import { fetchWithAuth } from "../lib/url-sign";
 import { AGENT_EMBED_MAX_BYTES, isTrustedAgentEmbedPath } from "../lib/agent-embed";
 import {
   AGENT_EMBED_MIN_HEIGHT,
@@ -121,7 +122,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
       const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
       const signal = typeof AbortSignal.any === "function" ? AbortSignal.any([closed.signal, timeout.signal]) : closed.signal;
       try {
-        const res = await fetch(fileDownloadURL(mid, path, ""), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, path, ""), { signal });
         if (!res.ok) {
           await res.body?.cancel();
           throw new Error(res.status === 404 ? t("ui-markdown.embed_not_found") : `HTTP ${res.status}`);

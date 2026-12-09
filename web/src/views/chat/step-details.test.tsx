@@ -20,7 +20,10 @@ vi.mock("../../lib/panel", async (original) => ({
   ...(await original<typeof import("../../lib/panel")>()),
   openPanel: (p: unknown) => panels.opened.push(p),
 }));
+import { setToken } from "../../lib/api";
 import { loadPages } from "../../lib/lazy-page";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignFetch } from "../../test/url-sign-fixture";
 import { t } from "../../i18n";
 import { ActionRow } from "./ActionRow";
 import { forgetExpanded } from "./expanded";
@@ -227,11 +230,24 @@ describe("plans and questions (G017)", () => {
 });
 
 describe("photos sent with a message (G026)", () => {
+  beforeEach(() => {
+    resetSignedURLCache();
+    setToken("tok-test");
+    vi.stubGlobal("fetch", mockUrlSignFetch());
+  });
+  afterEach(() => {
+    resetSignedURLCache();
+    vi.unstubAllGlobals();
+  });
+
   it("draws them over the bubble and opens them in the viewer", async () => {
     act(() => root.render(<UserBubble msg={{ id: "u1", text: "看图", images: [], contexts: [], photos: ["/tmp/persona/a.jpg", "/tmp/persona/b.png"] }} mid="m" sid="s" />));
+    await flush();
     const thumbs = host.querySelectorAll<HTMLImageElement>("[data-attached-photos] img");
     expect(thumbs).toHaveLength(2);
     expect(thumbs[0].getAttribute("src")).toContain("/machines/m/file/thumb?path=%2Ftmp%2Fpersona%2Fa.jpg");
+    expect(thumbs[0].getAttribute("src")).toContain("sig=v1.test");
+    expect(thumbs[0].getAttribute("src")).not.toContain("token=");
     act(() => button((b) => b.getAttribute("aria-label")?.startsWith("图片 2") ?? false).click());
     // the viewer is a chunk of its own (LazyImageViewer.tsx), drawn once it is in
     const viewer = await vi.waitFor(() => {
@@ -239,15 +255,21 @@ describe("photos sent with a message (G026)", () => {
       expect(v).not.toBeNull();
       return v;
     });
+    await flush();
     expect(viewer!.querySelector("img")?.getAttribute("src")).toContain("/machines/m/file/download?path=%2Ftmp%2Fpersona%2Fb.png");
+    expect(viewer!.querySelector("img")?.getAttribute("src")).toContain("sig=v1.test");
   });
 
-  it("falls back from the thumbnail to the file, then to a glyph", () => {
+  it("falls back from the thumbnail to the file, then to a glyph", async () => {
     act(() => root.render(<UserBubble msg={{ id: "u1", text: "", images: [], contexts: [], photos: ["/tmp/persona/a.jpg"] }} mid="m" sid="s" />));
+    await flush();
     const img = () => host.querySelector<HTMLImageElement>("[data-attached-photos] img");
     expect(img()!.getAttribute("src")).toContain("/file/thumb?");
+    expect(img()!.getAttribute("src")).toContain("sig=v1.test");
     act(() => { img()!.dispatchEvent(new Event("error")); });
+    await flush();
     expect(img()!.getAttribute("src")).toContain("/file/download?");
+    expect(img()!.getAttribute("src")).toContain("sig=v1.test");
     act(() => { img()!.dispatchEvent(new Event("error")); });
     expect(img()).toBeNull();
     expect(host.querySelector("[data-attached-photos] button svg")).not.toBeNull();

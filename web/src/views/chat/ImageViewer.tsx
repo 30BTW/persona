@@ -6,6 +6,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { imageURL } from "../../lib/api";
+import { fetchWithAuth, isHubApiURL, openHubFileInNewTab, useSignedURL } from "../../lib/url-sign";
 import { useCloseOnBack } from "../../lib/back-close";
 import { addQuote, getQuotes, sendDraft, type DraftImage } from "../../lib/drafts";
 import { safeWebURL } from "../../lib/format";
@@ -126,6 +127,7 @@ export function ImageViewer({
   const usingFallback = loadIssue[cur.id] === "fallback";
   const failed = loadIssue[cur.id] === "failed";
   const previewSrc = (usingFallback && cur.previewFallback) || cur.src;
+  const signedPreviewSrc = useSignedURL(previewSrc);
   const many = images.length > 1;
   // Back (a phone's back gesture) closes the viewer, not the chat under it
   const narrow = useMedia(NARROW);
@@ -159,7 +161,7 @@ export function ImageViewer({
     const el = picture.current;
     if (el?.complete && el.naturalWidth) setNatural({ width: el.naturalWidth, height: el.naturalHeight });
     else setComing(cur.id);
-  }, [cur.id, previewSrc]);
+  }, [cur.id, signedPreviewSrc]);
   // room: the content box the picture fits in, where it starts (the padding) and the whole area a zoomed one may fill
   const [room, setRoom] = useState<{ width: number; height: number; left: number; top: number; outerWidth: number; outerHeight: number } | null>(null);
   useLayoutEffect(() => {
@@ -255,7 +257,7 @@ export function ImageViewer({
 
   const copy = async () => {
     try {
-      const blob = await (await fetch(previewSrc)).blob();
+      const blob = await (await fetchWithAuth(previewSrc)).blob();
       // the clipboard takes PNG everywhere; other types are converted first
       const png = blob.type === "image/png" ? blob : await toPNG(blob);
       await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
@@ -267,7 +269,7 @@ export function ImageViewer({
 
   const download = async () => {
     try {
-      const response = await fetch(cur.src);
+      const response = await fetchWithAuth(cur.src);
       if (!response.ok) throw new Error(`Image download failed: HTTP ${response.status}`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -319,9 +321,14 @@ export function ImageViewer({
       }
       return;
     }
-    const target = safeWebURL(raw) ?? safeApiPath(raw);
-    if (!target) return;
-    window.open(target, "_blank", "noopener,noreferrer");
+    const webTarget = safeWebURL(raw);
+    if (webTarget) {
+      window.open(webTarget, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const apiTarget = safeApiPath(raw);
+    if (!apiTarget) return;
+    openHubFileInNewTab(apiTarget, { name: cur.name });
   };
 
   // the bottom bar; more than three don't fit a phone with their words, so there they are icons
@@ -469,11 +476,11 @@ export function ImageViewer({
       >
         {failed ? (
           <span className="text-[13px] text-white/70">{t("chat-imageviewer.unreadable")}</span>
-        ) : (
+        ) : (!isHubApiURL(previewSrc) || signedPreviewSrc) ? (
           <img
             key={`${cur.id}:${usingFallback}`}
             ref={picture}
-            src={previewSrc}
+            src={signedPreviewSrc}
             alt=""
             draggable={false}
             onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
@@ -489,7 +496,7 @@ export function ImageViewer({
                 : {}),
             }}
           />
-        )}
+        ) : null}
         {coming === cur.id && !natural && !failed && (
           <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <Spinner size={20} />

@@ -4,6 +4,8 @@
 // LarkReactionPicker / LarkProfileSheet).
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../lib/api";
+import { fileOpenRoutePath, onDownloadLinkClick, signURL, useSignedURL } from "../../lib/url-sign";
+import { SignedImg } from "../../ui/SignedImg";
 import { safeWebURL } from "../../lib/format";
 import { withToken, type LarkPart } from "../../lib/inbox";
 import { emojiLabel } from "../../lib/inbox-page";
@@ -43,7 +45,13 @@ export function FilePart({ p }: { p: LarkPart }) {
   const box = "flex w-[260px] max-w-full items-center gap-2.5 rounded-card bg-surface px-3 py-2.5 shadow-card";
   if (!href || gone) return <span className={cx(box, "opacity-70")}>{body}</span>;
   return (
-    <a href={href} download={name} title={t("inbox-larkthread.download_file", { name })} className={cx(box, "transition-colors hover:bg-hover")}>
+    <a
+      href={fileOpenRoutePath(href, { download: true, name })}
+      download={name}
+      onClick={(e) => onDownloadLinkClick(e, href, name)}
+      title={t("inbox-larkthread.download_file", { name })}
+      className={cx(box, "transition-colors hover:bg-hover")}
+    >
       {body}
     </a>
   );
@@ -56,13 +64,33 @@ export function VoicePart({ p }: { p: LarkPart }) {
   const src = safeAudioPath ? withToken(withManager(safeAudioPath, manager)) : undefined;
   const ms = Number(p.metadata?.duration ?? 0);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const alive = useRef(true);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
-  useEffect(() => () => audio.current?.pause(), []);
-  const toggle = () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      audio.current?.pause();
+    };
+  }, []);
+  const toggle = async () => {
     if (!src) return;
     if (!audio.current) {
-      const a = new Audio(src);
+      setLoading(true);
+      let signed = "";
+      try {
+        signed = await signURL(src, { fresh: true });
+      } catch {
+        signed = "";
+      }
+      if (!alive.current) return;
+      if (!signed) {
+        setLoading(false);
+        toast(t("inbox-larkthread.play_failed"), "error");
+        return;
+      }
+      const a = new Audio(signed);
       a.onplaying = () => {
         setLoading(false);
         setPlaying(true);
@@ -112,14 +140,23 @@ export function VideoPart({ p }: { p: LarkPart }) {
   const safePosterPath = typeof meta.posterUrl === "string" ? safeApiPath(meta.posterUrl) : undefined;
   const poster = safePosterPath ? withToken(withManager(safePosterPath, manager)) : undefined;
   const [playing, setPlaying] = useState(false);
+  const signedSrc = useSignedURL(playing ? src : undefined);
+  const signedPoster = useSignedURL(poster);
   const w = Number(meta.posterWidth) || 16;
   const h = Number(meta.posterHeight) || 9;
   const ratio = { aspectRatio: `${w} / ${h}` };
   if (playing && src) {
+    if (!signedSrc) {
+      return (
+        <div className="flex max-h-80 w-[320px] max-w-full items-center justify-center rounded-control bg-black shadow-hairline" style={ratio}>
+          <Spinner size={18} />
+        </div>
+      );
+    }
     return (
       <video
-        src={src}
-        poster={poster}
+        src={signedSrc}
+        poster={signedPoster}
         controls
         autoPlay
         onError={() => toast(t("inbox-larkthread.play_failed"), "error")}
@@ -138,7 +175,7 @@ export function VideoPart({ p }: { p: LarkPart }) {
       className="relative w-[320px] max-w-full overflow-hidden rounded-control bg-black shadow-hairline"
       style={ratio}
     >
-      {poster && <img src={poster} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />}
+      {poster && <SignedImg src={poster} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />}
       <span className="absolute inset-0 flex items-center justify-center">
         <span className="flex size-12 items-center justify-center rounded-full bg-black/45 text-white">
           <Icon name="play" size={20} />
@@ -169,7 +206,7 @@ function CardButtonIcon({ icon }: { icon: NonNullable<CardButton["icon"]> }) {
   const name = cardIconName(icon.token);
   if (name) return <Icon name={name as IconName} size={13} className="shrink-0" />;
   const src = icon.image?.startsWith("/api/") ? withToken(withManager(icon.image, manager)) : icon.image;
-  if (src) return <img src={src} alt="" className="size-3.5 shrink-0 object-contain" />;
+  if (src) return <SignedImg src={src} alt="" className="size-3.5 shrink-0 object-contain" />;
   return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current opacity-60" />;
 }
 
@@ -314,7 +351,7 @@ export function EmojiImage({ name, size, catalog }: { name: string; size: number
   const e = catalog?.emojis[name.toLowerCase()];
   const safeEmojiPath = e?.url ? safeApiPath(e.url) : undefined;
   const src = safeEmojiPath ? withToken(withManager(safeEmojiPath, manager)) : safeWebURL(e?.url, true);
-  if (src) return <img src={src} alt={e?.label || name} width={size} height={size} className="shrink-0 object-contain" style={{ width: size, height: size }} />;
+  if (src) return <SignedImg src={src} alt={e?.label || name} width={size} height={size} className="shrink-0 object-contain" style={{ width: size, height: size }} />;
   // The catalogue is still loading (its fetch only starts once reactions draw): reserve a neutral dot instead of
   // flashing the raw "[key]" text, which made the reaction row jump when the picture replaced it.
   if (!catalog) return <span aria-hidden className="inline-block shrink-0 rounded-full bg-field" style={{ width: size, height: size }} />;

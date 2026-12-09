@@ -14,14 +14,19 @@ import { bytes } from "../../../lib/format";
 
 const pages: ((path: string) => Promise<unknown>)[] = [];
 const requested: string[] = [];
-vi.mock("../../../lib/api", async (orig) => ({
-  ...(await orig<typeof import("../../../lib/api")>()),
-  api: (path: string) => {
-    requested.push(path);
-    const next = pages.shift();
-    return next ? next(path) : Promise.reject(new Error("unexpected request " + path));
-  },
-}));
+vi.mock("../../../lib/api", async (orig) => {
+  const { mockUrlSignResponse } = await import("../../../test/url-sign-fixture");
+  return {
+    ...(await orig<typeof import("../../../lib/api")>()),
+    getToken: () => "tok",
+    api: (path: string, init?: { json?: unknown }) => {
+      if (path === "/auth/url-sign") return Promise.resolve(mockUrlSignResponse(init));
+      requested.push(path);
+      const next = pages.shift();
+      return next ? next(path) : Promise.reject(new Error("unexpected request " + path));
+    },
+  };
+});
 vi.mock("../../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../../ui/atoms")>()), toast: () => {} }));
 
 const { FileView } = await import("./FileView");

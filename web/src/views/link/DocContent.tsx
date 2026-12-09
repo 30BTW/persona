@@ -5,6 +5,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "../../ui/remark-gfm-parse";
 import { bytes, safeWebURL } from "../../lib/format";
 import { clickLink, linkHref, prefetchLink } from "../../lib/links";
+import { fileOpenRoutePath, isHubApiURL, onDownloadLinkClick } from "../../lib/url-sign";
+import { SignedImg } from "../../ui/SignedImg";
 import { useLinkManager } from "../../lib/manager-choice";
 import { linkify, markdownComponents, markdownUrl } from "../../ui/Markdown";
 import { Icon } from "../../ui/icons";
@@ -318,8 +320,8 @@ function Image({ node }: { node: DocNode }) {
   const caption = attr(node, "caption");
   return (
     <figure className="my-3">
-      <a href={resolved} target="_blank" rel="noreferrer noopener">
-        <img
+      <a href={isHubApiURL(resolved) ? fileOpenRoutePath(resolved) : resolved} target="_blank" rel="noreferrer noopener">
+        <SignedImg
           src={resolved}
           alt={attr(node, "alt") || caption || t("link-doccontent.image")}
           loading="lazy"
@@ -350,14 +352,15 @@ function LinkCard({ href, title, subtitle, icon = "link", download }: { href?: s
   const cls = "my-3 flex items-center gap-2.5 rounded-card bg-surface px-3 py-2 no-underline! shadow-card";
   const safeHref = href && (download || !href.trim().startsWith("/")) ? linkHref(href) : undefined;
   if (!safeHref) return <div className={cls}>{body}</div>;
+  const hubDownload = Boolean(download && isHubApiURL(safeHref));
   return (
     <a
-      href={safeHref}
-      target="_blank"
+      href={hubDownload ? fileOpenRoutePath(safeHref, { download: true, name: title }) : safeHref}
+      target={hubDownload ? undefined : "_blank"}
       rel="noreferrer noopener"
-      download={download || undefined}
-      onClick={(e) => (download ? undefined : clickLink(e, href!, title, manager))}
-      onPointerEnter={() => prefetchLink(href!, manager)}
+      download={download ? title || true : undefined}
+      onClick={(e) => (hubDownload ? onDownloadLinkClick(e, safeHref, title) : download ? undefined : clickLink(e, href!, title, manager))}
+      onPointerEnter={() => (hubDownload ? undefined : prefetchLink(href!, manager))}
       className={`${cls} transition-colors hover:bg-hover`}
     >
       {body}

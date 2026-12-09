@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { Glyph, Monogram, StatusMenu, Tag } from "./InboxParts";
 import { openMedia, safeMediaURL } from "./LarkThread";
+import { SignedImg } from "../../ui/SignedImg";
 import { StoredMailBody } from "./StoredMailBody";
 
 export function MailBody(props: { item: InboxItem; onLatest?: () => void }) {
@@ -116,7 +117,7 @@ export function MomentBody({ item }: { item: InboxItem }) {
           <div className={cx("mt-3 grid gap-1", images.length === 1 ? "max-w-[300px] grid-cols-1" : "max-w-[420px] grid-cols-3")}>
             {images.map((src, i) => (
               <button key={i} type="button" onClick={() => openMedia(src)} className={cx("overflow-hidden rounded-[8px] shadow-hairline", images.length > 1 && "aspect-square")}>
-                <img src={src} alt="" loading="lazy" className="size-full object-cover" />
+                <SignedImg src={src} alt="" loading="lazy" className="size-full object-cover" />
               </button>
             ))}
           </div>

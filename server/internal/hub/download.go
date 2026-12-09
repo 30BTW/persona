@@ -209,9 +209,13 @@ func (h *Hub) fileThumb(w http.ResponseWriter, r *http.Request, m *Machine) {
 		}
 		return
 	}
+	thumbCache := "private, max-age=86400"
+	if signedURLOf(r.Context()) {
+		thumbCache = signedNoStoreHeader
+	}
 	if out.NotModified && p.ETag != "" {
 		w.Header().Set("ETag", fmt.Sprintf("%q", out.ETag))
-		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("Cache-Control", thumbCache)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.WriteHeader(http.StatusNotModified)
@@ -223,7 +227,7 @@ func (h *Hub) fileThumb(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 	w.Header().Set("ETag", fmt.Sprintf("%q", out.ETag))
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Cache-Control", thumbCache)
 	w.Header().Set("Content-Type", thumbMIME)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox")

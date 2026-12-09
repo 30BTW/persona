@@ -52,12 +52,12 @@ export interface EventCursor {
 
 export const NO_CURSOR: EventCursor = { stream: "", seq: 0 };
 
-/** The WebSocket's query: the token, plus where to resume from once a hello gave a stream. */
-export function wsQuery(token: string, c: EventCursor, features: string[] = []): string {
-  let q = `token=${encodeURIComponent(token)}`;
-  if (c.stream) q += `&event_stream=${encodeURIComponent(c.stream)}&event_seq=${c.seq}`;
-  if (features.length) q += `&features=${features.map(encodeURIComponent).join(",")}`;
-  return q;
+/** The WebSocket's query: where to resume from once a hello gave a stream, plus capability features (auth travels in Sec-WebSocket-Protocol). */
+export function wsQuery(c: EventCursor, features: string[] = []): string {
+  const parts: string[] = [];
+  if (c.stream) parts.push(`event_stream=${encodeURIComponent(c.stream)}`, `event_seq=${c.seq}`);
+  if (features.length) parts.push(`features=${features.map(encodeURIComponent).join(",")}`);
+  return parts.join("&");
 }
 
 /**

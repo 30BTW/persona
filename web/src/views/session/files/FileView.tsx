@@ -3,6 +3,7 @@
 // Text files come a page (2 MB) at a time; only the lines on screen are rendered, so big files stay smooth.
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, fileDownloadURL, fileThumbURL, isAbort } from "../../../lib/api";
+import { downloadHubFile, isHubApiURL, signURL, useSignedURL } from "../../../lib/url-sign";
 import { ModuleFilePreview } from "../../../core/ModuleFilePreview";
 import {
   base64Bytes,
@@ -361,12 +362,9 @@ export function FileView({
     const pagedWhole = typeof f.data !== "string" && doc.next > 0 && !!f.revision;
     if (f.stream || pagedWhole) {
       // the hub sends it as an attachment, by Range: the browser saves it without holding it here
-      const a = document.createElement("a");
-      a.href = fileDownloadURL(mid, f.path, cwd);
-      a.download = f.name || fileName(path);
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      void downloadHubFile(fileDownloadURL(mid, f.path, cwd), f.name || fileName(path)).catch(
+        (e) => !isAbort(e) && toast(t("session-files-fileview.download_failed", { error: errorText(e) }), "error"),
+      );
       return;
     }
     const gen = ++downloadGen.current;
@@ -1099,9 +1097,11 @@ function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
       img.dataset.machine = p;
       img.removeAttribute("src");
       img.title = p;
-      void machineImage(mid, p).then((url) => {
-        if (url && img.dataset.machine === p) img.src = url;
-      });
+      void machineImage(mid, p)
+        .then((url) => (url ? signURL(url).catch(() => null) : null))
+        .then((url) => {
+          if (url && img.dataset.machine === p) img.src = url;
+        });
     }
   }, [chunks, mid, base]);
 
@@ -1157,6 +1157,7 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
   const [big, setBig] = useState(false);
   const [stage, setStage] = useState<"original" | "fallback" | "failed">("original");
   const src = stage === "fallback" && fallback ? fallback : original;
+  const signedSrc = useSignedURL(src);
   const failed = () => setStage((s) => (s === "original" && fallback ? "fallback" : "failed"));
   const canvas = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
@@ -1197,16 +1198,18 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
           aria-label={t("session-files-fileview.view_large")}
           className={cx("max-h-full max-w-full", pinch.zoomed ? (pinch.dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in")}
         >
-          <img
-            ref={picture}
-            src={src}
-            alt={file.name}
-            draggable={false}
-            onLoad={(e) => setDims([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
-            onError={failed}
-            className="block max-h-full max-w-full origin-top-left shadow-hairline"
-            style={{ ...(dims && scale > 1 ? { width: dims[0] * scale, imageRendering: "pixelated" as const } : {}), transform: viewTransform(pinch.view) }}
-          />
+          {(!isHubApiURL(src) || signedSrc) && (
+            <img
+              ref={picture}
+              src={signedSrc}
+              alt={file.name}
+              draggable={false}
+              onLoad={(e) => setDims([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
+              onError={failed}
+              className="block max-h-full max-w-full origin-top-left shadow-hairline"
+              style={{ ...(dims && scale > 1 ? { width: dims[0] * scale, imageRendering: "pixelated" as const } : {}), transform: viewTransform(pinch.view) }}
+            />
+          )}
         </button>
       </div>
       {big && <ImageViewer images={[viewerImage(file, src, stage === "fallback")]} start={0} onClose={() => setBig(false)} />}
@@ -1251,16 +1254,18 @@ function MediaView({ mid, cwd, file, kind }: { mid: string; cwd?: string; file: 
 
 /** A PDF in the browser's own viewer: straight from file/download (it reads by Range), or a blob of the old base64. */
 function PdfView({ file, src }: { file: FileContent; src: string }) {
-  const [url, setUrl] = useState(src);
+  const signedSrc = useSignedURL(src || undefined);
+  const [blobUrl, setBlobUrl] = useState("");
   useEffect(() => {
     if (src) {
-      setUrl(src);
+      setBlobUrl("");
       return;
     }
     const u = URL.createObjectURL(new Blob([base64Bytes(file.data ?? "")], { type: "application/pdf" }));
-    setUrl(u);
+    setBlobUrl(u);
     return () => URL.revokeObjectURL(u);
   }, [file, src]);
+  const url = src ? signedSrc : blobUrl;
   return url ? <iframe src={url} title={file.name} className="min-h-0 w-full flex-1 border-0 bg-inset" /> : null;
 }
 

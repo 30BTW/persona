@@ -3,6 +3,7 @@
 // the shared icon set does not have.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { agentDraft, isDone, isLark, itemKey, kindLabel, movingKey, setDocStatus, useDroppedChanges, useInbox, useUnsentReply, withToken, type DocChange, type DocRow, type DocStatus, type InboxItem } from "../../lib/inbox";
+import { useSignedURL } from "../../lib/url-sign";
 import { docChangeKey, docChangeLine, keptChanges, KIND_FILTERS, labelIsUrgent } from "../../lib/inbox-page";
 import { connectorBrand } from "../../lib/connectors";
 import { larkAvatarSrc } from "../../lib/lark-summary";
@@ -89,9 +90,10 @@ export function Monogram({ name, size = 40, neutral, src, avatarURL, manager }: 
     ? `${avatarURL}${avatarURL.includes("?") ? "&" : "?"}size=${avatarPixels(size)}`
     : src;
   const path = picture && withManager(picture, manager ?? owner);
+  const signedSrc = useSignedURL(path ? withToken(path) : undefined);
   const [failed, setFailed] = useState<string>();
   const shape = "rounded-full";
-  if (path && failed !== path) return <img src={withToken(path)} alt="" width={size} height={size} onError={() => setFailed(path)} className={cx("shrink-0 object-cover shadow-hairline", shape)} style={{ width: size, height: size }} />;
+  if (path && signedSrc && failed !== path) return <img src={signedSrc} alt="" width={size} height={size} onError={() => setFailed(path)} className={cx("shrink-0 object-cover shadow-hairline", shape)} style={{ width: size, height: size }} />;
   const first = [...name.trim()][0] ?? "?";
   return (
     <span aria-hidden className={cx("flex shrink-0 items-center justify-center font-semibold", shape)} style={{ width: size, height: size, fontSize: Math.round(size * 0.4), ...(neutral ? MONO[3] : MONO[hash(name) % MONO.length]) }}>

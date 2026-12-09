@@ -4,15 +4,17 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const hub = vi.hoisted(() => ({ result: null as unknown, fail: false }));
+const hub = vi.hoisted(() => ({ result: null as unknown, fail: false, token: "" }));
 vi.mock("../../lib/api", async (orig) => {
   const real = await orig<typeof import("../../lib/api")>();
+  const { mockUrlSignResponse } = await import("../../test/url-sign-fixture");
   return {
     ...real,
-    getToken: () => "",
+    getToken: () => hub.token,
     // An older hub (no /looks): the packages from /personas, the choice this browser's (Persona.test.tsx has /looks).
-    api: vi.fn((path: string) =>
-      hub.fail ? Promise.reject(new Error("offline")) : path === "/looks" ? Promise.reject(new real.ApiError(404, "not found", {})) : Promise.resolve(hub.result)),
+    api: vi.fn((path: string, init?: { json?: unknown }) =>
+      path === "/auth/url-sign" ? Promise.resolve(mockUrlSignResponse(init))
+      : hub.fail ? Promise.reject(new Error("offline")) : path === "/looks" ? Promise.reject(new real.ApiError(404, "not found", {})) : Promise.resolve(hub.result)),
   };
 });
 import { t } from "../../i18n";
@@ -100,6 +102,10 @@ it("picks each scheme's tone on its own and can return to Default", () => {
 describe("the persona store keeps 跟随形象's accent", () => {
   beforeEach(() => {
     hub.fail = false;
+    hub.token = "tok";
+  });
+  afterEach(() => {
+    hub.token = "";
   });
 
   it("saves the chosen pack's accent, keeps it through a failed load, and clears it for a built-in or a pack gone", async () => {

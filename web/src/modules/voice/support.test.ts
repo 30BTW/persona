@@ -177,12 +177,13 @@ describe("web voice multi-manager routing", () => {
     });
 
     const depsOther = browserDeps("m1", "s1", "voice", undefined, "m-work");
-    expect(depsOther.socketURL()).toContain("/api/v1/extensions/voice/ws?token=jd_test_token&manager=m-work");
+    expect(depsOther.socketURL()).toContain("/api/v1/extensions/voice/ws?manager=m-work");
+    expect(depsOther.socketURL()).not.toContain("token=");
     expect(await depsOther.probe()).toBe(200);
     expect(calls[0]).toEqual({ url: "/api/v1/extensions/voice/info", manager: "m-work" });
 
     const depsDefault = browserDeps("m1", "s1", "voice", undefined, "assistant");
-    expect(depsDefault.socketURL()).toMatch(/\/api\/v1\/extensions\/voice\/ws\?token=jd_test_token$/);
+    expect(depsDefault.socketURL()).toMatch(/\/api\/v1\/extensions\/voice\/ws$/);
     await depsDefault.probe();
     expect(calls[1]).toEqual({ url: "/api/v1/extensions/voice/info", manager: null });
   });
@@ -231,7 +232,7 @@ describe("web voice multi-manager routing", () => {
 
     for (const manager of ["assistant", undefined] as const) {
       const deps = browserDeps("m1", "s1", "voice", undefined, manager);
-      expect(deps.socketURL()).toMatch(/\/api\/v1\/extensions\/voice\/ws\?token=jd_test_token$/);
+      expect(deps.socketURL()).toMatch(/\/api\/v1\/extensions\/voice\/ws$/);
       expect(await deps.probe()).toBe(200);
     }
 

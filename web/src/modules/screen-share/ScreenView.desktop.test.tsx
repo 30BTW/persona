@@ -27,9 +27,11 @@ vi.mock("../../views/theme", () => ({}));
 vi.mock("./aes", () => ({ ensureSubtleAES: () => {} }));
 vi.mock("../../lib/api", async (actual) => {
   const real = await actual<typeof import("../../lib/api")>();
+  const { mockUrlSignResponse } = await import("../../test/url-sign-fixture");
   return {
     ...real,
-    api: async (path: string) => {
+    api: async (path: string, init?: { json?: unknown }) => {
+      if (path === "/auth/url-sign") return mockUrlSignResponse(init);
       hub.asked.push(path);
       if (path === "/machines") return { machines: hub.machines };
       if (path.endsWith("/desktop")) {
@@ -89,7 +91,8 @@ describe("ScreenView on a Linux desktop", () => {
     expect(hub.asked.some((p) => p.endsWith("/computer") || p.endsWith("/browser"))).toBe(false);
     expect(rfbs).toHaveLength(1);
     expect(sockets).toHaveLength(1);
-    expect(sockets[0]).toContain("/api/v1/machines/box/ports/5901/connect?token=tok");
+    expect(sockets[0]).toContain("/api/v1/machines/box/ports/5901/connect?sig=v1.test");
+    expect(sockets[0]).not.toContain("token=");
     expect(sockets[0]).not.toContain("pair=");
   });
 

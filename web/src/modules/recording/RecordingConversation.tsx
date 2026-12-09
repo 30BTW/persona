@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, imageURL, sessionPath } from "../../lib/api";
+import { SignedImg } from "../../ui/SignedImg";
 import { conversationPage } from "../../lib/conversation-page";
 import { uuid } from "../../lib/format";
 import { type KBDetail, type LiveLine, type MeetingConversation, type MeetingRoom, type MeetingTopic, type RecordingAsk, type RecordingLive, type RecordingPhoto } from "../../lib/kb";
@@ -755,7 +756,7 @@ function Entry({ entry: e, conv, room, photos }: { entry: ThreadEntry; conv: Mee
     case "image":
       return (
         <div className="px-4 py-1 pl-[39px]">
-          <img src={imageURL(conv.machine_id, conv.session_id, e.id)} alt={t("recording.thread_image")} loading="lazy"
+          <SignedImg src={imageURL(conv.machine_id, conv.session_id, e.id)} alt={t("recording.thread_image")} loading="lazy"
             className="max-h-40 max-w-[240px] rounded-control bg-field object-cover" />
         </div>
       );

@@ -23,6 +23,7 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { Monogram, useFollowEnd } from "./InboxParts";
 import { useLarkWrites } from "./lark-write-gate";
 import { ConnectorPicture } from "./ConnectorPicture";
+import { SignedImg } from "../../ui/SignedImg";
 import { LarkInboxContent } from "./LarkInboxContent";
 import { ConnectorReadNotice, ConnectorReplyTarget, conversationFailure, type ConversationFailure } from "./ConnectorReadNotice";
 
@@ -516,7 +517,7 @@ function OtherPicture({ id, media }: { id: string; media: ThreadMedia }) {
   const w = media.width && media.height ? Math.min(sticker ? 140 : 260, media.width) : sticker ? 140 : 260;
   const ratio = media.width && media.height ? media.height / media.width : 0.75;
   const size = { width: w, height: Math.round(w * ratio) };
-  const img = <img src={src} alt={media.emoji || media.name || ""} loading="lazy" className={cx("size-full", sticker ? "object-contain" : "object-cover")} />;
+  const img = <SignedImg src={src} alt={media.emoji || media.name || ""} loading="lazy" className={cx("size-full", sticker ? "object-contain" : "object-cover")} />;
   // a picture opens full screen (iOS: tap → LarkImageGallery); a sticker or a video stays as it is
   if (media.kind === "image") {
     return (

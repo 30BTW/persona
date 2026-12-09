@@ -4,6 +4,7 @@
 // take a screenshot into the message box, or pick an element and comment on it for the agent. Logic in lib/preview.ts.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
+import { signSocketURL } from "../../lib/url-sign";
 import { readElementBounds, sameBounds, type PaneBounds } from "../../lib/comment-marks";
 import { addCodeComment, commentKey } from "../../lib/comment-target";
 import { sendDraft } from "../../lib/drafts";
@@ -754,7 +755,19 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
         }
       }
       if (gone) return;
-      const s = new WebSocket(previewSocketURL(location, mid, port, at.current, sizeNow.current!));
+      let wsURL = "";
+      try {
+        wsURL = await signSocketURL(previewSocketURL(location, mid, port, at.current, sizeNow.current!));
+      } catch (e) {
+        if (gone) return;
+        setConn({ kind: "error", code: "unreachable", error: errorText(e) });
+        return;
+      }
+      if (gone || !wsURL) {
+        if (!gone) setConn({ kind: "error", code: "unreachable", error: t("preview.open_failed") });
+        return;
+      }
+      const s = new WebSocket(wsURL);
       s.binaryType = "arraybuffer";
       sock.current = s;
       lastDrawnSeq.current = 0;

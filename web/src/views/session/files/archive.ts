@@ -1,6 +1,6 @@
 // Pure archive-preview helpers and wire types (docs/protocol/protocol.md "File preview", #23801).
 // Kept outside lib/files.ts and lib/api.ts so the first screen carries zero bytes for archive preview.
-import { ApiError, enc, errorText, getToken } from "../../../lib/api";
+import { ApiError, enc, errorText } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
 import { extOf, IMAGE_EXTS, OFFICE_RENDERED } from "../../../lib/files";
 import { t } from "../../../i18n";
@@ -75,7 +75,7 @@ export function archiveListPath(mid: string, path: string, cwd?: string): string
   return `/machines/${enc(mid)}/file/archive?path=${enc(path)}&cwd=${enc(cwd ?? "")}`;
 }
 
-/** Direct authenticated URL for streaming or downloading one entry inside an archive. */
+/** Tokenless URL for streaming or downloading one entry inside an archive (signed on use via `lib/url-sign.ts`). */
 export function archiveEntryURL(
   mid: string,
   path: string,
@@ -85,7 +85,7 @@ export function archiveEntryURL(
 ): string {
   const rev = opts.revision ? `&revision=${enc(opts.revision)}` : "";
   const inline = opts.inline ? "&inline=1" : "";
-  return `${BASE}/api/v1/machines/${enc(mid)}/file/archive/entry?path=${enc(path)}&cwd=${enc(cwd ?? "")}&entry=${enc(entry)}${rev}${inline}&token=${enc(getToken())}`;
+  return `${BASE}/api/v1/machines/${enc(mid)}/file/archive/entry?path=${enc(path)}&cwd=${enc(cwd ?? "")}&entry=${enc(entry)}${rev}${inline}`;
 }
 
 const VIDEO_EXTS = new Set(["mp4", "m4v", "mov", "webm", "mkv", "ogv", "avi"]);

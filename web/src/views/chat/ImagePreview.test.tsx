@@ -2,10 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { imageURL } from "../../lib/api";
+import { imageURL, setToken } from "../../lib/api";
 import { loadPages } from "../../lib/lazy-page";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import type { Item, Machine, Session } from "../../lib/types";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignFetch } from "../../test/url-sign-fixture";
 import { MessagePictures, Thumb } from "./Steps";
 import { TurnImages } from "./TurnImages";
 
@@ -27,8 +29,16 @@ function machineInventory(machines: Machine[]) {
 let host: HTMLDivElement;
 let root: Root;
 
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+};
+const signed = (u: string) => `${u}${u.includes("?") ? "&" : "?"}sig=v1.test`;
+
 beforeEach(async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  resetSignedURLCache();
+  setToken("tok-test");
+  vi.stubGlobal("fetch", mockUrlSignFetch());
   reset();
   await loadPages();
   host = document.createElement("div");
@@ -40,45 +50,54 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   reset();
+  resetSignedURLCache();
   vi.unstubAllGlobals();
 });
 
 const sources = () => Array.from(document.images, (image) => image.getAttribute("src"));
 
 describe.each(Object.entries(renderers))("%s", (_name, render) => {
-  it("uses the preview until the viewer opens the original", () => {
+  it("uses the preview until the viewer opens the original", async () => {
     act(() => root.render(render(item)));
+    await flush();
     // Cached transcript items can be drawn before capabilities arrive.
     expect(sources().filter(Boolean)).toEqual([]);
     machineInventory([{ ...machine, session_image_preview: true }]);
+    await flush();
     const original = imageURL("main", "chat", item.id);
-    const preview = `${original}&preview=800&v=image-version`;
-    expect(sources()).toEqual([preview]);
+    const preview = imageURL("main", "chat", item.id, { preview: 800, version: "image-version" });
+    expect(sources()).toEqual([signed(preview)]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 
     act(() => host.querySelector("button")!.click());
-    expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe(original);
-    expect(sources()).toEqual([preview, original]);
+    await flush();
+    expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe(signed(original));
+    expect(sources()).toEqual([signed(preview), signed(original)]);
   });
 
-  it("uses the original URL on an older node", () => {
+  it("uses the original URL on an older node", async () => {
     machineInventory([machine]);
     act(() => root.render(render(item)));
-    expect(sources()).toEqual([imageURL("main", "chat", item.id)]);
+    await flush();
+    expect(sources()).toEqual([signed(imageURL("main", "chat", item.id))]);
   });
 });
 
-it("uses the physical node's capability on a logical session URL", () => {
+it("uses the physical node's capability on a logical session URL", async () => {
   const source = { id: "source", name: "Source", online: true };
   const projected: Item = { ...item, id: "segment:second:one#1", image: { ...item.image!, source_machine: source.id } };
   const original = imageURL("main", "chat", projected.id);
+  const preview = imageURL("main", "chat", projected.id, { preview: 800, version: "image-version" });
   machineInventory([{ ...machine, session_image_preview: true }, source]);
   act(() => root.render(renderers.MessagePictures(projected)));
-  expect(sources()).toEqual([original]);
+  await flush();
+  expect(sources()).toEqual([signed(original)]);
 
   machineInventory([machine, { ...source, session_image_preview: true }]);
-  expect(sources()).toEqual([`${original}&preview=800&v=image-version`]);
+  await flush();
+  expect(sources()).toEqual([signed(preview)]);
 
   machineInventory([machine, { ...source, session_image_preview: true, online: false }]);
-  expect(sources()).toEqual([original]);
+  await flush();
+  expect(sources()).toEqual([signed(original)]);
 });

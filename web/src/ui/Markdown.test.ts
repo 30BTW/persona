@@ -259,7 +259,8 @@ describe("conversation links", () => {
     vi.stubGlobal("localStorage", { getItem: () => "test-token" });
     for (const text of ["[报告](/workspace/my%20report.md)", "[报告](./my%20report.md)"]) {
       const html = renderToStaticMarkup(createElement(Markdown, { text, mid: "desktop", cwd: "/workspace" }));
-      expect(html).toContain("/api/v1/machines/desktop/file/download?path=%2Fworkspace%2Fmy%20report.md");
+      expect(html).toContain("/file?machine=desktop&amp;path=%2Fworkspace%2Fmy+report.md");
+      expect(html).not.toContain("token=");
       expect(html).not.toContain('href="/workspace/');
     }
   });
@@ -294,7 +295,8 @@ describe("conversation links", () => {
     const text = "[报告](/workspace/report.md)";
     for (const props of [{ streaming: text }, { item: { id: "answer", seq: 1, role: "assistant" as const, kind: "text" as const, text } }]) {
       const html = renderToStaticMarkup(createElement(Answer, { ...props, mid: "desktop", sid: "session" }));
-      expect(html).toContain("/api/v1/machines/desktop/file/download?path=%2Fworkspace%2Freport.md");
+      expect(html).toContain("/file?machine=desktop&amp;path=%2Fworkspace%2Freport.md");
+      expect(html).not.toContain("token=");
     }
     // The first import of SegmentView pulls in the whole chat view graph; under the full suite's parallel load
     // that alone can pass the default 5 s, so this case gets room for the import, not for the rendering.
@@ -559,7 +561,7 @@ describe("Markdown cache (#2465)", () => {
         expect(html(props)).toBe(fresh); // drawn from the cache
       }
     }
-    expect(html({ text: CORPUS[3], mid: "mac", cwd: "/repo" })).toContain("file/download?path=%2Frepo%2Fsrc%2Fa.ts");
+    expect(html({ text: CORPUS[3], mid: "mac", cwd: "/repo" })).toContain("/file?machine=mac&amp;path=%2Frepo%2Fsrc%2Fa.ts");
     forget();
   });
 

@@ -6,6 +6,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentLanguage, formatDate, t } from "../../i18n";
 import { api, ApiError, enc, errorText, getToken, isAbort } from "../../lib/api";
+import { downloadHubFile, fileOpenRoutePath, onDownloadLinkClick } from "../../lib/url-sign";
 import { BASE } from "../../lib/base";
 import { fileName } from "../../lib/files";
 import { writableHere } from "../../lib/files-nav";
@@ -171,9 +172,9 @@ const LARGE_LOG_THRESHOLD = 256 * 1024;
 const DEFAULT_EDIT_MAX_BYTES = 1024 * 1024; // 1 MiB
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
 
-/** Streaming single-file download URL on the authenticated Hub HTTP route. */
+/** Streaming single-file download URL on the authenticated Hub HTTP route (tokenless; callers sign or attach Authorization). */
 export function machineFileDownloadURL(mid: string, path: string, opts: { inline?: boolean } = {}): string {
-  return `${BASE}/api/v1/machines/${enc(mid)}/files/download?path=${enc(path)}${opts.inline ? "&inline=1" : ""}&token=${enc(getToken())}`;
+  return `${BASE}/api/v1/machines/${enc(mid)}/files/download?path=${enc(path)}${opts.inline ? "&inline=1" : ""}`;
 }
 
 /** Streaming upload URL on the authenticated Hub HTTP route. */
@@ -1803,8 +1804,9 @@ function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & Di
 
                     {downloadPath && (
                       <a
-                        href={machineFileDownloadURL(machine.id, downloadPath)}
+                        href={fileOpenRoutePath(machineFileDownloadURL(machine.id, downloadPath), { download: true, name: downloadName })}
                         download={downloadName}
+                        onClick={(e) => onDownloadLinkClick(e, machineFileDownloadURL(machine.id, downloadPath), downloadName)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-control bg-inset px-2.5 text-xs font-medium text-ink shadow-hairline transition-colors hover:bg-hover"
                         data-testid="machine-file-download"
                       >
@@ -1914,12 +1916,7 @@ function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & Di
                           revision: activeFile.revision,
                         }}
                         onDownload={() => {
-                          const a = document.createElement("a");
-                          a.href = machineFileDownloadURL(machine.id, downloadPath);
-                          a.download = downloadName;
-                          document.body.appendChild(a);
-                          a.click();
-                          a.remove();
+                          void downloadHubFile(machineFileDownloadURL(machine.id, downloadPath), downloadName).catch(() => {});
                         }}
                         fallback={
                           <div className="flex flex-col items-center justify-center gap-3 p-8 text-center" data-testid="binary-refusal">
@@ -1932,8 +1929,9 @@ function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & Di
                               })}
                             </p>
                             <a
-                              href={machineFileDownloadURL(machine.id, downloadPath)}
+                              href={fileOpenRoutePath(machineFileDownloadURL(machine.id, downloadPath), { download: true, name: downloadName })}
                               download={downloadName}
+                              onClick={(e) => onDownloadLinkClick(e, machineFileDownloadURL(machine.id, downloadPath), downloadName)}
                               className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-xs font-medium text-surface transition-opacity hover:opacity-90"
                             >
                               <Icon name="download" size={13} />
@@ -1956,8 +1954,9 @@ function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & Di
                     </p>
                     {downloadPath && (
                       <a
-                        href={machineFileDownloadURL(machine.id, downloadPath)}
+                        href={fileOpenRoutePath(machineFileDownloadURL(machine.id, downloadPath), { download: true, name: downloadName })}
                         download={downloadName}
+                        onClick={(e) => onDownloadLinkClick(e, machineFileDownloadURL(machine.id, downloadPath), downloadName)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-xs font-medium text-surface transition-opacity hover:opacity-90"
                       >
                         <Icon name="download" size={13} />

@@ -3,7 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RETIRED_PERSONAS, type PersonaInfo } from "./persona";
 
 vi.mock("./attention-signals", () => ({ setFaviconBase: vi.fn() }));
-vi.mock("./api", () => ({ getToken: () => "" }));
+vi.mock("./api", async (orig) => {
+  const real = await orig<typeof import("./api")>();
+  const { mockUrlSignResponse } = await import("../test/url-sign-fixture");
+  return {
+    ...real,
+    getToken: () => "tok",
+    api: async (path: string, init?: { json?: unknown }) =>
+      path === "/auth/url-sign" ? mockUrlSignResponse(init) : {},
+  };
+});
 
 const KEY = "persona.look-icon";
 const cached = (id: string) => JSON.stringify({ key: `${id}@rev`, light: "data:image/png;base64,AA==", dark: "data:image/png;base64,AA==" });
@@ -58,7 +67,7 @@ describe("look icons after bundled look removal", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
     setLookIcon(pack);
-    expect(images).toHaveLength(2);
+    await vi.waitFor(() => expect(images).toHaveLength(2));
     setLookIcon(null);
     images.forEach((img) => img.onload?.());
     await Promise.resolve();

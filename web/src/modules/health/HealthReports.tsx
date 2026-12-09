@@ -2,6 +2,7 @@
 // the record the health conversation wrote and the original, and deletes both.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, enc, errorText, fileDownloadURL } from "../../lib/api";
+import { fileOpenRoutePath } from "../../lib/url-sign";
 import { bytes } from "../../lib/format";
 import { onHubEvent } from "../../lib/store";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
@@ -116,7 +117,7 @@ function ReportDialog({ mid, report, onClose, onDeleted }: { mid: string; report
           <Button tone="danger" icon="trash" onClick={() => setConfirming(true)}>{t("health.report_delete")}</Button>
           <span className="flex-1" />
           <Button tone="quiet" onClick={onClose}>{t("health.close")}</Button>
-          {report.path && <Button tone="primary" href={fileDownloadURL(mid, report.path, undefined, { inline: true })}>{t("health.report_open")}</Button>}
+          {report.path && <Button tone="primary" href={fileOpenRoutePath(fileDownloadURL(mid, report.path, undefined, { inline: true }))}>{t("health.report_open")}</Button>}
         </>
       )}
     >

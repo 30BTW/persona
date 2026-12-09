@@ -2,6 +2,7 @@
 // parsing helpers with the enabled module: no module chunk, catalog, upload, edit or delete path is reached here.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, enc, errorText, fileDownloadURL } from "../../lib/api";
+import { fileOpenRoutePath } from "../../lib/url-sign";
 import { bytes } from "../../lib/format";
 import { healthReportsPath, type HealthReport } from "../../lib/health-reports";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
@@ -86,7 +87,7 @@ function ReadOnlyReportDialog({ mid, report, onClose }: { mid: string; report: H
         <>
           <span className="flex-1" />
           <Button tone="quiet" onClick={onClose}>{t("spaces.close")}</Button>
-          {report.path && <Button tone="primary" href={fileDownloadURL(mid, report.path, undefined, { inline: true })}>{t("spaces.report_open")}</Button>}
+          {report.path && <Button tone="primary" href={fileOpenRoutePath(fileDownloadURL(mid, report.path, undefined, { inline: true }))}>{t("spaces.report_open")}</Button>}
         </>
       }
     >

@@ -10,6 +10,7 @@ import { taskLabel, taskPill, taskSubject, wakeSummary, type Tone } from "../../
 import type { Item } from "../../lib/types";
 import { Collapse, copyText, cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { SignedImg } from "../../ui/SignedImg";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { FoldedReport } from "./FoldedReport";
 import { useFullText } from "./FullText";
@@ -277,7 +278,7 @@ export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: strin
       key: item.id,
       label: t("chat-steps.view_image"),
       ratio: w && h ? w / h : undefined,
-      draw: <img src={sources[i]} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
+      draw: <SignedImg src={sources[i]} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
       open: () => setOpen(item),
     };
   });
@@ -305,7 +306,7 @@ export function Thumb({ item, mid, sid, size = 132 }: { item: Item; mid: string;
         style={ratio < 1 ? { width: Math.round(size * 1.5 * ratio), height: Math.round(size * 1.5) } : { width: Math.round(Math.min(size * 1.6, size * ratio)), height: size }}
         aria-label={t("chat-steps.view_image")}
       >
-        <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+        <SignedImg src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
       </button>
       {open && <ChatImageViewer item={item} mid={mid} sid={sid} onClose={() => setOpen(false)} />}
     </>

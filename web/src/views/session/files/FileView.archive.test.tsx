@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../../i18n";
+import { setToken } from "../../../lib/api";
 import { getState } from "../../../lib/store";
+import { mockUrlSignResponse } from "../../../test/url-sign-fixture";
 import { FileView } from "./FileView";
 import { CODE_WRAP_KEY } from "./code-wrap";
 
@@ -22,6 +24,7 @@ let host: HTMLDivElement;
 
 beforeEach(async () => {
   localStorage.clear();
+  setToken("tok-archive");
   await initI18n("en");
   Object.assign(getState(), {
     features: ["file_stream", "file_download", "file_archive"],
@@ -62,8 +65,11 @@ function stubArchiveFetch(opts: {
   entryBodies?: Record<string, { body: string; contentType: string }>;
 } = {}) {
   const calls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://localhost");
+    if (url.pathname === "/api/v1/auth/url-sign") {
+      return Response.json(mockUrlSignResponse(init));
+    }
     calls.push(url.pathname + url.search);
     if (url.pathname.endsWith("/file")) {
       return Response.json({
@@ -131,7 +137,9 @@ describe("FileView archive preview", () => {
     // Per-file download button downloads just that entry.
     const entryDownloadBtn = host.querySelector<HTMLButtonElement>(`[data-archive-row="pkg/README.md"] button[aria-label="${t("session-files-archiveview.download_entry")}"]`)!;
     await act(async () => { entryDownloadBtn.click(); });
-    expect(downloads.at(-1)?.download).toBe("README.md");
+    await vi.waitFor(() => {
+      expect(downloads.at(-1)?.download).toBe("README.md");
+    });
     expect(downloads.at(-1)?.href).toContain("/file/archive/entry?");
     expect(downloads.at(-1)?.href).toContain("entry=pkg%2FREADME.md");
 

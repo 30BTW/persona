@@ -4,6 +4,7 @@
 // a document is someone else's content, and nothing in it may run as this page or call out.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, fileDownloadURL, isAbort, pastHub } from "../../lib/api";
+import { signURL } from "../../lib/url-sign";
 import { extOf, OFFICE_RENDERED } from "../../lib/files";
 import { SANS, withFallback } from "../../lib/fonts";
 import { bytes, safeWebURL } from "../../lib/format";
@@ -75,7 +76,10 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
       setState({ kind: "loading", label: t("office.converting") });
       // the hub gives the machine's LibreOffice 2 minutes (hub/download.go)
       api<{ path: string }>(`/machines/${enc(mid)}/file/convert?path=${enc(file.path)}&cwd=${enc(cwd ?? "")}&to=pdf`, { signal: ac.signal, timeout: pastHub(120_000) })
-        .then((r) => !ac.signal.aborted && setState({ kind: "pdf", url: fileDownloadURL(mid, r.path, "", { inline: true }) }))
+        .then(async (r) => {
+          const signed = await signURL(fileDownloadURL(mid, r.path, "", { inline: true }), { signal: ac.signal });
+          if (!ac.signal.aborted && signed) setState({ kind: "pdf", url: signed });
+        })
         .catch((e) => fail(t("office.convert_failed"), e, false));
     }
     return () => ac.abort();

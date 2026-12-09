@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { fileDownloadURL, fileThumbURL } from "../../lib/api";
 import { getSession } from "../../lib/store";
 import { Icon } from "../../ui/icons";
+import { SignedImg } from "../../ui/SignedImg";
 import { ImageViewer } from "./LazyImageViewer";
 import { PhotoGrid } from "./PhotoGrid";
 import { t } from "../../i18n";
@@ -26,16 +27,12 @@ export function AttachedPhotos({ paths, mid, sid, cwd: controlledCWD, resolveThu
   // per photo: 0 its thumbnail, 1 the file itself (the machine could not draw a thumbnail), 2 neither
   const [failed, setFailed] = useState<Record<string, number>>({});
   const [shape, setShape] = useState<{ src: string; ratio: number }>();
-  const readRatio = useCallback((img: HTMLImageElement) => {
+  const readRatio = useCallback((rawSrc: string, img: HTMLImageElement) => {
     const { naturalWidth, naturalHeight } = img;
-    const src = img.getAttribute("src");
-    if (!src || !naturalWidth || !naturalHeight) return;
+    if (!rawSrc || !naturalWidth || !naturalHeight) return;
     const ratio = naturalWidth / naturalHeight;
-    setShape((last) => last?.src === src && last.ratio === ratio ? last : { src, ratio });
+    setShape((last) => last?.src === rawSrc && last.ratio === ratio ? last : { src: rawSrc, ratio });
   }, []);
-  const readCachedRatio = useCallback((img: HTMLImageElement | null) => {
-    if (img?.complete) readRatio(img);
-  }, [readRatio]);
 
   if (!paths.length) return null;
   const single = paths.length === 1;
@@ -59,14 +56,14 @@ export function AttachedPhotos({ paths, mid, sid, cwd: controlledCWD, resolveThu
                 <Icon name="image" size={18} />
               </span>
             ) : (
-              <img
+              <SignedImg
                 key={src}
-                ref={single ? readCachedRatio : undefined}
+                ref={single ? (img) => { if (img?.complete) readRatio(src, img); } : undefined}
                 src={src}
                 alt=""
                 loading="lazy"
                 decoding="async"
-                onLoad={single ? (event) => readRatio(event.currentTarget) : undefined}
+                onLoad={single ? (event) => readRatio(src, event.currentTarget) : undefined}
                 onError={() => setFailed((f) => ({ ...f, [path]: (f[path] ?? 0) + 1 }))}
                 className={single ? "size-full object-contain" : "size-full object-cover"}
               />

@@ -148,13 +148,13 @@ describe("runs and stamps", () => {
 });
 
 describe("the socket's address", () => {
-  it("is ws or wss on the page's own origin and sub-path, with the token in the query", () => {
-    expect(voiceSocketURL({ protocol: "http:", host: "127.0.0.1:18660" }, "", "/extensions", "voice", "jd_a b")).toBe("ws://127.0.0.1:18660/api/v1/extensions/voice/ws?token=jd_a%20b");
-    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "/persona", "/plugins", "voice", "t")).toBe("wss://hub.example.com/persona/api/v1/plugins/voice/ws?token=t");
-    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "/", "/extensions/", "voice", "t")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws?token=t");
-    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "persona/", "plugins/", "voice", "t")).toBe("wss://hub.example.com/persona/api/v1/plugins/voice/ws?token=t");
-    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "", "/extensions", "voice", "t", "assistant")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws?token=t");
-    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "", "/extensions", "voice", "t", "m-work")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws?token=t&manager=m-work");
+  it("is ws or wss on the page's own origin and sub-path without embedding a token", () => {
+    expect(voiceSocketURL({ protocol: "http:", host: "127.0.0.1:18660" }, "", "/extensions", "voice")).toBe("ws://127.0.0.1:18660/api/v1/extensions/voice/ws");
+    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "/persona", "/plugins", "voice")).toBe("wss://hub.example.com/persona/api/v1/plugins/voice/ws");
+    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "/", "/extensions/", "voice")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws");
+    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "persona/", "plugins/", "voice")).toBe("wss://hub.example.com/persona/api/v1/plugins/voice/ws");
+    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "", "/extensions", "voice", "assistant")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws");
+    expect(voiceSocketURL({ protocol: "https:", host: "hub.example.com" }, "", "/extensions", "voice", "m-work")).toBe("wss://hub.example.com/api/v1/extensions/voice/ws?manager=m-work");
   });
 
   it("takes only path-safe extension ids", () => {

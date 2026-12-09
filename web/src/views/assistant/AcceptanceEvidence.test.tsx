@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { setToken } from "../../lib/api";
 import type { Todo } from "../../lib/todos";
 import { machineID } from "../../lib/ids-wire";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignFetch } from "../../test/url-sign-fixture";
 import { AcceptanceEvidence, evidenceURL } from "./AcceptanceEvidence";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const todo: Todo = { id: "demo", title: "Preview export", created_at: "", updated_at: "" };
 describe("criterion evidence", () => {
   it("shows a merged observation beside an old waiting claim", () => {
@@ -53,12 +60,29 @@ describe("criterion evidence", () => {
   });
 });
 
-it("renders drive and share evidence from linked Windows nodes", () => {
- for (const path of [String.raw`C:\reports\preview.png`, "d:/reports/preview.png", String.raw`\\server\share\preview.png`]) {
-  const html=renderToStaticMarkup(<AcceptanceEvidence todo={{ ...todo, agents:[{machine_id:"demo",session_id: "worker",linked_at:""}] }} entry={{criterion:"Preview",mark:"met",artifacts:[{kind:"image",machine_id: machineID("demo"),path}]}} />);
-  expect(html).toContain("<img");
-  expect(html).toContain('alt="preview.png"');
- }
+it("renders drive and share evidence from linked Windows nodes", async () => {
+  resetSignedURLCache();
+  setToken("tok-test");
+  vi.stubGlobal("fetch", mockUrlSignFetch());
+  try {
+    for (const path of [String.raw`C:\reports\preview.png`, "d:/reports/preview.png", String.raw`\\server\share\preview.png`]) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      await act(async () => root.render(<AcceptanceEvidence todo={{ ...todo, agents: [{ machine_id: "demo", session_id: "worker", linked_at: "" }] }} entry={{ criterion: "Preview", mark: "met", artifacts: [{ kind: "image", machine_id: machineID("demo"), path }] }} />));
+      for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+      const image = host.querySelector("img");
+      expect(image).not.toBeNull();
+      expect(image!.getAttribute("alt")).toBe("preview.png");
+      expect(image!.getAttribute("src")).toContain("sig=v1.test");
+      expect(image!.getAttribute("src")).not.toContain("token=");
+      act(() => root.unmount());
+      host.remove();
+    }
+  } finally {
+    resetSignedURLCache();
+    vi.unstubAllGlobals();
+  }
 });
 
  it("retains old forge-confirmed merged delivery facts", () => {
@@ -90,16 +114,30 @@ it("shows one latest repository observation when primary and additional facts ov
  expect(html).not.toContain("状态未知");
 });
 
-it("keeps screenshot evidence sharp at high display density by loading its original", () => {
-  const html = renderToStaticMarkup(<AcceptanceEvidence todo={{ ...todo, agents: [{ machine_id: "demo", session_id: "worker", linked_at: "" }] }} entry={{ criterion: "Preview", mark: "met", artifacts: [{ kind: "image", machine_id: machineID("demo"), path: "/evidence/preview.png" }] }} />);
+it("keeps screenshot evidence sharp at high display density by loading its original", async () => {
+  resetSignedURLCache();
+  setToken("tok-test");
+  vi.stubGlobal("fetch", mockUrlSignFetch());
   const host = document.createElement("div");
-  host.innerHTML = html;
-  const image = host.querySelector("img")!;
-  expect(image.getAttribute("loading")).toBe("eager");
-  const url = new URL(image.src, location.href);
-  expect(url.pathname).toBe("/api/v1/machines/demo/file/download");
-  expect(url.searchParams.get("path")).toBe("/evidence/preview.png");
-  expect(url.searchParams.get("inline")).toBe("1");
-  expect(image.className).toContain("w-auto");
-  expect(image.className).toContain("h-auto");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AcceptanceEvidence todo={{ ...todo, agents: [{ machine_id: "demo", session_id: "worker", linked_at: "" }] }} entry={{ criterion: "Preview", mark: "met", artifacts: [{ kind: "image", machine_id: machineID("demo"), path: "/evidence/preview.png" }] }} />));
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    const image = host.querySelector("img")!;
+    expect(image.getAttribute("loading")).toBe("eager");
+    const url = new URL(image.src, location.href);
+    expect(url.pathname).toBe("/api/v1/machines/demo/file/download");
+    expect(url.searchParams.get("path")).toBe("/evidence/preview.png");
+    expect(url.searchParams.get("inline")).toBe("1");
+    expect(url.searchParams.get("sig")).toBe("v1.test");
+    expect(url.searchParams.get("token")).toBeNull();
+    expect(image.className).toContain("w-auto");
+    expect(image.className).toContain("h-auto");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    resetSignedURLCache();
+    vi.unstubAllGlobals();
+  }
 });

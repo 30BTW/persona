@@ -9,6 +9,7 @@ import { findPathRefs } from "../../lib/path-refs";
 import { mediaKindOf, parseUserText } from "../../lib/turns";
 import { ImageViewer } from "../chat/LazyImageViewer";
 import { Icon } from "../../ui/icons";
+import { SignedImg } from "../../ui/SignedImg";
 
 function sourceWords(text: string): string {
   const comment = parseCommentBlock(text);
@@ -73,6 +74,6 @@ function DecisionImage({ mid, path, onOpen }: { mid: string; path: string; onOpe
     setAttempt((n) => n + 1);
     setFailed(false);
   }}>
-    {failed ? <span className="flex items-center gap-1 text-label text-ink-3"><Icon name="image" />{t("ui-replyimages.retry")}</span> : <img src={attempt ? `${original}&retry=${attempt}` : original} alt={fileName(path)} loading="eager" decoding="async" onError={() => setFailed(true)} className="block h-auto w-auto max-h-40 max-w-full rounded-control object-contain" />}
+    {failed ? <span className="flex items-center gap-1 text-label text-ink-3"><Icon name="image" />{t("ui-replyimages.retry")}</span> : <SignedImg src={attempt ? `${original}&retry=${attempt}` : original} alt={fileName(path)} loading="eager" decoding="async" onError={() => setFailed(true)} className="block h-auto w-auto max-h-40 max-w-full rounded-control object-contain" />}
   </button>;
 }

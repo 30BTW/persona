@@ -66,8 +66,12 @@ beforeEach(() => {
   setToken("synthetic-A");
   narrowViewport = false;
   Object.assign(getState(), { features: ["file_edit", "file_write"], machines: [{ id: "m1", name: "Work computer", online: true, home: "/work", os: "linux" }] });
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = new URL(String(input), "http://local.invalid");
+    if (u.pathname === "/api/v1/auth/url-sign") {
+      const { mockUrlSignResponse } = await import("../../test/url-sign-fixture");
+      return Response.json(mockUrlSignResponse(init));
+    }
     if (u.pathname.endsWith("/git/status")) return Response.json({ is_repo: false, files: [], commits: [] });
     if (u.pathname.endsWith("/fs")) {
       const path = u.searchParams.get("path")!;

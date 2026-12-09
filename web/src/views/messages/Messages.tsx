@@ -26,6 +26,7 @@ import {
   type SourceConversationsStore,
 } from "../../lib/messaging-sources";
 import { isPinned } from "../../lib/pins";
+import { SignedImg } from "../../ui/SignedImg";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { isResumed } from "../../lib/reconnect";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
@@ -486,7 +487,7 @@ function SourceAvatar({ sourceId, name, row, account, size }: {
       style={{ width: size, height: size }}
       className="flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-field text-submeta font-semibold text-ink-2"
     >
-      {src ? <img src={src} alt={name} className="size-full object-cover" /> : (name.trim().slice(0, 1).toUpperCase() || "?")}
+      {src ? <SignedImg src={src} alt={name} className="size-full object-cover" /> : (name.trim().slice(0, 1).toUpperCase() || "?")}
     </span>
   );
 }

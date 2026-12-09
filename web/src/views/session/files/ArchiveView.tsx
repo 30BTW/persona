@@ -2,6 +2,7 @@
 // Loaded lazily from FileView / FileBrowserPanel only when an archive is opened and the hub advertises `file_archive`.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, isAbort } from "../../../lib/api";
+import { downloadHubFile, fetchWithAuth, useSignedURL } from "../../../lib/url-sign";
 import { ModuleFilePreview } from "../../../core/ModuleFilePreview";
 import {
   columns,
@@ -66,12 +67,7 @@ type ListState =
   | { kind: "ready"; listing: ArchiveListing };
 
 function triggerBrowserDownload(url: string, filename: string) {
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  void downloadHubFile(url, filename).catch(() => {});
 }
 
 export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveViewProps) {
@@ -476,6 +472,7 @@ function ArchiveEntryPreview({
     () => archiveEntryURL(mid, listing.path, entry.path, cwd, { revision: listing.revision, inline: true }),
     [mid, listing.path, listing.revision, entry.path, cwd],
   );
+  const signedInlineUrl = useSignedURL(kind === "pdf" || kind === "video" || kind === "audio" ? inlineUrl : undefined);
   const [load, setLoad] = useState<EntryLoadState>({ kind: "loading" });
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const [retryTick, setRetryTick] = useState(0);
@@ -491,7 +488,7 @@ function ArchiveEntryPreview({
     }
     const ac = new AbortController();
     setLoad({ kind: "loading" });
-    fetch(downloadUrl, { signal: ac.signal })
+    fetchWithAuth(downloadUrl, { signal: ac.signal })
       .then(async (res) => {
         if (!res.ok) throw await parseFetchApiError(res);
         const mime = res.headers.get("Content-Type")?.split(";")[0].trim() || entry.mime || "application/octet-stream";
@@ -604,11 +601,17 @@ function ArchiveEntryPreview({
       <ImageView file={entryFile} src={src} />
     );
   } else if (kind === "pdf") {
-    body = <iframe src={inlineUrl} title={entry.name} className="min-h-0 w-full flex-1 border-0 bg-inset" />;
+    body = signedInlineUrl ? (
+      <iframe src={signedInlineUrl} title={entry.name} className="min-h-0 w-full flex-1 border-0 bg-inset" />
+    ) : (
+      <div className="flex flex-1 items-center justify-center">
+        <Loading label={t("session-files-archiveview.reading_entry")} />
+      </div>
+    );
   } else if (kind === "video") {
     body = (
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/90 p-6">
-        <video controls src={inlineUrl} className="max-h-full max-w-full" />
+        {signedInlineUrl ? <video controls src={signedInlineUrl} className="max-h-full max-w-full" /> : <Loading label={t("session-files-archiveview.reading_entry")} />}
       </div>
     );
   } else if (kind === "audio") {
@@ -619,7 +622,7 @@ function ArchiveEntryPreview({
             <Icon name="play" size={26} />
           </span>
           <div className="max-w-full truncate text-meta font-medium text-ink">{entry.name}</div>
-          <audio controls src={inlineUrl} className="w-full" />
+          {signedInlineUrl && <audio controls src={signedInlineUrl} className="w-full" />}
         </div>
       </div>
     );

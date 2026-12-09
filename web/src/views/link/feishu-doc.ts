@@ -201,7 +201,7 @@ export const BR = "\u2028";
 const GATEWAY_API_RE = /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/api\/(?!v1\/)/i;
 const GATEWAY_API_URL_RE = /https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/api\/(?!v1\/)[^)\s>]+/gi;
 
-export function prepareMarkdown(md: string, title?: string, token = "", base = BASE, manager?: string): string {
+export function prepareMarkdown(md: string, title?: string, _token = "", base = BASE, manager?: string): string {
   let lines = md
     .replace(GATEWAY_API_URL_RE, (match) => {
       const candidate = match.replace(GATEWAY_API_RE, "/api/v1/lark/raw/");
@@ -228,18 +228,19 @@ export function prepareMarkdown(md: string, title?: string, token = "", base = B
     }
     return line.replace(/<br\s*\/?>/gi, BR);
   });
-  const withToken = (u: string) => (token ? `${u}${u.includes("?") ? "&" : "?"}token=${enc(token)}` : u);
-  // under the sub-path the page is served at (lib/base.ts): images with the token, other links to the hub as they are;
+  // under the sub-path the page is served at (lib/base.ts): keep URLs tokenless (Markdown <img> signs on render);
   // both name the manager that read the document
   return lines
     .join("\n")
     .replace(/(!\[[^\]]*\]\(<?)(\/api\/v1\/[^)>\s]+)/g, (_, pre: string, u: string) => {
       const safe = safeApiPath(u, "/api/v1/", base);
-      return safe ? pre + base + withToken(withManager(safe, manager)) : pre;
+      return safe ? pre + base + withManager(safe, manager) : pre;
     })
     .replace(/((?<!!)\[[^\]]*\]\(<?)(\/api\/v1\/[^)>\s]+)/g, (_, pre: string, u: string) => {
       const safe = safeApiPath(u, "/api/v1/", base);
-      return safe ? pre + base + withManager(safe, manager) : pre;
+      if (!safe) return pre;
+      const target = withManager(safe, manager);
+      return `${pre}${base}/file?${new URLSearchParams({ target })}`;
     });
 }
 
@@ -292,9 +293,9 @@ export function plainText(n: DocNode): string {
   return (n.content ?? []).map(plainText).join("");
 }
 
-/** Media under the hub (`/api/v1/…`) needs the token on the URL, and the manager that read the document; a Lark gateway
- *  path is moved under the hub first. Unsafe schemes and traversing paths return "". */
-export function mediaURL(src: string, manager?: string, token = getToken()): string {
+/** Tokenless media URL under the hub (`/api/v1/…`), naming the manager that read the document; a Lark gateway
+ *  path is moved under the hub first. Unsafe schemes and traversing paths return "". Media elements sign via url-sign. */
+export function mediaURL(src: string, manager?: string, _token?: string): string {
   const trimmed = src.trim();
   if (!trimmed) return "";
   const rewritten = GATEWAY_API_RE.test(trimmed);
@@ -303,7 +304,7 @@ export function mediaURL(src: string, manager?: string, token = getToken()): str
     const safe = safeApiPath(moved, rewritten ? "/api/v1/lark/raw/" : "/api/v1/");
     if (!safe) return "";
     const u = withManager(safe, manager);
-    return `${BASE}${u}${u.includes("?") ? "&" : "?"}token=${enc(token)}`;
+    return `${BASE}${u}`;
   }
   return safeWebURL(moved) ?? "";
 }

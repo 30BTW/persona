@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { apiBlob, enc, errorText, fileDownloadURL, isAbort } from "../../lib/api";
+import { fileOpenRoutePath, onDownloadLinkClick } from "../../lib/url-sign";
 import { dirName, fileName } from "../../lib/files";
 import { machineFileViewPath } from "../../lib/machine-route";
 import { rewriteHtmlTabLinks, sandboxForTab } from "../../lib/html-tab-preview";
@@ -60,7 +61,8 @@ export function HtmlFileView({ mid, path, onToggleSidebar }: { mid: string; path
           <span className="hidden sm:inline">{t("sidepanel.files")}</span>
         </a>
         <a
-          href={fileDownloadURL(mid, path)} download={name} className={actionClass}
+          href={fileOpenRoutePath(fileDownloadURL(mid, path), { download: true, name })} download={name}
+          onClick={(e) => onDownloadLinkClick(e, fileDownloadURL(mid, path), name)} className={actionClass}
           aria-label={t("machines-files.download")} title={t("machines-files.download")}
         >
           <Icon name="download" size={14} />

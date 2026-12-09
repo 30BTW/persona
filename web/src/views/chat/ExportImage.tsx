@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../i18n";
 import { errorText, imageURL } from "../../lib/api";
+import { hasPendingSigns } from "../../lib/url-sign";
+import { SignedImg } from "../../ui/SignedImg";
 import { useCloseOnBack } from "../../lib/back-close";
 import type { ForwardChat, ForwardPick } from "../../lib/forward";
 import { forwardDraftOf } from "../../lib/forward-draft";
@@ -2290,9 +2292,10 @@ async function settle(box: HTMLElement): Promise<void> {
   const until = Date.now() + 6000;
   await document.fonts?.ready;
   for (;;) {
+    const pendingSigns = hasPendingSigns();
     const images = [...box.querySelectorAll("img")].filter((i) => !i.complete);
     const diagrams = [...box.querySelectorAll("[data-mermaid]")].filter((d) => !d.querySelector("[data-mermaid-diagram], svg"));
-    if ((!images.length && !diagrams.length) || Date.now() > until) break;
+    if ((!pendingSigns && !images.length && !diagrams.length) || Date.now() > until) break;
     await new Promise((r) => setTimeout(r, 100));
   }
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -2422,7 +2425,7 @@ function ExportMessageView({
         {m.images.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1">
             {m.images.map((im) => (
-              <img key={im.id} src={imageURL(chat.mid, chat.sid, im.id)} alt="" className="size-24 rounded-control object-cover" />
+              <SignedImg key={im.id} src={imageURL(chat.mid, chat.sid, im.id)} alt="" className="size-24 rounded-control object-cover" />
             ))}
           </div>
         )}

@@ -305,8 +305,18 @@ export function requestForHub(path: string, json: unknown, features: readonly st
   return body;
 }
 
+export const URL_SIGN_FEATURE = "url_sign";
 let hubFeatures: readonly string[] = [];
-export function setCompatibilityFeatures(features: readonly string[]) { hubFeatures = features; }
+const featureListeners = new Set<(features: readonly string[]) => void>();
+export function compatibilityFeatures(): readonly string[] { return hubFeatures; }
+export function setCompatibilityFeatures(features: readonly string[]) {
+  hubFeatures = features;
+  featureListeners.forEach((listener) => listener(features));
+}
+export function onCompatibilityFeaturesChange(listener: (features: readonly string[]) => void): () => void {
+  featureListeners.add(listener);
+  return () => { featureListeners.delete(listener); };
+}
 export const assistantPath = (segment: string): boolean => segment === "persona" || segment === "j";
 export const focusSource = (source: unknown): "client" | "persona" | "other" => source === "client" ? "client" : PERSONA_SERVERS.has(String(source)) ? "persona" : "other";
 

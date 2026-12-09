@@ -12,6 +12,7 @@ import { useItemManager, withManager } from "../../lib/manager-choice";
 import { currentLanguage, t } from "../../i18n";
 import { copyText, cx, Dialog } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { SignedImg } from "../../ui/SignedImg";
 import { Monogram } from "./InboxParts";
 
 type Meta = Record<string, unknown>;
@@ -203,7 +204,7 @@ function GenericSummaryCard({ meta, title, variant }: { meta: Meta; title: strin
       <div className="min-w-0 flex-1 px-3 py-2.5">
         <div className="flex items-start gap-3">
           {image ? (
-            <img src={withManager(hubMediaURL(image) ?? "", manager)} alt="" loading="lazy" className="size-10 shrink-0 rounded-[10px] object-cover shadow-hairline" />
+            <SignedImg src={withManager(hubMediaURL(image) ?? "", manager)} alt="" loading="lazy" className="size-10 shrink-0 rounded-[10px] object-cover shadow-hairline" />
           ) : (
             <span aria-hidden className={cx("flex size-10 shrink-0 items-center justify-center rounded-[10px]", tone.glyph)}>
               <Icon name={glyph(variant)} size={18} stroke={2.2} />

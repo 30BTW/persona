@@ -6,7 +6,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
+import { setToken } from "../../lib/api";
 import { getFeedState, loadFeed, setRoute, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { resetSignedURLCache } from "../../lib/url-sign";
+import { mockUrlSignResponse } from "../../test/url-sign-fixture";
 import { clock } from "../../lib/format";
 import { setAgentOpenMode } from "../../lib/agent-open";
 import { closePanel, getPanel } from "../../lib/panel";
@@ -77,6 +80,9 @@ async function mount() {
     agents: [{ machine_id: "demo", session_id: "worker", linked_at: at }], supervision: { supervisor: conversation, state: "needs_user", reviews: [{ at, verdict: "needs_user", note: "The example checks passed; release approval is still needed." }] }, decision_review: { review_at: at }, ask };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url);
+    if (path.endsWith("/auth/url-sign") && init?.method === "POST") {
+      return Response.json(mockUrlSignResponse(init));
+    }
     if (path.endsWith("/decision-later") && init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       posts.push({ path, body });
@@ -136,6 +142,8 @@ async function mount() {
 }
 
 beforeEach(() => {
+  resetSignedURLCache();
+  setToken("tok-test");
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   setRoute(conversation, null);
   ask = decision;
@@ -165,6 +173,7 @@ afterEach(() => {
   delete getFeedState().feeds[conversation];
   delete getFeedState().taskCards[conversation];
   delete getFeedState().later[decisionLaterKey(todo)];
+  resetSignedURLCache();
   vi.unstubAllGlobals();
 });
 
@@ -1152,7 +1161,10 @@ describe("a decision in the Needs you tray", () => {
     const retry = question.querySelector("button")!;
     expect(retry.textContent).toContain(t("ui-replyimages.retry"));
     await act(async () => retry.click());
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
     expect(question.querySelector("img")!.src).toContain("retry=1");
+    expect(question.querySelector("img")!.src).toContain("sig=v1.test");
+    expect(question.querySelector("img")!.src).not.toContain("token=");
     expect(posts).toHaveLength(0);
   });
 

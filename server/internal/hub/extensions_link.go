@@ -713,8 +713,9 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 				// Kept replies are replayed to both gzip and identity clients; let Transport negotiate and decode gzip into identity bytes.
 				pr.Out.Header.Del("Accept-Encoding")
 			}
-			if q := pr.Out.URL.Query(); q.Has("token") { // a WebSocket's credential in the query: the hub's too
+			if q := pr.Out.URL.Query(); q.Has("token") || q.Has(urlSignParam) { // query credentials stay on the hub
 				q.Del("token")
+				q.Del(urlSignParam)
 				pr.Out.URL.RawQuery = q.Encode()
 			}
 			pr.Out.Header["X-Forwarded-For"] = nil
@@ -728,6 +729,9 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 				if guardedApps && res.StatusCode >= 200 && res.StatusCode < 300 {
 					res.Header.Set(computerAppsOwnerHeader, id)
 				}
+			}
+			if signedURLOf(r.Context()) {
+				res.Header.Set("Cache-Control", signedNoStoreHeader)
 			}
 			return nil
 		},

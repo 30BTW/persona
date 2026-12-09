@@ -2,6 +2,7 @@
 // ChatView when Claude Code took a message of this tab's back (#24231), which loads it then. Keep it out of the eager
 // QueueStrip wrapper so this code and its chat-queuestrip words stay off the first screen.
 import { fileDownloadURL, imageURL } from "../../lib/api";
+import { fetchWithAuth } from "../../lib/url-sign";
 import { imagePayload, MAX_IMAGE, quotePath } from "../../lib/attachments";
 import { restoreFiles } from "../../lib/composer-files";
 import { sendDraft, type DraftImage } from "../../lib/drafts";
@@ -17,7 +18,7 @@ import { t } from "../../i18n";
 /** A photo of a queued message, read back from the session's machine for the composer's tray; null when it can't be. */
 export async function readPhoto(mid: string, path: string, cwd?: string): Promise<DraftImage | null> {
   try {
-    const r = await fetch(fileDownloadURL(mid, path, cwd, { inline: true }));
+    const r = await fetchWithAuth(fileDownloadURL(mid, path, cwd, { inline: true }));
     const blob = r.ok ? await r.blob() : null;
     if (!blob || !blob.type.startsWith("image/") || blob.size > MAX_IMAGE) return null;
     const name = path.split("/").pop() || "image.png";
@@ -87,7 +88,7 @@ async function pictureItems(session: Session, items: Item[]): Promise<QueuedImag
   const read = await Promise.all(items.filter((it) => it.kind === "image").map(async (it): Promise<QueuedImage | null> => {
     if (it.image?.data) return { mime: it.image.mime || "image/png", data: it.image.data };
     try {
-      const r = await fetch(imageURL(session.machine_id, session.session_id, it.id));
+      const r = await fetchWithAuth(imageURL(session.machine_id, session.session_id, it.id));
       const blob = r.ok ? await r.blob() : null;
       if (!blob || !blob.type.startsWith("image/") || blob.size > MAX_IMAGE) return null;
       return await imagePayload(blob);

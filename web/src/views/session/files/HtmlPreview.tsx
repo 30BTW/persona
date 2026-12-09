@@ -2,6 +2,7 @@
 // off; each can be turned on for this file while it is open. lib/html-preview.ts has the policy.
 import { useEffect, useMemo, useState, type HTMLAttributeReferrerPolicy } from "react";
 import { errorText, fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
+import { fetchWithAuth } from "../../../lib/url-sign";
 import { useArtifactsEnabled } from "../../../lib/artifacts-availability";
 import { boundedBlobReader } from "../../../lib/bounded-blob";
 import { inlineSiblings } from "../../../lib/html-inline";
@@ -53,7 +54,7 @@ export function HtmlPreview({
       const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
       const signal = AbortSignal.any([closed.signal, timeout.signal]);
       try {
-        const res = await fetch(fileDownloadURL(mid, p, ""), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, p, ""), { signal });
         if (!res.ok) {
           await res.body?.cancel();
           return null;

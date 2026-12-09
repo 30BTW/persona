@@ -15,6 +15,7 @@ import { currentPlatform, modName } from "../../lib/platform";
 import { useReview } from "./review-context";
 import { initials, rowIcon, toneOf, type UIAction, type UIItem, type UITone } from "../../lib/extension-ui";
 import { imageSrc } from "../../lib/extension-ui-v6";
+import { useSignedURL } from "../../lib/url-sign";
 import { t } from "../../i18n";
 import { Button, cx, Pill, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -57,12 +58,13 @@ export function Avatar({ avatar, name, size = 28 }: { avatar?: WireAvatar; name:
   // UI version 6: the extension's own picture (a ref) through the hub's path, else an https url; a native resolver
   // (the owner's own media) gets a ref first when there is one.
   const url = avatar?.ref && media ? media(avatar) : imageSrc(avatar);
+  const signedUrl = useSignedURL(url);
   return (
     <span
       className="flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-tint font-medium text-accent-ink"
       style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }}
     >
-      {url && !failed ? <img src={url} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" /> : initials(avatar?.text, name)}
+      {signedUrl && !failed ? <img src={signedUrl} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" /> : initials(avatar?.text, name)}
     </span>
   );
 }

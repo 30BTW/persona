@@ -12,6 +12,8 @@ import { isMachineRef, resolveRef } from "../lib/files";
 import { closePanel, getPanel } from "../lib/panel";
 import { resetPathPresence } from "../lib/path-presence";
 import { getState } from "../lib/store";
+import { resetSignedURLCache } from "../lib/url-sign";
+import { mockUrlSignResponse } from "../test/url-sign-fixture";
 import { Markdown } from "./Markdown";
 import { forgetMarkdown } from "./markdown-cache";
 import { clearLocalImageFailures } from "./ReplyImages";
@@ -20,7 +22,7 @@ import { loadReplyImages } from "./reply-images-lazy";
 // Path-presence lookups use a mocked API so they do not share the local-image probe's global fetch spy.
 vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
-  api: async () => ({ stats: [] }),
+  api: async (path: string, opts?: { json?: unknown }) => (path === "/auth/url-sign" ? mockUrlSignResponse(opts) : { stats: [] }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,7 +35,7 @@ vi.mock("../lib/api", async (orig) => ({
 let host: HTMLDivElement;
 let root: Root;
 let srcSets: string[];
-let srcDesc: PropertyDescriptor | undefined;
+let setAttrSpy: ReturnType<typeof vi.spyOn> | undefined;
 
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
@@ -43,6 +45,7 @@ const until = async (ready: () => boolean) => {
 };
 
 beforeEach(async () => {
+  resetSignedURLCache();
   resetPathPresence();
   forgetMarkdown();
   clearLocalImageFailures();
@@ -55,15 +58,10 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   srcSets = [];
-  srcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-  Object.defineProperty(HTMLImageElement.prototype, "src", {
-    configurable: true,
-    enumerable: srcDesc?.enumerable,
-    get: srcDesc?.get,
-    set(v: string) {
-      srcSets.push(v);
-      srcDesc?.set?.call(this, v);
-    },
+  const origSetAttr = HTMLImageElement.prototype.setAttribute;
+  setAttrSpy = vi.spyOn(HTMLImageElement.prototype, "setAttribute").mockImplementation(function (this: HTMLImageElement, name: string, value: string) {
+    if (name.toLowerCase() === "src") srcSets.push(value);
+    return origSetAttr.call(this, name, value);
   });
 });
 
@@ -71,7 +69,7 @@ afterEach(() => {
   closePanel();
   act(() => root.unmount());
   host.remove();
-  if (srcDesc) Object.defineProperty(HTMLImageElement.prototype, "src", srcDesc);
+  setAttrSpy?.mockRestore();
   Object.assign(getState(), { features: [] });
   resetPathPresence();
   vi.restoreAllMocks();
@@ -129,7 +127,8 @@ describe("local Markdown images in chat", () => {
     ].join("\n");
     await act(async () => root.render(<Markdown text={md} mid="mac-1" cwd="/work/repo" lineBreaks />));
     await flush();
-    await until(() => host.querySelectorAll("[data-local-image]").length === 3);
+    await until(() => host.querySelectorAll("[data-local-image] img[src]").length === 3);
+    await flush();
 
     expect(host.textContent).toContain("Look at");
     expect(host.textContent).toContain("right here.");
@@ -137,7 +136,8 @@ describe("local Markdown images in chat", () => {
     expect(urls).toHaveLength(3);
     expect(urls[0]).toContain("path=%2Ftmp%2Freport.png");
     expect(urls[0]).toContain("inline=1");
-    expect(urls[0]).toContain("token=tok-test");
+    expect(urls[0]).toContain("sig=v1.test");
+    expect(urls[0]).not.toContain("token=");
     expect(urls[1]).toContain("path=%2Fwork%2Frepo%2Fcharts%2Faa.png");
     expect(urls[2]).toContain("path=C%3A%5CUsers%5Cme%5Cwin.png");
 
@@ -161,9 +161,9 @@ describe("local Markdown images in chat", () => {
 
     // Third-party remote image stays gated
     expect(srcSets.some((s) => s.includes("third-party.example.com"))).toBe(false);
-    // Hub attachment image renders directly, never wrapped in file/download
+    // Hub attachment image renders directly with a short-lived signed URL, never wrapped in file/download
     const attImg = host.querySelector<HTMLImageElement>('img[alt="att"]');
-    expect(attImg?.getAttribute("src")).toBe("/api/v1/machines/mac-1/sessions/s1/items/i1/image");
+    expect(attImg?.getAttribute("src")).toBe("/api/v1/machines/mac-1/sessions/s1/items/i1/image?sig=v1.test");
     expect(srcSets.some((s) => s.includes("/file/download?"))).toBe(false);
   });
 
@@ -178,7 +178,7 @@ describe("local Markdown images in chat", () => {
     const md = "![Missing](/tmp/missing.png)";
     await act(async () => root.render(<Markdown text={md} mid="mac-1" cwd="/work/repo" lineBreaks />));
     await flush();
-    await until(() => host.querySelector("[data-local-image] img") !== null);
+    await until(() => host.querySelector("[data-local-image] img[src]") !== null);
 
     const img = host.querySelector<HTMLImageElement>("[data-local-image] img")!;
     await act(async () => { img.dispatchEvent(new Event("error")); });

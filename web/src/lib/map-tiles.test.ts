@@ -64,7 +64,7 @@ describe("map tiles", () => {
     const tiles = placeTiles(viewAt(lat, lon, z), BASE);
     expect(tiles.length).toBeGreaterThanOrEqual(6);
     for (const t of tiles) {
-      expect(t.url).toMatch(/^\/api\/v1\/map-tiles\/12\/\d+\/\d+\?v=test&token=/);
+      expect(t.url).toMatch(/^\/api\/v1\/map-tiles\/12\/\d+\/\d+\?v=test$/);
       expect(Math.abs(t.width - TILE_SIZE)).toBeLessThanOrEqual(1);
       expect(Math.abs(t.height - TILE_SIZE)).toBeLessThanOrEqual(1);
     }

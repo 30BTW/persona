@@ -1,5 +1,6 @@
 // Saving an edit loads encoding only on demand; the idle editor keeps its canvas and controls ready.
 import { imagePayload, MAX_IMAGE } from "../../lib/attachments";
+import { fetchWithAuth } from "../../lib/url-sign";
 import { isEmpty, renderPlan, type ImageEdits, type Size } from "../../lib/image-edit";
 import { inkColors, strokeMark, type RenderEditedResult } from "./image-editor-shared";
 
@@ -27,7 +28,7 @@ export async function renderEditedImage(
   try {
     if (isEmpty(edits)) {
       // nothing done (or all of it undone): the picture as it is
-      const blob = await (await fetch(src)).blob();
+      const blob = await (await fetchWithAuth(src)).blob();
       const name = originalName || "image.png";
       return { ok: true, image: { name, ...(await imagePayload(new File([blob], name, { type: blob.type || "image/png" }))) } };
     }

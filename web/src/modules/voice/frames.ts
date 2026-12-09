@@ -147,13 +147,12 @@ function cleanPrefix(raw: string): string {
   return trimmed ? `/${trimmed}` : "";
 }
 
-/** The call's socket: the extension's `/ws` under the hub's extension routes, on this page's own origin and sub-path,
- *  with the browser's token in the query (a browser cannot set a header on a WebSocket; the hub takes `?token=` and
- *  strips it before forwarding, as it does for /api/v1/ws). When the extension runs on a non-default manager, `?manager=`
- *  routes the WebSocket to that manager (docs/protocol/protocol.md "Per-manager routing"). */
-export function voiceSocketURL(loc: { protocol: string; host: string }, base: string, root: string, extensionID: string, token: string, manager?: string): string {
+/** The call's socket: the extension's `/ws` under the hub's extension routes, on this page's own origin and sub-path
+ *  (tokenless; callers sign via `openSignedSocket` before upgrading). When the extension runs on a non-default manager,
+ *  `?manager=` routes the WebSocket to that manager (docs/protocol/protocol.md "Per-manager routing"). */
+export function voiceSocketURL(loc: { protocol: string; host: string }, base: string, root: string, extensionID: string, manager?: string): string {
   const scheme = loc.protocol === "https:" ? "wss:" : "ws:";
   const other = otherManager(manager);
-  const query = `token=${encodeURIComponent(token)}${other ? `&manager=${encodeURIComponent(other)}` : ""}`;
-  return `${scheme}//${loc.host}${cleanPrefix(base)}/api/v1${cleanPrefix(root)}/${encodeURIComponent(extensionID)}/ws?${query}`;
+  const query = other ? `?manager=${encodeURIComponent(other)}` : "";
+  return `${scheme}//${loc.host}${cleanPrefix(base)}/api/v1${cleanPrefix(root)}/${encodeURIComponent(extensionID)}/ws${query}`;
 }
