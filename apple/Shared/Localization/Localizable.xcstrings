@@ -8328,6 +8328,41 @@
         }
       }
     },
+    "%lld active scheduled tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld active scheduled task"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld active scheduled tasks"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 件の定期タスクが有効"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 项定时任务已启用"
+          }
+        }
+      }
+    },
     "%lld additional characters": {
       "localizations": {
         "en": {
@@ -9796,6 +9831,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个已结束"
+          }
+        }
+      }
+    },
+    "%lld entries [Assistant Profile]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld entry"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld entries"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 条"
           }
         }
       }
@@ -11456,6 +11526,41 @@
         }
       },
       "extractionState": "manual"
+    },
+    "%lld mail accounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld mail account"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld mail accounts"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メールアカウント %1$lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 个邮箱账号"
+          }
+        }
+      }
     },
     "%lld matches": {
       "localizations": {
@@ -22932,6 +23037,29 @@
         }
       }
     },
+    "Activity & Routines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activity & Routines"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクティビティと定期タスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活动与定时任务"
+          }
+        }
+      }
+    },
     "Activity Rings": {
       "extractionState": "manual",
       "localizations": {
@@ -22974,6 +23102,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "健身圆环已暂停"
+          }
+        }
+      }
+    },
+    "Activity [Assistant Profile]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activity"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活动"
           }
         }
       }
@@ -50342,6 +50493,29 @@
       },
       "extractionState": "manual"
     },
+    "Channels & Mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Channels & Mail"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャンネルとメール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渠道与邮件"
+          }
+        }
+      }
+    },
     "Chart": {
       "localizations": {
         "en": {
@@ -50608,6 +50782,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "チャットの設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天设置"
+          }
+        }
+      }
+    },
+    "Chat Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャット設定"
           }
         },
         "zh-Hans": {
@@ -60055,6 +60252,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Computers & Live Screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computers & Live Screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータとライブ画面"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑与实时屏幕"
+          }
+        }
+      }
     },
     "Computers [Home Widgets]": {
       "extractionState": "manual",
@@ -88239,6 +88459,29 @@
         }
       }
     },
+    "Edit About Me": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit About Me"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自己紹介を編集"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑关于我"
+          }
+        }
+      }
+    },
     "Edit About this space": {
       "extractionState": "manual",
       "localizations": {
@@ -89134,6 +89377,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Edited here %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edited here %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスで %1$@ に編集"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此设备编辑于 %1$@"
+          }
+        }
+      }
     },
     "Edited, version %lld of %lld": {
       "extractionState": "manual",
@@ -124014,6 +124280,29 @@
         }
       }
     },
+    "Live screen preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live screen preview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブ画面のプレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时屏幕预览"
+          }
+        }
+      }
+    },
     "Live skills discovered from the selected CLI on the assistant's computer, matching @skill in chat. [Settings Skills]": {
       "extractionState": "manual",
       "localizations": {
@@ -145447,6 +145736,29 @@
         }
       }
     },
+    "No computers connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No computers connected"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続されているコンピュータはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未连接电脑"
+          }
+        }
+      }
+    },
     "No computers yet": {
       "localizations": {
         "en": {
@@ -148332,6 +148644,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "No runs today or yesterday": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No runs today or yesterday"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日と昨日の実行履歴はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天和昨天没有运行记录"
+          }
+        }
+      }
     },
     "No saved permissions.": {
       "localizations": {
@@ -163856,6 +164191,29 @@
         }
       }
     },
+    "Open Screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开屏幕"
+          }
+        }
+      }
+    },
     "Open Session": {
       "localizations": {
         "en": {
@@ -165367,6 +165725,29 @@
       },
       "extractionState": "manual"
     },
+    "Open the screen to view it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the screen to view it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面を開いて確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开屏幕即可查看"
+          }
+        }
+      }
+    },
     "Open the whole file to edit it": {
       "extractionState": "manual",
       "localizations": {
@@ -165501,6 +165882,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开确认"
+          }
+        }
+      }
+    },
+    "Open to view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open to view"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いて確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开查看"
           }
         }
       }
@@ -171379,6 +171783,29 @@
       },
       "extractionState": "manual"
     },
+    "Permissions & Trust": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permissions & Trust"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "権限と信頼"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权限与信任"
+          }
+        }
+      }
+    },
     "Permissions changed": {
       "extractionState": "manual",
       "localizations": {
@@ -171490,6 +171917,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona %@"
+          }
+        }
+      }
+    },
+    "Persona & Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona & Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロフィールとメモリ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人设与记忆"
           }
         }
       }
@@ -198671,6 +199121,29 @@
         }
       }
     },
+    "Run history is unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run history is unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行履歴を取得できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法获取运行记录"
+          }
+        }
+      }
+    },
     "Run lets a script run; for a folder, it lets people open it.": {
       "extractionState": "manual",
       "localizations": {
@@ -199693,6 +200166,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Runtime Details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runtime Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行環境の詳細"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行环境"
+          }
+        }
+      }
     },
     "Runtimes like DSH and pi connect to this computer": {
       "localizations": {
@@ -203405,6 +203901,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Screen sharing is unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen sharing is unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面共有を利用できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕共享暂不可用"
+          }
+        }
+      }
     },
     "Screenshot": {
       "localizations": {
@@ -260988,6 +261507,29 @@
       },
       "extractionState": "manual"
     },
+    "Trust [Assistant Profile]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "権限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权限"
+          }
+        }
+      }
+    },
     "Trust and Save": {
       "localizations": {
         "en": {
@@ -267884,6 +268426,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Update date unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update date unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新日は不明"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无更新日期"
+          }
+        }
+      }
     },
     "Update failed": {
       "localizations": {
@@ -277454,6 +278019,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "What Persona remembers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What Persona remembers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona が覚えていること"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 记住的内容"
+          }
+        }
+      }
     },
     "What Persona sent in your name through your connectors, newest first. Select a row for the full text.": {
       "localizations": {
@@ -301324,6 +301912,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "本次会议没有共享材料。"
+          }
+        }
+      }
+    },
+    "Loading run history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading run history"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行履歴を読み込み中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载运行记录"
           }
         }
       }

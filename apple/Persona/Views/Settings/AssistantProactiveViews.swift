@@ -1215,7 +1215,7 @@ struct AssistantMemoryEntry: Identifiable, Hashable {
     let body: String
     var id: String { file.name }
 
-    static let index = "MEMORY.md"
+    nonisolated static let index = "MEMORY.md"
     static let categories = ["", "user", "feedback", "project", "reference"]
 
     init(_ file: APIClient.MemoryFile, title: String? = nil, hook: String? = nil) {
@@ -1617,6 +1617,7 @@ struct AssistantNotesView: View {
     @Environment(AppModel.self) private var model
     @State private var text = ""
     @State private var original: String?
+    @State private var notesAPI: APIClient?
     @State private var saving = false
     @FocusState private var focused: Bool
 
@@ -1644,28 +1645,36 @@ struct AssistantNotesView: View {
             }
         }
         .task {
-            guard original == nil else { return }
+            guard original == nil, let api = model.api?.currentAssistantSettings() else { return }
             if model.assistantConfig == nil { await model.refreshAssistant() }
+            guard !Task.isCancelled, api.sameSettingsScope(as: model.api) else { return }
             text = model.assistantConfig?.notes ?? ""
             original = text
+            notesAPI = api
         }
         .onDisappear { if changed { Task { await save() } } }
     }
 
     private func save() async {
-        guard let api = model.api, changed else { return }
+        guard let api = notesAPI, api.sameSettingsScope(as: model.api), changed, !saving else { return }
         saving = true
         defer { saving = false }
         let value = text
         do {
+            #if os(iOS)
+            let saved = try await api.setAssistant(notes: value)
+            await AssistantAboutMeRevision.record(saved.notes ?? value, group: api.group, assistant: api.managerID)
+            #else
             _ = try await api.setAssistant(notes: value)
+            #endif
+            guard api.sameSettingsScope(as: model.api) else { return }
             original = value
             focused = false
             await model.refreshAssistant()
             Haptics.success()
             model.toast = Toast(String(localized: "Saved; applies to new chats"), style: .success)
         } catch {
-            model.show(error)
+            if api.sameSettingsScope(as: model.api) { model.show(error) }
         }
     }
 }

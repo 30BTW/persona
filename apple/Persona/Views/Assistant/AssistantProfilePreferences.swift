@@ -1,0 +1,184 @@
+#if os(iOS)
+import SwiftUI
+
+/// The assistant's chat preferences, opened as a leaf page from the profile.
+struct AssistantProfilePreferences: View {
+    @Environment(AppModel.self) private var model
+    @State private var nextSuggestionsModel = NextSuggestionsModel()
+    @State private var savingRelayReplies = false
+    @State private var savingFollowUpBehavior = false
+
+    var body: some View {
+        SettingsForm {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    NavigationLink(value: AssistantProfileRoute.replySpeech) {
+                        Label("Read Replies Aloud", systemImage: Theme.Icon.answersAloud)
+                    }
+                    .accessibilityIdentifier("reply-speech-settings")
+                }
+            }
+            if let quiet = quietTasks {
+                Section {
+                    Toggle(isOn: quiet) {
+                        Label(Self.quietTitle, systemImage: Theme.Icon.notifications).lineLimit(1)
+                    }
+                    .accessibilityIdentifier("assistant-main-tasks-quiet")
+                } header: {
+                    Text("Task Notifications")
+                } footer: {
+                    Text(Self.quietFooter)
+                }
+            }
+            if let folded = backgroundFolded {
+                Section {
+                    Toggle(isOn: folded) {
+                        Label(Self.foldTitle, systemImage: Theme.Icon.collapseAll).lineLimit(1)
+                    }
+                    .accessibilityIdentifier("assistant-main-background-folded")
+                } footer: {
+                    Text(Self.foldFooter)
+                }
+            }
+            if let followUp = followUpBehavior {
+                Section {
+                    Picker(selection: followUp) {
+                        Text(Self.followUpQueueLabel).lineLimit(1).tag(false)
+                        Text(Self.followUpImmediateLabel).lineLimit(1).tag(true)
+                    } label: {
+                        Label(Self.followUpTitle, systemImage: Theme.Icon.reported).lineLimit(1)
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(savingFollowUpBehavior)
+                    .accessibilityIdentifier("assistant-follow-up-behavior")
+                } footer: {
+                    Text(Self.followUpFooter)
+                }
+            }
+            if let relay = routineRelayReplies {
+                Section {
+                    Toggle(isOn: relay) { Label(Self.relayTitle, systemImage: Theme.Icon.collapseAll) }
+                        .disabled(savingRelayReplies)
+                        .accessibilityIdentifier("assistant-fold-routine-relays")
+                } footer: { Text(Self.relayFooter) }
+            }
+            if let recent = recentTaskChats {
+                Section {
+                    Toggle(isOn: recent) {
+                        Label(AssistantProfileView.recentTitle, systemImage: Theme.Icon.schedule).lineLimit(1)
+                    }
+                    .accessibilityIdentifier("assistant-recent-task-chats")
+                } header: {
+                    Text(AssistantProfileView.recentHeading)
+                } footer: {
+                    Text(Self.recentFooter)
+                }
+            }
+            if let suggestions = nextSuggestions {
+                Section {
+                    Toggle(isOn: suggestions) {
+                        Label(Self.nextSuggestionsTitle, systemImage: Theme.Icon.ai).lineLimit(1)
+                    }
+                    .accessibilityIdentifier("assistant-next-suggestions")
+                    .disabled(nextSuggestionsModel.saving)
+                } footer: {
+                    Text(Self.nextSuggestionsFooter)
+                }
+            }
+            if let dashboards {
+                Section {
+                    // Wraps rather than truncates: the Japanese and English names are long, and this is a label, not a button.
+                    Toggle(isOn: dashboards) {
+                        Label(DashboardsUI.switchTitle, systemImage: Theme.Icon.pluginChart)
+                    }
+                    .accessibilityIdentifier("assistant-dashboards")
+                } footer: {
+                    Text(DashboardsUI.switchFooter)
+                }
+            }
+        }
+        .stackSegment()
+        .themedGroupedPage()
+        .pageTitle(String(localized: "Chat Settings"))
+        .task(id: AssistantProfileScope(model)) {
+            async let suggestions: Void = nextSuggestionsModel.restart()
+            await model.refreshAssistant()
+            await suggestions
+        }
+        #if DEBUG || PERF_SIGNPOST
+        .screenProbe("assistant-next-suggestions", NextSuggestionsProbe(loaded: nextSuggestionsModel.loaded))
+        #endif
+    }
+
+    private struct NextSuggestionsProbe: Encodable, Equatable {
+        let loaded: Bool
+    }
+
+    /// Tasks sent from the main chat notify only in the main chat (#1731); nil (no switch) from a hub without the setting.
+    private var quietTasks: Binding<Bool>? {
+        guard let on = model.assistantConfig?.mainTasksQuiet else { return nil }
+        return Binding(get: { on }, set: { v in Task { await model.setMainTasksQuiet(v) } })
+    }
+    private static let quietTitle = String(localized: "Notify Only in Main Chat")
+    private static let quietFooter = String(localized: "Tasks started from the main chat stay out of the Dynamic Island, notifications, and badges. Persona tells you in the main chat when they finish, need your answer, or fail. Only affects tasks started from now on.")
+
+    /// The main conversation and the leader conversations fold their background rounds (docs/apple/ios.md
+    /// "Background rounds", #6595); nil (no switch) from a hub without the setting.
+    private var backgroundFolded: Binding<Bool>? {
+        guard let on = model.assistantConfig?.mainBackgroundFolded else { return nil }
+        return Binding(get: { on }, set: { v in Task { await model.setMainBackgroundFolded(v) } })
+    }
+    /// How follow-up messages sent while Persona is still replying behave (#3278, #23266); nil (hidden) on older hubs.
+    private var followUpBehavior: Binding<Bool>? {
+        guard let on = model.assistantConfig?.interjectBackground else { return nil }
+        return Binding(get: { model.assistantConfig?.interjectBackground ?? on }, set: { value in
+            guard !savingFollowUpBehavior, value != (model.assistantConfig?.interjectBackground ?? on) else { return }
+            savingFollowUpBehavior = true
+            Task {
+                await model.setInterjectBackground(value)
+                savingFollowUpBehavior = false
+            }
+        })
+    }
+    private static let followUpTitle = String(localized: "Follow-up Messages")
+    private static let followUpQueueLabel = String(localized: "Queue (Default)")
+    private static let followUpImmediateLabel = String(localized: "Send Immediately")
+    private static let followUpFooter = String(localized: "Choose what happens when you send another message while Persona is still replying. Queue waits until the current reply finishes; Send immediately delivers it right away.")
+    private var routineRelayReplies: Binding<Bool>? {
+        guard let current = model.assistantConfig?.foldRoutineRelayReplies else { return nil }
+        return Binding(get: { current }, set: { value in
+            guard !savingRelayReplies else { return }
+            savingRelayReplies = true
+            Task { await model.setRoutineRelayReplies(value); savingRelayReplies = false }
+        })
+    }
+    private static let relayTitle = String(localized: "Fold routine replies from other chats")
+    private static let relayFooter = String(localized: "When background rounds are folded, routine replies from other chats stay in an expandable row in the main chat and skip the finished notification. Questions and replies marked for you still appear.")
+    private static let foldTitle = String(localized: "Fold background rounds")
+    private static let foldFooter = String(localized: "Rounds that another conversation, a scheduled task or a follow-up started in the main chat or a leader conversation show as one line you can open. Rounds that ask or tell you something stay shown.")
+
+    /// The sidebar's Recent lists the scheduled tasks' chats too (#8324), one value for all of the user's devices; nil
+    /// (no switch) from a hub without the setting. All Chats' menu has the same switch (`AutoConversationsView`).
+    private var recentTaskChats: Binding<Bool>? {
+        guard let on = model.assistantConfig?.recentTaskChats else { return nil }
+        return Binding(get: { on }, set: { v in Task { await model.setRecentTaskChats(v) } })
+    }
+    private static let recentFooter = String(localized: "Chats your scheduled tasks and the background supervisor start also appear in the sidebar's Recent, by time. All your devices follow.")
+
+    /// Hub-made next-message suggestions (#4696); nil (no switch) from a hub without the setting.
+    private var nextSuggestions: Binding<Bool>? {
+        guard let on = nextSuggestionsModel.value else { return nil }
+        return Binding(get: { nextSuggestionsModel.value ?? on }, set: { v in Task { await nextSuggestionsModel.set(v) } })
+    }
+    /// Let Persona make dashboards (#15017); nil (no switch) without the hub's `assistant_pages`, with another assistant
+    /// shown (only the default one has Dashboards), or before the settings are read. An absent value is off.
+    private var dashboards: Binding<Bool>? {
+        guard model.dashboardsOffered, let config = model.assistantConfig else { return nil }
+        let on = config.dashboards ?? false
+        return Binding(get: { on }, set: { v in Task { await model.setDashboards(v) } })
+    }
+    private static let nextSuggestionsTitle = String(localized: "Suggest the Next Message")
+    private static let nextSuggestionsFooter = String(localized: "After a reply in a chat you have open, a small model suggests what you might send next, above the empty message box. Claude Code in a terminal keeps its own suggestions. Uses one extra model call per reply; the model is set under Model configuration › Next-message suggestions.")
+
+}
+#endif

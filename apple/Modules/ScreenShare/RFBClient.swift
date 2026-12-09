@@ -241,6 +241,7 @@ nonisolated final class RFBClient: @unchecked Sendable {
 
     private let transport: RFBTransport
     private let reader: RFBReader
+    private let updateInterval: Duration
     private let credentials: @Sendable () async -> Credentials?
     private(set) var framebuffer = RFBFramebuffer(width: 1, height: 1)
     /// Held while an update writes the framebuffer: whoever copies it out takes it too (withFramebuffer).
@@ -283,9 +284,10 @@ nonisolated final class RFBClient: @unchecked Sendable {
     /// Encodings asked for, best first: ZRLE, CopyRect, Raw, then DesktopSize, ExtendedDesktopSize, Cursor and LastRect.
     static let encodings: [Int32] = [16, 1, 0, -223, -308, -239, -224]
 
-    init(transport: RFBTransport, credentials: @escaping @Sendable () async -> Credentials?) {
+    init(transport: RFBTransport, updateInterval: Duration = .zero, credentials: @escaping @Sendable () async -> Credentials?) {
         self.transport = transport
         reader = RFBReader(transport)
+        self.updateInterval = updateInterval
         self.credentials = credentials
     }
 
@@ -534,7 +536,10 @@ nonisolated final class RFBClient: @unchecked Sendable {
             if held { updateOwed = true }
             return !held
         }
-        if ask { try await request(incremental: true) }
+        if ask {
+            if updateInterval > .zero { try await Task.sleep(for: updateInterval) }
+            try await request(incremental: true)
+        }
     }
 
     private func resize(width: Int, height: Int) {

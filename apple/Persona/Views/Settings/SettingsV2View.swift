@@ -331,26 +331,9 @@ struct SettingsV2CategoryView: View {
     }
 }
 
-/// Keep the assistant roster and avatar reachable even when the current assistant is offline.
+/// Settings and the assistant's avatar use the same profile and its existing navigation stack.
 struct SettingsV2AssistantPage: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let offline = model.assistantManagerOffline {
-            SettingsForm {
-                Section { ManagerOfflineNote(manager: offline) }
-                Section {
-                    ForEach(SettingsV2Registry.links(to: [.persona, .managers], for: model)) { entry in
-                        SettingsEntryRow(entry: entry)
-                    }
-                }
-            }
-            .themedGroupedPage()
-            .detailTitle(SettingsV2Registry.Category.assistant.title)
-        } else {
-            AssistantProfileView(inSettingsV2: true)
-        }
-    }
+    var body: some View { AssistantProfileView(inSettingsV2: true) }
 }
 
 /// Hub category row reading hub update & connection status narrowly (P5) so hub state updates redraw only this row.
