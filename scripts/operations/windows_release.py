@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from server_test_env import clean_environment
@@ -110,6 +111,8 @@ def inspect_archive(path, version, destination=None):
                         digest.update(chunk)
                         if output is not None:
                             output.write(chunk)
+            except zlib.error as error:
+                raise WindowsReleaseError("Invalid Windows ZIP archive") from error
             finally:
                 if output is not None:
                     output.close()
@@ -158,12 +161,15 @@ def check_gzip_manifest(path, program, target, version, build, manifest_path):
     if entry.get("sha256") != archive["sha256"]:
         raise WindowsReleaseError("latest.json does not list this exact Windows node executable")
     digest, size = hashlib.sha256(), 0
-    with gzip.open(path, "rb") as source:
-        for chunk in iter(lambda: source.read(1 << 20), b""):
-            size += len(chunk)
-            if size > MAX_BINARY_SIZE:
-                raise WindowsReleaseError("Windows executable exceeds the size limit")
-            digest.update(chunk)
+    try:
+        with gzip.open(path, "rb") as source:
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                size += len(chunk)
+                if size > MAX_BINARY_SIZE:
+                    raise WindowsReleaseError("Windows executable exceeds the size limit")
+                digest.update(chunk)
+    except zlib.error as error:
+        raise WindowsReleaseError("Invalid Windows gzip executable") from error
     if not 0 < size <= MAX_BINARY_SIZE:
         raise WindowsReleaseError("Invalid Windows executable size")
     if entry.get("binary_sha256") != digest.hexdigest():
@@ -187,6 +193,8 @@ def inspect_gzip(path, program, target, destination=None):
                 digest.update(chunk)
                 if output is not None:
                     output.write(chunk)
+    except zlib.error as error:
+        raise WindowsReleaseError("Invalid Windows gzip executable") from error
     finally:
         if output is not None:
             output.close()
@@ -419,7 +427,8 @@ def main(argv=None):
             json.dump(report, stream, indent=2)
             stream.write("\n")
         temporary.replace(output)
-    except (OSError, ValueError, zipfile.BadZipFile, gzip.BadGzipFile, EOFError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, zipfile.BadZipFile, gzip.BadGzipFile, EOFError, zlib.error,
+            subprocess.SubprocessError) as error:
         # Child stdout/stderr and operating-system errors may contain machine paths.
         reason = "invalid release data"
         if isinstance(error, WindowsReleaseError):
