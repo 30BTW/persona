@@ -375,7 +375,8 @@ func (pl *plan) cannotExport(obj types.Object, name string, owner []types.Type, 
 		return nil, ""
 	}
 	var keys []string
-	tag := tagOf(decls[asVar(obj)])
+	fl := decls[asVar(obj)]
+	tag := tagOf(fl)
 	for _, e := range encodings {
 		if e.key != "json" && !enc[e.key] {
 			continue
@@ -390,6 +391,13 @@ func (pl *plan) cannotExport(obj types.Object, name string, owner []types.Type, 
 			continue
 		}
 		keys = append(keys, e.key)
+	}
+	if len(keys) > 0 && fl != nil {
+		for _, id := range fl.Names {
+			if id.IsExported() {
+				return nil, "its declaration shares a tag with an exported field: split the declaration"
+			}
+		}
 	}
 	return keys, ""
 }
