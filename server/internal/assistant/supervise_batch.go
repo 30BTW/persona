@@ -63,10 +63,6 @@ func supervisionBatchMinutesOf(v Settings) int {
 	return *v.SupervisionBatchMinutes
 }
 
-func (s *Service) supervisionBatchInterval(ctx context.Context) time.Duration {
-	return s.supervisionDigestPolicy(ctx).Batch
-}
-
 // digestWaitWithBatch is digestWait while optional batching is off. With it on, recipient batch deadlines replace the
 // legacy shared last-message gap, so one recipient cannot hold up another. New routine signals make one scheduling pass
 // after the ordinary gather, where gateDigestBatches assigns their recipient's deadline.

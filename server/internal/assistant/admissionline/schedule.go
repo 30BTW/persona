@@ -2,12 +2,12 @@ package admissionline
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // Opt-in local-time admission windows (#26889): an optional list of windows, global or per computer, each naming a
@@ -19,7 +19,7 @@ import (
 // MaxWindowsPerLevel bounds how many windows one level (the global list or one computer's) may carry.
 const MaxWindowsPerLevel = 16
 
-var clockTime = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
+var clockTime = lazyre.New(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 // ValidateTimezone accepts an empty value or an IANA zone this machine knows.
 func ValidateTimezone(tz, field string) error {

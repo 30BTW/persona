@@ -1787,7 +1787,7 @@ func (s *Service) pushOwnerAccepted(ctx context.Context, self string, t Todo, no
 	body := cmp.Or(strings.TrimSpace(first), clip(oneLine(reason), 120), "验收通过") // i18n-ignore: as the review's reason above
 	c, _ := ctx.Value(toolCallerKey{}).(toolCaller)                              // the machine; the hub's own call carries none
 	// Asked: no separate finished push for this conversation follows (service.go push).
-	s.push(ctx, Notification{Subtitle: "Persona", DeviceID: c.machine, SessionID: self, Title: t.Title, Body: body, Asked: true})
+	s.push(withCard(ctx, cardOwnerAccepted), Notification{Subtitle: "Persona", DeviceID: c.machine, SessionID: self, Title: t.Title, Body: body, Asked: true})
 	s.channelsPushed(c.machine, self, t.Title, body)
 	s.recordNotify(ctx, c.machine, self, "")
 }
