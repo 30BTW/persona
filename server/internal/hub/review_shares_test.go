@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -2270,4 +2271,136 @@ func TestAssistantAppReviewsSecondaryManagerIsolationAndPreLimitScope(t *testing
 	if len(listB.Reviews) != 1 || listB.Reviews[0].ID != assistantwire.ReviewShareID(sB) {
 		t.Fatalf("expected mgr-b to see sB (%s), got %+v", sB, listB.Reviews)
 	}
+}
+
+func assertWellFormedSingleRootSVG(t *testing.T, raw []byte) {
+	t.Helper()
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	roots := 0
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("output is not valid XML: %v\nsvg=%s", err, string(raw))
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				roots++
+				if el.Name.Local != "svg" || el.Name.Space != "http://www.w3.org/2000/svg" {
+					t.Fatalf("unexpected root element %+v\nsvg=%s", el.Name, string(raw))
+				}
+			} else if el.Name.Space != "http://www.w3.org/2000/svg" {
+				t.Fatalf("element %+v escaped SVG namespace\nsvg=%s", el.Name, string(raw))
+			}
+			seen := make(map[string]bool, len(el.Attr))
+			for _, a := range el.Attr {
+				key := a.Name.Space + "\x00" + a.Name.Local
+				if seen[key] {
+					t.Fatalf("duplicate XML attribute %q on <%s>\nsvg=%s", a.Name.Local, el.Name.Local, string(raw))
+				}
+				seen[key] = true
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+		}
+	}
+	if roots != 1 {
+		t.Fatalf("expected 1 root element, got %d\nsvg=%s", roots, string(raw))
+	}
+}
+
+func TestSanitizeSVGBytesSecurityAndWellFormedness(t *testing.T) {
+	t.Run("standard svg emits single xmlns and is idempotent across re-sanitization", func(t *testing.T) {
+		in := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="url(#grad1) #000" clip-path="url('#clip1')"/></svg>`)
+		pass1, err := sanitizeSVGBytes(in)
+		if err != nil {
+			t.Fatalf("pass1 sanitizeSVGBytes failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, pass1)
+		if strings.Count(string(pass1), `xmlns="http://www.w3.org/2000/svg"`) != 1 {
+			t.Fatalf("expected exactly one xmlns declaration, got: %s", string(pass1))
+		}
+		if !strings.Contains(string(pass1), `fill="url(#grad1) #000"`) || !strings.Contains(string(pass1), `clip-path="url(&#39;#clip1&#39;)"`) {
+			t.Fatalf("safe local url(#...) attributes should be preserved, got: %s", string(pass1))
+		}
+		pass2, err := sanitizeSVGBytes(pass1)
+		if err != nil {
+			t.Fatalf("pass2 sanitizeSVGBytes failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, pass2)
+		if !bytes.Equal(pass1, pass2) {
+			t.Fatalf("sanitizeSVGBytes is not idempotent:\npass1=%s\npass2=%s", string(pass1), string(pass2))
+		}
+	})
+
+	t.Run("strips mixed local and external url() values and CSS escapes", func(t *testing.T) {
+		in := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#safe) url(https://evil.example/leak)" stroke="url(https://evil.example/s) url(#ok)" clip-path="url(#a) url(//evil.example/x)" mask="\75rl(https://evil.example/m)" marker-end="url(https://evil.example/unclosed"/><circle fill="java&#x09;script:alert(1)" cx="5" cy="5" r="2"/></svg>`)
+		out, err := sanitizeSVGBytes(in)
+		if err != nil {
+			t.Fatalf("sanitizeSVGBytes failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, out)
+		lower := strings.ToLower(string(out))
+		for _, bad := range []string{"evil.example", "75rl", "javascript", "script:"} {
+			if strings.Contains(lower, bad) {
+				t.Fatalf("sanitized SVG retained forbidden payload %q: %s", bad, string(out))
+			}
+		}
+	})
+
+	t.Run("rejects foreign root namespace and strips foreign child namespaces and attributes", func(t *testing.T) {
+		if _, err := sanitizeSVGBytes([]byte(`<svg xmlns="http://www.w3.org/1999/xhtml"><rect/></svg>`)); err == nil {
+			t.Fatal("expected non-SVG root namespace to be rejected")
+		}
+		in := []byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:id="http://www.w3.org/1999/xhtml"><g xmlns="http://www.w3.org/1999/xhtml"><title>foreign-title</title></g><rect id="keep" id="dup" id:id="foreign-attr" width="5" height="5"/></svg>`)
+		out, err := sanitizeSVGBytes(in)
+		if err != nil {
+			t.Fatalf("sanitizeSVGBytes failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, out)
+		s := string(out)
+		for _, bad := range []string{"foreign-title", "foreign-attr", "1999/xhtml", "xmlns:id"} {
+			if strings.Contains(s, bad) {
+				t.Fatalf("sanitized SVG retained foreign namespace artifact %q: %s", bad, s)
+			}
+		}
+		if !strings.Contains(s, `id="keep"`) {
+			t.Fatalf("expected valid id attribute to be kept, got: %s", s)
+		}
+	})
+
+	t.Run("preserves local xlink:href with valid namespace and strips external xlink:href", func(t *testing.T) {
+		in := []byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#icon"/><use xlink:href="https://evil.example/x.svg#y"/></svg>`)
+		pass1, err := sanitizeSVGBytes(in)
+		if err != nil {
+			t.Fatalf("sanitizeSVGBytes failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, pass1)
+		s := string(pass1)
+		if strings.Contains(s, "evil.example") {
+			t.Fatalf("external xlink:href survived sanitization: %s", s)
+		}
+		if !strings.Contains(s, `xlink:href="#icon"`) || !strings.Contains(s, `xmlns:xlink="http://www.w3.org/1999/xlink"`) {
+			t.Fatalf("valid local xlink:href and namespace should be preserved, got: %s", s)
+		}
+		pass2, err := sanitizeSVGBytes(pass1)
+		if err != nil {
+			t.Fatalf("pass2 failed: %v", err)
+		}
+		assertWellFormedSingleRootSVG(t, pass2)
+		if !bytes.Equal(pass1, pass2) {
+			t.Fatalf("xlink SVG sanitization not idempotent:\npass1=%s\npass2=%s", string(pass1), string(pass2))
+		}
+	})
+
+	t.Run("rejects multiple root svg elements", func(t *testing.T) {
+		if _, err := sanitizeSVGBytes([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg><svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>`)); err == nil {
+			t.Fatal("expected multiple root <svg> elements to be rejected")
+		}
+	})
 }
