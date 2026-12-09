@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -242,6 +243,61 @@ func TestSourceSyncMIMEBodyDiagnostic(t *testing.T) {
 			parseMessage([]byte(tc.raw), &msg)
 			if msg.BodyDegraded != tc.degraded {
 				t.Errorf("body degradation missing or incorrect, want %v", tc.degraded)
+			}
+		})
+	}
+}
+
+func TestParseMessageHeadersSurviveUnknownTopLevelMIME(t *testing.T) {
+	headers := "From: Alice <alice@example.com>\r\n" +
+		"To: Bob <bob@example.com>\r\n" +
+		"Cc: Carol <carol@example.com>\r\n" +
+		"Message-ID: <local-only>\r\n" +
+		"In-Reply-To: <parent@example.com>\r\n" +
+		"References: <root@example.com> <parent@example.com>\r\n"
+
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		wantText string
+	}{
+		{
+			name:     "unknown top-level charset",
+			raw:      headers + "Content-Type: text/plain; charset=unknown-8bit\r\n\r\nraw body\r\n",
+			wantText: "raw body\r\n",
+		},
+		{
+			name:     "unknown top-level transfer encoding",
+			raw:      headers + "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: x-uuencode\r\n\r\nbegin 644 note.txt\r\nend\r\n",
+			wantText: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := &MailMessage{Attachments: []Attachment{}, References: []string{}, Cc: []Address{}}
+			parseMessage([]byte(tc.raw), msg)
+			if msg.MessageID != "local-only" {
+				t.Errorf("MessageID = %q, want %q", msg.MessageID, "local-only")
+			}
+			if msg.InReplyTo != "parent@example.com" {
+				t.Errorf("InReplyTo = %q, want %q", msg.InReplyTo, "parent@example.com")
+			}
+			wantRefs := []string{"root@example.com", "parent@example.com"}
+			if !reflect.DeepEqual(msg.References, wantRefs) {
+				t.Errorf("References = %v, want %v", msg.References, wantRefs)
+			}
+			wantTo := []Address{{Name: "Bob", Email: "bob@example.com"}}
+			if !reflect.DeepEqual(msg.To, wantTo) {
+				t.Errorf("To = %+v, want %+v", msg.To, wantTo)
+			}
+			wantCc := []Address{{Name: "Carol", Email: "carol@example.com"}}
+			if !reflect.DeepEqual(msg.Cc, wantCc) {
+				t.Errorf("Cc = %+v, want %+v", msg.Cc, wantCc)
+			}
+			if !msg.BodyDegraded {
+				t.Errorf("BodyDegraded = false, want true")
+			}
+			if msg.Text != tc.wantText {
+				t.Errorf("Text = %q, want %q", msg.Text, tc.wantText)
 			}
 		})
 	}

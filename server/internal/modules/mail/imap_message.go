@@ -323,13 +323,14 @@ func joinText(a, b string) string {
 	return a + "\n" + b
 }
 
-// readMailHeader parses just the header block of a raw message.
+// readMailHeader parses just the header block of a raw message. When gomessage.Read returns a non-nil
+// entity alongside an unknown-charset or unknown-encoding error, the headers themselves parsed cleanly.
 func readMailHeader(raw []byte) (gomail.Header, error) {
 	e, err := gomessage.Read(bytes.NewReader(raw))
 	if e == nil {
 		return gomail.Header{}, err
 	}
-	return gomail.Header{Header: e.Header}, err
+	return gomail.Header{Header: e.Header}, nil
 }
 
 // SetFlags updates seen / flagged for one message.
