@@ -440,8 +440,9 @@ func (g *gateAudioConn) Read(ctx context.Context) (bool, []byte, error) {
 	return false, nil, io.EOF
 }
 
-func (g *gateAudioConn) WriteText(context.Context, []byte) error { return nil }
-func (g *gateAudioConn) Close() error                            { return nil }
+func (g *gateAudioConn) WriteText(context.Context, []byte) error   { return nil }
+func (g *gateAudioConn) WriteBinary(context.Context, []byte) error { return nil }
+func (g *gateAudioConn) Close() error                              { return nil }
 
 func TestPersistMaterialsConcurrentAudioAnchor(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

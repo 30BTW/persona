@@ -592,3 +592,68 @@ func TestCaptureCardPersistenceLiveSnapshotAndMinutesPushSuppression(t *testing.
 		t.Fatalf("ChannelsPushed called %d times for phone recording, want 1", gotChannelsPushed)
 	}
 }
+
+func TestCaptureFeedSpeakingOffSuppliesFinalTextForEchoAndTimeline(t *testing.T) {
+	h := newHubFixture(t)
+	h.tr.set(func(f *fakeTranscriber) {
+		f.live = jobScript{lines: mixedLines, interim: true}
+	})
+	cap := h.s.Capture()
+	ctx := t.Context()
+
+	started := time.Now().Add(-30 * time.Second).UTC().Truncate(time.Second)
+	u := larkUpload(1, started, false)
+	if put, err := cap.Put(ctx, meetingRec, u); err != nil || put.Status != recordingwire.RecordingStored {
+		t.Fatalf("Put: %+v %v", put, err)
+	}
+
+	col := &captureCollector{}
+	feed, err := cap.OpenFeed(ctx, meetingRec, col.callbacks())
+	if err != nil {
+		t.Fatalf("OpenFeed: %v", err)
+	}
+	defer feed.Close()
+
+	if err := feed.Start(&recordingwire.Timeline{Roles: []recordingwire.TimelineRole{{At: 0, Attendance: recordingwire.AttendanceParticipant}}}); err != nil {
+		t.Fatalf("feed.Start: %v", err)
+	}
+	waitFor(t, "ready", func() bool {
+		col.mu.Lock()
+		defer col.mu.Unlock()
+		return len(col.ready) == 1
+	})
+
+	// Stream first line, then open Speaking with empty text (streaming voice start) and supply full text on Speaking(false).
+	sendPCMChunks(t, feed, pcmForSeconds(1.6))
+	waitFor(t, "first line", func() bool {
+		col.mu.Lock()
+		defer col.mu.Unlock()
+		return len(col.lines) == 1
+	})
+	if err := feed.Speaking(true, 1.8, ""); err != nil {
+		t.Fatalf("Speaking(true): %v", err)
+	}
+	sendPCMChunks(t, feed, pcmForSeconds(3.0))
+	waitFor(t, "held lines during speaking", func() bool {
+		return h.runHas(meetingRec, func(r *hubRun) bool { return len(r.held) == 2 })
+	})
+	finalSpoken := "Sure. " + mixedLines[1].text
+	if err := feed.Speaking(false, 3.2, finalSpoken); err != nil {
+		t.Fatalf("Speaking(false): %v", err)
+	}
+	waitFor(t, "echo suppressed using final text supplied on Speaking(false)", func() bool {
+		return slices.Equal(col.lineTexts(), []string{mixedLines[0].text, mixedLines[2].text})
+	})
+
+	m, _, err := writersOf(h.engine()).MeetingRead(meetingRec)
+	if err != nil {
+		t.Fatalf("MeetingRead: %v", err)
+	}
+	if m.Transcription == nil || m.Transcription.Timeline == nil || len(m.Transcription.Timeline.Speaking) != 1 {
+		t.Fatalf("expected 1 spoken span in timeline, got %+v", m.Transcription)
+	}
+	gotSpan := m.Transcription.Timeline.Speaking[0]
+	if gotSpan.Text != finalSpoken || gotSpan.Start != 1.8 || gotSpan.End != 3.2 {
+		t.Fatalf("spoken span = %+v, want Start=1.8 End=3.2 Text=%q", gotSpan, finalSpoken)
+	}
+}

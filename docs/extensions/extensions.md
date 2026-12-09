@@ -6109,10 +6109,10 @@ The `meeting_audio` point lets an installed extension decode realtime audio for 
 
 - **Manifest and permission**: declare `contributes.meeting_audio: [{"id": "<cid>", "name"?: "…", "kinds": ["<kind>"]}]` alongside `runtime.http: true` and `permissions.meeting_audio: true`. Installing or upgrading an extension that adds `permissions.meeting_audio` asks for the owner's consent.
 - **Endpoint**: `GET /meeting-audio/{cid}/ws` on the extension's unix HTTP socket. External app forwarding (`/api/v1/extensions/<id>/…`, legacy `/api/v1/plugins/<id>/…`, and node forwards) answers `404 not_found` for every path under `/meeting-audio/` (`meetingAudioPath`), matching `/transcription/`.
-- **Wire protocol (`extwire.MeetingAudioProtocol` = 1, `sdk/go/wire/meeting_audio.go`)**:
-  - Manager → extension (JSON `MeetingAudioFrame` text frames): `start` (`protocol`, `kind`, `meeting_id`, `recording_id`, `sample_rate: 16000`), `endpoint` (`request_id`, `url` or `code`), and `stop`.
-  - Extension → manager (JSON text frames): `ready`, `get_endpoint` (`request_id`), `seek` (`at` in recording seconds), `warning`, `error` (`fatal`), and `done`.
-  - Extension → manager (binary frames): raw 16 kHz mono PCM16LE audio pushed directly into `CaptureFeed.Audio`. Endpoint URLs may carry live credentials and must never be logged by either side.
+- **Wire protocol (`extwire.MeetingAudioProtocol` = 1, `extwire.MeetingAudioProtocolV2` = 2, `sdk/go/wire/meeting_audio.go`)**:
+  - Manager → extension (JSON `MeetingAudioFrame` text frames): `start` (`protocol: 1`, `max_protocol: 2`, `kind`, `meeting_id`, `recording_id`, `sample_rate: 16000`), `endpoint` (`request_id`, `url` or `code`), and `stop`. When the extension negotiates `ready.protocol >= 2`, the manager may also send `speak_start` (`utterance_id`, `sample_rate`), raw mono PCM16LE uplink binary frames, `speak_end` (`utterance_id`), and `clear` (`utterance_id`, `reason`).
+  - Extension → manager (JSON text frames): `ready` (`protocol`, and under protocol 2 `uplink_sample_rate`, `uplink_frame_ms`), `get_endpoint` (`request_id`), `seek` (`at` in recording seconds), `warning`, `error` (`fatal`), `done`, and under protocol 2 `speaking_start` (`utterance_id`) and `speaking_end` (`utterance_id`, `aborted`, `duration_ms`).
+  - Extension → manager (binary frames): raw 16 kHz mono PCM16LE downlink audio pushed directly into `CaptureFeed.Audio`. Protocol 1 extensions ignore `max_protocol`, answer `ready` with `protocol: 1`, and keep working downlink-only with speaking disabled. Endpoint URLs may carry live credentials and must never be logged by either side.
 - **Lifecycle**: each active stream holds an open HTTP request (`host.Proc.BeginHTTP`), so an `on_http` extension starts on demand and stays running until the meeting ends.
 
 ## Speech

@@ -472,6 +472,9 @@ func (r *hubRun) speaking(p audioPeer, on bool, at float64, text string) {
 	if r.openFrom == nil {
 		return // a span the socket never saw open: the uploads' timeline has it
 	}
+	if t := recordingwire.SpokenText(text); t != "" {
+		r.openText = t
+	}
 	from := *r.openFrom
 	r.closeSpanLocked(from, max(at, from))
 }

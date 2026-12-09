@@ -339,16 +339,29 @@ func (f *fakeFeishuServer) leaveCount() int {
 
 // ---- fake in-memory recordingwire.Capture + CaptureFeed ----
 
+type fakeRoleEvent struct {
+	at         float64
+	attendance string
+}
+
+type fakeSpeakingEvent struct {
+	on   bool
+	at   float64
+	text string
+}
+
 type fakeCaptureFeed struct {
-	mu      sync.Mutex
-	cb      recordingwire.CaptureCallbacks
-	started bool
-	ended   bool
-	closed  bool
-	endAt   float64
-	audio   [][]byte
-	seeks   []float64
-	done    chan struct{}
+	mu       sync.Mutex
+	cb       recordingwire.CaptureCallbacks
+	started  bool
+	ended    bool
+	closed   bool
+	endAt    float64
+	audio    [][]byte
+	seeks    []float64
+	roles    []fakeRoleEvent
+	speaking []fakeSpeakingEvent
+	done     chan struct{}
 }
 
 func newFakeCaptureFeed(cb recordingwire.CaptureCallbacks) *fakeCaptureFeed {
@@ -373,8 +386,18 @@ func (f *fakeCaptureFeed) Seek(pos float64) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeCaptureFeed) Role(float64, string) error           { return nil }
-func (f *fakeCaptureFeed) Speaking(bool, float64, string) error { return nil }
+func (f *fakeCaptureFeed) Role(at float64, attendance string) error {
+	f.mu.Lock()
+	f.roles = append(f.roles, fakeRoleEvent{at: at, attendance: attendance})
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeCaptureFeed) Speaking(on bool, at float64, text string) error {
+	f.mu.Lock()
+	f.speaking = append(f.speaking, fakeSpeakingEvent{on: on, at: at, text: text})
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeCaptureFeed) End(at float64) error {
 	f.mu.Lock()
 	already := f.closed
@@ -831,6 +854,8 @@ func (c *idleMeetingAudioConn) WriteText(_ context.Context, data []byte) error {
 	}
 	return nil
 }
+
+func (c *idleMeetingAudioConn) WriteBinary(context.Context, []byte) error { return nil }
 
 func (c *idleMeetingAudioConn) Close() error {
 	c.once.Do(func() { close(c.closed) })

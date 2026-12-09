@@ -232,6 +232,10 @@ func (c *e2eWSMeetingAudioConn) WriteText(ctx context.Context, data []byte) erro
 	return c.conn.Write(ctx, websocket.MessageText, data)
 }
 
+func (c *e2eWSMeetingAudioConn) WriteBinary(ctx context.Context, data []byte) error {
+	return c.conn.Write(ctx, websocket.MessageBinary, data)
+}
+
 func (c *e2eWSMeetingAudioConn) Close() error { return c.conn.CloseNow() }
 
 type e2eIdleMeetingAudioConn struct {
@@ -259,6 +263,8 @@ func (c *e2eIdleMeetingAudioConn) WriteText(_ context.Context, data []byte) erro
 	}
 	return nil
 }
+
+func (c *e2eIdleMeetingAudioConn) WriteBinary(context.Context, []byte) error { return nil }
 
 func (c *e2eIdleMeetingAudioConn) Close() error {
 	c.once.Do(func() { close(c.closed) })
@@ -1090,6 +1096,8 @@ func (c *e2eIdleAudioConn) WriteText(_ context.Context, data []byte) error {
 	}
 	return nil
 }
+
+func (c *e2eIdleAudioConn) WriteBinary(context.Context, []byte) error { return nil }
 
 func (c *e2eIdleAudioConn) Close() error {
 	c.once.Do(func() { close(c.closed) })

@@ -20,14 +20,251 @@ import (
 )
 
 const (
-	audioSampleRateHz     = 16000
-	audioRetryBaseDelay   = 2 * time.Second
-	audioRetryMaxDelay    = 10 * time.Second
-	audioStopGraceTimeout = 3 * time.Second
-	audioWriteTimeout     = 5 * time.Second
+	audioSampleRateHz       = 16000
+	defaultUplinkSampleRate = 24000
+	defaultUplinkFrameMs    = 20
+	audioRetryBaseDelay     = 2 * time.Second
+	audioRetryMaxDelay      = 10 * time.Second
+	audioStopGraceTimeout   = 3 * time.Second
+	audioWriteTimeout       = 5 * time.Second
 )
 
-var errCaptureFeedTerminal = errors.New("capture feed terminated")
+var (
+	errCaptureFeedTerminal = errors.New("capture feed terminated")
+	errUplinkUnsupported   = errors.New("meeting_audio extension does not support protocol 2 uplink")
+	errUplinkClosed        = errors.New("meeting_audio uplink is closed")
+)
+
+type uplinkUtteranceState struct {
+	text    string
+	started bool
+	startAt float64
+}
+
+// audioUplink owns protocol 2 manager -> extension speaking writes and maps extension speaking_start /
+// speaking_end notifications onto CaptureFeed.Speaking spans for echo suppression and minutes attribution.
+type audioUplink struct {
+	conn          meetingAudioConn
+	writeMu       *sync.Mutex
+	feed          recordingwire.CaptureFeed
+	protocol      int
+	uplinkRate    int
+	uplinkFrameMs int
+
+	mu             sync.Mutex
+	closed         bool
+	utterances     map[string]*uplinkUtteranceState
+	activeSpeaking string
+}
+
+func newAudioUplink(conn meetingAudioConn, writeMu *sync.Mutex, feed recordingwire.CaptureFeed, ready extwire.MeetingAudioFrame) *audioUplink {
+	proto := ready.Protocol
+	if proto <= 0 {
+		proto = extwire.MeetingAudioProtocol
+	}
+	rate := ready.UplinkSampleRate
+	if rate <= 0 {
+		rate = defaultUplinkSampleRate
+	}
+	frameMs := ready.UplinkFrameMs
+	if frameMs <= 0 {
+		frameMs = defaultUplinkFrameMs
+	}
+	return &audioUplink{
+		conn:          conn,
+		writeMu:       writeMu,
+		feed:          feed,
+		protocol:      proto,
+		uplinkRate:    rate,
+		uplinkFrameMs: frameMs,
+		utterances:    map[string]*uplinkUtteranceState{},
+	}
+}
+
+func (u *audioUplink) SupportsSpeak() bool {
+	return u != nil && u.protocol >= extwire.MeetingAudioProtocolV2
+}
+
+func (u *audioUplink) UplinkSampleRate() int {
+	if u == nil || u.uplinkRate <= 0 {
+		return defaultUplinkSampleRate
+	}
+	return u.uplinkRate
+}
+
+func (u *audioUplink) writeFrame(ctx context.Context, f extwire.MeetingAudioFrame) error {
+	if !u.SupportsSpeak() {
+		return errUplinkUnsupported
+	}
+	u.mu.Lock()
+	closed := u.closed
+	u.mu.Unlock()
+	if closed {
+		return errUplinkClosed
+	}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	u.writeMu.Lock()
+	defer u.writeMu.Unlock()
+	return u.conn.WriteText(ctx, raw)
+}
+
+func (u *audioUplink) SpeakStart(ctx context.Context, utteranceID string, sampleRate int, initialText string) error {
+	if !u.SupportsSpeak() {
+		return errUplinkUnsupported
+	}
+	if sampleRate <= 0 {
+		sampleRate = u.UplinkSampleRate()
+	}
+	u.mu.Lock()
+	if u.closed {
+		u.mu.Unlock()
+		return errUplinkClosed
+	}
+	u.utterances[utteranceID] = &uplinkUtteranceState{text: strings.TrimSpace(initialText)}
+	u.mu.Unlock()
+	return u.writeFrame(ctx, extwire.MeetingAudioFrame{
+		Type:        extwire.MAFSpeakStart,
+		UtteranceID: extwire.MeetingAudioUtteranceID(utteranceID),
+		SampleRate:  sampleRate,
+	})
+}
+
+func (u *audioUplink) WriteAudio(ctx context.Context, pcm []byte) error {
+	if !u.SupportsSpeak() {
+		return errUplinkUnsupported
+	}
+	if len(pcm) == 0 {
+		return nil
+	}
+	u.mu.Lock()
+	closed := u.closed
+	u.mu.Unlock()
+	if closed {
+		return errUplinkClosed
+	}
+	u.writeMu.Lock()
+	defer u.writeMu.Unlock()
+	return u.conn.WriteBinary(ctx, pcm)
+}
+
+func (u *audioUplink) UpdateText(utteranceID, text string) {
+	if u == nil || utteranceID == "" {
+		return
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	u.mu.Lock()
+	if st, ok := u.utterances[utteranceID]; ok {
+		st.text = trimmed
+	}
+	u.mu.Unlock()
+}
+
+func (u *audioUplink) SpeakEnd(ctx context.Context, utteranceID, finalText string) error {
+	if !u.SupportsSpeak() {
+		return errUplinkUnsupported
+	}
+	u.UpdateText(utteranceID, finalText)
+	return u.writeFrame(ctx, extwire.MeetingAudioFrame{
+		Type:        extwire.MAFSpeakEnd,
+		UtteranceID: extwire.MeetingAudioUtteranceID(utteranceID),
+	})
+}
+
+func (u *audioUplink) Clear(ctx context.Context, utteranceID string, reason extwire.MeetingAudioClearReason) error {
+	if !u.SupportsSpeak() {
+		return errUplinkUnsupported
+	}
+	return u.writeFrame(ctx, extwire.MeetingAudioFrame{
+		Type:        extwire.MAFClear,
+		UtteranceID: extwire.MeetingAudioUtteranceID(utteranceID),
+		Reason:      reason,
+	})
+}
+
+func (u *audioUplink) onSpeakingStart(utteranceID string, at float64) error {
+	if u == nil || u.feed == nil {
+		return nil
+	}
+	u.mu.Lock()
+	st, ok := u.utterances[utteranceID]
+	if !ok {
+		st = &uplinkUtteranceState{}
+		u.utterances[utteranceID] = st
+	}
+	st.started = true
+	st.startAt = at
+	text := st.text
+	u.activeSpeaking = utteranceID
+	u.mu.Unlock()
+	return u.feed.Speaking(true, at, text)
+}
+
+func (u *audioUplink) onSpeakingEnd(utteranceID string, at float64, durationMs int) error {
+	if u == nil || u.feed == nil {
+		return nil
+	}
+	u.mu.Lock()
+	st := u.utterances[utteranceID]
+	delete(u.utterances, utteranceID)
+	wasActive := u.activeSpeaking == utteranceID
+	if wasActive {
+		u.activeSpeaking = ""
+	}
+	var started bool
+	var startAt float64
+	var text string
+	if st != nil {
+		started = st.started
+		startAt = st.startAt
+		text = st.text
+	}
+	u.mu.Unlock()
+	if !started && !wasActive {
+		return nil
+	}
+	endAt := at
+	if durationMs > 0 {
+		if byDur := startAt + float64(durationMs)/1000.0; byDur > endAt {
+			endAt = byDur
+		}
+	}
+	if endAt < startAt {
+		endAt = startAt
+	}
+	return u.feed.Speaking(false, endAt, text)
+}
+
+func (u *audioUplink) close(at float64) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	u.closed = true
+	active := u.activeSpeaking
+	u.activeSpeaking = ""
+	var text string
+	var startAt float64
+	if active != "" {
+		if st := u.utterances[active]; st != nil {
+			text = st.text
+			startAt = st.startAt
+		}
+	}
+	clear(u.utterances)
+	u.mu.Unlock()
+	if active != "" && u.feed != nil {
+		if at < startAt {
+			at = startAt
+		}
+		_ = u.feed.Speaking(false, at, text)
+	}
+}
 
 func isFeedDone(feed recordingwire.CaptureFeed) bool {
 	if feed == nil {
@@ -140,6 +377,7 @@ func (sess *session) runAudioAttempt(
 	err = writeFrame(startCtx, extwire.MeetingAudioFrame{
 		Type:        extwire.MAFStart,
 		Protocol:    extwire.MeetingAudioProtocol,
+		MaxProtocol: extwire.MeetingAudioProtocolV2,
 		Kind:        extwire.MeetingAudioKind(recordingwire.CaptureKindLark),
 		MeetingID:   extwire.MeetingAudioMeetingID(meetingID),
 		RecordingID: extwire.MeetingAudioRecordingID(recordingID),
@@ -149,6 +387,14 @@ func (sess *session) runAudioAttempt(
 	if err != nil {
 		return err
 	}
+
+	var uplink *audioUplink
+	defer func() {
+		if uplink != nil {
+			uplink.close(sess.audioPositionSec())
+			sess.clearAudioUplink(uplink)
+		}
+	}()
 
 	feedDone := feed.Done()
 	readDone := make(chan struct{})
@@ -211,7 +457,11 @@ func (sess *session) runAudioAttempt(
 				}
 				return err
 			}
+			sess.advanceAudioSamples(len(data))
 			sess.noteAudioReceived()
+			if tap := sess.audioTap(); tap != nil {
+				tap(data)
+			}
 			continue
 		}
 
@@ -222,7 +472,34 @@ func (sess *session) runAudioAttempt(
 		}
 		switch frame.Type {
 		case extwire.MAFReady:
-			// Stream initialized.
+			if uplink == nil {
+				uplink = newAudioUplink(conn, &writeMu, feed, frame)
+				sess.setAudioUplink(uplink)
+			}
+		case extwire.MAFSpeakingStart:
+			if uplink != nil {
+				if err := uplink.onSpeakingStart(string(frame.UtteranceID), sess.audioPositionSec()); err != nil {
+					if errors.Is(err, recordingwire.ErrRecordingStopped) {
+						sess.requestEnd("recording_stopped")
+						return errCaptureFeedTerminal
+					}
+					if isTerminalFeedError(err, feed) {
+						return errCaptureFeedTerminal
+					}
+				}
+			}
+		case extwire.MAFSpeakingEnd:
+			if uplink != nil {
+				if err := uplink.onSpeakingEnd(string(frame.UtteranceID), sess.audioPositionSec(), frame.DurationMs); err != nil {
+					if errors.Is(err, recordingwire.ErrRecordingStopped) {
+						sess.requestEnd("recording_stopped")
+						return errCaptureFeedTerminal
+					}
+					if isTerminalFeedError(err, feed) {
+						return errCaptureFeedTerminal
+					}
+				}
+			}
 		case extwire.MAFGetEndpoint:
 			resp := extwire.MeetingAudioFrame{
 				Type:      extwire.MAFEndpoint,
@@ -261,6 +538,7 @@ func (sess *session) runAudioAttempt(
 					}
 					return err
 				}
+				sess.seekAudioPosition(*frame.At)
 			}
 		case extwire.MAFWarning:
 			sess.svc.logf("meetingbot: meeting_audio warning recording=%s code=%s: %s", recordingID, frame.Code, frame.Message)

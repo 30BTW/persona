@@ -51,6 +51,7 @@ type meetingClient = interface {
 type meetingAudioConn = interface {
 	Read(ctx context.Context) (isBinary bool, data []byte, err error)
 	WriteText(ctx context.Context, data []byte) error
+	WriteBinary(ctx context.Context, data []byte) error
 	Close() error
 }
 

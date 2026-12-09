@@ -75,6 +75,10 @@ func (w *wsMeetingAudioConn) WriteText(ctx context.Context, data []byte) error {
 	return w.conn.Write(ctx, websocket.MessageText, data)
 }
 
+func (w *wsMeetingAudioConn) WriteBinary(ctx context.Context, data []byte) error {
+	return w.conn.Write(ctx, websocket.MessageBinary, data)
+}
+
 func (w *wsMeetingAudioConn) Close() error {
 	var err error
 	w.once.Do(func() {
