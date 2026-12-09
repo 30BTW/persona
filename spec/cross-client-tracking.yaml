@@ -212,44 +212,61 @@ items:
         - web/src/views/assistant/EvidenceLink.tsx
         - apple/Persona/Views/Interactions/DelegateViews.swift
   - id: settings-v2
-    title: Settings v2 preview
+    title: Settings v2 general availability
     priority: P2
     kind: feature
     client_changes:
-      - Read the assistant-scoped `settings_v2` preference and save it from Labs with an explicit manager.
-      - Group settings into Preferences, Intelligence, Capabilities, and System, with shared search across visible destinations.
-    impact: People get the new settings categories on supporting clients and can switch back through Labs.
-    rollout: Settings v2 is on by default on supporting hubs. Turn it off in Settings › Labs to return to standard Settings. Older hubs that omit `settings_v2` keep standard Settings and hide the Labs entry.
+      - Open the single Settings home directly on Web, iOS, Android, and Harmony, with categories and search across visible destinations.
+      - Retire the Settings layout switch in Labs while keeping the server compatibility field for older clients.
+    impact: People open Settings immediately and can find preferences by browsing categories or searching.
+    rollout: Settings v2 is generally available across all five surfaces. Each current client opens Settings without waiting for the assistant profile. The Manager keeps its compatibility response and preserves stored preferences for rollback.
     clients:
       server:
         status: shipped
-        note: Defaults to on and preserves explicit opt-outs in sparse manager-scoped writes.
+        note: >-
+          Returns `settings_v2: true` on profile reads and successful writes, including `labs_seen` receipts. Rejects an
+          authorized explicit false with `409 settings_v2_graduated` before persistence. Omitted, null, and true
+          remain compatible no-ops for this field. Stored false, unset, and true values survive a Manager rollback.
       web:
         status: shipped
-        note: Uses the Settings v2 shell by default on supporting hubs, with an opt-out in Labs.
+        note: Opens SettingsV2Entry directly, preserves legacy deep links, and handles missing capabilities on older hubs. The Labs layout switch has been removed.
       ios:
         status: shipped
-        note: Default-on native Settings v2 shell (`SettingsV2Home`, `SettingsV2CategoryView`, `SettingsV2Registry`) with Labs opt-out (`LabsSettingsView`), native `RepositoriesCatalogPage` (`RepositoriesModel`) for catalog CRUD, preview, verification status, and undo restore, and native unified `SkillsSettingsView` (`SkillsModel`, `CLISkillsModel`) with multi-CLI launcher inspection, shared skill ZIP import/undo, and Saved Prompts navigation.
+        note: Opens SettingsV2Home and its native destinations directly, including Repositories and Skills. The Labs layout switch has been removed. visionOS retains its platform-specific Settings home.
       android:
-        status: gap
-        note: The Settings v2 preview is not available.
+        status: shipped
+        note: The native home opens directly with Preferences, Intelligence, Capabilities, and System, with cross-category search and Repositories and Skills entries.
       harmony:
         status: shipped
-        note: "Default-on native Settings v2 shell (`SettingsV2Registry.ts`, `SettingsV2View.ets`, `SettingsV2State.ets`, `SettingsV2Subpages.ets`, `SettingsPage.ets`, `LabsSettingsPage.ets`) with Labs opt-out & Reset (#24260, #24293, #25612), native `RepositoriesSettingsPage` catalog CRUD/preview/verification, unified `SkillsSettingsPage` (CLI launcher skills, shared `~/.persona/skills/` ZIP import/cancel/undo, and `SavedPromptsSheet`), and `PhoneAgentSettingsPage` orchestration/model-led bundle & manual mark as read."
-    exit_bar: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
+        note: Opens SettingsV2View directly, including when unpaired or in demo mode. The Labs layout switch has been removed, and Repositories and Skills have native pages.
+    exit_bar: All five surfaces ship Settings v2, with direct client entry, the retired Labs switch, and the mixed-version Manager contract intact.
     evidence:
-      issues: [24134, 24260, 24941, 25438]
+      issues: [27231, 24134, 24260, 24941, 25438]
       paths:
+        - server/internal/assistant/profile.go
         - server/internal/assistant/profile_write.go
+        - server/internal/assistant/settings/mcp_tools_integration_test.go
+        - web/src/views/Settings.tsx
+        - web/src/views/settings-v2/SettingsV2Entry.tsx
         - web/src/views/settings-v2/registry.ts
+        - web/src/lib/settings/compat-routes.ts
+        - web/src/lib/labs-catalog.ts
         - apple/Persona/Views/Settings/LabsSettingsView.swift
         - apple/Persona/Views/Settings/RepositoriesCatalogPage.swift
         - apple/Persona/Views/Settings/RepositoriesModel.swift
+        - apple/Persona/Views/Settings/SettingsNavigation.swift
         - apple/Persona/Views/Settings/SettingsV2Registry.swift
         - apple/Persona/Views/Settings/SettingsV2View.swift
         - apple/Persona/Views/Settings/SettingsView.swift
         - apple/Persona/Views/Settings/SkillsModel.swift
         - apple/Persona/Views/Settings/SkillsSettingsView.swift
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomePage.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomeGroups.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsNavigation.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsSearch.kt
+        - android/feature/settings/src/test/kotlin/persona/feature/settings/SettingsHomeGroupsTest.kt
+        - harmony/entry/src/main/ets/pages/Index.ets
+        - harmony/entry/src/main/ets/components/SettingsPage.ets
         - harmony/entry/src/main/ets/core/SettingsV2Registry.ts
         - harmony/entry/src/main/ets/components/SettingsV2View.ets
         - harmony/entry/src/main/ets/components/SettingsV2Subpages.ets

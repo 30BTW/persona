@@ -175,7 +175,6 @@ struct SettingsV2RegistryTests {
 
         state.mainTasksQuiet = true
         state.kbTopics = true
-        state.settingsV2 = true
         state.defaultPermissionMode = "default"
         state.meetingAttendanceDefault = "off"
         #expect(Registry.modifiedCategories(state: state).isEmpty)
@@ -185,9 +184,17 @@ struct SettingsV2RegistryTests {
         state.kbTopics = false
         state.startRequestedTasks = false
         state.defaultPermissionMode = "plan"
-        state.settingsV2 = false
         #expect(Registry.modifiedCategories(state: state, device: .init(language: .ja, colorScheme: .dark)) ==
-                [.general, .appearance, .assistant, .automation, .labs])
+                [.general, .appearance, .assistant, .automation])
+    }
+
+    @Test func labsModifiedFilterIgnoresTheRetiredLayoutPreference() {
+        var state = APIClient.AssistantState(machineID: "node", launcher: "claude", cwd: "/work", conversations: [])
+        state.settingsV2 = false
+        #expect(Registry.modifiedCategories(state: state).isEmpty)
+
+        state.agentsHighlights = true
+        #expect(Registry.modifiedCategories(state: state) == [.labs])
     }
 
     @Test func singleEntryCategoriesJumpDirectlyAndMultiEntryOpenCategoryPage() throws {

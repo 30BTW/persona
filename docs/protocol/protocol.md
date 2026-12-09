@@ -4213,12 +4213,11 @@ Client → server:
 
 ### Live device preferences
 
-When the calling assistant has Labs Settings v2 enabled, `persona_settings` with `action: "list", scope: "device"`
-lists supported keys and live browser and desktop targets. A subsequent `get`, `set` or one-key `reset` names the
+With Settings v2 generally available, `persona_settings` with `action: "list", scope: "device"` lists supported keys
+and live browser and desktop targets on hubs that advertise `device_prefs_v1`. A subsequent `get`, `set` or one-key `reset` names the
 selected `target` and `key`. `set` accepts one of the values listed for that key. `reset` takes the default read from
-the client. The owner's existing private phone card names the target and previews the change. After an explicit
-allow, the assistant checks the Labs setting again. The client applies the change only if it still reads the value
-shown on the card.
+the client. The owner's existing private phone card names the target and previews the change. After explicit approval,
+the client applies the change only if it still reads the value shown on the card.
 
 The assistant uses `app.call` on `settings` with `settings.device_pref_targets` or `settings.device_pref`. The hub
 keeps a live address per registered socket and relays the typed frames from `schema/wire/device-prefs.schema.json`.

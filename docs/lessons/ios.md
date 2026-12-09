@@ -1647,6 +1647,11 @@ Use an invalidation revision as the task key and handle the flag after completio
 
 ## Swift and compilation
 
+- In shared SwiftUI sources, put iOS-only APIs inside `#if os(iOS)` before checking the iOS version with `#available`.
+  The `*` also admits other platforms at runtime. The visionOS 27.2 build caught this when
+  `ShellTabBar` used `TabBarMinimizeBehavior.onScrollDown`, which SwiftUI marks unavailable on visionOS.
+  Match the destination's compilation condition at every entry point. The More tab's Reorder action and sheet
+  use the same iOS and package checks as `SidebarPagesSettingsView`.
 - Closure properties must not share the name of the method invoking them: `func close(_ s: Session) { close(s) }` resolves to recursive method invocation and stack-overflows on **Close Agent**; `rename` has the same trap.
   Use `closeHandler` / `renameHandler` fields, retain public methods, and inspect `function call causes an infinite recursion` warnings.
 - Cancelled requests / tasks (page exit, switching) throw URLError.cancelled or CancellationError; filter before showing errors (`Error.shown`).

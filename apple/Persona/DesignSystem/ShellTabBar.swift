@@ -117,10 +117,14 @@ struct ShellSystemTabs: View {
 /// The bar minimises as a list scrolls down (iOS 26 and later, the system's behaviour); earlier it stays as it is.
 private struct MinimizesOnScroll: ViewModifier {
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.tabBarMinimizeBehavior(.onScrollDown)
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }

@@ -91,6 +91,7 @@ struct MorePage: View {
             Text(String(localized: "shell.pins.replace.message", defaultValue: "The tab bar holds two pinned pages. \(new.title) takes the place of the one you choose.",
                         comment: "Under the replace sheet's title: the bar holds two pins; the new page (its name) takes the chosen one's place"))
         }
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
         // Reorder: the pages' order is navigation's `pages.order`, the one the web's sidebar and these cards read, so it
         // is arranged where it always is (Settings › Sidebar Pages), which drags in an edit mode and writes it.
         .sheet(isPresented: $reordering) {
@@ -99,6 +100,7 @@ struct MorePage: View {
                     .toolbar { SheetClose(id: "more-reorder-done") { reordering = false } }
             }
         }
+        #endif
     }
 
     private var topBar: some View {
@@ -324,11 +326,13 @@ private struct MoreCard: View {
                 }
                 .accessibilityIdentifier("more-pin")
             }
+            #if os(iOS) && canImport(PersonaNavigationSchedules)
             Button { reorder() } label: {
                 Label(String(localized: "shell.pins.reorder", defaultValue: "Reorder",
                              comment: "Menu item: arrange the order of the pages shown in More"), systemImage: Theme.Icon.upDown)
             }
             .accessibilityIdentifier("more-reorder")
+            #endif
         }
         // A Button is already one element with the button trait: `accessibilityElement(children: .ignore)` over it adds a
         // second element at the same frame (the card held a button inside a button), and a tap then lands on neither.

@@ -74,7 +74,9 @@ checks, and projection parity on its own schedule. Domain endpoints serve both m
 
 A GA Manager returns `settings_v2: true` in every assistant profile and successful `PUT` or `PATCH` receipt from
 `/api/v1/assistant`, including `labs_seen` receipts. Older Web, iOS, and HarmonyOS clients can use the same field
-to choose the Settings layout. [#27231](https://github.com/nwverse/persona/issues/27231)
+to choose the Settings layout. Current Web, iOS, Android, and HarmonyOS clients open their Settings home without
+waiting for the profile. iOS still decodes the optional field for mixed-version responses.
+[#27231](https://github.com/nwverse/persona/issues/27231)
 
 | Operation | Mixed-version behavior |
 | --- | --- |

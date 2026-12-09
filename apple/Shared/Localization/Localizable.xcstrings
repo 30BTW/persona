@@ -50136,29 +50136,6 @@
       },
       "extractionState": "manual"
     },
-    "Changes take effect immediately. [Settings Labs]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes take effect immediately."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "変更はすぐに反映されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更改立即生效。"
-          }
-        }
-      }
-    },
     "Changes the extension ID from %@ to %@. Needs your confirmation; its settings and data stay.": {
       "localizations": {
         "en": {
@@ -140725,29 +140702,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "New Settings layout [Settings Labs]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Settings layout"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい設定レイアウト"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新版设置布局"
-          }
-        }
-      }
     },
     "New Tab": {
       "localizations": {
@@ -240160,29 +240114,6 @@
         }
       }
     },
-    "The new Settings layout is on by default. [Settings Labs]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The new Settings layout is on by default."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい設定レイアウトはデフォルトでオンです。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新版设置布局默认开启。"
-          }
-        }
-      }
-    },
     "The new chat is ready. You can archive the previous one.": {
       "localizations": {
         "en": {
@@ -262447,29 +262378,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "向右旋转"
-          }
-        }
-      }
-    },
-    "Turn it off to return to standard Settings. [Settings Labs]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn it off to return to standard Settings."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オフにすると標準の設定レイアウトに戻ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭后可返回标准设置布局。"
           }
         }
       }

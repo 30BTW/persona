@@ -166,8 +166,6 @@ enum SettingsV2Registry {
         GroupSection(group: group, categories: Category.allCases.filter { $0.group == group })
     }
 
-    static func isEnabled(state: APIClient.AssistantState?) -> Bool { state?.settingsV2 == true }
-
     static func sections(modifiedOnly: Bool = false, modified: Set<Category> = []) -> [GroupSection] {
         guard modifiedOnly else { return homeSections }
         return homeSections.compactMap { section in
@@ -250,7 +248,7 @@ enum SettingsV2Registry {
         if let attendance = state.meetingAttendanceDefault, !attendance.isEmpty, attendance != "off" {
             modified.insert(.general)
         }
-        if state.settingsV2 == false || state.agentsHighlights == true { modified.insert(.labs) }
+        if state.agentsHighlights == true { modified.insert(.labs) }
         return modified
     }
 

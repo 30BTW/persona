@@ -9,10 +9,10 @@ import PersonaWire
 @MainActor
 struct LabsSettingsTests {
     private static let offState = #"""
-    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":false,"worktree_build_cache":false}
+    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":false,"worktree_build_cache":false,"settings_v2":true}
     """#
     private static let onState = #"""
-    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":true,"worktree_build_cache":true}
+    {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant","agents_highlights":true,"worktree_build_cache":true,"settings_v2":true}
     """#
     private static let olderHubState = #"""
     {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant"}
@@ -46,6 +46,7 @@ struct LabsSettingsTests {
         let page = makeModel(hub, seen: seen)
         await page.load()
 
+        #expect(page.state?.settingsV2 == true)
         #expect(page.isSupported(.agentsHighlights))
         #expect(page.value(for: .agentsHighlights) == false)
         #expect(page.conflictMessage == nil && page.error == nil)
@@ -59,6 +60,7 @@ struct LabsSettingsTests {
         #expect(body.count == 2)
         #expect(body["agents_highlights"] as? Bool == true)
         #expect(body["expected_agents_highlights"] as? Bool == false)
+        #expect(body["settings_v2"] == nil)
         #expect(page.value(for: .agentsHighlights) == true)
         #expect(seen.saved.count == 1 && seen.saved[0].agentsHighlights == true)
         #expect(seen.toasts.isEmpty && page.saving.isEmpty)
@@ -189,98 +191,27 @@ struct LabsSettingsTests {
         #expect(conflictSeen.saved.last?.worktreeBuildCache == true)
     }
 
-    @Test func settingsV2IsAnOptionalBooleanAndEncodesSparseWrites() throws {
+    @Test func settingsV2RemainsAnOptionalReadField() throws {
         for enabled in [true, false] {
             let state = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.settingsV2State(enabled).utf8))
             #expect(state.settingsV2 == enabled)
-            #expect(SettingsV2Registry.isEnabled(state: state) == enabled)
-            #expect(SettingsV2Registry.modifiedCategories(state: state).contains(.labs) == !enabled)
-
-            let data = try JSONEncoder().encode(APIClient.AssistantConfigBody(settingsV2: enabled))
-            #expect(String(decoding: data, as: UTF8.self) == #"{"settings_v2":\#(enabled)}"#)
         }
-
         let older = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.olderHubState.utf8))
         #expect(older.settingsV2 == nil)
-        #expect(LabExperiment.settingsV2.read(from: older) == nil)
-        #expect(!SettingsV2Registry.isEnabled(state: older))
-        #expect(!SettingsV2Registry.modifiedCategories(state: older).contains(.labs))
-        #expect(!SettingsV2Registry.isEnabled(state: nil))
-        let empty = try JSONEncoder().encode(APIClient.AssistantConfigBody())
-        #expect(String(decoding: empty, as: UTF8.self) == "{}")
     }
 
-    @Test func settingsV2SavesBothValuesToTheNamedAssistant() async throws {
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(true))
-        let seen = Seen()
-        let page = makeModel(hub, shown: "work", seen: seen)
-        await page.load()
-        #expect(page.isSupported(.settingsV2))
-        #expect(page.experiments(in: .settings) == [.settingsV2])
-        #expect(page.value(for: .settingsV2))
-        seen.saved.removeAll()
-
-        for enabled in [false, true] {
-            hub.onAsync("PUT", "/api/v1/assistant") { _ in
-                #expect(page.value(for: .settingsV2) == enabled)
-                #expect(page.saving.contains(.settingsV2))
-                return Data(Self.settingsV2State(enabled).utf8)
+    @Test func labsWriteBodiesOmitSettingsV2() throws {
+        let encoder = JSONEncoder()
+        for experiment in LabExperiment.allCases {
+            for value in [true, false] {
+                let data = try encoder.encode(experiment.writeBody(value: value, expected: !value))
+                let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Bool])
+                #expect(body.count == 2)
+                #expect(body["settings_v2"] == nil)
             }
-            await page.set(.settingsV2, to: enabled)
-            #expect(page.value(for: .settingsV2) == enabled)
         }
-
-        let puts = hub.sent("PUT", "/api/v1/assistant")
-        #expect(puts.map { Self.jsonObject($0.body) as? [String: Bool] } == [["settings_v2": false], ["settings_v2": true]])
-        #expect(hub.requests.map { $0.headers[APIClient.managerHeader] } == ["work", "work", "work"])
-        #expect(seen.saved.compactMap(\.settingsV2) == [false, true])
-        #expect(seen.toasts.isEmpty && page.saving.isEmpty)
-    }
-
-    @Test func settingsV2RollsBackOnSaveError() async {
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(true))
-        hub.on("PUT", "/api/v1/assistant") { _ in throw APIError(status: 500, message: "Save failed") }
-        let seen = Seen()
-        let page = makeModel(hub, shown: "work", seen: seen)
-        await page.load()
-        seen.saved.removeAll()
-
-        await page.set(.settingsV2, to: false)
-        #expect(page.value(for: .settingsV2))
-        #expect(seen.saved.isEmpty && page.saving.isEmpty)
-        #expect(seen.toasts.map(\.style) == [.error])
-    }
-
-    @Test func loadingDuringSettingsV2SaveKeepsThePendingValueLocal() async {
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(false))
-        let seen = Seen()
-        let page = makeModel(hub, shown: "work", seen: seen)
-        await page.load()
-        seen.saved.removeAll()
-
-        hub.onAsync("PUT", "/api/v1/assistant") { _ in
-            await page.load()
-            #expect(page.value(for: .settingsV2))
-            #expect(seen.saved.compactMap(\.settingsV2) == [false])
-            return Data(Self.settingsV2State(true).utf8)
-        }
-        await page.set(.settingsV2, to: true)
-        #expect(seen.saved.compactMap(\.settingsV2) == [false, true])
-    }
-
-    @Test func settingsV2IsHiddenAndCannotWriteWhenTheHubOmitsIt() async {
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.olderHubState)
-        let page = makeModel(hub)
-        await page.load()
-
-        #expect(!page.isSupported(.settingsV2))
-        #expect(page.experiments(in: .settings).isEmpty)
-        await page.set(.settingsV2, to: true)
-        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty)
+        let empty = try encoder.encode(APIClient.AssistantConfigBody())
+        #expect(String(decoding: empty, as: UTF8.self) == "{}")
     }
 
     @Test func collaborationRolesWritesBothCASValuesAndOnlyToTheShownAssistant() async throws {
@@ -316,7 +247,6 @@ struct LabsSettingsTests {
         hub.on("GET", "/api/v1/assistant", json: Self.olderHubState)
         let page = makeModel(hub)
         await page.load()
-        #expect(page.experiments(in: .assistant) == [.collaborationRoles])
         #expect(!page.isSupported(.collaborationRoles))
         await page.set(.collaborationRoles, to: true)
         #expect(!page.value(for: .collaborationRoles))
@@ -381,8 +311,10 @@ struct LabsSettingsTests {
     }
 
     @Test func labsCatalogPlacementAndExperimentAreas() throws {
+        #expect(LabExperiment.Area.allCases == [.agents, .assistant])
+        #expect(LabExperiment.allCases == [.agentsHighlights, .worktreeBuildCache, .collaborationRoles])
         #expect(LabExperiment.experiments(in: .agents) == [.agentsHighlights, .worktreeBuildCache])
-        #expect(LabExperiment.experiments(in: .settings) == [.settingsV2])
+        #expect(LabExperiment.experiments(in: .assistant) == [.collaborationRoles])
 
         let entry = try #require(SettingsCatalog.entries.first { $0.id == "labs" })
         #expect(entry.tier == .advanced)

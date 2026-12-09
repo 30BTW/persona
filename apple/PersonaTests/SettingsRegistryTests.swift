@@ -14,8 +14,7 @@ enum SettingsIntegrationSearchTerms {
     }
 }
 
-/// Settings home is the registry's core rows and one Advanced row; Settings › Advanced has the rest, under the same three
-/// scopes (#13395, docs/design/DESIGN_SYSTEM.md 4.1.1). The four legacy domains share the Integrations entry on iOS.
+/// The legacy catalog supplies the visionOS home and its Advanced page. The iOS home has its own registry.
 @MainActor
 struct SettingsRegistryTests {
     /// Settings home rows from before #13395, with the legacy domain rows now represented by Integrations.
@@ -130,7 +129,13 @@ struct SettingsRegistryTests {
         #expect(SettingsCatalog.rows(.core, in: .device, model).map(\.id) == ["notifications", "about"])
     }
 
-    /// Settings home uses the registry except for its declared Templates and More Settings sections. Between its marks,
+    @Test func iosOpensTheNewSettingsHomeDirectly() throws {
+        let source = try String(contentsOf: Self.settingsView, encoding: .utf8)
+        let homes = #"#if os\(iOS\)\s+SettingsV2Home\(search: \$search, showPair: \$showPair\)\s+#else\s+legacySettingsList\s+#endif"#
+        #expect(source.range(of: homes, options: .regularExpression) != nil)
+    }
+
+    /// The visionOS home uses the registry except for its Templates and More Settings sections. Between its marks,
     /// only those two custom links are allowed; every other row comes from the registry, except the demo's two buttons.
     @Test func homeDrawsOnlyTheRegistrysRows() throws {
         let source = try String(contentsOf: Self.settingsView, encoding: .utf8)

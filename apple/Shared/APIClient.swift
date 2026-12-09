@@ -2151,7 +2151,7 @@ nonisolated struct APIClient: Sendable {
         var worktreeBuildCache: Bool?
         /// Collaboration roles are off by default. An older hub omits the field.
         var collaborationRoles: Bool?
-        /// Settings preview Labs switch (#24134); off by default, nil from an older hub.
+        /// Settings layout compatibility field. GA managers send true and older managers may omit it or send false.
         var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately; nil from an older hub.
         var interjectBackground: Bool?
@@ -2387,7 +2387,6 @@ nonisolated struct APIClient: Sendable {
         var expectedWorktreeBuildCache: Bool?
         var collaborationRoles: Bool?
         var expectedCollaborationRoles: Bool?
-        var settingsV2: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately.
         var interjectBackground: Bool?
         /// Visual card presentation density (`"auto"`, `"compact"`, or `"text_only"`).
@@ -2425,7 +2424,6 @@ nonisolated struct APIClient: Sendable {
             case expectedWorktreeBuildCache = "expected_worktree_build_cache"
             case collaborationRoles = "collaboration_roles"
             case expectedCollaborationRoles = "expected_collaboration_roles"
-            case settingsV2 = "settings_v2"
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
             case intelligentUIV1 = "intelligent_ui_v1"

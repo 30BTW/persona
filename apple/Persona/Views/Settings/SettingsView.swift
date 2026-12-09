@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var confirmUnpair = false
     @State private var showPair = false
     @State private var search = ""
+    #if !os(iOS)
     @State private var searchResults: [SettingsEntry] = []
     @State private var plugins: [HubExtension]?
 
@@ -27,6 +28,7 @@ struct SettingsView: View {
         var depth: Int
         var revision: Int
     }
+    #endif
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -37,22 +39,22 @@ struct SettingsView: View {
         SplitNavigation(path: Bindable(model).settingsPath, destinations: SettingsDestinations()) {
             Group {
                 #if os(iOS)
-                if SettingsV2Registry.isEnabled(state: model.assistantConfig) {
-                    SettingsV2Home(search: $search, showPair: $showPair)
-                } else {
-                    legacySettingsList
-                }
+                SettingsV2Home(search: $search, showPair: $showPair)
                 #else
                 legacySettingsList
                 #endif
             }
             .onChange(of: model.assistantManagerID) {
                 model.settingsPath = NavigationPath()
+                #if !os(iOS)
                 plugins = nil
+                #endif
             }
             .onChange(of: model.hub?.id) {
                 model.settingsPath = NavigationPath()
+                #if !os(iOS)
                 plugins = nil
+                #endif
             }
             .pageToolbar {
                     // As a sheet over the shell (docs/apple/ios.md「New shell」): ✕ at the leading corner, as every presented
@@ -88,6 +90,16 @@ struct SettingsView: View {
         }
     }
 
+    /// Under vertical side bars (iPhone Duo outer display / open landscape, including `PadRoutes` compact cover), use
+    /// automatic placement instead of forcing `.navigationBarDrawer(displayMode: .always)`: forcing an always-pinned
+    /// drawer search bar inside vertical side bars makes UIKit's `_UISearchBarVisualProviderIOS` re-enter safe-area
+    /// layout during interactive back-swipe parallax transitions (#12777). Horizontal bars keep `.always` so Settings
+    /// search stays immediately visible on standard iPhones and iPads.
+    static func searchPlacement(verticalBars: Bool) -> SearchFieldPlacement? {
+        verticalBars ? nil : .navigationBarDrawer(displayMode: .always)
+    }
+
+    #if !os(iOS)
     private var legacySettingsList: some View {
         List {
             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -118,15 +130,6 @@ struct SettingsView: View {
         .themedPage()
         .modifier(SettingsSearchable(text: $search, prompt: String(localized: "Search Settings")))
         .onChange(of: search) { searchResults = SettingsCatalog.search(search, for: model) }
-    }
-
-    /// Under vertical side bars (iPhone Duo outer display / open landscape, including `PadRoutes` compact cover), use
-    /// automatic placement instead of forcing `.navigationBarDrawer(displayMode: .always)`: forcing an always-pinned
-    /// drawer search bar inside vertical side bars makes UIKit's `_UISearchBarVisualProviderIOS` re-enter safe-area
-    /// layout during interactive back-swipe parallax transitions (#12777). Horizontal bars keep `.always` so Settings
-    /// search stays immediately visible on standard iPhones and iPads.
-    static func searchPlacement(verticalBars: Bool) -> SearchFieldPlacement? {
-        verticalBars ? nil : .navigationBarDrawer(displayMode: .always)
     }
 
     // MARK: Settings home's rows: the registry's core entries only (#13395, `SettingsRegistryTests`)
@@ -233,6 +236,7 @@ struct SettingsView: View {
             Text("Appearance, language, storage, devices and more.")
         }
     }
+    #endif
 
     #if DEBUG
     /// Once per launch: a new look rebuilds the tree (and this view's state), and the route would undo a page opened since.
@@ -243,7 +247,9 @@ struct SettingsView: View {
         let d = UserDefaults.standard
         if let value = d.string(forKey: "openAppearance"), value.hasPrefix("search:") {
             search = String(value.dropFirst("search:".count))
+            #if !os(iOS)
             searchResults = SettingsCatalog.search(search, for: model)
+            #endif
             Self.debugOpened = true
             return
         }
@@ -534,7 +540,7 @@ private struct SettingsDestinations: ViewModifier {
         case .templates: NativeTemplatesView()
         case .agents:
             #if os(iOS)
-            SettingsAgentView(inSettingsV2: SettingsV2Registry.isEnabled(state: model.assistantConfig))
+            SettingsAgentView(inSettingsV2: true)
             #else
             SettingsAgentView()
             #endif
@@ -573,8 +579,7 @@ private struct SettingsDestinations: ViewModifier {
         case .colorScheme: ColorSchemeSettingsPage()
         case .assistant:
             #if os(iOS)
-            if SettingsV2Registry.isEnabled(state: model.assistantConfig) { SettingsV2AssistantPage() }
-            else { AssistantProfileView() }
+            SettingsV2AssistantPage()
             #else
             AssistantProfileView()
             #endif

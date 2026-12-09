@@ -582,8 +582,8 @@ def exercise_app(ctl, base, code, edition, shots, master):
     capture_both(ctl, shots, edition, "drawer", proof)
 
     settings(ctl, None)
-    require(ctl, element_id="settings-list")
-    require(ctl, element_id="settings-integrations")
+    require(ctl, element_id="settings-v2-list")
+    require(ctl, element_id="settings-v2-category-integrations")
     no_errors(ctl, "Settings")
     proof["pages"]["settings"] = "loaded"
     capture_both(ctl, shots, edition, "settings", proof)

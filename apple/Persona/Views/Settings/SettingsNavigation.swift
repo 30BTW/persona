@@ -13,7 +13,7 @@ extension SettingsPage {
              .subscriptions(_, let manager), .feishu(let manager):
             manager == nil || model.settingsRoute(manager) == nil
         #if os(iOS)
-        case .assistant: !SettingsV2Registry.isEnabled(state: model.assistantConfig)
+        case .assistant: false
         case .meetings, .repositories, .launcherQuota: true
         #else
         case .assistant: true

@@ -5243,16 +5243,14 @@ official approval cards, identity chrome, and recovery controls.
 Supply at least one token. Unknown fields are rejected at every level. The contract accepts only the listed values,
 so selectors, CSS declarations, external fonts and URLs, and layout or visibility controls are invalid.
 
-With the owning assistant's `settings_v2` enabled, `GET /api/v1/extensions/-/theme-tokens` returns
-`{themes: [{extension, extension_name, id, name, tokens}]}` for enabled contributions. It returns an empty list
-when the preference is off or unavailable. The legacy Theme Color route lists entries without `tokens`.
+`GET /api/v1/extensions/-/theme-tokens` returns `{themes: [{extension, extension_name, id, name, tokens}]}`
+for enabled contributions. The Theme Color route lists color-only entries.
 
 In Web **Settings › Appearance › Extension theme**, **Messages** lists these themes and **Theme color** lists legacy
 color-only themes when both are available. One choice is active at a time. **Default** restores the built-in
 appearance. Web uses the live assistant profile to scope token catalog reads when Appearance opens or a saved
-token theme needs to be restored. An explicit Settings v2 opt-out pauses these reads. If the profile omits the
-preference, the catalog response determines availability. Web validates the full declaration, including both
-schemes and all supplied text colors, before applying it.
+token theme needs to be restored. Web validates the full declaration, including both schemes and all supplied
+text colors, before applying it.
 
 The theme gives an ordinary Markdown reply one reading surface, including its inline code, file links, quotes,
 code blocks, tables, formulas, images, and footnotes. Image controls and the shell toolbar use built-in styles.
@@ -5263,8 +5261,8 @@ The content and bubble palettes use their declared text and surface together whe
 dark. Without a supplied bubble palette, the bubble uses built-in colors.
 
 Disabling or uninstalling the theme, an empty result, or a 404 restores the built-in appearance and clears the
-missing selection. A temporary network error or a server error keeps the last valid theme for the same assistant. Turning off
-Settings v2 or opening `/?safe_ui=1` restores built-in styling and keeps the saved choice. The choice
+missing selection. A temporary network error or a server error keeps the last valid theme for the same assistant.
+Opening `/?safe_ui=1` restores built-in styling and keeps the saved choice. The choice
 is checked against the catalog before applying it again.
 
 ### Apple management and declarative contributions (#1861)
@@ -6333,15 +6331,15 @@ descriptions are at most 200 characters. Use a dedicated directory for each surf
 reviewed Web Bundle or Deno backend. The shell file limits also apply here. Discovery checks the unpacked package
 root, each directory component and every asset. It rejects symbolic links, hidden paths, and paths outside the package.
 
-With `settings_v2` enabled on the owning assistant, `GET /api/v1/extensions/-/web-surfaces` lists its enabled,
-locally available surface descriptors. Each descriptor includes the read contract `version` (currently 1).
+`GET /api/v1/extensions/-/web-surfaces` lists enabled, locally available surface descriptors from the Extension
+Manager's current manifest data. Each descriptor includes the read contract `version` (currently 1).
 `GET /api/v1/extensions/{id}/-/web-surfaces/{surface}` returns `{entry, html, assets, resources?}` as JSON.
 The host passes these resources to the existing HTML worker and opaque frame. Scripts and styles resolve from the
 bundle, and the worker has no network access, hub credentials, or action bridge. Persona owns the frame's placement
 and recovery controls.
 
-With the preference off or unavailable, discovery returns an empty list and a direct payload request returns 404.
-Both reads use live manager state. A disconnected manager cannot replay a cached offer.
+Discovery returns an empty list when the Extension Manager has no available surfaces. A direct payload request
+for an unavailable surface returns 404.
 
 ## Custom Web page review and authorization
 

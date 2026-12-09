@@ -2518,35 +2518,27 @@ A dispatched task's Open link (#3711) is a compact row using existing typography
 
 ### 4.1.1 Apple settings scope and search
 
-The shared Apple Settings page follows three scopes, in this order: **Current Assistant's Settings**, **This Device**,
-and **Hub**. With several installed assistants its first heading reuses `AssistantSwitcherHeader` (avatar, name, state,
-and a one-line Switch label); with one it retains the chosen Persona face and name, without a roster switcher.
-A caption explains that only the current assistant's settings are shown. Device and Hub captions explain their shared scope.
+On iOS, `SettingsV2Registry` groups the Settings home under **Assistant & Capabilities**, **Experience**, and
+**Devices & System** (#27231). With several installed assistants the home reuses `AssistantSwitcherHeader` with its
+avatar, name, state, and Switch label. **Devices & Hub** shows the connection or update status. Search sends queries
+for Channels, Connectors, Inbox Sources and Extensions to **Integrations & Extensions**, which links to individual
+domain pages for older hubs.
 
-Settings home shows only its core rows, at most ten, from one registry (#13395; `SettingsCatalog` in
-`apple/Persona/Views/Settings/SettingsNavigation.swift`, its `core` and `advanced` lists): on iOS, Models, Assistant Profile,
-Integrations (#18024, #23381, #25449) and Machines for the current assistant; Notifications and About for This Device;
-Hub Connection for Hub. In Settings v2, Integrations opens the same page in one tap. Settings search sends queries for Channels,
-Connectors, Inbox Sources and Extensions to Integrations, whose fallback links to the individual domain pages on older hubs.
-One **Advanced** row after the home rows opens Settings › Advanced, with other rows under the same three scopes in the order
-the home had them: Knowledge Selection, Meetings and Agent; Appearance & Display, Language & Dictation, Live Screen, Translation,
-Storage, Health, Alarms and Timers and This iPhone; Hub Version, Assistants, Avatar and Devices & Pairing. While a
-hub update is out or under way, the Advanced row's value says so, as the Hub Version row under it does. Each row has one home: a
-new row goes into one of the registry's two lists, never into the page, and `SettingsRegistryTests` fails on a home row outside
-the registry and on more than ten core rows. A row keeps its accessibility identifier wherever it moves.
+On visionOS, `SettingsCatalog` lists the home and Advanced rows under **Current Assistant's Settings**,
+**This Device**, and **Hub** (#13395). The catalog supplies stable row identities. `SettingsRegistryTests` checks
+the platform entry points and the legacy core row limit.
 
-Common model choices open **Models**, with providers and keys under Models' own **Advanced**. Runtime configuration and session triage
-open through **Agent**. Appearance and display have a device-owned page; the shared avatar belongs to Hub. Diagnostics
+On iOS, common model choices open **Models & Quota**, with providers and keys under that page's **Advanced**.
+Runtime configuration opens through **Agents & Repositories**, and Session Triage is under **Automation & Safety**.
+Appearance and display have a device-owned page. The shared avatar belongs to Hub. Diagnostics
 (build commit and the last new-chat check) are folded inside About. Watch sync and disconnection belong to Devices & Pairing.
 Existing settings route values remain valid; changing assistants returns the settings navigation to its list and retires old drafts.
 
 Search reuses the system searchable field and SettingsRow navigation. It searches localized entry names and common aliases,
 including developer terms, and opens the existing destination directly. Results have stable catalog identities; a query changes
 only navigation, never a setting. Pairing and storage use the `Theme.Icon.pairing` and `Theme.Icon.storage` vocabulary tokens.
-Why this arrangement: the earlier unscoped list mixed shared configuration with device preferences and exposed expert controls
-before common choices. It introduces no visual style, color palette, model default, or primary navigation destination. The home's
-core rows (#13395) are what an everyday user comes to Settings for; everything else is one tap further, under Advanced, and search
-still opens it directly (principle 2).
+The home puts common choices within reach and groups more specialized controls by what people want to change.
+Search opens a specific destination directly (principle 2).
 
 ### 4.2 Gestures
 

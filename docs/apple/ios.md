@@ -4084,34 +4084,20 @@ Key points:
 
 ## Settings by scope (#5236)
 
-The shared iPhone and iPad settings page has three groups, then one Advanced row. Settings home shows each group's core rows
-only (#13395, at most ten; `SettingsCatalog.core`); Settings › Advanced shows the rest under the same groups
-(`SettingsCatalog.advanced`), and search finds every entry on either:
+On iPhone and iPad, Settings opens `SettingsV2Home` directly (#27231). Its registry groups pages under **Assistant &
+Capabilities**, **Experience**, and **Devices & System**. Categories with one destination open that page. Categories
+with several destinations open their own list. The home offers search and shows connection or update status in
+**Devices & Hub**. Pairing and demo controls are available locally. Platform and hub capabilities still decide which
+destinations are available.
 
-| Scope | Settings home | Settings › Advanced |
-| --- | --- | --- |
-| Current Assistant's Settings | Models, Assistant Profile, Channels, Connectors, Inbox Sources, Extensions, Machines | Knowledge Selection, Meetings, Agent |
-| This Device | Notifications, About | Appearance & Display, Language & Dictation, Live Screen, Translation, Storage, Health, Alarms and Timers, This iPhone |
-| Hub | Hub Connection | Hub Version, Assistants, Avatar, Devices & Pairing |
+With multiple assistants, the home names the current assistant and offers the same switcher as the sidebar.
+Device preferences such as theme color, interface style, text size, list layout, and light or dark appearance
+belong to the device. The shared avatar belongs to the hub, and the health space belongs to the default assistant.
+visionOS keeps the scope-based `SettingsCatalog` home and Advanced page (#13395).
 
-Platform and hub capabilities decide availability, as before: Inbox Sources with the hub's `inbox_sources`, Extensions with
-its extension manager, Live Screen while a computer offers it, Alarms and Timers with AlarmKit, and the hub's own rows only with
-a hub paired (not in demo mode). The Advanced row's value is the hub update's state while one is out or under way. A row keeps
-its accessibility identifier wherever its tier puts it (`SettingsEntry.rowID`); `-openAdvancedSettings YES` (DEBUG) opens
-Settings › Advanced for screenshots.
-
-Whenever the hub answers a roster, with one or many installed assistants, the first heading is **<name>'s Settings**,
-with the current assistant's first-letter avatar and state dot plus **Switch**. Switch opens the same assistant
-popover/list as the sidebar. The first group's footer is **Only <name>'s own settings are shown. To change another
-assistant's, switch to it first.** A legacy hub without a roster keeps the neutral **Current Assistant's Settings**
-heading, without Switch or that first-group footer. The second group has no footer; the third group's footer is
-**These two groups are the same whichever assistant is current.** It covers both This Device and Hub. The health space
-remains bound to the default assistant. The avatar is shared across devices; theme color, interface style, text size,
-list layout and light/dark appearance remain device preferences. The layout page is titled **Agents List Layout**.
-
-Models replaces the two separate model-provider and model-configuration entries. Common purpose/model choices come first;
-providers and keys sit under Advanced, and a purpose's runtime/provider choices are folded in its editor. Agent collects
-Claude Code, Codex and Session Triage. Applying runtime settings to all online computers affects only this assistant's
+Common purpose and model choices come first in **Models & Quota**. Providers and keys sit under that page's Advanced
+section, and a purpose's runtime and provider choices are folded in its editor. **Agents & Repositories** collects runtime
+settings, and **Automation & Safety** contains Session Triage. Applying runtime settings to all online computers affects only this assistant's
 computers in the current Hub. Connectors, extensions, markets, channels and knowledge selection use a captured assistant
 request context; switching assistants returns Settings to the list, and a late response cannot replace the new scope.
 An explicitly manager-bound detail link still opens that assistant's copy without changing the app's pick.
@@ -4120,7 +4106,7 @@ An extension purpose with candidate support shows the lists it requested, their 
 or reason for being unavailable. Choose the extension’s lists, the purpose model alone, or an ordered list of directly
 callable providers and model IDs. Leave an ID empty to follow that provider’s default. Saving uses the current revision. When the revision changes elsewhere, the editor keeps the draft until you confirm a reload.
 
-The rest of the first group follows the same rule. Skills, Auto-Start Tasks (`TaskTrustModel`), Outlook sign-in on Add Mail
+Other assistant-scoped settings follow the same rule. Skills, Auto-Start Tasks (`TaskTrustModel`), Outlook sign-in on Add Mail
 Account, an extension form's launcher picker, each page's Subscriptions entry (`SettingsPage.subscriptions(state:manager:)`)
 and the extension operations a page reads (`ExtensionOperations.reload(manager:)`, which replaces that assistant's alone) go to
 the assistant the page opened for. An assistant without the chat connector (its manager answers 404) shows it Not set up, with

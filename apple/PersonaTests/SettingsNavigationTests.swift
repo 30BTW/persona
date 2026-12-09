@@ -52,7 +52,7 @@ struct SettingsNavigationTests {
 
     @Test func onlyAssistantPagesAreBlockedByTheCurrentAssistantsOfflineState() throws {
         let model = try model()
-        for page in [SettingsPage.models, .agents, .labs, .assistant, .claude, .codex, .agy, .integrations, .connectors, .plugins, .channels, .triage, .computers] {
+        for page in [SettingsPage.models, .agents, .labs, .claude, .codex, .agy, .integrations, .connectors, .plugins, .channels, .triage, .computers] {
             #expect(page.belongsToCurrentAssistant(in: model))
         }
         for page in [SettingsPage.appearance, .language, .notifications, .health, .phoneData, .about, .persona, .pairing, .managers, .hub] {
@@ -72,6 +72,19 @@ struct SettingsNavigationTests {
         #expect(SettingsPage.triage != .agents)
         #expect(SettingsPage.devices != .pairing)
         #expect(SettingsPage.sentPath == NavigationPath([SettingsPage.connectors, .sent]))
+    }
+
+    @Test func assistantOverviewCanOpenWithOrWithoutALayoutPreference() throws {
+        let model = try model()
+        #expect(!SettingsPage.assistant.belongsToCurrentAssistant(in: model))
+        var state = APIClient.AssistantState(machineID: "node", launcher: "claude", cwd: "/work", conversations: [])
+        for preference in [nil, false, true] as [Bool?] {
+            state.settingsV2 = preference
+            model.assistantSettingsSaved(state)
+            #expect(model.assistantConfig?.settingsV2 == preference)
+            #expect(!SettingsPage.assistant.belongsToCurrentAssistant(in: model))
+            #expect(SettingsPage.assistantProfile(.memory).belongsToCurrentAssistant(in: model))
+        }
     }
 
     @Test func agySettingsKindReadsAndWritesAgyEndpoint() async throws {
