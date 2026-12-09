@@ -394,6 +394,7 @@ type minutesLine struct {
 	Text             string
 	Speaker          SpeakerID
 	Unsure           bool
+	Persona          bool
 	UnreliableTiming bool
 }
 
@@ -569,6 +570,22 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 			lines = append(lines, ml)
 		}
 	}
+	// Authoritative spoken utterances delivered by Persona in the meeting (from Timeline.Speaking):
+	// interleaved by time and tagged 〔Persona〕 while ASR echo segments stay excluded above.
+	personaSpans := personaSpokenSpans(meeting)
+	for j, sp := range personaSpans {
+		end := sp.End
+		if end < sp.Start {
+			end = sp.Start
+		}
+		lines = append(lines, minutesLine{
+			N:       len(segs) + 1 + j,
+			At:      sp.Start,
+			End:     end,
+			Text:    clip(sp.Text, minutesLineRunes),
+			Persona: true,
+		})
+	}
 	// The photos with words, among the lines in time order (after the lines of the same second). A photo added or
 	// deleted from now on makes them again (photosRemake), and one deleted is cited by nothing stored
 	// (storeMinutes).
@@ -600,6 +617,7 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	owner.Speakers = numbered
 	owner.Artifacts = len(artBook.Artifacts) > 0
 	owner.Online = r.Device == recordingwire.DeviceLark
+	owner.PersonaSpoke = len(personaSpans) > 0
 	system := prompts.RenderKBMinutes(owner)
 	type chunkAnswer struct {
 		lines []minutesLine
@@ -772,7 +790,9 @@ func untitledMinutes(r *Recording, zone *time.Location, lang i18n.Lang) string {
 // minutesLineWeight is the rune budget of l for chunkLines, including the optional 〔S…〕 speaker marker (#17674).
 func minutesLineWeight(l minutesLine) int {
 	w := len([]rune(l.Text)) + 16
-	if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
+	if l.Persona {
+		w += len([]rune("Persona")) + 3
+	} else if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
 		w += len([]rune(tag)) + 3 // "〔" + tag + "〕 "
 	}
 	return w
@@ -824,7 +844,9 @@ func renderMinutesLines(lines []minutesLine, start time.Time, zone *time.Locatio
 			b.WriteString(artifactLine(l.Artifact, clockAt(start, l.At, zone), l.Text) + "\n")
 			continue
 		}
-		if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
+		if l.Persona {
+			fmt.Fprintf(&b, "[%d] %s 〔Persona〕 %s\n", l.N, clockAt(start, l.At, zone), l.Text)
+		} else if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
 			fmt.Fprintf(&b, "[%d] %s 〔%s〕 %s\n", l.N, clockAt(start, l.At, zone), tag, l.Text)
 		} else {
 			fmt.Fprintf(&b, "[%d] %s %s\n", l.N, clockAt(start, l.At, zone), l.Text)
@@ -878,7 +900,11 @@ func notesForMerge(part int, a minutesAnswer, chunk []minutesLine, start time.Ti
 		} else if i, ok := lines[int(line)]; ok {
 			n.Line, at = int(line), i
 			if ml, has := lineByN[int(line)]; has {
-				n.Speaker = formatPromptSpeaker(ml.Speaker, ml.Unsure)
+				if ml.Persona {
+					n.Speaker = "Persona"
+				} else {
+					n.Speaker = formatPromptSpeaker(ml.Speaker, ml.Unsure)
+				}
 			}
 		} else if n.Artifact > 0 {
 			at = artAt
@@ -988,6 +1014,7 @@ func (e *engine) buildMinutes(r *Recording, a minutesAnswer, read []minutesLine,
 func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesLine, zone *time.Location, lang i18n.Lang, numbered bool) (*Minutes, error) {
 	at, photoSec, artifactSec := map[int]float64{}, map[int]float64{}, map[int]float64{}
 	lineByN := map[int]minutesLine{}
+	hasPersona := false
 	var saidB strings.Builder
 	for _, l := range read {
 		switch {
@@ -998,6 +1025,9 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 		default:
 			at[l.N] = l.At
 			lineByN[l.N] = l
+			if l.Persona {
+				hasPersona = true
+			}
 		}
 		saidB.WriteString(l.Text)
 		saidB.WriteByte('\n')
@@ -1012,6 +1042,9 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 		who = plainLine(who)
 		if who == "" {
 			return ""
+		}
+		if hasPersona && strings.EqualFold(who, "Persona") {
+			return "Persona"
 		}
 		for _, c := range calendar {
 			if strings.EqualFold(c, who) {
@@ -1058,6 +1091,9 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 	m.Attendees = append(m.Attendees, calendar...)
 	for _, p := range a.Attendees {
 		if n := named(p); n != "" && !slices.Contains(m.Attendees, n) {
+			if hasPersona && strings.EqualFold(n, "Persona") {
+				continue
+			}
 			m.Attendees = append(m.Attendees, n)
 		}
 	}
@@ -1082,7 +1118,11 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 				if photo == 0 && at[int(x.Line)] == sec && int(x.Line) > 0 {
 					lineN = int(x.Line)
 				}
-				points = append(points, placed[MinutesPoint]{MinutesPoint{Text: t, At: sec, Photo: photo, Artifact: artifact, Who: named(x.Who)}, topic, strong, lineN})
+				who := named(x.Who)
+				if who == "" && lineN > 0 && lineByN[lineN].Persona {
+					who = "Persona"
+				}
+				points = append(points, placed[MinutesPoint]{MinutesPoint{Text: t, At: sec, Photo: photo, Artifact: artifact, Who: who}, topic, strong, lineN})
 			}
 		}
 	}

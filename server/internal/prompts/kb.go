@@ -11,12 +11,13 @@ import (
 // choose the recording's language first; other calls use the owner's current language.
 // Original source content and existing names remain in their recorded language.
 type KBOwner struct {
-	Owner     string
-	Language  string
-	Speakers  bool
-	MeSpeaker string // anonymous speaker id (for example "S2") marked as the owner, when known
-	Artifacts bool
-	Online    bool
+	Owner        string
+	Language     string
+	Speakers     bool
+	MeSpeaker    string // anonymous speaker id (for example "S2") marked as the owner, when known
+	Artifacts    bool
+	Online       bool
+	PersonaSpoke bool // true when Persona itself spoke in the meeting (〔Persona〕 lines)
 }
 
 func RenderKBCompress(o KBOwner) string { return render("kb/compress", o) }
