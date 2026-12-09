@@ -23,7 +23,7 @@ import type { Interaction } from "../../lib/types";
 import type { TurnAsk } from "../../lib/turn-asks";
 import { answerLines } from "../../lib/answered";
 import { answerBlock, safeWebURL } from "../../lib/format";
-import { modeTitle, PERMISSION_MODES } from "../../lib/session-actions";
+import { modeTitle, PERMISSION_MODE_IDS } from "../../lib/session-actions";
 import { interactionAsk } from "../../lib/inbox";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { cardToolName } from "../../lib/turns";
@@ -919,7 +919,7 @@ function PlanCard({ ix }: { ix: Interaction }) {
   const setFeedback = (text: string) => change({ ...draft, text });
   const setRejecting = (open: boolean) => change({ ...draft, open });
   const [busy, setBusy] = useState(false);
-  const planThen = ix.plan_then && ix.plan_then !== "plan" && PERMISSION_MODES.some((m) => m.id === ix.plan_then) ? ix.plan_then : undefined;
+  const planThen = ix.plan_then && ix.plan_then !== "plan" && PERMISSION_MODE_IDS.includes(ix.plan_then) ? ix.plan_then : undefined;
   const go = async (body: Record<string, unknown>) => {
     setBusy(true);
     if (await resolve(ix, body)) change(undefined, draft);

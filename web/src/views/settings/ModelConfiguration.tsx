@@ -11,7 +11,7 @@ import {
   ownRecord, parentCategory, parseJumpTarget, providersFor, purposeDescription, purposeGroups, purposeLaunch, resetPatch, resolvedEffortFallback, resolvedModelDisplay, resolvedProviderDisplay, resolvedPurposeRowSummary, restorePurposeOverride, runtimeChoices, saveModelPurpose, supportsField, withPurposeAfter,
   withUsesAfterCategories,
 } from "../../lib/model-config-execution";
-import { CODEX_EFFORTS, effortTitle } from "../../lib/session-actions";
+import { CODEX_EFFORT_IDS, effortTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
@@ -592,8 +592,8 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   const effectiveAgent = providerAgent(effectiveProvider, p?.effective?.provider);
   const chosenAgent = (launcherList.provider === listProvider && launcherList.list?.agent) || providerAgent(chosen, runsOn);
   const codexRunLauncher = p?.kind === "api" && isModelRunLauncher(chosen) && chosenAgent === "codex";
-  const allowed = codexRunLauncher ? ["off", ...CODEX_EFFORTS.map((level) => level.id)]
-    : chosenAgent === "traex" ? CODEX_EFFORTS.map((level) => level.id)
+  const allowed = codexRunLauncher ? ["off", ...CODEX_EFFORT_IDS]
+    : chosenAgent === "traex" ? CODEX_EFFORT_IDS
     : p?.kind === "api" ? ["off", ...ALL_EFFORTS] : ALL_EFFORTS;
   const launcherBinding = launcherBindingState(launcherList.list, draft, inherited, { allowed });
   const targetOrchModel = (launcherBinding.model || effortModel || "").trim();

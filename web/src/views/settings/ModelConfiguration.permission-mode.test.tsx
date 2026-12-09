@@ -11,7 +11,7 @@ vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof impor
 import { setToken } from "../../lib/api";
 import { initI18n, t } from "../../i18n";
 import { toast } from "../../ui/atoms";
-import { BYPASS_WARNING, modeTitle } from "../../lib/session-actions";
+import { bypassWarning, modeTitle } from "../../lib/session-actions";
 import { agyModels, claudeModels, codexModels, neon } from "../../lib/launcher-model-binding.fixture";
 import type { ModelBinding, ModelProvider, ModelPurpose } from "../../lib/model-config";
 import { getState, reset } from "../../lib/store";
@@ -243,7 +243,7 @@ describe("Safety & approvals permission mode", () => {
     expect([...select.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
 
     await selectValue(select, "bypassPermissions");
-    expect(dialog().textContent).toContain(BYPASS_WARNING);
+    expect(dialog().textContent).toContain(bypassWarning());
     await act(async () => button(t("common.save"), dialog()).click());
     await flush();
     expect(writes[0]).toEqual({
@@ -269,7 +269,7 @@ describe("Safety & approvals permission mode", () => {
     expect([...select.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "auto", "bypassPermissions"]);
 
     await selectValue(select, "bypassPermissions");
-    expect(dialog().textContent).toContain(BYPASS_WARNING);
+    expect(dialog().textContent).toContain(bypassWarning());
     await act(async () => button(t("common.save"), dialog()).click());
     await flush();
     expect(writes[0]).toEqual({
@@ -688,7 +688,7 @@ describe("Model configuration model and effort", () => {
     expect(mainRow.querySelector('[data-safety-parent-broken]')).toBeNull();
 
     await openSafety("assistant.main");
-    expect(dialog().textContent).not.toContain(BYPASS_WARNING);
+    expect(dialog().textContent).not.toContain(bypassWarning());
     expect(dialog().querySelector('[data-safety-editor-parent-broken]')).toBeNull();
 
     const select = permSelect()!;
@@ -696,7 +696,7 @@ describe("Model configuration model and effort", () => {
     expect(select.options[0].textContent).toContain("Implicit fallback");
 
     await selectValue(select, "");
-    expect(dialog().textContent).toContain(BYPASS_WARNING);
+    expect(dialog().textContent).toContain(bypassWarning());
     expect(dialog().querySelector('[data-safety-editor-parent-broken]')?.textContent).toContain("New Persona chats");
   });
 

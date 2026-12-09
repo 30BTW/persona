@@ -9,7 +9,7 @@ import { cleanModelId, validModelId } from "./model-id";
 import { modelDisplayName, withoutContextQualifier } from "./model-display";
 import type { ModelBinding } from "./model-config";
 import type { PanelPrice } from "./model-panel";
-import { CODEX_EFFORTS, EFFORTS } from "./session-actions";
+import { CODEX_EFFORT_IDS, EFFORT_IDS } from "./session-actions";
 import { launcherTitle, type Named } from "./provider-names";
 import type { Launcher, Session } from "./types";
 
@@ -364,8 +364,8 @@ export function modelRows<M extends AgentModel>(models: M[], query: string, foll
 }
 
 /** Every thinking effort Claude Code takes, weakest first: what a model nobody lists the efforts of is offered. */
-export const ALL_EFFORTS = EFFORTS.map((e) => e.id);
-const CODEX_LEVELS = new Set(CODEX_EFFORTS.map((e) => e.id));
+export const ALL_EFFORTS = EFFORT_IDS;
+const CODEX_LEVELS = new Set(CODEX_EFFORT_IDS);
 
 /** The efforts the control offers: the picked model's, with none picked the one that runs ("Model configuration"'s, else the
  *  default entry's). No list to go by (loading, failed, older hub), or "Model configuration"'s model not in it under that id: all

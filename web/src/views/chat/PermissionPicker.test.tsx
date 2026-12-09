@@ -23,7 +23,7 @@ vi.mock("../../ui/confirm", () => ({ askConfirm }));
 
 import { PermissionPicker, usePlanMode, type PlanMode } from "./PermissionPicker";
 import { requestPermissionPicker } from "../../lib/permissions-command";
-import { PERMISSION_MODES, switchableModes } from "../../lib/session-actions";
+import { permissionModes, switchableModes } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/icons";
@@ -60,14 +60,14 @@ const chip = () => host.querySelector<HTMLButtonElement>('[data-testid="permissi
 const open = () => act(() => chip().click());
 const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')];
 const panel = () => document.querySelector<HTMLElement>('[role="menu"]')!;
-const label = (id: string) => PERMISSION_MODES.find((m) => m.id === id)!.title;
+const label = (id: string) => permissionModes().find((m) => m.id === id)!.title;
 
 describe("the chip (#5324)", () => {
   it("names each mode in cindy's words, with its symbol and a chevron (the assistant's default: its symbol alone), and says what it does on hover", () => {
-    expect(PERMISSION_MODES.map((m) => m.title)).toEqual([
+    expect(permissionModes().map((m) => m.title)).toEqual([
       t("lib-session-actions.mode_default"), t("lib-session-actions.mode_accept_edits"), t("lib-session-actions.mode_plan"), t("lib-session-actions.mode_auto"), t("lib-session-actions.mode_bypass_permissions"),
     ]);
-    for (const m of PERMISSION_MODES) {
+    for (const m of permissionModes()) {
       const html = renderToStaticMarkup(<PermissionPicker session={{ ...session, permission_mode: m.id }} assistant />);
       expect(html).toContain(`aria-label="${t("chat-sessiondialogs.header_mode", { mode: m.title })}"`);
       expect(html).toContain(`title="${m.id === "bypassPermissions" ? t("lib-session-actions.bypass_warning") : m.detail}"`);

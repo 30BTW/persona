@@ -45,7 +45,7 @@ export interface PanelModel {
   /** The other spellings the hub folded into this row (lib/launcher-models.ts AgentModel.aliases): a saved setup naming
    *  one is this row's, and a search finds it by them. */
   aliases?: string[];
-  /** Thinking efforts it takes, weakest first (lib/session-actions.ts EFFORTS / CODEX_EFFORTS ids); empty: no effort control. */
+  /** Thinking efforts it takes, weakest first (lib/session-actions.ts efforts() / codexEfforts() ids); empty: no effort control. */
   efforts: string[];
   /** The running session cannot change effort here; keep its actual value visible and explain why. */
   effortUnavailable?: string;

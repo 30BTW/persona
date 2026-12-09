@@ -4,7 +4,7 @@ import {
   defaultModel, isFixedModelPolicy, listedModel, modelName, takesEffort,
   type AgentModel, type LauncherModels,
 } from "./launcher-models";
-import { CODEX_EFFORTS, EFFORTS, effortTitle } from "./session-actions";
+import { CODEX_EFFORT_IDS, EFFORT_IDS, effortTitle } from "./session-actions";
 
 export interface ModelChoiceOption {
   id: string;
@@ -143,7 +143,7 @@ export function modelFieldState(args: {
   return { policy, choices, matched, warning: null };
 }
 
-const CANONICAL_EFFORT_ORDER = CODEX_EFFORTS.map((e) => e.id);
+const CANONICAL_EFFORT_ORDER = CODEX_EFFORT_IDS;
 
 function unionCatalogEfforts(catalog: LauncherModels): string[] {
   const seen = new Set<string>();
@@ -188,10 +188,10 @@ export function effortFieldState(args: {
       knownModel = true;
       supported = unionCatalogEfforts(catalog);
     } else if (!isFixedModelPolicy(catalog) && takesEffort(catalog.agent)) {
-      supported = (catalog.agent === "codex" ? CODEX_EFFORTS : EFFORTS).map((e) => e.id);
+      supported = catalog.agent === "codex" ? CODEX_EFFORT_IDS : EFFORT_IDS;
     }
   } else if (!isFixedModelPolicy(catalog) && takesEffort(catalog.agent)) {
-    supported = (catalog.agent === "codex" ? CODEX_EFFORTS : EFFORTS).map((e) => e.id);
+    supported = catalog.agent === "codex" ? CODEX_EFFORT_IDS : EFFORT_IDS;
   }
 
   let warning: string | null = null;

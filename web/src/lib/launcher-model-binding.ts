@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { ALL_EFFORTS, defaultModel, effortVariantBase, LAUNCHER_DEFAULT_MODEL_ID, listedModel, modelName, type AgentModel, type LauncherModels } from "./launcher-models";
 import type { ModelBinding } from "./model-config";
 import { defaultVariant, groupVariants, variantName } from "./model-variant-groups";
-import { CODEX_EFFORTS } from "./session-actions";
+import { CODEX_EFFORT_IDS } from "./session-actions";
 
 const levelOf = (model: AgentModel) => model.default_effort;
 const baseOf = (model: AgentModel) => model.custom ? undefined : effortVariantBase(model.id, levelOf(model));
@@ -45,7 +45,7 @@ function variantsOf(models: AgentModel[], selected: AgentModel | undefined): Age
 
 type BindingPatch = { model: string; effort: string };
 const asVariant = (model: AgentModel): BindingPatch => ({ model: model.id, effort: "" });
-const effortOrder = CODEX_EFFORTS.map((effort) => effort.id);
+const effortOrder = CODEX_EFFORT_IDS;
 
 /** The visible level and the edits it performs. A supported legacy effort wins over the saved variant's suffix. */
 export function launcherBindingState(

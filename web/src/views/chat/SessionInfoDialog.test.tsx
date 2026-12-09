@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { setToken } from "../../lib/api";
-import { LAUNCHER_DEFAULT, modeTitle } from "../../lib/session-actions";
+import { listedModeOption, modeTitle } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { SessionInfoDialog as LazySessionInfo } from "./SessionDialogs";
 import { SessionInfoDialog } from "./SessionInfoDialog";
@@ -52,7 +52,7 @@ describe("Session info", () => {
     await show(grok);
     const rows = rowsOf();
     expect(rows["Answered by"]).toBe("grok-5");
-    expect(rows["Permission mode"]).toBe(LAUNCHER_DEFAULT.title);
+    expect(rows["Permission mode"]).toBe(listedModeOption("default").title);
     expect(Object.keys(rows)).not.toContain("Context");
     expect(Object.keys(rows)).not.toContain("Turns");
     expect(Object.keys(rows)).not.toContain("Output");

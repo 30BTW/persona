@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSwitchToBypass, EFFORTS, effortOptions, effortTitle, hasEffortOnly, hasModes, isMuted, listedModesOf, modeTitle, renameUnifiedBody, SWITCHABLE_MODES, switchableModes, toggleMute } from "./session-actions";
+import { canSwitchToBypass, efforts, effortOptions, effortTitle, hasEffortOnly, hasModes, isMuted, listedModesOf, modeTitle, renameUnifiedBody, switchableModes, toggleMute } from "./session-actions";
 import type { Session } from "./types";
 
 const s = (over: Partial<Session> = {}): Session => ({ machine_id: "mac", session_id: "s1", title: "修登录", cwd: "/home/me/app", status: "idle", space_name: "app", slot_id: "p1", slot_name: "login", ...over });
@@ -43,10 +43,9 @@ describe("modes", () => {
   });
 
   it("never offers 完全访问 on a running session that can't reach it", () => {
-    expect(SWITCHABLE_MODES.some((m) => m.id === "bypassPermissions")).toBe(false);
-    expect(switchableModes(false)).toBe(SWITCHABLE_MODES);
-    expect(switchableModes(undefined)).toBe(SWITCHABLE_MODES);
-    expect(switchableModes(false, "claude", false)).toBe(SWITCHABLE_MODES);
+    expect(switchableModes(false).some((m) => m.id === "bypassPermissions")).toBe(false);
+    expect(switchableModes(undefined).map((m) => m.id)).toEqual(switchableModes(false).map((m) => m.id));
+    expect(switchableModes(false, "claude", false).map((m) => m.id)).toEqual(switchableModes(false).map((m) => m.id));
     expect(canSwitchToBypass(s({ permission_mode: "acceptEdits" }))).toBe(false);
   });
 
@@ -121,7 +120,7 @@ describe("modes", () => {
     expect(hasEffortOnly(s({ assistant: true, efforts: ["low"] }))).toBe(false);
     expect(hasEffortOnly(s({ efforts: ["low"] }))).toBe(false); // Claude Code has both chips
     expect(hasEffortOnly(undefined)).toBe(false);
-    expect(effortOptions(s())).toBe(EFFORTS);
+    expect(effortOptions(s())).toEqual(efforts());
   });
 });
 

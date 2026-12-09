@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import type { IconName } from "../ui/icons";
 import type { MenuItem } from "../ui/menu-model";
 import {
-  BYPASS_MODE, BYPASS_WARNING, canSwitchToBypass, hasModes, listedModeNow, listedModeOption, listedModesOf, modeTitle, PERMISSION_MODES, switchableModes,
+  BYPASS_MODE, bypassWarning, canSwitchToBypass, hasModes, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode, switchableModes,
 } from "./session-actions";
 import type { Session } from "./types";
 import { paneClaude } from "./composer-commands";
@@ -52,7 +52,7 @@ function listedMenuItems(s: Session, listed: string[], pick: (mode: string) => v
       radio: true,
       checked: now === id,
       disabled: locked,
-      ...(ask ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: BYPASS_WARNING } : {}),
+      ...(ask ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: bypassWarning() } : {}),
       onSelect: () => pick(id),
     };
   });
@@ -80,14 +80,14 @@ export function modeMenuItems(s: Session, pick: (mode: string) => void, opts: { 
       radio: true,
       checked: mode === m.id,
       disabled: opts.locked,
-      ...(ask === "allow" ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: later ? `${BYPASS_WARNING}\n${later}` : BYPASS_WARNING } : {}),
+      ...(ask === "allow" ? { danger: true, confirm: t("chat-sessiondialogs.bypass_confirm"), confirmDetail: later ? `${bypassWarning()}\n${later}` : bypassWarning() } : {}),
       ...(ask === "leave" ? { confirm: t("chat-sessiondialogs.leave_bypass_confirm", { mode: modeTitle(m.id) }), confirmDetail: t("chat-sessiondialogs.leave_bypass_detail") } : {}),
       onSelect: () => pick(m.id),
     };
   });
   const offered = rows.some((r) => r.key === BYPASS_MODE);
   if (!offered && asksFirst(s, opts.assistant) && !opts.locked && hasModes(s)) {
-    const bypass = PERMISSION_MODES.find((m) => m.id === BYPASS_MODE)!;
+    const bypass = permissionMode(BYPASS_MODE)!;
     rows.push({ key: BYPASS_MODE, label: bypass.title, detail: bypass.detail, disabled: true, onSelect: () => {} });
   }
   return rows;

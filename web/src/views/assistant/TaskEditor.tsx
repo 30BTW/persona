@@ -10,7 +10,7 @@ import { shownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import {
   BYPASS, DAY_NAMES, everyLabel, fromLocalInput, grantKinds, INTERVALS, lastRunText, MAX_EVERY, MIN_EVERY, momentLabel, nextRun, normalizeDays,
-  parseTime, PERMISSION_MODES, repeatsLabel, sameTask, taskBody, taskStartsFresh, taskTitle, toLocalInput, untilLabel, validateTask,
+  parseTime, permissionModeOptions, repeatsLabel, sameTask, taskBody, taskStartsFresh, taskTitle, toLocalInput, untilLabel, validateTask,
   INBOX_SOURCE_LABELS_FEATURE, TASK_CRON_FEATURE, TASK_INBOX_FEATURE, TASK_PUSH_FEATURE, WEEKEND, withPush, withRepeat, WORKDAYS, type GrantKind, type InboxMode, type Push, type Repeat, type Run, type Task,
 } from "../../lib/routines";
 import { hubHas, useStore } from "../../lib/store";
@@ -358,10 +358,10 @@ export function TaskEditor({
                   }}
                 >
                   <option value="">{t("assistant-taskeditor.permission_default")}</option>
-                  {draft.permission_mode && draft.permission_mode !== "default" && !PERMISSION_MODES.some((m) => m.id === draft.permission_mode) && (
+                  {draft.permission_mode && draft.permission_mode !== "default" && !permissionModeOptions().some((m) => m.id === draft.permission_mode) && (
                     <option value={draft.permission_mode}>{draft.permission_mode}</option>
                   )}
-                  {PERMISSION_MODES.map((m) => (
+                  {permissionModeOptions().map((m) => (
                     <option key={m.id} value={m.id}>{m.title}</option>
                   ))}
                 </select>

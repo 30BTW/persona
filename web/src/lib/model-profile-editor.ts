@@ -4,7 +4,7 @@
 import { t } from "../i18n";
 import { agentId } from "./agent-kind";
 import { EFFORT_LEVELS } from "./providers";
-import { CODEX_EFFORTS, PERMISSION_MODES } from "./session-actions";
+import { CODEX_EFFORT_IDS, PERMISSION_MODE_IDS } from "./session-actions";
 import { validModelId } from "./model-id";
 import type { OrchestratorConfig } from "./launcher-models";
 import { providerAgent, type ModelBinding, type ModelProvider, type ModelPurpose } from "./model-config";
@@ -184,8 +184,8 @@ function validProfileValue(value: string): boolean {
 }
 
 const VALID_SPEEDS = new Set(["", "standard", "fast", "ultrafast"]);
-const VALID_PERMISSION_MODES = new Set<string>(PERMISSION_MODES.map((m) => m.id));
-const CODEX_PROFILE_EFFORTS = CODEX_EFFORTS.map((effort) => effort.id);
+const VALID_PERMISSION_MODES = new Set<string>(PERMISSION_MODE_IDS);
+const CODEX_PROFILE_EFFORTS = CODEX_EFFORT_IDS;
 
 /** An unlisted custom launcher needs reported metadata to establish its Agent type. */
 export function profileLauncherAgent(providerId: string, agent?: string): string | undefined {

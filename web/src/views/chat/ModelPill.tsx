@@ -11,8 +11,8 @@
 // words as a label, except Codex: its panel explains why. A Persona chat (and the new-chat page) has `AssistantModelPill`
 // (#5033): the same pill over what the assistant's computer can run Persona chats on, its panel saying whether the chat
 // follows the default.
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { t } from "../../i18n";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher } from "../../lib/model-switch";
 import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-models";
@@ -107,6 +107,8 @@ export function ModelPill({
   workflow?: { label?: string; title?: string };
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
+  // Late early/rest catalogs merge without a store revision; redraw read-time labels when they arrive.
+  useSyncExternalStore(subscribeCatalogs, catalogSnapshot, catalogSnapshot);
   const shown = pending ?? current;
   const launcher = shown.launcherName;
   const speedLabel = pillSpeedLabel(shown.speed);

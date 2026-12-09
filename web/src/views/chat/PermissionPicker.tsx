@@ -5,16 +5,16 @@
 // check row (`usePlanMode`); each mode's description is its row's tooltip. A Persona conversation keeps all its modes
 // (#2416) in the same words. A session that lists its own modes (#8261, Paseo's Grok, OpenCode, Codex) has those two
 // rows alone, "Launcher default" and Full access, a switch both ways.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { bypassNote, leavePlanTo, modeConfirmation, modeMenuItems, pickerIcon } from "../../lib/header-mode";
 import { onPermissionPicker } from "../../lib/permissions-command";
-import { BYPASS_MODE, BYPASS_WARNING, listedModeNow, listedModeOption, listedModesOf, modeTitle, PERMISSION_MODES } from "../../lib/session-actions";
+import { BYPASS_MODE, bypassWarning, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { cx, Menu, useMenu } from "../../ui/atoms";
 import { askConfirm } from "../../ui/confirm";
 import type { MenuItem } from "../../ui/menu-model";
 import { Icon, type IconName } from "../../ui/icons";
-import { t } from "../../i18n";
+import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { applyModes, useModeSet } from "./SessionDialogs";
 
 const PLAN = "plan";
@@ -25,8 +25,8 @@ const LISTED_DEFAULT_ICON: IconName = "shield";
 /** The words a mode's chip and row show on hover: what the mode does (Full access's warning when it is on); none while
  *  the mode is not known. */
 function modeTip(mode: string | undefined): string {
-  if (mode === BYPASS_MODE) return BYPASS_WARNING;
-  return PERMISSION_MODES.find((m) => m.id === mode)?.detail ?? "";
+  if (mode === BYPASS_MODE) return bypassWarning();
+  return permissionMode(mode)?.detail ?? "";
 }
 
 /** The picker's rows: the header's, Plan mode left to the + panel, each with its symbol and its description on hover. A
@@ -48,6 +48,8 @@ export function pickerItems(s: Session, pick: (mode: string) => void, assistant?
 }
 
 export const PermissionPicker = memo(function PermissionPicker({ session, assistant }: { session: Session; assistant?: boolean }) {
+  // As with ModelPill, a late catalog must update the chip even while session props stay unchanged.
+  useSyncExternalStore(subscribeCatalogs, catalogSnapshot, catalogSnapshot);
   const menu = useMenu();
   const { set } = useModeSet(session);
   // a session that lists its own modes (#8261) always runs in one of them: no mode reported is its own approval

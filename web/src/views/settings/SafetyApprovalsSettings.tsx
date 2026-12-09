@@ -4,7 +4,7 @@ import { api, ApiError, credentialOwner, errorText, invalidateInFlightGets, subs
 import { MANAGER_HEADER, onDefaultManager, onManagerChoice, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose, providerAgent, type ModelConfigurationBody, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { modelConfiguration, permissionModesForLauncher, permissionModesForProvider, saveModelPurpose, supportsField } from "../../lib/model-config-execution";
-import { BYPASS_MODE, BYPASS_WARNING, listedModeOption, modeTitle, PERMISSION_MODES } from "../../lib/session-actions";
+import { BYPASS_MODE, bypassWarning, listedModeOption, modeTitle, permissionModes } from "../../lib/session-actions";
 import { Button, Dialog, Loading, Switch, toast } from "../../ui/atoms";
 import { onDemand } from "../../lib/on-demand";
 import { getState, patchAssistant } from "../../lib/store";
@@ -156,7 +156,7 @@ function SafetyApprovalsForContext({ manager, owner, context }: { manager?: stri
                 onChange={(event) => void saveGlobalDefault(event.target.value)}
               >
                 <option value="" disabled>{t("settings-modelconfiguration.global_default_unset")}</option>
-                {PERMISSION_MODES.map((mode) => (
+                {permissionModes().map((mode) => (
                   <option key={mode.id} value={mode.id}>{mode.title}</option>
                 ))}
               </select>
@@ -352,7 +352,7 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
         </select>
         <span className={`mt-1 block text-submeta ${effectiveIsBypass ? "text-red" : "text-ink-3"}`}>
           {effectiveIsBypass
-            ? BYPASS_WARNING
+            ? bypassWarning()
             : modes.find((mode) => mode.id === draft)?.detail ?? t(p.id === "inbox.agent" ? "settings-modelconfiguration.permission_mode_hint_inbox" : "settings-modelconfiguration.permission_mode_hint")}
         </span>
       </label>

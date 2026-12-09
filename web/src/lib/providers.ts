@@ -7,7 +7,7 @@ import { hostOf as urlHost } from "./hubs";
 import { displayNameProblem, launcherNameProblem, testableKey } from "./launcher-presets";
 import type { ScopeView } from "./provider-scope";
 import { TIER_SLOTS, type TierSource } from "./provider-tiers";
-import { EFFORTS } from "./session-actions";
+import { EFFORT_IDS } from "./session-actions";
 import { formatList, t } from "../i18n";
 
 export type ProviderAPI = "messages" | "responses" | "chat";
@@ -20,7 +20,7 @@ export type AuthMethod = "bearer" | "api_key";
 export const AUTH_AUTO_FEATURE = "launcher_auth_auto";
 
 /** Claude Code's thinking levels (proto.EffortLevels), in order. */
-export const EFFORT_LEVELS = EFFORTS.map((e) => e.id);
+export const EFFORT_LEVELS = EFFORT_IDS;
 
 /** proto.ProviderModel. */
 export interface ProviderModel extends ReportedMeta {

@@ -346,29 +346,31 @@ export interface ModeOption {
 }
 
 /** Besides "Default" (""): the hub's permission modes (proto.PermissionModes). */
-export const PERMISSION_MODES: ModeOption[] = [
-  // the same names as the chat's ⋯ menu (session-actions.ts)
-  { id: "acceptEdits", title: t("lib-session-actions.mode_accept_edits"), detail: t("lib-session-actions.mode_accept_edits_detail") },
-  { id: "plan", title: t("lib-session-actions.mode_plan"), detail: t("lib-session-actions.mode_plan_detail") },
-  { id: "auto", title: t("lib-session-actions.mode_auto"), detail: t("lib-session-actions.mode_auto_detail") },
-  { id: "bypassPermissions", title: t("lib-session-actions.mode_bypass_permissions"), detail: t("lib-routines.bypass_detail") },
-];
+export function permissionModeOptions(): ModeOption[] {
+  // the same names as the chat's ⋯ menu (session-actions.ts); translate when read, after the catalog arrives
+  return [
+    { id: "acceptEdits", title: t("lib-session-actions.mode_accept_edits"), detail: t("lib-session-actions.mode_accept_edits_detail") },
+    { id: "plan", title: t("lib-session-actions.mode_plan"), detail: t("lib-session-actions.mode_plan_detail") },
+    { id: "auto", title: t("lib-session-actions.mode_auto"), detail: t("lib-session-actions.mode_auto_detail") },
+    { id: "bypassPermissions", title: t("lib-session-actions.mode_bypass_permissions"), detail: t("lib-routines.bypass_detail") },
+  ];
+}
 
-export const EFFORTS: ModeOption[] = [
-  ...["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, title: t(`lib-session-actions.effort_${id}`), detail: t(`lib-session-actions.effort_${id}_detail`) })),
-];
+export function effortOptions(): ModeOption[] {
+  return ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, title: t(`lib-session-actions.effort_${id}`), detail: t(`lib-session-actions.effort_${id}_detail`) }));
+}
 
 export const BYPASS = "bypassPermissions";
 
 /** "Auto-edit" for a known mode, the raw value otherwise; "" for the default. */
 export function modeLabel(id?: string): string {
   if (!id || id === "default") return "";
-  return PERMISSION_MODES.find((m) => m.id === id)?.title ?? id;
+  return permissionModeOptions().find((m) => m.id === id)?.title ?? id;
 }
 
 export function effortLabel(id?: string): string {
   if (!id) return "";
-  return EFFORTS.find((e) => e.id === id)?.title ?? id;
+  return effortOptions().find((e) => e.id === id)?.title ?? id;
 }
 
 type TaskLauncherName = Named & { agent?: string; agent_type?: string };
