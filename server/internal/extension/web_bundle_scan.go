@@ -3,6 +3,7 @@ package extension
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"io/fs"
@@ -430,6 +431,7 @@ func sniffWebContent(body string) int {
 
 func sniffWebMarkup(head string) int {
 	tokens := html.NewTokenizer(strings.NewReader(head))
+	sawContent := false
 	for {
 		switch tokens.Next() {
 		case html.ErrorToken:
@@ -440,20 +442,65 @@ func sniffWebMarkup(head string) int {
 			}
 		case html.TextToken:
 			if strings.TrimSpace(string(tokens.Text())) != "" {
-				return webOther
+				sawContent = true
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
-			name, _ := tokens.TagName()
-			switch localWebName(string(name)) {
-			case "svg":
-				return webSVG
-			case "html", "head", "body", "script", "iframe", "style", "link", "meta", "title",
-				"main", "section", "article", "div", "span", "p", "a", "img", "form", "input", "button", "table":
+			token := tokens.Token()
+			tag := localWebName(token.Data)
+			if !sawContent {
+				sawContent = true
+				if tag == "svg" {
+					return webSVG
+				}
+				if isLeadingHTMLTag(tag) {
+					return webHTML
+				}
+			}
+			if isExecutableMarkupTag(tag) || hasExecutableMarkupAttr(token.Attr) {
 				return webHTML
 			}
-			return webOther
 		}
 	}
+}
+
+func isLeadingHTMLTag(tag string) bool {
+	switch tag {
+	case "html", "head", "body", "script", "iframe", "style", "link", "meta", "title", "base",
+		"main", "section", "article", "header", "footer", "nav", "aside", "div", "span", "p", "a",
+		"img", "picture", "figure", "figcaption", "form", "input", "button", "label", "select",
+		"textarea", "fieldset", "table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li",
+		"dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "br",
+		"b", "i", "u", "em", "strong", "font", "details", "summary", "dialog", "video", "audio",
+		"canvas", "object", "embed", "template", "noscript", "frameset", "frame", "marquee", "math":
+		return true
+	}
+	return false
+}
+
+func isExecutableMarkupTag(tag string) bool {
+	switch tag {
+	case "script", "iframe", "object", "embed", "frameset", "frame", "applet", "base", "meta",
+		"link", "style", "form", "template", "noscript", "svg", "math":
+		return true
+	}
+	return false
+}
+
+func hasExecutableMarkupAttr(attrs []html.Attribute) bool {
+	for _, attr := range attrs {
+		key := localWebName(attr.Key)
+		if strings.HasPrefix(key, "on") && len(key) > 2 || key == "srcdoc" {
+			return true
+		}
+		switch key {
+		case "src", "href", "action", "formaction", "poster", "data", "to", "from":
+			scheme, _, ok := strings.Cut(normalizeWebURL(attr.Val), ":")
+			if ok && (strings.EqualFold(scheme, "javascript") || strings.EqualFold(scheme, "data")) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func jsAfterComments(s string) string {
@@ -578,15 +625,15 @@ func (s webFileScan) markupDepth(body string, depth int) {
 				case key == "srcset":
 					for candidate := range strings.SplitSeq(attr.Val, ",") {
 						if fields := strings.Fields(candidate); len(fields) > 0 {
-							s.reference(fields[0])
+							s.referenceDepth(fields[0], depth, false)
 						}
 					}
 				case key == "values" && (tag == "animate" || tag == "set"):
 					for value := range strings.SplitSeq(attr.Val, ";") {
-						s.reference(value)
+						s.referenceDepth(value, depth, false)
 					}
 				case key == "src" || key == "href" || key == "action" || key == "formaction" || key == "poster" || key == "data" || key == "to" || key == "from":
-					s.reference(attr.Val)
+					s.referenceDepth(attr.Val, depth, tag == "script" && key == "src")
 				case attr.Key != "xmlns" && !strings.HasPrefix(attr.Key, "xmlns:"):
 					s.network(attr.Val)
 				}
@@ -670,22 +717,51 @@ func normalizeWebURL(raw string) string {
 }
 
 func (s webFileScan) reference(raw string) {
+	s.referenceDepth(raw, 0, false)
+}
+
+func (s webFileScan) referenceDepth(raw string, depth int, isScriptSrc bool) {
 	value := normalizeWebURL(raw)
 	scheme, code, hasScheme := strings.Cut(value, ":")
 	if hasScheme && strings.EqualFold(scheme, "javascript") {
 		s.found[StaticScriptURL] = true
 		s.script(code)
+		if decoded := decodePercentPermissive(code); decoded != code {
+			s.script(decoded)
+		}
+		return
+	}
+	if hasScheme && strings.EqualFold(scheme, "data") {
+		s.dataURL(code, depth, isScriptSrc)
 		return
 	}
 	s.network(value)
 	if s.dir == "" || s.found[StaticCrossBundle] {
 		return
 	}
-	u, err := url.Parse(strings.ReplaceAll(value, "\\", "/"))
-	if err != nil || u.IsAbs() || u.Host != "" || u.Path == "" {
-		return
+	normalized := strings.ReplaceAll(value, "\\", "/")
+	var p string
+	if u, err := url.Parse(normalized); err == nil {
+		if u.IsAbs() || u.Host != "" || u.Path == "" {
+			return
+		}
+		p = u.Path
+	} else {
+		// Fall back when a relative or rooted URL contains an invalid percent escape
+		// (browsers still resolve ".." segments around malformed escapes).
+		if strings.HasPrefix(normalized, "//") || hasURLSchemePrefix(normalized) {
+			return
+		}
+		pathPart := normalized
+		if i := strings.IndexAny(pathPart, "?#"); i >= 0 {
+			pathPart = pathPart[:i]
+		}
+		p = decodePercentPermissive(pathPart)
+		if p == "" {
+			return
+		}
 	}
-	p := strings.ReplaceAll(u.Path, "\\", "/")
+	p = strings.ReplaceAll(p, "\\", "/")
 	if strings.HasPrefix(p, "/") {
 		full := strings.TrimPrefix(path.Clean(p), "/")
 		if webTierPath(full) && full != s.dir && !strings.HasPrefix(full, s.dir+"/") {
@@ -696,6 +772,137 @@ func (s webFileScan) reference(raw string) {
 	resolved := path.Join(path.Dir(s.name), p)
 	if resolved == ".." || strings.HasPrefix(resolved, "../") {
 		s.found[StaticCrossBundle] = true
+	}
+}
+
+func (s webFileScan) dataURL(rest string, depth int, isScriptSrc bool) {
+	meta, payload, ok := strings.Cut(rest, ",")
+	if !ok {
+		return
+	}
+	if len(payload) > PackageMost {
+		payload = payload[:PackageMost]
+	}
+	parts := strings.Split(meta, ";")
+	mediaType := strings.ToLower(strings.TrimSpace(parts[0]))
+	isBase64 := false
+	for _, part := range parts[1:] {
+		if strings.EqualFold(strings.TrimSpace(part), "base64") {
+			isBase64 = true
+		}
+	}
+	var decoded string
+	if isBase64 {
+		cleaned := strings.Map(func(r rune) rune {
+			if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' {
+				return -1
+			}
+			return r
+		}, decodePercentPermissive(payload))
+		if b, err := base64.StdEncoding.DecodeString(cleaned); err == nil {
+			decoded = string(b)
+		} else if b, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(cleaned, "=")); err == nil {
+			decoded = string(b)
+		} else {
+			return
+		}
+	} else {
+		decoded = decodePercentPermissive(payload)
+	}
+	decoded = webText(decoded)
+	switch {
+	case isScriptMediaType(mediaType) || (isScriptSrc && (mediaType == "" || mediaType == "text/plain")):
+		s.script(decoded)
+	case mediaType == "application/wasm":
+		s.found[StaticDynamicCode] = true
+	case mediaType == "text/css":
+		s.css(decoded)
+	case isMarkupMediaType(mediaType):
+		if depth < maxMarkupDepth {
+			s.markupDepth(decoded, depth+1)
+		} else {
+			s.script(decoded)
+		}
+	default:
+		switch sniffWebContent(decoded) {
+		case webHTML, webSVG:
+			if depth < maxMarkupDepth {
+				s.markupDepth(decoded, depth+1)
+			} else {
+				s.script(decoded)
+			}
+		case webWASM:
+			s.found[StaticDynamicCode] = true
+		}
+	}
+}
+
+func isScriptMediaType(mediaType string) bool {
+	switch mediaType {
+	case "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript",
+		"application/x-javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+		"text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript":
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+javascript")
+}
+
+func isMarkupMediaType(mediaType string) bool {
+	switch mediaType {
+	case "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml":
+		return true
+	}
+	return false
+}
+
+func hasURLSchemePrefix(s string) bool {
+	scheme, _, ok := strings.Cut(s, ":")
+	if !ok || scheme == "" {
+		return false
+	}
+	for i := range len(scheme) {
+		c := scheme[i]
+		if i == 0 && !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func decodePercentPermissive(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := fromHex(s[i+1])
+			lo, ok2 := fromHex(s[i+2])
+			if ok1 && ok2 {
+				out.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
+}
+
+func fromHex(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
 	}
 }
 

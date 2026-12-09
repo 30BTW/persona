@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -982,6 +983,150 @@ func TestWebBundleScanRejectsControlURLAndSrcdocBypasses(t *testing.T) {
 			if !got[want] {
 				t.Errorf("scanWebFile(srcdoc) missing finding %q (got %+v)", want, findings)
 			}
+		}
+	})
+}
+
+func TestWebBundleScanRejectsCommentTagDataURLAndEscapeBypasses(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+	t.Run("unlisted assets disguised past comment or unlisted tag", func(t *testing.T) {
+		for _, tc := range []struct{ name, fileName, body string }{
+			{
+				name:     "closed comment before h1 and script",
+				fileName: "assets/comment-h1.data",
+				body:     `<!-- note --><h1><script>void 0</script></h1>`,
+			},
+			{
+				name:     "closed comment before text and script",
+				fileName: "assets/comment-text.data",
+				body:     `<!-- note -->hello<script>void 0</script>`,
+			},
+			{
+				name:     "details element with ontoggle handler",
+				fileName: "assets/details.data",
+				body:     `<details open ontoggle="void 0"></details>`,
+			},
+			{
+				name:     "header element wrapping script",
+				fileName: "assets/header.data",
+				body:     `<header><script>void 0</script></header>`,
+			},
+			{
+				name:     "custom element with event handler",
+				fileName: "assets/custom.data",
+				body:     `<x-widget onclick="void 0">hi</x-widget>`,
+			},
+			{
+				name:     "unlisted svg with data HTML script link",
+				fileName: "assets/data-link.svg",
+				body:     `<svg xmlns="http://www.w3.org/2000/svg"><a xlink:href="data:text/html,<script>void 0</script>"/></svg>`,
+			},
+			{
+				name:     "unlisted svg with base64 data SVG event handler",
+				fileName: "assets/data-svg.svg",
+				body:     `<svg xmlns="http://www.w3.org/2000/svg"><a xlink:href="data:image/svg+xml;base64,` + b64(`<svg onload="void 0"/>`) + `"/></svg>`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reg, _, _ := newTestRegistry(t)
+				dir := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": "<main>Example</main>"})
+				writeWebTestFile(t, dir, tc.fileName, tc.body)
+				_, err := reg.Preview(t.Context(), dir, "")
+				requireWebError(t, err, "undeclared_asset", tc.fileName)
+			})
+		}
+	})
+
+	t.Run("declared static bundle bypasses", func(t *testing.T) {
+		for _, tc := range []struct{ name, fileName, body, key string }{
+			{
+				name:     "comment before h1 hiding static bridge in non-html asset",
+				fileName: "payload.txt",
+				body:     `<!-- note --><h1><a href="javascript:&#x70;ersona.callAction('save')">x</a></h1>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "header tag hiding cross-bundle script in non-html asset",
+				fileName: "payload.txt",
+				body:     `<header><script src="../../privileged/page/app.js"></script></header>`,
+				key:      "cross_bundle",
+			},
+			{
+				name:     "percent-encoded javascript URL calling privileged bridge",
+				fileName: "index.html",
+				body:     `<a href="javascript:%70ersona.callAction('save')">Save</a>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "percent-encoded javascript URL with stray percent sign",
+				fileName: "index.html",
+				body:     `<a href="javascript:1%2;%70ersona.callAction('save')">Save</a>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "entity-encoded data javascript script src",
+				fileName: "index.html",
+				body:     `<script src="data:text/javascript,&#x70;ersona.callAction('save')"></script>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "percent-encoded data javascript script src",
+				fileName: "index.html",
+				body:     `<script src="data:text/javascript,%70ersona.callAction('save')"></script>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "base64 data javascript script src",
+				fileName: "index.html",
+				body:     `<script src="data:text/javascript;base64,` + b64(`persona.callAction('save')`) + `"></script>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "empty mediatype data URL on script src",
+				fileName: "index.html",
+				body:     `<script src="data:,&#x70;ersona.callAction('save')"></script>`,
+				key:      "static_bridge",
+			},
+			{
+				name:     "base64 data HTML iframe hiding cross-bundle script",
+				fileName: "index.html",
+				body:     `<iframe src="data:text/html;base64,` + b64(`<script src="../../privileged/page/app.js"></script>`) + `"></iframe>`,
+				key:      "cross_bundle",
+			},
+			{
+				name:     "relative cross-bundle path with malformed percent escape",
+				fileName: "index.html",
+				body:     `<script src="../../privileged/page/x%ZZ/../app.js"></script>`,
+				key:      "cross_bundle",
+			},
+			{
+				name:     "rooted cross-bundle path with malformed percent escape",
+				fileName: "index.html",
+				body:     `<img src="/%77eb/privileged/page/x%ZZ/../img.png">`,
+				key:      "cross_bundle",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reg, _, _ := newTestRegistry(t)
+				files := map[string]string{"index.html": "<main>Example</main>"}
+				files[tc.fileName] = tc.body
+				_, err := reg.Preview(t.Context(), webPackageFixture(t, "1.0.0", "static", files), "")
+				requireWebError(t, err, tc.key, tc.fileName)
+			})
+		}
+	})
+
+	t.Run("benign XML and data URLs remain accepted", func(t *testing.T) {
+		reg, _, _ := newTestRegistry(t)
+		files := map[string]string{
+			"index.html": `<main><img src="data:image/png;base64,iVBORw0KGgo="><img src="data:image/svg+xml,` + `<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0'/></svg>"></main>`,
+		}
+		dir := webPackageFixture(t, "1.0.0", "static", files)
+		writeWebTestFile(t, dir, "README.md", "<!-- Package note -->\n# Example notes\n")
+		writeWebTestFile(t, dir, "config/settings.xml", `<?xml version="1.0"?><configuration><item name="a">1</item></configuration>`)
+		if _, err := reg.Preview(t.Context(), dir, ""); err != nil {
+			t.Fatalf("benign package rejected: %v", err)
 		}
 	})
 }
