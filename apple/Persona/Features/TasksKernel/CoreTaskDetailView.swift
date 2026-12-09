@@ -422,7 +422,7 @@ struct CoreTaskDetailView: View {
                 canWrite: canWrite,
                 terminal: TasksKernelFormat.isTerminal(detail.task.summary.phase),
                 busy: session.coreWriteBusy,
-                openTask: { open($0, leaving: detail) },
+                onOpenTask: { open($0, leaving: detail) },
                 openLink: { openedLink = LinkTarget(url: $0, manager: address.manager.rawValue) },
                 markDone: { gate in Task { await finishBlocker(gate, done: true) } },
                 remove: { gate in Task { await finishBlocker(gate, done: false) } },
@@ -430,7 +430,7 @@ struct CoreTaskDetailView: View {
             )
         }
         if let blocks = detail.blocks, !blocks.isEmpty {
-            CoreTaskBlocksSection(blocks: blocks, openTask: { open($0, leaving: detail) })
+            CoreTaskBlocksSection(blocks: blocks, onOpenTask: { open($0, leaving: detail) })
         }
     }
 

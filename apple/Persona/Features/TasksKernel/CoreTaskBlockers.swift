@@ -75,7 +75,7 @@ struct CoreTaskBlockedBySection: View {
     let canWrite: Bool
     let terminal: Bool
     let busy: Bool
-    var openTask: (TaskID) -> Void
+    var onOpenTask: (TaskID) -> Void
     var openLink: (URL) -> Void
     var markDone: (CoreTaskDetail.Gate) -> Void
     var remove: (CoreTaskDetail.Gate) -> Void
@@ -141,7 +141,7 @@ struct CoreTaskBlockedBySection: View {
         switch gate.kind {
         case .todoDone:
             if let title = gate.targetTitle {
-                Button { openTask(TaskID(gate.target)) } label: {
+                Button { onOpenTask(TaskID(gate.target)) } label: {
                     HStack(spacing: Theme.Space.m) {
                         lead(Theme.Icon.todo)
                         Text(title)
@@ -236,12 +236,12 @@ struct CoreTaskBlockedBySection: View {
 /// "Blocks": the open tasks waiting for this one to be done, each a way to its page. Nothing when none waits.
 struct CoreTaskBlocksSection: View {
     let blocks: [CoreTaskDetail.Dependent]
-    var openTask: (TaskID) -> Void
+    var onOpenTask: (TaskID) -> Void
 
     var body: some View {
         Section {
             ForEach(blocks) { dependent in
-                Button { openTask(dependent.id) } label: {
+                Button { onOpenTask(dependent.id) } label: {
                     HStack(spacing: Theme.Space.m) {
                         ThemedIcon(Theme.Icon.todo)
                             .font(Theme.Font.secondary)
