@@ -297,9 +297,10 @@ nonisolated enum ToVerifyPresentation {
         }
 
         // 1. Registered structured artifacts (goal_review + supervision.criteria + latestReview.checks).
-        let rawArtifacts = (todo.goalReview?.artifacts ?? [])
-            + (todo.supervision?.criteria.flatMap(\.artifacts) ?? [])
-            + (todo.supervision?.latestReview?.checks.flatMap(\.artifacts) ?? [])
+        let goalArtifacts: [TaskSupervision.Artifact] = todo.goalReview?.artifacts ?? []
+        let criterionArtifacts: [TaskSupervision.Artifact] = todo.supervision?.criteria.flatMap(\.artifacts) ?? []
+        let checkArtifacts: [TaskSupervision.Artifact] = todo.supervision?.latestReview?.checks.flatMap(\.artifacts) ?? []
+        let rawArtifacts = goalArtifacts + criterionArtifacts + checkArtifacts
         for artifact in uniqueArtifacts(rawArtifacts) {
             switch artifact.kind {
             case "image":

@@ -987,7 +987,10 @@ final class DemoHub {
         guard let mix = Self.usageMix[mid], present(mid, minute) else { return [] }
         let hour = Double(minute % 86400) / 3600
         let work = (1...15).contains(hour) ? max(0.02, sin(Double.pi * (hour - 1) / 14)) : 0.03
-        let jitter = Double(abs((minute / 60 &* 2_654_435_761 &+ mid.count &* 97) % 1000)) / 1000
+        let minuteHash: Int = (minute / 60) &* 2_654_435_761
+        let machineHash: Int = mid.count &* 97
+        let bucket: Int = (minuteHash &+ machineHash) % 1000
+        let jitter = Double(abs(bucket)) / 1000
         let w = work * (0.5 + jitter) * mix.scale
         return mix.runs.map { r in
             let f = w * r.share

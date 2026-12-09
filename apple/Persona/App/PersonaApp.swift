@@ -479,7 +479,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let config = UISceneConfiguration(name: nil, sessionRole: session.role)
-        if session.role == .windowApplication { config.delegateClass = QuickActionSceneDelegate.self }
+        if session.role == .windowApplication {
+            let delegateClass: AnyClass = QuickActionSceneDelegate.self
+            config.delegateClass = delegateClass
+        }
         return config
     }
     #endif

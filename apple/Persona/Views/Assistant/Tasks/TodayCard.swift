@@ -64,9 +64,17 @@ struct TodayDigest: Equatable {
             out.append(Section(name: .needs, title: StateName.needsYou.text, count: needs.count,
                                rows: Array(needs.prefix(Self.sectionRows)), more: needs.count - Self.sectionRows))
         }
-        let failed = (today.failed ?? []).map { f in
-            Row(kind: .failed, id: f.id, title: f.title, detail: DigestFailed.line(f), at: f.at,
-                run: f.kind == "task" ? .open(f.id) : f.kind == "routine" && routines ? .routines : nil)
+        let failures: [TodayBody.Failed] = today.failed ?? []
+        let failed: [Row] = failures.map { failure in
+            let detail = DigestFailed.line(failure)
+            let run: Run? = if failure.kind == "task" {
+                .open(failure.id)
+            } else if failure.kind == "routine" && routines {
+                .routines
+            } else {
+                nil
+            }
+            return Row(kind: .failed, id: failure.id, title: failure.title, detail: detail, at: failure.at, run: run)
         }
         let failedAll = max(today.failedTotal ?? 0, failed.count)
         let done = (today.done ?? []).map { d in Row(kind: .done, id: d.id, title: d.title, at: d.at, run: .open(d.id)) }

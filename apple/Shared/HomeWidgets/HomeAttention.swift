@@ -59,14 +59,21 @@ nonisolated struct HomeAttention: Sendable {
         let inbox = scope == .work ? nil : snapshot.inbox
         let messages = (inbox?.actionItems ?? inbox?.latest ?? []).filter(\.needsYou).sorted(by: inboxOrder)
         let todos = scope == .work ? nil : snapshot.todos
-        let todoRows = (todos?.items ?? []).map { item in
+        let items: [HomeSnapshot.Todo] = todos?.items ?? []
+        let markedTodos: [HomeSnapshot.Todo] = items.map { item in
             var item = item
-            item.overdue = item.overdue || (item.dueBy ?? item.due ?? .infinity) < time
+            item.overdue = item.overdue || (item.dueBy ?? item.due ?? Double.infinity) < time
             return item
-        }.filter { item in
+        }
+        let relevantTodos = markedTodos.filter { item in
             guard !item.overdue, let due = item.dueBy ?? item.due else { return true }
             return calendar.isDate(Date(timeIntervalSince1970: due), inSameDayAs: now)
-        }.sorted { ($0.dueBy ?? $0.due ?? .infinity, $0.id) < ($1.dueBy ?? $1.due ?? .infinity, $1.id) }
+        }
+        let todoRows = relevantTodos.sorted { left, right in
+            let leftDue: Double = left.dueBy ?? left.due ?? .infinity
+            let rightDue: Double = right.dueBy ?? right.due ?? .infinity
+            return (leftDue, left.id) < (rightDue, right.id)
+        }
         let overdue = todoRows.filter(\.overdue)
         let events = scope == .work ? [] : calendarEvents(snapshot, now: now, calendar: calendar)
         let soon = time + 15 * 60
@@ -74,9 +81,15 @@ nonisolated struct HomeAttention: Sendable {
         let next = events.first { $0.start > soon && calendar.isDate(Date(timeIntervalSince1970: $0.start), inSameDayAs: now) }
         let source = snapshot.today?.source
 
-        let l0 = messages.filter(\.urgent).map(Row.inbox) + waiting.map(Row.agent)
-            + messages.filter { !$0.urgent }.map(Row.inbox) + overdue.map(Row.todo) + close.map { .event($0, source: source) }
-        let l1 = done.map(Row.agent) + todoRows.filter { !$0.overdue }.map(Row.todo) + (next.map { [.event($0, source: source)] } ?? [])
+        var l0: [Row] = messages.filter(\.urgent).map(Row.inbox)
+        l0.append(contentsOf: waiting.map(Row.agent))
+        l0.append(contentsOf: messages.filter { !$0.urgent }.map(Row.inbox))
+        l0.append(contentsOf: overdue.map(Row.todo))
+        l0.append(contentsOf: close.map { Row.event($0, source: source) })
+
+        var l1: [Row] = done.map(Row.agent)
+        l1.append(contentsOf: todoRows.filter { !$0.overdue }.map(Row.todo))
+        if let next { l1.append(.event(next, source: source)) }
         let inboxCount = max(inbox?.needsYou ?? 0, messages.count)
         let unlistedOverdue = max(0, (todos?.overdue ?? 0) - (todos?.items.count(where: \.overdue) ?? 0))
         return Self(l0: l0, l1: l1,

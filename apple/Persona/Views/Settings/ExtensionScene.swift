@@ -792,8 +792,10 @@ private struct ExtensionSceneKitHost: UIViewRepresentable {
         let device = MTLCreateSystemDefaultDevice()
         let scnView = SCNView(frame: .zero, options: nil)
         scnView.rendersContinuously = false
-        scnView.isPlaying = false
-        scnView.loops = false
+        // Resolve playback setters on their declaring protocol to avoid slow SceneKit member lookup.
+        let renderer: any SCNSceneRenderer = scnView
+        renderer.isPlaying = false
+        renderer.loops = false
         scnView.allowsCameraControl = false
         scnView.antialiasingMode = ExtensionSceneGeometryBuilder.bestAntialiasingMode(device: device)
 

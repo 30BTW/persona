@@ -386,8 +386,8 @@ struct LarkChatView: View {
     @ViewBuilder private var chatContent: some View {
         let copies = self.copies
         let messages = visibleMessages(copies: copies)
-        ScrollView {
-            LarkChatStack(lazy: !isTopic) {
+        let scrollView = ScrollView {
+            let stack = LarkChatStack(lazy: !isTopic) {
                 if pager.hasOlder {
                     historyHeader
                 }
@@ -395,8 +395,9 @@ struct LarkChatView: View {
                 // Mine on their way are in the same list, where they were written (none while newer pages are not
                 // loaded: they go under the newest message). Replies queued from a thread show in their thread
                 // (LarkThreadView), not here.
-                let rows = LarkChatRows.rows(messages: messages, outgoing: pager.hasNewer ? [] : outbox.items.filter { !$0.thread },
-                                             like: pager.messages.last(where: \.isMine), copies: copies, adopted: adopted)
+                let outgoing: [LarkOutgoing] = pager.hasNewer ? [] : outbox.items.filter { !$0.thread }
+                let rows = LarkChatRows.rows(messages: messages, outgoing: outgoing, like: pager.messages.last(where: \.isMine),
+                                            copies: copies, adopted: adopted)
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                     let m = row.message
                     let prev = i > 0 ? rows[i - 1].message : nil
@@ -418,14 +419,15 @@ struct LarkChatView: View {
                             if LarkChatLayout.showsTimeSeparator(m, after: prev) { LarkTimeSeparator(date: m.createdAt) }
                             let grouped = LarkChatLayout.continues(m, after: prev)
                             // One view either way: when Feishu's copy takes the row over, only what it shows changes.
-                            LarkMessageRow(message: m, grouped: grouped, isGroup: conversation.isGroup,
-                                           feedID: row.outgoing == nil ? conversation.id : nil,
-                                           sending: row.outgoing.map { o in
-                                               LarkSendMark(state: o.state, retry: { resend(o.id) }, edit: { restore(o) }, discard: { discard(o.id) },
-                                                            canRetry: o.canRetry, canRemoveSent: o.attachment != nil && o.messageID == nil)
-                                           },
-                                           localAttachment: row.outgoing?.attachment,
-                                           readState: row.outgoing == nil ? receiptStates[m.id] : nil)
+                            let messageRow = LarkMessageRow(message: m, grouped: grouped, isGroup: conversation.isGroup,
+                                                            feedID: row.outgoing == nil ? conversation.id : nil,
+                                                            sending: row.outgoing.map { o in
+                                                                LarkSendMark(state: o.state, retry: { resend(o.id) }, edit: { restore(o) }, discard: { discard(o.id) },
+                                                                             canRetry: o.canRetry, canRemoveSent: o.attachment != nil && o.messageID == nil)
+                                                            },
+                                                            localAttachment: row.outgoing?.attachment,
+                                                            readState: row.outgoing == nil ? receiptStates[m.id] : nil)
+                            messageRow
                                 .environment(\.larkReact, row.outgoing == nil && supportsReactions ? reactHere : nil) // not in source yet or unsupported: nothing to react to
                                 .background { if historyAnchor == m.id { historyAnchorReport(m.id) } }
                                 .padding(.top, LarkChatLayout.gap(grouped: grouped))
@@ -451,17 +453,20 @@ struct LarkChatView: View {
                         }
                 }
             }
+            stack
             .coordinateSpace(.named(LarkHistoryHold.space))
             .background(LarkHistoryHold.Finder(hold: historyHold))
             .onAppear { historyHold.letGo = { [position = $position] in position.wrappedValue = ScrollPosition(idType: String.self) } }
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Space.m)
         }
+        let anchored = scrollView
         .scrollPosition($position)
         // Where it opens and how it aligns; size changes (the keyboard, the box, new rows) are larkFollowsEnd's.
         .larkFollowsEnd($position, following: $following, resting: isTopic ? openingAnchor : nil, active: landed)
         .defaultScrollAnchor(openingAnchor, for: .initialOffset)
         .defaultScrollAnchor(openingAnchor, for: .alignment)
+        let tracked = anchored
         // The visible part ends above the composer (bottom inset); containerSize leaves out both insets, so it can't be added to
         // contentOffset: under a tall top bar (opened from the inbox) that never reached the end and the arrow never went away.
         .onScrollGeometryChange(for: Bool.self) { g in
@@ -481,6 +486,7 @@ struct LarkChatView: View {
             nearHistory = reach.near
             if reach.near { requestHistory(why: "near") }
         }
+        let overlaid = tracked
         .overlay { placeholder }
         .overlay(alignment: .bottomTrailing) { jumpToLatestButton }
         .overlay(alignment: .topTrailing) { mentionButton }
@@ -495,6 +501,7 @@ struct LarkChatView: View {
             topicReplies.stale()
             Task { await reloadWindow() }
         }
+        let withActions = overlaid
         .environment(\.larkOpenFile, { url, name in fileRequest = (url, name) })
         .environment(\.larkRefresh, { Task { await refreshLatest() } })
         .environment(\.larkOpenProfile, { person = $0 })
@@ -505,6 +512,7 @@ struct LarkChatView: View {
             composerFocused = true
         })
         .environment(\.larkAddPin, supportsPins && outbox.identity != nil && !changingPin && !pinNeedsRecheck ? { addingPin = $0 } : nil)
+        let withSheets = withActions
         .modifier(LarkPinPresentation(pins: pinsModel, show: $showPins, target: $pinTarget, thread: $pinThread,
             adding: $addingPin, conversation: conversation, display: display?.policy ?? .hidden, api: chatAPI,
             finish: finishPinNavigation, add: addPin))
@@ -536,6 +544,7 @@ struct LarkChatView: View {
         .sheet(isPresented: Binding(get: { debugPost != nil }, set: { if !$0 { debugPost = nil } })) {
             if let id = debugPost { LarkMomentsPostView(postID: id, manager: manager) }
         }
+        let withComposer = withSheets
         .safeAreaInset(edge: .bottom) {
             if isReadOnlySource {
                 HStack(spacing: Theme.Space.s) {
@@ -601,6 +610,7 @@ struct LarkChatView: View {
         } message: {
             Text("Older drafts don't record their account. Once you confirm, it's restored to this chat. Pending content won't be sent automatically.")
         }
+        withComposer
         .onChange(of: draft) { _, _ in saveDraft() }
         .onChange(of: attachments) { _, _ in saveDraft(immediately: true) }
         .onChange(of: scenePhase) { _, phase in

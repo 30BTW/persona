@@ -223,11 +223,17 @@ nonisolated extension ExtensionSurfaceSnapshot {
 
     /// Always returns every paired group, even when it has no widget configurations: reports are full replacement.
     func reports(_ configurations: [(ExtensionSurfaceKey, String)]) -> [String: [ExtensionDeviceWidget]] {
-        groups.mapValues { _ in [] }.merging(Dictionary(grouping: configurations.filter { key, family in
+        let emptyReports: [String: [ExtensionDeviceWidget]] = groups.mapValues { _ in [] }
+        let eligible: [(ExtensionSurfaceKey, String)] = configurations.filter { key, family in
             groups[key.group]?.widgets.contains { $0.extension == key.owner && $0.id == key.contribution && $0.families.contains(family) } == true
-        }, by: { $0.0.group }).mapValues { entries in
-            Array(Set(entries.map { ExtensionDeviceWidget(extension: $0.0.owner, id: $0.0.contribution, family: $0.1) }))
-                .sorted { ($0.extension, $0.id, $0.family) < ($1.extension, $1.id, $1.family) }
-        }, uniquingKeysWith: { _, report in Array(report.prefix(64)) })
+        }
+        let byGroup = Dictionary(grouping: eligible, by: { $0.0.group })
+        let reports: [String: [ExtensionDeviceWidget]] = byGroup.mapValues { entries in
+            let widgets: [ExtensionDeviceWidget] = entries.map { key, family in
+                ExtensionDeviceWidget(extension: key.owner, id: key.contribution, family: family)
+            }
+            return Set(widgets).sorted { ($0.extension, $0.id, $0.family) < ($1.extension, $1.id, $1.family) }
+        }
+        return emptyReports.merging(reports, uniquingKeysWith: { _, report in Array(report.prefix(64)) })
     }
 }

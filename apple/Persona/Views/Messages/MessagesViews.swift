@@ -124,7 +124,8 @@ struct MessagesConnectorView: View {
         loading = true
         defer { loading = false }
         do {
-            status = try await model.api?.manager(manager).messagesStatus()
+            let api: APIClient? = model.api?.manager(manager)
+            status = try await api?.messagesStatus()
             failure = nil
         } catch {
             failure = error.shown.map { String(localized: "Couldn't read the Messages status: \($0)") }

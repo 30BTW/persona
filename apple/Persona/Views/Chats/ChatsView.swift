@@ -1841,7 +1841,7 @@ private struct AgentsList: View {
         // What this visit showed as Unread or Just finished: each keeps that place once seen, here or elsewhere (#12514);
         // noted again when rows that are read stay is chosen once more (the list's rows have not changed since).
         let noted: [SessionKey: AgentListOrder.Held] = model.seenRows == .stay ? needsSeen : [:]
-        let queryObserved = AnyView(AnyView(sheets)
+        let queryTasks = AnyView(sheets)
         .task(id: listQuery) {
             paginationArmed = false
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
@@ -1849,12 +1849,14 @@ private struct AgentsList: View {
             await model.sessionLists.select(listQuery, hub: selectedHub, model: model)
         }
         .task(id: hubFilter) { await model.sessionLists.select(listQuery, hub: selectedHub, model: model) }
+        let matchingObserved = queryTasks
         .onChange(of: matching) { _, now in
             // Mark All as Seen lets its rows go while the hub acknowledges them one at a time (#22027).
             kept = AgentListProjection.keptAfterMatchingChange(kept, matching: now, batchSeenPending: model.batchSeenPending)
         }
         .onChange(of: showHiddenAgentIntroduced) { _, _ in if quick == .unread { kept = matching } }
         .onChange(of: model.hideAgentIntroducedUnreadGroups) { _, _ in if quick == .unread { kept = matching } }
+        let queryObserved = AnyView(matchingObserved
         .onChange(of: noted, initial: true) { _, now in model.noteShownUnseen(now) }
         .onChange(of: query.isEmpty, initial: true) { _, empty in feed.searching = !empty }
         .onChange(of: grouping, initial: true) { _, mode in feed.recent = mode == .recent }
@@ -4476,9 +4478,9 @@ nonisolated struct AgentsListShown: Encodable, Equatable {
         if recent {
             byTime = AgentListOrder.recent(list).map(\.id)
         } else {
-            byTime = list.map { (id: $0.id, at: $0.sortDate) }
-                .sorted { $0.at != $1.at ? $0.at > $1.at : $0.id < $1.id }
-                .map(\.id)
+            let dated: [(id: String, at: Date)] = list.map { (id: $0.id, at: $0.sortDate) }
+            let ordered = dated.sorted { $0.at != $1.at ? $0.at > $1.at : $0.id < $1.id }
+            byTime = ordered.map(\.id)
         }
         return Shape(sessions: list.map { s in
             var x = s

@@ -65,7 +65,13 @@ struct DocumentCards: View {
 
     private var shown: [String] {
         guard let scope else { return [] }
-        return Array(paths.filter { model.filePresence.linkable($0, in: scope) }.prefix(6))
+        func isLinkable(_ path: String) -> Bool {
+            let appModel: AppModel = model
+            let presence: FilePresence = appModel.filePresence
+            return presence.linkable(path, in: scope)
+        }
+        let linkablePaths = paths.filter(isLinkable)
+        return Array(linkablePaths.prefix(6))
     }
 
     var body: some View {
