@@ -274,20 +274,13 @@ func (d *docxRender) text(b *docxBlock) string {
 					}
 				}
 				if st.Link != nil && st.Link.URL != "" {
-					u, err := url.QueryUnescape(st.Link.URL)
-					if err != nil {
-						u = st.Link.URL
-					}
-					c = "[" + c + "](" + u + ")"
+					c = "[" + c + "](" + decodeDocxURL(st.Link.URL) + ")"
 				}
 				c = lead + c + trail
 			}
 			s.WriteString(c)
 		case e.MentionDoc != nil:
-			u, err := url.QueryUnescape(e.MentionDoc.URL)
-			if err != nil {
-				u = e.MentionDoc.URL
-			}
+			u := decodeDocxURL(e.MentionDoc.URL)
 			s.WriteString("[" + cmpString(e.MentionDoc.Title, u) + "](" + u + ")")
 		case e.MentionUser != nil:
 			s.WriteString("@user")
@@ -328,6 +321,39 @@ func inlineCodeSpan(s string) string {
 		return delim + " " + s + " " + delim
 	}
 	return delim + s + delim
+}
+
+// decodeDocxURL unescapes a Feishu docx URL field once when the whole URL is percent-encoded
+// (for example "https%3A%2F%2F..."). It uses url.PathUnescape so literal '+' characters are kept
+// intact, and leaves already-decoded URLs untouched so embedded escapes (%20, %26, %2F) are not
+// double-decoded.
+func decodeDocxURL(raw string) string {
+	if !isPercentEncodedURL(raw) {
+		return raw
+	}
+	u, err := url.PathUnescape(raw)
+	if err != nil {
+		return raw
+	}
+	return u
+}
+
+func isPercentEncodedURL(s string) bool {
+	if len(s) >= 6 && strings.EqualFold(s[:6], "%2f%2f") {
+		return true
+	}
+	if len(s) < 4 || !isASCIIAlpha(s[0]) {
+		return false
+	}
+	i := 1
+	for i < len(s) && (isASCIIAlpha(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '+' || s[i] == '-' || s[i] == '.') {
+		i++
+	}
+	return i+3 <= len(s) && strings.EqualFold(s[i:i+3], "%3a")
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // mdWriter joins blocks with a blank line, and consecutive list items with a line break.

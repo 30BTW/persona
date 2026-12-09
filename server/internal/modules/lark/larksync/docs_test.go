@@ -92,6 +92,45 @@ func TestRenderDocxBackticksAndCombinedStyles(t *testing.T) {
 	}
 }
 
+func TestRenderDocxURLDecoding(t *testing.T) {
+	raw, _ := json.Marshal([]any{
+		map[string]any{"block_id": "doxU", "block_type": 1, "children": []string{"p1", "p2", "p3", "p4", "p5", "p6"}},
+		map[string]any{"block_id": "p1", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"text_run": map[string]any{"content": "search", "text_element_style": map[string]any{"link": map[string]any{"url": "https%3A%2F%2Fexample.com%2Fsearch%3Fq%3Dgo+lang"}}}},
+		}}},
+		map[string]any{"block_id": "p2", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"text_run": map[string]any{"content": "spec", "text_element_style": map[string]any{"link": map[string]any{"url": "https%3A%2F%2Fexample.com%2Fdocs%2Fmy%2520spec%3Fa%3D1%25262%26c%3Dc%2B%2B"}}}},
+		}}},
+		map[string]any{"block_id": "p3", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"text_run": map[string]any{"content": "raw", "text_element_style": map[string]any{"link": map[string]any{"url": "https://example.com/docs/c++?title=Q1%20Plan&next=https%3A%2F%2Fa.example%2Fx%26y"}}}},
+		}}},
+		map[string]any{"block_id": "p4", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"mention_doc": map[string]any{"title": "Q1 Plan", "url": "https://my.feishu.cn/docx/dox1?from=a+b&title=Q1%20Plan"}},
+		}}},
+		map[string]any{"block_id": "p5", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"mention_doc": map[string]any{"title": "Encoded", "url": "https%3A%2F%2Fmy.feishu.cn%2Fdocx%2Fdox2%3Fq%3Da+b"}},
+		}}},
+		map[string]any{"block_id": "p6", "parent_id": "doxU", "block_type": 2, "text": map[string]any{"elements": []any{
+			map[string]any{"text_run": map[string]any{"content": "mail", "text_element_style": map[string]any{"link": map[string]any{"url": "mailto%3auser%2Btag%40example.com"}}}},
+		}}},
+	})
+	var blocks []docxBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"[search](https://example.com/search?q=go+lang)",
+		"[spec](https://example.com/docs/my%20spec?a=1%262&c=c++)",
+		"[raw](https://example.com/docs/c++?title=Q1%20Plan&next=https%3A%2F%2Fa.example%2Fx%26y)",
+		"[Q1 Plan](https://my.feishu.cn/docx/dox1?from=a+b&title=Q1%20Plan)",
+		"[Encoded](https://my.feishu.cn/docx/dox2?q=a+b)",
+		"[mail](mailto:user+tag@example.com)",
+	}, "\n\n")
+	if got := renderDocx("doxU", blocks); got != want {
+		t.Fatalf("markdown:\n%s\n\nwant:\n%s", got, want)
+	}
+}
+
 func TestMarkdownTablesAndBound(t *testing.T) {
 	got := markdownTable([][]any{{"a", "b", ""}, {1.5, true, ""}, {"", "", ""}})
 	if want := "| a | b |\n| --- | --- |\n| 1.5 | true |\n"; got != want {
