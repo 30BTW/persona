@@ -246,6 +246,12 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if st == reviewNeedsUser || st == reviewParked {
 		return // the supervisor knows it waits: for the user, or parked until its time (parked.go)
 	}
+	outageUnjudged := (err != nil || c.Verdict == verdictUnsure) && s.isOutageCausedUnjudged(ctx, t, c, err)
+	if c.Verdict != verdictNeedsUser && !outageUnjudged {
+		if s.settleSupervisedExecution(ctx, t.ID, c.run) {
+			return // this stop belongs to work that is no longer current
+		}
+	}
 	if v := t.Supervision; t.DoneAt == nil && (v.State == reviewAccepted || v.State == reviewCancelled) && c.Verdict != verdictNeedsUser {
 		// Closed by its review, open again only because its agent was sent more (taskWorking, #5892): what it did then
 		// is no task stopped short. Done, it waits for review again (above); an explicit owner action still waits for
@@ -273,7 +279,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 			detail = "判定模型未配置" // i18n-ignore: the supervision message is the assistant's prompt
 		}
 		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, JudgeDown: true}
-		s.signalOutageAware(ctx, t, g, err, s.isOutageCausedUnjudged(ctx, t, c, err))
+		s.signalOutageAware(ctx, t, g, err, outageUnjudged)
 		return
 	}
 	s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
@@ -286,7 +292,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 			detail = c.Reason
 		}
 		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, Unlinked: c.unlinked}
-		s.signalOutageAware(ctx, t, g, nil, s.isOutageCausedUnjudged(ctx, t, c, nil))
+		s.signalOutageAware(ctx, t, g, nil, outageUnjudged)
 		return
 	}
 	if d := c.Delivery; c.Verdict == verdictUndelivered && d.held() { // where it is held, to chase (delivery.go)
@@ -297,6 +303,29 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		detail += "）"
 	}
 	s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Key: key, Detail: detail})
+}
+
+// settleSupervisedExecution moves an open todo's canonical execution back to idle once all linked agents stop.
+// It returns true when the stop already belongs to superseded or missing work.
+func (s *Service) settleSupervisedExecution(ctx context.Context, id string, run *db.TodoRun) bool {
+	st, ok := s.store().(interface {
+		SettleTodoWork(context.Context, string, *db.TodoRun) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	changed, err := st.SettleTodoWork(ctx, id, run)
+	if err != nil {
+		if errors.Is(err, db.ErrTodoRunChanged) || errors.Is(err, db.ErrTodoNotFound) {
+			return true
+		}
+		s.logf("task %s: settle execution after judgment: %v", id, err)
+		return false
+	}
+	if changed {
+		s.todosChanged(ctx)
+	}
+	return false
 }
 
 // closedSince: task id is closed now (accepted, cancelled, closed by hand), or a review accepted or cancelled it after

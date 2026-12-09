@@ -1518,10 +1518,16 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 				if !ai.IsPaused(err) {
 					s.logf("task %s: done judge: %v (left open)", t.ID, err)
 				}
+				if !s.isOutageCausedUnjudged(ctx, t, c, err) {
+					s.settleSupervisedExecution(ctx, t.ID, c.run)
+				}
 				return
 			}
 			if !c.WouldClose {
 				s.logf("task %s: not closed: %s (%s)", t.ID, c.Verdict, c.Reason)
+				if !s.isOutageCausedUnjudged(ctx, t, c, nil) {
+					s.settleSupervisedExecution(ctx, t.ID, c.run)
+				}
 				return
 			}
 			reason := c.Reason

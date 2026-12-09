@@ -449,3 +449,26 @@ func (d *DB) StartTodoWork(ctx context.Context, id string) error {
 		return edit.write(ctx, tx, TodoStateRecord{ExecutionState: "running"}, "", TodoStateProjection{Todo: edit.row.Legacy})
 	})
 }
+
+// SettleTodoWork records that the observed attempt stopped while its to-do is still open.
+// A pending decision, review or wait keeps its own execution state.
+func (d *DB) SettleTodoWork(ctx context.Context, id string, expected *TodoRun) (changed bool, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		_, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
+		}
+		if err := edit.checkRun(expected); err != nil {
+			return err
+		}
+		if edit.completed() || edit.record.ExecutionState != "running" {
+			return nil
+		}
+		if err := edit.write(ctx, tx, TodoStateRecord{ExecutionState: "idle"}, "", TodoStateProjection{Todo: edit.row.Legacy}); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	return changed && err == nil, err
+}

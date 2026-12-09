@@ -519,4 +519,16 @@ func TestTodoExecutionRejectsStaleRunAndAsk(t *testing.T) {
 	if got := readTodoState(t, d, id); got.State.ExecutionState != "running" || got.State.AskID != "" || got.SupervisionState != "rework" {
 		t.Fatalf("answered state = %+v", got)
 	}
+	if changed, err := d.SettleTodoWork(ctx, id, &first); changed || !errors.Is(err, ErrTodoRunChanged) {
+		t.Fatalf("stale settle = %t, %v; want false, ErrTodoRunChanged", changed, err)
+	}
+	if changed, err := d.SettleTodoWork(ctx, id, &current); !changed || err != nil {
+		t.Fatalf("current settle = %t, %v; want true, nil", changed, err)
+	}
+	if got := readTodoState(t, d, id); got.State.ExecutionState != "idle" || got.State.RunEpoch != current.RunEpoch {
+		t.Fatalf("settled state = %+v, want idle in same run epoch", got)
+	}
+	if changed, err := d.SettleTodoWork(ctx, id, &current); changed || err != nil {
+		t.Fatalf("idempotent settle = %t, %v; want false, nil", changed, err)
+	}
 }

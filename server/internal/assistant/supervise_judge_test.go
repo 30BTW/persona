@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -486,6 +487,109 @@ func TestSupervisedJudgeCodexQuotaAndRateLimitShortCircuitRetries(t *testing.T) 
 			n := entryLine(f.notices()[0])
 			if !strings.Contains(n, "signal=unjudged") || strings.Contains(n, "自动重判") {
 				t.Fatalf("expected immediate unjudged without exhausted-retry label, got:\n%s", n)
+			}
+		})
+	}
+}
+
+type settleTrackStore struct {
+	*profileTaskStore
+	mu      sync.Mutex
+	running map[string]bool
+	settled []string
+}
+
+func newSettleTrackStore() *settleTrackStore {
+	return &settleTrackStore{
+		profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+		running:          make(map[string]bool),
+	}
+}
+
+func (s *settleTrackStore) StartTodoWork(_ context.Context, id string) error {
+	s.mu.Lock()
+	s.running[id] = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *settleTrackStore) SettleTodoWork(_ context.Context, id string, _ *db.TodoRun) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settled = append(s.settled, id)
+	was := s.running[id]
+	s.running[id] = false
+	return was, nil
+}
+
+func (s *settleTrackStore) settledIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.settled...)
+}
+
+func TestReportingTaskOpenStopSettlesCanonicalExecution(t *testing.T) {
+	st := newSettleTrackStore()
+	f := newFakeHub()
+	f.sessions["box"] = nil
+	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, Options{})
+	ctx := t.Context()
+	s.markReporter(ctx, "server", "reporter1")
+
+	args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Audit the library tags"}`)
+	if _, err := s.runTool(ctx, "server", "reporter1", "agent_start", args); err != nil {
+		t.Fatal(err)
+	}
+	todo := onlyTodo(s)
+	if err := st.StartTodoWork(ctx, todo.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: todo.Agents[0].SessionID, Status: proto.StatusDone, State: proto.StateIdle})
+	s.applyTaskDone(ctx, todo, time.Now(), true, taskDoneCheck{Verdict: verdictNotDone, Reason: "More checks pending"}, nil)
+
+	if got := st.settledIDs(); len(got) != 1 || got[0] != todo.ID {
+		t.Fatalf("settled ids = %v, want [%s]", got, todo.ID)
+	}
+}
+
+func TestSupervisedStoppedSettlesCanonicalExecution(t *testing.T) {
+	unconfiguredErr := func() error {
+		_, err := ai.New(ai.Config{}).Chat(context.Background(), ai.Request{})
+		return err
+	}()
+	for _, tc := range []struct {
+		name       string
+		check      taskDoneCheck
+		err        error
+		outage     bool
+		wantSettle bool
+	}{
+		{name: "not_done", check: taskDoneCheck{Verdict: verdictNotDone, Reason: "checks incomplete"}, wantSettle: true},
+		{name: "non_outage_unsure", check: taskDoneCheck{Verdict: verdictUnsure, Reason: "ambiguous result"}, wantSettle: true},
+		{name: "unconfigured_judge", check: taskDoneCheck{}, err: unconfiguredErr, wantSettle: true},
+		{name: "outage_unsure_stays_running", check: taskDoneCheck{Verdict: verdictUnsure, Reason: "no reply", reasonKey: checkReasonNoReply}, outage: true, wantSettle: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newSettleTrackStore()
+			s, f, todo := newSupervisedServiceOn(t, st)
+			ctx := t.Context()
+			if err := st.StartTodoWork(ctx, todo.ID); err != nil {
+				t.Fatal(err)
+			}
+			sess := proto.Session{MachineID: "box", SessionID: todo.Agents[0].SessionID, Status: proto.StatusDone, State: proto.StateIdle}
+			if tc.outage {
+				sess.TurnError = "503 Service Unavailable: no eligible upstream account"
+				sess.TurnErrorCode = proto.TurnErrorUpstreamUnavailable
+			}
+			f.setSessions("box", sess)
+			s.superviseJudged(ctx, todoNow(s, todo.ID), time.Now(), tc.check, tc.err)
+
+			got := st.settledIDs()
+			if tc.wantSettle && (len(got) != 1 || got[0] != todo.ID) {
+				t.Fatalf("settled ids after %s = %v, want [%s]", tc.name, got, todo.ID)
+			}
+			if !tc.wantSettle && len(got) != 0 {
+				t.Fatalf("settled ids after %s = %v, want none", tc.name, got)
 			}
 		})
 	}
