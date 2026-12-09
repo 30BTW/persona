@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -11,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,7 +23,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 		if lang != "" {
 			h["Accept-Language"] = []string{lang}
 		}
-		res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: "GET", Path: path, Header: h}, s.lang)
+		res, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{Method: "GET", Path: path, Header: h}, s.host.Lang)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +39,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 			t.Fatalf("%q: %d %s", c.lang, res.Status, res.Body)
 		}
 		var out struct {
-			Purposes []models.ModelPurpose `json:"purposes"`
+			Purposes []ModelPurpose `json:"purposes"`
 		}
 		if err := json.Unmarshal(res.Body, &out); err != nil {
 			t.Fatal(err)
@@ -52,7 +49,7 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 			t.Fatalf("%q: %+v", c.lang, p)
 		}
 		var detail struct {
-			Purpose models.ModelPurpose `json:"purpose"`
+			Purpose ModelPurpose `json:"purpose"`
 		}
 		if err := json.Unmarshal(get("/api/v1/model-config/purposes/translate", c.lang).Body, &detail); err != nil {
 			t.Fatal(err)
@@ -72,11 +69,11 @@ func TestModelConfigSpeaksTheRequestLanguage(t *testing.T) {
 		}
 	}
 
-	err := models.LauncherInput{Name: "x", Kind: "nope"}.Check()
+	err := LauncherInput{Name: "x", Kind: "nope"}.Check()
 	if err.Error() != "接入类型不支持" || i18n.Localize(err, i18n.En) != "Unsupported connection type" || i18n.Localize(err, i18n.Ja) != "対応していない接続の種類です" {
 		t.Errorf("launcher check: %q / %q", err, i18n.Localize(err, i18n.En))
 	}
-	err = models.LauncherInput{Name: "ok", BaseURL: "https://example.com", Model: "m", Args: []string{"x"}}.Check()
+	err = LauncherInput{Name: "ok", BaseURL: "https://example.com", Model: "m", Args: []string{"x"}}.Check()
 	if err.Error() != `额外参数 "x" 要以 - 开头` || i18n.Localize(err, i18n.En) != `Extra argument "x" must start with -` {
 		t.Errorf("launcher args: %q / %q", err, i18n.Localize(err, i18n.En))
 	}
@@ -95,8 +92,8 @@ func TestProviderTestSpeaksTheRequestLanguage(t *testing.T) {
 		if lang != "" {
 			header["Accept-Language"] = []string{lang}
 		}
-		res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: "POST", Path: "/api/v1/launchers/test", Header: header,
-			Body: []byte(`{"base_url":"` + gw.URL + `","api_key":"` + fakeKey + `","model":"m"}`)}, s.lang)
+		res, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{Method: "POST", Path: "/api/v1/launchers/test", Header: header,
+			Body: []byte(`{"base_url":"` + gw.URL + `","api_key":"` + fakeKey + `","model":"m"}`)}, s.host.Lang)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,14 +134,14 @@ func TestAntigravityLauncherRolesSpeakTheRequestLanguage(t *testing.T) {
 			if tc.locale != "" {
 				header["Accept-Language"] = []string{tc.locale}
 			}
-			res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{
+			res, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{
 				Method: "GET", Path: "/api/v1/launchers/agy", Header: header,
-			}, s.lang)
+			}, s.host.Lang)
 			if err != nil || res.Status != http.StatusOK {
 				t.Fatalf("discovered=%v locale=%q: %d %s %v", discovered, tc.locale, res.Status, res.Body, err)
 			}
 			var out struct {
-				Launcher models.LauncherView `json:"launcher"`
+				Launcher LauncherView `json:"launcher"`
 			}
 			if err := json.Unmarshal(res.Body, &out); err != nil {
 				t.Fatal(err)

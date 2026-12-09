@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"encoding/json"
@@ -11,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -49,7 +46,7 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 					f.mu.Lock()
 					f.hello.Assistant.MachineID = "a"
 					f.hello.Assistant.Machines = []string{"a", "b"}
-					f.devices = []Device{{ID: "a"}, {ID: "b", Online: !tt.allOffline, Reachable: !tt.allOffline}}
+					f.devices = []assistantwire.Device{{ID: "a"}, {ID: "b", Online: !tt.allOffline, Reachable: !tt.allOffline}}
 					f.sessions["a"], f.sessions["b"] = nil, nil
 					f.offline["a"], f.offline["b"] = true, tt.allOffline
 					f.launcherList = []proto.Launcher{{Name: "work", Source: "zshrc", Agent: "claude"}}
@@ -59,8 +56,8 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 						f.mu.Lock()
 						f.launcherList = []proto.Launcher{}
 						f.mu.Unlock()
-						putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "default"}})
-					} else if err := st.PutSetting(ctx, models.LaunchersZshrcKey, map[string][]proto.Launcher{
+						putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "work", Model: "default"}})
+					} else if err := st.PutSetting(ctx, LaunchersZshrcKey, map[string][]proto.Launcher{
 						"a": {{Name: "work", Source: "zshrc", Agent: "claude"}},
 						"b": {{Name: "work", Source: "zshrc", Agent: "claude"}},
 					}); err != nil {
@@ -83,20 +80,20 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 					if purpose == "" {
 						purpose = "agent.new"
 					}
-					binding := ModelBinding{Provider: "launcher.work", Model: "selected"}
+					binding := assistantwire.ModelBinding{Provider: "launcher.work", Model: "selected"}
 					if tt.invalid {
 						binding.Model = "invalid"
 					}
 					patch := map[string]any{"revision": 0, "provider": binding.Provider, "model": binding.Model}
 					if tt.effortOnly {
-						if err := st.PutSetting(ctx, models.ModelRecordKey(purpose), models.ModelRecord{Binding: binding}); err != nil {
+						if err := st.PutSetting(ctx, ModelRecordKey(purpose), ModelRecord{Binding: binding}); err != nil {
 							t.Fatal(err)
 						}
 						binding.Effort = "high"
 						patch = map[string]any{"revision": 0, "effort": "high"}
 					}
 					// Warm the catalog before the write snapshot: launcher discovery may persist reports.
-					providers := s.models().ModelProviders(ctx)
+					providers := s.ModelProviders(ctx)
 					for _, p := range providers {
 						if p.ID == binding.Provider && !tt.managed && !slices.Equal(p.Machines, []string{"a", "b"}) {
 							t.Fatalf("fixture lost offline-first provider ordering: %v", p.Machines)
@@ -110,9 +107,9 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 						}
 					}
 					if profile {
-						storeProfiles(t, st, models.ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]ModelBinding{purpose: binding}})
+						storeProfiles(t, st, ModelProfile{ID: "selected", Name: "Selected", Purposes: map[string]assistantwire.ModelBinding{purpose: binding}})
 					}
-					before, puts := profileStoreSnapshot(st.memStore)
+					before, puts := profileStoreSnapshot(st)
 					body, err := json.Marshal(patch)
 					if err != nil {
 						t.Fatal(err)
@@ -146,12 +143,12 @@ func TestModelValidationOnlineMachine(t *testing.T) {
 						t.Errorf("model checks %v, want %v", checked, wantChecked)
 					}
 					if tt.wantError {
-						requireProfileStoreUnchanged(t, st.memStore, before, puts)
-					} else if got, err := s.models().ModelRecord(ctx, purpose); err != nil || got.Binding != binding || got.Revision != 1 {
+						requireProfileStoreUnchanged(t, st, before, puts)
+					} else if got, err := s.ModelRecord(ctx, purpose); err != nil || got.Binding != binding || got.Revision != 1 {
 						t.Errorf("saved binding: %+v, %v; want %+v at revision 1", got, err, binding)
 					}
 					if profile {
-						state, err := s.models().ReadModelProfileState(ctx)
+						state, err := s.ReadModelProfileState(ctx)
 						if err != nil || (!tt.wantError && state.Active != "selected") || (tt.wantError && state.Active != "") {
 							t.Errorf("profile state: %+v %v", state, err)
 						}

@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,14 +24,19 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
@@ -66,6 +75,8 @@ type serviceHost struct {
 	managed      map[string][]proto.ManagedLauncher
 	calls        []assistantwire.DeviceCall
 	nodes        map[string]nodeAnswer
+	// offline are the machines whose nodes the test has answer offline (its own answers read it).
+	offline map[string]bool
 	// The hub's plugins app: the launcher presets and the extensions granted models.
 	presets   []LauncherPreset
 	modelExts []assistantwire.ModelExtension
@@ -78,7 +89,8 @@ type nodeAnswer func(device string, params json.RawMessage) (any, error)
 
 // newFakeHub is the root's fake hub, with no machine yet: the host before a component is made on it.
 func newFakeHub() *serviceHost {
-	return &serviceHost{mux: http.NewServeMux(), sessions: map[string][]proto.Session{}, managed: map[string][]proto.ManagedLauncher{}}
+	return &serviceHost{mux: http.NewServeMux(), sessions: map[string][]proto.Session{}, managed: map[string][]proto.ManagedLauncher{},
+		offline: map[string]bool{}}
 }
 
 // withMachine adds the assistant's machine "server" (no sessions yet).
@@ -95,9 +107,7 @@ func newServiceOn(t *testing.T, f *serviceHost, st platform.Store) *Component {
 	t.Helper()
 	f.FakeBase = platformtest.NewBase(t)
 	f.SetStore(st)
-	if !f.ownModels && f.hello.Models.AI.BaseURL == "" {
-		f.hello.Models.AI = fakeModel(t)
-	}
+	f.fakeModel(t)
 	c := New(f)
 	f.c = c
 	c.SetModelsSecret(secretkey.NewWithFallback(""))
@@ -196,12 +206,18 @@ func importTestHub(t *testing.T, aliases []ZshrcAlias, err error) (*Component, h
 	return s, f
 }
 
-// fakeModel is the model the root's fake hub gives a hello whose test does not set its models (fakeHub.fakeModel): a
-// Messages API that answers with empty text, as the root's answers a call no test arranged an answer for. The moved
-// tests only need the hello to name a model: none of them calls it (the root's fake fails a JSON-only judge prompt
-// instead; a test that asks one moves with that answer added here).
-func fakeModel(t *testing.T) ai.Config {
+// fakeModel gives the hello the root fake hub's model unless the test set its models (fakeHub.fakeModel): a Messages
+// API that answers with empty text, as the root's answers a call no test arranged an answer for, under a key of its
+// own (ai shares a quota hold by address and credential, and a recycled test port belongs to a new fixture). The
+// moved tests only need the hello to name a model: none of them asks it anything (the root's fake fails a JSON-only
+// judge prompt instead; a test that asks one moves with that answer added here).
+func (h *serviceHost) fakeModel(t *testing.T) {
 	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ownModels || h.hello.Models.AI.BaseURL != "" {
+		return
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/" { // a node's port probe, not this test's client
 			http.NotFound(w, r)
@@ -211,10 +227,12 @@ func fakeModel(t *testing.T) ai.Config {
 	}))
 	t.Cleanup(srv.Close)
 	key := filepath.Join(t.TempDir(), "key")
-	if err := os.WriteFile(key, []byte(fmt.Sprintf("%x", time.Now().UnixNano())), 0o600); err != nil {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	if err := os.WriteFile(key, []byte(hex.EncodeToString(b)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return ai.Config{BaseURL: srv.URL, APIKeyFile: key, Model: "fake"}
+	h.hello.Models.AI = ai.Config{BaseURL: srv.URL, APIKeyFile: key, Model: "fake"}
 }
 
 // ServeHTTP serves the component's routes, as the root's Service serves them among its own.
@@ -354,6 +372,16 @@ func (h *serviceHost) deviceCall(_ context.Context, p assistantwire.DeviceCall) 
 		return nil, errors.New("unknown method claude.auth_status")
 	}
 	return json.RawMessage(`{}`), nil
+}
+
+// answerNode has the machines' nodes answer method with answer (fakeHub.answerNode).
+func (h *serviceHost) answerNode(method string, answer nodeAnswer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.nodes == nil {
+		h.nodes = map[string]nodeAnswer{}
+	}
+	h.nodes[method] = answer
 }
 
 // launcherAgent is the agent a launcher the fake hub's nodes list starts, by its name.
@@ -569,6 +597,173 @@ func launcherTestService(t *testing.T) (*Component, http.Handler) {
 	return s, h
 }
 
+// modelRequest is the root's modelRequest: method on the model configuration, or on its purpose id.
+func modelRequest(s *Component, method, id, body string) *httptest.ResponseRecorder {
+	path := "/api/v1/model-config"
+	if id != "" {
+		path += "/purposes/" + id
+	}
+	r := httptest.NewRecorder()
+	s.host.(*serviceHost).ServeHTTP(r, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return r
+}
+
+// request is the root's request (testkit_fleet's serve): method on path as the app asks it.
+func request(s *Component, method, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set(feedwindow.Header, feedwindow.Feature) // testkit_todo's asApp
+	w := httptest.NewRecorder()
+	s.host.(*serviceHost).ServeHTTP(w, r)
+	return w
+}
+
+// purposeOf is the root's purposeOf: the purpose id as the model configuration route answers it.
+func purposeOf(t *testing.T, s *Component, id string) ModelPurpose {
+	t.Helper()
+	r := modelRequest(s, "GET", id, "")
+	if r.Code != 200 {
+		t.Fatalf("%s: %d %s", id, r.Code, r.Body.String())
+	}
+	var out struct {
+		Purpose ModelPurpose `json:"purpose"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Purpose
+}
+
+// modelRecordOf is what s's model configuration has purpose set to.
+func modelRecordOf(t *testing.T, s *Component, purpose string) ModelRecord {
+	t.Helper()
+	r, err := s.ModelRecord(context.Background(), purpose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// setModel sets purpose to b in s's model configuration.
+func setModel(t *testing.T, s *Component, purpose string, b assistantwire.ModelBinding) {
+	t.Helper()
+	r := modelRecordOf(t, s, purpose)
+	if err := s.SaveModel(context.Background(), purpose, ModelRecord{Revision: r.Revision, Binding: b}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rpcCode(err error) string {
+	var re *rpc.Error
+	if errors.As(err, &re) {
+		return re.Code
+	}
+	return ""
+}
+
+func storeProfiles(t *testing.T, st *platformtest.MemStore, profiles ...ModelProfile) {
+	t.Helper()
+	if err := st.PutSetting(context.Background(), ModelProfilesKey, ModelProfiles{Revision: 1, Profiles: profiles}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func profileStoreSnapshot(st *platformtest.MemStore) (map[string][]byte, int) {
+	return maps.Clone(st.RawPrefix("")), st.Puts()
+}
+
+func requireProfileStoreUnchanged(t *testing.T, st *platformtest.MemStore, values map[string][]byte, puts int) {
+	t.Helper()
+	got, n := profileStoreSnapshot(st)
+	if !reflect.DeepEqual(got, values) || n != puts {
+		t.Fatalf("failed or no-op operation changed stored settings: writes %d -> %d", puts, n)
+	}
+}
+
+func providerSettings(st *platformtest.MemStore) (map[string][]byte, int) {
+	result := maps.Clone(st.RawPrefix(""))
+	for key, value := range result {
+		result[key] = bytes.Clone(value)
+	}
+	return result, st.Puts()
+}
+
+// withRequestLang is the root's withRequestLang: r with its Accept-Language in its context.
+func withRequestLang(r *http.Request) *http.Request {
+	if l := i18n.FromRequest(r); l != "" {
+		return r.WithContext(i18n.With(r.Context(), l))
+	}
+	return r
+}
+
+// serveHTTP is the root's serveHTTP (bus.go): an app's request the hub relayed (http.request), answered by h's
+// routes, an error that is an i18n.Message in the request's language, else in fallback's (the user's).
+func serveHTTP(ctx context.Context, h http.Handler, p assistantwire.HTTPRequest, fallback func(context.Context) i18n.Lang) (assistantwire.HTTPResponse, error) {
+	target := p.Path
+	if p.Query != "" {
+		target += "?" + p.Query
+	}
+	ctx = p.WithContext(ctx)
+	r, err := http.NewRequestWithContext(ctx, p.Method, target, bytes.NewReader(p.Body))
+	if err != nil {
+		return assistantwire.HTTPResponse{}, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
+	}
+	r.Header = p.CanonicalHeader()
+	r.ContentLength = int64(len(p.Body))
+	if len(p.Body) > 0 {
+		r.Body = reqbody.NewRelayed(p.Body)
+	}
+	r = withRequestLang(r)
+	w := &relayRecorder{header: http.Header{}, lang: func() i18n.Lang {
+		if l := i18n.FromRequest(r); l != "" {
+			return l
+		}
+		if fallback != nil {
+			return fallback(ctx)
+		}
+		return ""
+	}}
+	h.ServeHTTP(w, r)
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, AssistantShareAuthority: w.assistantShareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}.WithBodyGzip(p.AcceptBodyGzip), nil
+}
+
+// relayRecorder is the root's recorder (bus.go): a response kept to send back whole.
+type relayRecorder struct {
+	shareAuthority          *devicewire.ShareAuthority
+	assistantShareAuthority *devicewire.AssistantShareAuthority
+	header                  http.Header
+	status                  int
+	body                    bytes.Buffer
+	lang                    func() i18n.Lang
+}
+
+func (w *relayRecorder) Lang() i18n.Lang {
+	if w.lang == nil {
+		return ""
+	}
+	return w.lang()
+}
+
+func (w *relayRecorder) SetShareAuthority(a devicewire.ShareAuthority) { w.shareAuthority = &a }
+func (w *relayRecorder) SetAssistantShareAuthority(a devicewire.AssistantShareAuthority) {
+	w.assistantShareAuthority = &a
+}
+func (w *relayRecorder) Header() http.Header { return w.header }
+func (w *relayRecorder) Grow(n int)          { w.body.Grow(n) }
+func (w *relayRecorder) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.body.Write(p)
+}
+func (w *relayRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
 const fakeKey = "sk-test-probe-0123456789"
 
 func launcherCall(t *testing.T, mux http.Handler, method, path, body string) (int, string) {
@@ -615,21 +810,6 @@ func interceptProbe(t *testing.T, f probeRoundTrip) {
 
 func probeResponse(r *http.Request, status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}
-}
-
-func completeAs(s *Component, ext, params string) (assistantwire.ModelCompleteResult, error) {
-	raw, _ := json.Marshal(assistantwire.ExtensionComplete{Extension: ext, Params: json.RawMessage(params)})
-	out, ok, err := s.ModelsRequest(context.Background(), assistantwire.MethodModelsExtensionComplete, raw)
-	var res assistantwire.ModelCompleteResult
-	if !ok {
-		return res, errors.New("not answered")
-	}
-	if err != nil {
-		return res, err
-	}
-	b, _ := json.Marshal(out)
-	_ = json.Unmarshal(b, &res)
-	return res, nil
 }
 
 // jsonText is v as JSON text (the root's inbox_group.go).

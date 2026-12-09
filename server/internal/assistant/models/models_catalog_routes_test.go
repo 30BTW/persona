@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -10,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -91,7 +88,7 @@ func TestCatalogLookupInheritsAGeneration(t *testing.T) {
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
-	if !reflect.DeepEqual(got[0], models.EnrichModel(proto.ProviderModel{ID: "glm-5.4"})) {
+	if !reflect.DeepEqual(got[0], EnrichModel(proto.ProviderModel{ID: "glm-5.4"})) {
 		t.Fatalf("not discovery's lookup: %+v", got[0])
 	}
 	_, raw := launcherCall(t, mux, "POST", catalogPath, catalogIDs("glm-5.4"))
@@ -131,14 +128,14 @@ func TestCatalogLookupEmptyIsAList(t *testing.T) {
 // message in the request's language.
 func TestCatalogLookupRejects(t *testing.T) {
 	s, mux := launcherTestService(t)
-	many := make([]string, models.CatalogLookupMaxIDs)
+	many := make([]string, CatalogLookupMaxIDs)
 	for i := range many {
 		many[i] = "claude-opus-5-5"
 	}
 	if got := catalogModels(t, mux, catalogIDs(many...)); len(got) != 1 {
 		t.Fatalf("%d ids: %+v", len(many), got)
 	}
-	long := strings.Repeat("a", models.CatalogLookupMaxIDLen)
+	long := strings.Repeat("a", CatalogLookupMaxIDLen)
 	if got := catalogModels(t, mux, catalogIDs("  "+long+"  ")); len(got) != 0 {
 		t.Fatalf("a %d-byte id: %+v", len(long), got)
 	}
@@ -165,7 +162,7 @@ func TestCatalogLookupRejects(t *testing.T) {
 		if c.lang != "" {
 			h["Accept-Language"] = []string{c.lang}
 		}
-		res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: "POST", Path: catalogPath, Header: h, Body: []byte(c.body)}, s.lang)
+		res, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{Method: "POST", Path: catalogPath, Header: h, Body: []byte(c.body)}, s.host.Lang)
 		if err != nil {
 			t.Fatal(err)
 		}

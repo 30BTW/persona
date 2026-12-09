@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"encoding/json"
@@ -13,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -24,11 +21,11 @@ import (
 // candidateGateways gives each model in behaviours a provider of its own (gw-<model>, a direct API one offering only
 // that model) behind a fake Messages API: "fail" answers 400, "slow" answers after the call gave up, "empty" with no
 // text, anything else with that text. It returns the models each gateway was asked for, in order.
-func candidateGateways(t *testing.T, s *Service, behaviours map[string]string) func() []string {
+func candidateGateways(t *testing.T, s *Component, behaviours map[string]string) func() []string {
 	t.Helper()
 	var mu sync.Mutex
 	var asked []string
-	var list []models.StoredLauncher
+	var list []StoredLauncher
 	names := make([]string, 0, len(behaviours))
 	for m := range behaviours {
 		names = append(names, m)
@@ -65,11 +62,11 @@ func candidateGateways(t *testing.T, s *Service, behaviours map[string]string) f
 			})
 		}))
 		t.Cleanup(srv.Close)
-		key, err := s.models().SealKey("synthetic-key")
+		key, err := s.SealKey("synthetic-key")
 		if err != nil {
 			t.Fatal(err)
 		}
-		list = append(list, models.StoredLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{
+		list = append(list, StoredLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{
 			Name: "gw-" + model, Kind: "api", BaseURL: srv.URL, Model: "other-" + model,
 			Models: []proto.ProviderModel{{ID: model}},
 		}})
@@ -274,11 +271,11 @@ func TestExtensionCandidateEditorReadsExactChoices(t *testing.T) {
 	s, _, _ := extensionModelService(t, "kb answer")
 	candidateGateways(t, s, map[string]string{"unit-model": "ok"})
 	// These are managed connections, but none can serve a direct candidate.
-	providers := s.models().StoredLaunchers(t.Context())
+	providers := s.StoredLaunchers(t.Context())
 	providers = append(providers,
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "no-key", Kind: "api", BaseURL: "https://unused.invalid"}},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "no-address", Kind: "api"}, KeySealed: providers[0].KeySealed},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cli-only", Agent: "codex"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "no-key", Kind: "api", BaseURL: "https://unused.invalid"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "no-address", Kind: "api"}, KeySealed: providers[0].KeySealed},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cli-only", Agent: "codex"}},
 	)
 	putLaunchers(t, s, providers...)
 	const id = "extension.kb-curator"
@@ -343,8 +340,8 @@ func TestExtensionCandidateEditorReadsExactChoices(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/v1/model-config/purposes/"+id, nil)
 			req.Header.Set("Accept-Language", tc.lang)
 			rec := httptest.NewRecorder()
-			s.ServeHTTP(rec, withRequestLang(req))
-			var out struct{ Purpose models.ModelPurpose }
+			s.host.(*serviceHost).ServeHTTP(rec, withRequestLang(req))
+			var out struct{ Purpose ModelPurpose }
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Purpose.Candidates == nil {
 				t.Fatal(rec.Code, rec.Body.String())
 			}
@@ -399,7 +396,7 @@ func TestModelSingleCandidateFailsWithItsOwnCode(t *testing.T) {
 // servingGateway is a provider named name (a keyed Messages launcher) whose fake API answers "<name> served <model>"
 // for any model but "missing" (400), listing listed (none: no models list) with def as its default. asked has the
 // models it was asked for.
-func servingGateway(t *testing.T, s *Service, name, def string, listed ...string) (models.StoredLauncher, func() []string) {
+func servingGateway(t *testing.T, s *Component, name, def string, listed ...string) (StoredLauncher, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var asked []string
@@ -426,11 +423,11 @@ func servingGateway(t *testing.T, s *Service, name, def string, listed ...string
 		})
 	}))
 	t.Cleanup(srv.Close)
-	key, err := s.models().SealKey("synthetic-key")
+	key, err := s.SealKey("synthetic-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := models.StoredLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{Name: name, BaseURL: srv.URL, Model: def}}
+	l := StoredLauncher{KeySealed: key, ManagedLauncher: proto.ManagedLauncher{Name: name, BaseURL: srv.URL, Model: def}}
 	for _, m := range listed {
 		l.Models = append(l.Models, proto.ProviderModel{ID: m})
 	}
