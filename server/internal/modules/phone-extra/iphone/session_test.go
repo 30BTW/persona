@@ -976,3 +976,130 @@ func TestConnectClearsStaleErrorOnParkedSessionAndWakesBackoff(t *testing.T) {
 		}
 	})
 }
+
+func TestRoundTripDoesNotDropLiveAnswerAfterStaleReplies(t *testing.T) {
+	m, p := testManager(t, Record{Address: "192.0.2.5:49152"})
+
+	// Bring up the resident link first.
+	if _, err := m.Call(context.Background(), testUDID, "device_info", nil); err != nil {
+		t.Fatalf("initial device_info: %v", err)
+	}
+	s := m.session(testUDID)
+	s.mu.Lock()
+	c := s.cur
+	s.mu.Unlock()
+	if c == nil {
+		t.Fatal("expected connected session")
+	}
+
+	// Simulate 4 earlier calls that timed out while the bridge held their replies.
+	var (
+		staleMu   sync.Mutex
+		staleReqs []request
+		staleLink *fakeLink
+		gotReq    = make(chan struct{}, 4)
+	)
+	p.mu.Lock()
+	p.handler = func(l *fakeLink, r request) {
+		staleMu.Lock()
+		staleLink = l
+		staleReqs = append(staleReqs, r)
+		staleMu.Unlock()
+		gotReq <- struct{}{}
+	}
+	p.mu.Unlock()
+
+	for i := range cap(c.answers) {
+		cctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.Call(cctx, testUDID, "tap", json.RawMessage(`{}`))
+			done <- err
+		}()
+		select {
+		case <-gotReq:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatalf("stale call %d did not reach fakeLink", i)
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if Code(err) != CodeUncertain {
+				t.Fatalf("canceled tap %d: err=%v, want %s", i, err, CodeUncertain)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("stale call %d did not return after cancel", i)
+		}
+	}
+
+	// All 4 late answers arrive while no call is waiting, filling c.answers completely.
+	staleMu.Lock()
+	for _, r := range staleReqs {
+		staleLink.answer(r, `{"stale":true}`)
+	}
+	staleMu.Unlock()
+	waitFor(t, func() bool { return len(c.answers) == cap(c.answers) })
+
+	// Next call's reply arrives immediately during Send, before waitAnswer runs.
+	// Push a trailing event and wait until startConn reads it so the reply has already passed through startConn.
+	p.mu.Lock()
+	p.handler = func(l *fakeLink, r request) {
+		l.answer(r, `{"tapped":true}`)
+		l.push([]byte(`{"event":"ping"}`))
+		waitFor(t, func() bool { return len(l.lines) == 0 })
+	}
+	p.mu.Unlock()
+
+	callCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	got, err := m.Call(callCtx, testUDID, "tap", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("live tap after stale replies failed: %v", err)
+	}
+	if string(got) != `{"tapped":true}` {
+		t.Fatalf("live tap result = %s, want {\"tapped\":true}", got)
+	}
+
+	// Even if a burst of stale replies arrives right after Send (before the live reply) and exceeds
+	// c.answers capacity, startConn must evict the oldest unread reply rather than dropping the live one.
+	p.mu.Lock()
+	p.handler = func(l *fakeLink, r request) {
+		for _, sr := range staleReqs {
+			l.answer(sr, `{"burst":true}`)
+		}
+		l.answer(r, `{"after_burst":true}`)
+		l.push([]byte(`{"event":"ping"}`))
+		waitFor(t, func() bool { return len(l.lines) == 0 })
+	}
+	p.mu.Unlock()
+
+	callCtx2, cancel2 := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel2()
+	got, err = m.Call(callCtx2, testUDID, "tap", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("live tap after post-send stale burst failed: %v", err)
+	}
+	if string(got) != `{"after_burst":true}` {
+		t.Fatalf("live tap after burst result = %s, want {\"after_burst\":true}", got)
+	}
+}
+
+func TestDrainAnswersReturnsOnClosedChannel(t *testing.T) {
+	ch := make(chan []byte, 2)
+	ch <- []byte(`{"id":"1"}`)
+	close(ch)
+	done := make(chan struct{})
+	go func() {
+		drainAnswers(ch)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("drainAnswers hung on closed channel")
+	}
+	if len(ch) != 0 {
+		t.Fatalf("remaining buffered answers = %d, want 0", len(ch))
+	}
+}

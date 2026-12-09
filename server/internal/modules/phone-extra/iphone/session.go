@@ -445,7 +445,17 @@ func startConn(link Link, st stamp) *conn {
 			}
 			select {
 			case c.answers <- line:
-			default: // nobody is waiting (the call timed out); the next call skips it by its id anyway
+			default:
+				// Buffer full of unconsumed late answers from timed-out calls: evict the oldest entry so a live
+				// reply is never dropped in favor of stale ones.
+				select {
+				case <-c.answers:
+				default:
+				}
+				select {
+				case c.answers <- line:
+				default:
+				}
 			}
 		}
 	}()
@@ -752,11 +762,26 @@ func (s *session) roundTrip(ctx context.Context, c *conn, op string, args json.R
 	if err != nil {
 		return nil, err
 	}
+	// s.turn serializes calls on c, so any answer already queued before Send belongs to an earlier timed-out call.
+	drainAnswers(c.answers)
 	if err := c.link.Send(ctx, line); err != nil {
 		c.link.Close()
 		return nil, fmt.Errorf("%w: %v", errNotSent, err)
 	}
 	return waitAnswer(ctx, c, id)
+}
+
+func drainAnswers(ch <-chan []byte) {
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
 }
 
 // waitAnswer waits for the answer with id: its result, its *Error, errLinkLost, or ctx's error.
