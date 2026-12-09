@@ -715,10 +715,14 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
 - **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the bridge's session's ceiling allows only for threads at approval-required; a
   thread above it is stopped with a full-access session signed in for that stop (`Persona stop <id>`) and revoked after it, as an answer
   is (above); measured on T3 Code 0.1.11, the bridge's own session is refused there (`runtime_mode_escalation_denied`). A stop whose
-  sign-in fails is refused with a line saying to stop the thread in T3 Code. Closing archives the thread.
+  sign-in fails is refused with a line saying to stop the thread in T3 Code. Closing archives the thread (`t3_thread_organize`), which
+  the same ceiling holds to threads at approval-required: a thread above it, every thread Persona starts in T3 Code's default full
+  access among them, is archived with a full-access session signed in for that close (`Persona close <id>`) and revoked after it, and
+  a close whose sign-in fails is refused with a line saying to archive the thread in T3 Code. Before, the bridge's own session was
+  refused there and the close failed.
 - **Tokens**: every token stays on this computer, in the node's memory: the bridge's own session, issued with the t3 command line and
   revoked when the bridge stops (the engine is switched away from T3 Code, the node stops), and each full-access session, signed in on
-  the loopback origin for one message with pictures, start, answer, stop, steer, rename or title request and revoked right after it, found by its name in
+  the loopback origin for one message with pictures, start, answer, stop, steer, rename, title or close request and revoked right after it, found by its name in
   `t3 auth session list`. None is written to disk or sent to the hub. A full-access session a node that died left behind is listed in
   T3 Code's Settings › Sharing & access under its name.
 - **Not supported**: answering approvals (T3 Code's MCP tools cannot; they show as Needs you and are answered in T3 Code), changing a

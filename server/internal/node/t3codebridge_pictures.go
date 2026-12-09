@@ -120,7 +120,7 @@ func (b *t3codeBridge) launchPictures(ctx context.Context, p t3codeProject, text
 }
 
 // withFullAccess signs in at full access for what (its session's name says it: "pictures", "start", "answer", "stop",
-// "steer", "rename", "title") and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
+// "steer", "rename", "title", "close") and hands the session to do; the session is revoked however it ends. A sign-in that fails is a *t3codeSignInError.
 func (b *t3codeBridge) withFullAccess(ctx context.Context, what string, do func(m *t3codeMCP) error) error {
 	fa, err := b.signInFullAccess(ctx, what)
 	if err != nil {

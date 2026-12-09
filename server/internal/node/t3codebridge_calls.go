@@ -113,7 +113,15 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 		}
 		return ok, nil
 	case "session.close":
-		if err := b.mcp.call(ctx, "t3_thread_organize", map[string]any{"threadId": threadID, "action": "archive"}, nil); err != nil {
+		// Closing archives the thread: above the bridge's ceiling, with a full-access session signed in for this close
+		// (actOnThread), as a stop is. T3 Code refuses the bridge's own session there (runtime_mode_escalation_denied).
+		err := b.actOnThread(ctx, threadID, "close", "t3_thread_organize", map[string]any{"threadId": threadID, "action": "archive"}, nil)
+		var signIn *t3codeSignInError
+		if errors.As(err, &signIn) || t3codeEscalationDenied(err) {
+			b.logf("t3code bridge: closing thread %s: %v", threadID, err)
+			return nil, &rpc.Error{Code: "unsupported", Message: "unsupported: 这个线程的权限比 Persona 拿到的高，请在 T3 Code 里归档它"}
+		}
+		if err != nil {
 			return nil, err
 		}
 		b.wakeSoon()

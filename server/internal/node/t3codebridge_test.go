@@ -386,8 +386,22 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		writeT3Tool(w, msg.ID, map[string]any{"threadId": tid, "runId": "run-2", "status": "interrupt_requested"})
 	case "t3_thread_organize":
+		tid, _ := args["threadId"].(string)
 		f.mu.Lock()
-		f.archived = append(f.archived, fmt.Sprint(args["threadId"], " ", args["action"]))
+		threads := f.threads
+		if threads == nil {
+			threads = t3codeFakeThreads()
+		}
+		mode := f.started[tid]
+		if i := slices.IndexFunc(threads, func(th map[string]any) bool { return th["threadId"] == tid }); i >= 0 {
+			mode = fmt.Sprint(threads[i]["runtimeMode"])
+		}
+		if mode != "" && !fullAccess && !t3codeWithinCeiling(mode) { // as T3 Code 0.1.11: not above the caller's ceiling
+			f.mu.Unlock()
+			writeT3Failure(w, msg.ID, "runtime_mode_escalation_denied", "Thread "+tid+" runs in "+mode+"/default, above this caller's approval-required/default limit.")
+			return
+		}
+		f.archived = append(f.archived, fmt.Sprint(tid, " ", args["action"]))
 		f.mu.Unlock()
 		writeT3Tool(w, msg.ID, map[string]any{"sequence": 1})
 	case "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "t3_thread_launch":
