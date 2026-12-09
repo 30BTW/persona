@@ -801,11 +801,8 @@ func (j *job) pump() {
 		}
 		stop := ss.end(end)
 		if ss.sentTo < stop {
-			at := j.ring.from(ss.sentTo)
-			if ss.ask.speakers {
-				at = min(j.ring.at, at) // a hole is held: only audio dropped from the ring is lost
-			}
-			if ss.sentTo < at { // fell further behind than the ring holds: that audio is lost to this session
+			at := min(j.ring.at, j.ring.from(ss.sentTo)) // a hole is held: only audio dropped from the ring is lost
+			if ss.sentTo < at {                          // fell further behind than the ring holds: that audio is lost to this session
 				if lost := min(at, stop) - ss.sentTo; lost > 0 {
 					j.warn(extwire.TWBehind, fmt.Sprintf("session %d skipped %.1f s it could not be sent in time", ss.n, lost))
 				}
@@ -838,17 +835,17 @@ func (j *job) pump() {
 				continue
 			}
 			next := ss.sentTo + bytesToSec(packetBytes)
-			if ss.ask.speakers {
-				if after := min(j.ring.from(ss.sentTo), stop); after > ss.sentTo+0.0005 { // a hole
-					j.logf("session %d goes on past a hole %.1f–%.1f", ss.n, ss.sentTo, after)
-					if ss.sent && (after < stop || ss.until < 0) {
-						ss.sentTo, ss.pad = after, holePad
-					} else {
-						ss.moved(0, after)
-					}
-					continue
+			if after := min(j.ring.from(ss.sentTo), stop); after > ss.sentTo+0.0005 { // a hole
+				j.logf("session %d goes on past a hole %.1f–%.1f", ss.n, ss.sentTo, after)
+				if ss.sent && (after < stop || ss.until < 0) {
+					ss.sentTo, ss.pad = after, holePad
+				} else {
+					ss.moved(0, after)
 				}
-				if next = min(next, j.ring.spanEnd(ss.sentTo)); next <= ss.sentTo {
+				continue
+			}
+			if spEnd := j.ring.spanEnd(ss.sentTo); ss.ask.speakers || spEnd < end-0.0005 {
+				if next = min(next, spEnd); next <= ss.sentTo {
 					break
 				}
 			}

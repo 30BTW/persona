@@ -474,3 +474,58 @@ func TestSpeakerJobStopsAnsweringAfterEnd(t *testing.T) {
 	}
 	tiled(t, got, 0, 5)
 }
+
+// When a replay job started with speakers records a TFSeek hole at a non-packet-aligned offset
+// and then falls back to a non-speaker session, pump must still jump the hole with holePad
+// silence, preserve accurate utterance timestamps, and avoid emitting false behind warnings.
+func TestSpeakerJobFallbackAcrossHole(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		speed     float64
+		firstTail float64 // total span 0 length = 1.0 + firstTail
+	}{
+		{name: "burst", speed: 1000, firstTail: 0.6}, // single pump loop crosses the hole
+		{name: "paced", speed: 5, firstTail: 0.0},    // pace stops at span 0 end (1.0s == paceAhead), next pump starts at hole
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			speakerTimes(t)
+			speakerProbe = 2 * time.Second // > span 0 length, so speakerProbe cannot trigger before TFSeek(60.1)
+			answerWait = time.Minute
+			fv := fake(t)
+			fv.Set(func(s *volctest.Script) { s.Quiet = true })
+			m, _, _ := speakerJob(t, Form{}, 0, tc.speed)
+			m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(0.0), To: extwire.F(62.0), Text: extwire.F("what the live pass heard")})
+			m.audio(volctest.PCM(line(1, 1.0, tc.firstTail)))
+			m.send(extwire.TranscriptionFrame{Type: extwire.TFSeek, At: extwire.F(60.1)})
+			m.audio(volctest.PCM(line(2, 1.0, 0.8)))
+			eventually(t, "a non-speaker fallback session", func() bool {
+				return fv.Count() >= 2 && !fv.Session(fv.Count()-1).Request.Request.EnableSpeakerInfo
+			})
+			got := m.finish()
+
+			for _, f := range got {
+				if f.Type == extwire.TFWarning && f.Code == extwire.TWBehind {
+					t.Errorf("unexpected behind warning for seek hole: %s", frameList([]extwire.TranscriptionFrame{f}))
+				}
+			}
+			s := sentencesOf(got)
+			if len(s) != 2 {
+				t.Fatalf("sentences %s", frameList(got))
+			}
+			if !near(*s[0].Start, 0) || !near(*s[0].End, 1) {
+				t.Errorf("sentence 1 at %.2f–%.2f, want 0.0–1.0", *s[0].Start, *s[0].End)
+			}
+			if !near(*s[1].Start, 60.1) || !near(*s[1].End, 61.1) {
+				t.Errorf("sentence 2 at %.2f–%.2f, want 60.1–61.1", *s[1].Start, *s[1].End)
+			}
+			last := fv.Session(fv.Count() - 1)
+			if last.Request.Request.EnableSpeakerInfo {
+				t.Fatalf("expected non-speaker fallback session, got %+v", last.Request.Request)
+			}
+			wantDur := 1.0 + tc.firstTail + holePad + 1.8
+			if heard, want := len(last.Audio), int(secToBytes(wantDur)); heard < want-2 || heard > want+bytesPerSec/5 {
+				t.Errorf("fallback session heard %d bytes, want audio plus %.0f s holePad (%d bytes)", heard, holePad, want)
+			}
+		})
+	}
+}
