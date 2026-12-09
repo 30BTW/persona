@@ -23,11 +23,16 @@ final class TodosV1ListTests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
     }
 
+    /// With V1, the hub's to-do features are remembered as a phone that has met this hub before remembers them
+    /// (`-hubTodoFeatures.` 11, as `TodosV1PlacesTests` launches, #19214): the page launched onto is made before this
+    /// run's hello and decides then, once, whether it is the V1 list, and a test run alone (a fresh install) would
+    /// otherwise get today's list. `extra` can say otherwise (the late hello's 0).
     @MainActor private func launch(_ hub: String, _ extra: [String] = [], layout: String = "sidebar", v1: Bool = true) {
         app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        let remembered = v1 && !extra.contains("-hubTodoFeatures.") ? ["-hubTodoFeatures.", "11"] : []
         app.launchArguments = ["-pairURL", pair, "-tab", "assistant", "-openShellPage", "todos", "-app.navigation", layout]
-            + (v1 ? ["-showTodosV1", "YES"] : []) + extra
+            + (v1 ? ["-showTodosV1", "YES"] : []) + remembered + extra
         app.launchPinned()
     }
 
@@ -154,7 +159,7 @@ final class TodosV1ListTests: XCTestCase {
         let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         let call = { (method: String, path: String) in try self.mock(base, method, path) }
-        defer { _ = try? call("GET", "mock/reset") }
+        resetTodosMockAfter(base)
         struct List: Decodable { struct Row: Decodable { var id: String }; var todos: [Row] }
         let plain = ["t11", "t12", "t14"]
         for row in try JSONDecoder().decode(List.self, from: call("GET", "api/v1/todos")).todos
@@ -228,11 +233,15 @@ final class TodosV1ListTests: XCTestCase {
     }
 
     /// ⋯: the page's own menu, or on iOS 27 built with its SDK the bar's overflow menu, which carries no identifier of
-    /// ours: the navigation bar's trailing button.
+    /// ours: the system's `OverflowBarButtonItem`, else the navigation bar's trailing button. Trailing by where it is, not
+    /// by its place among the bar's buttons: in the Sidebar layout the drawer's button comes last there.
     @MainActor private func viewMenu() -> XCUIElement {
         let ours = element("todos.view")
         if ours.waitForExistence(timeout: 3) { return ours }
-        return app.navigationBars.firstMatch.buttons.allElementsBoundByIndex.last(where: \.isHittable) ?? ours
+        let bar = app.navigationBars.firstMatch.buttons
+        let overflow = bar.matching(identifier: "OverflowBarButtonItem").firstMatch
+        if overflow.exists && overflow.isHittable { return overflow }
+        return bar.allElementsBoundByIndex.filter(\.isHittable).max { $0.frame.maxX < $1.frame.maxX } ?? ours
     }
 
     /// The search field, opened (`todosSearchField`).
@@ -349,7 +358,7 @@ final class TodosV1ListTests: XCTestCase {
     @MainActor func testTheSearchFindsClosedToDosAndBackKeepsTheWords() throws {
         let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
-        defer { _ = try? mock(base, "GET", "mock/reset") }
+        resetTodosMockAfter(base)
         _ = try mock(base, "PUT", "api/v1/todos/t08/seen") // seen: Done, no longer Just finished
         _ = try mock(base, "GET", "mock/todo-view?done_hours=t08:50") // two days ago, at any hour: Done this week
         launch(hub, ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-todos.v1.byProject", "NO", "-todos.v1.sort", "suggested"],
@@ -723,7 +732,7 @@ final class TodosV1ListTests: XCTestCase {
     @MainActor func testTickAndUndo() throws {
         let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
-        defer { _ = try? mock(base, "GET", "mock/reset") }
+        resetTodosMockAfter(base)
         openList(hub, showing: "t11")
         let tick = element("todos.tick.t11")
         XCTAssertFalse(tick.isSelected)
@@ -746,7 +755,7 @@ final class TodosV1ListTests: XCTestCase {
     @MainActor func testSwipeSomeday() throws {
         let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
-        defer { _ = try? mock(base, "GET", "mock/reset") }
+        resetTodosMockAfter(base)
         openList(hub, showing: "t11")
         revealSwipe("t11")
         let someday = button("todos.swipe.someday", "Someday", "以后再做", "いつか")
@@ -763,7 +772,7 @@ final class TodosV1ListTests: XCTestCase {
     @MainActor func testDeleteAndUndo() throws {
         let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
-        defer { _ = try? mock(base, "GET", "mock/reset") }
+        resetTodosMockAfter(base)
         openList(hub, showing: "t11")
         let delete = {
             self.element("todos.row.t11").press(forDuration: 1.2)
