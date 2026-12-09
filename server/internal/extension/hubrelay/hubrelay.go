@@ -90,6 +90,11 @@ func Handler(o Options) (http.Handler, error) {
 		// after the hop-by-hop headers are gone, and the proof is set later still, as each request goes (signer).
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			// Restore Authorization after ReverseProxy strips Connection-listed hop-by-hop headers so a caller
+			// cannot strip the validated credential and fall back to an unchecked ?token=.
+			if auth := pr.In.Header.Values("Authorization"); len(auth) > 0 {
+				pr.Out.Header["Authorization"] = append([]string(nil), auth...)
+			}
 			pr.Out.Header.Del("Cookie") // the hub's admin session is no business of an extension's
 			pr.Out.Header.Del(extwire.HeaderManagerProof)
 		},

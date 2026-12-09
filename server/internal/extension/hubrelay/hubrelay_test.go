@@ -466,3 +466,95 @@ func TestEscapedSlashDotSegmentsAreRefused(t *testing.T) {
 		t.Fatalf("seen at hub: %v, want 2 allowed paths", seen)
 	}
 }
+
+// Listing Authorization in Connection must not let ReverseProxy's hop-by-hop stripping remove the
+// validated header, expose an unchecked ?token=, or sign a manager proof for another token.
+func TestConnectionCannotStripAuthorization(t *testing.T) {
+	const (
+		knownTok = "pext_known"
+		otherTok = "pext_other"
+		proofKey = "k"
+	)
+	var mu sync.Mutex
+	var gotAuth, gotProof, gotURI string
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		gotAuth = r.Header.Get("Authorization")
+		gotProof = r.Header.Get(extwire.HeaderManagerProof)
+		gotURI = r.URL.RequestURI()
+		mu.Unlock()
+	}))
+	defer hub.Close()
+	h, err := Handler(Options{
+		Hub:      hub.URL,
+		Manager:  "work",
+		ProofKey: proofKey,
+		Knows:    func(tok string) bool { return tok == knownTok },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := httptest.NewServer(h)
+	defer relay.Close()
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+
+	for _, tc := range []struct {
+		name       string
+		path       string
+		connection string
+		forbidden  string
+	}{
+		{
+			name:       "smuggled query token",
+			path:       "/api/v1/machines?token=" + otherTok,
+			connection: "Authorization",
+			forbidden:  otherTok,
+		},
+		{
+			name:       "lowercase comma-separated without query token",
+			path:       "/api/v1/machines",
+			connection: "keep-alive, authorization",
+			forbidden:  "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			gotAuth, gotProof, gotURI = "", "", ""
+			mu.Unlock()
+			req, err := http.NewRequest(http.MethodGet, relay.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+knownTok)
+			req.Header.Set("Connection", tc.connection)
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("status %d, want 200", res.StatusCode)
+			}
+			mu.Lock()
+			auth, proofHdr, uri := gotAuth, gotProof, gotURI
+			mu.Unlock()
+			if auth != "Bearer "+knownTok {
+				t.Fatalf("hub saw Authorization=%q, want %q", auth, "Bearer "+knownTok)
+			}
+			proof, err := extwire.ParseProof(proofHdr)
+			if err != nil {
+				t.Fatalf("parse proof %q: %v", proofHdr, err)
+			}
+			if !proof.Valid(proofKey, http.MethodGet, uri, knownTok) {
+				t.Fatalf("proof does not vouch for validated token %q (uri=%q)", knownTok, uri)
+			}
+			if proof.Valid(proofKey, http.MethodGet, uri, tc.forbidden) {
+				t.Fatalf("proof vouched for unvalidated token %q", tc.forbidden)
+			}
+		})
+	}
+}
