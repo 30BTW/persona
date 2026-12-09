@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
@@ -371,7 +372,7 @@ type Service struct {
 	prefs            settingsBook           // profile.go
 	guard            dispatchGuardBook      // dispatch_guard.go
 	main             mainBook               // start.go
-	mainAutoCompact  mainAutoCompactBook    // main_auto_compact.go
+	mainAutoCompact  maincompact.Book       // main_auto_compact.go
 	archived         archiveBook            // conversations.go
 	tags             conversationTagsBook   // conversation_tags.go
 	directionFilings directionSessionsBook  // direction_sessions.go
@@ -1630,7 +1631,7 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 		s.afterSettle(context.WithoutCancel(ctx), s.limitFallbackTurnSettled, r.MachineID, r.SessionID)
 		// Main conversation idle automatic compaction (main_auto_compact.go).
 		s.noteMainAutoCompactTurnEnded(ctx, r.MachineID, r.SessionID)
-		s.afterSettle(context.WithoutCancel(ctx), s.mainAutoCompactTurnSettled, r.MachineID, r.SessionID)
+		s.scheduleMainAutoCompact(context.WithoutCancel(ctx), s.mainAutoCompactTurnSettled, r.MachineID, r.SessionID)
 	}
 	if !meeting {
 		s.spawnPinAfterTurn(ctx, r.MachineID, r.SessionID)
@@ -1683,6 +1684,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.noteNodeOnline(d.MachineID, time.Now())
 	s.toolLoopsChanged(d)
 	s.progressSessions(d, time.Now()) // what the working agents do, for no_progress (supervise_progress.go)
+	s.mainAutoCompactSessions(ctx, d.MachineID, d.Sessions)
 	if s.retractConfirmedStartUnknowns(ctx, d.Sessions) {
 		s.drainRelays(d.MachineID, d.Sessions)
 	}
@@ -1703,7 +1705,6 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
 	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
 	s.agentNamesChanged(d)
-	s.mainAutoCompactSessions(ctx, d.MachineID, d.Sessions)
 }
 
 func randomHex(n int) string {

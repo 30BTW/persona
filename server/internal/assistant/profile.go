@@ -125,7 +125,11 @@ type Settings struct {
 	IdleAutoCompactTokens  *int      `json:"idle_auto_compact_tokens,omitempty"`
 	// MainAutoCompactTokens: optional token threshold for post-turn auto-compaction of the main conversation
 	// (main_auto_compact.go); nil or 0 uses 75% of the effective compaction window.
-	MainAutoCompactTokens     *int  `json:"main_auto_compact_tokens,omitempty"`
+	MainAutoCompactTokens *int `json:"main_auto_compact_tokens,omitempty"`
+	// MainAutoCompactTurnEnd is opt-in (nil is off, preserving existing settle delay and relay queue behavior):
+	// when true alongside idle_auto_compact, an over-threshold main conversation compacts shortly after turn end
+	// and ahead of preemptible unattended supervision wakes.
+	MainAutoCompactTurnEnd    *bool `json:"main_auto_compact_turn_end,omitempty"`
 	IdleAutoRotate            *bool `json:"idle_auto_rotate,omitempty"`
 	IdleAutoRotateMinutes     *int  `json:"idle_auto_rotate_minutes,omitempty"`
 	IdleAutoRotateTurns       *int  `json:"idle_auto_rotate_turns,omitempty"`
@@ -1246,6 +1250,7 @@ type assistantView struct {
 	IdleAutoCompactMinutes     int                `json:"idle_auto_compact_minutes"`
 	IdleAutoCompactTokens      int                `json:"idle_auto_compact_tokens"`
 	MainAutoCompactTokens      int                `json:"main_auto_compact_tokens"`
+	MainAutoCompactTurnEnd     bool               `json:"main_auto_compact_turn_end"`
 	IdleAutoRotate             bool               `json:"idle_auto_rotate"`
 	IdleAutoRotateMinutes      int                `json:"idle_auto_rotate_minutes"`
 	IdleAutoRotateTurns        int                `json:"idle_auto_rotate_turns"`
@@ -1434,8 +1439,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		HerdrTerminalGraceMinutes: herdrTerminalGraceMinutes(v),
 		RecordingTextDays:         recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
 		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
-		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
-		IdleAutoRotate:        rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
+		MainAutoCompactTokens: mainAutoCompactTokensOf(v), MainAutoCompactTurnEnd: mainAutoCompactTurnEndOf(v),
+		IdleAutoRotate: rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
 		AgyIdleAutoCompact: agyIdleAutoCompactOf(v), AgyIdleAutoCompactMinutes: agyIdleAutoCompactMinutesOf(v), AgyIdleAutoCompactTokens: agyIdleAutoCompactTokensOf(v),
 		CacheKeepalive: cacheKeepaliveOf(v).Enabled, CacheKeepaliveMinutes: cacheKeepaliveOf(v).IntervalMinutes, CacheKeepaliveMax: cacheKeepaliveOf(v).MaxRequests,
 		IdleReleaseMinutes: s.idleReleaseMinutes(ctx), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: quietOn(v.KBTopics),

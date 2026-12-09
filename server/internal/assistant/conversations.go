@@ -1745,6 +1745,13 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					retry = relayRetryGap
 				}
 			}
+			compactDeferred := false
+			compactTracked := false
+			if !stale && !keep && !landed {
+				if wait, hold, tracked := s.maybeCompactMainBeforeRelay(ctx, machine, id, msg, true); hold {
+					keep, retry, compactDeferred, compactTracked = true, wait, true, tracked
+				}
+			}
 			if !stale && !keep && !landed {
 				msg, retry, err = s.tryQueuedApprovalRelay(ctx, machine, id, &original)
 				keep = retry > 0
@@ -1939,7 +1946,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					q[0] = msg
 					s.saveRelayBestEffortLocked()
 				}
-				b.stuck[id] = msg // the next drain takes another one first (pickLocked)
+				if !compactDeferred {
+					b.stuck[id] = msg // the next drain takes another one first (pickLocked)
+				}
 			}
 			if retry > 0 {
 				s.drainAfterLocked(machine, id, retry)
@@ -1949,6 +1958,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			moreQueued := len(b.st.Queue[id]) > 0
 			headGone := taken || (stale && !slices.ContainsFunc(b.st.Queue[id], func(m relayMsg) bool { return relayMsgID(id, m) == relayMsgID(id, msg) }))
 			b.mu.Unlock()
+			if compactTracked && !s.mainAutoCompactInFlight(machine, id) {
+				s.drainAfter(machine, id, 0)
+			}
 			if len(replay) > 0 {
 				s.restoreDigest(replay, time.Time{}, time.Time{})
 			}
@@ -2800,6 +2812,24 @@ func (s *Service) queuedFor(id string) int {
 		return 0
 	}
 	return len(b.st.Queue[id])
+}
+
+func (s *Service) hasNonPreemptibleQueuedRelay(id string) bool {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.draining[id] {
+		return true
+	}
+	if !s.relayLocked(context.Background()) {
+		return false
+	}
+	for _, msg := range b.st.Queue[id] {
+		if !isMainAutoCompactPreemptibleRelay(msg, true) {
+			return true
+		}
+	}
+	return false
 }
 
 // selfSpace is the space of conversation self ("" the assistant's own, and for a caller that is no conversation), and

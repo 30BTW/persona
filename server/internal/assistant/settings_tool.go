@@ -227,6 +227,9 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.main_auto_compact_tokens", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainAutoCompactTokens(ctx)), nil },
 			set: s.setMainAutoCompactTokens},
+		{Setting: settings.ManagerEntry("assistant.main_auto_compact_turn_end", getSet),
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainAutoCompactTurnEnd(ctx)), nil },
+			set: s.setMainAutoCompactTurnEnd},
 		{Setting: settings.ManagerEntry("assistant.agy_idle_auto_compact", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.agyIdleAutoCompact(ctx)), nil },
 			set: s.setAgyIdleAutoCompact},
@@ -956,6 +959,17 @@ func (s *Service) setMainAutoCompactTokens(ctx context.Context, raw json.RawMess
 		s.settingsChanged(ctx)
 		return i18n.T(s.lang(ctx), "assistant-settings_tool.main_auto_compact_tokens_saved"), nil
 	}}, nil
+}
+
+func (s *Service) setMainAutoCompactTurnEnd(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	var value *bool
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return nil, i18n.Err("assistant-settings_tool.bad_main_auto_compact_turn_end")
+	}
+	return s.setBoolSetting(ctx, raw, s.mainAutoCompactTurnEnd, i18n.T(s.lang(ctx), "assistant-settings_tool.main_auto_compact_turn_end_unchanged"), func(l i18n.Lang, before, after string) string {
+		return i18n.T(l, "assistant-settings_tool.change_main_auto_compact_turn_end", i18n.Args{"before": before, "after": after})
+	}, func(v *Settings) **bool { return &v.MainAutoCompactTurnEnd },
+		i18n.T(s.lang(ctx), "assistant-settings_tool.main_auto_compact_turn_end_saved"))
 }
 
 func (s *Service) setAgyIdleAutoCompact(ctx context.Context, raw json.RawMessage) (*ownChange, error) {

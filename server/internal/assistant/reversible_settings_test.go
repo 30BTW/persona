@@ -664,6 +664,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.idle_auto_compact", value: `false`},
 		{key: "assistant.idle_auto_compact_minutes", value: `31`},
 		{key: "assistant.idle_auto_compact_tokens", value: `300001`},
+		{key: "assistant.main_auto_compact_turn_end", value: `true`},
 		{key: "assistant.idle_release_minutes", value: `21`},
 		{key: "assistant.readonly_mode", value: `"prompt"`},
 		{key: "assistant.task_workspace_preference", value: `"prefer-new"`},

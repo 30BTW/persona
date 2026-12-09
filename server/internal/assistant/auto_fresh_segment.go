@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/db"
@@ -188,19 +189,13 @@ func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitch
 	}
 	cfg := s.settings(ctx)
 	if isMainSession(cfg, logicalMachine, sid) {
-		b := &s.mainAutoCompact
-		b.mu.Lock()
-		mst := b.bySession[SessionRef{MachineID: logicalMachine, SessionID: sid}]
-		compacting := mst != nil && mst.inFlight
-		if mst != nil {
-			if mst.lastInputAt.After(last) {
-				last = mst.lastInputAt
-			}
-			if mst.lastTurnEndAt.After(last) {
-				last = mst.lastTurnEndAt
-			}
+		compacting, lastIn, lastEnd := s.mainAutoCompact.Activity(maincompact.NewRef(logicalMachine, sid))
+		if lastIn.After(last) {
+			last = lastIn
 		}
-		b.mu.Unlock()
+		if lastEnd.After(last) {
+			last = lastEnd
+		}
 		if compacting {
 			return row, nil, models.ConversationExecution{}, segmentrotate.Ref{}, false, false
 		}

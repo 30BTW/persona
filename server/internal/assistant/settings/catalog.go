@@ -136,6 +136,15 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Independent of assistant.idle_auto_compact_tokens, which governs idle-time and pre-release compaction",
 			Value: "0 (default 75% of effective window), or a whole number from 10000 to 10000000",
 		},
+		"assistant.main_auto_compact_turn_end": {
+			Title: "Compact main chat at turn end before supervision wakes",
+			About: "off (the default): keeps the standard settle delay and waits for queued relays to clear before post-turn " +
+				"auto-compaction. When on (with assistant.idle_auto_compact enabled), an over-threshold main chat compacts " +
+				"shortly after turn end (5s settle cap) and ahead of queued or direct unattended supervision wakes, " +
+				"without interrupting owner messages or card answers. Pair with assistant.main_auto_compact_tokens (down to 10000) " +
+				"for a lower threshold",
+			Value: "true or false",
+		},
 		"assistant.agy_idle_auto_compact": {
 			Title: "Compact idle Antigravity sessions",
 			About: "on (the default): proactively compact Persona-managed Antigravity sessions once both their idle time and context size thresholds are reached. " +
@@ -831,6 +840,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.idle_auto_compact_minutes":           "title_idle_auto_compact_minutes",
 	"assistant.idle_auto_compact_tokens":            "title_idle_auto_compact_tokens",
 	"assistant.main_auto_compact_tokens":            "title_main_auto_compact_tokens",
+	"assistant.main_auto_compact_turn_end":          "title_main_auto_compact_turn_end",
 	"assistant.agy_idle_auto_compact":               "title_agy_idle_auto_compact",
 	"assistant.agy_idle_auto_compact_minutes":       "title_agy_idle_auto_compact_minutes",
 	"assistant.agy_idle_auto_compact_tokens":        "title_agy_idle_auto_compact_tokens",

@@ -572,6 +572,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 				v.MainAutoCompactTokens = &n
 			}
 		}
+		if in.MainAutoCompactTurnEnd != nil {
+			v.MainAutoCompactTurnEnd = in.MainAutoCompactTurnEnd
+		}
 		applyIdleAutoRotate(v, in.Settings)
 		if in.AgyIdleAutoCompact != nil {
 			v.AgyIdleAutoCompact = in.AgyIdleAutoCompact

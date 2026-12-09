@@ -1404,6 +1404,18 @@ transcript/usage updates arrive shortly after turn end while the conversation st
   usage-limit/unrecoverable turn errors, or post-turn input within the quiet window). An in-flight latch prevents
   re-entrancy, cooldowns bound retries (`15` minutes after completion, `10` minutes after failure, `1` minute after a
   `busy`/`compacting` refusal), and `assistant.idle_auto_compact = false` disables automatic triggering.
+- **Opt-in turn-end compaction before supervision wakes (`assistant.main_auto_compact_turn_end`)**: off by default, so
+  existing installations keep the standard settle delay and relay-queue behavior unchanged. When enabled via
+  `persona_settings` or `PUT /api/v1/assistant` `{"main_auto_compact_turn_end": true}` (alongside
+  `assistant.idle_auto_compact = true`, and optionally paired with a lower `assistant.main_auto_compact_tokens` down to
+  `10,000`), post-turn compaction caps the settle delay at `5s` instead of waiting a full `DoneDelayMS` window, allows
+  post-turn compaction while only preemptible unattended relays are queued, and runs `assistant.compact` ahead of queued
+  or direct unattended supervision wakes (such as `supervise` digests and routine task notices) whenever the idle main
+  conversation is already above its compaction threshold. Owner inputs, card answers (`ask_answer`), interject decision
+  replies, standalone permission or card wakes, detached approval continuations, in-doubt/retried relays, and direct
+  `conversation_send`/`conversation_new` calls are never preempted. Deferred unattended relays stay at the head of the
+  queue without recording failure or backoff, and drain as soon as `SessionsChanged` reports compaction completion;
+  compaction errors fail open so supervision delivery is never blocked.
 - **Antigravity runtime path**: `node/assistant_runtime_compact.go` sends bare `/compact` with the runtime's dedicated
   assistant environment (`caps.assistant_environment`). The manager's trigger is an ordinary `assistant.compact`, so the
   node publishes the runtime's own status while it runs: only node-initiated silent compactions (the Antigravity idle

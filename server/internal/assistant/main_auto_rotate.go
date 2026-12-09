@@ -6,6 +6,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -163,19 +164,13 @@ func (s *Service) idleRotationSession(ctx context.Context, ref SessionRef, now t
 	if started := row.StartedAt(); started.After(last) {
 		last = started
 	}
-	b := &s.mainAutoCompact
-	b.mu.Lock()
-	st := b.bySession[ref]
-	compacting := st != nil && st.inFlight
-	if st != nil {
-		if st.lastInputAt.After(last) {
-			last = st.lastInputAt
-		}
-		if st.lastTurnEndAt.After(last) {
-			last = st.lastTurnEndAt
-		}
+	compacting, lastIn, lastEnd := s.mainAutoCompact.Activity(maincompact.NewRef(ref.MachineID, ref.SessionID))
+	if lastIn.After(last) {
+		last = lastIn
 	}
-	b.mu.Unlock()
+	if lastEnd.After(last) {
+		last = lastEnd
+	}
 	if compacting || last.IsZero() || now.Sub(last) < time.Duration(minutes)*time.Minute ||
 		s.queuedFor(ref.SessionID) > 0 || s.meetingTurnNow(ref.MachineID, ref.SessionID) ||
 		s.hasPendingMainInteraction(ref.MachineID, ref.SessionID) {
