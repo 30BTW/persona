@@ -136,3 +136,71 @@ func prepareTestScan(scan func(context.Context, time.Time, time.Time) ([]tokenus
 		return sha256.Sum256([]byte(strings.Join(dirs, "\x00"))), scan, nil
 	}
 }
+
+func TestTransientScanErrorIsNotCachedAcrossTTL(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	records := []tokenuse.Record{
+		fixtureStep(t, now.Add(-time.Minute), "codex", "s1", "k1", "gpt-5.4", `{"input":10,"cacheRead":90}`),
+	}
+	var calls atomic.Int32
+	m := &monitor{now: func() time.Time { return now }, prepare: prepareTestScan(func(context.Context, time.Time, time.Time) ([]tokenuse.Record, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("temporary read error")
+		}
+		return records, nil
+	})}
+
+	first := m.view(t.Context(), wire.UIParams{Locale: "en-US", State: "24h"}, nil, true)
+	if first.Sections[0].Items[0].Text != i18n.T(i18n.En, "hub-cache_monitor.unavailable") {
+		t.Fatalf("first view = %+v, want unavailable", first)
+	}
+	// Switching window or refreshing within TTL must retry instead of serving the cached error.
+	second := m.view(t.Context(), wire.UIParams{Locale: "en-US", State: "7d"}, nil, true)
+	if calls.Load() != 2 {
+		t.Fatalf("scan calls = %d, want 2 (transient error should not be cached)", calls.Load())
+	}
+	if second.Sections[0].Items[0].Type != wire.ComponentMetric || second.Sections[0].Items[0].Value != "90.0%" {
+		t.Fatalf("second view after recovery = %+v, want 90.0%% metric", second)
+	}
+}
+
+func TestScanPanicReleasesBusyWaiters(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	records := []tokenuse.Record{
+		fixtureStep(t, now.Add(-time.Minute), "codex", "s1", "k1", "gpt-5.4", `{"input":10,"cacheRead":90}`),
+	}
+	var calls atomic.Int32
+	inScan := make(chan struct{})
+	releasePanic := make(chan struct{})
+	m := &monitor{now: func() time.Time { return now }, prepare: prepareTestScan(func(context.Context, time.Time, time.Time) ([]tokenuse.Record, error) {
+		if calls.Add(1) == 1 {
+			close(inScan)
+			<-releasePanic
+			panic("unexpected scanner panic")
+		}
+		return records, nil
+	})}
+
+	firstDone := make(chan any, 1)
+	go func() {
+		defer func() { firstDone <- recover() }()
+		m.snapshot(t.Context(), nil)
+	}()
+	<-inScan
+
+	waitCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	secondDone := make(chan *snapshot, 1)
+	go func() {
+		secondDone <- m.snapshot(waitCtx, nil)
+	}()
+
+	close(releasePanic)
+	if r := <-firstDone; r == nil {
+		t.Fatal("expected first call to panic")
+	}
+	got := <-secondDone
+	if got == nil || got.err != nil || got.samples[1].total.steps != 1 {
+		t.Fatalf("waiter after panic = %+v, want recovered snapshot", got)
+	}
+}

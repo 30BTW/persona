@@ -57,25 +57,44 @@ func (m *monitor) snapshot(ctx context.Context, dirs []string) *snapshot {
 				return nil
 			}
 		}
-		m.busy = make(chan struct{})
+		busy := make(chan struct{})
+		m.busy = busy
 		m.mu.Unlock()
 
-		records, err := scan(ctx, now.Add(-windows[len(windows)-1].size), now)
-		next := &snapshot{scope: scope, err: err}
-		if err == nil {
-			next.samples = aggregate(records, now)
-		}
-		m.mu.Lock()
-		if ctx.Err() == nil {
-			next.until = m.now().Add(ttl)
-			m.last = next
-		}
-		close(m.busy)
-		m.busy = nil
-		m.mu.Unlock()
-		if ctx.Err() == nil {
+		if next, ok := m.scanSnapshot(ctx, scope, now, scan, busy); ok {
 			return next
 		}
 	}
 	return nil
+}
+
+func (m *monitor) scanSnapshot(
+	ctx context.Context,
+	scope [32]byte,
+	now time.Time,
+	scan func(context.Context, time.Time, time.Time) ([]tokenuse.Record, error),
+	busy chan struct{},
+) (*snapshot, bool) {
+	var next *snapshot
+	var err error
+	completed := false
+	defer func() {
+		m.mu.Lock()
+		if completed && err == nil && ctx.Err() == nil {
+			next.until = m.now().Add(ttl)
+			m.last = next
+		}
+		close(busy)
+		m.busy = nil
+		m.mu.Unlock()
+	}()
+
+	records, scanErr := scan(ctx, now.Add(-windows[len(windows)-1].size), now)
+	err = scanErr
+	next = &snapshot{scope: scope, err: err}
+	if err == nil {
+		next.samples = aggregate(records, now)
+	}
+	completed = true
+	return next, ctx.Err() == nil
 }
