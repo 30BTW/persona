@@ -461,3 +461,170 @@ func TestCompactingOnlyRunningLeavesAStoppedOneAlone(t *testing.T) {
 		t.Fatalf("only_running: process %v, compaction %+v", p != nil, st.Compaction)
 	}
 }
+
+func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testing.T) {
+	t.Run("pulls_withheld_managed_secrets_and_preserves_persisted_flags", func(t *testing.T) {
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		const launcher = "compact-withheld"
+		h := &pullHub{answer: func(name string) (any, error) {
+			return map[string]any{"launcher": proto.ManagedLauncher{
+				Name:    name,
+				BaseURL: "https://gw.example.com",
+				Model:   "example-model",
+				APIKey:  "sk-compact-pulled-secret",
+			}}, nil
+		}}
+		withPullHub(t, f.n, h)
+		entry := proto.ManagedLauncher{
+			Name:     launcher,
+			BaseURL:  "https://gw.example.com",
+			Model:    "example-model",
+			Delivery: proto.DeliveryOnDemand,
+			Rev:      "r1",
+		}
+		f.n.setCatalog([]proto.ManagedLauncher{entry.Public()})
+
+		id, cwd := newUUID(), t.TempDir()
+		path := filepath.Join(cwd, id+".jsonl")
+		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
+		f.n.setPath(id, path)
+		f.n.state.put(id, sessionState{
+			Launcher:         launcher,
+			Cwd:              cwd,
+			ConfigDir:        "default",
+			Model:            "example-model",
+			ModelEffort:      "high",
+			ModelFingerprint: "fp-compact",
+			FollowsSetting:   true,
+			Origin:           "user",
+			OriginKnown:      true,
+		})
+
+		if err := f.n.assistantCompact(t.Context(), id, false); err != nil {
+			t.Fatalf("cold assistantCompact with withheld managed launcher failed: %v", err)
+		}
+		if h.count() != 1 {
+			t.Fatalf("launchers.pull count = %d, want 1", h.count())
+		}
+		if got, ok := f.n.managedLauncher(launcher); !ok || got.Withheld || got.APIKey != "sk-compact-pulled-secret" {
+			t.Fatalf("managedLauncher(%q) = %+v (ok=%v), want pulled secret", launcher, got, ok)
+		}
+		p := f.proc(id)
+		if p == nil {
+			t.Fatal("cold compaction did not start Claude")
+		}
+		if !p.model.FollowsSetting || !p.model.PersistedModel {
+			t.Fatalf("expected FollowsSetting and PersistedModel to be preserved, got %+v", p.model)
+		}
+	})
+
+	t.Run("sanitizes_invalid_persisted_model_and_effort", func(t *testing.T) {
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		const launcher = "compact-sanitize"
+		f.n.setManaged([]proto.ManagedLauncher{{Name: launcher, Model: "example-model"}})
+
+		id, cwd := newUUID(), t.TempDir()
+		path := filepath.Join(cwd, id+".jsonl")
+		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
+		f.n.setPath(id, path)
+		f.n.state.put(id, sessionState{
+			Launcher:         launcher,
+			Cwd:              cwd,
+			ConfigDir:        "default",
+			Model:            "not a valid model",
+			ModelEffort:      "ultra", // Codex-only effort, invalid for Claude
+			ModelFingerprint: "fp-legacy-bad",
+			Origin:           "user",
+			OriginKnown:      true,
+		})
+
+		if err := f.n.assistantCompact(t.Context(), id, false); err != nil {
+			t.Fatalf("cold assistantCompact with malformed model/effort failed: %v", err)
+		}
+		p := f.proc(id)
+		if p == nil {
+			t.Fatal("cold compaction did not start Claude")
+		}
+		if p.model.Model != "" || p.model.Effort != "" || p.model.PersistedModel {
+			t.Fatalf("expected sanitized execution on cold-compacted process, got %+v", p.model)
+		}
+	})
+
+	t.Run("sanitizes_incompatible_effort_with_valid_persisted_model", func(t *testing.T) {
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		const launcher = "compact-effort-sanitize"
+		f.n.setManaged([]proto.ManagedLauncher{{Name: launcher, Model: "example-model"}})
+
+		id, cwd := newUUID(), t.TempDir()
+		path := filepath.Join(cwd, id+".jsonl")
+		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
+		f.n.setPath(id, path)
+		f.n.state.put(id, sessionState{
+			Launcher:         launcher,
+			Cwd:              cwd,
+			ConfigDir:        "default",
+			Model:            "example-model",
+			ModelEffort:      "ultra", // Codex-only effort, invalid for Claude
+			ModelFingerprint: "fp-effort-bad",
+			Origin:           "user",
+			OriginKnown:      true,
+		})
+
+		if err := f.n.assistantCompact(t.Context(), id, false); err != nil {
+			t.Fatalf("cold assistantCompact with incompatible persisted effort failed: %v", err)
+		}
+		p := f.proc(id)
+		if p == nil {
+			t.Fatal("cold compaction did not start Claude")
+		}
+		if p.model.Model != "example-model" || p.model.Effort != "" {
+			t.Fatalf("expected valid model preserved and incompatible effort cleared, got %+v", p.model)
+		}
+	})
+
+	t.Run("refuses_when_withheld_managed_pull_fails", func(t *testing.T) {
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		const launcher = "compact-refused"
+		h := &pullHub{answer: func(name string) (any, error) {
+			return nil, errors.New("hub refused managed pull")
+		}}
+		withPullHub(t, f.n, h)
+		entry := proto.ManagedLauncher{
+			Name:     launcher,
+			BaseURL:  "https://gw.example.com",
+			Model:    "example-model",
+			Delivery: proto.DeliveryOnDemand,
+			Rev:      "r1",
+		}
+		f.n.setCatalog([]proto.ManagedLauncher{entry.Public()})
+
+		id, cwd := newUUID(), t.TempDir()
+		path := filepath.Join(cwd, id+".jsonl")
+		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
+		f.n.setPath(id, path)
+		f.n.state.put(id, sessionState{
+			Launcher:    launcher,
+			Cwd:         cwd,
+			ConfigDir:   "default",
+			Origin:      "user",
+			OriginKnown: true,
+		})
+
+		if err := f.n.assistantCompact(t.Context(), id, false); err == nil {
+			t.Fatal("expected cold assistantCompact to fail when launchers.pull fails")
+		}
+		if h.count() != 1 {
+			t.Fatalf("launchers.pull count = %d, want 1", h.count())
+		}
+		if p := f.proc(id); p != nil {
+			t.Fatalf("process should not start when managed pull fails: %+v", p)
+		}
+		if st, _ := f.n.state.get(id); st.Compaction != nil {
+			t.Fatalf("compaction should not be marked running when managed pull fails: %+v", st.Compaction)
+		}
+	})
+}
