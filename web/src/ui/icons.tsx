@@ -219,6 +219,8 @@ const P: Record<string, React.ReactNode> = {
   bank: <path d="M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7M12 2l8 5H4z" />,
   minus: <path d="M5 12h14" />,
   share: <g><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" /><path d="m16 6-4-4-4 4M12 2v13" /></g>,
+  // Locate current conversation in sidebar (Lucide `locate-fixed`, ISC)
+  locate: <g><line x1="2" x2="5" y1="12" y2="12" /><line x1="19" x2="22" y1="12" y2="12" /><line x1="12" x2="12" y1="2" y2="5" /><line x1="12" x2="12" y1="19" y2="22" /><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" /></g>,
 };
 
 export type IconName = keyof typeof P;

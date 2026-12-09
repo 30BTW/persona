@@ -4,12 +4,14 @@ import { arrangePageList, SidebarPageList } from "./SidebarPageList";
 import { storedValue, storeValue } from "../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { NARROW, useMedia } from "../lib/viewport";
 import { reportBoundary } from "../lib/error-hook";
 import { isChunkError } from "./PageBoundary";
-import { keyedRefs } from "../lib/keyed-refs";
+import { isBotmux } from "../lib/agent-filter";
+import { useBotmuxHidden } from "../lib/agents-display";
+import { agentKey } from "../lib/pins";
 import { machineWithHub } from "../lib/mesh";
 import { activityOf, baseName, sessionTitle } from "../lib/format";
 import { cardState } from "../lib/card-focus";
@@ -22,15 +24,15 @@ import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../lib/direction-names";
 import { sidebarConversations, SidebarMainChatTasks } from "./SidebarDirections";
 import { conversationPage } from "../lib/conversation-page";
-import { href, navigate, onLinkClick, showsSession, type Route } from "../lib/router";
+import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../lib/router";
 import { useScrollMemory } from "../lib/scroll-memory";
 import { useAgentSessions, useFullAgentSessions } from "../lib/sessions";
-import { useHubUnreachable, useStore } from "../lib/store";
+import { getSession, useHubUnreachable, useStore } from "../lib/store";
 import { conversationTitle, newestFirst } from "./assistant/conversations";
 import { holdArrangeDown, preloadHoldArrange } from "./assistant/hold-arrange-trigger";
 import { sameManager, useShownManager } from "../lib/manager-choice";
 import type { Session } from "../lib/types";
-import { Collapse, cx, EASE, Menu } from "../ui/atoms";
+import { Collapse, cx, Menu } from "../ui/atoms";
 import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
 import { Icon } from "../ui/icons";
 import { ListLoading } from "../ui/ListError";
@@ -40,9 +42,8 @@ import type { MenuAt } from "../ui/menu-model";
 import { useShellEntry } from "../lib/shell-entry";
 import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
-import { useFolded } from "../lib/use-folded";
-import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
-import { sidebarScrollHeld } from "../lib/sidebar-api";
+import { LocateGeneration, useFolded } from "../lib/use-folded";
+import { SidebarLocateContext, useSidebarLocate } from "../lib/sidebar-locate";
 import { jumpHint, useBindings } from "../lib/shortcuts";
 import { DispatchedTasksPanel } from "./agents/DispatchedTasksPanel";
 import { buildDispatchedTasksModel, type DispatchedTaskItem } from "../lib/agent-task-view";
@@ -54,7 +55,7 @@ import { indexDerivedByConversation } from "../lib/conversation-derived";
 import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
 import { SectionAdd } from "./SectionAdd";
 import { SidebarFilterSegments } from "./SidebarFilterSegments";
-import { BADGE_CLASS, DOT_CLASS, type GoFn, GROUP_FILL, HISTORY_ICON, morePagesLabel, morePagesMenu, type NavPage, pageIconStyle, pageLabel, type RegFn, type RowMenuFn, Section, TITLE_ICON_TOUCH, useActiveKey, useGo, useNavPages } from "./SidebarParts";
+import { BADGE_CLASS, DOT_CLASS, type GoFn, GROUP_FILL, HISTORY_ICON, morePagesLabel, morePagesMenu, type NavPage, pageIconStyle, pageLabel, type RegFn, type RowMenuFn, Section, TITLE_ICON_TOUCH, useActiveKey, useGo, useNavPages, useSidebarGlide } from "./SidebarParts";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { InGroupFill, InSidebarRoot, NavRow, PersonalAgents, PersonaRow, SessionRow, SubHeading, unreadShown } from "./SidebarRows";
 import type { WorkspaceTreeActions } from "./SidebarTree";
@@ -101,191 +102,6 @@ const SidebarTagGroups = lazy(() => import("./SidebarTagGroups"));
 const ConversationGroupEditor = lazy(() => import("./ConversationGroupEditor"));
 const groupWrites = () => import("../lib/conversation-groups-save");
 
-function reveal(el: HTMLElement): boolean {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    const o = getComputedStyle(p).overflowY;
-    if (o !== "auto" && o !== "scroll") continue;
-    const r = el.getBoundingClientRect();
-    const b = p.getBoundingClientRect();
-    const pinned = p.querySelector<HTMLElement>(":scope > [data-sidebar-sticky]");
-    let top = pinned && !pinned.contains(el) ? pinned.getBoundingClientRect().bottom : b.top;
-    for (let group = el.closest("[data-sidebar-group]"); group; group = group.parentElement?.closest("[data-sidebar-group]") ?? null) {
-      const heading = group.querySelector<HTMLElement>(":scope > [data-sidebar-group-heading]");
-      if (heading && !heading.contains(el)) top = Math.max(top, heading.getBoundingClientRect().bottom);
-    }
-    if (r.top >= top && r.bottom <= b.bottom) return false;
-    p.scrollTop += r.top + r.height / 2 - (b.top + b.height / 2);
-    return true;
-  }
-  return false;
-}
-
-function useGlide(activeKey: string) {
-  const nav = useRef<HTMLDivElement>(null);
-  const track = useRef<HTMLDivElement>(null);
-  const rows = useRef(new Map<string, HTMLElement>());
-  const lastKey = useRef<string | null>(null);
-  const following = useRef(false);
-  const hovered = useRef<string | null>(null);
-  const gapClear = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [box] = useState(glideStore);
-  const active = useRef(activeKey);
-  active.current = activeKey;
-  const sizes = useRef<ResizeObserver | null>(null);
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const host = track.current ?? nav.current;
-    const k = hovered.current;
-    const el = k && k !== active.current ? rows.current.get(k) : undefined;
-    let next: GlideBox | null = null;
-    if (host && el?.isConnected && host.contains(el)) {
-      const clips: Span[] = [];
-      for (let p = el.parentElement; p && p !== host; p = p.parentElement) if (clipsOverflow(getComputedStyle(p).overflowY)) clips.push(p.getBoundingClientRect());
-      next = glideBox(el.getBoundingClientRect(), clips, host.getBoundingClientRect(), host.scrollTop);
-    }
-    box.set((b) => (next ? (b.on && sameBox(b.at, next) ? b : { at: next, on: true, snap: !b.on }) : b.on ? { at: b.at, on: false } : b));
-  };
-  useEffect(() => {
-    const n = nav.current;
-    if (!n) return;
-    const stop = () => (following.current = false);
-    const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-    for (const e of events) n.addEventListener(e, stop, { passive: true });
-    let frame = 0;
-    const soon = () => {
-      if (!frame) frame = requestAnimationFrame(() => ((frame = 0), measure.current()));
-    };
-    const ro = new ResizeObserver(soon);
-    sizes.current = ro;
-    const scroller = track.current;
-    const watch = () => {
-      ro.observe(n);
-      for (const c of n.children) ro.observe(c);
-      if (scroller) for (const c of scroller.children) ro.observe(c);
-      for (const el of rows.current.values()) ro.observe(el);
-    };
-    watch();
-    const mo = new MutationObserver(() => (ro.disconnect(), watch(), soon()));
-    mo.observe(n, { childList: true });
-    if (scroller) mo.observe(scroller, { childList: true });
-    n.addEventListener("transitionend", soon);
-    return () => {
-      events.forEach((e) => n.removeEventListener(e, stop));
-      n.removeEventListener("transitionend", soon);
-      mo.disconnect();
-      ro.disconnect();
-      sizes.current = null;
-      cancelAnimationFrame(frame);
-      if (gapClear.current) clearTimeout(gapClear.current);
-      gapClear.current = null;
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (lastKey.current !== activeKey) {
-      lastKey.current = activeKey;
-      // a move from the pinned chip leaves the list's scroll alone (lib/sidebar-api.ts holdSidebarScroll)
-      following.current = !sidebarScrollHeld(activeKey);
-    }
-    const open = following.current ? rows.current.get(activeKey) : undefined;
-    if (open?.offsetHeight && reveal(open)) setTimeout(() => following.current && open.isConnected && reveal(open), 350);
-    measure.current();
-  });
-  const [reg] = useState<RegFn>(() => {
-    const keyed = keyedRefs(rows.current);
-    let later = 0;
-    const revealLater = () => {
-      later = 0;
-      const open = following.current ? rows.current.get(active.current) : undefined;
-      if (open?.isConnected && open.offsetHeight && reveal(open)) setTimeout(() => following.current && open.isConnected && reveal(open), 350);
-    };
-    return (k: string) => {
-      const set = keyed(k);
-      let mine: HTMLElement | null = null;
-      return (el: HTMLElement | null) => {
-        if (mine && mine !== el) sizes.current?.unobserve(mine);
-        set(el);
-        mine = el;
-        if (el) sizes.current?.observe(el);
-        if (el && k === active.current && following.current && !later) later = requestAnimationFrame(revealLater);
-      };
-    };
-  });
-  const [hover] = useState(() => (k: string | null) => {
-    if (gapClear.current) {
-      clearTimeout(gapClear.current);
-      gapClear.current = null;
-    }
-    hovered.current = k;
-    measure.current();
-  });
-  // Clear stale glide when the pointer moves from a registered row onto a non-glide heading, control, or whitespace
-  // inside nav, while keeping the row's own .group/row wrapper (overlay ⋯ / pin buttons) and 1px flex gaps smooth.
-  const [hoverOver] = useState(() => (e: React.MouseEvent<HTMLElement>) => {
-    const k = hovered.current;
-    if (!k) return;
-    const el = rows.current.get(k);
-    const own = el ? (el.closest<HTMLElement>(".group\\/row") ?? el) : null;
-    const target = e.target as HTMLElement | null;
-    if (own && target && own.contains(target)) {
-      if (gapClear.current) {
-        clearTimeout(gapClear.current);
-        gapClear.current = null;
-      }
-      return;
-    }
-    if (target) {
-      for (const [rk, r] of rows.current) {
-        if ((r.closest<HTMLElement>(".group\\/row") ?? r).contains(target)) {
-          if (rk !== k) {
-            hover(rk);
-          } else if (gapClear.current) {
-            clearTimeout(gapClear.current);
-            gapClear.current = null;
-          }
-          return;
-        }
-      }
-    }
-    if (own && target && target.classList.contains("gap-px") && target.contains(own)) {
-      if (!gapClear.current) {
-        gapClear.current = setTimeout(() => {
-          gapClear.current = null;
-          hover(null);
-        }, 40);
-      }
-      return;
-    }
-    hover(null);
-  });
-  const highlight = <GlideHighlight box={box} />;
-  return { nav, track, reg, hover, hoverOver, highlight };
-}
-
-type GlideState = { at: GlideBox | null; on: boolean; snap?: boolean };
-
-function glideStore() {
-  let state: GlideState = { at: null, on: false };
-  const subs = new Set<() => void>();
-  return {
-    get: () => state,
-    set(f: (b: GlideState) => GlideState) {
-      const next = f(state);
-      if (next === state) return;
-      state = next;
-      subs.forEach((s) => s());
-    },
-    subscribe(s: () => void) {
-      subs.add(s);
-      return () => void subs.delete(s);
-    },
-  };
-}
-
-function GlideHighlight({ box }: { box: ReturnType<typeof glideStore> }) {
-  const { at, on, snap } = useSyncExternalStore(box.subscribe, box.get, box.get);
-  return <span aria-hidden data-glide className="pointer-events-none absolute rounded-row bg-hover" style={glideStyle(at, on, EASE, snap)} />;
-}
-
 const NO_CONVERSATIONS: Session[] = [];
 
 function personaChatState(c: Session) {
@@ -298,7 +114,7 @@ function personaChatState(c: Session) {
 const SIDEBAR_PRIMARY_TAB_KEY = "persona.sidebarPrimaryTab";
 type PrimaryTab = "chats" | "dispatched" | "local";
 type ChatSubTab = "mine" | "continuations" | "tasks";
-export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, workspaceActions, active = true, hideCollapse = false }: { route: Route; onSearch: () => void; onNewAgent: () => void; onNavigate?: () => void; workspaceActions?: WorkspaceTreeActions; active?: boolean; hideCollapse?: boolean }) {
+export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, workspaceActions, active = true, hideCollapse = false, opening }: { route: Route; onSearch: () => void; onNewAgent: () => void; onNavigate?: () => void; workspaceActions?: WorkspaceTreeActions; active?: boolean; hideCollapse?: boolean; opening?: boolean }) {
   const bindings = useBindings();
   const searchHint = jumpHint(bindings);
   const assistant = useStore((s) => s.assistant);
@@ -394,8 +210,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     [shownChats, groupList],
   );
   const hasPinnedTags = pinnedTagGroups.length > 0;
-  const recent = firstAndCurrent(ungroupedChats, recentCount, (c) => activeKey === `j:${c.session_id}`);
-  const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, activeKey);
+  const botmuxHidden = useBotmuxHidden();
   const plans = useFeed((s) => s.plans);
   const scopedTodos = useScopedTodos();
   const agentSessions = useAgentSessions();
@@ -425,7 +240,6 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const hasDimFilter = hasActiveDimensionFilters(dimFilters);
   const [includeDispatched, setIncludeDispatched] = useState(false);
   const toggleIncludeDispatched = useCallback(() => setIncludeDispatched((v) => !v), []);
-  const { nav, track, reg, hover, hoverOver, highlight } = useGlide(activeKey);
   const go = useGo(onNavigate);
   const goShell = useGoShell(go, route);
   const [savedPrimaryTab, setSavedPrimaryTab] = useState<PrimaryTab>(() => {
@@ -434,6 +248,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     if (raw === "chats" || raw === "dispatched" || raw === "local") return raw;
     return chats ? "chats" : "dispatched";
   });
+  const [chatSubTab, setChatSubTab] = useState<ChatSubTab>("mine");
   const prevDimFilter = useRef(hasDimFilter);
   useEffect(() => {
     const was = prevDimFilter.current;
@@ -463,14 +278,59 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     () => ({ includeDispatched, onToggleIncludeDispatched: toggleIncludeDispatched, dispatchedKeys: dispatchedModel.dispatchedKeys }),
     [includeDispatched, toggleIncludeDispatched, dispatchedModel.dispatchedKeys],
   );
+  const locate = useSidebarLocate({
+    active,
+    activeKey,
+    routeIdentity: routePath(route),
+    onStart: (req) => {
+      if (req.key === "persona") return;
+      if (req.key.startsWith("j:")) {
+        const sid = req.key.slice(2);
+        if (chats) {
+          storeValue(SIDEBAR_PRIMARY_TAB_KEY, "chats");
+          setSavedPrimaryTab("chats");
+        }
+        if (continuations.some((c) => c.session_id === sid)) setChatSubTab("continuations");
+        else if (tasks.some((c) => c.session_id === sid)) setChatSubTab("tasks");
+        else setChatSubTab("mine");
+        return;
+      }
+      if (req.session) {
+        const { machineId, sessionId } = req.session;
+        const target = getSession(machineId, sessionId);
+        if (botmuxHidden && target && isBotmux(target)) return;
+        if (!showWorkTabs) return;
+        const key = agentKey({ machine_id: machineId, session_id: sessionId });
+        const inDispatched = todosSupported !== false && dispatchedModel.dispatchedKeys.has(key);
+        if (inDispatched && !(primaryTab === "local" && includeDispatched)) {
+          storeValue(SIDEBAR_PRIMARY_TAB_KEY, "dispatched");
+          setSavedPrimaryTab("dispatched");
+        } else {
+          storeValue(SIDEBAR_PRIMARY_TAB_KEY, "local");
+          setSavedPrimaryTab("local");
+        }
+      }
+    },
+  });
+  const revealKey = locate.request?.key ?? activeKey;
+  const { nav, track, reg, hover, hoverOver, highlight } = useSidebarGlide(activeKey, { request: locate.request, onSettled: locate.markRevealed, opening });
+  const recent = firstAndCurrent(ungroupedChats, recentCount, (c) => revealKey === `j:${c.session_id}`);
+  const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, revealKey, locate.locateGen);
+  useEffect(() => {
+    const req = locate.request;
+    if (!req?.session) return;
+    const target = getSession(req.session.machineId, req.session.sessionId);
+    if (botmuxHidden && target && isBotmux(target)) {
+      locate.contextValue.report(req.id, "hidden-by-filter");
+    }
+  }, [locate.request, locate.contextValue, botmuxHidden]);
   const [convMenu, setConvMenu] = useState<{ s: Session; anchor: HTMLElement; at?: MenuAt; main?: boolean } | null>(null);
   const onConvMenu = useCallback<RowMenuFn>((s, anchor, at) => setConvMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at })), []);
   const onMainMenu = useCallback<RowMenuFn>((s, anchor, at) => setConvMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at, main: true })), []);
   if (convMenu?.main && convMenu.s.session_id !== assistant?.main) setConvMenu(null);
   const mainlineShown = [...pinnedChats, ...pinnedTagGroups.flatMap((g) => g.items), ...recent];
-  const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: recent.some((c) => activeKey === `j:${c.session_id}`) });
+  const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: recent.some((c) => revealKey === `j:${c.session_id}`), locateGen: locate.locateGen });
   const unreadRecent = recent.filter(unreadShown).length;
-  const [chatSubTab, setChatSubTab] = useState<ChatSubTab>("mine");
   const effectiveChatSubTab: ChatSubTab = chatSubTab === "continuations" && continuations.length === 0
     ? "mine"
     : chatSubTab === "tasks" && tasks.length === 0
@@ -516,9 +376,12 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     unarchivedCount: chats ? unarchived : undefined,
     allChatsOpen: allChats !== null,
     onToggleAllChats: narrow ? undefined : toggleAllChats,
+    reg,
   };
   const showPrimaryTabBar = (chats ? 1 : 0) + (showWorkTabs ? (todosSupported !== false ? 2 : 1) : 0) > 1;
   return (
+    <LocateGeneration.Provider value={locate.locateGen}>
+    <SidebarLocateContext.Provider value={locate.contextValue}>
     <InSidebarRoot.Provider value>
     <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
@@ -690,10 +553,11 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
               <div data-sidebar-agents>
                 <DispatchedTasksPanel
                   model={dispatchedModel}
-                  activeKey={activeKey}
+                  activeKey={revealKey}
                   activePopoverKey={derivedPopover?.target.kind === "task" ? derivedPopover.target.key : undefined}
                   onOpenTask={narrow ? undefined : onOpenTaskPopover}
                   onNavigate={onNavigate}
+                  reg={reg}
                   trailing={!workBrowserReady ? <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} /> : undefined}
                 />
               </div>
@@ -706,7 +570,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                     workspaceActions={workspaceActions}
                     reg={reg}
                     hover={hover}
-                    activeKey={activeKey}
+                    activeKey={revealKey}
                     go={go}
                     onNewAgent={onNewAgent}
                     onNavigate={onNavigate}
@@ -789,6 +653,8 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
       <SidebarUsage />
     </aside>
     </InSidebarRoot.Provider>
+    </SidebarLocateContext.Provider>
+    </LocateGeneration.Provider>
   );
 }
 
@@ -838,7 +704,7 @@ function PendingAgents({ route, reg, hover, go, onNewAgent, onNavigate, onShowAg
 
 export function AgentsListDerived({ route, onNewAgent, workspaceActions }: { route: Route; onNewAgent: () => void; workspaceActions?: WorkspaceTreeActions }) {
   const activeKey = useActiveKey(route);
-  const { nav, reg, hover, hoverOver, highlight } = useGlide(activeKey);
+  const { nav, reg, hover, hoverOver, highlight } = useSidebarGlide(activeKey);
   const go = useGo();
   const bare = useStore((s) => s.loaded && s.machines.length === 0 && Object.keys(s.launches).length === 0);
   const none = useAgentSessions().length === 0 && bare;

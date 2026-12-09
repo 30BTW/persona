@@ -96,6 +96,7 @@
   "app_menu_hide": "Hide Persona",
   "tray_open": "Open Persona",
   "tray_quit": "Quit Persona",
+  "view_locate_in_sidebar": "Locate Current Conversation in Sidebar",
   "tray_call": "Call Persona",
   "tray_start_meeting": "Start Meeting",
   "tray_on_call": "On a call with {name}",

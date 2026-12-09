@@ -96,6 +96,7 @@
   "app_menu_hide": "Personaを隠す",
   "tray_open": "Persona を開く",
   "tray_quit": "Persona を終了",
+  "view_locate_in_sidebar": "サイドバーで現在の会話を表示",
   "tray_call": "Persona に電話",
   "tray_start_meeting": "会議を開始",
   "tray_on_call": "{name} と通話中",

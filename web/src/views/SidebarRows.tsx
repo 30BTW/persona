@@ -83,7 +83,7 @@ function UnseenResultMark({ small = false }: { small?: boolean }) {
 // its waiting count a badge on it, its state a mark when nothing waits. The shortcut is in its tooltip, not on the row.
 // Its menu (Copy session ID, End…: iOS's long press on the main row) opens on a right click or the menu key.
 // Memoized like SessionRow: a push that leaves the main conversation as it was does not render it again.
-export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, onMenu: menuOf, row = false, leading, unarchivedCount, allChatsOpen = false, onToggleAllChats }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The first row of Persona chats, pinned (the owner, 2026-12-01), not the head's icon (a phone's drawer keeps that). */ row?: boolean; /** Optional disclosure control rendered inside the row highlight container (wide sidebar Labs main-chat tasks). */ leading?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void }) {
+export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, onMenu: menuOf, row = false, leading, unarchivedCount, allChatsOpen = false, onToggleAllChats, reg }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The first row of Persona chats, pinned (the owner, 2026-12-01), not the head's icon (a phone's drawer keeps that). */ row?: boolean; /** Optional disclosure control rendered inside the row highlight container (wide sidebar Labs main-chat tasks). */ leading?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void; reg?: RegFn }) {
   const to: Route = { name: "persona" };
   const st = main ? activityOf(main) : undefined;
   const pending = waiting ?? main?.pending_interactions ?? 0;
@@ -112,6 +112,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   if (row) {
     const anchor = (
       <a
+        ref={reg ? reg("persona") : undefined}
         href={href(to)}
         onClick={open}
         data-main-chat-row

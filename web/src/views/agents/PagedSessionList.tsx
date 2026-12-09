@@ -67,6 +67,12 @@ export interface PagedSessionListProps<T> {
   needsYou?: (row: T) => boolean;
   /** The open row: the Earlier group opens by itself while it holds that row. */
   isOpen?: (row: T) => boolean;
+  /** Known session data for the target row so its group can be resolved immediately before paginated rows finish loading. */
+  openSession?: T;
+  /** True while an explicit locate request is waiting for the target row to render in this list. */
+  locating?: boolean;
+  /** Called once this list has confirmed the target row is absent after loading (e.g. excluded by active filters). */
+  onLocateMiss?: () => void;
   /** The identity of the row a row is drawn under (#5935, `parent_agent_id`): given, a row whose parent is loaded comes
    *  under it a level in, each group where its most recent member was (lib/side-sessions.ts). Rows and counts stay the
    *  server's; only the order of the loaded rows changes. */
@@ -136,7 +142,7 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, holdCounts, noteRows }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, grouping, holdCounts, noteRows }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
@@ -535,7 +541,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   // an open section reads the collection as the list above it does
   const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold) && Boolean(grouping?.byUpdate), noteRows }),
     [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate, noteRows]);
-  const openRow = sections && isOpen && placeOf ? rootPage.rows.find(isOpen) : undefined;
+  const openRow = sections && isOpen && placeOf ? (rootPage.rows.find(isOpen) ?? openSession) : undefined;
   const autoMore = useRef(0);
   useEffect(() => {
     // Load to the open row's group, stopping on a repeated page (#7327).
@@ -547,6 +553,42 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     void root.more().catch(() => {});
   }, [sections, isOpen, placeOf, openRow, root, rootPage]);
   const openPlace = useMemo(() => openRow && placeOf ? placeOf(openRow) : undefined, [openRow, placeOf]);
+  // If an explicit locate is running on grouped sections and groups have loaded, report a miss when no group holds openPlace.
+  useEffect(() => {
+    if (!locating || !sections || !displayGroups || grouped.error) return;
+    if (!openPlace) {
+      if (rootPage.loaded && !rootPage.loading && !rootPage.hasMore) onLocateMiss?.();
+      return;
+    }
+    if (!displayGroups.some((g) => holdsPlace(g, dimension as GroupDimension, openPlace))) {
+      onLocateMiss?.();
+    }
+  }, [locating, sections, displayGroups, grouped.error, openPlace, dimension, rootPage.loaded, rootPage.loading, rootPage.hasMore, onLocateMiss]);
+  // In the flat virtualized view (e.g. active search query), scroll the virtual list to the target row so it mounts,
+  // or report a miss once all pages are loaded without matching it.
+  const flatAutoMore = useRef(0);
+  useEffect(() => {
+    if (!locating || sections || !isOpen) return;
+    const idx = presentedRows.findIndex(isOpen);
+    if (idx >= 0) {
+      const vIdx = earlier && idx >= earlier.recent ? idx + 1 : idx;
+      if (vIdx >= 0 && vIdx < itemCount) virtual.scrollToIndex(vIdx, { align: "center" });
+      return;
+    }
+    if (!page.loaded || page.loading || page.loadingMore || page.error) return;
+    if (page.hasMore) {
+      const n = page.rows.length;
+      if (flatAutoMore.current > n) flatAutoMore.current = 0;
+      if (flatAutoMore.current === n) {
+        onLocateMiss?.();
+        return;
+      }
+      flatAutoMore.current = n;
+      void list.more().catch(() => {});
+      return;
+    }
+    onLocateMiss?.();
+  }, [locating, sections, isOpen, presentedRows, earlier, itemCount, virtual, page.loaded, page.loading, page.loadingMore, page.error, page.hasMore, page.rows.length, list, onLocateMiss]);
   const shownTotal = sections ? grouped.total : visiblePageTotal;
   const states = personal ? ["unread", "idle"] : ["needs_you", "working", "unread", "idle", "offline", "unknown"];
   const loadingLine = <ListLoading />;
@@ -614,7 +656,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       {sections && <>
         {displayGroups && displayGroups.length > 0 && <Suspense fallback={loadingLine}>
           <GroupedSessions groups={displayGroups} dimension={dimension as GroupDimension} kind={personal ? "personal" : "runtime"} scope={groupScope} source={source}
-            renderRow={renderRow} groupName={groupName} groupLead={groupLead} groupTip={groupTip} machineName={machineName} open={openPlace} foldScope={grouping?.foldScope} heldSeen={heldSeen} placeOf={placeOf} justFinished={justFinished} chipless={chipless} byComputer={byComputer} machineOrder={machineOrder} />
+            renderRow={renderRow} groupName={groupName} groupLead={groupLead} groupTip={groupTip} machineName={machineName} open={openPlace} isOpen={isOpen} locating={locating} onLocateMiss={onLocateMiss} foldScope={grouping?.foldScope} heldSeen={heldSeen} placeOf={placeOf} justFinished={justFinished} chipless={chipless} byComputer={byComputer} machineOrder={machineOrder} />
         </Suspense>}
         {!displayGroups && !grouped.error && loadingLine}
         {grouped.error && <ListError text={t("sidebar.agents_read_failed")} original={grouped.error} onRetry={grouped.retry} />}

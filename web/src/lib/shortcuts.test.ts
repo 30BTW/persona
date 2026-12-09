@@ -184,6 +184,7 @@ describe("the registry", () => {
       "right-panel": "Mod+B",
       "left-sidebar": "Mod+Alt+B",
       "sidebar-grouping": "Mod+E",
+      "locate-in-sidebar": "Mod+Alt+L",
       maximize: "Mod+Shift+Enter",
       "focus-input": "Mod+I",
       "collapse-tree": "Mod+Alt+Shift+Up",
@@ -199,6 +200,11 @@ describe("the registry", () => {
   });
   it("never defaults to a reserved chord, on any platform", () => {
     for (const s of SHORTCUTS) for (const p of ["mac", "other"] as const) expect(reservedWhy(s.chord, p), `${s.id} on ${p}`).toBeNull();
+  });
+  it("gives Locate a conflict-free chord on both platforms", () => {
+    expect(matchShortcut(cmd("¬", { altKey: true }, { code: "KeyL" }), undefined, "mac")?.def.id).toBe("locate-in-sidebar");
+    expect(matchShortcut(ctrl("l", { altKey: true }), undefined, "other")?.def.id).toBe("locate-in-sidebar");
+    expect(SHORTCUTS.filter(({ chord }) => expandChord(chord).includes("Mod+Alt+L")).map(({ id }) => id)).toEqual(["locate-in-sidebar"]);
   });
   it("every chord of the reserved list has Mod", () => {
     for (const r of RESERVED) expect(parseChord(r.chord), r.chord).not.toBeNull();

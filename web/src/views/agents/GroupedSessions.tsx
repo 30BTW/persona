@@ -79,6 +79,12 @@ export interface GroupedSessionsProps<T> {
   machineName: (id: string) => string;
   /** Where the open conversation is: its section opens by itself. */
   open?: SessionPlace;
+  /** Matches the target row being located so a long section can reveal/load past its initial preview limit. */
+  isOpen?: (row: T) => boolean;
+  /** True while an explicit locate request is waiting for the target row to mount. */
+  locating?: boolean;
+  /** Called if an explicit locate finishes loading the matching section without finding the row. */
+  onLocateMiss?: () => void;
   /** The sections follow this scope's "Collapse all" / "Expand all" (the sidebar's Agents title row, #6662); without
    *  it they keep out of it, as an expanded one reads its sessions. */
   foldScope?: string;
@@ -160,7 +166,7 @@ function scheduleSectionLoad(priority: number, run: () => Promise<void>, signal:
   });
 }
 
-type SectionProps<T> = Pick<GroupedSessionsProps<T>, "dimension" | "kind" | "scope" | "source" | "renderRow" | "groupName" | "groupLead" | "groupTip" | "machineName" | "open" | "foldScope" | "heldSeen" | "placeOf" | "justFinished" | "chipless"> & { closeSpaces: boolean };
+type SectionProps<T> = Pick<GroupedSessionsProps<T>, "dimension" | "kind" | "scope" | "source" | "renderRow" | "groupName" | "groupLead" | "groupTip" | "machineName" | "open" | "isOpen" | "locating" | "onLocateMiss" | "foldScope" | "heldSeen" | "placeOf" | "justFinished" | "chipless"> & { closeSpaces: boolean };
 type SidebarMachine = ReturnType<typeof selectSidebarMachines>[number];
 
 export function GroupedSessions<T>({ groups, byComputer = false, machineOrder, ...p }: GroupedSessionsProps<T>) {
@@ -184,11 +190,12 @@ function startIn(group: SessionGroup, kind: string, dimension: GroupDimension, m
 }
 
 /** A run of sections, a bounded number of them at first (a computer's spaces, or the whole list). */
-function GroupList<T>({ groups, onExcluded, dimension, kind, scope, source, renderRow, groupName, groupLead, groupTip, machineName, open, foldScope, heldSeen, placeOf, closeSpaces, nested = false }: SectionProps<T> & { groups: readonly SessionGroup[]; onExcluded?: (key: string, n: number) => void; nested?: boolean }) {
+function GroupList<T>({ groups, onExcluded, dimension, kind, scope, source, renderRow, groupName, groupLead, groupTip, machineName, open, isOpen, locating, onLocateMiss, foldScope, heldSeen, placeOf, closeSpaces, nested = false }: SectionProps<T> & { groups: readonly SessionGroup[]; onExcluded?: (key: string, n: number) => void; nested?: boolean }) {
   const machines = useStore(selectSidebarMachines);
   const [all, setAll] = useState(false);
   const adjusted = groups;
-  const shown = all ? adjusted : adjusted.slice(0, SESSION_LIST_METRICS.groupOptions);
+  const openBeyondCap = !all && Boolean(open && adjusted.slice(SESSION_LIST_METRICS.groupOptions).some((g) => holdsPlace(g, dimension, open)));
+  const shown = all || openBeyondCap ? adjusted : adjusted.slice(0, SESSION_LIST_METRICS.groupOptions);
   const opens = (group: SessionGroup, i: number) => dimension === "todo" ? !group.rest && (i < SESSION_LIST_METRICS.groupsOpen || group.needs > 0) : i < SESSION_LIST_METRICS.groupsOpen || (dimension === "state" && group.key === JUST_FINISHED_KEY);
   const hideIdleIds = useMemo(() => (dimension === "state" && heldSeen?.rows.length ? new Set(heldSeen.rows.map(source.identity)) : undefined), [dimension, heldSeen, source.identity]);
   const several = !nested && groupMachines(adjusted) > 1;
@@ -201,7 +208,9 @@ function GroupList<T>({ groups, onExcluded, dimension, kind, scope, source, rend
       const hideIds = dimension === "state" && group.key === "idle" ? hideIdleIds : undefined;
       return <GroupSection key={group.key} group={group} first={i === 0} startsOpen={sectionHeld.length > 0 || opens(group, i)} dimension={dimension} kind={kind} scope={scope} source={source}
         renderRow={renderRow} name={groupName(group)} lead={groupLead?.(group)} tip={groupTip?.(group)} machineName={machineName} several={several}
-        holds={Boolean((open && holdsPlace(group, dimension, open)) || (dimension === "todo" && !group.rest && group.needs > 0))} foldScope={foldScope} onExcluded={onExcluded}
+        holds={Boolean((open && holdsPlace(group, dimension, open)) || (dimension === "todo" && !group.rest && group.needs > 0))}
+        holdsOpen={Boolean(open && holdsPlace(group, dimension, open))} isOpen={isOpen} locating={locating} onLocateMiss={onLocateMiss}
+        foldScope={foldScope} onExcluded={onExcluded}
         heldRows={sectionHeld} hideIds={hideIds} onClearSeen={heldSeen?.onClear} onRows={heldSeen?.onRows}
         closeSpaces={closeSpaces && !group.rest && Boolean(group.spaceId || group.filters.group && group.filters.machine_id)
           && machines.some((machine) => machine.online && machine.id === (group.places[0]?.machine || group.filters.machine_id))}
@@ -269,9 +278,9 @@ const STEP_ASIDE = "transition-transform duration-150 group-hover/sec:-translate
 const MENU_ROOM = "transition-transform duration-150 group-hover/sec:-translate-x-6 group-has-[[data-row-menu]:focus-visible]/sec:-translate-x-6 [@media(hover:none)]:mr-9";
 const BOTH_ROOM = "transition-transform duration-150 group-hover/sec:-translate-x-12 group-has-[[data-space-add]_:focus-visible]/sec:-translate-x-12 group-has-[[data-row-menu]:focus-visible]/sec:-translate-x-12 [@media(hover:none)]:mr-15";
 
-function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, source, renderRow, name, lead, tip, machineName, several, holds, foldScope, onExcluded, start, closeSpaces, heldRows, hideIds, onClearSeen, onRows }: {
+function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, source, renderRow, name, lead, tip, machineName, several, holds, holdsOpen, isOpen, locating, onLocateMiss, foldScope, onExcluded, start, closeSpaces, heldRows, hideIds, onClearSeen, onRows }: {
   group: SessionGroup; first: boolean; startsOpen: boolean; dimension: GroupDimension; kind: string; scope: ListFilters; source: GroupedSource<T>;
-  renderRow: (row: T, within: GroupDimension, group: SessionGroup) => ReactNode; name: string; lead?: ReactNode; tip?: string; machineName: (id: string) => string; several: boolean; holds: boolean; foldScope?: string;
+  renderRow: (row: T, within: GroupDimension, group: SessionGroup) => ReactNode; name: string; lead?: ReactNode; tip?: string; machineName: (id: string) => string; several: boolean; holds: boolean; holdsOpen?: boolean; isOpen?: (row: T) => boolean; locating?: boolean; onLocateMiss?: () => void; foldScope?: string;
   /** Hears how many of its rows it leaves out while open (a computer's heading counts without them too). */
   onExcluded?: (key: string, n: number) => void;
   /** Its heading's + (#13523): a new Agent where its sessions are. */
@@ -330,7 +339,7 @@ function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, sou
         </>}>
         {!folded && <>
           {dimension === "project" && <GroupPlaces group={group} machineName={machineName} />}
-          <GroupRows group={group} dimension={dimension} scope={scope} source={source} renderRow={renderRow} onExcluded={setExcluded} heldRows={heldRows} hideIds={hideIds} onRows={onRows} priority={group.needs > 0 || holds ? 1 : 0} />
+          <GroupRows group={group} dimension={dimension} scope={scope} source={source} renderRow={renderRow} onExcluded={setExcluded} heldRows={heldRows} hideIds={hideIds} onRows={onRows} priority={group.needs > 0 || holds ? 1 : 0} isOpen={holdsOpen ? isOpen : undefined} locating={Boolean(holdsOpen && locating)} onLocateMiss={holdsOpen ? onLocateMiss : undefined} />
         </>}
       </Section>
       {showMenu && menu && <Menu anchor={menu.at.anchor ?? null} point={menu.at.point} header={actionName} headerAsWritten onClose={() => setMenu(undefined)}
@@ -366,9 +375,10 @@ function GroupPlaces({ group, machineName }: { group: SessionGroup; machineName:
 }
 
 /** An open section's sessions: the list's own rows in presentation order. A few at first, then a page at a time. */
-function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, heldRows, hideIds, onRows, priority }: {
+function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, heldRows, hideIds, onRows, priority, isOpen, locating = false, onLocateMiss }: {
   group: SessionGroup; dimension: GroupDimension; scope: ListFilters; source: GroupedSource<T>; renderRow: (row: T, within: GroupDimension, group: SessionGroup) => ReactNode; onExcluded?: (n: number) => void;
   heldRows: readonly T[]; hideIds?: ReadonlySet<string>; onRows?: (rows: readonly T[]) => void; priority: number;
+  isOpen?: (row: T) => boolean; locating?: boolean; onLocateMiss?: () => void;
 }) {
   const { path, identity, compare, removeIdentity, event, summary, roots, crossMachineHierarchy, parentOf, rowOrder, excludeIdentities, hold = false, noteRows } = source;
   // rows only: the section's numbers are the ones its heading already has. A runtime section passes over the hints that
@@ -443,10 +453,29 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
   // The stable list retains displaced rows and sorts every admitted page by current structural placement.
   // Other lists keep the transport's newest-first order (#11801).
   const arranged = nesting?.rows ?? sourceRows;
-  const rows = arranged.length > limit ? arranged.slice(0, limit) : arranged;
+  const openIndex = isOpen ? arranged.findIndex(isOpen) : -1;
+  const effectiveLimit = openIndex >= limit ? openIndex + 1 : limit;
+  const rows = arranged.length > effectiveLimit ? arranged.slice(0, effectiveLimit) : arranged;
+  const autoLoadCount = useRef(0);
+  useEffect(() => {
+    if (!locating || !isOpen || !page.loaded || page.loading || page.loadingMore || page.error) return;
+    if (arranged.some(isOpen)) return;
+    if (page.hasMore) {
+      const n = page.rows.length;
+      if (autoLoadCount.current > n) autoLoadCount.current = 0;
+      if (autoLoadCount.current === n) {
+        onLocateMiss?.();
+        return;
+      }
+      autoLoadCount.current = n;
+      void list.more().catch(() => {});
+      return;
+    }
+    onLocateMiss?.();
+  }, [locating, isOpen, page.loaded, page.loading, page.loadingMore, page.error, page.hasMore, page.rows.length, arranged, list, onLocateMiss]);
   const more = () => {
-    if (visibleRows.length <= limit) void list.more().catch(() => {});
-    setLimit(limit + PAGE_SIZE);
+    if (visibleRows.length <= effectiveLimit) void list.more().catch(() => {});
+    setLimit(effectiveLimit + PAGE_SIZE);
   };
   return <>
     {rows.map((row) => <div key={identity(row)} data-session-row="">
@@ -457,6 +486,6 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
     {page.loaded && !page.loading && !page.error && !visibleRows.length && <p className="px-2 py-1 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
     {/* not hidden by a background refresh (only `loading`): on a busy fleet one is nearly always out, and the button
         vanished under the pointer (#9215). A click during one queues its page. */}
-    {(visibleRows.length > limit || page.hasMore) && !page.loadingMore && !page.error && <ShowMoreRow label={t("paged-agents.more")} onClick={more} />}
+    {(visibleRows.length > effectiveLimit || page.hasMore) && !page.loadingMore && !page.error && <ShowMoreRow label={t("paged-agents.more")} onClick={more} />}
   </>;
 }

@@ -2324,6 +2324,7 @@ Key bindings follow Moshi's (`src/lib/shortcuts.ts` is the registry: id, Chinese
 | Mod+Alt+F | When the terminal panel is in front: single pane ⇄ full interface (only when the hub has `herdr_client`) | Terminal single pane ⇄ full interface |
 | Mod+B | Collapse / restore the right panel (restores the last one closed; if none, opens this chat's files). In the terminal's full interface, Ctrl+B on Windows / Linux is herdr's prefix key and is passed to herdr as is (#2700) | Right panel |
 | Mod+Alt+B | Wide screen: collapse the sidebar to an icon rail / expand it (remembered in this browser); narrow screen: drawer | Left sidebar |
+| Mod+Alt+L | Locate the current conversation in the sidebar, opening the sidebar if needed. Also available in the command palette and the macOS View menu | — |
 | Mod+Shift+Enter | Wide screen: keep only the center (the sidebar and right panel are not drawn; a terminal in the panel stays mounted); press again to restore | Maximize center |
 | Mod+I | Focus this page's input box (chat); if there is none, focus the terminal being viewed | Focus input |
 | Mod+Alt+Enter | Give the first waiting card keyboard focus; it then answers on its own keys — 1–9 pick an option, Enter runs the focused control or the card's main action, Esc returns to the composer and never answers (see "Answering a card from the keyboard") | — |

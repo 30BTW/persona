@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { act, StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // the rail's module graph (its assistant menu) reads matchMedia when it loads: before the tests' own stub
@@ -17,9 +17,12 @@ vi.mock("./sidebar-motion", () => ({
     return run;
   },
 }));
-import { PANEL_GAP, SIDEBAR_DEFAULT, setSidebarCollapsed, takeFocusHandoff, toggleSidebarColumn, useLayout } from "./layout";
+import { PANEL_GAP, revealSidebar, SIDEBAR_DEFAULT, setSidebarCollapsed, sidebarRail, sidebarShown, takeFocusHandoff, toggleMaximized, toggleSidebarColumn, useLayout } from "./layout";
+import { clearSidebarLocate, getPendingSidebarLocate, locateInSidebar, onSidebarLocate } from "./sidebar-api";
+import { useSidebarLocate } from "./sidebar-locate";
 import { preloadSidebarMotion, SIDEBAR_COLLAPSE_MS, SIDEBAR_EXPAND_MS, SIDEBAR_RAIL_WIDTH, useSidebarTransition, type MacContourDriver, type SidebarMode } from "./sidebar-transition";
 import { CollapseButton } from "../views/SidebarRail";
+import { useSidebarGlide } from "../views/SidebarParts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,6 +72,7 @@ function Harness({
   fullCounts = { mounts: 0, unmounts: 0 },
   railCounts = { mounts: 0, unmounts: 0 },
   onState,
+  fullContent,
 }: {
   mode: SidebarMode;
   narrow?: boolean;
@@ -80,6 +84,7 @@ function Harness({
   fullCounts?: { mounts: number; unmounts: number };
   railCounts?: { mounts: number; unmounts: number };
   onState?: (s: { animating: boolean; leaving: "expanded" | "rail" | null }) => void;
+  fullContent?: (opening: boolean) => ReactNode;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
@@ -123,6 +128,7 @@ function Harness({
         {(narrow || mode === "expanded" || transition.leaving === "expanded") && (
           <div key="full" ref={fullLayerRef} data-full-layer="">
             <Layer name="full" active={narrow ? false : mode === "expanded" || transition.leaving === "expanded"} counts={fullCounts} />
+            {fullContent?.(mode === "expanded" && transition.animating)}
           </div>
         )}
         {!narrow && (mode === "rail" || transition.leaving === "rail") && (
@@ -160,6 +166,7 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", (id: number) => {
     frames.delete(id);
   });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -168,6 +175,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
+  clearSidebarLocate();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -175,6 +184,35 @@ afterEach(() => {
 function px(value: string): number {
   expect(value).toMatch(/px$/);
   return parseFloat(value);
+}
+
+function LocateRows({ opening }: { opening: boolean }) {
+  const activeKey = "j:thread-1";
+  const locate = useSidebarLocate({ active: true, activeKey });
+  const { nav, track, reg } = useSidebarGlide(activeKey, { request: locate.request, onSettled: locate.markRevealed, opening });
+  return (
+    <div ref={nav}>
+      <div data-locate-scroll style={{ overflowY: "auto" }} ref={(el) => {
+        track.current = el;
+        if (el) el.getBoundingClientRect = () => new DOMRect(0, 0, 284, 120);
+      }}>
+        <a ref={(el) => {
+          if (el) {
+            Object.defineProperty(el, "offsetHeight", { value: 30, configurable: true });
+            el.getBoundingClientRect = () => new DOMRect(0, 300 - (track.current?.scrollTop ?? 0), 284, 30);
+          }
+          reg(activeKey)(el);
+        }}>Conversation</a>
+      </div>
+    </div>
+  );
+}
+
+function LocateHarness() {
+  const layout = useLayout();
+  const mode = sidebarRail(layout) ? "rail" : sidebarShown(layout) ? "expanded" : "hidden";
+  useEffect(() => onSidebarLocate(revealSidebar), []);
+  return <Harness mode={mode} macWindowed fullContent={(opening) => <LocateRows opening={opening} />} />;
 }
 
 describe("useSidebarTransition", () => {
@@ -378,6 +416,29 @@ describe("useSidebarTransition", () => {
       expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("16px");
     });
     expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("");
+  });
+
+  it.each(["rail", "hidden"] as const)("settles a locate request after the Mac sidebar opens from %s", (mode) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    setSidebarCollapsed(mode === "rail", { persist: false });
+    if (mode === "hidden") toggleMaximized();
+    act(() => root.render(<LocateHarness />));
+    expect(fullLayer()).toBeNull();
+
+    act(() => { locateInSidebar({ key: "j:thread-1" }); });
+    const scroller = host.querySelector<HTMLElement>("[data-locate-scroll]")!;
+    expect(shell().dataset.sidebarAnimating).toBe("1");
+    expect(scroller.scrollTop).toBe(0);
+    advanceFrame(SIDEBAR_EXPAND_MS / 2);
+    expect(scroller.scrollTop).toBe(0);
+    expect(getPendingSidebarLocate()?.key).toBe("j:thread-1");
+
+    advanceFrame(SIDEBAR_EXPAND_MS / 2, () => expect(scroller.scrollTop).toBe(0));
+    expect(shell().dataset.sidebarAnimating).toBeUndefined();
+    expect(scroller.scrollTop).toBe(255);
+    act(() => vi.runOnlyPendingTimers());
+    expect(scroller.scrollTop).toBe(255);
+    expect(getPendingSidebarLocate()).toBeNull();
   });
 
   it("preserves single-transition animation cleanly under React StrictMode", () => {

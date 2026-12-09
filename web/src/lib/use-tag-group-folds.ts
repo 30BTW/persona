@@ -6,7 +6,7 @@ import { foldedNow } from "./fold";
 import { foldDecided, FoldMissed, missedFoldAll } from "./fold-all";
 import { onFoldAll } from "./sidebar-api";
 import type { Session } from "./types";
-import { FoldScope } from "./use-folded";
+import { FoldScope, LocateGeneration } from "./use-folded";
 
 function readFoldStorage(key: string): string | null {
   try {
@@ -27,12 +27,18 @@ function writeFoldStorage(key: string, value: "0" | "1"): void {
 export function useTagGroupFolds<T extends Pick<Session, "session_id" | "tags">>(
   groups: readonly ConversationTagGroup<T>[],
   activeKey: string,
+  explicitLocateGen?: number,
 ): { isFolded: (tag: string) => boolean; toggle: (tag: string) => void } {
   const within = useContext(FoldScope);
   const region = useContext(FoldMissed);
+  const ctxLocateGen = useContext(LocateGeneration);
+  const locateGen = explicitLocateGen ?? ctxLocateGen;
   const [stored, setStored] = useState<Record<string, string | null>>({});
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [held, setHeld] = useState<Record<string, boolean>>({});
+  const [seenLocate, setSeenLocate] = useState(locateGen);
+  const locating = seenLocate !== locateGen;
+  if (locating) setSeenLocate(locateGen);
 
   // Synchronize newly seen tags, removed tags, and active-row holds during render so revealed rows lay out on the same frame.
   let nextStored: Record<string, string | null> | null = null;
@@ -88,6 +94,9 @@ export function useTagGroupFolds<T extends Pick<Session, "session_id" | "tags">>
         nextOpened ??= { ...opened };
         nextOpened[tag] = true;
       }
+    } else if (locating && hasActive && !opened[tag]) {
+      nextOpened ??= { ...opened };
+      nextOpened[tag] = true;
     }
   }
   if (nextStored) setStored(nextStored);

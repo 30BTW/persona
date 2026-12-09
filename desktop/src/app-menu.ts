@@ -1,8 +1,13 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { DesktopStrings } from "./strings.js";
 
-/** Electron 45.3.2's default macOS menu; unchanged role labels stay with Electron, and only the three app-named labels are localized. */
-export function appMenuTemplate(platform: NodeJS.Platform, appName: string, strings: DesktopStrings): MenuItemConstructorOptions[] | null {
+/** The macOS menu keeps Electron's default roles and adds Persona's View action. */
+export function appMenuTemplate(
+  platform: NodeJS.Platform,
+  appName: string,
+  strings: DesktopStrings,
+  actions?: { readonly locateInSidebar?: () => void },
+): MenuItemConstructorOptions[] | null {
   if (platform !== "darwin") return null;
   return [
     {
@@ -63,6 +68,8 @@ export function appMenuTemplate(platform: NodeJS.Platform, appName: string, stri
         { role: "zoomOut", type: "normal" },
         { type: "separator" },
         { role: "togglefullscreen", type: "normal" },
+        { type: "separator" },
+        { label: strings.view_locate_in_sidebar ?? "Locate Current Conversation in Sidebar", type: "normal", click: () => actions?.locateInSidebar?.() },
       ],
     },
     {

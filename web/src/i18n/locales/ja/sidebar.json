@@ -259,5 +259,6 @@
   "task_tab_done": "完了",
   "view_all_todos": "すべて表示",
   "include_dispatched": "派生を含む",
-  "open_todo": "タスクを開く"
+  "open_todo": "タスクを開く",
+  "locate_hidden_by_filter": "現在の会話はサイドバーのフィルターで非表示になっています"
 }

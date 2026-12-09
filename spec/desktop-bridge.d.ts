@@ -249,6 +249,8 @@ export interface DesktopBridge {
   readonly version: 1;
   readonly platform: string;
   readonly deviceName: string;
+  /** Triggered from the macOS View menu to locate the active conversation in the sidebar. Absent in older shells. */
+  onLocateInSidebar?(callback: () => void): () => void;
   notificationPermission(): string;
   setBadge(count: number): void;
   /** false keeps the existing browser notification fallback. */

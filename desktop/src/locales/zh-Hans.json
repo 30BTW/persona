@@ -96,6 +96,7 @@
   "app_menu_hide": "隐藏 Persona",
   "tray_open": "打开 Persona",
   "tray_quit": "退出 Persona",
+  "view_locate_in_sidebar": "在侧栏定位当前对话",
   "tray_call": "打给 Persona",
   "tray_start_meeting": "开始会议",
   "tray_on_call": "正在和 {name} 通话",

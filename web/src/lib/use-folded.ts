@@ -16,11 +16,16 @@ import { onFoldAll } from "./sidebar-api";
 // A group mounting where it was not drawn a moment ago (under a folded group, in a long group's part coming into view)
 // takes the "Collapse / expand all" it missed meanwhile (lib/fold-all.ts, #7440).
 export const FoldScope = createContext<string | undefined>(undefined);
+/** Monotonic generation bumped on explicit "locate current conversation in sidebar" requests.
+ *  Folded groups whose `holds` is truthy reopen for that request without altering sibling groups or stored folds. */
+export const LocateGeneration = createContext(0);
 
-export function useFolded(key: string, initial = false, { follow = false, holds = false, all = true, scope }: { follow?: boolean; holds?: boolean | string; all?: boolean; scope?: string } = {}): [boolean, () => void] {
+export function useFolded(key: string, initial = false, { follow = false, holds = false, all = true, scope, locateGen: explicitLocateGen }: { follow?: boolean; holds?: boolean | string; all?: boolean; scope?: string; locateGen?: number } = {}): [boolean, () => void] {
   const around = useContext(FoldScope);
   const within = scope ?? around;
   const region = useContext(FoldMissed);
+  const ctxLocateGen = useContext(LocateGeneration);
+  const locateGen = explicitLocateGen ?? ctxLocateGen;
   const readStored = (k: string): string | null => {
     try { return browserStorage()?.getItem(`fold:${k}`) ?? null; } catch { return null; }
   };
@@ -40,6 +45,7 @@ export function useFolded(key: string, initial = false, { follow = false, holds 
   const [opened, setOpened] = useState(Boolean(holds));
   const [held, setHeld] = useState(holds);
   const [seen, setSeen] = useState(key);
+  const [seenLocate, setSeenLocate] = useState(locateGen);
   if (seen !== key) {
     // a mounted row given another key (a re-grouping, a renamed space) starts over from that key's fold, as on mount
     setSeen(key);
@@ -47,9 +53,14 @@ export function useFolded(key: string, initial = false, { follow = false, holds 
     setFirst(initial);
     setOpened(Boolean(holds));
     setHeld(holds);
+    setSeenLocate(locateGen);
   } else if (held !== holds) {
     // adjusted while rendering, so the row is laid out (and scrolled to) in the same frame
     setHeld(holds);
+    setSeenLocate(locateGen);
+    if (holds) setOpened(true);
+  } else if (seenLocate !== locateGen) {
+    setSeenLocate(locateGen);
     if (holds) setOpened(true);
   }
   const folded = !opened && foldedNow(stored, follow ? initial : first);

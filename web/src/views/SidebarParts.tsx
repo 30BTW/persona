@@ -1,7 +1,7 @@
 // What the sidebar's files share: the row and menu types, a row's key, the section heading and count (SidebarSection,
 // passed on from here), the badge and dot colors, the pages hook and navigation. It imports none of them (Sidebar,
 // SidebarRows, SidebarTree, SidebarRail).
-import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { foldRows } from "../lib/folded-rows";
 import { resolveTab } from "../lib/herdr-tree";
@@ -32,8 +32,11 @@ import { useArtifactsEnabled } from "../lib/artifacts-availability";
 import { useReviewsUnread } from "../sharing/review-unread";
 import { useWorkspaceBoardSetting } from "../lib/workspace-board-setting";
 import type { Session } from "../lib/types";
-import type { MenuItem } from "../ui/atoms";
-import { agentsFoldAction, setAgentsFolded } from "../lib/sidebar-api";
+import { EASE, type MenuItem } from "../ui/atoms";
+import { agentsFoldAction, setAgentsFolded, sidebarScrollHeld, type SidebarLocateRequest } from "../lib/sidebar-api";
+import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
+import { keyedRefs } from "../lib/keyed-refs";
+import { revealSidebarRow } from "../lib/sidebar-locate";
 import type { IconName } from "../ui/icons";
 import type { MenuNode } from "../lib/node-actions";
 import type { MenuAt } from "../ui/menu-model";
@@ -307,6 +310,280 @@ export function useRowMenuSource(s: Session) {
   }, [current, s]);
   useLayoutEffect(() => mountAgentRowSource(id, read), [id, read]);
   return read;
+}
+
+type GlideState = { at: GlideBox | null; on: boolean; snap?: boolean };
+
+function glideStore() {
+  let state: GlideState = { at: null, on: false };
+  const subs = new Set<() => void>();
+  return {
+    get: () => state,
+    set(f: (b: GlideState) => GlideState) {
+      const next = f(state);
+      if (next === state) return;
+      state = next;
+      subs.forEach((s) => s());
+    },
+    subscribe(s: () => void) {
+      subs.add(s);
+      return () => void subs.delete(s);
+    },
+  };
+}
+
+function GlideHighlight({ box }: { box: ReturnType<typeof glideStore> }) {
+  const { at, on, snap } = useSyncExternalStore(box.subscribe, box.get, box.get);
+  return <span aria-hidden data-glide className="pointer-events-none absolute rounded-row bg-hover" style={glideStyle(at, on, EASE, snap)} />;
+}
+
+/** Shared gliding highlight + row registration + scroll-to-row coordination for both Sidebar and SidebarDerived.
+ *  Handles both normal navigation follow and explicit "locate current conversation" requests:
+ *  - Leaves scroll untouched when the target row is already fully visible (zero wobble).
+ *  - Avoids sticky headings and retries cleanly while a newly unfolded Collapse animates open.
+ *  - Cancels pending scroll immediately when the user scrolls manually or switches conversations. */
+export function useSidebarGlide(
+  activeKey: string,
+  locate?: { request: SidebarLocateRequest | null; onSettled: (id: number) => void; opening?: boolean },
+) {
+  const nav = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const rows = useRef(new Map<string, HTMLElement>());
+  const lastKey = useRef<string | null>(null);
+  const following = useRef(false);
+  const hovered = useRef<string | null>(null);
+  const gapClear = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clipFrame = useRef(0);
+  const [box] = useState(glideStore);
+  const locateReq = locate?.request ?? null;
+  const targetKey = locateReq ? locateReq.key : activeKey;
+  const active = useRef(targetKey);
+  active.current = targetKey;
+  const activeLocateRef = useRef<SidebarLocateRequest | null>(locateReq);
+  activeLocateRef.current = locateReq;
+  const onSettledRef = useRef(locate?.onSettled);
+  onSettledRef.current = locate?.onSettled;
+  const seenLocateId = useRef<number>(0);
+  const wasLocating = useRef(false);
+  const sizes = useRef<ResizeObserver | null>(null);
+
+  const clearPendingScroll = useCallback(() => {
+    if (settleTimer.current) {
+      clearTimeout(settleTimer.current);
+      settleTimer.current = null;
+    }
+    if (clipFrame.current) {
+      cancelAnimationFrame(clipFrame.current);
+      clipFrame.current = 0;
+    }
+  }, []);
+
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const host = track.current ?? nav.current;
+    const k = hovered.current;
+    const el = k && k !== active.current ? rows.current.get(k) : undefined;
+    let next: GlideBox | null = null;
+    if (host && el?.isConnected && host.contains(el)) {
+      const clips: Span[] = [];
+      for (let p = el.parentElement; p && p !== host; p = p.parentElement) if (clipsOverflow(getComputedStyle(p).overflowY)) clips.push(p.getBoundingClientRect());
+      next = glideBox(el.getBoundingClientRect(), clips, host.getBoundingClientRect(), host.scrollTop);
+    }
+    // only a real move updates; snap into position when revealing from hidden instead of sliding from a stale row
+    box.set((b) => (next ? (b.on && sameBox(b.at, next) ? b : { at: next, on: true, snap: !b.on }) : b.on ? { at: b.at, on: false } : b));
+  };
+
+  const tryReveal = useRef(() => {});
+  tryReveal.current = () => {
+    // The column clips horizontally while it opens, even if the row already has its full height.
+    if (!following.current || locate?.opening) return;
+    const key = active.current;
+    const reqId = activeLocateRef.current?.id ?? null;
+    const open = rows.current.get(key);
+    if (!open || !open.isConnected || !open.offsetHeight) return;
+    const outcome = revealSidebarRow(open);
+    if (outcome === "visible") {
+      clearPendingScroll();
+      if (reqId !== null) onSettledRef.current?.(reqId);
+      return;
+    }
+    if (outcome === "clipped") {
+      // Newly mounted inside an opening 0fr Collapse: wait for next frame and transition settle.
+      if (!clipFrame.current) {
+        clipFrame.current = requestAnimationFrame(() => {
+          clipFrame.current = 0;
+          if (!following.current || active.current !== key) return;
+          if (reqId !== null && activeLocateRef.current?.id !== reqId) return;
+          tryReveal.current();
+        });
+      }
+      if (!settleTimer.current) {
+        settleTimer.current = setTimeout(() => {
+          settleTimer.current = null;
+          if (!following.current || active.current !== key) return;
+          if (reqId !== null && activeLocateRef.current?.id !== reqId) return;
+          const el = rows.current.get(key);
+          if (el?.isConnected && el.offsetHeight) revealSidebarRow(el);
+          if (reqId !== null) onSettledRef.current?.(reqId);
+        }, 380);
+      }
+      return;
+    }
+    if (outcome === "scrolled") {
+      // A group that opened for it may still be growing; verify once after the fold motion settles.
+      clearPendingScroll();
+      settleTimer.current = setTimeout(() => {
+        settleTimer.current = null;
+        if (!following.current || active.current !== key) return;
+        if (reqId !== null && activeLocateRef.current?.id !== reqId) return;
+        const el = rows.current.get(key);
+        if (el?.isConnected && el.offsetHeight) revealSidebarRow(el);
+        if (reqId !== null) onSettledRef.current?.(reqId);
+      }, 350);
+    }
+  };
+
+  useEffect(() => {
+    const n = nav.current;
+    if (!n) return;
+    const stop = () => {
+      following.current = false;
+      clearPendingScroll();
+      if (activeLocateRef.current) onSettledRef.current?.(activeLocateRef.current.id);
+    };
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const e of events) n.addEventListener(e, stop, { passive: true });
+    let frame = 0;
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(() => ((frame = 0), measure.current()));
+    };
+    const onTransitionEnd = () => {
+      soon();
+      if (following.current) tryReveal.current();
+    };
+    const ro = new ResizeObserver(soon);
+    sizes.current = ro;
+    const scroller = track.current;
+    const watch = () => {
+      ro.observe(n);
+      for (const c of n.children) ro.observe(c);
+      if (scroller) for (const c of scroller.children) ro.observe(c);
+      for (const el of rows.current.values()) ro.observe(el);
+    };
+    watch();
+    const mo = new MutationObserver(() => (ro.disconnect(), watch(), soon()));
+    mo.observe(n, { childList: true });
+    if (scroller) mo.observe(scroller, { childList: true });
+    n.addEventListener("transitionend", onTransitionEnd);
+    return () => {
+      events.forEach((e) => n.removeEventListener(e, stop));
+      n.removeEventListener("transitionend", onTransitionEnd);
+      mo.disconnect();
+      ro.disconnect();
+      sizes.current = null;
+      cancelAnimationFrame(frame);
+      clearPendingScroll();
+      if (gapClear.current) clearTimeout(gapClear.current);
+      gapClear.current = null;
+    };
+  }, [clearPendingScroll]);
+
+  useLayoutEffect(() => {
+    if (locate?.opening) clearPendingScroll();
+    if (locateReq) {
+      wasLocating.current = true;
+      if (seenLocateId.current !== locateReq.id) {
+        seenLocateId.current = locateReq.id;
+        clearPendingScroll();
+        following.current = true;
+      }
+    } else {
+      if (wasLocating.current) {
+        wasLocating.current = false;
+        clearPendingScroll();
+      }
+      if (lastKey.current !== activeKey) {
+        lastKey.current = activeKey;
+        clearPendingScroll();
+        // a move from the pinned chip leaves the list's scroll alone (lib/sidebar-api.ts holdSidebarScroll)
+        following.current = !sidebarScrollHeld(activeKey);
+      }
+    }
+    tryReveal.current();
+    // runs after every render (rows fold, lists change)
+    measure.current();
+  });
+
+  const [reg] = useState<RegFn>(() => {
+    const keyed = keyedRefs(rows.current);
+    let later = 0;
+    const revealLater = () => {
+      later = 0;
+      tryReveal.current();
+    };
+    return (k: string) => {
+      const set = keyed(k);
+      let mine: HTMLElement | null = null;
+      return (el: HTMLElement | null) => {
+        if (mine && mine !== el) sizes.current?.unobserve(mine);
+        set(el);
+        mine = el;
+        if (el) sizes.current?.observe(el);
+        if (el && k === active.current && following.current && !later) later = requestAnimationFrame(revealLater);
+      };
+    };
+  });
+
+  const [hover] = useState(() => (k: string | null) => {
+    if (gapClear.current) {
+      clearTimeout(gapClear.current);
+      gapClear.current = null;
+    }
+    hovered.current = k;
+    measure.current();
+  });
+
+  const [hoverOver] = useState(() => (e: React.MouseEvent<HTMLElement>) => {
+    const k = hovered.current;
+    if (!k) return;
+    const el = rows.current.get(k);
+    const own = el ? (el.closest<HTMLElement>(".group\\/row") ?? el) : null;
+    const target = e.target as HTMLElement | null;
+    if (own && target && own.contains(target)) {
+      if (gapClear.current) {
+        clearTimeout(gapClear.current);
+        gapClear.current = null;
+      }
+      return;
+    }
+    if (target) {
+      for (const [rk, r] of rows.current) {
+        if ((r.closest<HTMLElement>(".group\\/row") ?? r).contains(target)) {
+          if (rk !== k) {
+            hover(rk);
+          } else if (gapClear.current) {
+            clearTimeout(gapClear.current);
+            gapClear.current = null;
+          }
+          return;
+        }
+      }
+    }
+    if (own && target && target.classList.contains("gap-px") && target.contains(own)) {
+      if (!gapClear.current) {
+        gapClear.current = setTimeout(() => {
+          gapClear.current = null;
+          hover(null);
+        }, 40);
+      }
+      return;
+    }
+    hover(null);
+  });
+
+  const highlight = <GlideHighlight box={box} />;
+  return { nav, track, reg, hover, hoverOver, highlight };
 }
 
 /** A machine's, a workspace's or a tab's menu (src/lib/node-actions.ts); `toggle`: from its ⋯, which closes it again

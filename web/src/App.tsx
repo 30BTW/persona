@@ -1,7 +1,7 @@
 // The feature modules (docs/web/web.md "Modules"): registered before any route is read. Their descriptors only; each
 // module's code and strings load when its page first opens.
 import "./modules";
-import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, clearTemporaryViewToken, errorText, getToken, handleUnauthorized, isTemporaryViewSession, setToken } from "./lib/api";
 import { isViewLinkToken, openLinkedToken, takeToken } from "./lib/auth";
 import { useCloseOnBack } from "./lib/back-close";
@@ -56,13 +56,13 @@ import { CloseSpaceHost } from "./views/CloseSpaceHost";
 import { WorktreeActionsHost } from "./views/WorktreeActions";
 import { openWorktreeActions } from "./lib/worktree-actions";
 import { selectWorkspace } from "./lib/workspace-selection";
-import { setAgentGrouping } from "./lib/sidebar-api";
+import { locateInSidebar, onSidebarLocate, setAgentGrouping, sidebarLocateTarget } from "./lib/sidebar-api";
 import type { WorkspaceTarget } from "./lib/workspace-target";
 import { ForwardHost } from "./views/chat/ForwardHost";
 import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent";
 import { closeHelp, useHelpOpen } from "./lib/shortcut-help";
 import { closePalette, openPalette, usePalette } from "./lib/palette";
-import { sidebarRail, sidebarShown, useLayout } from "./lib/layout";
+import { revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
 import { useMacChromeMode } from "./lib/mac-chrome";
 import { useSidebarTransition, type MacContourDriver, type SidebarMode, preloadSidebarMotion } from "./lib/sidebar-transition";
 import { MacBayTools, MacMainContour } from "./views/MacChrome";
@@ -610,6 +610,15 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   useEffect(() => {
     if (!narrow) setDrawer(false);
   }, [narrow]);
+  // One-click "locate current conversation in sidebar" opens the collapsed rail, exits maximize, or opens the drawer.
+  useEffect(() => onSidebarLocate(() => {
+    if (narrow) {
+      setDrawer(true);
+    } else {
+      setPeek(false);
+      revealSidebar();
+    }
+  }), [narrow]);
   // dragged out and back with a finger anywhere on the page or the drawer (not on a full-screen side panel)
   useDrawerDrag({
     root: shell,
@@ -669,7 +678,16 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const workPane = useRef<{ mid: string; sid: string } | undefined>(undefined);
   const reportWorkPane = useCallback((available?: { mid: string; sid: string }) => { workPane.current = available; }, []);
   const workPaneAvailable = (at: { mid: string; sid: string }) => workPane.current?.mid === at.mid && workPane.current?.sid === at.sid;
-  useShortcuts({ route, pane, narrow, toggleDrawer: toggle, closeDrawer: close, workPaneAvailable });
+  const offline = useHubUnreachable();
+  const personaMain = useStore((s) => s.assistant?.main ?? "");
+  const locateTarget = offline ? null
+    : route.name === "persona" ? sidebarLocateTarget({ mid: route.mid ?? "", sid: route.sid ?? "", assistant: true, mainId: personaMain })
+    : pane ? sidebarLocateTarget(pane) : null;
+  useShortcuts({ route, pane, narrow, toggleDrawer: toggle, closeDrawer: close, workPaneAvailable, locateTarget });
+  const locateFromMenu = useEffectEvent(() => {
+    if (locateTarget) locateInSidebar(locateTarget);
+  });
+  useEffect(() => window.personaDesktop?.onLocateInSidebar?.(() => locateFromMenu()), []);
 
   // Mod+Shift+M opens or exits Split Stage without colliding with reserved browser shortcuts.
   useEffect(() => {
@@ -704,7 +722,6 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const chat = route.name === "persona" ? (route.sid ?? "") : undefined;
   // the conversation on the page goes first among the recently opened ones, ⌘K's first group (#2191): an Agent's, or a
   // Persona conversation (the main one when the page names none); any other page shows none
-  const personaMain = useStore((s) => s.assistant?.main ?? "");
   const personaShown = route.name === "persona" ? (route.sid || personaMain) : "";
   const shownChat = pane ? agentChatKey(pane.mid, pane.sid) : personaShown ? personaChatKey(personaShown) : "";
   useEffect(() => noteChatShown(shownChat), [shownChat]);
@@ -731,7 +748,6 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
 
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree
-  const offline = useHubUnreachable();
   // Publish the route before the sidebar's passive effects start their reads.
   useLayoutEffect(() => {
     if (offline) openFirstScreenGate();
@@ -926,7 +942,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
             )}
             style={leavingSidebar === "expanded" || (sidebarAnimating && sidebarMode === "expanded") ? { width: "var(--sidebar-w, 284px)" } : undefined}
           >
-            <Sidebar active={narrow ? drawer : sidebarMode === "expanded" || leavingSidebar === "expanded"} route={route} onSearch={searchFromSidebar} onNewAgent={openNewAgent} onNavigate={close} workspaceActions={workspaceActions} hideCollapse={macWindowed} />
+            <Sidebar active={narrow ? drawer : sidebarMode === "expanded" || leavingSidebar === "expanded"} opening={sidebarMode === "expanded" && sidebarAnimating} route={route} onSearch={searchFromSidebar} onNewAgent={openNewAgent} onNavigate={close} workspaceActions={workspaceActions} hideCollapse={macWindowed} />
           </div>
         )}
         {!narrow && (sidebarMode === "rail" || leavingSidebar === "rail") && (

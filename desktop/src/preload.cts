@@ -103,6 +103,11 @@ const api = Object.freeze({
     return () => { ipcRenderer.removeListener("desktop:notification-open", listener); };
   },
   desktopPresence(): DesktopPresence { return ipcRenderer.sendSync("desktop:presence"); },
+  onLocateInSidebar(callback: () => void): () => void {
+    const listener = () => callback();
+    ipcRenderer.on("desktop:locate-in-sidebar", listener);
+    return () => { ipcRenderer.removeListener("desktop:locate-in-sidebar", listener); };
+  },
   onPresenceChange(callback: (presence: DesktopPresence) => void): () => void {
     const listener = (_event: Electron.IpcRendererEvent, presence: DesktopPresence) => callback(presence);
     ipcRenderer.on("desktop:presence-changed", listener);

@@ -42,7 +42,8 @@ import { useSidebarTerminals } from "../../lib/sidebar-terminals";
 import { SESSIONS_SIDE_FOLD_FEATURE } from "../../lib/side-fold";
 import { useSpaceOrder } from "../../lib/space-order";
 import { markAllSeenLabel } from "../../lib/state-labels";
-import { getState, refresh, refreshTodos, useStore } from "../../lib/store";
+import { getSession, getState, refresh, refreshTodos, useStore } from "../../lib/store";
+import { useSidebarLocateContext } from "../../lib/sidebar-locate";
 import { heldAsWorking, rowCards } from "../../lib/supervisor-held";
 import { usePanes } from "../../lib/terminal-panes";
 import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } from "../../lib/terminals";
@@ -411,6 +412,8 @@ function HighlightsAgentsBlock({
 }
 
 function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, grouping, todosUnread = false, chooseGrouping, dimFilters, chatList, displayValue }: InternalBlockProps & AgentsDisplayProps & { grouping: Exclude<OrdinaryAgentGrouping, "repo">; todosUnread?: boolean }) {
+  const locateCtx = useSidebarLocateContext();
+  const locateReq = locateCtx.request;
   const folded = false;
   const machines = useStore(selectSidebarMachines);
   const mutes = useStore((s) => s.mutes);
@@ -608,6 +611,44 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     };
   }, [tallyScoped, scopedTally, tallyPath, rootAgents.counts, rootRows, holdCounts, effectiveHideAgentIntroduced, quickSelect, launches, dimFilters.machines, trimmedQuery, machines]);
 
+  const locateSession = useMemo(() => {
+    if (!locateReq?.session) return undefined;
+    const { machineId, sessionId } = locateReq.session;
+    return getSession(machineId, sessionId)
+      ?? visit.snapshots[agentKey({ machine_id: machineId, session_id: sessionId })]
+      ?? rootRows.find((s) => s.machine_id === machineId && s.session_id === sessionId);
+  }, [locateReq, visit.snapshots, rootRows]);
+  const pagedHiddenByFilter = useMemo(() => {
+    if (!locateReq?.session) return false;
+    const { machineId, sessionId } = locateReq.session;
+    if (launches.some((l) => l.machineId === machineId && l.id === sessionId)) return false;
+    if (botmuxHidden && locateSession && isBotmux(locateSession)) return true;
+    if (dimFilters.machines.length > 0 && !dimFilters.machines.includes(machineId)) return true;
+    if (filter !== "all" && locateSession) {
+      const held = pagedHeldRows.some((s) => s.machine_id === machineId && s.session_id === sessionId);
+      if (!held && !matchesFilter(locateSession, filter, mutes)) return true;
+      if (filter === "unread" && effectiveHideAgentIntroduced && isAgentIntroduced(locateSession) && !held) return true;
+    }
+    return false;
+  }, [locateReq, launches, botmuxHidden, locateSession, dimFilters.machines, filter, pagedHeldRows, mutes, effectiveHideAgentIntroduced]);
+  useEffect(() => {
+    if (locateReq?.session && pagedHiddenByFilter) {
+      locateCtx.report(locateReq.id, "hidden-by-filter");
+    }
+  }, [locateReq, pagedHiddenByFilter, locateCtx]);
+  const hasAnyPagedFilter = botmuxHidden || filter !== "all" || hasActiveDimensionFilters(dimFilters);
+  const onPagedLocateMiss = useCallback(() => {
+    if (!locateReq?.session) return;
+    if (hasAnyPagedFilter) locateCtx.report(locateReq.id, "hidden-by-filter");
+  }, [locateReq, hasAnyPagedFilter, locateCtx]);
+  const openPagedSession = useMemo(() => {
+    if (locateReq?.session) return locateSession;
+    if (!activeKey.startsWith("s:")) return undefined;
+    const slash = activeKey.indexOf("/");
+    if (slash < 0) return undefined;
+    return getSession(activeKey.slice(2, slash), activeKey.slice(slash + 1));
+  }, [locateReq, locateSession, activeKey]);
+
   return (
     <div ref={groupsRef}>
       <div className={cx("group/sec relative mb-1 flex items-center gap-1 px-1 after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-px after:bg-line/70", TITLE_ROW_TOUCH)}>
@@ -663,6 +704,9 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
             activeAt={runtimeActiveAt}
             needsYou={rowNeedsYou}
             isOpen={(s) => activeKey === `s:${s.machine_id}/${s.session_id}`}
+            openSession={openPagedSession}
+            locating={Boolean(locateReq?.session) && !pagedHiddenByFilter}
+            onLocateMiss={onPagedLocateMiss}
             catalog={catalog}
             justFinished={justFinished}
             placeOf={runtimePlace}
@@ -727,6 +771,8 @@ function retainedActiveSpaces(): ReadonlySet<string> | undefined {
 }
 
 function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, workspaceActions, add = true, grouping, hubUnreachable, chooseGrouping, dimFilters, chatList, displayValue, snapshot, localOnly }: InternalBlockProps & AgentsDisplayProps & { grouping: OrdinaryAgentGrouping; snapshot?: AgentsSnapshot }) {
+  const locateCtx = useSidebarLocateContext();
+  const locateReq = locateCtx.request;
   const scope = useScope();
   const sidebarMachines = useStore(selectSidebarMachines);
   const ownIds = useStore((s) => (scope.several ? scoped(s.machines, scope).map((m) => m.id) : null));
@@ -957,7 +1003,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const onSpaceMenu = useCallback<SpaceMenuFn>((sp, anchor, at, fold) => setSpaceMenu((m) => (!at && m?.anchor === anchor ? null : { sp, anchor, at, fold })), []);
   const onNodeMenu = useCallback<NodeMenuFn>((node, at, header, toggle) => setNodeMenu((m) => (toggle && m?.at.anchor && m.at.anchor === at.anchor ? null : { node, at, header })), []);
   const [recentFolded, toggleRecent] = useFolded("recent", true, { holds: holdsRow(recent, activeKey), scope: AGENTS_FOLD });
-  const [idleFolded, toggleIdle] = useFolded("idle-spaces", true, { scope: AGENTS_FOLD });
   const [pinnedFolded, togglePinned] = useFolded("agents-pinned", false, { holds: holdsRow(pinnedAgents, activeKey), scope: AGENTS_FOLD });
   const [launchesFolded, toggleLaunches] = useFolded("agents-launching", false, { holds: launches.some((l) => activeKey === `s:${l.machineId}/${l.id}`), scope: AGENTS_FOLD });
   const [showAllRecent, setShowAllRecent] = useState(false);
@@ -1003,6 +1048,28 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     } catch { /* ignore storage errors */ }
   }, [arrangedSpaces, filtered, shownGrouping, loaded]);
   const { active, idle } = arrangedSpaces;
+  const [idleFolded, toggleIdle] = useFolded("idle-spaces", true, { holds: idle.some((sp) => holdsRow(sp.sessions, activeKey)), scope: AGENTS_FOLD });
+  useEffect(() => {
+    if (!locateReq?.session) return;
+    const { machineId, sessionId } = locateReq.session;
+    const match = (s: Session) => s.machine_id === machineId && s.session_id === sessionId;
+    const inVisible = pinnedAgents.some(match)
+      || unpinned.some(match)
+      || recent.some(match)
+      || launches.some((l) => l.machineId === machineId && l.id === sessionId);
+    if (inVisible) return;
+    const target = getSession(machineId, sessionId) ?? every.find(match);
+    if (botmuxHidden && target && isBotmux(target)) {
+      locateCtx.report(locateReq.id, "hidden-by-filter");
+      return;
+    }
+    if (!loaded && !snapshot) return;
+    if (listNote) return;
+    const anyFilter = botmuxHidden || dimActive || filter !== "all" || !localOnly.includeDispatched;
+    if (anyFilter || all.some(match) || every.some(match)) {
+      locateCtx.report(locateReq.id, "hidden-by-filter");
+    }
+  }, [locateReq, locateCtx, pinnedAgents, unpinned, recent, launches, every, all, botmuxHidden, loaded, snapshot, listNote, dimActive, filter, localOnly.includeDispatched]);
   const filterMenu = useAgentFilterMenu();
   const listButton = useRef<HTMLButtonElement>(null);
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), flat: chatList });

@@ -1,12 +1,13 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import type { DispatchedTaskBucket, DispatchedTaskItem, DispatchedTasksModel } from "../../lib/agent-task-view";
 import { href, navigate, type Route } from "../../lib/router";
+import { useSidebarLocateContext } from "../../lib/sidebar-locate";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { SidebarFilterSegments } from "../SidebarFilterSegments";
-import { GROUP_FILL } from "../SidebarParts";
+import { GROUP_FILL, type RegFn } from "../SidebarParts";
 
 interface DispatchedTasksPanelProps {
   model: DispatchedTasksModel;
@@ -15,6 +16,7 @@ interface DispatchedTasksPanelProps {
   onOpenTask?: (item: DispatchedTaskItem, anchor: HTMLElement) => void;
   onNavigate?: () => void;
   trailing?: ReactNode;
+  reg?: RegFn;
 }
 
 const DONE_VISIBLE_CAP = 20;
@@ -26,8 +28,21 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
   onOpenTask,
   onNavigate,
   trailing,
+  reg,
 }: DispatchedTasksPanelProps) {
   const [bucket, setBucket] = useState<DispatchedTaskBucket>("active");
+  const locateCtx = useSidebarLocateContext();
+  const locateReq = locateCtx.request;
+  const locateTargetItem = locateReq?.session
+    ? [...model.active, ...model.queued, ...model.done].find((item) =>
+      item.sessions.some((s) => s.machine_id === locateReq.session!.machineId && s.session_id === locateReq.session!.sessionId),
+    )
+    : undefined;
+  useEffect(() => {
+    if (locateTargetItem && bucket !== locateTargetItem.bucket) {
+      setBucket(locateTargetItem.bucket);
+    }
+  }, [locateTargetItem, bucket]);
   const tabs: { key: DispatchedTaskBucket; label: string; count: number }[] = [
     { key: "active", label: t("sidebar.task_tab_active"), count: model.active.length },
     { key: "queued", label: t("sidebar.task_tab_queued"), count: model.queued.length },
@@ -35,7 +50,10 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
   ];
 
   const list = bucket === "active" ? model.active : bucket === "queued" ? model.queued : model.done;
-  const shown = bucket === "done" ? list.slice(0, DONE_VISIBLE_CAP) : list;
+  const shownBase = bucket === "done" ? list.slice(0, DONE_VISIBLE_CAP) : list;
+  const shown = locateTargetItem && locateTargetItem.bucket === bucket && !shownBase.includes(locateTargetItem)
+    ? [...shownBase, locateTargetItem]
+    : shownBase;
 
   return (
     <div data-dispatched-panel className="mt-1.5 flex flex-col gap-1.5">
@@ -67,9 +85,11 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
               ? { name: "todos", id: item.todo.id, ...(item.todo.manager ? { manager: item.todo.manager } : {}) }
               : { name: "session", mid: item.sessions[0]!.machine_id, sid: item.sessions[0]!.session_id };
             const hasPopover = Boolean(onOpenTask && (item.total > 0 || item.todo));
+            const matchesLocate = Boolean(locateReq && locateTargetItem?.key === item.key);
             return (
               <a
                 key={item.key}
+                ref={reg && matchesLocate && locateReq ? reg(locateReq.key) : undefined}
                 data-task-row={item.key}
                 href={href(to)}
                 aria-current={todoActive ? "page" : undefined}

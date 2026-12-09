@@ -73,6 +73,7 @@ import { Icon } from "../../ui/icons";
 import { warmMarkdown } from "../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../ui/code-terminal";
 import { useSidebarDerivedNav } from "../../lib/labs";
+import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../lib/shell-entry";
 const SessionRelationBar = lazy(() => import("./SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
 const ArchivedNotice = lazy(() => import("../../ui/ArchivedNotice"));
@@ -4169,10 +4170,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     // eslint-disable-next-line react-hooks/exhaustive-deps -- backToComposer reads stable refs and fine media state
   }, [bannerError, session, compactResend.supported, compactResend.mode, tailKey, mid, sid, draftKey, deliver]);
 
+  const locateTarget = useMemo<SidebarLocateTarget | undefined>(() => {
+    if (chrome) return undefined;
+    const targetMid = session?.machine_id ?? mid;
+    const targetSid = session?.session_id ?? sid;
+    if (!targetSid) return undefined;
+    return sidebarLocateTarget({ mid: targetMid, sid: targetSid, assistant, main: isMain });
+  }, [chrome, session?.machine_id, session?.session_id, mid, sid, assistant, isMain]);
+
   const page = (
     <div className="@container/session flex h-full min-w-0 flex-col">
       {!embedded && <Header
         session={session}
+        locateTarget={locateTarget}
         starting={starting}
         interactions={interactions}
         overview={overview}
@@ -4942,6 +4952,7 @@ function LazyChatEmptyState(props: { assistant?: boolean; personaName: string; c
 // pill, the permission mode the composer's picker; the rest is in ⋯ and Session info.
 export const Header = memo(function Header({
   session,
+  locateTarget,
   starting = false,
   interactions = [],
   overview,
@@ -4977,6 +4988,7 @@ export const Header = memo(function Header({
   takeoverBusy = false,
 }: {
   session?: Session;
+  locateTarget?: SidebarLocateTarget;
   starting?: boolean;
   interactions?: Interaction[];
   overview?: { id: string; open: boolean; toggle: () => void };
@@ -5334,7 +5346,7 @@ export const Header = memo(function Header({
           <TimelineHighlightsMenuItem onItem={setImportantItems} onOpen={onImportantTurns} />
         </Suspense>
       )}
-      <header className="@container flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4">
+      <header className="@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4">
       <div className={headerSlot(Boolean(topCenter), "start")}>
         {onToggleSidebar && <ChatSidebarButton session={session} counted={!topCenter} onClick={onToggleSidebar} />}
         {chrome && panelHeader.backButton}
@@ -5388,6 +5400,30 @@ export const Header = memo(function Header({
           <span className="max-sm:sr-only">{t("mark-read.action")}</span>
         </Button>
       )}
+      {!chrome && (locateTarget || session) && (() => {
+        const target = locateTarget ?? (session ? sidebarLocateTarget({ mid: session.machine_id, sid: session.session_id, assistant, main }) : undefined);
+        if (!target) return null;
+        const locateLabel = t("chat-chatview.locate_in_sidebar");
+        return (
+          <span className="relative flex shrink-0">
+            <IconButton
+              icon="locate"
+              label={locateLabel}
+              title={null}
+              testId="chat-locate-in-sidebar"
+              onClick={() => locateInSidebar(target)}
+              className="peer/locate focus-visible:bg-hover focus-visible:text-ink"
+            />
+            <span
+              aria-hidden
+              data-testid="chat-locate-in-sidebar-tip"
+              className="pointer-events-none invisible absolute top-full right-0 z-30 mt-1 w-max max-w-60 rounded-control border border-tooltip-border bg-tooltip-bg px-2.5 py-1.5 text-xs leading-snug text-tooltip-fg shadow-overlay transition-[visibility] peer-hover/locate:visible peer-hover/locate:delay-300 peer-focus-visible/locate:visible"
+            >
+              {locateLabel}
+            </span>
+          </span>
+        );
+      })()}
       {overview && (
         <button
           type="button"

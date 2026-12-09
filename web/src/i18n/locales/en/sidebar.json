@@ -271,5 +271,6 @@
   "task_tab_done": "Done",
   "view_all_todos": "All to-dos",
   "include_dispatched": "Include dispatched",
-  "open_todo": "Open to-do"
+  "open_todo": "Open to-do",
+  "locate_hidden_by_filter": "Current conversation is hidden by sidebar filters"
 }

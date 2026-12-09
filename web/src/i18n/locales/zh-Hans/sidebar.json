@@ -259,5 +259,6 @@
   "task_tab_done": "已完成",
   "view_all_todos": "查看全部待办",
   "include_dispatched": "包含派发会话",
-  "open_todo": "查看待办"
+  "open_todo": "查看待办",
+  "locate_hidden_by_filter": "当前对话已被侧栏筛选隐藏"
 }

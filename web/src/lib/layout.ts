@@ -63,6 +63,19 @@ export function takeFocusHandoff(): boolean {
 export const focusInColumn = () => typeof document !== "undefined" && Boolean(document.activeElement?.closest("[data-sidebar-column]"));
 export const toggleMaximized = () => set({ ...layout, maximized: !layout.maximized });
 
+/** Opens the full sidebar column when folded to the rail or hidden by maximize (e.g. locate current conversation). */
+export function revealSidebar() {
+  if (!layout.sidebarCollapsed && !layout.maximized) return;
+  if (layout.sidebarCollapsed) {
+    try {
+      localStorage.removeItem(COLLAPSED_KEY);
+    } catch {
+      // storage refused (private mode): the choice lasts this page only
+    }
+  }
+  set({ ...layout, sidebarCollapsed: false, maximized: false });
+}
+
 // another tab folding or opening it
 if (typeof addEventListener !== "undefined") {
   addEventListener("storage", (e) => {

@@ -133,10 +133,11 @@ export function IconButton({
   iconSize = 15,
   pressed,
   buttonRef,
+  testId,
 }: {
   icon: IconName;
   label: string;
-  title?: string;
+  title?: string | null;
   onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
   active?: boolean;
@@ -148,14 +149,16 @@ export function IconButton({
   pressed?: boolean;
   /** The button itself (not forwarded through `ref`: these buttons are plain, and a named prop keeps the call sites explicit). */
   buttonRef?: React.Ref<HTMLButtonElement>;
+  testId?: string;
 }) {
   return (
     <button
       type="button"
       ref={buttonRef}
+      data-testid={testId}
       aria-label={label}
       aria-pressed={pressed}
-      title={title}
+      title={title ?? undefined}
       disabled={disabled}
       onClick={onClick}
       onKeyDown={onKeyDown}

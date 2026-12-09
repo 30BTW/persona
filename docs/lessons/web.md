@@ -1,5 +1,11 @@
 # Lessons: web UI and interactions
 
+## Wait for the sidebar to finish opening before scrolling to a row (#27217)
+
+An expanding sidebar can clip its full-width layer while the list inside already reports valid row geometry.
+Use the shell's transition state to resume row scrolling after the opening commit, including when reduced
+motion skips the transition. A list's own transition events cannot report that its outer column has finished.
+
 ## A box that scrolls itself needs every ancestor to stop growing (#27121)
 
 Personal To-dos put the shared calendar in a page container with `overflow-y-auto` and a child without `min-h-0`, so

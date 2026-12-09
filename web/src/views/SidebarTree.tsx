@@ -1,6 +1,6 @@
 // The Agents section's trees (by to-do, repository, space, machine, terminal) and the rows they hold. Imports only
 // SidebarParts and SidebarRows among the sidebar's files.
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { isSpaceMuted } from "../lib/agent-filter";
 import { isQuiet, sessionHost, type AgentMutes, type Space } from "../lib/agent-groups";
@@ -32,7 +32,7 @@ import { AtsSessionGroup } from "./agents/AtsSessionGroup";
 import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
 import type { TermSpace } from "../lib/terminals";
-import { useFolded } from "../lib/use-folded";
+import { LocateGeneration, useFolded } from "../lib/use-folded";
 import { stateCount, type WaitReason } from "../lib/state-labels";
 import { neverConnected } from "../lib/add-computer";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
@@ -824,8 +824,20 @@ function readVisitFold(key: string): boolean | undefined {
   }
 }
 function useVisitFold(key: string, holds: boolean): [boolean, () => void] {
+  const locateGen = useContext(LocateGeneration);
   const [open, setOpen] = useState(() => readVisitFold(key));
-  const folded = open === undefined ? !holds : !open;
+  const [revealed, setRevealed] = useState(false);
+  const [held, setHeld] = useState(holds);
+  const [seenLocate, setSeenLocate] = useState(locateGen);
+  if (held !== holds) {
+    setHeld(holds);
+    setSeenLocate(locateGen);
+    if (holds) setRevealed(true);
+  } else if (seenLocate !== locateGen) {
+    setSeenLocate(locateGen);
+    if (holds) setRevealed(true);
+  }
+  const folded = !revealed && (open === undefined ? !holds : !open);
   const toggle = () => {
     visitFolds.set(key, folded);
     try {
@@ -834,6 +846,7 @@ function useVisitFold(key: string, holds: boolean): [boolean, () => void] {
       // storage full or blocked: this visit keeps it
     }
     setOpen(folded);
+    setRevealed(false);
   };
   return [folded, toggle];
 }

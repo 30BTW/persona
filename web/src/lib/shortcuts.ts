@@ -251,6 +251,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "prev-tab", chord: "Mod+Alt+Left", scope: "session", icon: "arrowLeft" },
   { id: "next-tab", chord: "Mod+Alt+Right", scope: "session", icon: "arrowRight" },
   { id: "sidebar-grouping", chord: "Mod+E", scope: "sidebar", icon: "filter" },
+  { id: "locate-in-sidebar", chord: "Mod+Alt+L", scope: "sidebar", icon: "locate" },
   { id: "prev-row", chord: "Mod+Alt+Up", scope: "sidebar", repeat: true, icon: "up" },
   { id: "next-row", chord: "Mod+Alt+Down", scope: "sidebar", repeat: true, icon: "arrowDown" },
   { id: "collapse-tree", chord: "Mod+Alt+Shift+Up", scope: "sidebar", icon: "chevron" },

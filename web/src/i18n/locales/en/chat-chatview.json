@@ -129,5 +129,6 @@
   "items_auto_retrying": "Retrying automatically…",
   "items_retrying": "Retrying…",
   "screen": "Screen",
-  "share_button": "Share"
+  "share_button": "Share",
+  "locate_in_sidebar": "Locate current conversation in sidebar"
 }

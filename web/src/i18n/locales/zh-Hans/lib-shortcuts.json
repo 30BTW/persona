@@ -16,6 +16,7 @@
   "cmd_settings": "打开设置",
   "cmd_machine": "切换到第 1–9 台电脑",
   "cmd_left_sidebar": "收起 / 展开侧边栏",
+  "cmd_locate_in_sidebar": "在侧栏定位当前对话",
   "cmd_maximize": "最大化中间区域",
   "cmd_terminal_chat": "终端 ⇄ 对话",
   "cmd_right_panel": "显示 / 隐藏右侧面板",
