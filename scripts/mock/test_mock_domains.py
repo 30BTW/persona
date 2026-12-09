@@ -166,6 +166,21 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("https://data.example.org/exports/2026/12/weekly-report-final-v3.csv", reply["text"])
         self.assertIn("[example.com/account](https://account-example.example.net/login?next=%2Fsettings)", reply["text"])
 
+    def test_dev_device_mock_chats(self):
+        """MOCK_DEV_DEVICE (D8, G16): the three chats and their items, with the ids, titles and texts mock_hub.py gave them."""
+        import types
+        import dev_device_mock as dev
+        hub = types.SimpleNamespace(SESSIONS=[], ITEMS={},
+                                    sess=lambda mid, sid, title, *rest: dict(machine_id=mid, session_id=sid, title=title, last_text=rest[-1]),
+                                    it=lambda role, kind, ts_min, **kw: dict(role=role, kind=kind, ts_min=ts_min, **kw))
+        dev.add(hub)
+        self.assertEqual([(s["session_id"], s["title"]) for s in hub.SESSIONS], [
+            ("a1f3c2d4-0000-4000-8000-00000000d8d8", "[体验测试] 设备路径渲染"),
+            ("a1f3c2d4-0000-4000-8000-00000000a160", "1208 | 探索 | Markdown 全元素页面渲染测试"),
+            ("a1f3c2d4-0000-4000-8000-00000000a161", "1209 | 探索 | [体验测试] Markdown 全元素页面渲染测试")])
+        self.assertIn("| 根分区设备 | `/dev/vda1` | 挂载点 / |", hub.ITEMS[dev.DEV_DEVICE][1]["text"])
+        self.assertEqual({hub.ITEMS[sid][0]["text"] for sid in (dev.G16_OLD, dev.G16_NEW)}, {"[体验测试] 渲染测试：Markdown 全元素页面"})
+
     def test_assistant_archived_mock_sessions(self):
         """MOCK_ASSISTANT_ARCHIVED=<n> (#25970): n archived chats with the ids, titles and ages mock_hub.py gave them."""
         import types
@@ -483,6 +498,7 @@ class RegistryTests(unittest.TestCase):
 # goldens): mock_hub.py then has the domain a second time, the module's routes answer first, the old copy's state goes
 # its own way, and nothing fails. A domain that moves out of mock_hub.py lists its names here.
 MOVED = {
+    "dev_device_mock": ("#26553", ("DEV_DEVICE", "G16_OLD", "G16_NEW")),  # MOCK_DEV_DEVICE
     "link_press_mock": ("#26211", ()),  # MOCK_LINK_PRESS: its help line stays out of mock_hub.py
     "assistant_archived_mock": ("#25970", ()),  # MOCK_ASSISTANT_ARCHIVED: its help line stays out of mock_hub.py
     "screen_held_mock": ("#25941", ("_held_screen", "_held_after", "_held_card")),  # MOCK_SCREEN_HELD

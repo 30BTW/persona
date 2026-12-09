@@ -13,12 +13,12 @@ import (
 
 // leadingTagRe matches a bracket label the owner wrote at the very start of the first message, allowing
 // leading whitespace and stripped tag blocks (the title input already has context blocks replaced by spaces).
-var leadingTagRe = lazyre.New(`^\s*(?:<[^>]+>\s*)*([\[【][^\]】\r\n]{1,20}[\]】])`)
+var leadingTagRe = lazyre.New(`^\s*(?:<[^>]+>\s*)*([\[【][^\]】\r\n]{1,20}[\]】])`) // i18n-ignore: the full-width brackets the owner may type
 
 // placeholders are bracket tokens that stand for an attached image/file rather than a user label.
 var placeholders = map[string]bool{
-	"图片": true, "照片": true, "图像": true, "截图": true, "附件": true, "文件": true,
-	"视频": true, "语音": true, "音频": true, "消息": true, "贴图": true,
+	"图片": true, "照片": true, "图像": true, "截图": true, "附件": true, "文件": true, // i18n-ignore: placeholders chat apps write, matched
+	"视频": true, "语音": true, "音频": true, "消息": true, "贴图": true, // i18n-ignore: placeholders chat apps write, matched
 	"image": true, "photo": true, "screenshot": true, "attachment": true, "file": true,
 	"video": true, "audio": true, "voice": true, "message": true, "img": true,
 }
@@ -32,7 +32,7 @@ func LeadingTag(firstUser string) string {
 		return ""
 	}
 	tag := strings.TrimSpace(m[1])
-	inner := strings.Trim(strings.TrimSpace(tag), "[]【】")
+	inner := strings.Trim(strings.TrimSpace(tag), "[]【】") // i18n-ignore: the label's brackets, as the owner typed them
 	if inner == "" || utf8.RuneCountInString(inner) > 16 {
 		return ""
 	}

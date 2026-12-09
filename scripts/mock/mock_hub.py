@@ -18490,40 +18490,6 @@ if os.environ.get("MOCK_TABLE_CHIPS") == "1":
 | Config | Reads `~/.config/weather/mcp-endpoint-settings.json` and falls back to the defaults when it is missing |"""
     ITEMS[TABLE_CHIPS] = [it("user", "text", 5, text="Does the MCP endpoint work?"), it("assistant", "text", 2, text=_chips)]
 
-# MOCK_DEV_DEVICE=1 (UX review D8): a reply whose table names the block device /dev/vda1 in a code span. The stat
-# route answers it as "file" (the old node classification), so the pre-fix web turns it into a basename "vda1" chip;
-# the fixed client keeps the text as written.
-DEV_DEVICE = "a1f3c2d4-0000-4000-8000-00000000d8d8"
-MOCK_DEV_DEVICE = os.environ.get("MOCK_DEV_DEVICE") == "1"
-if MOCK_DEV_DEVICE:
-    _dev_title = "[体验测试] 设备路径渲染"
-    SESSIONS.append(sess("macbook", DEV_DEVICE, _dev_title, "/home/me/persona-test", "done", "idle", "review", 1, _dev_title, 9, 3,
-                         "根分区设备 /dev/vda1"))
-    _dev_table = """两条只读命令已在本机执行成功，结果如下：
-
-| 检查项 | 结果 | 说明 |
-| --- | --- | --- |
-| 当前时间 | 2026-12-08 17:53:36 | 与快照时间一致 |
-| 根分区设备 | `/dev/vda1` | 挂载点 / |
-| 总容量 | 504 GB | — |
-| 使用率 | 6% | 磁盘空间充裕 |
-
-小结：根分区是 `/dev/vda1`，运行稳定。"""
-    ITEMS[DEV_DEVICE] = [
-        it("user", "text", 5, text="请用工具运行 uptime 和 df -h /，用一个小表格总结结果（只读命令即可）。"),
-        it("assistant", "text", 2, text=_dev_table),
-    ]
-    # G16 title-shape evidence: the old server output (bracket dropped, UTC date) vs the fixed output
-    # (bracket kept, user-zone date). The web renders the hub title as given; the Go title tests pin generation.
-    G16_OLD = "a1f3c2d4-0000-4000-8000-00000000a160"
-    G16_NEW = "a1f3c2d4-0000-4000-8000-00000000a161"
-    SESSIONS.append(sess("macbook", G16_OLD, "1208 | 探索 | Markdown 全元素页面渲染测试", "/home/me/persona-test", "done", "idle", "review", 1,
-                          "list-persona-hub-files", 8, 2, "Markdown 全元素渲染"))
-    SESSIONS.append(sess("macbook", G16_NEW, "1209 | 探索 | [体验测试] Markdown 全元素页面渲染测试", "/home/me/persona-test", "done", "idle", "review", 1,
-                          "[体验测试] Markdown 全元素页面渲染测试", 8, 2, "Markdown 全元素渲染"))
-    for _sid, _ask in ((G16_OLD, "[体验测试] 渲染测试：Markdown 全元素页面"), (G16_NEW, "[体验测试] 渲染测试：Markdown 全元素页面")):
-        ITEMS[_sid] = [it("user", "text", 5, text=_ask), it("assistant", "text", 2, text="已按要求渲染标题、表格与代码块。")]
-
 # A table whose first column wraps in one row and that has empty cells (#10012): the table is as tall as its rows, the
 # paragraph after it starts under its last row. MOCK_TABLE_WRAP=1 adds it as a finished reply in an Agents chat
 # (TableWrapTests); /mock/say?preset=table_wrap&stream=1 streams it into every open conversation.
@@ -28073,9 +28039,6 @@ class H(BaseHTTPRequestHandler):
             paths = q.get("path", []) + [x for x in q.get("paths", [""])[0].split("\n") if x]
             if q.get("detail", [""])[0] == "1":  # the file page's Info (#5827)
                 return self.send_json({"stats": [mock_stat_detail(p.split("/")[4], x, cwd) for x in paths]})
-            if MOCK_DEV_DEVICE:
-                # Simulate an older node classifying the block device as a regular file (D8).
-                return self.send_json({"stats": [{"path": x, "kind": "file" if x == "/dev/vda1" else (file_kind(file_path(x, cwd)) if file_path(x, cwd) else "missing")} for x in paths]})
             return self.send_json({"stats": [{"path": x, "kind": file_kind(file_path(x, cwd)) if file_path(x, cwd) else "missing"} for x in paths]})
         if p.startswith("/api/v1/machines/") and p.endswith("/file/convert"):  # node file.convert (LibreOffice → PDF)
             src = q.get("path", [""])[0]

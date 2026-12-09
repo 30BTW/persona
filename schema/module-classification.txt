@@ -260,6 +260,7 @@ go server/internal/assistant/task/routes core
 go server/internal/assistant/task/taskapp core
 go server/internal/assistant/threadguard core
 go server/internal/assistant/titleguard core
+go server/internal/assistant/titlelang core
 go server/internal/assistant/todo/conflict core
 go server/internal/assistant/todo/duegroups core
 go server/internal/assistant/todo/mergetrain core
