@@ -752,16 +752,35 @@ func targetOf(tool string, raw json.RawMessage) target {
 	return t
 }
 
-// carriesTarget reports whether a single-action step for tool establishes an active window/app
-// target that subsequent steps may inherit. Windowless, browser, page, and launch_app actions
-// never establish a desktop-window focus target for later steps.
-func carriesTarget(tool string) bool {
-	return tool != "" && tool != "launch_app" && !windowless[tool] && !strings.HasPrefix(tool, "browser_") && tool != "page"
+// carriesPointerTarget reports whether a single-action step for tool establishes a window/desktop
+// coordinate target (including zoom/display context) that subsequent unplaced pointer steps inherit.
+func carriesPointerTarget(tool string) bool {
+	switch tool {
+	case "click", "double_click", "right_click", "drag", "move_cursor", "scroll",
+		"bring_to_front", "invoke_menu", "type_text", "press_key", "hotkey":
+		return true
+	default:
+		return false
+	}
+}
+
+// carriesFocusTarget reports whether a single-action step for tool activates/focuses its target
+// window so subsequent unplaced keyboard steps (or untargeted scroll steps) do not land on the
+// previously frontmost app. Non-activating actions (kill_app, set_window_frame, set_value,
+// move_cursor, scroll, launch_app, windowless, browser_*, page) never establish keyboard focus.
+func carriesFocusTarget(tool string) bool {
+	switch tool {
+	case "click", "double_click", "right_click", "drag",
+		"bring_to_front", "invoke_menu", "type_text", "press_key", "hotkey":
+		return true
+	default:
+		return false
+	}
 }
 
 // stepsTargets is each action of a run_steps call: a step names its tool ({"tool": …, "args": …} or {<tool>: args});
 // one naming no window has the call's default (app, window, pid, window_id), or the window of a previous single-action
-// step that carries a target. A step that is only a check (wait_for, expect) acts on nothing.
+// step that carries a matching pointer or focus target. A step that is only a check (wait_for, expect) acts on nothing.
 func stepsTargets(call json.RawMessage) []target {
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal(call, &top)
@@ -769,31 +788,49 @@ func stepsTargets(call json.RawMessage) []target {
 	_ = json.Unmarshal(top["steps"], &steps)
 	topTarget := targetOf("", call)
 	last := topTarget
+	focus := topTarget
 	var out []target
 	for _, s := range steps {
 		actions := stepActions(s)
-		prev := last
-		var nextLast target
-		updateLast := false
+		prev, prevFocus := last, focus
+		var nextLast, nextFocus target
+		updateLast, updateFocus, clearFocus := false, false, false
 		for _, a := range actions {
+			if a.tool == "kill_app" {
+				clearFocus = true
+			}
 			t := targetOf(a.tool, a.raw)
 			if t.placed() || t.desktop {
 				if !t.hasZoom && topTarget.zoom {
 					t.zoom = true
 				}
-				if len(actions) == 1 && carriesTarget(a.tool) {
-					nextLast, updateLast = t, true
+				if len(actions) == 1 {
+					if carriesPointerTarget(a.tool) {
+						nextLast, updateLast = t, true
+					}
+					if carriesFocusTarget(a.tool) {
+						nextFocus, updateFocus = t, true
+					}
 				}
 			} else {
-				t.app, t.title, t.pids, t.wids, t.token, t.desktop, t.nonPrimaryDisplay = prev.app, prev.title, prev.pids, prev.wids, prev.token, prev.desktop, prev.nonPrimaryDisplay
+				src := prev
+				if keyTools[a.tool] || (a.tool == "scroll" && len(t.points) == 0) {
+					src = prevFocus
+				}
+				t.app, t.title, t.pids, t.wids, t.token, t.desktop, t.nonPrimaryDisplay = src.app, src.title, src.pids, src.wids, src.token, src.desktop, src.nonPrimaryDisplay
 				if !t.hasZoom {
-					t.zoom = prev.zoom || topTarget.zoom
+					t.zoom = src.zoom || topTarget.zoom
 				}
 			}
 			out = append(out, t)
 		}
 		if updateLast {
 			last = nextLast
+		}
+		if clearFocus {
+			focus = target{}
+		} else if updateFocus {
+			focus = nextFocus
 		}
 	}
 	return out

@@ -130,6 +130,13 @@ func TestStepsTargetInheritanceIsolation(t *testing.T) {
 		{"browser_click must not pollute last target", "run_steps", `{"steps": [{"browser_click": {"app": "Notes", "ref": "e1"}}, {"press_key": {"key": "space"}}]}`, "front"},
 		{"page tool must not pollute last target", "run_steps", `{"steps": [{"page": {"app": "Notes"}}, {"press_key": {"key": "space"}}]}`, "front"},
 		{"launch_app must not pollute last target", "run_steps", `{"steps": [{"launch_app": {"app": "Notes", "name": "Notes"}}, {"press_key": {"key": "space"}}]}`, "front"},
+		{"kill_app must not establish focus for press_key", "run_steps", `{"steps": [{"kill_app": {"app": "Notes"}}, {"press_key": {"key": "space"}}]}`, "front"},
+		{"set_window_frame must not establish focus for press_key", "run_steps", `{"steps": [{"set_window_frame": {"pid": 626, "window_id": 130, "x": 0, "y": 0}}, {"press_key": {"key": "space"}}]}`, "front"},
+		{"set_value must not establish focus for press_key", "run_steps", `{"steps": [{"set_value": {"pid": 626, "element_token": "s0000024a:5", "value": "x"}}, {"press_key": {"key": "space"}}]}`, "front"},
+		{"move_cursor must not establish focus for press_key", "run_steps", `{"steps": [{"move_cursor": {"pid": 626, "window_id": 130, "x": 100, "y": 100}}, {"press_key": {"key": "space"}}]}`, "front"},
+		{"scroll must not establish focus for type_text", "run_steps", `{"steps": [{"scroll": {"pid": 626, "window_id": 130, "x": 100, "y": 100, "direction": "down"}}, {"type_text": {"text": "x"}}]}`, "front"},
+		{"set_window_frame must not establish focus for untargeted scroll", "run_steps", `{"steps": [{"set_window_frame": {"pid": 626, "window_id": 130, "x": 0, "y": 0}}, {"scroll": {"direction": "down"}}]}`, "front"},
+		{"kill_app after click clears inherited focus for follow-up hotkey", "run_steps", `{"steps": [{"click": {"app": "Microsoft Edge", "x": 100, "y": 100}}, {"kill_app": {"app": "Microsoft Edge"}}, {"hotkey": {"keys": ["cmd", "v"]}}]}`, "front"},
 	})
 }
 
