@@ -188,6 +188,27 @@ func (n *Node) segmentReceipt(operation string) (string, bool) {
 	}
 	return "", false
 }
+
+// segmentShellAgent resolves the engine of a non-runtime, non-managed, non-external launcher for
+// assistant.segment.check. Unlike assistantAgent, unrecognized launcher names still fail closed (empty agent ->
+// unknown_engine), while discovered shell/PATH Claude and Codex wrappers stay switchable when a shell probe fails or
+// returns no agent.
+func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
+	if _, ok := n.codexArgv(launcher); ok {
+		return "codex"
+	}
+	if agent := n.launcherProbeCached(ctx, launcher).Agent; agent != "" {
+		return agent
+	}
+	if !n.knownLauncher(ctx, launcher) {
+		return ""
+	}
+	if _, ok := n.codexArgv(launcher); ok {
+		return "codex"
+	}
+	return n.agentKindOf(launcher, "")
+}
+
 func (n *Node) assistantSegment(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	var p map[string]any
 	if json.Unmarshal(raw, &p) != nil {
@@ -233,7 +254,10 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 				if provider, known := n.managedLauncher(launcher); known {
 					agent = provider.AgentType()
 				} else if !proto.IsExternalLauncher(launcher) {
-					agent = n.launcherProbeCached(ctx, launcher).Agent
+					agent = n.segmentShellAgent(ctx, launcher)
+					if agent == agyAgent {
+						runtime = n.assistantRuntime(launcher)
+					}
 				} else {
 					var err error
 					agent, err = n.assistantAgent(ctx, launcher)

@@ -143,6 +143,63 @@ func (c *Component) ProjectPick(ctx context.Context, sid, machine string, in pro
 	return in, nil
 }
 
+// ProjectSwitchSpec projects a conversation switch target on machine using assistant-purpose cached rows, resolves
+// machine-scoped model aliases for launcher-only switches too, and clamps known cross-engine carryover efforts so
+// switching between runtimes (such as Codex minimal/ultra to Claude) is not rejected during preparation.
+func (c *Component) ProjectSwitchSpec(ctx context.Context, machine, launcher string, spec proto.ExecutionSpec) (string, proto.ExecutionSpec, error) {
+	launcher = strings.TrimSpace(launcher)
+	spec = spec.Trimmed()
+	if (proto.IsExternalLauncher(launcher) && spec.Runtime == "" && spec.Channel == "") || (launcher == "" && spec.Runtime == "" && spec.Channel == "") {
+		return launcher, spec, nil
+	}
+	got, err := c.ExecDecl(WithLauncherPurpose(ctx, "assistant")).ProjectSpec(launcher, spec, machine)
+	if err != nil {
+		return launcher, spec, err
+	}
+	runtime := got.Spec.Runtime
+	if runtime == "" && got.Launcher != "" {
+		runtime = c.LauncherAgent(WithUnhidden(ctx, got.Launcher), machine, got.Launcher)
+	}
+	got.Spec.Effort = SanitizeSwitchEffort(runtime, got.Spec.Effort)
+	return got.Launcher, got.Spec, nil
+}
+
+// SanitizeSwitchEffort adapts a known effort level carried over from another runtime into the target engine's accepted
+// range. Unknown effort words are left unchanged so invalid inputs still fail validation.
+func SanitizeSwitchEffort(runtimeOrEngine, effort string) string {
+	effort = strings.TrimSpace(effort)
+	if effort == "" || effort == "auto" {
+		return effort
+	}
+	kind := proto.AssistantEngineKind(strings.TrimSpace(runtimeOrEngine))
+	if kind == "" {
+		kind = AssistantKind(strings.TrimSpace(runtimeOrEngine))
+	}
+	switch kind {
+	case "claude":
+		if slices.Contains(proto.EffortLevels, effort) {
+			return effort
+		}
+		if effort == "none" {
+			return ""
+		}
+		if slices.Contains(proto.EffortWords, effort) {
+			return clampEffort(effort, proto.EffortLevels)
+		}
+	case "codex":
+		if slices.Contains(proto.CodexEffortLevels, effort) {
+			return effort
+		}
+		if effort == "none" {
+			return ""
+		}
+		if slices.Contains(proto.EffortWords, effort) {
+			return clampEffort(effort, proto.CodexEffortLevels)
+		}
+	}
+	return effort
+}
+
 // execOut is a spec as a turn on it goes out to a computer.
 type execOut struct {
 	Turn     proto.ExecTurn `json:"-"`

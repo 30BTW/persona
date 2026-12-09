@@ -62,7 +62,13 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 			return true, nil
 		}
 		if next == nil {
-			next = &models.ModelPick{MachineID: c.MachineID, Launcher: a.Launcher}
+			cfg := s.settings(ctx)
+			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.isLeader(ctx, session) || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session)
+			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, c.MachineID, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
+				t, err := s.logicalTarget(ctx, a.MachineID, l)
+				return t.Engine, err
+			})
+			next = &r
 		}
 		if next.MachineID != c.MachineID {
 			return true, db.ErrConversationEpoch

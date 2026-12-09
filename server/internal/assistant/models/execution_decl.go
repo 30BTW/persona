@@ -166,7 +166,7 @@ func (c *Component) ExecDeclFor(ctx context.Context, purpose string) ExecDecl {
 
 func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose string, preloaded []assistantwire.Device) ExecDecl {
 	ctx = WithSettingsMemo(ctx)
-	modelCtx := WithLauncherPurpose(ctx, purpose)
+	modelCtx := WithLauncherPurpose(ctx, cmp.Or(purpose, launcherPurpose(ctx)))
 	d := ExecDecl{
 		Runtimes:             MergeRuntimeCaps(BuiltinRuntimeCaps(), s.executionSettings(ctx).Runtimes),
 		Channels:             map[string]proto.ChannelSupply{},

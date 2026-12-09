@@ -113,7 +113,8 @@ func (s *Component) ModelPicksSet() (map[string]ModelPick, bool) {
 		}
 		for _, c := range rows {
 			if a, ok := c.Active(); ok && a.Ordinal > 1 {
-				out[c.SessionID] = ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort}
+				route := c.Route(a.ID)
+				out[c.SessionID] = ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
 			}
 		}
 	}
@@ -139,7 +140,8 @@ func (s *Component) ReadModelPick(ctx context.Context, machine, sid string) (Mod
 		return ModelPick{}, false, i18n.Err("assistant-model_pick.err_unreadable")
 	} else if c != nil {
 		a, _ := c.Active()
-		return ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort}, true, nil
+		route := c.Route(a.ID)
+		return ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}, true, nil
 	}
 	b := &s.modelPicks
 	b.mu.Lock()
@@ -431,7 +433,7 @@ func (c *Component) PickModel(ctx context.Context, sid, machine string, in proto
 	}
 	if in.Model != "" && !external {
 		model := in.Model // the launcher lists the upstream's ids: a spec's canonical model is checked as it goes out
-		if out, ok := c.ExecDecl(ctx).ExecTurnOf(proto.ExecutionSpec{Runtime: in.Runtime, Channel: in.Channel, Model: in.Model, Effort: in.Effort}); ok && out.Turn.WireModel != "" {
+		if out, ok := c.ExecDecl(WithLauncherPurpose(ctx, "assistant")).ExecTurnOn(proto.ExecutionSpec{Runtime: in.Runtime, Channel: in.Channel, Model: in.Model, Effort: in.Effort}, launcherMachine); ok && out.Turn.WireModel != "" {
 			model = out.Turn.WireModel
 		}
 		if err := c.PickedModelRefusal(ctx, launcherMachine, in.Launcher, model); err != nil {
@@ -448,6 +450,43 @@ func (c *Component) PickModel(ctx context.Context, sid, machine string, in proto
 		return ModelPick{}, err
 	}
 	return p, nil
+}
+
+// ResetLogicalPick builds the segment pick written when DELETE /api/v1/assistant/conversations/{id}/model clears a
+// switched conversation's (epoch >= 2) pick. For conversations that follow a configured default (main, leaders,
+// background supervisor, tasks), if the default purpose resolves to a runnable launcher on the same execution engine,
+// the segment follows that launcher with no pinned model/effort so later turns track the default instead of remaining
+// locked to the previous launcher; cross-engine defaults and non-default conversations keep the current segment's
+// launcher and route while clearing pinned model/effort.
+func (c *Component) ResetLogicalPick(ctx context.Context, purpose string, followsDefault bool, machine, execMachine, curLauncher, curEngine, curRuntime, curChannel string, checkEngine func(string) (string, error)) ModelPick {
+	fallback := ModelPick{MachineID: machine, Launcher: curLauncher, Runtime: curRuntime, Channel: curChannel}
+	if !followsDefault {
+		return fallback
+	}
+	b, err := c.ResolveModel(ctx, purpose)
+	if err != nil {
+		return fallback
+	}
+	defLauncher, ok := strings.CutPrefix(b.Provider, "launcher.")
+	if !ok || defLauncher == "" || proto.IsExternalLauncher(defLauncher) {
+		return fallback
+	}
+	if defLauncher != curLauncher {
+		if c.ModelPickRefusal(ctx, execMachine, defLauncher, c.host.Lang(ctx), false) != nil || checkEngine == nil {
+			return fallback
+		}
+		eng, err := checkEngine(defLauncher)
+		if err != nil || eng != curEngine {
+			return fallback
+		}
+	}
+	out := ModelPick{MachineID: machine, Launcher: defLauncher}
+	if proj, err := c.ProjectPick(ctx, "", execMachine, proto.ModelPick{Launcher: defLauncher}); err == nil && (proj.Runtime != "" || proj.Channel != "") {
+		out.Runtime, out.Channel = proj.Runtime, proj.Channel
+	} else if defLauncher == curLauncher {
+		out.Runtime, out.Channel = curRuntime, curChannel
+	}
+	return out
 }
 
 // KeepsPickOn: sid on machine is a conversation that may keep a pick: the main one on its route machine, or any other
