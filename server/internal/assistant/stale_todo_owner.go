@@ -39,7 +39,7 @@ func (s *Service) escalateStaleTodoOwner(ctx context.Context, t Todo, phase stri
 	if session == "" {
 		session = cfg.Main
 	}
-	res, err := s.pushResult(ctx, Notification{
+	res, err := s.pushResult(withCard(ctx, cardStaleTodoOwner), Notification{
 		ID: id, Kind: "notify", Subtitle: "Persona", DeviceID: cfg.MachineID, SessionID: session,
 		Title: title, Body: body, Asked: true, Level: "P1", RelatedKey: "stale-todo:" + t.ID,
 		Link: todoLink(s.webBase(ctx), t.ID),

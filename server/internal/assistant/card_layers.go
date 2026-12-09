@@ -104,6 +104,7 @@ const (
 	cardScheduleStreak     = "schedule_streak"      // schedule_streak.go
 	cardScheduleRecovered  = "schedule_recovered"   // schedule_failure_notices.go
 	cardScheduleLimitRetry = "schedule_limit_retry" // schedule_limit_retry.go
+	cardStaleTodoOwner     = "stale_todo_owner"     // stale_todo_owner.go: the configurable stale-to-do owner escalation (#25944)
 	cardMemoryMerge        = "memory_merge"         // memory_merge.go
 	cardCaptureSorted      = "capture_sorted"       // capture_sort.go
 	cardKBHistory          = "kb_history"           // kbhistory_service.go
@@ -193,6 +194,7 @@ var cardCategories = map[string]int{
 	cardAgentCardsToOwner: cardCatSubscribed, // the owner's own "Agents' cards come straight to me" setting (#20354)
 	cardNotifyScheduled:   cardCatSubscribed, // an owner-subscribed scheduled or watch task's notify_user
 	cardNotifyOwnerAsked:  cardCatSubscribed, // a one-time notify_user verified against the owner's own request in chat
+	cardStaleTodoOwner:    cardCatSubscribed, // the configurable stale-to-do owner escalation: a reminder with a deep link, not a decision card (#25944)
 
 	// 0, none of the six: a bug each time it reaches the owner.
 	cardConfirmOutbound:    cardCatNone, // work handed to another Agent: nobody outside sees it, the owner's identity is not used
