@@ -152,7 +152,10 @@ ORDER BY m.ROWID, j.chat_id LIMIT %d`, start, limit+1, limit, msgColumns, limit,
 	if err != nil {
 		return ChangesPage{}, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return ChangesPage{}, err
+	}
 	wrote := map[string]bool{}
 	if keep != KeepAll {
 		if wrote, err = r.wrote(ctx, order); err != nil {
@@ -327,7 +330,10 @@ ORDER BY m.date DESC, m.ROWID DESC, j.chat_id LIMIT %d`, appleNanos(since), scan
 	if err != nil {
 		return nil, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return nil, err
+	}
 	wrote := map[string]bool{}
 	if keep != KeepAll {
 		if wrote, err = r.wrote(ctx, hitConvs); err != nil {

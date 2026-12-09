@@ -108,7 +108,10 @@ func (r *Reader) Chats(ctx context.Context, limit int, before, keep string) (Cha
 	if start >= len(convs) {
 		return out, nil
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return ChatsPage{}, err
+	}
 	var page []*conversation
 	var chats []Chat
 	if keep == KeepContacts {
@@ -260,7 +263,10 @@ func (r *Reader) members(ctx context.Context, convs []*conversation) (map[string
 	if err != nil {
 		return nil, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]Person{}
 	seen := map[string]bool{}
 	for _, row := range rows {
