@@ -31,7 +31,7 @@ var (
 	agyTimerDescRe     = lazyre.New(`(?i)^Timer:\s*((?:\d+(?:\.\d+)?[hms]\s*)+)(?:,|$)`)
 	agyTimerUnitRe     = lazyre.New(`(?i)(\d+(?:\.\d+)?)([hms])`)
 	agyTaskHeartbeat   = lazyre.New(`(?i)^(?:\[Notice\]\s+)?Task(?:\s+id\s+"[^"\n]+")?\s+is\s+still\s+running\b`)
-	agyServerRestart   = lazyre.New(`(?i)^(?:\[Notice\]\s+)?All your subagents and background tasks have been stopped due to server restart\b`)
+	agyServerRestart   = lazyre.New(`(?i)^(?:\[Notice\]\s+)?All your (subagents and )?background tasks have been stopped due to server restart\b`)
 	agySubagentIdleRe  = lazyre.New(`(?i)^Subagent ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) has gone idle\b`)
 	agyTaskListRow     = lazyre.New("^- .* \\(`([^`\\s]+)`\\)$")
 	agyTaskStatusRe    = lazyre.New(`^Task:\s*(\S+)\r?\nStatus:\s*([A-Za-z_]+)(?:\r?\n|$)`)
@@ -207,11 +207,12 @@ type agyBackgroundCall struct {
 }
 
 type agyReconcileEvent struct {
-	at         time.Time
-	order      int
-	status     proto.BackgroundTaskStatus
-	sender     string
-	subagentID string
+	at             time.Time
+	order          int
+	status         proto.BackgroundTaskStatus
+	sender         string
+	subagentID     string
+	stopsSubagents bool
 }
 
 func compareAgyReconcileEvents(a, b agyReconcileEvent) int {
@@ -344,8 +345,8 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 				}
 			}
 			m := agyTaskMessageIn(step.Content)
-			if restartAt, ok := agyServerRestartTime(step.Content, m, at); ok {
-				restarts = append(restarts, agyReconcileEvent{at: restartAt, order: i, status: proto.BackgroundTaskStatusKilled})
+			if restartAt, stopsSubagents, ok := agyServerRestartTime(step.Content, m, at); ok {
+				restarts = append(restarts, agyReconcileEvent{at: restartAt, order: i, status: proto.BackgroundTaskStatusKilled, stopsSubagents: stopsSubagents})
 				continue
 			}
 			if m != nil {
@@ -507,6 +508,9 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 			}
 			var best *agyReconcileEvent
 			for _, ev := range restarts {
+				if record.task.Kind == proto.BackgroundTaskKindAgent && !ev.stopsSubagents {
+					continue
+				}
 				if agyEventAfterTask(ev, lastSeen, lastSeenOrder) {
 					best = pickEarliest(best, ev, proto.BackgroundTaskStatusKilled)
 				}
@@ -608,26 +612,31 @@ func agySystemMessageBody(content string) string {
 	return strings.TrimSpace(trimmed)
 }
 
-// agyServerRestartTime recognizes the global stop notice Antigravity writes when its server restarts.
-func agyServerRestartTime(content string, message []string, createdAt time.Time) (time.Time, bool) {
+// agyServerRestartTime recognizes the global stop notice Antigravity writes when its server restarts,
+// and reports whether the notice stopped subagents too ("subagents and background tasks") or only
+// background tasks while interrupted subagents resume automatically.
+func agyServerRestartTime(content string, message []string, createdAt time.Time) (time.Time, bool, bool) {
 	if message != nil {
 		if message[2] != "system" {
-			return time.Time{}, false
+			return time.Time{}, false, false
 		}
 		body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(message[3]), "</SYSTEM_MESSAGE>"))
-		if !agyServerRestart.MatchString(body) {
-			return time.Time{}, false
+		match := agyServerRestart.FindStringSubmatch(body)
+		if match == nil {
+			return time.Time{}, false, false
 		}
+		stopsSubagents := match[1] != ""
 		if !createdAt.IsZero() {
-			return createdAt, true
+			return createdAt, stopsSubagents, true
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, message[1])
-		return ts, true
+		return ts, stopsSubagents, true
 	}
-	if !agyServerRestart.MatchString(agySystemMessageBody(content)) {
-		return time.Time{}, false
+	match := agyServerRestart.FindStringSubmatch(agySystemMessageBody(content))
+	if match == nil {
+		return time.Time{}, false, false
 	}
-	return createdAt, true
+	return createdAt, match[1] != "", true
 }
 
 func agyValidToolResult(step *agyStep, slot agyBackgroundCall, calledAt, at time.Time) bool {

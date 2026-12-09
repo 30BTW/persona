@@ -238,6 +238,41 @@ func TestAgyBackgroundServerRestartNotice(t *testing.T) {
 			t.Fatalf("false-positive restart notice killed running tasks: %+v", tasks)
 		}
 	})
+
+	t.Run("background-only restart kills shell and timer tasks while preserving auto-resumed subagents", func(t *testing.T) {
+		const childID = "00000000-0000-4000-8000-000000000009"
+		plannerBefore := fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":%q,"tool_calls":[{"name":"run_command","args":{"CommandLine":"npm test"}},{"name":"schedule","args":{"CronExpression":"*/5 * * * *"}},{"name":"invoke_subagent"}]}`+"\n", started)
+		subagentStart := fmt.Sprintf(`{"step_index":3,"type":"GENERIC","status":"RUNNING","created_at":%q,"content":%q}`+"\n",
+			started, fmt.Sprintf("Tool is running as a background task with task id: %s/task-3\nSubagent conversationId: %s", agyTestID, childID))
+		bgOnlyNotice := fmt.Sprintf("The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=%s sender=system priority=MESSAGE_PRIORITY_NORMAL content=[Notice] All your background tasks have been stopped due to server restart. Interrupted subagents are being resumed automatically and may report back on their own. Please resume your work and restart tasks as needed.\n</SYSTEM_MESSAGE>", restarted)
+		restartStep := fmt.Sprintf(`{"step_index":4,"type":"SYSTEM_MESSAGE","created_at":%q,"content":%q}`+"\n", restarted, bgOnlyNotice)
+		transcript := plannerBefore +
+			agyBackgroundStep(1, "RUNNING", started, 1, "Run tests", "") +
+			agyBackgroundStep(2, "RUNNING", started, 2, "Cron: */5 * * * * Poll", "") +
+			subagentStart + restartStep
+		steps, _ := parseAgySteps([]byte(transcript), agyTestID)
+		tasks := agyBackground(steps, agyTestID, "", nil)
+		if len(tasks.running) != 1 || tasks.running[0].ID != agyTestID+"/task-3" || tasks.running[0].Kind != proto.BackgroundTaskKindAgent {
+			t.Fatalf("expected only auto-resumed subagent task running: %+v", tasks.running)
+		}
+		if len(tasks.ended) != 2 ||
+			tasks.ended[0].ID != agyTestID+"/task-1" || tasks.ended[0].Status != proto.BackgroundTaskStatusKilled || tasks.ended[0].EndedAt.Format(time.RFC3339) != restarted ||
+			tasks.ended[1].ID != agyTestID+"/task-2" || tasks.ended[1].Status != proto.BackgroundTaskStatusKilled || tasks.ended[1].EndedAt.Format(time.RFC3339) != restarted {
+			t.Fatalf("expected shell and cron tasks killed at restart: %+v", tasks.ended)
+		}
+
+		// Legacy notice ("subagents and background tasks") still kills both background tasks and subagent tasks.
+		legacyNotice := fmt.Sprintf("<SYSTEM_MESSAGE>\n[Message] timestamp=%s sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>", restarted)
+		legacyRestart := fmt.Sprintf(`{"step_index":4,"type":"SYSTEM_MESSAGE","created_at":%q,"content":%q}`+"\n", restarted, legacyNotice)
+		legacySteps, _ := parseAgySteps([]byte(plannerBefore+
+			agyBackgroundStep(1, "RUNNING", started, 1, "Run tests", "")+
+			agyBackgroundStep(2, "RUNNING", started, 2, "Cron: */5 * * * * Poll", "")+
+			subagentStart+legacyRestart), agyTestID)
+		legacyTasks := agyBackground(legacySteps, agyTestID, "", nil)
+		if len(legacyTasks.running) != 0 || len(legacyTasks.ended) != 3 {
+			t.Fatalf("legacy restart must kill both background and subagent tasks: running=%+v ended=%+v", legacyTasks.running, legacyTasks.ended)
+		}
+	})
 }
 
 func TestAgyBackgroundTaskListReconciliation(t *testing.T) {

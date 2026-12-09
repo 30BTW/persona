@@ -374,7 +374,11 @@ func TestDistBudget(t *testing.T) {
 	// adds 1,381 B (471,019 B -> 472,400 B, measured with Go 1.27.1).
 	// Settling stale native-working summaries in `integrations/antigravity/lib/runtime.js` when `session.interrupt`
 	// runs with no active turn adds 41 B (472,400 B -> 472,441 B).
-	const budget = 472_441
+	// Tail-preserving read modes and task-boundary rotation in `integrations/antigravity/mcp-proxy.mjs` (#26505,
+	// commit 3280b58fb3) added 1,468 B without raising the budget (main a360c05565 measures 473,909 B).
+	// Reconciling Antigravity background-only server restart notices while preserving auto-resumed subagents in
+	// `integrations/antigravity/lib/background.js` (#26753) adds 55 B (473,909 B -> 473,964 B).
+	const budget = 473_964
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
