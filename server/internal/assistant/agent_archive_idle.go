@@ -1619,18 +1619,22 @@ func (svc *Service) evaluateIdleArchiveTarget(ctx context.Context, mid, sid stri
 }
 
 func (svc *Service) reverifyBeforeIrreversibleClose(ctx context.Context, mid, sid string, isExt bool, idleMinutes int, st idleArchiveStage) (idleArchiveEvaluation, func()) {
-	ev := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
-	if ev.storage != nil || ev.notFound || ev.refuse != "" {
-		return ev, nil
+	check := func() idleArchiveEvaluation {
+		ev := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
+		if ev.storage != nil || ev.notFound || ev.refuse != "" {
+			return ev
+		}
+		current, err := svc.idleArchiveStageCurrent(ctx, st)
+		if err != nil {
+			return idleArchiveEvaluation{storage: err}
+		}
+		if !current {
+			return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}
+		}
+		return ev
 	}
-	current, err := svc.idleArchiveStageCurrent(ctx, st)
-	if err != nil {
-		return idleArchiveEvaluation{storage: err}, nil
-	}
-	if !current {
-		return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}, nil
-	}
-	if ev.offline {
+	ev := check()
+	if ev.storage != nil || ev.notFound || ev.refuse != "" || ev.offline {
 		return ev, nil
 	}
 	candidates := sessionCandidateIDs(sid, ev.row, true, ev.raw, ev.listed)
@@ -1641,19 +1645,10 @@ func (svc *Service) reverifyBeforeIrreversibleClose(ctx context.Context, mid, si
 		return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeOpenTodo, refuseMsg: openMsg}, nil
 	}
 	// Re-check all protection, direction, interaction, and monotonic idle conditions with the close fence held.
-	ev2 := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
-	if ev2.storage != nil || ev2.notFound || ev2.refuse != "" {
+	ev2 := check()
+	if ev2.storage != nil || ev2.notFound || ev2.refuse != "" || ev2.offline {
 		releaseFence()
 		return ev2, nil
-	}
-	current, err = svc.idleArchiveStageCurrent(ctx, st)
-	if err != nil {
-		releaseFence()
-		return idleArchiveEvaluation{storage: err}, nil
-	}
-	if !current {
-		releaseFence()
-		return idleArchiveEvaluation{row: ev2.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}, nil
 	}
 	return ev2, releaseFence
 }
@@ -1909,6 +1904,9 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 		row.ArchiveChangedAt = archiveChangedAt(st.changedAt)
 
 		reEv, releaseFence := svc.reverifyBeforeIrreversibleClose(ctx, mid, sid, isExt, req.IdleMinutes, st)
+		if releaseFence != nil {
+			defer releaseFence()
+		}
 		if reEv.storage != nil || reEv.notFound || reEv.refuse != "" {
 			if rbErr := svc.rollbackIdleArchiveRecord(ctx, st); rbErr != nil {
 				svc.logf("idle archive %s/%s: rollback provisional archive after reverify: %v", mid, short(row.SessionID), rbErr)
@@ -1967,7 +1965,6 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			})
 			return
 		}
-		defer releaseFence()
 
 		attemptEntry := assistantwire.IdleArchiveAuditEntry{
 			ID:                  assistantwire.IdleArchiveAuditID("ia_" + randomHex(8)),
