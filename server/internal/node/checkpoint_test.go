@@ -482,15 +482,10 @@ func TestCanceledGitLeavesNoLock(t *testing.T) {
 	}()
 	fmt.Fprintf(feed, "start\nupdate refs/persona/checkpoints/s/1 %s\nprepare\n", head)
 	lock := filepath.Join(r.dir, ".git", "refs", "persona", "checkpoints", "s", "1.lock")
-	for i := 0; i < 500; i++ {
-		if _, err := os.Stat(lock); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if _, err := os.Stat(lock); err != nil {
-		t.Fatalf("the prepared transaction holds no lock: %v", err)
-	}
+	waitFor(t, "the prepared transaction's ref lock", func() bool {
+		_, err := os.Stat(lock)
+		return err == nil
+	})
 	cancel()
 	if err := <-done; err == nil {
 		t.Fatal("a canceled git reported success")
