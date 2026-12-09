@@ -24,7 +24,7 @@ vi.hoisted(() => {
 });
 
 import { connectModuleHub, MODULES_FEATURE, registerModule, resetModulesForTest } from "../../core/module-host";
-import { forgetModuleSwitches } from "../../core/module-switch";
+import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-switch";
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
@@ -103,6 +103,10 @@ const fullAssistantProfile = {
   main_supervises_own_tasks: false,
   auto_supervision_mode: "all",
   supervision_triage: false,
+  supervision_digest_enabled: false,
+  supervision_batch_minutes: 10,
+  supervision_todo_interval_minutes: 10,
+  supervision_dedup_window_minutes: 30,
   stale_todo_enabled: true,
   stale_todo_after_minutes: 1440,
   stale_todo_brief_after_minutes: 4320,
@@ -635,6 +639,201 @@ describe("Settings v2 AutomationPage", () => {
     expect(target).not.toBeNull();
     expect(scrolled).toContainEqual({ element: target, block: "center" });
     expect((target?.querySelector<HTMLElement>(":scope > .rounded-card") ?? target)?.style.boxShadow).toContain("var(--accent)");
+  });
+
+  it("reaches supervision digest via search, persists switch and minute values with readback, and validates bounds", async () => {
+    await initI18n("zh-Hans");
+    const puts: Record<string, unknown>[] = [];
+    let currentProfile = { ...fullAssistantProfile };
+    let failNext = false;
+
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PUT" && path.endsWith("/assistant")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(parsed);
+        if (failNext) {
+          failNext = false;
+          return new Response(JSON.stringify({ error: "write denied" }), { status: 500 });
+        }
+        currentProfile = { ...currentProfile, ...parsed };
+        return json(currentProfile);
+      }
+      if (path.endsWith("/assistant")) return json(currentProfile);
+      if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
+      if (path.endsWith("/agents/triage")) return json({ enabled: false });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    history.replaceState(null, "", "/settings");
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+
+    // Search direct jump to persona#supervision-digest -> AutomationPage
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, t("settings-assistantsettings.supervision_digest"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((b) => b.textContent?.includes(t("settings-assistantsettings.supervision_digest")));
+    expect(result).toBeDefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=automation#supervision-digest");
+    const row = host.querySelector<HTMLElement>('[data-settings-row="supervision-digest"]');
+    expect(row).not.toBeNull();
+    expect(row?.style.boxShadow).toContain("var(--accent)");
+
+    // Minute fields stay hidden while disabled
+    const toggle = row!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector('[data-settings-row="supervision-batch-minutes"]')).toBeNull();
+
+    // Failed write rolls back cleanly
+    failNext = true;
+    await act(async () => toggle.click());
+    await flush();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    // Successful toggle reveals and saves all three minute thresholds
+    await act(async () => toggle.click());
+    await flush();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(puts.at(-1)).toEqual({ supervision_digest_enabled: true });
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const [anchor, val] of [
+      ["supervision-batch-minutes", "15"],
+      ["supervision-todo-interval-minutes", "7"],
+      ["supervision-dedup-window-minutes", "45"],
+    ] as const) {
+      const input = host.querySelector<HTMLInputElement>(`[data-settings-row="${anchor}"] input`)!;
+      expect(input.min).toBe("0");
+      expect(input.max).toBe("1440");
+      await act(async () => {
+        input.focus();
+        setter.call(input, val);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { input.blur(); });
+      await flush();
+    }
+    expect(puts.slice(-3)).toEqual([
+      { supervision_batch_minutes: 15 },
+      { supervision_todo_interval_minutes: 7 },
+      { supervision_dedup_window_minutes: 45 },
+    ]);
+
+    // Out-of-bounds value (>1440) is rejected without submitting a PUT and restores saved value
+    const batchInput = host.querySelector<HTMLInputElement>('[data-settings-row="supervision-batch-minutes"] input')!;
+    const countBefore = puts.length;
+    await act(async () => {
+      batchInput.focus();
+      setter.call(batchInput, "2000");
+      batchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { batchInput.blur(); });
+    await flush();
+    expect(puts.length).toBe(countBefore);
+    expect(batchInput.value).toBe("15");
+
+    // Re-mounting reads back persisted digest state from Hub
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[data-settings-row="supervision-digest"] [role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="supervision-batch-minutes"] input')?.value).toBe("15");
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="supervision-todo-interval-minutes"] input')?.value).toBe("7");
+    expect(host.querySelector<HTMLInputElement>('[data-settings-row="supervision-dedup-window-minutes"] input')?.value).toBe("45");
+  });
+
+  it("hides supervision digest cleanly when the Hub does not advertise digest fields", async () => {
+    const legacyProfile = { ...fullAssistantProfile };
+    delete (legacyProfile as Record<string, unknown>).supervision_digest_enabled;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input).split("?")[0];
+      if (path.endsWith("/assistant")) return json(legacyProfile);
+      if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
+      if (path.endsWith("/agents/triage")) return json({ enabled: false });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      return json({});
+    }));
+
+    history.replaceState(null, "", "/settings?tab=automation");
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector('[data-settings-row="supervision-digest"]')).toBeNull();
+  });
+
+  it("surfaces a Labs discovery row when Tasks Kernel is off with task-workspace enabled, and hides both when the module is off", async () => {
+    registerModule({
+      id: "task-workspace",
+      feature: "module.task-workspace",
+      title: () => "Task Workspace",
+      description: () => "Task Workspace",
+      load: async () => ({}),
+    });
+    Object.assign(getState(), {
+      loaded: true,
+      features: [MODULES_FEATURE, "module.task-workspace"],
+      assistant: { manager: "assistant", tasks_kernel: false },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input).split("?")[0];
+      if (path.endsWith("/assistant")) return json({ ...fullAssistantProfile, tasks_kernel: false });
+      if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
+      if (path.endsWith("/agents/triage")) return json({ enabled: false });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      return json({});
+    }));
+
+    history.replaceState(null, "", "/settings?tab=automation");
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    // Tasks Kernel OFF + module ON -> shows Labs enablement CTA, hides moved link
+    expect(host.querySelector('[data-settings-row="task-workspace-moved"]')).toBeNull();
+    const enableRow = host.querySelector<HTMLButtonElement>('[data-settings-row="task-workspace-enable"]');
+    expect(enableRow).not.toBeNull();
+    expect(enableRow?.textContent).toContain(t("settings-assistantsettings.task_workspace_enable_label"));
+
+    // Clicking navigates directly to Labs › Tasks Kernel anchor
+    await act(async () => enableRow!.click());
+    await flush();
+    expect(location.search + location.hash).toBe("?tab=labs#configuration-assistant-tasks-kernel-tasks_kernel");
+
+    // Switching the task-workspace module off in this browser gracefully hides both entries
+    setModuleSwitchedOff("task-workspace", true);
+    history.replaceState(null, "", "/settings?tab=automation");
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<SettingsV2Shell onToggleSidebar={() => {}} />);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector('[data-settings-row="task-workspace-moved"]')).toBeNull();
+    expect(host.querySelector('[data-settings-row="task-workspace-enable"]')).toBeNull();
   });
 });
 

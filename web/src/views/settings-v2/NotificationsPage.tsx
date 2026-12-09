@@ -41,6 +41,7 @@ import {
 import { Button, cx, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { HeldPushesDialog } from "../assistant/HeldPushes";
+import { ExtensionAlertSettings } from "../settings/ExtensionAlertSettings";
 import {
   Group,
   Pill,
@@ -467,6 +468,8 @@ export function NotificationsPage() {
 
         <LowDistractionRows />
       </Group>
+
+      <ExtensionAlertSettings />
 
       <Group title={t("settings-v2.section_notify_messages")} anchor="messages-sources">
         <Suspense

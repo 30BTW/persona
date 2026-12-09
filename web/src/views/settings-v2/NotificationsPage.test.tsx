@@ -23,10 +23,13 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
+import { setToken } from "../../lib/api";
+import { EXTENSION_NOTIFY_CATEGORIES_FEATURE } from "../../lib/extension-alerts";
 import { loadPages } from "../../lib/lazy-page";
 import { resetSourceConversationsForTest } from "../../lib/messaging-sources";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
+import { getState, reset as resetStore } from "../../lib/store";
 import { NotificationSettings } from "../settings/NotificationSettings";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
@@ -82,6 +85,7 @@ beforeEach(async () => {
   mediaState.phone = false;
   mediaState.reduced = false;
   localStorage.clear();
+  resetStore();
   resetSourceConversationsForTest();
   writeSettingsScrollMode(false);
   await initI18n("en");
@@ -102,6 +106,8 @@ beforeEach(async () => {
 afterEach(async () => {
   act(() => root.unmount());
   appShell.remove();
+  resetStore();
+  setToken("");
   localStorage.clear();
   resetSourceConversationsForTest();
   writeSettingsScrollMode(false);
@@ -350,5 +356,264 @@ describe("Settings v2 NotificationsPage", () => {
     // Legacy view still preserves its original outer footers and device note.
     expect(host.querySelectorAll("[data-group-footer]").length).toBeGreaterThanOrEqual(4);
     expect(host.textContent).toContain("Browser notification settings apply to this browser.");
+  });
+
+  it("wires Hub group collaboration and Feishu roundtable template controls with search jump, template validation, and permission gating", async () => {
+    await initI18n("zh-Hans");
+    let collab = { enabled: false, writable: true };
+    let lark = { enabled: false, template_group_id: "", topics: 0 };
+    const puts: { url: string; body: unknown }[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/api/v1/messaging")) return json({ sources: [] });
+        if (url.includes("/settings/collab/lark")) {
+          if (method === "PUT" && body) {
+            puts.push({ url, body });
+            lark = { ...lark, ...(body as typeof lark) };
+          }
+          return json(lark);
+        }
+        if (url.includes("/settings/collab")) {
+          if (method === "PUT" && body) {
+            puts.push({ url, body });
+            collab = { ...collab, ...(body as typeof collab) };
+          }
+          return json(collab);
+        }
+        if (url.includes("/collab/groups")) {
+          return json({
+            groups: [
+              { id: "grp_panel", name: "Review Panel", visibility: "private", default_policy: { mode: "roundtable" }, epoch: 0, created_at: "", updated_at: "" },
+            ],
+          });
+        }
+        return json({});
+      }),
+    );
+
+    history.replaceState(null, "", "/settings");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+
+    // Search direct jump to messaging#messages-collab -> NotificationsPage
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, t("settings-messages.collab_group"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((b) => b.textContent?.includes(t("settings-messages.collab_group")));
+    expect(result).toBeDefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=notifications#messages-collab");
+    const collabRow = host.querySelector<HTMLElement>('[data-settings-row="messages-collab"]')!;
+    expect(collabRow).not.toBeNull();
+    expect(collabRow.style.boxShadow).toContain("var(--accent)");
+
+    // Feishu roundtable controls stay hidden until collaboration is turned on
+    expect(host.querySelector('[data-settings-row="messages-collab-lark"]')).toBeNull();
+
+    const collabSwitch = collabRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => collabSwitch.click());
+    await flush();
+    expect(puts.at(-1)?.body).toEqual({ enabled: true });
+
+    // Template validation: roundtable switch stays disabled until a template group is selected
+    const larkSwitch = host.querySelector<HTMLButtonElement>('[data-settings-row="messages-collab-lark"] [role="switch"]')!;
+    expect(larkSwitch).not.toBeNull();
+    expect(larkSwitch.disabled).toBe(true);
+
+    const templateSelect = host.querySelector<HTMLSelectElement>('[data-settings-row="messages-collab-lark-template"] select')!;
+    expect([...templateSelect.options].map((o) => o.textContent)).toEqual([
+      t("settings-messages.collab_lark_template_none"),
+      "Review Panel",
+    ]);
+    await act(async () => {
+      templateSelect.value = "grp_panel";
+      templateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(puts.at(-1)?.body).toEqual({ template_group_id: "grp_panel" });
+    expect(larkSwitch.disabled).toBe(false);
+
+    await act(async () => larkSwitch.click());
+    await flush();
+    expect(puts.at(-1)?.body).toEqual({ enabled: true, template_group_id: "grp_panel" });
+    expect(larkSwitch.getAttribute("aria-checked")).toBe("true");
+
+    // Hub read-only permission (writable: false) disables both switches and template selector
+    collab = { enabled: true, writable: false };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[data-settings-row="messages-collab"] [role="switch"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-settings-row="messages-collab-lark"] [role="switch"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>('[data-settings-row="messages-collab-lark-template"] select')?.disabled).toBe(true);
+
+    // 403 Forbidden (non-owner) hides collab controls gracefully
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/settings/collab")) return json({ error: "forbidden" }, 403);
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/api/v1/messaging")) return json({ sources: [] });
+        return json({});
+      }),
+    );
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector('[data-settings-row="messages-collab"]')).toBeNull();
+  });
+
+  it("mounts ExtensionAlertSettings in Settings v2 when announced, reaches it via search, aligns 1:1 TOC, and honors credential & read-only fences", async () => {
+    await initI18n("zh-Hans");
+    setToken("token-owner-a");
+    Object.assign(getState(), {
+      features: [EXTENSION_NOTIFY_CATEGORIES_FEATURE],
+      readOnlySession: false,
+      loaded: true,
+    });
+    const puts: { url: string; body: unknown }[] = [];
+    let categories = [
+      { extension: "health", extension_name: "Health reminders", id: "meds", title: "Medication reminders", enabled: true, can_disable: false },
+      { extension: "health", extension_name: "Health reminders", id: "water", title: "Water reminders", enabled: true, can_disable: true },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/api/v1/messaging")) return json({ sources: [] });
+        if (url.includes("/notification-categories")) {
+          return json({ categories });
+        }
+        if (url.includes("/contributions/notification_categories/")) {
+          puts.push({ url, body });
+          categories = categories.map((c) =>
+            url.endsWith(`/${c.id}`) ? { ...c, enabled: Boolean((body as { enabled?: boolean })?.enabled) } : c,
+          );
+          return json({ ok: true });
+        }
+        return json({});
+      }),
+    );
+
+    history.replaceState(null, "", "/settings");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+
+    // Search direct jump to notifications#extension-alerts
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, t("settings-notifications.extension_alerts_title"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((b) => b.textContent?.includes(t("settings-notifications.extension_alerts_title")));
+    expect(result).toBeDefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=notifications#extension-alerts");
+    const extGroup = host.querySelector<HTMLElement>('[data-settings-group="extension-alerts"]')!;
+    expect(extGroup).not.toBeNull();
+    expect(extGroup.querySelector<HTMLElement>(":scope > .rounded-card")?.style.boxShadow).toContain("var(--accent)");
+
+    // 1:1 right-rail TOC includes Extension alerts alongside the 4 base cards
+    const rail = host.querySelector('[data-settings-toc="rail"]')!;
+    const tocItems = [...rail.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(tocItems).toEqual([
+      t("settings-v2.section_notify_browser"),
+      t("settings-v2.section_notify_sound_quiet"),
+      t("settings-v2.section_notify_agents"),
+      t("settings-notifications.extension_alerts_title"),
+      t("settings-v2.section_notify_messages"),
+    ]);
+
+    // can_disable: false stays disabled; editable row toggles and writes contribution PUT
+    const medsSwitch = extGroup.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Medication reminders"]')!;
+    const waterSwitch = extGroup.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Water reminders"]')!;
+    expect(medsSwitch.disabled).toBe(true);
+    expect(waterSwitch.disabled).toBe(false);
+
+    await act(async () => waterSwitch.click());
+    await flush();
+    expect(puts).toHaveLength(1);
+    expect(puts[0].url).toContain("/health/-/contributions/notification_categories/water");
+    expect(puts[0].body).toEqual({ enabled: false });
+    expect(waterSwitch.getAttribute("aria-checked")).toBe("false");
+
+    // Credential switch hides the prior login's rows and reloads under the new token
+    categories = [
+      { extension: "brief", extension_name: "Daily briefing", id: "morning", title: "Morning briefing", enabled: true, can_disable: true },
+    ];
+    await act(async () => setToken("token-owner-b"));
+    await flush();
+    expect(host.querySelector('[role="switch"][aria-label="Water reminders"]')).toBeNull();
+    expect(host.querySelector('[role="switch"][aria-label="Morning briefing"]')).not.toBeNull();
+
+    // Read-only session disables all extension alert switches
+    Object.assign(getState(), { readOnlySession: true });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Morning briefing"]')?.disabled).toBe(true);
   });
 });

@@ -215,8 +215,6 @@ export function searchV2Settings(
 
   const shared = searchSettings(rawQuery, hasInboxSources, hasWebShells);
   for (const g of shared.groups) {
-    // Only the legacy assistant settings currently render the supervision digest editor.
-    if (g.tab === "persona" && g.anchor === "supervision-digest") continue;
     const url = new URL(`/settings?tab=${encodeURIComponent(g.tab)}${g.anchor ? `#${encodeURIComponent(g.anchor)}` : ""}`, "https://example.invalid");
     const route = resolveSettingsV2Route(url, { taskWorkspace });
     const category: V2CategoryId = route?.category ?? "general";
@@ -271,6 +269,7 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     if (assistant.main_tasks_quiet === false || assistant.idle_auto_rotate === true) modified.add("general");
     if (assistant.kb_topics === true) modified.add("knowledge");
     if (assistant.auto_supervision_mode && assistant.auto_supervision_mode !== "all") modified.add("automation");
+    if (assistant.supervision_digest_enabled === true) modified.add("automation");
     if (assistant.stale_todo_enabled === false
       || assistant.stale_todo_after_minutes !== undefined && assistant.stale_todo_after_minutes !== 1440
       || assistant.stale_todo_brief_after_minutes !== undefined && assistant.stale_todo_brief_after_minutes !== 4320

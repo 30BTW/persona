@@ -1,6 +1,6 @@
 // Settings v2 Knowledge page (#23508):
-// Consolidates knowledge topics, item overrides, chat rules, document rules, and
-// retention controls into 4 cohesive <Group title> cards (1:1 right-rail TOC) with
+// Consolidates knowledge topics, item overrides, chat rules, document rules, per-source rule
+// overrides, and retention controls into 5 cohesive <Group title> cards (1:1 right-rail TOC) with
 // compact inline hints, zero orphan paragraphs, and full hub API & concurrency parity.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { hubServes, moduleFeature } from "../../core/module-host";
@@ -26,6 +26,7 @@ import { navigate } from "../../lib/router";
 import { onHubEvent, useStore } from "../../lib/store";
 import { Button, Loading, toast } from "../../ui/atoms";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
+import { SourceRuleOverrides } from "../settings/KnowledgeSourceOverrides";
 import { Group, Row, RowFailed, settingsInputClass, Switch } from "../settings/SettingsParts";
 
 const text = (key: string, values?: Record<string, string | number>) => t(`settings-knowledge.${key}`, values);
@@ -370,6 +371,13 @@ function KnowledgeSelectionV2({ manager, owner }: { manager: string; owner: stri
                 onChange={(value) => edit((s) => { s[kind] = value; })}
               />
             ))}
+            <SourceRuleOverrides
+              selection={selection}
+              edit={edit}
+              request={request}
+              current={current}
+              manager={manager}
+            />
           </fieldset>
 
           {!valid && (

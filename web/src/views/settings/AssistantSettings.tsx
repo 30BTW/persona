@@ -55,6 +55,7 @@ import { ModelLedBundleEntryRow } from "./ModelLedBundleEntry";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "./OrchestrationPolicyControl";
 import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "./WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "./ParkWatchAutoApprove";
+import { SupervisionDigestRows, supportsSupervisionDigest, type SupervisionDigestPatch } from "./SupervisionDigestRows";
 
 const ModelLedBundleDialog = lazyPage(() => import("./ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
@@ -237,6 +238,7 @@ const AGENT_CARD_SUPERVISION_SCOPES = ["main_only", "supervised", "all", "off"] 
 const LEGACY_AGENT_CARD_SUPERVISION_SCOPES = ["all", "off"] as const;
 const ADVANCED_AUTOMATION_ANCHORS = new Set([
   "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
+  "supervision-digest", "supervision-batch-minutes", "supervision-todo-interval-minutes", "supervision-dedup-window-minutes",
   "delivery-gate", "orchestration-policy", "claude-interactive", "cache-keepalive", "work-guide",
   "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
 ]);
@@ -579,11 +581,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   };
 
   const [digestBusy, setDigestBusy] = useState(false);
-  const supportsDigest = typeof info?.supervision_digest_enabled === "boolean" &&
-    typeof info.supervision_batch_minutes === "number" &&
-    typeof info.supervision_todo_interval_minutes === "number" &&
-    typeof info.supervision_dedup_window_minutes === "number";
-  const saveDigest = async (patch: { supervision_digest_enabled?: boolean; supervision_batch_minutes?: number; supervision_todo_interval_minutes?: number; supervision_dedup_window_minutes?: number }) => {
+  const saveDigest = async (patch: SupervisionDigestPatch) => {
     if (!info) return;
     const previous = info;
     setInfo((i) => i ? { ...i, ...patch } : i);
@@ -1030,7 +1028,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     (typeof info?.cache_keepalive_max === "number" && info.cache_keepalive_max !== CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_max);
   const workGuideCustomized = info?.work_guide === false;
   const hasAdvancedAutomation = typeof info?.main_supervises_own_tasks === "boolean" || supervisionMode !== undefined ||
-    typeof info?.supervision_triage === "boolean" || typeof info?.supervision_digest_enabled === "boolean" || typeof info?.stale_todo_enabled === "boolean" || typeof info?.delivery_gate === "string" ||
+    typeof info?.supervision_triage === "boolean" || supportsSupervisionDigest(info) || typeof info?.stale_todo_enabled === "boolean" || typeof info?.delivery_gate === "string" ||
     typeof info?.orchestration_policy === "string" || typeof info?.claude_interactive === "boolean" ||
     cacheKeepaliveCustomized || workGuideCustomized;
   const advancedAutomationCustomized = info?.main_supervises_own_tasks === true ||
@@ -1360,30 +1358,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                   <Switch on={info.supervision_triage} onChange={(on) => void setSupervisionTriage(on)} disabled={info.manager !== manager || supervisionTriageBusy} label={t("settings-assistantsettings.supervision_triage")} />
                 </Row>
               )}
-              {supportsDigest && (
-                <Row label={t("settings-assistantsettings.supervision_digest")} hint={t("settings-assistantsettings.supervision_digest_hint")} wrapHint wrapLabel stackOnNarrow anchor="supervision-digest">
-                  <Switch on={info.supervision_digest_enabled === true} onChange={(on) => void saveDigest({ supervision_digest_enabled: on })}
-                    disabled={info.manager !== manager || digestBusy} label={t("settings-assistantsettings.supervision_digest")} />
-                </Row>
-              )}
-              {supportsDigest && info.supervision_digest_enabled && (
-                <>
-                  {([
-                    ["supervision_batch_minutes", "supervision_digest_batch"],
-                    ["supervision_todo_interval_minutes", "supervision_digest_todo_interval"],
-                    ["supervision_dedup_window_minutes", "supervision_digest_dedup_window"],
-                  ] as const).map(([field, labelKey]) => {
-                    const label = t(`settings-assistantsettings.${labelKey}`);
-                    return (
-                      <Row key={field} label={label} hint={t(`settings-assistantsettings.${labelKey}_hint`)} wrapHint wrapLabel stackOnNarrow anchor={field.replaceAll("_", "-")}>
-                        <IntegerSettingField value={info[field] ?? 0} min={0} max={1440} disabled={info.manager !== manager || digestBusy}
-                          label={label} largeTarget onCommit={(minutes) => void saveDigest({ [field]: minutes })} />
-                        <span className="whitespace-nowrap">{t("settings-assistantsettings.supervision_digest_minutes")}</span>
-                      </Row>
-                    );
-                  })}
-                </>
-              )}
+              <SupervisionDigestRows
+                info={info}
+                disabled={info.manager !== manager || digestBusy}
+                onSave={(patch) => void saveDigest(patch)}
+              />
               {supportsStaleTodo && (
                 <Row label={t("settings-assistantsettings.stale_todo_enabled")} hint={t("settings-assistantsettings.stale_todo_enabled_hint")} wrapHint wrapLabel stackOnNarrow anchor="stale-todo-enabled">
                   <Switch on={info.stale_todo_enabled === true} onChange={(on) => void saveStaleTodo({ stale_todo_enabled: on })}

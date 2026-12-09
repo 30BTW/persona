@@ -17,7 +17,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { resetSavedPrompts } from "../../lib/saved-prompts";
@@ -195,6 +195,17 @@ function installHubFetch() {
       kbSelection = structuredClone(body as typeof SAMPLE_KB_SELECTION);
       return json(kbSelection);
     }
+    if (url.pathname.endsWith("/connectors")) {
+      return json({
+        connectors: [
+          { id: "imchat", name: "Example IM", capabilities: ["history"], manager: "assistant" },
+          { id: "mailchat", name: "Example Mail", capabilities: ["history"], manager: "assistant" },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/kb/selection/sources")) {
+      return json({ available: true, sources: [{ id: "imchat" }, { id: "mailchat" }] });
+    }
     return json({});
   });
 
@@ -339,7 +350,7 @@ describe("Settings v2 MemoryPage", () => {
 });
 
 describe("Settings v2 KnowledgePage", () => {
-  it("renders 4 cohesive groups with 1:1 right-rail TOC, updates kb_topics, and saves selection rules", async () => {
+  it("renders 5 cohesive groups with 1:1 right-rail TOC, updates kb_topics, and saves selection rules", async () => {
     const { requests } = installHubFetch();
     history.replaceState(null, "", "/settings?tab=knowledge");
 
@@ -352,17 +363,24 @@ describe("Settings v2 KnowledgePage", () => {
     });
     await flush();
 
-    // All 4 cohesive groups present
+    // All 5 cohesive groups present
     expect(host.querySelector('[data-settings-group="knowledge-topics"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="knowledge-items"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="knowledge-messages"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="knowledge-docs"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="knowledge-source-overrides"]')).not.toBeNull();
 
-    // SSOT Right-Rail TOC matches all 4 groups 1:1
+    // SSOT Right-Rail TOC matches all 5 groups 1:1
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
-    expect(tocItems).toEqual(["Knowledge points", "Item overrides", "Chat rules", "Document rules"]);
+    expect(tocItems).toEqual([
+      "Knowledge points",
+      "Item overrides",
+      "Chat rules",
+      "Document rules",
+      "Per-source rule overrides",
+    ]);
 
     // Toggle kb_topics sends PUT /assistant
     const topicsSwitch = host.querySelector<HTMLButtonElement>('[data-settings-row="knowledge-topics-switch"] [role="switch"]')!;
@@ -383,5 +401,143 @@ describe("Settings v2 KnowledgePage", () => {
     const putSel = requests.find((r) => r.method === "PUT" && r.path.endsWith("/kb/selection"));
     expect(putSel).toBeDefined();
     expect((putSel!.body as typeof SAMPLE_KB_SELECTION).messages.rules.dm.on).toBe(true);
+  });
+
+  it("reaches per-source rule overrides via search and edits/resets/removes one source without touching other sources", async () => {
+    await initI18n("zh-Hans");
+    type StoredKB = typeof SAMPLE_KB_SELECTION & {
+      messages: typeof SAMPLE_KB_SELECTION.messages & {
+        sources?: Record<string, Record<string, { on: boolean; days: number | null; attachment_days?: number | null }>> | null;
+      };
+    };
+    let stored: StoredKB = {
+      ...structuredClone(SAMPLE_KB_SELECTION),
+      messages: {
+        ...structuredClone(SAMPLE_KB_SELECTION.messages),
+        sources: {
+          mailchat: { dm: { on: true, days: 120, attachment_days: 30 } },
+        },
+      },
+    };
+    const puts: StoredKB[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname.endsWith("/assistant")) return json(SAMPLE_ASSISTANT);
+      if (url.pathname.endsWith("/managers")) {
+        return json({ default: "assistant", managers: [{ id: "assistant", name: "Primary", online: true, default: true }] });
+      }
+      if (url.pathname.endsWith("/kb/selection") && method === "GET") return json(stored);
+      if (url.pathname.endsWith("/kb/selection") && method === "PUT") {
+        stored = structuredClone(JSON.parse(String(init?.body ?? "{}")) as StoredKB);
+        puts.push(structuredClone(stored));
+        return json(stored);
+      }
+      if (url.pathname.endsWith("/connectors")) {
+        return json({
+          connectors: [
+            { id: "imchat", name: "Example IM", capabilities: ["history"], manager: "assistant" },
+            { id: "mailchat", name: "Example Mail", capabilities: ["history"], manager: "assistant" },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/kb/selection/sources")) {
+        return json({ available: true, sources: [{ id: "imchat" }, { id: "mailchat" }] });
+      }
+      return json({});
+    }));
+
+    history.replaceState(null, "", "/settings");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+
+    // Search direct jump to knowledge#knowledge-source-overrides
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, t("settings-knowledge.source_overrides"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((b) => b.textContent?.includes(t("settings-knowledge.source_overrides")));
+    expect(result).toBeDefined();
+    await act(async () => result!.click());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=knowledge#knowledge-source-overrides");
+    const group = host.querySelector<HTMLElement>('[data-settings-group="knowledge-source-overrides"]');
+    expect(group).not.toBeNull();
+    expect(group?.querySelector<HTMLElement>(":scope > .rounded-card")?.style.boxShadow).toContain("var(--accent)");
+
+    // Select imchat and override its group rule days to 45
+    const select = host.querySelector<HTMLSelectElement>("[data-source-override-select]")!;
+    expect([...select.options].map((o) => o.value)).toEqual(["", "imchat", "mailchat"]);
+    await act(async () => {
+      select.value = "imchat";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const groupRow = host.querySelector<HTMLElement>('[data-source-override-rule="imchat/group"]')!;
+    const daysInput = groupRow.querySelectorAll<HTMLInputElement>('input[type="number"]')[0];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(daysInput, "45");
+      daysInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+
+    const saveBtn = () => host.querySelector<HTMLButtonElement>('[data-knowledge-actions] button[type="submit"]')!;
+    expect(saveBtn().disabled).toBe(false);
+    await act(async () => saveBtn().click());
+    await flush();
+
+    // Both imchat override AND untouched mailchat override persist together
+    expect(puts.at(-1)?.messages.sources).toEqual({
+      imchat: { group: { on: false, days: 45, attachment_days: null } },
+      mailchat: { dm: { on: true, days: 120, attachment_days: 30 } },
+    });
+
+    // Resetting imchat/group clears imchat while preserving mailchat intact
+    const resetBtn = host.querySelector<HTMLButtonElement>('[data-source-rule-reset="group"]')!;
+    await act(async () => resetBtn.click());
+    await flush();
+    await act(async () => saveBtn().click());
+    await flush();
+    expect(puts.at(-1)?.messages.sources).toEqual({
+      mailchat: { dm: { on: true, days: 120, attachment_days: 30 } },
+    });
+
+    // Re-mounting reads back canonical server state with mailchat intact
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+    const rereadSelect = host.querySelector<HTMLSelectElement>("[data-source-override-select]")!;
+    await act(async () => {
+      rereadSelect.value = "mailchat";
+      rereadSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    const mailDmDays = host.querySelectorAll<HTMLInputElement>('[data-source-override-rule="mailchat/dm"] input[type="number"]')[0];
+    expect(mailDmDays.value).toBe("120");
+
+    // Removing all overrides for mailchat sets sources to null cleanly
+    const removeAllBtn = host.querySelector<HTMLButtonElement>("[data-source-remove-all]")!;
+    await act(async () => removeAllBtn.click());
+    await flush();
+    await act(async () => saveBtn().click());
+    await flush();
+    expect(puts.at(-1)?.messages.sources ?? null).toBeNull();
   });
 });
