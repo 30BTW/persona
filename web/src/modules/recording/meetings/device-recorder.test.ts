@@ -2,7 +2,8 @@
 // POST /recordings/{id}/live batching / gap recovery / retries (matching iOS MeetingLive), and complete+ended_at upload.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopBridge, DesktopMeetingTranscriptionEvent } from "../../../lib/desktop-types";
-import { desktopMeetingTranscriptionSupported, MAX_LIVE_BATCH, normalizeMeetingLanguage, type LiveSegment } from "./device-recorder";
+import { desktopMeetingTranscriptionSupported, DeviceMeetingController, MAX_LIVE_BATCH, normalizeMeetingLanguage, type LiveSegment } from "./device-recorder";
+import type { Recording } from "./recorder";
 
 const settle = async () => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
@@ -469,5 +470,155 @@ describe("device-mode meeting recorder", () => {
     mock.emit({ type: "ended" });
     await stopping;
     expect(h.timers.filter((t) => !t.cleared && t.ms === 4_000)).toEqual([]);
+  });
+
+  it("bounds repeated 409 live_gap recoveries and falls back to backoff retry", async () => {
+    const mock = createBridgeMock(true);
+    vi.stubGlobal("window", {
+      personaDesktop: mock.bridge,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = createHarness();
+    let liveAttempts = 0;
+    h.deps.postLive.mockImplementation(async () => {
+      liveAttempts += 1;
+      if (liveAttempts > 10) throw Object.assign(new Error("gone"), { status: 410 });
+      throw Object.assign(new Error("live gap"), { status: 409, code: "live_gap", body: { code: "live_gap", next: 0 } });
+    });
+
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "Gap loop test", "device");
+    mock.emit({ type: "ready" });
+    mock.emit({ type: "line", start: 0, end: 1, text: "Loop guard." });
+    await settle();
+
+    expect(liveAttempts).toBe(3);
+    expect(r.recording()?.link).toBe("down");
+    expect(h.timers.find((t) => !t.cleared && t.ms === 2_000)).toBeDefined();
+  });
+
+  it("bounds repeated 409 not_attending re-uploads and honors stop from recovery upload", async () => {
+    const mock = createBridgeMock(true);
+    vi.stubGlobal("window", {
+      personaDesktop: mock.bridge,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = createHarness();
+    let liveAttempts = 0;
+    h.deps.postLive.mockImplementation(async () => {
+      liveAttempts += 1;
+      if (liveAttempts > 10) throw Object.assign(new Error("gone"), { status: 410 });
+      throw Object.assign(new Error("not attending"), { status: 409, code: "not_attending" });
+    });
+
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "Not attending loop", "device");
+    mock.emit({ type: "ready" });
+    mock.emit({ type: "line", start: 0, end: 1, text: "First." });
+    await settle();
+
+    // Initial upload + at most 1 recovery re-upload, then backoff instead of spinning forever.
+    expect(liveAttempts).toBe(2);
+    expect(h.uploads).toHaveLength(2);
+    expect(r.recording()?.link).toBe("down");
+    expect(h.timers.find((t) => !t.cleared && t.ms === 2_000)).toBeDefined();
+
+    // Recovery upload returning { stop: true } notifies endedElsewhere and stops live retries.
+    const endedElsewhere = vi.fn();
+    let state: ReturnType<typeof r.recording> = null;
+    const h2 = createHarness();
+    let uploads2 = 0;
+    h2.deps.upload.mockImplementation(async (id, body, opts) => {
+      h2.uploads.push({ id, body, opts });
+      uploads2 += 1;
+      return uploads2 === 1 ? { transcription: "device" } : { transcription: "device", stop: true };
+    });
+    let live2 = 0;
+    h2.deps.postLive.mockImplementation(async () => {
+      live2 += 1;
+      throw Object.assign(new Error("not attending"), { status: 409, code: "not_attending" });
+    });
+    const ctrl = new DeviceMeetingController(
+      {
+        setInitial: (rec) => { state = rec; },
+        patch: (p) => { if (state) state = { ...state, ...p }; },
+        meter: () => {},
+        state: () => state,
+        guard: () => {},
+        endedElsewhere,
+      },
+      {
+        bridge: () => mock.bridge,
+        upload: h2.deps.upload,
+        postLive: h2.deps.postLive,
+        now: h2.deps.now,
+        uuid: h2.deps.uuid,
+        setTimer: h2.deps.setTimer,
+        clearTimer: h2.deps.clearTimer,
+      },
+    );
+    await ctrl.start("Stopped elsewhere");
+    mock.emit({ type: "ready" });
+    mock.emit({ type: "line", start: 0, end: 1, text: "Stopped." });
+    await settle();
+
+    expect(endedElsewhere).toHaveBeenCalledTimes(1);
+    expect(live2).toBe(1);
+  });
+
+  it("clears stop wait timer and skips post-disposal cancel, upload, and patch when disposed during stop()", async () => {
+    const mock = createBridgeMock(true);
+    const h = createHarness();
+    let state: Recording | null = null;
+    const getState = (): Recording | null => state;
+    const patches: Array<Record<string, unknown>> = [];
+    const ctrl = new DeviceMeetingController(
+      {
+        setInitial: (rec) => { state = rec; },
+        patch: (p) => {
+          patches.push(p as Record<string, unknown>);
+          if (state) state = { ...state, ...p };
+        },
+        meter: () => {},
+        state: getState,
+        guard: () => {},
+      },
+      {
+        bridge: () => mock.bridge,
+        upload: h.deps.upload,
+        postLive: h.deps.postLive,
+        now: h.deps.now,
+        uuid: h.deps.uuid,
+        setTimer: h.deps.setTimer,
+        clearTimer: h.deps.clearTimer,
+      },
+    );
+
+    await ctrl.start("Dispose during stop");
+    mock.emit({ type: "ready" });
+    expect(getState()?.phase).toBe("recording");
+
+    const stopping = ctrl.stop();
+    expect(mock.stopCount).toBe(1);
+    const stopWaitTimer = h.timers.find((t) => t.ms === 3_500 && !t.cleared);
+    expect(stopWaitTimer).toBeDefined();
+
+    // Disposing while waiting for native ended must clear the 3.5s timer, settle stop(), and not cancel/upload/patch.
+    const uploadsBefore = h.uploads.length;
+    const patchesBefore = patches.length;
+    ctrl.dispose();
+    expect(stopWaitTimer!.cleared).toBe(true);
+
+    // Even if the timer callback were triggered, it must not call cancelMeetingTranscription.
+    stopWaitTimer!.f();
+    await stopping;
+
+    expect(mock.cancelCount).toBe(0);
+    expect(h.uploads).toHaveLength(uploadsBefore);
+    expect(patches.slice(patchesBefore)).toEqual([]);
   });
 });

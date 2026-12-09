@@ -53,6 +53,8 @@ const LIVE_FLUSH_TIMEOUT_MS = 4_000;
 const READY_TIMEOUT_MS = 120_000;
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 60_000;
+const MAX_LIVE_GAP_RECOVERIES = 2;
+const MAX_ATTEND_RECOVERIES = 1;
 
 export function desktopMeetingTranscriptionSupported(
   bridge: DesktopBridge | undefined = typeof window === "undefined" ? undefined : window.personaDesktop,
@@ -158,6 +160,8 @@ export class DeviceMeetingController {
   private uploadTimer: unknown = null;
   private liveRetryTimer: unknown = null;
   private readyTimer: unknown = null;
+  private stopWaitTimer: unknown = null;
+  private flushTimer: unknown = null;
   private ending = false;
   private disposed = false;
 
@@ -286,12 +290,14 @@ export class DeviceMeetingController {
           if (settled) return;
           settled = true;
           this.helperEndResolve = null;
-          this.deps.clearTimer(timer);
+          this.deps.clearTimer(this.stopWaitTimer);
+          this.stopWaitTimer = null;
           resolve();
         };
         this.helperEndResolve = done;
-        const timer = this.deps.setTimer(() => {
-          bridge.cancelMeetingTranscription?.();
+        this.stopWaitTimer = this.deps.setTimer(() => {
+          this.stopWaitTimer = null;
+          if (!this.disposed) bridge.cancelMeetingTranscription?.();
           done();
         }, STOP_WAIT_MS);
         bridge.stopMeetingTranscription?.();
@@ -300,18 +306,25 @@ export class DeviceMeetingController {
       bridge?.cancelMeetingTranscription?.();
     }
     this.detachBridge();
+    if (this.disposed) return;
 
     // Flush remaining finalized lines to POST /live (best effort, bounded).
     if (!this.liveStopped && this.segments.length > (this.liveNext ?? 0)) {
-      let flushTimer: unknown = null;
       await Promise.race([
         this.kickLive(),
         new Promise<void>((resolve) => {
-          flushTimer = this.deps.setTimer(resolve, LIVE_FLUSH_TIMEOUT_MS);
+          this.flushTimer = this.deps.setTimer(() => {
+            this.flushTimer = null;
+            resolve();
+          }, LIVE_FLUSH_TIMEOUT_MS);
         }),
       ]);
-      if (flushTimer !== null) this.deps.clearTimer(flushTimer);
+      if (this.flushTimer !== null) {
+        this.deps.clearTimer(this.flushTimer);
+        this.flushTimer = null;
+      }
     }
+    if (this.disposed) return;
     this.liveStopped = true;
     this.deps.clearTimer(this.liveRetryTimer);
     this.liveRetryTimer = null;
@@ -322,6 +335,7 @@ export class DeviceMeetingController {
     } catch {
       // Leave ended state visible; any already-synced lines remain on the hub.
     }
+    if (this.disposed) return;
     this.cb.patch({ phase: "ended", interim: null });
   }
 
@@ -360,6 +374,8 @@ export class DeviceMeetingController {
     this.stopTimers();
     this.deps.clearTimer(this.liveRetryTimer);
     this.liveRetryTimer = null;
+    this.helperEndResolve?.();
+    this.helperEndResolve = null;
     this.detachBridge();
   }
 
@@ -459,6 +475,10 @@ export class DeviceMeetingController {
     this.clockTimer = null;
     this.deps.clearTimer(this.uploadTimer);
     this.uploadTimer = null;
+    this.deps.clearTimer(this.stopWaitTimer);
+    this.stopWaitTimer = null;
+    this.deps.clearTimer(this.flushTimer);
+    this.flushTimer = null;
     this.clearReadyTimer();
   }
 
@@ -530,6 +550,8 @@ export class DeviceMeetingController {
   }
 
   private async sendLiveAll(): Promise<void> {
+    let gapRecoveries = 0;
+    let attendRecoveries = 0;
     while (!this.liveStopped && !this.disposed) {
       const total = this.segments.length;
       if (this.liveNext !== null && this.liveNext >= total) return;
@@ -541,7 +563,10 @@ export class DeviceMeetingController {
       try {
         const res = await this.deps.postLive(this.id, { from, segments: batch });
         this.liveFailures = 0;
-        if (!this.ending && !this.disposed) this.cb.patch({ link: "live" });
+        gapRecoveries = 0;
+        attendRecoveries = 0;
+        if (this.disposed) return;
+        if (!this.ending) this.cb.patch({ link: "live" });
         const next = typeof res.next === "number" && Number.isInteger(res.next) && res.next >= 0 ? res.next : from + batch.length;
         this.liveNext = next;
         if (res.problem === "live_full") {
@@ -556,9 +581,15 @@ export class DeviceMeetingController {
         }
         if (next >= total || next <= from) return;
       } catch (err) {
+        if (this.disposed) return;
         const info = errorInfo(err);
         if (info.status === 409 && info.code === "live_gap") {
           this.liveNext = info.next ?? null;
+          if (++gapRecoveries > MAX_LIVE_GAP_RECOVERIES) {
+            if (!this.ending) this.cb.patch({ link: "down" });
+            this.scheduleLiveRetry();
+            return;
+          }
           continue;
         }
         if (info.status === 409 && info.code === "hub_transcribes") {
@@ -566,10 +597,22 @@ export class DeviceMeetingController {
           return;
         }
         if ((info.status === 404 && info.code === "recording_not_found") || (info.status === 409 && info.code === "not_attending")) {
+          if (++attendRecoveries > MAX_ATTEND_RECOVERIES) {
+            if (!this.ending) this.cb.patch({ link: "down" });
+            this.scheduleLiveRetry();
+            return;
+          }
           try {
-            await this.uploadState(false);
+            const up = await this.uploadState(false);
+            if (this.disposed || this.liveStopped) return;
+            if (up?.stop) {
+              this.liveStopped = true;
+              this.cb.endedElsewhere?.();
+              return;
+            }
             continue;
           } catch {
+            if (!this.ending && !this.disposed) this.cb.patch({ link: "down" });
             this.scheduleLiveRetry();
             return;
           }
@@ -584,7 +627,7 @@ export class DeviceMeetingController {
           return;
         }
         if (info.status === undefined || info.status === 408 || info.status === 429 || info.status >= 500) {
-          if (!this.ending && !this.disposed) this.cb.patch({ link: "down" });
+          if (!this.ending) this.cb.patch({ link: "down" });
           this.scheduleLiveRetry();
           return;
         }
