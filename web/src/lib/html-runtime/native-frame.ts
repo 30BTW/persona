@@ -132,18 +132,26 @@ function buildNativeBootstrapScript(nonce: string, tier: ExecutionLane, detached
 var CFG=${cfg};
 var P=window.parent;
 var D=document;
-var pending={};
+var create=Object.create;
+var keysOf=Object.keys;
+var NativePromise=Promise;
+var desktopPost=CFG.detachedDesktop&&window.__personaDesktopSandbox&&typeof window.__personaDesktopSandbox.post==="function"?window.__personaDesktopSandbox.post.bind(window.__personaDesktopSandbox):null;
+var parentPost=P&&P!==window&&typeof P.postMessage==="function"?P.postMessage.bind(P):null;
+var pending=create(null);
 var seq=0;
 function postHost(msg){
-  msg.n=CFG.nonce;
-  if(CFG.detachedDesktop&&window.__personaDesktopSandbox&&typeof window.__personaDesktopSandbox.post==="function"){
-    window.__personaDesktopSandbox.post(msg);
+  var env=create(null);
+  var ks=keysOf(msg);
+  for(var i=0;i<ks.length;i++)env[ks[i]]=msg[ks[i]];
+  env.n=CFG.nonce;
+  if(desktopPost){
+    desktopPost(env);
     return;
   }
-  if(P&&P!==window)P.postMessage(msg,"*");
+  if(parentPost)parentPost(env,"*");
 }
 function callBridge(kind,value){
-  return new Promise(function(resolve){
+  return new NativePromise(function(resolve){
     var id=++seq;
     pending[id]=resolve;
     postHost({__personaBridge:true,id:id,kind:kind,value:value});
@@ -158,11 +166,11 @@ var hostCap=Object.freeze({
 var personaApi=Object.freeze({
   host:hostCap,
   reply:function(text){
-    if(typeof text!=="string")return Promise.reject(new TypeError("persona.reply: text must be a string"));
+    if(typeof text!=="string")return NativePromise.reject(new TypeError("persona.reply: text must be a string"));
     return callBridge("reply",text);
   },
   open:function(url){
-    if(typeof url!=="string")return Promise.reject(new TypeError("persona.open: url must be a string"));
+    if(typeof url!=="string")return NativePromise.reject(new TypeError("persona.open: url must be a string"));
     return callBridge("open",url);
   },
   resize:function(h){
@@ -175,12 +183,12 @@ try{Object.defineProperty(window,"persona",{get:function(){return personaApi;},s
 function applyTheme(dark,vars){
   if(typeof dark==="boolean")D.documentElement.style.colorScheme=dark?"dark":"light";
   if(vars&&typeof vars==="object"){
-    var keys=Object.keys(vars);
+    var keys=keysOf(vars);
     for(var i=0;i<keys.length;i++){
       var k=keys[i];
       if(/^--p-[a-z0-9-]+$/.test(k)){
         var v=String(vars[k]);
-        if(v.length<=256&&!/[;{}<>\\\\]|url\\s*\\(|@import|javascript:/i.test(v)){
+        if(v.length<=256&&!/[;{}<>\\\\]|url\\s*\\(|@import|expression\\s*\\(|javascript:/i.test(v)){
           D.documentElement.style.setProperty(k,v);
         }
       }
@@ -218,7 +226,7 @@ function morphEl(a,b){
 }
 function morphKids(fromP,toP){
   var toList=Array.prototype.slice.call(toP.childNodes);
-  var targetKeys=Object.create(null);
+  var targetKeys=create(null);
   for(var i=0;i<toList.length;i++){
     var t0=toList[i];
     if(t0.nodeType===1){
@@ -226,7 +234,7 @@ function morphKids(fromP,toP){
       if(tk0)targetKeys[tk0]=true;
     }
   }
-  var keyed=Object.create(null);
+  var keyed=create(null);
   for(var r=0;r<fromP.childNodes.length;r++){
     var ch=fromP.childNodes[r];
     if(ch.nodeType===1){
@@ -265,9 +273,10 @@ function morphKids(fromP,toP){
 }
 
 window.addEventListener("message",function(e){
+  if(P&&P!==window&&e.source!==P)return;
   var m=e.data;
   if(!m||typeof m!=="object"||m.n!==CFG.nonce)return;
-  if(m.__personaSettle&&pending[m.id]){
+  if(m.__personaSettle&&typeof pending[m.id]==="function"){
     var fn=pending[m.id];
     delete pending[m.id];
     fn(Boolean(m.ok));

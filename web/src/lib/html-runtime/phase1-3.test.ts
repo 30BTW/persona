@@ -293,6 +293,106 @@ describe("Phase 3: 50–100 ms throttled morphdom streaming diff", () => {
     expect(root.innerHTML).toBe('<div id="valueOf">V1</div><div id="constructor">C2</div>');
     expect(root.querySelector("#constructor")).toBe(origCtor);
   });
+
+  it("prevents Object.prototype nonce exfiltration, mutable transport hijacking, self-postMessage spoofing, and expression() theme injection", () => {
+    const nonce = "secretNonce123456";
+    const srcDoc = buildNativeSandboxDocument({ html: "", nonce, tier: "lane2b", dark: false, streaming: true });
+    const match = /<script>([\s\S]*?)<\/script>/.exec(srcDoc);
+    expect(match).not.toBeNull();
+
+    const posted: Record<string, unknown>[] = [];
+    const fakeParent = {
+      postMessage: vi.fn((msg: Record<string, unknown>) => {
+        posted.push(msg);
+      }),
+    };
+    let onMessage: ((e: { source?: unknown; data: unknown }) => void) | null = null;
+    const fakeWin: Record<string, unknown> = {
+      parent: fakeParent,
+      addEventListener: (type: string, fn: (e: { source?: unknown; data: unknown }) => void) => {
+        if (type === "message") onMessage = fn;
+      },
+    };
+    const doc = document.implementation.createHTMLDocument("");
+    doc.body.innerHTML = '<style id="__persona_morph_style"></style><div id="__persona_morph_root"></div>';
+    new Function("window", "document", match![1])(fakeWin, doc);
+    expect(onMessage).not.toBeNull();
+
+    const persona = fakeWin.persona as { resize(h: number): void; reply(t: string): Promise<boolean> };
+
+    // 1. Object.prototype.n setter must never intercept CFG.nonce
+    let leaked: unknown;
+    Object.defineProperty(Object.prototype, "n", {
+      configurable: true,
+      set(v: unknown) {
+        leaked = v;
+      },
+      get() {
+        return leaked;
+      },
+    });
+    try {
+      persona.resize(120);
+      void persona.reply("hello");
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).n;
+    }
+    expect(leaked).toBeUndefined();
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toMatchObject({ __personaBridge: true, kind: "resize", height: 120, n: nonce });
+    expect(posted[1]).toMatchObject({ __personaBridge: true, kind: "reply", value: "hello", n: nonce });
+
+    // 2. Self-posted message (e.source !== parent) must be ignored even if nonce matches
+    const root = doc.getElementById("__persona_morph_root")!;
+    onMessage!({ source: fakeWin, data: { n: nonce, __personaHost: "morph", html: "<p>spoofed</p>" } });
+    expect(root.innerHTML).toBe("");
+
+    // Legitimate message from parent still applies
+    onMessage!({ source: fakeParent, data: { n: nonce, __personaHost: "morph", html: "<p>legit</p>" } });
+    expect(root.innerHTML).toBe("<p>legit</p>");
+
+    // 3. pending[id] must not resolve Object.prototype methods (e.g. "toString")
+    const protoToString = vi.spyOn(Object.prototype, "toString");
+    try {
+      onMessage!({ source: fakeParent, data: { n: nonce, __personaSettle: true, id: "toString", ok: true } });
+      expect(protoToString).not.toHaveBeenCalled();
+    } finally {
+      protoToString.mockRestore();
+    }
+
+    // 4. applyTheme must reject CSS expression(...) values
+    onMessage!({
+      source: fakeParent,
+      data: {
+        n: nonce,
+        __personaHost: "theme",
+        dark: false,
+        vars: { "--p-accent": "expression(alert(1))", "--p-ink": "#112233" },
+      },
+    });
+    expect(doc.documentElement.style.getPropertyValue("--p-accent")).toBe("");
+    expect(doc.documentElement.style.getPropertyValue("--p-ink")).toBe("#112233");
+
+    // 5. Detached desktop transport must be captured up front so guest code cannot hijack window.__personaDesktopSandbox.post
+    const detachedDoc = buildNativeSandboxDocument({ html: "", nonce, tier: "tier1", dark: false, detachedDesktop: true });
+    const detachedMatch = /<script>([\s\S]*?)<\/script>/.exec(detachedDoc);
+    expect(detachedMatch).not.toBeNull();
+    const realDesktopPost = vi.fn();
+    const attackerDesktopPost = vi.fn();
+    const detachedWin: Record<string, unknown> = {
+      parent: null,
+      __personaDesktopSandbox: { post: realDesktopPost },
+      addEventListener: () => {},
+    };
+    const detachedHtmlDoc = document.implementation.createHTMLDocument("");
+    new Function("window", "document", detachedMatch![1])(detachedWin, detachedHtmlDoc);
+    // Guest overwrites window.__personaDesktopSandbox after bootstrap runs
+    detachedWin.__personaDesktopSandbox = { post: attackerDesktopPost };
+    (detachedWin.persona as { resize(h: number): void }).resize(200);
+    expect(attackerDesktopPost).not.toHaveBeenCalled();
+    expect(realDesktopPost).toHaveBeenCalledTimes(1);
+    expect(realDesktopPost.mock.calls[0][0]).toMatchObject({ kind: "resize", height: 200, n: nonce });
+  });
 });
 
 describe("Phase 3: SEP-1865 JSON-RPC 2.0 Host Bridge Adapter", () => {
