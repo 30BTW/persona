@@ -326,11 +326,11 @@ func cachedList[T any](c *Connector, ctx context.Context, path string) ([]T, err
 	start := max(1, last-(window-len(tail)+99)/100)
 	var all []T
 	for page := start; page < last; page++ {
-		batch := first
-		if page != 1 {
-			if _, _, err := c.cachedPageSince(ctx, pagePath(page), &batch, false, discoveredAt); err != nil {
-				return nil, err
-			}
+		var batch []T
+		if page == 1 {
+			batch = first
+		} else if _, _, err := c.cachedPageSince(ctx, pagePath(page), &batch, false, discoveredAt); err != nil {
+			return nil, err
 		}
 		all = append(all, batch...)
 	}

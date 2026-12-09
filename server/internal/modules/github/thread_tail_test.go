@@ -631,3 +631,147 @@ func TestThreadLateTailResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestThreadPaginatedListsDoNotLeakPageOneFields(t *testing.T) {
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case tailIssue:
+			fmt.Fprint(w, `{"title":"Paginated PR","state":"open","user":{"login":"example-user"},"pull_request":{}}`)
+			return
+		case tailPull:
+			fmt.Fprint(w, `{"head":{"ref":"topic"},"base":{"ref":"main"}}`)
+			return
+		case tailIssue + "/comments":
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page < 1 || page > 3 || r.URL.Query().Get("per_page") != "100" {
+			http.Error(w, "bad pagination", http.StatusBadRequest)
+			return
+		}
+		if page == 1 {
+			w.Header().Set("Link", `<https://api.example.com/list?page=2&per_page=100>; rel="next", <https://api.example.com/list?page=3&per_page=100>; rel="last"`)
+		}
+		start := (page-1)*100 + 1
+		end := min(page*100, 201)
+		rows := make([]map[string]any, 0, end-start+1)
+		for n := start; n <= end; n++ {
+			at := base.Add(time.Duration(n) * time.Second).Format(time.RFC3339)
+			switch r.URL.Path {
+			case tailPull + "/comments":
+				row := map[string]any{
+					"id":            n,
+					"user":          map[string]string{"login": "reviewer"},
+					"body":          fmt.Sprintf("inline %d", n),
+					"path":          "file.go",
+					"diff_hunk":     "@@ -1 +1 @@\n+ctx",
+					"created_at":    at,
+					"updated_at":    at,
+					"original_line": 5,
+					"line":          5,
+				}
+				switch n {
+				case 99:
+					row["body"] = "Page 1 parent"
+				case 100:
+					row["in_reply_to_id"] = 99
+					row["line"] = 42
+					row["original_line"] = 42
+					row["diff_hunk"] = "@@ -42 +42 @@\n+stale"
+				case 200:
+					row["body"] = "Page 2 top-level"
+					row["line"] = nil
+					row["original_line"] = 17
+					row["diff_hunk"] = "@@ -17 +17 @@\n+fresh"
+				}
+				rows = append(rows, row)
+			case tailIssue + "/events":
+				row := map[string]any{
+					"id":         n,
+					"event":      "labeled",
+					"actor":      map[string]string{"login": "actor"},
+					"label":      map[string]string{"name": "ci"},
+					"created_at": at,
+				}
+				switch n {
+				case 100:
+					row["event"] = "review_requested"
+					delete(row, "label")
+					row["requested_team"] = map[string]string{"name": "team-alpha"}
+				case 200:
+					row["event"] = "review_requested"
+					delete(row, "label")
+					row["requested_reviewer"] = map[string]string{"login": "bob"}
+				}
+				rows = append(rows, row)
+			case tailPull + "/reviews":
+				row := map[string]any{
+					"id":           n,
+					"user":         map[string]string{"login": "reviewer"},
+					"state":        "COMMENTED",
+					"body":         fmt.Sprintf("review %d", n),
+					"submitted_at": at,
+				}
+				switch n {
+				case 100:
+					row["body"] = "stale page-1 review body"
+				case 200:
+					row["state"] = "APPROVED"
+					delete(row, "body")
+				}
+				rows = append(rows, row)
+			default:
+				http.NotFound(w, r)
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(Config{}, "", nil)
+	c.api = srv.URL
+	signedInAs(c, "synthetic-token")
+	c.status = connectorwire.Status{State: connectorwire.StateOK, Account: "example-user"}
+
+	page, err := c.Thread(context.Background(), "example-org/example-repo#7", "", 20)
+	if err != nil {
+		t.Fatalf("Thread: %v", err)
+	}
+	byID := make(map[string]connectorwire.ThreadMessage, len(page.Messages))
+	for _, m := range page.Messages {
+		byID[m.ID] = m
+	}
+
+	rc200, ok := byID["rc200"]
+	if !ok {
+		t.Fatal("missing page-2 inline review comment rc200")
+	}
+	if rc200.ReplyTo != nil {
+		t.Errorf("rc200.ReplyTo = %+v, want nil (leaked in_reply_to_id from page 1)", rc200.ReplyTo)
+	}
+	if rc200.Code == nil || rc200.Code.Line != 17 {
+		t.Errorf("rc200.Code = %+v, want Line=17 (leaked line from page 1)", rc200.Code)
+	}
+	if rc200.Code == nil || !strings.Contains(rc200.Code.Hunk, "+fresh") {
+		t.Errorf("rc200.Code.Hunk = %q, want diff hunk containing +fresh", rc200.Code.Hunk)
+	}
+
+	e200, ok := byID["e200"]
+	if !ok {
+		t.Fatal("missing page-2 event e200")
+	}
+	if strings.Contains(e200.Text, "team-alpha") || !strings.Contains(e200.Text, "bob") {
+		t.Errorf("e200.Text = %q, want reviewer bob without leaked team-alpha", e200.Text)
+	}
+
+	r200, ok := byID["r200"]
+	if !ok {
+		t.Fatal("missing page-2 review r200")
+	}
+	if strings.Contains(r200.Text, "stale page-1 review body") {
+		t.Errorf("r200.Text = %q, leaked page-1 review body", r200.Text)
+	}
+}
