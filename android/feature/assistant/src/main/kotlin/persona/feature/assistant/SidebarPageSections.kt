@@ -42,6 +42,7 @@ internal data class SidebarPageEntry(
     val selected: Boolean = false,
     val group: SidebarPageGroup? = null,
     val usesNavItemStyle: Boolean = false,
+    val top: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -65,6 +66,7 @@ internal fun buildSidebarPageEntries(
     onOverview: (() -> Unit)? = null,
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
+    tasksSplit: SidebarTasksSplit? = null,
 ): List<SidebarPageEntry> = buildList {
     if (onOverview != null) {
         add(SidebarPageEntry(
@@ -87,7 +89,27 @@ internal fun buildSidebarPageEntries(
             onClick = onInbox,
         ))
     }
-    if (showTodos && onTodos != null) {
+    if (tasksSplit?.onCoreTasks != null) {
+        add(SidebarPageEntry(
+            navKey = "tasks",
+            label = stringResource(R.string.assistant_tasks),
+            icon = PersonaIcons.goal,
+            badge = todoCount,
+            selected = shadedPlace == AssistantSidebarShade.Tasks,
+            top = true,
+            onClick = tasksSplit.onCoreTasks,
+        ))
+        tasksSplit.onPersonalTodos?.let { openPersonal ->
+            add(SidebarPageEntry(
+                navKey = "todos",
+                label = stringResource(R.string.assistant_personal_todos),
+                icon = PersonaIcons.todo,
+                selected = shadedPlace == AssistantSidebarShade.PersonalTodos,
+                top = true,
+                onClick = openPersonal,
+            ))
+        }
+    } else if (showTodos && onTodos != null) {
         add(SidebarPageEntry(
             navKey = "todos",
             label = stringResource(R.string.assistant_todos),
@@ -172,6 +194,7 @@ internal fun LazyListScope.sidebarPageSections(
         prefs = prefs,
         keyOf = { it.navKey },
         groupOf = { it.group },
+        topOf = { it.top },
     )
     val visibleSections = arranged.sections.filter { section ->
         section.pages.isNotEmpty() || (section.id == "" && arranged.more.isNotEmpty())

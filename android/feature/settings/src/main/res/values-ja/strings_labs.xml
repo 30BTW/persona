@@ -8,8 +8,6 @@
     <string name="settings_labs_device_scope_caption">このデバイスにのみ適用されます。いつでもオフにして元に戻せます。</string>
     <string name="settings_labs_todos_v2_title">新しい ToDo とタスク</string>
     <string name="settings_labs_todos_v2_subtitle">デフォルトでオンです。このアシスタントで統合された ToDo・タスク画面を使います。いつでもオフにしてデータを保持したまま以前のバージョンに戻せます。</string>
-    <string name="settings_labs_tasks_kernel_title">タスクと個人の ToDo を分ける</string>
-    <string name="settings_labs_tasks_kernel_subtitle">デフォルトでオンです。対応端末ではタスクと個人の ToDo が別々の場所に表示されます。オフにしても項目は残ります。</string>
     <string name="settings_labs_timeline_highlights_title">チャットタイムラインで重要なやり取りを強調表示</string>
     <string name="settings_labs_timeline_highlights_subtitle">デフォルトでオフです。要対応、エラー、お気に入り、確認済み、成果物のあるやり取りを強調表示します。いつでもオフにでき、履歴には影響しません。</string>
     <string name="settings_labs_agents_highlights_title">Agents おすすめタブ</string>

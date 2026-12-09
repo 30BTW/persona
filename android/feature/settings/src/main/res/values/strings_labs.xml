@@ -8,8 +8,6 @@
     <string name="settings_labs_device_scope_caption">Applies to this device only. Turn off anytime to switch back.</string>
     <string name="settings_labs_todos_v2_title">New To-dos &amp; Tasks</string>
     <string name="settings_labs_todos_v2_subtitle">On by default. Uses the unified to-do and task workflow for this assistant. Turn off anytime to return to the previous version and keep your data.</string>
-    <string name="settings_labs_tasks_kernel_title">Separate tasks and personal to-dos</string>
-    <string name="settings_labs_tasks_kernel_subtitle">On by default. Gives tasks and personal to-dos their own places on supported devices. Turn it off anytime and keep your items.</string>
     <string name="settings_labs_timeline_highlights_title">Highlight important turns in chat timeline</string>
     <string name="settings_labs_timeline_highlights_subtitle">Off by default. Highlights turns needing your input, errors, stars, confirmations, and deliverables. Turn off anytime without affecting history.</string>
     <string name="settings_labs_agents_highlights_title">Agents Highlights tab</string>

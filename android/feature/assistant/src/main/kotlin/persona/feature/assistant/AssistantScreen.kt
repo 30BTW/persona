@@ -2068,6 +2068,7 @@ internal fun AssistantDrawer(
     onOverview: (() -> Unit)? = null,
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
+    tasksSplit: SidebarTasksSplit? = null,
 ) {
     // iOS UnifiedSidebar.atRoot (UnifiedSidebar.swift:39–41): a place root shades its row, not a conversation.
     val shadeConversations = shadedPlace == null || shadedPlace == AssistantSidebarShade.Conversation
@@ -2161,6 +2162,7 @@ internal fun AssistantDrawer(
             settingsCount = if (narrowDrawer) settingsCount else 0,
             settingsDot = narrowDrawer && (settingsDot || settingsBadge != null),
             onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
+            tasksSplit = tasksSplit,
         )
         val pageRows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             if (narrowDrawer) {

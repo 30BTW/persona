@@ -116,6 +116,8 @@
     <string name="assistant_identity_back_to_main">回主对话</string>
     <string name="assistant_leader_composer_placeholder">发给 %1$s…</string>
     <string name="assistant_todos">待办</string>
+    <string name="assistant_tasks">任务</string>
+    <string name="assistant_personal_todos">个人待办</string>
     <string name="assistant_open_settings">设置</string>
     <string name="assistant_make_leader">设为常驻</string>
     <string name="assistant_end_leader">取消常驻</string>

@@ -77,6 +77,10 @@ class ShellSession(
     val assistantManagement: AssistantManagement? = null,
     /** Selected hub group review & second-opinion API; null in demo mode. */
     val review: ReviewApi? = null,
+    /** Scoped Tasks Kernel clients; null in demo mode. */
+    val coreTasksApi: CoreTasksApi? = null,
+    val personalTodosApi: PersonalTodosApi? = null,
+    val assistantModulesApi: AssistantModulesApi? = null,
 ) {
     val agents = object : AgentsDependencies {
         override fun sessions() = this@ShellSession.sessions
@@ -91,6 +95,10 @@ class ShellSession(
         override fun machines() = this@ShellSession.machines
         override fun listAdapter() = this@ShellSession.listAdapter
         override fun hostAbilities() = this@ShellSession.hostAbilities
+        override fun coreTasksApi() = this@ShellSession.coreTasksApi
+        override fun personalTodosApi() = this@ShellSession.personalTodosApi
+        override fun assistantModulesApi() = this@ShellSession.assistantModulesApi
+        override fun hubFeatures() = this@ShellSession.features
     }
 }
 
@@ -194,7 +202,8 @@ class AppServices @Inject constructor(
                     computers = computers, listAdapter = app.agentListAdapter, knowledgeNamespace = stack.namespace,
                     savedPromptsConnection = socket, hostAbilities = shell.hostAbilities, sidebarNavigation = stack.sidebarNavigation,
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
-                    review = stack.bindings.review)
+                    review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
+                    personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi)
                 try {
                     coroutineScope {
                         launch {

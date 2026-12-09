@@ -173,6 +173,15 @@ object HubLinks {
                 p.size == 1 -> query.value("id")?.let { HubPage.Screen(TodoDetailRoute(it)) } ?: HubPage.Screen(TodosRoute)
                 else -> null
             }
+            "tasks" -> when {
+                p.size == 2 -> query.value("manager")?.let { HubPage.Screen(CoreTaskDetailRoute(it, p[1])) }
+                    ?: HubPage.Screen(TodoDetailRoute(p[1]))
+                p.size == 1 -> query.value("id")?.let { id ->
+                    query.value("manager")?.let { HubPage.Screen(CoreTaskDetailRoute(it, id)) }
+                        ?: HubPage.Screen(TodoDetailRoute(id))
+                } ?: HubPage.Screen(CoreTasksRoute)
+                else -> null
+            }
             "kb" -> when (p.size) {
                 1 -> HubPage.Knowledge()
                 2 -> knowledgeKind(p[1])?.let { HubPage.Knowledge(it.wire) }

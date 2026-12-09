@@ -11,6 +11,10 @@ import persona.core.navigation.LauncherRoute
 import persona.core.navigation.MachineDetailRoute
 import persona.core.navigation.MachinesRoute
 import persona.core.navigation.StarredMessagesRoute
+import persona.core.navigation.CoreTaskDetailRoute
+import persona.core.navigation.CoreTasksRoute
+import persona.core.navigation.PersonalTodoDetailRoute
+import persona.core.navigation.PersonalTodosRoute
 import persona.core.navigation.TodoDetailRoute
 import persona.core.navigation.TodosRoute
 import persona.core.navigation.KnowledgeDetailRoute
@@ -53,8 +57,9 @@ internal fun assistantPanePolicy(
 }
 
 private fun isAssistantSecondaryDestination(key: NavKey): Boolean = when (key) {
-    StarredMessagesRoute, MachinesRoute, TodosRoute, KnowledgeRoute, LarkMessagesRoute -> true
+    StarredMessagesRoute, MachinesRoute, TodosRoute, CoreTasksRoute, PersonalTodosRoute, KnowledgeRoute, LarkMessagesRoute -> true
     is MachineDetailRoute, is AddComputerRoute, is EngineRoute, is LauncherRoute,
-    is TodoDetailRoute, is KnowledgeDetailRoute, is KnowledgeKindRoute, is ExtensionUiRoute -> true
+    is TodoDetailRoute, is CoreTaskDetailRoute, is PersonalTodoDetailRoute,
+    is KnowledgeDetailRoute, is KnowledgeKindRoute, is ExtensionUiRoute -> true
     else -> isInboxDestination(key)
 }

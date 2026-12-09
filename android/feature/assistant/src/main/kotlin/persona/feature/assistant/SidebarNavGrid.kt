@@ -95,6 +95,7 @@ internal fun LazyListScope.sidebarNavGridSections(
         prefs = prefs,
         keyOf = { it.navKey },
         groupOf = { it.group },
+        topOf = { it.top },
     )
     val defaultSection = arranged.sections.firstOrNull { it.id == "" }
     val defaultPages = defaultSection?.pages.orEmpty()

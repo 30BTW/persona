@@ -53,6 +53,10 @@ class GroupStack internal constructor(
     internal val metricSnapshots = HttpMachineMetricsApi.Cache()
     /** The single TasksStore shared by shell badges, the To-dos page and chat bindings for this hub group. */
     val tasks: persona.core.domain.tasks.TasksStore? get() = plainBindings.tasks
+    /** Scoped Tasks Kernel HTTP clients, strictly decoupled from legacy [tasks]. */
+    val coreTasksApi: CoreTasksApi by lazy { HttpCoreTasksApi(connection) }
+    val personalTodosApi: PersonalTodosApi by lazy { HttpPersonalTodosApi(connection) }
+    val assistantModulesApi: AssistantModulesApi by lazy { HttpAssistantModulesApi(connection) }
     val current: Boolean get() = group.data === data && group.active
 }
 

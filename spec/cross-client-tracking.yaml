@@ -282,8 +282,15 @@ items:
           The split views use manager-scoped `TasksDiscovery`, server-ordered Core Tasks cursor/ETag/revision reads,
           and Personal To-dos CRUD, calendar (#24892), and delegation to Core `TaskAddress`.
       android:
-        status: gap
-        note: No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
+        status: shipped
+        note: >-
+          Defaults directly to Core Tasks via per-manager `tasks_contracts_v1` / `tasks_write_routes_v1` / `tasks_search_v1`
+          discovery with no `tasks_kernel` Labs switch or legacy `TodosScreen` fallback (#27128).
+          When `module.personal-todos` is active on the target manager, the sidebar and task surface expose both Core Tasks
+          and Personal To-dos (list with server due buckets, Day/Week/Month calendar, Someday/Restore, checklist, delegation
+          to Core Tasks, and AI handoff); when `module.personal-todos` is off, Personal To-dos is hidden and all to-dos route
+          single-home to Core Tasks. Unsupported older hubs show a read-only upgrade notice and unknown capabilities forbid
+          blind writes. Core Tasks details render timeline, actions, and blocker/dependent relationships by task title.
       harmony:
         status: experiment
         note: >-
@@ -295,7 +302,7 @@ items:
           Agent handoff, read-only criterion expiry and observations, progress `entry_count`, and `directDetailOnly` routing.
     exit_bar: All mobile clients support `tasks_kernel` capability discovery and Core Tasks vs Personal To-dos routes matching Server contracts, enabling Stage 2 graduation evaluation.
     evidence:
-      issues: [19908, 23118, 23382, 24893, 25201, 27129]
+      issues: [19908, 23118, 23382, 24893, 25201, 27128, 27129]
       paths:
         - server/internal/assistant/profile.go
         - server/internal/assistant/modules_task_workspace.go
@@ -314,6 +321,16 @@ items:
         - apple/Persona/Features/TasksKernel/TasksKernelLabSection.swift
         - apple/Persona/Features/TasksKernel/TodosSplit.swift
         - apple/Persona/Features/NavigationSchedules/SidebarNavigationController.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/CoreTasksApi.kt
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/PersonalTodosApi.kt
+        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/CoreTasksStore.kt
+        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/PersonalTodosStore.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/TasksKernelRouting.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/TasksKernelHost.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTaskDetailScreen.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/PersonalTodosScreen.kt
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/PersonalTodoDetailScreen.kt
         - harmony/entry/src/main/ets/core/LabsSettings.ts
         - harmony/entry/src/main/ets/core/TasksKernel.ts
         - harmony/entry/src/main/ets/core/PersonalTodos.ts

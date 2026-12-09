@@ -353,13 +353,12 @@ private fun DeviceNativeInboxRow(styleStore: AppStyleStore) {
 
 internal fun AssistantSnapshot.toSeededLabsConfig(owner: String): AssistantConfig? {
     if (managerId != owner) return null
-    val config = AssistantConfig(
+    if (todosV2 == null && timelineHighlights == null && agentsHighlights == null && collaborationRoles == null) return null
+    return AssistantConfig(
         manager = owner,
         todosV2 = todosV2,
-        tasksKernel = tasksKernel,
         timelineHighlights = timelineHighlights,
         agentsHighlights = agentsHighlights,
         collaborationRoles = collaborationRoles,
     )
-    return config.takeIf { AssistantLabFlag.entries.any { flag -> config.labValue(flag) != null } }
 }

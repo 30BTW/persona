@@ -37,6 +37,8 @@ object AssistantSidebarShade {
     const val Inbox = "inbox"
     const val Messages = "messages"
     const val Todos = "todos"
+    const val Tasks = "tasks"
+    const val PersonalTodos = "personal-todos"
     const val Knowledge = "knowledge"
     const val Machines = "machines"
     const val Schedule = "schedule"
@@ -49,6 +51,12 @@ object AssistantSidebarShade {
     /** A domain space's row (#13500). */
     fun space(slug: String) = "space:$slug"
 }
+
+/** Split sidebar navigation for Tasks Kernel: Core Tasks and optional Personal To-dos. */
+data class SidebarTasksSplit(
+    val onCoreTasks: (() -> Unit)? = null,
+    val onPersonalTodos: (() -> Unit)? = null,
+)
 
 /** The Agents list supplies the scroll viewport and places the footer below its Needs You jump. */
 class MergedSidebarContent(
@@ -118,6 +126,7 @@ fun AssistantSidebarContent(
     onOverview: (() -> Unit)? = null,
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
+    tasksSplit: SidebarTasksSplit? = null,
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
     val received = snapshot.takeIf { it.managerId == choice.shown }
@@ -354,7 +363,8 @@ fun AssistantSidebarContent(
                 onNewSpace = { sidebarHost?.openSpace = SpacesModel.NEW; onAction(AssistantSidebarAction.Space) },
                 frontSpace = sidebarHost?.spaceInFront,
                 sidebarPrefs = sidebarNavigation?.state?.collectAsStateWithLifecycle()?.value?.prefs ?: sidebarPrefs,
-                onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot)
+                onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
+                tasksSplit = tasksSplit)
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }

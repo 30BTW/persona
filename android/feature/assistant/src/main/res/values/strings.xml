@@ -120,6 +120,8 @@
     <string name="assistant_identity_back_to_main">Back to main</string>
     <string name="assistant_leader_composer_placeholder">Message %1$s…</string>
     <string name="assistant_todos">To-dos</string>
+    <string name="assistant_tasks">Tasks</string>
+    <string name="assistant_personal_todos">Personal To-dos</string>
     <string name="assistant_open_settings">Settings</string>
     <string name="assistant_make_leader">Pin</string>
     <string name="assistant_end_leader">Unpin</string>

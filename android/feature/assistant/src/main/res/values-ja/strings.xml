@@ -116,6 +116,8 @@
     <string name="assistant_identity_back_to_main">メインへ</string>
     <string name="assistant_leader_composer_placeholder">%1$sに送信…</string>
     <string name="assistant_todos">ToDo</string>
+    <string name="assistant_tasks">タスク</string>
+    <string name="assistant_personal_todos">個人ToDo</string>
     <string name="assistant_open_settings">設定</string>
     <string name="assistant_make_leader">常駐にする</string>
     <string name="assistant_end_leader">常駐をやめる</string>

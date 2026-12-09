@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agents_tasks_kernel_title">Tasks</string>
+    <string name="agents_tasks_kernel_detail_title">Task</string>
+    <string name="agents_tasks_kernel_personal_title">Personal To-dos</string>
+    <string name="agents_tasks_kernel_personal_detail_title">Personal To-do</string>
+
+    <string name="agents_tasks_kernel_upgrade_title">Update assistant to use Tasks</string>
+    <string name="agents_tasks_kernel_upgrade_body">This assistant or hub does not support the current Tasks contract yet. Update the hub and assistant to view and manage tasks here.</string>
+    <string name="agents_tasks_kernel_checking_capabilities">Checking assistant capabilities…</string>
+    <string name="agents_tasks_kernel_offline_title">Assistant is offline</string>
+    <string name="agents_tasks_kernel_offline_body">Reconnect this assistant to view or update its tasks.</string>
+    <string name="agents_tasks_kernel_readonly_notice">This assistant supports reading tasks only. Update it to create or edit tasks.</string>
+
+    <string name="agents_tasks_kernel_filter_active">Active</string>
+    <string name="agents_tasks_kernel_filter_needs_you">Needs you</string>
+    <string name="agents_tasks_kernel_filter_closed">Closed</string>
+    <string name="agents_tasks_kernel_filter_all">All</string>
+    <string name="agents_tasks_kernel_filter_someday">Someday</string>
+    <string name="agents_tasks_kernel_filter_done">Done</string>
+
+    <string name="agents_tasks_kernel_phase_needs_you">Needs you</string>
+    <string name="agents_tasks_kernel_phase_working">Working</string>
+    <string name="agents_tasks_kernel_phase_waiting">Waiting</string>
+    <string name="agents_tasks_kernel_phase_pending_review">Pending review</string>
+    <string name="agents_tasks_kernel_phase_done">Done</string>
+    <string name="agents_tasks_kernel_phase_cancelled">Cancelled</string>
+    <string name="agents_tasks_kernel_phase_idle">Idle</string>
+
+    <string name="agents_tasks_kernel_idle_not_started">Not started</string>
+    <string name="agents_tasks_kernel_idle_queued">Queued</string>
+    <string name="agents_tasks_kernel_idle_start_failed">Start failed</string>
+    <string name="agents_tasks_kernel_idle_finished">Finished</string>
+    <string name="agents_tasks_kernel_idle_stopped">Stopped</string>
+    <string name="agents_tasks_kernel_idle_computer_offline">Computer offline</string>
+
+    <string name="agents_tasks_kernel_blocked_by_single">Waiting on %1$s</string>
+    <string name="agents_tasks_kernel_blocked_by_more">Waiting on %1$s and %2$d more</string>
+    <string name="agents_tasks_kernel_wait_user">Waiting on you</string>
+    <string name="agents_tasks_kernel_wait_dependency">Waiting on a blocker</string>
+    <string name="agents_tasks_kernel_wait_date">Scheduled for later</string>
+    <string name="agents_tasks_kernel_wait_external">Waiting on an external check</string>
+    <string name="agents_tasks_kernel_wait_agent">Waiting on an Agent</string>
+    <string name="agents_tasks_kernel_wait_usage_limit">Waiting on usage limit</string>
+    <string name="agents_tasks_kernel_wait_parked">Parked</string>
+
+    <string name="agents_tasks_kernel_search_placeholder">Search tasks…</string>
+    <string name="agents_tasks_kernel_search_loaded_only">Filtered within %1$d loaded tasks</string>
+    <string name="agents_tasks_kernel_search_empty_title">No matches for “%1$s”</string>
+    <string name="agents_tasks_kernel_search_empty_local">No match in %1$s (%2$d loaded). Load more or clear the search.</string>
+    <string name="agents_tasks_kernel_search_empty_remote">No matching tasks in %1$s.</string>
+    <string name="agents_tasks_kernel_clear_search">Clear search</string>
+    <string name="agents_tasks_kernel_load_more">Load more</string>
+
+    <string name="agents_tasks_kernel_empty_active_title">No active tasks</string>
+    <string name="agents_tasks_kernel_empty_active_body">Tasks handed to your assistant or created here will appear in this list.</string>
+    <string name="agents_tasks_kernel_empty_needs_you_title">Nothing needs you</string>
+    <string name="agents_tasks_kernel_empty_needs_you_body">You are all caught up on tasks waiting for your input.</string>
+    <string name="agents_tasks_kernel_empty_closed_title">No closed tasks</string>
+    <string name="agents_tasks_kernel_empty_closed_body">Completed and cancelled tasks will show up here.</string>
+    <string name="agents_tasks_kernel_empty_all_title">No tasks yet</string>
+
+    <string name="agents_tasks_kernel_loading">Loading…</string>
+    <string name="agents_tasks_kernel_detail_loading">Loading details…</string>
+    <string name="agents_tasks_kernel_load_failed_title">Could not load</string>
+    <string name="agents_tasks_kernel_load_failed_body">Check your connection and try again.</string>
+    <string name="agents_tasks_kernel_detail_load_failed">Could not load details</string>
+    <string name="agents_tasks_kernel_go_back">Go back</string>
+    <string name="agents_tasks_kernel_action_failed">Action failed. Please try again.</string>
+
+    <string name="agents_tasks_kernel_new_task">New task</string>
+    <string name="agents_tasks_kernel_edit_task">Edit task</string>
+    <string name="agents_tasks_kernel_field_title">Title</string>
+    <string name="agents_tasks_kernel_field_title_placeholder">What needs to get done?</string>
+    <string name="agents_tasks_kernel_field_notes">Notes</string>
+    <string name="agents_tasks_kernel_field_notes_placeholder">Add context or details</string>
+    <string name="agents_tasks_kernel_create">Create</string>
+    <string name="agents_tasks_kernel_save_action">Save</string>
+    <string name="agents_tasks_kernel_edit_action">Edit</string>
+    <string name="agents_tasks_kernel_add_action">Add</string>
+    <string name="agents_tasks_kernel_complete">Mark done</string>
+    <string name="agents_tasks_kernel_reopen">Reopen</string>
+    <string name="agents_tasks_kernel_task_actions">More actions</string>
+
+    <string name="agents_tasks_kernel_mark_seen">Mark as seen</string>
+    <string name="agents_tasks_kernel_mark_unseen">Mark as unseen</string>
+    <string name="agents_tasks_kernel_mute">Mute notifications</string>
+    <string name="agents_tasks_kernel_unmute">Unmute notifications</string>
+    <string name="agents_tasks_kernel_muted_tag">Muted</string>
+    <string name="agents_tasks_kernel_seen_tag">Seen</string>
+    <string name="agents_tasks_kernel_done_check_action">Check completion</string>
+    <string name="agents_tasks_kernel_done_check_title">Completion check</string>
+    <string name="agents_tasks_kernel_done_check_apply">Close task now</string>
+    <string name="agents_tasks_kernel_done_check_done">Ready to close</string>
+    <string name="agents_tasks_kernel_done_check_not_done">Not done</string>
+    <string name="agents_tasks_kernel_done_check_waiting">Waiting</string>
+    <string name="agents_tasks_kernel_done_check_needs_user">Needs you</string>
+    <string name="agents_tasks_kernel_done_check_unsure">Uncertain</string>
+    <string name="agents_tasks_kernel_done_check_undelivered">Not delivered</string>
+    <string name="agents_tasks_kernel_retry_action">Retry</string>
+    <string name="agents_tasks_kernel_waiting_on_you">Waiting on you</string>
+    <string name="agents_tasks_kernel_accept_action">Approve</string>
+    <string name="agents_tasks_kernel_accept_decide_yourself">Decide yourself</string>
+    <string name="agents_tasks_kernel_accept_explain_first">Explain first</string>
+
+    <string name="agents_tasks_kernel_blocked_by_title">Blocked by</string>
+    <string name="agents_tasks_kernel_blocks_title">Blocks</string>
+    <string name="agents_tasks_kernel_blocks_hint">Waiting on this task</string>
+    <string name="agents_tasks_kernel_add_blocker">Add blocker</string>
+    <string name="agents_tasks_kernel_remove_blocker">Remove blocker</string>
+    <string name="agents_tasks_kernel_mark_blocker_done">Mark blocker done</string>
+    <string name="agents_tasks_kernel_deleted_task">Deleted task</string>
+    <string name="agents_tasks_kernel_blocker_status_open">Open</string>
+    <string name="agents_tasks_kernel_pr_blocker_hint">Pull request</string>
+    <string name="agents_tasks_kernel_manual_blocker_hint">Manual wait</string>
+    <string name="agents_tasks_kernel_blocker_kind_task">Task</string>
+    <string name="agents_tasks_kernel_blocker_kind_pr">Pull request</string>
+    <string name="agents_tasks_kernel_blocker_kind_manual">Manual</string>
+    <string name="agents_tasks_kernel_blocker_search_placeholder">Search tasks by title…</string>
+    <string name="agents_tasks_kernel_blocker_no_tasks">No matching open tasks found.</string>
+    <string name="agents_tasks_kernel_blocker_pr_label">Pull request link</string>
+    <string name="agents_tasks_kernel_blocker_pr_placeholder">https://github.com/owner/repo/pull/123</string>
+    <string name="agents_tasks_kernel_blocker_manual_label">What is this waiting on?</string>
+    <string name="agents_tasks_kernel_blocker_manual_placeholder">Describe the manual condition</string>
+
+    <string name="agents_tasks_kernel_notes_title">Notes</string>
+    <string name="agents_tasks_kernel_criteria_title">Done criteria</string>
+    <string name="agents_tasks_kernel_linked_agents_title">Linked Agents</string>
+    <string name="agents_tasks_kernel_timeline_title">Timeline</string>
+    <string name="agents_tasks_kernel_timeline_loading">Loading timeline…</string>
+    <string name="agents_tasks_kernel_timeline_created">Created</string>
+    <string name="agents_tasks_kernel_timeline_started">Started</string>
+    <string name="agents_tasks_kernel_timeline_delivered">Delivered</string>
+    <string name="agents_tasks_kernel_timeline_closed">Closed</string>
+    <string name="agents_tasks_kernel_timeline_cancelled">Cancelled</string>
+    <string name="agents_tasks_kernel_timeline_reopened">Reopened</string>
+    <string name="agents_tasks_kernel_timeline_event">Event</string>
+
+    <string name="agents_tasks_kernel_meta_title">Details</string>
+    <string name="agents_tasks_kernel_meta_created">Created</string>
+    <string name="agents_tasks_kernel_meta_updated">Updated</string>
+    <string name="agents_tasks_kernel_meta_completed">Completed</string>
+    <string name="agents_tasks_kernel_meta_seen">Seen</string>
+    <string name="agents_tasks_kernel_meta_stage">Stage</string>
+    <string name="agents_tasks_kernel_meta_due">Due</string>
+    <string name="agents_tasks_kernel_meta_reminder">Reminder</string>
+    <string name="agents_tasks_kernel_meta_someday">Someday until</string>
+
+    <string name="agents_tasks_kernel_delete_title">Delete task</string>
+    <string name="agents_tasks_kernel_delete_body">This permanently removes the task and its blockers.</string>
+    <string name="agents_tasks_kernel_delete_action">Delete</string>
+
+    <string name="agents_tasks_kernel_created_toast">Task created</string>
+    <string name="agents_tasks_kernel_saved_toast">Saved</string>
+    <string name="agents_tasks_kernel_seen_toast">Marked as seen</string>
+    <string name="agents_tasks_kernel_unseen_toast">Marked as unseen</string>
+    <string name="agents_tasks_kernel_muted_toast">Task muted</string>
+    <string name="agents_tasks_kernel_unmuted_toast">Task unmuted</string>
+    <string name="agents_tasks_kernel_completed_toast">Marked as done</string>
+    <string name="agents_tasks_kernel_reopened_toast">Task reopened</string>
+    <string name="agents_tasks_kernel_retried_toast">Retry requested</string>
+    <string name="agents_tasks_kernel_accepted_toast">Response sent</string>
+    <string name="agents_tasks_kernel_blocker_added_toast">Blocker added</string>
+    <string name="agents_tasks_kernel_blocker_done_toast">Blocker marked done</string>
+    <string name="agents_tasks_kernel_blocker_removed_toast">Blocker removed</string>
+    <string name="agents_tasks_kernel_deleted_toast">Deleted</string>
+
+    <string name="agents_tasks_kernel_view_list">List</string>
+    <string name="agents_tasks_kernel_view_calendar">Calendar</string>
+    <string name="agents_tasks_kernel_calendar_day">Day</string>
+    <string name="agents_tasks_kernel_calendar_week">Week</string>
+    <string name="agents_tasks_kernel_calendar_month">Month</string>
+    <string name="agents_tasks_kernel_calendar_previous">Previous range</string>
+    <string name="agents_tasks_kernel_calendar_next">Next range</string>
+    <string name="agents_tasks_kernel_calendar_today">Today</string>
+    <string name="agents_tasks_kernel_calendar_show_done">Show done</string>
+    <string name="agents_tasks_kernel_calendar_all_day">All day</string>
+    <string name="agents_tasks_kernel_calendar_reminder">Reminder</string>
+    <string name="agents_tasks_kernel_calendar_empty_title">Nothing scheduled</string>
+    <string name="agents_tasks_kernel_calendar_empty_body">To-dos with a due date in this range will appear here.</string>
+
+    <string name="agents_tasks_kernel_due_overdue">Overdue</string>
+    <string name="agents_tasks_kernel_due_today">Due today</string>
+    <string name="agents_tasks_kernel_due_later">Later</string>
+    <string name="agents_tasks_kernel_due_unscheduled">No due date</string>
+    <string name="agents_tasks_kernel_due_on">Due %1$s</string>
+    <string name="agents_tasks_kernel_set_due_date">Set due date</string>
+    <string name="agents_tasks_kernel_clear_due">Clear date</string>
+
+    <string name="agents_tasks_kernel_priority_label">Priority</string>
+    <string name="agents_tasks_kernel_priority_normal">Normal</string>
+    <string name="agents_tasks_kernel_priority_high">High</string>
+    <string name="agents_tasks_kernel_priority_low">Low</string>
+
+    <string name="agents_tasks_kernel_section_label">Section</string>
+    <string name="agents_tasks_kernel_section_placeholder">Optional group name</string>
+    <string name="agents_tasks_kernel_checklist_title">Checklist</string>
+    <string name="agents_tasks_kernel_checklist_progress">%1$d/%2$d steps</string>
+    <string name="agents_tasks_kernel_add_step_placeholder">Add a step…</string>
+    <string name="agents_tasks_kernel_add_step_action">Add</string>
+    <string name="agents_tasks_kernel_remove_step">Remove step</string>
+
+    <string name="agents_tasks_kernel_personal_new">New personal to-do</string>
+    <string name="agents_tasks_kernel_personal_edit">Edit personal to-do</string>
+    <string name="agents_tasks_kernel_personal_title_placeholder">What do you want to remember?</string>
+    <string name="agents_tasks_kernel_personal_search_placeholder">Search personal to-dos…</string>
+    <string name="agents_tasks_kernel_personal_search_empty_body">Try another keyword or clear the search.</string>
+    <string name="agents_tasks_kernel_personal_empty_active_title">No active personal to-dos</string>
+    <string name="agents_tasks_kernel_personal_empty_active_body">Capture reminders and personal errands here, or hand them to your assistant when ready.</string>
+    <string name="agents_tasks_kernel_personal_empty_someday_title">Nothing in Someday</string>
+    <string name="agents_tasks_kernel_personal_empty_someday_body">Items you defer for later will wait here until you restore them.</string>
+    <string name="agents_tasks_kernel_personal_empty_done_title">No completed items</string>
+    <string name="agents_tasks_kernel_personal_empty_done_body">Checked-off personal to-dos will show up here.</string>
+    <string name="agents_tasks_kernel_personal_delete_title">Delete personal to-do</string>
+    <string name="agents_tasks_kernel_personal_delete_body">This permanently removes this personal to-do.</string>
+
+    <string name="agents_tasks_kernel_mark_someday">Move to Someday</string>
+    <string name="agents_tasks_kernel_clear_someday">Move to Active</string>
+    <string name="agents_tasks_kernel_restore_action">Restore to Active</string>
+    <string name="agents_tasks_kernel_schedule_only_tag">Linked task</string>
+    <string name="agents_tasks_kernel_schedule_only_notice">This item is also managed in Tasks. Only its schedule can be changed here.</string>
+    <string name="agents_tasks_kernel_linked_tasks_title">Linked tasks</string>
+    <string name="agents_tasks_kernel_linked_tasks_count">%1$d linked</string>
+
+    <string name="agents_tasks_kernel_delegate_action">Delegate to Assistant</string>
+    <string name="agents_tasks_kernel_delegated_toast">Delegated to Tasks</string>
+    <string name="agents_tasks_kernel_handoff_action">Hand off to AI</string>
+    <string name="agents_tasks_kernel_handoff_title">Hand off to AI</string>
+    <string name="agents_tasks_kernel_handoff_loading">Loading handoff destinations…</string>
+    <string name="agents_tasks_kernel_handoff_main_title">Main chat</string>
+    <string name="agents_tasks_kernel_handoff_prompt_label">Instruction</string>
+    <string name="agents_tasks_kernel_handoff_prompt_placeholder">Tell your assistant what to do with this item</string>
+    <string name="agents_tasks_kernel_handoff_send_main">Send to main chat</string>
+    <string name="agents_tasks_kernel_handoff_conversations">Conversations</string>
+    <string name="agents_tasks_kernel_handoff_agents">Active Agents</string>
+    <string name="agents_tasks_kernel_handoff_empty">No active chat or Agent is available for handoff right now.</string>
+    <string name="agents_tasks_kernel_handoff_sent_toast">Handed off to AI</string>
+    <string name="agents_tasks_kernel_handoffs_history_title">Handoffs</string>
+</resources>

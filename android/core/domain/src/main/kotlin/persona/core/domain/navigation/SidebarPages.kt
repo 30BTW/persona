@@ -62,6 +62,7 @@ fun <T> inSidebarList(
     prefs: SidebarPrefs,
     keyOf: (T) -> String,
     groupOf: (T) -> SidebarPageGroup?,
+    topOf: (T) -> Boolean = { false },
 ): Set<String> {
     val validGroupIds = sidebarPageGroups(pages, prefs, groupOf).mapTo(LinkedHashSet()) { it.id }
     val shown = prefs.shown.toSet()
@@ -78,7 +79,7 @@ fun <T> inSidebarList(
     for (page in pages) {
         val key = keyOf(page)
         if (key in hidden) continue
-        if (key in shown || placed(key) || key in SIDEBAR_TOP_PAGES) {
+        if (key in shown || placed(key) || key in SIDEBAR_TOP_PAGES || topOf(page)) {
             out.add(key)
         } else {
             val declaredGroupId = groupOf(page)?.id
@@ -111,6 +112,7 @@ fun <T> arrangeSidebarPages(
     prefs: SidebarPrefs,
     keyOf: (T) -> String,
     groupOf: (T) -> SidebarPageGroup? = { null },
+    topOf: (T) -> Boolean = { false },
 ): ArrangedSidebarPages<T> {
     val byKey = LinkedHashMap<String, T>(pages.size)
     val defaultKeys = ArrayList<String>(pages.size)
@@ -119,7 +121,7 @@ fun <T> arrangeSidebarPages(
         if (byKey.putIfAbsent(key, page) == null) defaultKeys.add(key)
     }
     val orderedPages = orderedSidebarPages(defaultKeys, prefs.order).mapNotNull { byKey[it] }
-    val listed = inSidebarList(orderedPages, prefs, keyOf, groupOf)
+    val listed = inSidebarList(orderedPages, prefs, keyOf, groupOf, topOf)
     val shown = ArrayList<T>(orderedPages.size)
     val more = ArrayList<T>()
     for (page in orderedPages) {
@@ -198,8 +200,9 @@ fun <T> arrangeSidebarSections(
     prefs: SidebarPrefs,
     keyOf: (T) -> String,
     groupOf: (T) -> SidebarPageGroup?,
+    topOf: (T) -> Boolean = { false },
 ): ArrangedSidebarSections<T> {
-    val arranged = arrangeSidebarPages(pages, prefs, keyOf, groupOf)
+    val arranged = arrangeSidebarPages(pages, prefs, keyOf, groupOf, topOf)
     val groups = sidebarPageGroups(pages, prefs, groupOf)
     val validIds = groups.mapTo(LinkedHashSet()) { it.id }
     val buckets = LinkedHashMap<String, MutableList<T>>(groups.size).apply {
