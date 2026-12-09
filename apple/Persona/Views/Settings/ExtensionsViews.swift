@@ -326,6 +326,8 @@ struct ExtensionDetailView: View {
         .task { await page.load() }
         // A launcher field's choices (format launcher): the hub asks every machine for them, so apart from the page.
         .task(id: page.detail?.plugin.id) { await page.loadLaunchersIfNeeded() }
+        // The model lists the model and effort fields read (#26266), again whenever a launcher or computer changes.
+        .task(id: page.modelCatalogRefs) { await page.loadModelCatalogs() }
         // Its own manager's subscriptions (the current assistant's in Settings), as everything else on the page.
         .subscriptionCounts($subscriptions, manager: page.manager) { [id = page.id] in $0.extensionID == id }
         // Again when the connector's page closes (its switch may have changed there) or the extension is switched.
@@ -451,7 +453,7 @@ struct ExtensionDetailView: View {
         if !d.readOnly && !fixed.isEmpty { secrets(fixed) }
         SecretProviderSections(users: d.secretUsers, rules: d.handoffRules, editable: !d.readOnly) { await page.removeHandoffRule($0.id) }
         if !d.readOnly && !d.form.isEmpty {
-            let plainEmpty = d.form.allSatisfy { $0.type == "object" || $0.isEntryList }
+            let plainEmpty = d.form.allSatisfy { $0.type == "object" || $0.isEntryList || $0.isObjectList }
             Section {
                 FormAction {
                     Button { Task { await page.save() } } label: {
@@ -545,14 +547,16 @@ struct ExtensionDetailView: View {
     }
 
     private func form(_ d: HubExtensionDetail) -> some View {
-        let plain = d.form.filter { $0.type != "object" && !$0.isEntryList }
+        let plain = d.form.filter { $0.type != "object" && !$0.isEntryList && !$0.isObjectList }
         let entryLists = d.form.filter(\.isEntryList)
+        let objectLists = d.form.filter(\.isObjectList)
         let groups = d.form.filter { $0.type == "object" }
         return Group {
             if !plain.isEmpty {
                 Section {
                     ForEach(plain) { f in
-                        ExtensionFieldRow(field: f, path: [f.name], page: page, templates: declarations.templates, numberFocus: $focusedNumber)
+                        ExtensionFieldRow(field: f, path: [f.name], page: page, templates: declarations.templates, numberFocus: $focusedNumber,
+                                          scopeFields: d.form)
                     }
                 } header: {
                     SettingsHeading(String(localized: "Settings"))
@@ -575,10 +579,14 @@ struct ExtensionDetailView: View {
                     }
                 )
             }
+            ForEach(objectLists) { listField in
+                ExtensionObjectListSection(field: listField, page: page, templates: declarations.templates, numberFocus: $focusedNumber)
+            }
             ForEach(groups) { group in
                 Section {
                     ForEach(group.fields ?? []) { f in
-                        ExtensionFieldRow(field: f, path: [group.name, f.name], page: page, templates: declarations.templates, numberFocus: $focusedNumber)
+                        ExtensionFieldRow(field: f, path: [group.name, f.name], page: page, templates: declarations.templates, numberFocus: $focusedNumber,
+                                          scopeFields: group.fields ?? [])
                     }
                 } header: {
                     SettingsHeading(group.label)
@@ -736,6 +744,8 @@ struct ExtensionFieldRow: View {
     @Bindable var page: ExtensionModel
     var templates: [ExtensionTextTemplate]
     var numberFocus: FocusState<String?>.Binding
+    /// The fields of the object or list row it sits in: its model, effort and launcher siblings (#26266).
+    var scopeFields: [ExtensionField] = []
     /// A switch with x-confirm waiting on its alert before it is turned on.
     @State private var asking = false
 
@@ -795,6 +805,10 @@ struct ExtensionFieldRow: View {
                 } label: {
                     Text(title).lineLimit(2)
                 }
+            } else if field.picksModel {
+                modelPicker
+            } else if field.picksEffort {
+                effortPicker
             } else if field.picksMachine {
                 // The page's hub's machines (the app's first group), as the machine switches list them.
                 ExtensionChoicePicker(title: title, placeholder: placeholder, path: path, page: page,
@@ -802,8 +816,10 @@ struct ExtensionFieldRow: View {
                                                                               machines: AssistantSettingsRequestScope(group: model.hub?.group ?? "", manager: page.manager, roster: model.managerRoster)
                                                                                 .machines(model).map { ($0.id, $0.name, $0.os) }))
             } else if field.picksLauncher, let launchers = page.launchers {
+                // Through `editLauncher`, as a typed one: its model and effort followers clear what no longer applies (#26266).
                 ExtensionChoicePicker(title: title, placeholder: placeholder, path: path, page: page,
-                                      choices: ExtensionPickerChoice.launchers(current: page.value(path)?.string, launchers: launchers))
+                                      choices: ExtensionPickerChoice.launchers(current: page.value(path)?.string, launchers: launchers),
+                                      onPick: { picked in _ = page.editLauncher(picked, at: path, scopeFields: scopeFields) })
             } else if field.type == "integer" || field.type == "number" {
                 labeled {
                     HStack(spacing: Theme.Space.s) {
@@ -822,8 +838,7 @@ struct ExtensionFieldRow: View {
                 }
             } else {
                 labeled {
-                    TextField(placeholder, text: Binding(get: { page.value(path)?.string ?? "" },
-                                                         set: { page.set($0.isEmpty ? nil : .string($0), at: path) }))
+                    TextField(placeholder, text: page.textBinding(field, at: path, scopeFields: scopeFields))
                         .keyboardType(field.format == "uri" ? .URL : field.format == "email" ? .emailAddress : .default)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -833,6 +848,28 @@ struct ExtensionFieldRow: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The model picker (#26266): its launcher sibling's list, read by the page.
+    private var modelPicker: some View {
+        let scope = page.scope(of: path)
+        let ref = ExtensionModelFields.catalogRef(model: field, in: scope, fields: scopeFields)
+        return ExtensionModelPicker(title: title, value: page.value(path)?.string ?? "", launcher: ref?.launcher ?? "",
+                                    entry: page.modelCatalogs.entry(ref), launchers: page.launchers?.map(\.name),
+                                    disabled: page.saving, identifier: identifier) { picked in
+            page.pickModel(picked, at: path, scopeFields: scopeFields)
+        }
+    }
+
+    /// The thinking effort picker (#26266): the levels of the model its sibling picks.
+    private var effortPicker: some View {
+        let scope = page.scope(of: path)
+        let ref = ExtensionModelFields.catalogRef(effort: field, in: scope, fields: scopeFields)
+        return ExtensionEffortPicker(title: title, value: page.value(path)?.string ?? "", launcher: ref?.launcher ?? "",
+                                     model: ExtensionModelFields.sibling(field.modelField, in: scope, fields: scopeFields),
+                                     entry: page.modelCatalogs.entry(ref), disabled: page.saving, identifier: identifier) { picked in
+            page.set(picked.map(JSONValue.string), at: path)
         }
     }
 
@@ -873,6 +910,20 @@ struct ExtensionFieldRow: View {
     }
 }
 
+extension ExtensionModel {
+    /// What a typed field edits: its text, "" removing it. A launcher typed while the hub's launchers are not in goes
+    /// through `editLauncher`, as a picked one does, so its model and effort followers clear what no longer applies.
+    func textBinding(_ field: ExtensionField, at path: [String], scopeFields: [ExtensionField]) -> Binding<String> {
+        Binding(get: { self.value(path)?.string ?? "" }, set: { text in
+            if field.format == "launcher" {
+                self.editLauncher(text.isEmpty ? nil : text, at: path, scopeFields: scopeFields)
+            } else {
+                self.set(text.isEmpty ? nil : .string(text), at: path)
+            }
+        })
+    }
+}
+
 /// One of the hub's machines or launchers by name (format machine / launcher on a string, #2385), Not set first; saved
 /// with the rest of the form.
 private struct ExtensionChoicePicker: View {
@@ -881,9 +932,13 @@ private struct ExtensionChoicePicker: View {
     var path: [String]
     @Bindable var page: ExtensionModel
     var choices: [ExtensionPickerChoice]
+    /// Takes the pick instead of setting it (a launcher whose model and effort followers may need clearing).
+    var onPick: ((String?) -> Void)? = nil
 
     var body: some View {
-        Picker(selection: Binding(get: { page.value(path)?.string ?? "" }, set: { page.set($0.isEmpty ? nil : .string($0), at: path) })) {
+        Picker(selection: Binding(get: { page.value(path)?.string ?? "" }, set: { picked in
+            if let onPick { onPick(picked.isEmpty ? nil : picked) } else { page.set(picked.isEmpty ? nil : .string(picked), at: path) }
+        })) {
             Text(placeholder).tag("")
             ForEach(choices) { c in Text(c.label).tag(c.value) }
         } label: {

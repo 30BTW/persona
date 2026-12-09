@@ -1236,11 +1236,15 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
     /// The node confirms this launcher and host can honor a model for this start. Absent on older nodes.
     var supportsStartModel: Bool? = nil
     var localDefault: LocalCLIDefault? = nil
+    /// How the launcher's channel treats a model it does not list (#26266): "fixed" takes only its own, "passthrough"
+    /// any ID. Absent (or empty) from an older hub: `isFixedModelPolicy` then decides from `locked` and the agent.
+    var modelPolicy: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case agent, models, locked, machine
         case supportsStartModel = "supports_start_model"
         case localDefault = "local_default"
+        case modelPolicy = "model_policy"
     }
 
     /// The agent takes a model ID typed by hand (#1644): Claude Code's `--model` / `/model` and Codex's `--model` take any
@@ -1252,6 +1256,13 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
 
     /// The shared model settings can take a typed ID and the launcher does not pass its own --model.
     var takesTypedModel: Bool { locked == nil && Self.takesTypedModel(agent: agent) }
+
+    /// Only the listed models can be picked (the web's `isFixedModelPolicy`): the launcher passes its own model, the
+    /// channel says it is fixed, or an older hub says nothing and the agent takes no typed ID.
+    var isFixedModelPolicy: Bool {
+        locked?.isEmpty == false || modelPolicy == "fixed"
+            || ((modelPolicy ?? "").isEmpty && !Self.takesTypedModel(agent: agent))
+    }
 }
 
 nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {

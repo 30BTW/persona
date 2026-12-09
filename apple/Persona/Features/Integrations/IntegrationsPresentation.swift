@@ -101,10 +101,12 @@ nonisolated enum IntegrationsPresentation {
         arrayControlKind(field, value: value) == .stringList
     }
 
-    /// True when any field (or nested object child) declares a launcher picker (`format == "launcher"`).
+    /// True when any field (or nested object child) declares a launcher picker (`format == "launcher"`), or a model
+    /// picker that names its launcher (#26266).
     static func hasLauncherPickerField(_ fields: [ExtensionField]) -> Bool {
         fields.contains { field in
             field.picksLauncher
+                || field.picksModel
                 || hasLauncherPickerField(field.fields ?? [])
                 || hasLauncherPickerField(field.items?.fields ?? [])
         }
