@@ -379,6 +379,52 @@ func (h *Host) windowOf(id string) string {
 	return h.view.window[id]
 }
 
+// retryWindow refreshes the layout once after a window-scoped call returned ErrNotFound and returns the updated window
+// for id when it differs from tried. Context cancellation and Tern-not-running errors are returned to the caller so
+// Close does not misclassify them as an already-closed block.
+func (h *Host) retryWindow(ctx context.Context, id, tried string) (string, bool, error) {
+	v, err := h.look(ctx, true)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", false, ctxErr
+		}
+		if errors.Is(err, host.ErrNotRunning) {
+			return "", false, err
+		}
+		return "", false, nil
+	}
+	if w, ok := v.window[id]; ok && w != tried {
+		return w, true, nil
+	}
+	h.mu.Lock()
+	w, ok := h.remembered[id]
+	h.mu.Unlock()
+	if ok && w != tried {
+		return w, true, nil
+	}
+	return "", false, nil
+}
+
+// doWithWindow runs a window-scoped Tern call using the cached window for id, refreshing and retrying once if Tern
+// returns ErrNotFound and the refreshed layout places id in a different window.
+func doWithWindow[T any](ctx context.Context, h *Host, id string, call func(window string) (T, error)) (T, string, error) {
+	w := h.windowOf(id)
+	out, err := call(w)
+	if !errors.Is(err, terncli.ErrNotFound) {
+		return out, w, err
+	}
+	w2, ok, lookErr := h.retryWindow(ctx, id, w)
+	if lookErr != nil {
+		var zero T
+		return zero, w, lookErr
+	}
+	if !ok {
+		return out, w, err
+	}
+	out, err = call(w2)
+	return out, w2, err
+}
+
 // ternSGR matches SGR escapes, to tell a row that only resets colors from one with text.
 var ternSGR = lazyre.New(`\x1b\[[0-9;:]*m`)
 
@@ -387,7 +433,9 @@ var ternSGR = lazyre.New(`\x1b\[[0-9;:]*m`)
 // are dropped before Lines cuts it to its last rows.
 func (h *Host) Read(ctx context.Context, pane host.PaneRef, o host.ReadOpts) (string, error) {
 	scrollback := o.Source == "recent" || o.Source == "recent-unwrapped"
-	text, err := h.c.Capture(ctx, h.windowOf(pane.ID), pane.ID, o.ANSI, scrollback)
+	text, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (string, error) {
+		return h.c.Capture(ctx, w, pane.ID, o.ANSI, scrollback)
+	})
 	if err != nil {
 		return "", ternErr(err)
 	}
@@ -410,36 +458,45 @@ func (h *Host) Read(ctx context.Context, pane host.PaneRef, o host.ReadOpts) (st
 
 // SendText types text as keystrokes, without enter.
 func (h *Host) SendText(ctx context.Context, pane host.PaneRef, text string) error {
-	return ternInputErr(h.c.Text(ctx, h.windowOf(pane.ID), pane.ID, text))
+	_, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (struct{}, error) {
+		return struct{}{}, h.c.Text(ctx, w, pane.ID, text)
+	})
+	return ternInputErr(err)
 }
 
 // SendKeys passes Persona's key names through: tern takes the same spelling ("enter", "esc", "shift+tab", "ctrl+u",
 // "up", "backspace"…).
 func (h *Host) SendKeys(ctx context.Context, pane host.PaneRef, keys ...string) error {
-	return ternInputErr(h.c.Keys(ctx, h.windowOf(pane.ID), pane.ID, keys...))
+	_, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (struct{}, error) {
+		return struct{}{}, h.c.Keys(ctx, w, pane.ID, keys...)
+	})
+	return ternInputErr(err)
 }
 
-// front checks that an agent is what runs in front of a block: once it has exited, the shell under it would run the
-// text as a command, so a prompt is refused with nothing typed.
-func (h *Host) front(ctx context.Context, pane host.PaneRef) error {
-	p, err := h.c.Process(ctx, h.windowOf(pane.ID), pane.ID)
+// front checks that an agent is what runs in front of a block and returns the block's resolved window: once the agent
+// has exited, the shell under it would run the text as a command, so a prompt is refused with nothing typed.
+func (h *Host) front(ctx context.Context, pane host.PaneRef) (string, error) {
+	p, w, err := doWithWindow(ctx, h, pane.ID, func(w string) (*terncli.Process, error) {
+		return h.c.Process(ctx, w, pane.ID)
+	})
 	if err != nil {
-		return ternInputErr(err)
+		return "", ternInputErr(err)
 	}
 	if p.Foreground() == nil || ternShellOrHerdr(p.Foreground()) || nodekit.AgentOfCmd(p.Foreground().Argv()) == "" {
-		return host.Mark(fmt.Errorf("tern: no agent runs in front of block %s", pane.ID), host.ErrNotDelivered)
+		return "", host.Mark(fmt.Errorf("tern: no agent runs in front of block %s", pane.ID), host.ErrNotDelivered)
 	}
-	return nil
+	return w, nil
 }
 
 // Prompt pastes the text (Tern brackets it when the agent asked for bracketed pastes) and presses enter after a gap
 // that grows with its lines, as for Orca: an agent may take a pasted line break for a submit if enter comes with it.
 // Escapes in the text are made inert so it cannot end the paste early. The block is checked before each step.
 func (h *Host) Prompt(ctx context.Context, pane host.PaneRef, text string) error {
-	if err := h.front(ctx, pane); err != nil {
+	w, err := h.front(ctx, pane)
+	if err != nil {
 		return err
 	}
-	w, id := h.windowOf(pane.ID), pane.ID
+	id := pane.ID
 	if err := h.c.Paste(ctx, w, id, strings.ReplaceAll(text, "\x1b", nodekit.InertEscape)); err != nil {
 		return ternInputErr(err)
 	}
@@ -451,7 +508,8 @@ func (h *Host) Prompt(ctx context.Context, pane host.PaneRef, text string) error
 		return afterPaste(ctx.Err())
 	case <-time.After(nodekit.PasteGap(text, nodekit.DefaultSubmitGap)):
 	}
-	if err := h.front(ctx, pane); err != nil {
+	w, err = h.front(ctx, pane)
+	if err != nil {
 		return afterPaste(err)
 	}
 	if err := h.c.Keys(ctx, w, id, "enter"); err != nil {
@@ -463,7 +521,9 @@ func (h *Host) Prompt(ctx context.Context, pane host.PaneRef, text string) error
 // PaneProcesses: the block's foreground process (claude's own pid, which names its sessions/<pid>.json), then the
 // block's own program (its shell).
 func (h *Host) PaneProcesses(ctx context.Context, pane host.PaneRef) ([]int, error) {
-	p, err := h.c.Process(ctx, h.windowOf(pane.ID), pane.ID)
+	p, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (*terncli.Process, error) {
+		return h.c.Process(ctx, w, pane.ID)
+	})
 	if err != nil {
 		return nil, ternErr(err)
 	}
@@ -479,7 +539,9 @@ func (h *Host) PaneProcesses(ctx context.Context, pane host.PaneRef) ([]int, err
 
 // PaneForeground names the program in front of a block (its name, and its argv[0] when that differs).
 func (h *Host) PaneForeground(ctx context.Context, pane host.PaneRef) ([]string, error) {
-	p, err := h.c.Process(ctx, h.windowOf(pane.ID), pane.ID)
+	p, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (*terncli.Process, error) {
+		return h.c.Process(ctx, w, pane.ID)
+	})
 	if err != nil {
 		return nil, ternErr(err)
 	}
@@ -518,8 +580,9 @@ func (h *Host) CreateSpace(ctx context.Context, cwd, label string) (*host.Create
 
 // CreateSlot opens a tab in a session, in cwd, running the user's shell; a label names the tab.
 func (h *Host) CreateSlot(ctx context.Context, space, cwd, label string) (*host.Created, error) {
-	w := h.windowOf(space)
-	cr, err := h.c.NewTab(ctx, w, space, cwd)
+	cr, w, err := doWithWindow(ctx, h, space, func(w string) (*terncli.Created, error) {
+		return h.c.NewTab(ctx, w, space, cwd)
+	})
 	if err != nil {
 		return nil, ternErr(err)
 	}
@@ -552,7 +615,10 @@ func (h *Host) remember(window string, ids ...string) {
 
 // Run types command into a block and presses enter.
 func (h *Host) Run(ctx context.Context, pane host.PaneRef, command string) error {
-	return ternInputErr(h.c.RunCommand(ctx, h.windowOf(pane.ID), pane.ID, command))
+	_, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (struct{}, error) {
+		return struct{}{}, h.c.RunCommand(ctx, w, pane.ID, command)
+	})
+	return ternInputErr(err)
 }
 
 // NameAgent: Tern shows the title the agent sets itself; the tab keeps the name it was opened with.
@@ -560,7 +626,10 @@ func (h *Host) NameAgent(context.Context, host.PaneRef, string) error { return n
 
 // RenameSpace names a Tern session.
 func (h *Host) RenameSpace(ctx context.Context, space, name string) error {
-	return ternErr(h.c.Rename(ctx, h.windowOf(space), space, name))
+	_, _, err := doWithWindow(ctx, h, space, func(w string) (struct{}, error) {
+		return struct{}{}, h.c.Rename(ctx, w, space, name)
+	})
+	return ternErr(err)
 }
 
 // RenameSlot names a tab, through one of its blocks (tern renames a block's tab).
@@ -584,8 +653,9 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 // Close closes a block (its tab with it when it was the only one). A session left with no blocks that no window shows
 // (one Persona opened) is ended too: tern keeps an empty session otherwise. A block already gone counts as closed.
 func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, _ string) error {
-	w := h.windowOf(pane.ID)
-	err := h.c.Close(ctx, w, pane.ID)
+	_, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (struct{}, error) {
+		return struct{}{}, h.c.Close(ctx, w, pane.ID)
+	})
 	if err != nil && !errors.Is(err, terncli.ErrNotFound) {
 		return ternErr(err)
 	}

@@ -687,3 +687,182 @@ func TestTernHostRememberWindowOfConcurrentRace(t *testing.T) {
 	close(done)
 	writers.Wait()
 }
+
+func TestTernSecondaryWindowRefreshOnNotFound(t *testing.T) {
+	ctx := context.Background()
+	pane31 := host.PaneRef{Kind: host.Tern, ID: "31"}
+
+	// newWindowScopedTern builds a fake Tern where each block and session belongs strictly to one window:
+	// addressing it in the wrong window returns Tern's "no block/session is called" error.
+	newWindowScopedTern := func() (*fakeTern, *terncli.Client, map[string]string) {
+		inspectCopy := map[string]string{"": ternLayout[""], "w2": ternLayout["w2"]}
+		procsCopy := map[string]string{}
+		for k, v := range ternProcs {
+			procsCopy[k] = v
+		}
+		owner := map[string]string{
+			"4": "", "10": "", "11": "", "20": "", "21": "", "22": "", "23": "",
+			"5": "w2", "30": "w2", "31": "w2",
+		}
+		f := &fakeTern{inspect: inspectCopy, procs: procsCopy, capture: "from w2\n"}
+		client := terncli.NewWith(func() string { return "tern" }, func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[0] != "--version" && args[0] != "inspect" {
+				window := args[2]
+				target := args[3]
+				if args[0] == "new" && len(args) >= 5 && args[3] == "tab" {
+					target = args[4]
+				}
+				f.mu.Lock()
+				wantWin, known := owner[target]
+				f.mu.Unlock()
+				if !known || wantWin != window {
+					f.mu.Lock()
+					f.calls = append(f.calls, args)
+					f.mu.Unlock()
+					if args[0] == "new" && len(args) >= 5 && args[3] == "tab" {
+						return nil, fmt.Errorf("exit status 1: tern new: no session is called `%s`", target)
+					}
+					return nil, fmt.Errorf("exit status 1: tern %s: no block is called `%s`", args[0], target)
+				}
+				if args[0] == "new" && len(args) >= 5 && args[3] == "tab" {
+					f.mu.Lock()
+					f.calls = append(f.calls, args)
+					owner["32"] = window
+					owner["33"] = window
+					f.mu.Unlock()
+					return []byte(`{"session":5,"tab":32,"block":33}`), nil
+				}
+			}
+			return f.run(ctx, bin, args...)
+		})
+		return f, client, owner
+	}
+
+	t.Run("cold Close closes secondary-window block instead of silently succeeding", func(t *testing.T) {
+		f, client, _ := newWindowScopedTern()
+		h := New(client)
+		if err := h.Close(ctx, pane31, "", ""); err != nil {
+			t.Fatalf("Close = %v", err)
+		}
+		closes := f.called("close")
+		closedW2 := slices.ContainsFunc(closes, func(c []string) bool {
+			return slices.Equal(c, []string{"close", "--window", "w2", "31"})
+		})
+		if !closedW2 {
+			t.Fatalf("Close never closed block 31 in window w2; close calls = %q", closes)
+		}
+	})
+
+	t.Run("cold window-scoped operations discover secondary window w2", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			run  func(t *testing.T, f *fakeTern, h *Host)
+		}{
+			{"Read", func(t *testing.T, f *fakeTern, h *Host) {
+				got, err := h.Read(ctx, pane31, host.ReadOpts{Source: "visible"})
+				if err != nil || got != "from w2\n" {
+					t.Fatalf("Read = (%q, %v)", got, err)
+				}
+			}},
+			{"SendText", func(t *testing.T, f *fakeTern, h *Host) {
+				if err := h.SendText(ctx, pane31, "hi"); err != nil {
+					t.Fatalf("SendText = %v", err)
+				}
+			}},
+			{"SendKeys", func(t *testing.T, f *fakeTern, h *Host) {
+				if err := h.SendKeys(ctx, pane31, "enter"); err != nil {
+					t.Fatalf("SendKeys = %v", err)
+				}
+			}},
+			{"Prompt", func(t *testing.T, f *fakeTern, h *Host) {
+				if err := h.Prompt(ctx, pane31, "hello"); err != nil {
+					t.Fatalf("Prompt = %v", err)
+				}
+				sends := f.called("send")
+				if len(sends) != 2 || sends[0][2] != "w2" || sends[1][2] != "w2" {
+					t.Fatalf("Prompt sends = %q, want both in w2", sends)
+				}
+			}},
+			{"Run", func(t *testing.T, f *fakeTern, h *Host) {
+				if err := h.Run(ctx, pane31, "echo hi"); err != nil {
+					t.Fatalf("Run = %v", err)
+				}
+			}},
+			{"PaneProcesses", func(t *testing.T, f *fakeTern, h *Host) {
+				pids, err := h.PaneProcesses(ctx, pane31)
+				if err != nil || !slices.Equal(pids, []int{501}) {
+					t.Fatalf("PaneProcesses = (%v, %v)", pids, err)
+				}
+			}},
+			{"PaneForeground", func(t *testing.T, f *fakeTern, h *Host) {
+				fg, err := h.PaneForeground(ctx, pane31)
+				if err != nil || !slices.Equal(fg, []string{"codex"}) {
+					t.Fatalf("PaneForeground = (%v, %v)", fg, err)
+				}
+			}},
+			{"CreateSlot", func(t *testing.T, f *fakeTern, h *Host) {
+				cr, err := h.CreateSlot(ctx, "5", "/home/me/notes", "agent")
+				if err != nil || cr.Pane.ID != "33" {
+					t.Fatalf("CreateSlot = (%+v, %v)", cr, err)
+				}
+				renames := f.called("rename")
+				if len(renames) != 1 || !slices.Equal(renames[0], []string{"rename", "--window", "w2", "33", "agent"}) {
+					t.Fatalf("CreateSlot rename = %q, want --window w2", renames)
+				}
+				if got := h.windowOf("33"); got != "w2" {
+					t.Fatalf("windowOf(33) = %q, want w2", got)
+				}
+			}},
+			{"RenameSpace", func(t *testing.T, f *fakeTern, h *Host) {
+				if err := h.RenameSpace(ctx, "5", "renamed"); err != nil {
+					t.Fatalf("RenameSpace = %v", err)
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f, client, _ := newWindowScopedTern()
+				h := New(client)
+				tc.run(t, f, h)
+			})
+		}
+	})
+
+	t.Run("block moved from secondary window to primary window retries with primary window", func(t *testing.T) {
+		f, client, owner := newWindowScopedTern()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Move session 5 / block 31 from w2 to primary window "".
+		f.mu.Lock()
+		owner["5"], owner["30"], owner["31"] = "", "", ""
+		f.inspect[""] = `{"sessions":[{"id":5,"name":"notes","tabs":[{"id":30,"number":1,"blocks":[
+			{"id":31,"program":"/bin/zsh","cwd":"/home/me/notes","live":true,"browser":null}]}]}],
+			"clients":[{"kind":"window","window":""},{"kind":"window","window":"w2"}]}`
+		f.inspect["w2"] = `{"sessions":[],"clients":[]}`
+		f.mu.Unlock()
+
+		if err := h.SendKeys(ctx, pane31, "enter"); err != nil {
+			t.Fatalf("SendKeys after move to primary window = %v", err)
+		}
+		sends := f.called("send")
+		if len(sends) != 2 || sends[0][2] != "w2" || sends[1][2] != "" {
+			t.Fatalf("send calls = %q, want retry from w2 to primary window \"\"", sends)
+		}
+	})
+
+	t.Run("Close still succeeds for genuinely absent block and surfaces ErrNotRunning on refresh failure", func(t *testing.T) {
+		_, client, _ := newWindowScopedTern()
+		h := New(client)
+		if err := h.Close(ctx, host.PaneRef{Kind: host.Tern, ID: "999"}, "", ""); err != nil {
+			t.Fatalf("Close absent block = %v, want nil", err)
+		}
+
+		f2, client2, _ := newWindowScopedTern()
+		f2.errs = map[string]error{"inspect": errors.New("exit status 1: no Tern is running")}
+		h2 := New(client2)
+		if err := h2.Close(ctx, pane31, "", ""); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("Close with failing refresh = %v, want host.ErrNotRunning", err)
+		}
+	})
+}
