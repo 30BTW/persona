@@ -21,12 +21,12 @@ const rawId = '11111111-2222-3333-4444-555555555555'
 const sessionId = `agy-${rawId}`
 const fake = fileURLToPath(new URL('./fake-acp-models.mjs', import.meta.url))
 
-async function fixture(t, { transcriptModel, effortFallback } = {}) {
+async function fixture(t, { transcriptModel, effortFallback, omitSetModelConfigUpdate } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'agy-legacy-effort-'))
   const agyDir = join(home, 'settings')
   mkdirSync(agyDir)
   writeFileSync(join(agyDir, 'settings.json'), JSON.stringify({ model: NEON }))
-  writeFileSync(join(home, 'catalog.json'), JSON.stringify({ models, resumeModel: NEON, effortFallback }))
+  writeFileSync(join(home, 'catalog.json'), JSON.stringify({ models, resumeModel: NEON, effortFallback, omitSetModelConfigUpdate }))
   writeFileSync(join(home, 'calls.jsonl'), '')
   const agyBin = join(home, 'agy')
   writeFileSync(agyBin, `#!/bin/sh\nexec '${process.execPath}' '${fake}' '${home}' "$@"\n`, { mode: 0o700 })
@@ -95,6 +95,17 @@ test('legacy effort-only modes select the matching model in the saved family aft
 test('an unlisted effort keeps its legacy request but a native family switch is reverted', async (t) => {
   const { calls, withSession, promptModel, setModels } = await fixture(t, {
     transcriptModel: CARBON, effortFallback: { xhigh: NEON_XHIGH },
+  })
+  await withSession('modes', { effort: 'xhigh' })
+  assert.deepEqual(calls().filter(call => call.method === 'session/set_config_option').map(call => call.params.value), ['xhigh'])
+  assert.deepEqual(setModels(), [CARBON, CARBON])
+  await withSession('send', { text: 'Keep the original family' })
+  assert.equal(await promptModel(), CARBON)
+})
+
+test('family switch revert still re-applies remembered model when set_model emits no config_option_update (#27068)', async (t) => {
+  const { calls, withSession, promptModel, setModels } = await fixture(t, {
+    transcriptModel: CARBON, effortFallback: { xhigh: NEON_XHIGH }, omitSetModelConfigUpdate: true,
   })
   await withSession('modes', { effort: 'xhigh' })
   assert.deepEqual(calls().filter(call => call.method === 'session/set_config_option').map(call => call.params.value), ['xhigh'])

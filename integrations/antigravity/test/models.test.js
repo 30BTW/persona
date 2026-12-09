@@ -1145,3 +1145,164 @@ test('recursive orchestrator planner or executor model fails closed with invalid
     (err) => err?.code === 'invalid_orchestrator_model' && /cannot be an Orchestrator model/.test(err.message),
   )
 })
+
+test('session.modes rolls back permission_mode on ACP and disk when orchestrator override fails (#27068)', async (t) => {
+  const f = await fixture(t, { noStart: true })
+  f.catalog({ models: orchEntries })
+  f.settings({
+    model: 'Gemini 4 Neon (High)',
+    agentMode: 'default',
+    orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+  })
+  const rawId = '11111111-2222-3333-4444-555555555555'
+  const brainDir = join(f.home, 'settings', 'brain', rawId)
+  mkdirSync(brainDir, { recursive: true })
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.home,
+    model: 'gemini-4-neon-medium',
+  })
+  const modeFile = join(brainDir, '.persona-permission-mode')
+
+  // Combined model + permission_mode + mismatched orchestrator: both model and mode must roll back on ACP and disk.
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: session.session_id,
+      model: 'gemini-pro-orchestrator-neon',
+      permission_mode: 'plan',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'rolled back model and mode published in runtime.sessions',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)
+      return row?.model === 'gemini-4-neon-medium' && (row?.permission_mode ?? 'default') === 'default'
+    },
+  )
+  const setModesAfterCombined = f.calls().filter((c) => c.method === 'session/set_mode').map((c) => c.params?.modeId)
+  assert.equal(setModesAfterCombined.at(-1), 'default', 'ACP mode must be rolled back to default')
+  assert.equal(readFileSync(modeFile, 'utf8').trim(), '', 'unpersisted prior mode must clear .persona-permission-mode on rollback')
+
+  // Mode-only change + mismatched orchestrator (no model change): mode must still roll back on ACP and disk.
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: session.session_id,
+      permission_mode: 'plan',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'mode-only rollback published in runtime.sessions',
+    () => (f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)?.permission_mode ?? 'default') === 'default',
+  )
+  const setModesAfterModeOnly = f.calls().filter((c) => c.method === 'session/set_mode').map((c) => c.params?.modeId)
+  assert.equal(setModesAfterModeOnly.at(-1), 'default', 'ACP mode must roll back even without a model change')
+  assert.equal(readFileSync(modeFile, 'utf8').trim(), '', 'mode-only rollback must clear .persona-permission-mode')
+
+  // Explicit persisted prior mode (acceptEdits) must be restored both on ACP and in .persona-permission-mode.
+  await f.n.peer.call('session.modes', { session_id: session.session_id, permission_mode: 'acceptEdits' })
+  assert.equal(readFileSync(modeFile, 'utf8').trim(), 'acceptEdits')
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: session.session_id,
+      model: 'gemini-pro-orchestrator-neon',
+      permission_mode: 'plan',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  await until(
+    'explicit acceptEdits restored in runtime.sessions',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)
+      return row?.model === 'gemini-4-neon-medium' && row?.permission_mode === 'acceptEdits'
+    },
+  )
+  const setModesAfterExplicit = f.calls().filter((c) => c.method === 'session/set_mode').map((c) => c.params?.modeId)
+  assert.equal(setModesAfterExplicit.at(-1), 'accept-edits', 'ACP mode must roll back to accept-edits')
+  assert.equal(readFileSync(modeFile, 'utf8').trim(), 'acceptEdits', 'explicit prior mode must be restored in .persona-permission-mode')
+})
+
+test('session.modes re-applies prior non-default effort on ACP when orchestrator rollback restores an unsuffixed model (#27068)', async (t) => {
+  const f = await fixture(t, { noStart: true })
+  const unsuffixedEntries = [
+    ...orchEntries,
+    { modelId: 'gemini-4-unsuffixed', name: 'Gemini 4 Unsuffixed' },
+  ]
+  f.catalog({
+    models: unsuffixedEntries,
+    effortFallback: { low: 'gemini-4-unsuffixed', high: 'gemini-4-unsuffixed' },
+  })
+  f.settings({
+    model: 'Gemini 4 Unsuffixed',
+    agentMode: 'default',
+    orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+  })
+  const rawId = '11111111-2222-3333-4444-555555555555'
+  mkdirSync(join(f.home, 'settings', 'brain', rawId), { recursive: true })
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.home,
+    model: 'gemini-4-unsuffixed',
+    effort: 'low',
+  })
+  const effortCallsBefore = f.calls().filter((c) => c.method === 'session/set_config_option' && c.params?.configId === 'thought_level').length
+  assert.equal(effortCallsBefore, 1)
+
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: session.session_id,
+      model: 'gemini-pro-orchestrator-neon',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  const effortCallsAfter = f.calls().filter((c) => c.method === 'session/set_config_option' && c.params?.configId === 'thought_level')
+  assert.equal(effortCallsAfter.length, 2, 'rollback must re-apply prior thought_level on ACP')
+  assert.equal(effortCallsAfter.at(-1)?.params?.value, 'low')
+  await until(
+    'rolled back model and effort published',
+    () => {
+      const row = f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)
+      return row?.model === 'gemini-4-unsuffixed' && row?.effort === 'low'
+    },
+  )
+})
+
+test('session.modes keeps live ACP model persisted when orchestrator rollback set_model fails (#27068)', async (t) => {
+  const f = await fixture(t, { noStart: true })
+  f.catalog({ models: orchEntries })
+  f.settings({
+    model: 'Gemini 4 Neon (High)',
+    agentMode: 'default',
+    orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 4 Hydrogen (High)' },
+  })
+  const rawId = '11111111-2222-3333-4444-555555555555'
+  const brainDir = join(f.home, 'settings', 'brain', rawId)
+  mkdirSync(brainDir, { recursive: true })
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.home,
+    model: 'gemini-4-neon-medium',
+  })
+  const modelFile = join(brainDir, '.persona-model')
+  assert.equal(readFileSync(modelFile, 'utf8').trim(), 'gemini-4-neon-medium')
+
+  // Drop the prior model from the fake ACP so rolling back session/set_model fails.
+  f.catalog({ models: orchEntries.filter((entry) => entry.modelId !== 'gemini-4-neon-medium') })
+
+  await assert.rejects(
+    f.n.peer.call('session.modes', {
+      session_id: session.session_id,
+      model: 'gemini-pro-orchestrator-neon',
+      orchestrator: { planner: 'gemini-4-argon-xhigh', executor: 'gemini-4-hydrogen-high' },
+    }),
+    (err) => err?.code === 'orchestrator_override_unsupported',
+  )
+  // Because ACP stayed on gemini-pro-orchestrator-neon, .persona-model must remain consistent with ACP.
+  assert.equal(readFileSync(modelFile, 'utf8').trim(), 'gemini-pro-orchestrator-neon')
+  await until(
+    'live ACP model remains published when rollback fails',
+    () => f.n.last('runtime.sessions')?.sessions?.find((s) => s.session_id === session.session_id)?.model === 'gemini-pro-orchestrator-neon',
+  )
+})
