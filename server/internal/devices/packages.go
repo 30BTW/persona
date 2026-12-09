@@ -68,8 +68,11 @@ type nodePackage struct {
 	// Version is what a node running it reports: the hub's version for its own builds, the release's otherwise.
 	Version string
 	Program string // nodeproto.ProgramPersonad or ProgramPersonaNode, or programConnector (connector_package.go): what it is
-	// Fallback: not of the hub's version (the newest release this manager drives).
-	Fallback   bool
+	// Fallback: not of the hub's version (the newest release this manager drives, or a manually pinned local build).
+	Fallback bool
+	// Pinned: a local build selected via a .version sidecar that differs from the hub's version without a matching
+	// hub-published package-manifest.json (manual air-gapped pin, as opposed to a release fallback).
+	Pinned     bool
 	goos, arch string
 	// edition is the expected edition of a fetched release or Manager build.
 	edition nodeproto.Edition
@@ -341,9 +344,17 @@ func (d *Devices) lookupSoon(k packageKey) {
 // the node already runs (or the node already runs the hub's build), keep the node's current build so it is not
 // flagged for a downgrade.
 func (d *Devices) nodeTarget(info proto.NodeInfo) string {
+	target, _ := d.nodeTargetInfo(info)
+	return target
+}
+
+// nodeTargetInfo returns the target build version for info (same semantics as nodeTarget) and whether that target
+// comes from a manually pinned local package rather than the hub's own build, a release fallback, or the node's own
+// newer version kept to avoid a downgrade.
+func (d *Devices) nodeTargetInfo(info proto.NodeInfo) (target string, pinned bool) {
 	hub := d.hubVersion()
 	if info.OS == "" || info.Arch == "" {
-		return hub
+		return hub, false
 	}
 	k := d.infoKey(info)
 	r, fresh, ok := d.rememberedPackage(k, false)
@@ -351,12 +362,12 @@ func (d *Devices) nodeTarget(info proto.NodeInfo) string {
 		d.lookupSoon(k) // what was remembered stands until the lookup lands, so a node does not flip out of date meanwhile
 	}
 	if !ok || r.err != nil {
-		return hub
+		return hub, false
 	}
 	if fallbackWouldDowngrade(hub, info, r.pkg) {
-		return info.Version
+		return info.Version, false
 	}
-	return r.pkg.Version
+	return r.pkg.Version, r.pkg.Pinned
 }
 
 // buildTimestampOf extracts a trailing 12-digit UTC build timestamp (YYYYMMDDHHMM) from a version string, if present.
@@ -504,7 +515,7 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 			if path == "" {
 				continue
 			}
-			version, inferred, fallback := k.hub, false, false
+			version, inferred, fallback, pinned := k.hub, false, false, false
 			b, err := os.ReadFile(path + ".version")
 			if k.program == nodeproto.ProgramPersonaNode {
 				// A dedicated node in the mutable node binary dir requires a matching sidecar so a build left by an
@@ -532,6 +543,7 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 						continue
 					}
 					fallback = true
+					pinned = true
 				}
 				version = stamped // a packaged personad can be of another build (docs/operations/docker.md "Node builds")
 			} else {
@@ -559,7 +571,10 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 					continue
 				}
 			}
-			return nodePackage{Version: version, Program: k.program, Fallback: fallback, goos: k.goos, arch: k.arch, path: path}, nil
+			if pinned {
+				d.logf("node package for %s: using manually pinned local %s (version %s, hub %s)", plat, local, version, k.hub)
+			}
+			return nodePackage{Version: version, Program: k.program, Fallback: fallback, Pinned: pinned, goos: k.goos, arch: k.arch, path: path}, nil
 		}
 	}
 	// For same-platform personad nodes, fall back to the hub's own <dataDir>/bin/personad when bin/nodes has no build

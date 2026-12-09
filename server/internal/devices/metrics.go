@@ -104,14 +104,14 @@ func (d *Devices) MachineResources(id string) (*proto.Machine, *proto.MetricSamp
 	m.mu.Unlock()
 	var outdated *bool
 	if online {
-		target := d.hubVersion()
+		target, pinned := d.hubVersion(), false
 		if m.cfg.Kind != "local" {
-			target = d.nodeTarget(info)
+			target, pinned = d.nodeTargetInfo(info)
 		}
 		if machine.NodeIncompatible == "node_protocol_old" {
 			v := true
 			outdated = &v
-		} else if machine.NodeIncompatible == "" && target != "" && target != "dev" && target == info.Version {
+		} else if machine.NodeIncompatible == "" && !pinned && target != "" && target != "dev" && target == info.Version {
 			v := false
 			outdated = &v
 		}

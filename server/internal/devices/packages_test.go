@@ -668,8 +668,11 @@ func TestNodeOnTheFallbackBuildIsUpToDate(t *testing.T) {
 	if got, _ := d.resolvedTargetKnown(context.Background(), m.info); got != "v9-1" {
 		t.Fatalf("target %s", got)
 	}
-	if s := m.snapshot(); s.NodeMismatch || s.NodeVersion != "v9-1" || s.CanDeploy == nil || !*s.CanDeploy {
+	if s := m.snapshot(); s.NodeMismatch || s.NodePinned || s.NodeVersion != "v9-1" || s.CanDeploy == nil || !*s.CanDeploy {
 		t.Fatalf("on the fallback: %+v", s)
+	}
+	if mach, _, outdated := d.MachineResources("box"); mach == nil || mach.NodePinned || outdated == nil || *outdated {
+		t.Fatalf("release fallback MachineResources: machine=%+v outdated=%v, want pinned=false outdated=false", mach, outdated)
 	}
 	m.updateOnConnect(context.Background())
 	if s := m.snapshot(); s.Deploying {

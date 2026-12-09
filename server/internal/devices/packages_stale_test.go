@@ -402,8 +402,8 @@ func TestStalePublishedPersonadSidecarAndHubBinaryFallback(t *testing.T) {
 		copyLocalNodeBuild(t, hostCurrent, hubBin)
 
 		pkg, err := d.nodePackageFor(ctx, runtime.GOOS, runtime.GOARCH, nodeproto.ProgramPersonad)
-		if err != nil || pkg.path != hubBin || pkg.Version != hub || pkg.Fallback {
-			t.Fatalf("hub binary fallback: %+v %v (want path=%s version=%s fallback=false)", pkg, err, hubBin, hub)
+		if err != nil || pkg.path != hubBin || pkg.Version != hub || pkg.Fallback || pkg.Pinned {
+			t.Fatalf("hub binary fallback: %+v %v (want path=%s version=%s fallback=false pinned=false)", pkg, err, hubBin, hub)
 		}
 	})
 
@@ -433,7 +433,7 @@ func TestStalePublishedPersonadSidecarAndHubBinaryFallback(t *testing.T) {
 		coreInfo := fullInfo
 		coreInfo.Edition = nodeproto.EditionCore
 		pkg, err := d.nodePackageForInfo(ctx, coreInfo)
-		if err != nil || pkg.path != hubBin || pkg.Version != hub || pkg.Fallback {
+		if err != nil || pkg.path != hubBin || pkg.Version != hub || pkg.Fallback || pkg.Pinned {
 			t.Fatalf("core hub binary for core node: %+v %v", pkg, err)
 		}
 	})
@@ -450,7 +450,7 @@ func TestStalePublishedPersonadSidecarAndHubBinaryFallback(t *testing.T) {
 		writePackageIndex(t, dir, old)
 
 		pkg, err := d.nodePackageFor(ctx, otherOS, otherArch, nodeproto.ProgramPersonad)
-		if err != nil || pkg.path != "" || pkg.Version != hub || pkg.Fallback {
+		if err != nil || pkg.path != "" || pkg.Version != hub || pkg.Fallback || pkg.Pinned {
 			t.Fatalf("stale published cross-platform build was not skipped: %+v %v", pkg, err)
 		}
 	})
@@ -462,17 +462,39 @@ func TestStalePublishedPersonadSidecarAndHubBinaryFallback(t *testing.T) {
 		if err := os.WriteFile(local+".version", []byte(old+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// No package-manifest.json matching old: treated as an intentional manual pin, marked Fallback: true.
+		// No package-manifest.json matching old: treated as an intentional manual pin, marked Fallback: true and Pinned: true.
 		pkg, err := d.nodePackageFor(ctx, otherOS, otherArch, nodeproto.ProgramPersonad)
-		if err != nil || pkg.path != local || pkg.Version != old || !pkg.Fallback {
-			t.Fatalf("manual air-gapped pin: %+v %v (want path=%s version=%s fallback=true)", pkg, err, local, old)
+		if err != nil || pkg.path != local || pkg.Version != old || !pkg.Fallback || !pkg.Pinned {
+			t.Fatalf("manual air-gapped pin: %+v %v (want path=%s version=%s fallback=true pinned=true)", pkg, err, local, old)
 		}
 
 		// Even if package-manifest.json exists for a different version, a distinct manual .version pin still wins.
 		writePackageIndex(t, dir, older)
 		pkg, err = d.nodePackageFor(ctx, otherOS, otherArch, nodeproto.ProgramPersonad)
-		if err != nil || pkg.path != local || pkg.Version != old || !pkg.Fallback {
+		if err != nil || pkg.path != local || pkg.Version != old || !pkg.Fallback || !pkg.Pinned {
 			t.Fatalf("manual pin with distinct manifest: %+v %v", pkg, err)
+		}
+
+		// A node running the manually pinned build surfaces NodePinned=true without triggering a Redeploy loop,
+		// and MachineResources leaves outdated unknown (nil) instead of claiming the node is up to date.
+		m := newMachine(d, MachineConfig{ID: "pinned-box", Name: "pinned-box", Kind: "ssh", SSHHost: "pinned.invalid"})
+		d.addEntry(m)
+		m.mu.Lock()
+		m.online = true
+		m.info = proto.NodeInfo{
+			OS: otherOS, Arch: otherArch, Version: old, Program: nodeproto.ProgramPersonad,
+			Protocol: nodeproto.Version, ProtocolMin: nodeproto.MinManagerVersion, Capabilities: nodeproto.Announced,
+		}
+		m.mu.Unlock()
+		if got, pinned := d.nodeTargetInfo(m.info); got != old || !pinned {
+			t.Fatalf("nodeTargetInfo for pinned node = (%q, %v), want (%q, true)", got, pinned, old)
+		}
+		if s := m.snapshot(); !s.NodePinned || s.NodeMismatch {
+			t.Fatalf("pinned node snapshot: node_pinned=%v node_mismatch=%v, want true/false", s.NodePinned, s.NodeMismatch)
+		}
+		mach, _, outdated := d.MachineResources("pinned-box")
+		if mach == nil || !mach.NodePinned || mach.NodeMismatch || outdated != nil {
+			t.Fatalf("pinned node MachineResources: machine=%+v outdated=%v, want pinned=true mismatch=false outdated=nil", mach, outdated)
 		}
 	})
 
@@ -496,41 +518,62 @@ func TestStalePublishedPersonadSidecarAndHubBinaryFallback(t *testing.T) {
 		}
 
 		// Prime lookup cache once.
-		if pkg, err := d.nodePackageFor(ctx, otherOS, otherArch, nodeproto.ProgramPersonad); err != nil || !pkg.Fallback || pkg.Version != old {
+		if pkg, err := d.nodePackageFor(ctx, otherOS, otherArch, nodeproto.ProgramPersonad); err != nil || !pkg.Fallback || !pkg.Pinned || pkg.Version != old {
 			t.Fatalf("prime lookup: %+v %v", pkg, err)
 		}
 
-		// Node already running the hub's own build must not be flagged as mismatched or downgraded.
+		// Node already running the hub's own build must not be flagged as mismatched, pinned, or downgraded.
 		setNode(hub)
+		if got, pinned := d.nodeTargetInfo(m.info); got != hub || pinned {
+			t.Fatalf("nodeTargetInfo for hub-matching node = (%q, %v), want (%q, false)", got, pinned, hub)
+		}
 		if got := d.nodeTarget(m.info); got != hub {
 			t.Fatalf("nodeTarget for hub-matching node = %q, want %q", got, hub)
 		}
-		if s := m.snapshot(); s.NodeMismatch || (s.CanDeploy != nil && *s.CanDeploy) {
-			t.Fatalf("hub-matching node offered fallback downgrade: mismatch=%v canDeploy=%v reason=%q", s.NodeMismatch, s.CanDeploy, s.DeployReason)
+		if s := m.snapshot(); s.NodeMismatch || s.NodePinned || (s.CanDeploy != nil && *s.CanDeploy) {
+			t.Fatalf("hub-matching node offered fallback downgrade: mismatch=%v pinned=%v canDeploy=%v reason=%q", s.NodeMismatch, s.NodePinned, s.CanDeploy, s.DeployReason)
 		}
 		if err := m.startDeploy(); err == nil || !strings.Contains(err.Error(), "downgrade") {
 			t.Fatalf("startDeploy allowed fallback downgrade from hub version: %v", err)
 		}
 
-		// Node running a strictly newer build than the fallback must not be downgraded either.
+		// Node running a strictly newer build than the fallback must not be downgraded or marked pinned either.
 		setNode(newer)
+		if got, pinned := d.nodeTargetInfo(m.info); got != newer || pinned {
+			t.Fatalf("nodeTargetInfo for newer node = (%q, %v), want (%q, false)", got, pinned, newer)
+		}
 		if got := d.nodeTarget(m.info); got != newer {
 			t.Fatalf("nodeTarget for newer node = %q, want %q", got, newer)
 		}
-		if s := m.snapshot(); s.NodeMismatch || (s.CanDeploy != nil && *s.CanDeploy) {
-			t.Fatalf("newer node offered fallback downgrade: mismatch=%v canDeploy=%v reason=%q", s.NodeMismatch, s.CanDeploy, s.DeployReason)
+		if s := m.snapshot(); s.NodeMismatch || s.NodePinned || (s.CanDeploy != nil && *s.CanDeploy) {
+			t.Fatalf("newer node offered fallback downgrade: mismatch=%v pinned=%v canDeploy=%v reason=%q", s.NodeMismatch, s.NodePinned, s.CanDeploy, s.DeployReason)
 		}
 		if err := m.startDeploy(); err == nil || !strings.Contains(err.Error(), "downgrade") {
 			t.Fatalf("startDeploy allowed fallback downgrade from newer build: %v", err)
 		}
 
-		// Node running an older build than the fallback is still offered the fallback upgrade.
+		// Node running the manually pinned build is marked pinned with no mismatch and unknown outdated status.
+		setNode(old)
+		if got, pinned := d.nodeTargetInfo(m.info); got != old || !pinned {
+			t.Fatalf("nodeTargetInfo for pinned-matching node = (%q, %v), want (%q, true)", got, pinned, old)
+		}
+		if s := m.snapshot(); s.NodeMismatch || !s.NodePinned {
+			t.Fatalf("pinned-matching node: mismatch=%v pinned=%v, want false/true", s.NodeMismatch, s.NodePinned)
+		}
+		if _, _, outdated := d.MachineResources("box"); outdated != nil {
+			t.Fatalf("pinned-matching node outdated = %v, want nil (unknown)", *outdated)
+		}
+
+		// Node running an older build than the fallback is still offered the fallback upgrade and marked pinned.
 		setNode(older)
+		if got, pinned := d.nodeTargetInfo(m.info); got != old || !pinned {
+			t.Fatalf("nodeTargetInfo for older node = (%q, %v), want (%q, true)", got, pinned, old)
+		}
 		if got := d.nodeTarget(m.info); got != old {
 			t.Fatalf("nodeTarget for older node = %q, want %q", got, old)
 		}
-		if s := m.snapshot(); !s.NodeMismatch || s.CanDeploy == nil || !*s.CanDeploy {
-			t.Fatalf("older node not offered fallback upgrade: mismatch=%v canDeploy=%v reason=%q", s.NodeMismatch, s.CanDeploy, s.DeployReason)
+		if s := m.snapshot(); !s.NodeMismatch || !s.NodePinned || s.CanDeploy == nil || !*s.CanDeploy {
+			t.Fatalf("older node not offered fallback upgrade: mismatch=%v pinned=%v canDeploy=%v reason=%q", s.NodeMismatch, s.NodePinned, s.CanDeploy, s.DeployReason)
 		}
 	})
 }

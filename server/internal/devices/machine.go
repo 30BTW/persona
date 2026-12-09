@@ -306,11 +306,12 @@ func (m *Machine) snapshot() proto.Machine {
 	linkSwitch := d.linkSwitchView(m, info, online, deploying)
 	// The build its platform resolves to (packages.go: the hub's own, or the newest release this manager drives), and
 	// why none can be sent; before m.mu, as they read the hub's handover.
-	version, noPackage := d.hubVersion(), error(nil)
+	version, pinned, noPackage := d.hubVersion(), false, error(nil)
 	// A local stdio process uses the manager's binary. Its resident relay,
 	// when present, can run a separate build and needs package lookup.
 	if m.cfg.Kind != "local" || info.NodeUpdate && nodeHas(info, nodeproto.NodeUpdate) {
-		version, noPackage = d.nodeTarget(info), d.packageBlocked(info)
+		version, pinned = d.nodeTargetInfo(info)
+		noPackage = d.packageBlocked(info)
 	}
 	clipboardOn := d.clipboardOn(m.cfg.ID)
 	fileTransferOn := d.fileTransferOn(m.cfg.ID)
@@ -373,6 +374,7 @@ func (m *Machine) snapshot() proto.Machine {
 		Hostname: m.info.Hostname, OS: m.info.OS, Arch: m.info.Arch, Home: m.info.Home,
 		HerdrVersion: m.info.HerdrVersion, ClaudeVersion: m.info.ClaudeVersion, LastSeen: m.lastSeen,
 		NodeVersion: m.info.Version, NodeMismatch: m.online && nodeMismatch(version, m.info),
+		NodePinned:   m.online && pinned,
 		NodeProtocol: m.info.Protocol, NodeIncompatible: incompatible,
 		SessionClear: proto.SessionClearSupportOf(m.online && m.peer != nil && incompatible == "" && nodeHas(m.info, nodeproto.SessionClear)),
 		Deploying:    m.deploying, DeployError: deployErr,

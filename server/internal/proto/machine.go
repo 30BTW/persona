@@ -35,6 +35,10 @@ type Machine struct {
 	// is decided by its protocol and capabilities (docs/protocol/protocol.md "Node handshake").
 	NodeVersion  string `json:"node_version,omitempty"`
 	NodeMismatch bool   `json:"node_mismatch,omitempty"`
+	// NodePinned is true while an online node's resolved target build comes from a manually pinned local personad
+	// binary (a .version sidecar differing from the hub's version without a matching hub-published
+	// package-manifest.json), rather than the hub's own build or a release fallback.
+	NodePinned bool `json:"node_pinned,omitempty"`
 	// NodeProtocol is the node protocol the node announced (0: from before the handshake). NodeIncompatible is a
 	// code when its manager cannot drive it (it then refuses everything but updating it): node_protocol_old (an older
 	// protocol, or a required capability missing: update the node) or node_protocol_new (it needs a newer manager).
