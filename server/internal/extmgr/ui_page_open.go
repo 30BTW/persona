@@ -15,6 +15,12 @@ import (
 )
 
 func (h *Manager) pageAuthorize(ctx context.Context, s *pageSession) error {
+	h.uiPages.mu.Lock()
+	fn := h.uiPages.authorize
+	h.uiPages.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, s)
+	}
 	_, err := h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, item extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
 		if item.ID != s.contribution || hp.proc != s.process || s.process.Generation() != s.run {
 			return extension.ActionResult{}, pageError("expired")

@@ -230,7 +230,7 @@ func (h *Manager) pageRender(s *pageSession) {
 		next, frame, err := h.pagePrepare(input, false, "")
 		<-slots
 		ps.mu.Lock()
-		if s.closed {
+		if s.closed || s.suspended {
 			s.busy = false
 			ps.mu.Unlock()
 			return

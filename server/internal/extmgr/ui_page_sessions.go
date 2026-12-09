@@ -107,6 +107,7 @@ type pageSessions struct {
 	mu          sync.Mutex
 	sessions    map[string]*pageSession
 	renderSlots chan struct{} // bounded manager-wide background fitting, not guest service work
+	authorize   func(context.Context, *pageSession) error
 }
 
 func pageError(code string) error { return i18n.Err("extension-stream." + code) }
@@ -424,18 +425,36 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 		ps.mu.Unlock()
 		return nil, pageError("invalid")
 	}
-	if req.Request != "suspend" {
-		if err = h.pageAuthorize(ctx, s); err != nil {
-			ps.mu.Lock()
-			s.busy = false
-			s.recovering = false
-			if !s.closed && req.Request == "resume" && s.visibility == visibility {
-				s.who = prevWho
-			}
-			ps.mu.Unlock()
-			return nil, err
+	if err = h.pageAuthorize(ctx, s); err != nil {
+		ps.mu.Lock()
+		s.busy = false
+		s.recovering = false
+		if !s.closed && req.Request == "resume" && s.visibility == visibility {
+			s.who = prevWho
 		}
+		ps.mu.Unlock()
+		return nil, err
 	}
+	ps.mu.Lock()
+	if s.closed || s.process.Generation() != s.run {
+		s.busy = false
+		s.recovering = false
+		s.latest = nil
+		if !s.closed {
+			h.pageRemoveLocked(s)
+			go h.pageDispose(s)
+		}
+		ps.mu.Unlock()
+		return nil, pageError("expired")
+	}
+	if s.visibility != visibility {
+		s.busy = false
+		s.recovering = false
+		s.latest = nil
+		ps.mu.Unlock()
+		return nil, pageError("inactive")
+	}
+	ps.mu.Unlock()
 	page := uiPageSnapMethod
 	if method == "resume" {
 		page = uiPageResumeMethod
@@ -445,18 +464,63 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 	native, err = buswire.Call(cctx, s.process, page, extwire.UIPageSessionParams{Session: s.id})
 	cancel()
 	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	s.busy = false
-	s.recovering = false
-	if !s.closed && s.visibility != visibility {
+	if s.closed || s.process.Generation() != s.run {
+		s.busy = false
+		s.recovering = false
 		s.latest = nil
-		return nil, pageError("inactive")
-	}
-	if s.closed || err != nil || s.process.Generation() != s.run {
 		if !s.closed {
 			h.pageRemoveLocked(s)
 			go h.pageDispose(s)
 		}
+		ps.mu.Unlock()
+		return nil, pageError("expired")
+	}
+	if s.visibility != visibility {
+		s.busy = false
+		s.recovering = false
+		s.latest = nil
+		// A concurrent suspend/disconnect/bus-reset may have reached the guest
+		// before ui.page.resume executed. Chain a compensating ui.page.suspend
+		// behind any in-flight pause so guest effects cannot stay active while
+		// the manager considers the session suspended.
+		if method == "resume" && s.suspended && (err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			prev := s.pauseDone
+			done := make(chan struct{})
+			s.pauseDone = done
+			ps.mu.Unlock()
+			if prev != nil {
+				<-prev
+			}
+			ps.mu.Lock()
+			if s.closed || !s.suspended || s.process.Generation() != s.run {
+				if s.pauseDone == done {
+					s.pauseDone = nil
+				}
+				expired := s.closed || s.process.Generation() != s.run
+				if !s.closed && s.process.Generation() != s.run {
+					h.pageRemoveLocked(s)
+					go h.pageDispose(s)
+				}
+				ps.mu.Unlock()
+				close(done)
+				if expired {
+					return nil, pageError("expired")
+				}
+				return nil, pageError("inactive")
+			}
+			ps.mu.Unlock()
+			_ = h.pagePause(s, done)
+			return nil, pageError("inactive")
+		}
+		ps.mu.Unlock()
+		return nil, pageError("inactive")
+	}
+	defer ps.mu.Unlock()
+	s.busy = false
+	s.recovering = false
+	if err != nil {
+		h.pageRemoveLocked(s)
+		go h.pageDispose(s)
 		return nil, pageError("expired")
 	}
 	s.suspended = true // suppress deltas until the recovery snapshot is queued
