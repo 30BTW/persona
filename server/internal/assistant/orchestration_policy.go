@@ -476,6 +476,7 @@ func (s *Service) setMaxReworkRounds(ctx context.Context, raw json.RawMessage) (
 	if s.store() == nil {
 		return nil, errors.New("no database on this manager")
 	}
+	savedMsg := fmt.Sprintf("%s is %d (hard safety cap %d) for subsequent task reviews", maxReworkRoundsKey, next, maxTotalReworkRounds)
 	return &ownChange{
 		cardText: func(l i18n.Lang) string {
 			return i18n.T(l, "assistant-settings_tool.change_max_rework_rounds", i18n.Args{"before": before, "after": next, "max": maxTotalReworkRounds})
@@ -485,8 +486,10 @@ func (s *Service) setMaxReworkRounds(ctx context.Context, raw json.RawMessage) (
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return fmt.Sprintf("%s is %d (hard safety cap %d) for subsequent task reviews", maxReworkRoundsKey, next, maxTotalReworkRounds), nil
+			return savedMsg, nil
 		},
+		reversible: s.settingsReversible(ctx, before, next, func(v Settings) any { return v.MaxReworkRounds },
+			func(v *Settings) error { v.MaxReworkRounds = &next; return nil }, savedMsg, nil),
 	}, nil
 }
 

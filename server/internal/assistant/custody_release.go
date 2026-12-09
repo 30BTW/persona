@@ -138,10 +138,16 @@ func (s *Service) custodyReleaseClose(ctx context.Context, req custodyReleaseReq
 	if agentCloseBusy(c) {
 		return custodyReleaseResult{}, archiveToolError(who, archiveBusyRefusal(c, true))
 	}
+	fleetAuto := false
 	if !authorized {
-		declined, err := s.confirmNonChainClose(ctx, req, "assistant-tools.archive_close_not_yours_card")
-		if err != nil || declined != "" {
-			return custodyReleaseResult{DeclinedText: declined}, err
+		if s.internalFleetAutonomyCallerOK(ctx, req.CallerMachine, req.CallerSession) &&
+			s.confirmedFleetMachine(ctx, am.ID) && runSpace(c) == "" {
+			fleetAuto = true
+		} else {
+			declined, err := s.confirmNonChainClose(ctx, req, "assistant-tools.archive_close_not_yours_card")
+			if err != nil || declined != "" {
+				return custodyReleaseResult{DeclinedText: declined}, err
+			}
 		}
 	}
 	src := &proto.ArchiveSource{
@@ -158,7 +164,25 @@ func (s *Service) custodyReleaseClose(ctx context.Context, req custodyReleaseReq
 		}
 	}
 	cctx := withArchiveSource(ctx, src)
-	closeRes, err := s.archiveAndCloseAgentSession(cctx, am.ID, c.SessionID)
+	var (
+		closeRes agentArchiveCloseResult
+		err      error
+	)
+	if fleetAuto {
+		toolName := firstNonEmpty(req.Tool, "agent_archive")
+		summary := i18n.T(s.lang(ctx), "assistant-tools.archive_close_not_yours_card", i18n.Args{"agent": agentLabel(c), "machine": am.Name})
+		err = s.auditFleetAutonomy(ctx, req.CallerMachine, req.CallerSession, toolName, "agent_archive.close", "agent_archive.close", summary,
+			reversibleSettingJSON(map[string]any{"machine": am.ID, "session_id": c.SessionID, "archived": c.Archived, "status": c.Status}),
+			reversibleSettingJSON(map[string]any{"machine": am.ID, "session_id": c.SessionID, "archived": true, "closed": true}),
+			"agent_unarchive", reversibleSettingJSON(map[string]any{"machine": am.ID, "session_id": c.SessionID}),
+			proto.DecisionDirection, func(saveCtx context.Context) error {
+				var closeErr error
+				closeRes, closeErr = s.archiveAndCloseAgentSession(withArchiveSource(saveCtx, src), am.ID, c.SessionID)
+				return closeErr
+			})
+	} else {
+		closeRes, err = s.archiveAndCloseAgentSession(cctx, am.ID, c.SessionID)
+	}
 	if err != nil {
 		return custodyReleaseResult{}, archiveToolError(who, err)
 	}

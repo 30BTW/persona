@@ -221,6 +221,7 @@ func CheckTierLauncher(ctx context.Context, h tierHost, name string) error {
 type TierProposal struct {
 	summary  string
 	revision int64
+	changes  []tierChange
 	after    map[string]assistantwire.ModelProfile
 	cardText func(i18n.Lang) string
 	apply    func(context.Context) (string, error)
@@ -231,6 +232,117 @@ func (p *TierProposal) Summary() string { return p.summary }
 
 // Revision is the catalog revision the owner reviews.
 func (p *TierProposal) Revision() int64 { return p.revision }
+
+// EvaluateGuard checks the proposal's per-profile tier changes against the metered API and bypassPermissions guards.
+func (p *TierProposal) EvaluateGuard(isAPILauncher func(string) bool, apiWarning func(launcher, model string) string) PayloadGuardVerdict {
+	return evaluateTierEditGuard(p.changes, isAPILauncher, apiWarning)
+}
+
+// BeforeSnapshot encodes the revision and prior tier state for every affected profile.
+func (p *TierProposal) BeforeSnapshot() json.RawMessage {
+	type entry struct {
+		Profile string                   `json:"profile"`
+		Tier    string                   `json:"tier"`
+		Value   *assistantwire.ModelTier `json:"value"`
+	}
+	items := make([]entry, 0, len(p.changes))
+	for _, c := range p.changes {
+		items = append(items, entry{Profile: c.ID, Tier: c.Tier, Value: c.Before})
+	}
+	raw, _ := json.Marshal(struct {
+		Revision int64   `json:"revision"`
+		Changes  []entry `json:"changes"`
+	}{Revision: p.revision, Changes: items})
+	return raw
+}
+
+// AfterSnapshot encodes the post-edit tier state for every affected profile.
+func (p *TierProposal) AfterSnapshot() json.RawMessage {
+	type entry struct {
+		Profile string                   `json:"profile"`
+		Tier    string                   `json:"tier"`
+		Value   *assistantwire.ModelTier `json:"value"`
+	}
+	items := make([]entry, 0, len(p.changes))
+	for _, c := range p.changes {
+		items = append(items, entry{Profile: c.ID, Tier: c.Tier, Value: c.After})
+	}
+	raw, _ := json.Marshal(struct {
+		Revision int64   `json:"revision"`
+		Changes  []entry `json:"changes"`
+	}{Revision: p.revision, Changes: items})
+	return raw
+}
+
+// RestoreArgs builds exact persona_settings arguments to revert every changed profile back to its before tier state.
+func (p *TierProposal) RestoreArgs() json.RawMessage {
+	buildVal := func(c tierChange) json.RawMessage {
+		var profiles []string
+		if c.ID != LiveTierProfileID {
+			profiles = []string{c.ID}
+		}
+		if c.Before == nil {
+			raw, _ := json.Marshal(struct {
+				Tier     string   `json:"tier"`
+				Profiles []string `json:"profiles,omitempty"`
+				Remove   bool     `json:"remove"`
+			}{Tier: c.Tier, Profiles: profiles, Remove: true})
+			return raw
+		}
+		host := ""
+		if c.Before.Host != nil {
+			host = *c.Before.Host
+		}
+		aliases := c.Before.Aliases
+		if aliases == nil {
+			aliases = []string{}
+		}
+		raw, _ := json.Marshal(struct {
+			Tier            string                        `json:"tier"`
+			Profiles        []string                      `json:"profiles,omitempty"`
+			Candidates      []assistantwire.TierCandidate `json:"candidates"`
+			CandidatePolicy string                        `json:"candidate_policy"`
+			Host            string                        `json:"host"`
+			Description     string                        `json:"description"`
+			DisplayName     string                        `json:"display_name,omitempty"`
+			Prompt          string                        `json:"prompt,omitempty"`
+			Aliases         []string                      `json:"aliases"`
+		}{
+			Tier:            c.Tier,
+			Profiles:        profiles,
+			Candidates:      c.Before.List(),
+			CandidatePolicy: c.Before.CandidatePolicy,
+			Host:            host,
+			Description:     c.Before.Description,
+			DisplayName:     c.Before.DisplayName,
+			Prompt:          c.Before.Prompt,
+			Aliases:         aliases,
+		})
+		return raw
+	}
+	if len(p.changes) == 1 {
+		raw, _ := json.Marshal(struct {
+			Action string          `json:"action"`
+			Key    string          `json:"key"`
+			Value  json.RawMessage `json:"value"`
+		}{Action: "set", Key: "model_profiles.tiers", Value: buildVal(p.changes[0])})
+		return raw
+	}
+	type batchItem struct {
+		Action string          `json:"action"`
+		Key    string          `json:"key"`
+		Value  json.RawMessage `json:"value"`
+	}
+	items := make([]batchItem, 0, len(p.changes))
+	for _, c := range p.changes {
+		items = append(items, batchItem{Action: "set", Key: "model_profiles.tiers", Value: buildVal(c)})
+	}
+	raw, _ := json.Marshal(struct {
+		Action  string      `json:"action"`
+		Changes []batchItem `json:"changes"`
+	}{Action: BatchAction, Changes: items})
+	return raw
+}
 
 // ProfilesAfter is the after-image for the profiles the proposal changes.
 func (p *TierProposal) ProfilesAfter() map[string]assistantwire.ModelProfile { return p.after }
@@ -313,7 +425,7 @@ func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierP
 			profileAfter[change.ID] = profiles[i]
 		}
 	}
-	return &TierProposal{revision: revision, after: profileAfter, cardText: func(l i18n.Lang) string {
+	return &TierProposal{revision: revision, changes: changes, after: profileAfter, cardText: func(l i18n.Lang) string {
 		lines := make([]string, 0, len(changes))
 		for _, c := range changes {
 			lines = append(lines, i18n.T(l, "assistant-settings_tool.change_model_tier", i18n.Args{"profile": c.Name, "tier": c.Tier,

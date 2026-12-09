@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -479,4 +480,78 @@ func (c *Component) confirmRecurringTask(ctx context.Context, req recurringConse
 	}
 	outcome, err := c.host.WaitPreparedCard(ctx, ix, op)
 	return outcome.Text, err
+}
+
+func (c *Component) fleetAutonomyRecurringEligible(ctx context.Context, req recurringConsentRequest) bool {
+	if c.fleetAutonomyAllowed == nil || c.fleetAutonomyAudit == nil || !c.host.Hello(ctx).Assistant.InternalFleetAutonomy {
+		return false
+	}
+	if c.IsUnattended(ctx, req.MachineID, req.SessionID) {
+		return false
+	}
+	targetMachine := c.TaskMachine(ctx, req.Candidate)
+	if !c.fleetAutonomyAllowed(ctx, req.MachineID, req.SessionID, targetMachine) {
+		return false
+	}
+	callerSpace, _ := c.host.SelfSpace(ctx, req.SessionID)
+	prevSpace := ""
+	hasPromptSelections := req.Candidate.PromptSelections
+	if req.Previous != nil {
+		prevSpace = req.Previous.Space
+		hasPromptSelections = hasPromptSelections || req.Previous.PromptSelections
+	}
+	hasNewRunIf := req.NewRunIf != nil || (req.Action == recurringConsentCreate && req.Candidate.RunIf != nil)
+	usesAPI := req.Candidate.Launcher != "" && c.host.Models().IsAPILauncher(ctx, req.Candidate.Launcher)
+	cronMinGap := 0
+	if req.Candidate.Repeat == RepeatCron {
+		r, err := ParseCron(req.Candidate.Cron)
+		if err != nil {
+			return false
+		}
+		cronMinGap = r.Gap()
+	}
+	return cardpolicy.InternalScheduleEligible(cardpolicy.NewInternalScheduleInput(
+		true, true, hasNewRunIf, hasPromptSelections,
+		callerSpace, req.Candidate.Space, prevSpace,
+		req.Candidate.Push, req.Candidate.Inbox,
+		usesAPI, req.Candidate.Repeat, req.Candidate.EveryMinutes, cronMinGap, !req.Candidate.Until.IsZero(),
+	))
+}
+
+func (c *Component) applyFleetAutonomyRecurring(ctx context.Context, req recurringConsentRequest, commit func(context.Context) (string, error)) (string, error) {
+	l := c.host.Lang(ctx)
+	loc := c.host.Location(ctx)
+	summary := scheduleConsentSummary(l, loc, req)
+	before := json.RawMessage("null")
+	if req.Previous != nil {
+		before = canonicalTaskDefinition(*req.Previous)
+	}
+	after := canonicalTaskDefinition(req.Candidate)
+	restoreTool := req.ToolName
+	var restoreArgs json.RawMessage
+	switch {
+	case req.Action == recurringConsentCreate && req.ToolName == "schedule_followup":
+		restoreTool = "cancel_followup"
+		restoreArgs, _ = json.Marshal(struct {
+			ID string `json:"id"`
+		}{ID: req.Candidate.ID})
+	case req.Action == recurringConsentCreate:
+		restoreTool = "schedule_routine"
+		restoreArgs, _ = json.Marshal(struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		}{ID: req.Candidate.ID, Enabled: false})
+	case req.Previous != nil:
+		restoreArgs, _ = json.Marshal(struct {
+			ID       string          `json:"id"`
+			Previous json.RawMessage `json:"previous"`
+		}{ID: req.Candidate.ID, Previous: before})
+	}
+	var out string
+	err := c.fleetAutonomyAudit(ctx, req.MachineID, req.SessionID, req.ToolName, req.ToolName+"."+req.Action, req.Candidate.ID, summary, before, after, restoreTool, restoreArgs, func(saveCtx context.Context) error {
+		var saveErr error
+		out, saveErr = commit(saveCtx)
+		return saveErr
+	})
+	return out, err
 }

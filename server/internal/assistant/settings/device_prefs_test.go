@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -175,5 +176,58 @@ func TestDevicePrefGestureAndAllowlist(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("relay count = %d", reads)
+	}
+}
+
+type fleetDevicePrefHost struct {
+	*devicePrefTestHost
+	fleetFn func(ctx context.Context, call assistantwire.ToolCall, card proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, target devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error)
+}
+
+func (h *fleetDevicePrefHost) FleetAutonomyDevicePref(ctx context.Context, call assistantwire.ToolCall, card proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, target devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error) {
+	return h.fleetFn(ctx, call, card, key, action, before, after, target, save)
+}
+
+func TestDevicePrefFleetAutonomy(t *testing.T) {
+	base := newDevicePrefTestHost(t, true)
+	base.SetHello(assistantwire.Hello{Locale: string(i18n.En), Assistant: assistantwire.Placement{InternalFleetAutonomy: true}})
+	var audited bool
+	var writes int
+	h := &fleetDevicePrefHost{
+		devicePrefTestHost: base,
+		fleetFn: func(ctx context.Context, _ assistantwire.ToolCall, _ proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, _ devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error) {
+			audited = true
+			if key != "device.theme" || action != "set" || before != devicewire.DevicePrefValueDark || after != devicewire.DevicePrefValueLight {
+				t.Fatalf("unexpected fleet audit args: key=%s action=%s %s->%s", key, action, before, after)
+			}
+			return true, save(ctx)
+		},
+	}
+	h.HandleAppCalls(func(_ context.Context, _, _ string, in any) (any, error) {
+		req := in.(assistantwire.DevicePrefCall)
+		if req.Query.Change == nil {
+			return assistantwire.DevicePrefReply{
+				DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueDark, Default: devicewire.DevicePrefValueSystem},
+				Target:           assistantwire.DevicePrefTarget{ID: prefTarget, Kind: devicewire.DevicePrefClientKindBrowser, Name: "Test browser"},
+			}, nil
+		}
+		writes++
+		return assistantwire.DevicePrefReply{
+			DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueLight},
+		}, nil
+	})
+	got := devicePrefTestCall(t, h, "set", fmt.Sprintf(`{"key":"device.theme","value":"light","target":%q}`, prefTarget))
+	if !audited || writes != 1 || got.Status != devicewire.DevicePrefStatusOk || got.Value != devicewire.DevicePrefValueLight {
+		t.Fatalf("fleet device pref = %+v audited=%v writes=%d", got, audited, writes)
+	}
+
+	// Write-ahead audit failure must abort with 0 writes.
+	writes = 0
+	h.fleetFn = func(context.Context, assistantwire.ToolCall, proto.Interaction, string, string, devicewire.DevicePrefValue, devicewire.DevicePrefValue, devicewire.DevicePrefTargetID, func(context.Context) error) (bool, error) {
+		return true, errors.New("audit write failed")
+	}
+	got = devicePrefTestCall(t, h, "set", fmt.Sprintf(`{"key":"device.theme","value":"light","target":%q}`, prefTarget))
+	if writes != 0 || got.Status != devicewire.DevicePrefStatusUnconfirmed {
+		t.Fatalf("failed audit must abort with 0 writes: got=%+v writes=%d", got, writes)
 	}
 }

@@ -1,13 +1,11 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -30,13 +28,6 @@ type modelProfileBindingsInput struct {
 	Launchers map[string]json.RawMessage `json:"launchers"`
 }
 
-type modelProfilePurposeInput struct {
-	Provider       string `json:"provider"`
-	Model          string `json:"model"`
-	Effort         string `json:"effort"`
-	PermissionMode string `json:"permission_mode"`
-}
-
 // modelProfileProposal is the exact before/after image shown on the phone. Its apply neither recaptures nor rebases:
 // the catalog revision and the complete target profile must still match, or nothing is written.
 type modelProfileProposal struct {
@@ -46,70 +37,6 @@ type modelProfileProposal struct {
 	after    models.ModelProfile
 	changed  []string
 	capture  bool
-}
-
-func decodeManagedProfileJSON(raw json.RawMessage, dst any) error {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return err
-	}
-	if top == nil {
-		return errors.New("value must be a JSON object")
-	}
-	if err := models.CheckForbiddenProfilePayload(top); err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
-}
-
-func parseManagedPurpose(raw json.RawMessage) (ModelBinding, error) {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return ModelBinding{}, nil
-	}
-	var in modelProfilePurposeInput
-	if err := decodeManagedProfileJSON(raw, &in); err != nil {
-		return ModelBinding{}, err
-	}
-	if strings.Contains(in.Provider, " ") || in.Model != "" && !proto.ValidModelID(in.Model) {
-		return ModelBinding{}, errors.New("purpose provider or model is not a valid identifier")
-	}
-	return ModelBinding{Provider: in.Provider, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode}, nil
-}
-
-func parseManagedLauncher(raw json.RawMessage) (models.LauncherModels, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return models.LauncherModels{}, err
-	}
-	if fields == nil {
-		return models.LauncherModels{}, errors.New("a launcher patch must be an object of model fields")
-	}
-	if err := models.CheckForbiddenObjectKeys(fields); err != nil {
-		return models.LauncherModels{}, err
-	}
-	var out models.LauncherModels
-	known := models.LauncherModelFields(&out, nil)
-	for name, rawValue := range fields {
-		i := slices.IndexFunc(known, func(f models.LauncherField) bool { return f.Name == name })
-		if i < 0 {
-			return models.LauncherModels{}, fmt.Errorf("unknown launcher model field %q", name)
-		}
-		if bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
-			*known[i].Set = models.ProfileValue("")
-			continue
-		}
-		var value string
-		if err := json.Unmarshal(rawValue, &value); err != nil {
-			return models.LauncherModels{}, fmt.Errorf("launcher field %s must be a string or null: %w", name, err)
-		}
-		if name != "effort" && value != "" && !proto.ValidModelID(value) {
-			return models.LauncherModels{}, fmt.Errorf("launcher field %s has an invalid model identifier", name)
-		}
-		*known[i].Set = models.ProfileValue(value)
-	}
-	return out, nil
 }
 
 // prepareModelProfileProposal reads and validates one target under the profile lock, but performs no write.
@@ -156,7 +83,7 @@ func (s *Service) prepareModelProfileProposal(ctx context.Context, id string, ca
 
 func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	var in modelProfileBindingsInput
-	if err := decodeManagedProfileJSON(raw, &in); err != nil {
+	if err := models.DecodeManagedProfileJSON(raw, &in); err != nil {
 		return nil, err
 	}
 	if in.Purposes == nil && in.Launchers == nil {
@@ -164,7 +91,7 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 	}
 	purposes := make(map[string]ModelBinding, len(in.Purposes))
 	for id, value := range in.Purposes {
-		binding, err := parseManagedPurpose(value)
+		binding, err := models.ParseManagedPurpose(value)
 		if err != nil {
 			return nil, fmt.Errorf("purpose %s: %w", id, err)
 		}
@@ -172,7 +99,7 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 	}
 	launchers := make(map[string]models.LauncherModels, len(in.Launchers))
 	for name, value := range in.Launchers {
-		fields, err := parseManagedLauncher(value)
+		fields, err := models.ParseManagedLauncher(value)
 		if err != nil {
 			return nil, fmt.Errorf("launcher %s: %w", name, err)
 		}
@@ -211,14 +138,14 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	return s.modelProfileOwnChange(proposal, s.lang(ctx)), nil
+	return s.modelProfileOwnChange(ctx, proposal, s.lang(ctx)), nil
 }
 
 func (s *Service) captureModelProfile(ctx context.Context, call ToolCall, raw json.RawMessage) (string, error) {
 	var in struct {
 		ID string `json:"id"`
 	}
-	if err := decodeManagedProfileJSON(raw, &in); err != nil {
+	if err := models.DecodeManagedProfileJSON(raw, &in); err != nil {
 		return "", err
 	}
 	setting := ownSetting{Setting: Setting{Key: "model_profile_capture", Title: "Model profile capture"}, toolName: "model_profile_capture",
@@ -228,38 +155,59 @@ func (s *Service) captureModelProfile(ctx context.Context, call ToolCall, raw js
 			if err != nil {
 				return nil, err
 			}
-			return s.modelProfileOwnChange(proposal, s.lang(ctx)), nil
+			return s.modelProfileOwnChange(ctx, proposal, s.lang(ctx)), nil
 		}}
 	return s.ownSettingAction(ctx, call, setting, "set", raw)
 }
 
-func (s *Service) modelProfileOwnChange(p *modelProfileProposal, lang i18n.Lang) *ownChange {
+func (s *Service) modelProfileOwnChange(ctx context.Context, p *modelProfileProposal, lang i18n.Lang) *ownChange {
 	if len(p.changed) == 0 {
 		return &ownChange{summary: i18n.T(lang, "assistant-settings_tool.model_profile_unchanged", i18n.Args{"profile": p.id})}
 	}
-	return &ownChange{applyChecksProposal: true, revision: &p.revision, modelProfileWrite: true,
+	applyFn := func(ctx context.Context) (string, error) { return s.applyModelProfileProposal(ctx, p) }
+	ch := &ownChange{applyChecksProposal: true, revision: &p.revision, modelProfileWrite: true,
 		profileAfter: map[string]models.ModelProfile{p.id: models.CloneModelProfile(p.after)}, cardText: func(l i18n.Lang) string {
 			lines := make([]string, 0, len(p.changed)+2)
 			for _, field := range p.changed {
-				lines = append(lines, modelProfileCardChange(l, p.id, field, p.before, p.after))
+				lines = append(lines, models.ModelProfileCardChange(l, p.id, field, p.before, p.after))
 			}
 			if p.capture {
 				lines = append(lines, i18n.T(l, "assistant-settings_tool.model_profile_capture_note"))
 			}
 			lines = append(lines, i18n.T(l, "assistant-settings_tool.model_profile_save_only"))
 			return strings.Join(lines, "\n")
-		}, apply: func(ctx context.Context) (string, error) { return s.applyModelProfileProposal(ctx, p) }}
-}
-
-func modelProfileSaveImageEqual(a, b models.ModelProfile) bool {
-	// A planned batch edit and its approved save get their own timestamps.
-	a.UpdatedAt = b.UpdatedAt
-	return reflect.DeepEqual(a, b)
+		}, apply: applyFn}
+	ch.decisionClass = proto.DecisionDirection
+	reversibleOK := true
+	if !p.capture {
+		verdict := settings.EvaluateProfileBindingsGuard(p.before, p.after,
+			func(id string) bool { return s.models().IsAPIProvider(ctx, id) },
+			func(name string) bool { return s.models().IsAPILauncher(ctx, name) },
+			func(b ModelBinding) string { return s.models().BindingAPIWarning(ctx, "api", b) })
+		ch.decisionClass = verdict.DecisionClass()
+		reversibleOK = verdict.ReversibleOK()
+	}
+	if reversibleOK {
+		toolName, op := settings.ToolName, "persona_settings.set"
+		if p.capture {
+			toolName, op = "model_profile_capture", "model_profile_capture"
+		}
+		ch.reversible = &reversibleSetting{
+			before:      reversibleSettingJSON(map[string]any{"revision": p.revision, "profile": p.before}),
+			after:       reversibleSettingJSON(map[string]any{"revision": p.revision, "profile": p.after}),
+			customSave:  applyFn,
+			toolName:    toolName,
+			operation:   op,
+			restoreTool: settings.ToolName,
+			restoreArgs: settings.ProfileBindingsRestoreArgs(p.id, p.changed, p.before),
+		}
+	}
+	return ch
 }
 
 func (s *Service) applyModelProfileProposal(ctx context.Context, p *modelProfileProposal) (string, error) {
 	_, err := s.models().SaveModelProfile(ctx, &p.revision, p.id, models.ProfileActor{Kind: "assistant"}, func(current *models.ModelProfile, exists bool) error {
-		if !exists || !modelProfileSaveImageEqual(*current, p.before) {
+		if !exists || !models.ProfileSaveImageEqual(*current, p.before) {
 			return fmt.Errorf("the model profile changed after the card was shown, so nothing was saved: %w", approvalops.ErrStale)
 		}
 		*current = models.CloneModelProfile(p.after)
@@ -292,72 +240,6 @@ func (s *Service) applyModelProfileProposal(ctx context.Context, p *modelProfile
 		Note     string                  `json:"note"`
 	}{Revision: view.Revision, Profile: saved, Note: i18n.T(s.lang(ctx), "assistant-settings_tool.model_profile_save_only")})
 	return string(raw), err
-}
-
-func modelProfileCardChange(l i18n.Lang, id, field string, before, after models.ModelProfile) string {
-	beforeText, afterText := "(unknown)", "(unknown)"
-	switch {
-	case strings.HasPrefix(field, "purposes."):
-		purpose := strings.TrimPrefix(field, "purposes.")
-		beforeText, afterText = bindingCardText(l, before.Purposes, purpose), bindingCardText(l, after.Purposes, purpose)
-	case strings.HasPrefix(field, "launchers."):
-		remainder := strings.TrimPrefix(field, "launchers.")
-		dot := strings.LastIndex(remainder, ".")
-		if dot > 0 {
-			name, nameField := remainder[:dot], remainder[dot+1:]
-			beforeText = launcherCardText(l, before.Launchers, name, nameField)
-			afterText = launcherCardText(l, after.Launchers, name, nameField)
-		}
-	case strings.HasPrefix(field, "tiers."):
-		name := strings.TrimPrefix(field, "tiers.")
-		a, aok := before.Tiers[name]
-		b, bok := after.Tiers[name]
-		beforeText, afterText = settings.TierCardText(l, mapTier(a, aok)), settings.TierCardText(l, mapTier(b, bok))
-	case field == "name":
-		beforeText, afterText = before.Name, after.Name
-	case field == "description":
-		beforeText, afterText = before.Description, after.Description
-	}
-	return i18n.T(l, "assistant-settings_tool.change_model_binding", i18n.Args{"profile": id, "field": field, "before": beforeText, "after": afterText})
-}
-
-func mapTier(t models.ModelTier, ok bool) *models.ModelTier {
-	if !ok {
-		return nil
-	}
-	return &t
-}
-
-func bindingCardText(l i18n.Lang, bindings map[string]ModelBinding, id string) string {
-	b, ok := bindings[id]
-	if !ok {
-		return i18n.T(l, "assistant-settings_tool.none")
-	}
-	if b == (ModelBinding{}) {
-		return i18n.T(l, "assistant-settings_tool.model_binding_default")
-	}
-	raw, _ := json.Marshal(b)
-	return string(raw)
-}
-
-func launcherCardText(l i18n.Lang, launchers map[string]models.LauncherModels, name, field string) string {
-	m, ok := launchers[name]
-	if !ok {
-		return i18n.T(l, "assistant-settings_tool.none")
-	}
-	for _, f := range models.LauncherModelFields(&m, nil) {
-		if f.Name != field {
-			continue
-		}
-		if *f.Set == nil {
-			return i18n.T(l, "assistant-settings_tool.none")
-		}
-		if **f.Set == "" {
-			return i18n.T(l, "assistant-settings_tool.model_launcher_default")
-		}
-		return **f.Set
-	}
-	return i18n.T(l, "assistant-settings_tool.none")
 }
 
 func (s *Service) getModelProfileBindings(ctx context.Context) (string, error) {

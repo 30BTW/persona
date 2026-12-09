@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -658,21 +659,26 @@ func (s *Service) setLimitFallbacks(ctx context.Context, raw json.RawMessage) (*
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	list := func(l i18n.Lang, names []string) string {
-		if len(names) == 0 {
-			return i18n.T(l, "assistant-settings_tool.none")
-		}
-		return strings.Join(names, " → ")
-	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_limit_fallbacks", i18n.Args{"before": list(l, before), "after": list(l, value)})
+	verdict := settings.EvaluateLimitFallbacksGuard(before, value,
+		func(name string) bool { return s.models().IsAPILauncher(ctx, name) },
+		func(name string) string { return s.models().LauncherAPIWarning(ctx, name, "") },
+	)
+	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.limit_fallbacks_saved", i18n.Args{"value": settings.FormatFallbackList(s.lang(ctx), value)})
+	ch := &ownChange{decisionClass: verdict.DecisionClass(), cardText: func(l i18n.Lang) string {
+		return i18n.T(l, "assistant-settings_tool.change_limit_fallbacks", i18n.Args{"before": settings.FormatFallbackList(l, before), "after": settings.FormatFallbackList(l, value)})
 	}, apply: func(ctx context.Context) (string, error) {
 		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.LimitFallbacks, v.LimitFallbacksOff = value, len(value) == 0; return nil }); err != nil {
 			return "", err
 		}
 		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.limit_fallbacks_saved", i18n.Args{"value": list(s.lang(ctx), value)}), nil
-	}}, nil
+		return savedMsg, nil
+	}}
+	if verdict.ReversibleOK() {
+		ch.reversible = s.settingsReversible(ctx, settings.NonNilStrings(before), settings.NonNilStrings(value),
+			func(v Settings) any { return [2]any{v.LimitFallbacks, v.LimitFallbacksOff} },
+			func(v *Settings) error { v.LimitFallbacks, v.LimitFallbacksOff = value, len(value) == 0; return nil }, savedMsg, nil)
+	}
+	return ch, nil
 }
 
 // limitOfTurn is sess's latest turn error decorated with what it says of a usage limit (decorateLimit): the node's

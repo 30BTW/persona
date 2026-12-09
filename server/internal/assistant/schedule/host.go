@@ -329,6 +329,19 @@ type Component struct {
 	busyBudget     func(repeat string, everyMinutes int) time.Duration
 	// transientRetry holds optional policy overrides for bounded exponential-backoff retries on transient 401/429/5xx.
 	transientRetry *transientRetryConfig
+
+	// fleetAutonomyAllowed and fleetAutonomyAudit are wired by schedule_wire.go without widening Host.
+	fleetAutonomyAllowed func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool
+	fleetAutonomyAudit   func(ctx context.Context, machine, session, toolName, op, setting, summary string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, save func(context.Context) error) error
+}
+
+// SetFleetAutonomy wires the fail-closed confirmed-fleet caller check and write-ahead audit recorder.
+func (c *Component) SetFleetAutonomy(
+	allowed func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool,
+	audit func(ctx context.Context, machine, session, toolName, op, setting, summary string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, save func(context.Context) error) error,
+) {
+	c.fleetAutonomyAllowed = allowed
+	c.fleetAutonomyAudit = audit
 }
 
 // New is the schedule component on h, its books empty as the Service's were.

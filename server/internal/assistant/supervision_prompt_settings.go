@@ -54,6 +54,21 @@ func (s *Service) supervisionPromptSetting(key, title, about, effect string, act
 			if s.store() == nil {
 				return nil, errors.New("no database on this hub")
 			}
+			applyFn := func(ctx context.Context) (string, error) {
+				_, err := s.updateSettingsChecked(ctx, func(v *Settings) error {
+					*field(v) = after
+					return nil
+				}, func(v Settings) error {
+					if *field(&v) != before {
+						return approvalops.ErrStale
+					}
+					return nil
+				})
+				if err != nil {
+					return "", err
+				}
+				return i18n.T(s.lang(ctx), "assistant-settings_tool.supervision_prompt_saved"), nil
+			}
 			return &ownChange{
 				applyChecksProposal: true,
 				preview:             &settingChangePreview{before: before, after: after},
@@ -64,21 +79,8 @@ func (s *Service) supervisionPromptSetting(key, title, about, effect string, act
 						"before": clipped(l, before), "after": clipped(l, after), "effect": i18n.T(l, effect),
 					})
 				},
-				apply: func(ctx context.Context) (string, error) {
-					_, err := s.updateSettingsChecked(ctx, func(v *Settings) error {
-						*field(v) = after
-						return nil
-					}, func(v Settings) error {
-						if *field(&v) != before {
-							return approvalops.ErrStale
-						}
-						return nil
-					})
-					if err != nil {
-						return "", err
-					}
-					return i18n.T(s.lang(ctx), "assistant-settings_tool.supervision_prompt_saved"), nil
-				},
+				apply:      applyFn,
+				reversible: &reversibleSetting{before: reversibleSettingJSON(before), after: reversibleSettingJSON(after), customSave: applyFn},
 			}, nil
 		},
 	}

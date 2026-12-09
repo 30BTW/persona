@@ -174,7 +174,7 @@ func TestPersonaSettingsDecisionClassesAndZeroBugs(t *testing.T) {
 		{"assistant.delivery_gate", "live", cardSettingsDirection, cardCatDirection},
 		{"assistant.notes", "Prefer concise answers.", cardSettingsOwnerKnows, cardCatOwnerKnows},
 		{"assistant.outbound_identity", "user", cardSettingsOutward, cardCatOutward},
-		{"assistant.machine_fallback_minutes", 30, cardSettingsMoney, cardCatMoney},
+		{"assistant.meeting_transcription_default", "hub", cardSettingsMoney, cardCatMoney},
 		{"assistant.recording_audio_days", 7, cardSettingsIrreversible, cardCatIrreversible},
 	}
 

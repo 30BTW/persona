@@ -509,7 +509,8 @@ func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx contex
 		beforeRaw := reversibleSettingJSON(moduleStored(saved, key))
 		afterRaw := reversibleSettingJSON(next)
 		before, after := m.Value(moduleStored(saved, key)), m.Value(next)
-		if s.hello(ctx).Assistant.AutoApproveReversibleSettings && reversibleSettingAutoApproved(key) {
+		if s.hello(ctx).Assistant.AutoApproveReversibleSettings && reversibleSettingAutoApproved(key) ||
+			s.hello(ctx).Assistant.InternalFleetAutonomy && settings.InternalFleetAutoApproved(key) {
 			if bytes.Equal(beforeRaw, afterRaw) {
 				return &ownChange{summary: key + " is unchanged"}, nil
 			}
@@ -534,15 +535,14 @@ func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx contex
 				s.settingsChanged(ctx)
 				return applied, nil
 			}}
-		if reversibleSettingAutoApproved(key) {
+		if reversibleSettingAutoApproved(key) || settings.InternalFleetAutoApproved(key) {
 			change.reversible = &reversibleSetting{
 				before: beforeRaw,
 				after:  afterRaw,
 				current: func(v Settings) json.RawMessage {
 					return reversibleSettingJSON(moduleStored(v, key))
 				},
-				// Check returns nil for null and canonical JSON otherwise, so this is moduleStore's validated assignment.
-				assign:  func(v *Settings) { v.BriefingWaits = moduleValue(next) },
+				assign:  func(v *Settings) error { return moduleStore(v, key, next) },
 				applied: applied,
 			}
 		}

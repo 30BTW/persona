@@ -173,10 +173,11 @@ type Placement struct {
 	// AutoApproveReversibleSettings skips confirmation cards only for the exact, restorable Assistant settings allowlist.
 	// It is set only by manager.json, never by persona_settings.
 	AutoApproveReversibleSettings bool `json:"auto_approve_reversible_settings,omitempty"`
-	// InternalFleetAutonomy skips the second confirmation for a pure internal periodic task (a check or patrol with
-	// nothing outbound, no run_if command) the owner asked for in the conversation, or for an already approved one
-	// changed inside the same limits. It is set only by manager.json (the assistant reads it there, ownconfig.go),
-	// never by the hub and never by persona_settings; absent is off.
+	// InternalFleetAutonomy enables audited cardless execution for strictly internal, reversible operations across
+	// the owner's confirmed paired fleet (allowlisted settings, guarded model profile/config edits, confirmed-fleet
+	// task plans, idle agent archive-close, and non-unattended internal schedules/watches without run_if).
+	// It is set only by manager.json (read by ownconfig.go and toggled via the owner-only settings route), never by
+	// hub hello payloads or persona_settings; absent is off.
 	InternalFleetAutonomy bool `json:"internal_fleet_autonomy,omitempty"`
 	// SupervisionBatchMinutes is manager.json's administrator-pinned routine supervision interval. Nil leaves the
 	// assistant's saved setting in effect; an explicit zero pins immediate delivery through the legacy cadence.

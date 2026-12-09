@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
@@ -93,31 +92,7 @@ func (s *Service) directionOwnSettings(ctx context.Context) []ownSetting {
 // directionPromptEdit validates a whole replacement or one exact fragment replacement against the notes read for the
 // card. It never guesses an empty or ambiguous fragment, and the existing direction sanitation remains authoritative.
 func directionPromptEdit(before string, raw json.RawMessage) (string, error) {
-	var whole *string
-	if err := json.Unmarshal(raw, &whole); err == nil && whole != nil {
-		return cleanDirectionNotes(*whole), nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 2 {
-		return "", errors.New("value must be a whole-prompt string or an object containing only old and new strings")
-	}
-	var old, new *string
-	oldRaw, oldOK := fields["old"]
-	newRaw, newOK := fields["new"]
-	if !oldOK || !newOK || json.Unmarshal(oldRaw, &old) != nil || json.Unmarshal(newRaw, &new) != nil || old == nil || new == nil {
-		return "", errors.New("value must contain only old and new strings")
-	}
-	if *old == "" {
-		return "", errors.New("old must not be empty")
-	}
-	first := strings.Index(before, *old)
-	if first < 0 {
-		return "", errors.New("old fragment was not found in the direction prompt")
-	}
-	if strings.Index(before[first+1:], *old) >= 0 {
-		return "", errors.New("old fragment occurs more than once; include enough context to make it unique")
-	}
-	return cleanDirectionNotes(strings.Replace(before, *old, *new, 1)), nil
+	return settings.ApplyDirectionPromptEdit(before, raw, cleanDirectionNotes)
 }
 
 // directionPromptChanged returns the changed text with nearby context, so a late edit remains visible after the
@@ -147,6 +122,17 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 		return nil, errors.New("no database on this hub")
 	}
 	shownBefore, shownAfter := directionPromptChanged(before, after)
+	applyFn := func(ctx context.Context) (string, error) {
+		_, _, err := s.setCurrentDirectionNotes(ctx, id, after, &notesFrom{At: beforeAt})
+		var changed *notesChanged
+		switch {
+		case errors.As(err, &changed), errors.Is(err, errNoDirection):
+			return "", fmt.Errorf("%w: %v", approvalops.ErrStale, err)
+		case err != nil:
+			return "", err
+		}
+		return key + " updated; the lead takes it on its next idle send and new direction Agents receive it.", nil
+	}
 	return &ownChange{
 		applyChecksProposal: true,
 		preview:             &settingChangePreview{before: before, after: after},
@@ -156,17 +142,8 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 				"name": name, "before": clipped(l, shownBefore), "after": clipped(l, shownAfter),
 			})
 		},
-		apply: func(ctx context.Context) (string, error) {
-			_, _, err := s.setCurrentDirectionNotes(ctx, id, after, &notesFrom{At: beforeAt})
-			var changed *notesChanged
-			switch {
-			case errors.As(err, &changed), errors.Is(err, errNoDirection):
-				return "", fmt.Errorf("%w: %v", approvalops.ErrStale, err)
-			case err != nil:
-				return "", err
-			}
-			return key + " updated; the lead takes it on its next idle send and new direction Agents receive it.", nil
-		},
+		apply:      applyFn,
+		reversible: &reversibleSetting{before: reversibleSettingJSON(before), after: reversibleSettingJSON(after), customSave: applyFn},
 	}, nil
 }
 
@@ -188,6 +165,15 @@ func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, n
 		return nil, errors.New("no database on this hub")
 	}
 	shownBefore, shownAfter := codereview.DisplayDirectionPolicy(before), codereview.DisplayDirectionPolicy(after)
+	applyFn := func(ctx context.Context) (string, error) {
+		if _, err := s.setDirectionAutoReviewPolicy(ctx, id, after, &before, true); err != nil {
+			if errors.Is(err, errPolicyChanged) || errors.Is(err, errNoDirection) {
+				return "", fmt.Errorf("%w: %v", approvalops.ErrStale, err)
+			}
+			return "", err
+		}
+		return key + " updated to " + shownAfter + ".", nil
+	}
 	return &ownChange{
 		applyChecksProposal: true,
 		preview:             &settingChangePreview{before: shownBefore, after: shownAfter},
@@ -197,14 +183,7 @@ func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, n
 				"name": name, "before": shownBefore, "after": shownAfter,
 			})
 		},
-		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.setDirectionAutoReviewPolicy(ctx, id, after, &before, true); err != nil {
-				if errors.Is(err, errPolicyChanged) || errors.Is(err, errNoDirection) {
-					return "", fmt.Errorf("%w: %v", approvalops.ErrStale, err)
-				}
-				return "", err
-			}
-			return key + " updated to " + shownAfter + ".", nil
-		},
+		apply:      applyFn,
+		reversible: &reversibleSetting{before: reversibleSettingJSON(shownBefore), after: reversibleSettingJSON(shownAfter), customSave: applyFn},
 	}, nil
 }

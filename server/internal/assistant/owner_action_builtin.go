@@ -127,7 +127,7 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 			approval, err = s.models().PrepareModelProfileRollback(ctx)
 		}
 	case "model_profile_deactivate", "model_profile_clear":
-		if err = decodeManagedProfileJSON(input, &struct{}{}); err == nil {
+		if err = models.DecodeManagedProfileJSON(input, &struct{}{}); err == nil {
 			approval, err = s.prepareModelProfileRemoval(ctx, tool)
 		}
 	default:

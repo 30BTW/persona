@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -937,6 +938,16 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 		return &ownChange{summary: "assistant.admission did not change"}, nil
 	}
 	hubMachine := s.settings(ctx).MachineID
+	applyFn := func(ctx context.Context) (string, error) {
+		saved, err := s.compareAdmissionSetting(ctx, was.Revision, in)
+		if err != nil {
+			return "", err
+		}
+		if !saved {
+			return "", fmt.Errorf("%w: assistant.admission changed while the card was open; read it again", approvalops.ErrStale)
+		}
+		return "assistant.admission updated; the next execution-agent start uses the new lines.", nil
+	}
 	return &ownChange{
 		preview: &settingChangePreview{
 			before: redactJSONForPreview(before),
@@ -944,16 +955,9 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 		},
 		proposalDigest: settingProposalDigest(admissionSettingsKey, "set", string(before), string(after)),
 		cardText:       func(l i18n.Lang) string { return admissionline.ChangeCard(l, was, in, hubMachine) },
-		apply: func(ctx context.Context) (string, error) {
-			saved, err := s.compareAdmissionSetting(ctx, was.Revision, in)
-			if err != nil {
-				return "", err
-			}
-			if !saved {
-				return "", errors.New("assistant.admission changed while the card was open; read it again")
-			}
-			return "assistant.admission updated; the next execution-agent start uses the new lines.", nil
-		}}, nil
+		apply:          applyFn,
+		reversible:     &reversibleSetting{before: before, after: after, customSave: applyFn},
+	}, nil
 }
 
 // compareAdmissionSetting writes in with the revision expected+1 and refreshes the cache when the write won, so

@@ -90,6 +90,7 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		"assistant.recording_text_days",
 		"assistant.recording_days",
 		"assistant.minutes_days",
+		"modules",
 		"assistant.modules":
 		return DecisionIrreversible
 	case "mail.accounts":
@@ -111,8 +112,6 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 	switch {
 	case key == "assistant.launcher",
 		key == "assistant.limit_fallbacks",
-		key == "assistant.machine_fallbacks",
-		key == "assistant.machine_fallback_minutes",
 		key == "assistant.meeting_transcription_default",
 		key == "execution.discovered_opt_in",
 		strings.HasPrefix(key, "model_profiles."),
@@ -128,6 +127,7 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		strings.HasPrefix(key, "inbox.rules."),
 		key == "inbox.agent_rules",
 		key == "notifications.low_distraction",
+		key == "urgent_call.rules",
 		key == "assistant.urgent_call_rules",
 		key == "assistant.main_tasks_quiet",
 		key == "assistant.approval_mirror_main",
@@ -136,11 +136,14 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		key == "assistant.recent_task_chats",
 		key == "assistant.briefing_waits",
 		key == "assistant.interject_background",
+		strings.HasPrefix(key, "assistant.todos_v2_"),
 		strings.HasPrefix(key, "assistant.todos_v2."),
 		key == "assistant.kb_topics",
 		key == "assistant.meeting_attendance_default",
 		key == "assistant.task_workspace_preference",
+		key == "agents.hidden_dirs",
 		key == "assistant.hidden_dirs",
+		key == "agents.blocked_herdr_sessions",
 		key == "assistant.blocked_herdr_sessions",
 		key == "agents.blocked_claude_dirs",
 		key == "agents.blocked_codex_dirs",

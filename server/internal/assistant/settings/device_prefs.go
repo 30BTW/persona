@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -120,6 +121,25 @@ func runDevicePref(ctx context.Context, h toolHost, call assistantwire.ToolCall,
 		return before.DevicePrefResult
 	}
 	card := devicePrefCard(h.Lang(ctx), call, in.Key, action, before, desired)
+	if !option.Gesture && InternalFleetDevicePrefAllowed(in.Key) && h.Hello(ctx).Assistant.InternalFleetAutonomy {
+		if fa, ok := h.(devicePrefFleetAutonomy); ok {
+			var res assistantwire.DevicePrefReply
+			handled, err := fa.FleetAutonomyDevicePref(ctx, call, card, string(in.Key), action, before.Value, desired, in.Target, func(saveCtx context.Context) error {
+				req.Query.Change = &devicewire.DevicePrefChange{Before: before.Value, After: desired}
+				res = callDevicePref(saveCtx, h, req, option)
+				if res.Status != devicewire.DevicePrefStatusOk {
+					return errors.New(string(res.Status))
+				}
+				return nil
+			})
+			if handled {
+				if err != nil && res.Status == "" {
+					return fail(devicewire.DevicePrefStatusUnconfirmed)
+				}
+				return res.DevicePrefResult
+			}
+		}
+	}
 	approvalCtx, cancel := context.WithDeadline(ctx, card.ExpiresAt)
 	defer cancel()
 	answer, err := h.AskSetting(approvalCtx, card)
@@ -162,6 +182,10 @@ func callDevicePref(ctx context.Context, h toolHost, req assistantwire.DevicePre
 		}
 	}
 	return assistantwire.DevicePrefReply{DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusUnconfirmed}}
+}
+
+type devicePrefFleetAutonomy interface {
+	FleetAutonomyDevicePref(ctx context.Context, call assistantwire.ToolCall, card proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, target devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error)
 }
 
 func devicePrefCard(lang i18n.Lang, call assistantwire.ToolCall, key devicewire.DevicePrefKey, action string, before assistantwire.DevicePrefReply, after devicewire.DevicePrefValue) proto.Interaction {

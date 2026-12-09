@@ -69,6 +69,7 @@ func (s *Service) setMainCompactWindow(ctx context.Context, v json.RawMessage) (
 		}
 		return i18n.T(l, "assistant-settings_tool.main_compact_window_tokens", i18n.Args{"tokens": i18n.TokenCount(int64(w))})
 	}
+	savedMsg := fmt.Sprintf("assistant.main_compact_window is %d from the next message of the main conversation, and of each leader conversation, while it is idle.", w)
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_main_compact_window", i18n.Args{"before": label(l, before), "after": label(l, w)})
 	},
@@ -77,6 +78,9 @@ func (s *Service) setMainCompactWindow(ctx context.Context, v json.RawMessage) (
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return fmt.Sprintf("assistant.main_compact_window is %d from the next message of the main conversation, and of each leader conversation, while it is idle.", w), nil
-		}}, nil
+			return savedMsg, nil
+		},
+		reversible: s.settingsReversible(ctx, before, w, func(v Settings) any { return v.MainCompactWindow },
+			func(v *Settings) error { v.MainCompactWindow = &w; return nil }, savedMsg, nil),
+	}, nil
 }

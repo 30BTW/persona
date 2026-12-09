@@ -224,6 +224,27 @@ type decisionHistory interface {
 	MarkResolvedInteractionOutcome(context.Context, string, time.Time, string, time.Time) error
 }
 
+// ReversibleAudit describes one audited, cardless reversible operation written to interactions/history before mutation.
+type ReversibleAudit struct {
+	switchKey     string
+	toolName      string
+	operation     string
+	setting       string
+	before        json.RawMessage
+	after         json.RawMessage
+	restoreTool   string
+	restoreArgs   json.RawMessage
+	decisionClass proto.DecisionClass
+}
+
+// NewReversibleAudit constructs a ReversibleAudit descriptor for ApplyReversibleWith.
+func NewReversibleAudit(switchKey, toolName, operation, setting string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, class proto.DecisionClass) ReversibleAudit {
+	return ReversibleAudit{
+		switchKey: switchKey, toolName: toolName, operation: operation, setting: setting,
+		before: before, after: after, restoreTool: restoreTool, restoreArgs: restoreArgs, decisionClass: class,
+	}
+}
+
 // ApplyReversible records the decision before saving, then updates the same record with its outcome. If recording
 // the decision fails the setting is left alone. A failed outcome update leaves "attempted" in history.
 func ApplyReversible(ctx context.Context, writer decisionHistory, ix proto.Interaction, key string, before, after json.RawMessage,
@@ -233,11 +254,41 @@ func ApplyReversible(ctx context.Context, writer decisionHistory, ix proto.Inter
 		Key    string          `json:"key"`
 		Value  json.RawMessage `json:"value"`
 	}{Action: "set", Key: key, Value: before})
+	return ApplyReversibleWith(ctx, writer, ix, NewReversibleAudit(
+		AutoApproveReversibleSettingsKey, ToolName, "persona_settings.set", key, before, after, ToolName, restoreArguments, "",
+	), logf, save)
+}
+
+// ApplyReversibleWith records an audited cardless reversible operation before executing save, then marks the record
+// "saved" or "not_saved". If the write-ahead history insert fails, save is never invoked.
+func ApplyReversibleWith(ctx context.Context, writer decisionHistory, ix proto.Interaction, a ReversibleAudit,
+	logf func(string, ...any), save func(context.Context) error) error {
+	if a.switchKey == "" {
+		a.switchKey = AutoApproveReversibleSettingsKey
+	}
+	if a.toolName == "" {
+		a.toolName = ToolName
+	}
+	if a.operation == "" {
+		a.operation = a.toolName + ".set"
+	}
+	if a.restoreTool == "" {
+		a.restoreTool = a.toolName
+	}
+	if len(bytes.TrimSpace(a.before)) == 0 {
+		a.before = json.RawMessage("null")
+	}
+	if len(bytes.TrimSpace(a.after)) == 0 {
+		a.after = json.RawMessage("null")
+	}
+	if len(bytes.TrimSpace(a.restoreArgs)) == 0 {
+		a.restoreArgs = json.RawMessage("{}")
+	}
 	restore, _ := json.Marshal(struct {
 		Arguments json.RawMessage `json:"arguments"`
 		Tool      string          `json:"tool"`
 		Switch    string          `json:"while_switch_enabled"`
-	}{Arguments: restoreArguments, Tool: ToolName, Switch: AutoApproveReversibleSettingsKey})
+	}{Arguments: a.restoreArgs, Tool: a.restoreTool, Switch: a.switchKey})
 	audit, _ := json.Marshal(struct {
 		Actor       string          `json:"actor"`
 		Operation   string          `json:"operation"`
@@ -249,13 +300,16 @@ func ApplyReversible(ctx context.Context, writer decisionHistory, ix proto.Inter
 		CardSkipped bool            `json:"card_skipped"`
 		Switch      string          `json:"switch"`
 		Restore     json.RawMessage `json:"restore"`
-	}{Actor: proto.AnsweredByAssistant, Operation: "persona_settings.set", Setting: key, Before: before, After: after,
-		Proposal: ix.Summary, Outcome: "attempted", CardSkipped: true, Switch: AutoApproveReversibleSettingsKey, Restore: restore})
+	}{Actor: proto.AnsweredByAssistant, Operation: a.operation, Setting: a.setting, Before: a.before, After: a.after,
+		Proposal: ix.Summary, Outcome: "attempted", CardSkipped: true, Switch: a.switchKey, Restore: restore})
 	allow := true
 	now := time.Now().UTC()
 	resolution := &proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant,
-		Reason: AutoApproveReversibleSettingsKey + "; exactly reversible; restore with persona_settings " + string(restoreArguments)}
-	ix.Kind, ix.ToolName, ix.SessionTitle = proto.IxPermission, ToolName, "Persona"
+		Reason: a.switchKey + "; exactly reversible; restore with " + a.restoreTool + " " + string(a.restoreArgs)}
+	ix.Kind, ix.ToolName, ix.SessionTitle = proto.IxPermission, a.toolName, "Persona"
+	if a.decisionClass.Valid() {
+		ix.DecisionClass = a.decisionClass
+	}
 	ix.CreatedAt, ix.ToolInput = now, audit
 	if err := writer.InsertResolvedInteraction(db.WithEndedBy(ctx, db.EndedByAssistant), ix, resolution); err != nil {
 		return fmt.Errorf("%w: write the reversible-setting history record: %v", approval.ErrNotApplied, err)
@@ -266,7 +320,7 @@ func ApplyReversible(ctx context.Context, writer decisionHistory, ix proto.Inter
 		outcome = "saved"
 	}
 	if writeErr := writer.MarkResolvedInteractionOutcome(ctx, ix.ID, ix.CreatedAt, outcome, time.Now().UTC()); writeErr != nil {
-		logf("reversible setting %s: record %s outcome for %s: %v", key, outcome, ix.ID, writeErr)
+		logf("reversible setting %s: record %s outcome for %s: %v", a.setting, outcome, ix.ID, writeErr)
 	}
 	return err
 }

@@ -134,6 +134,7 @@ func (s *Service) setIdleRotationLimit(ctx context.Context, limit idleRotationLi
 	if value == before {
 		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_rotate_unchanged")}, nil
 	}
+	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_rotate_saved")
 	return &ownChange{
 		cardText: func(l i18n.Lang) string { return idleRotationChangeText(l, limit.key, before, value) },
 		apply: func(ctx context.Context) (string, error) {
@@ -141,7 +142,9 @@ func (s *Service) setIdleRotationLimit(ctx context.Context, limit idleRotationLi
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_rotate_saved"), nil
+			return savedMsg, nil
 		},
+		reversible: s.settingsReversible(ctx, before, value, func(v Settings) any { return *limit.field(&v) },
+			func(v *Settings) error { *limit.field(v) = &value; return nil }, savedMsg, nil),
 	}, nil
 }

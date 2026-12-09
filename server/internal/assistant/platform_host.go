@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -108,6 +109,17 @@ func (h settingsHost) RelayCopyTarget(ctx context.Context, req assistantwire.Set
 }
 
 func (h settingsHost) SettingsV2Enabled(ctx context.Context) bool { return h.s.SettingsV2Enabled(ctx) }
+
+func (h settingsHost) FleetAutonomyDevicePref(ctx context.Context, call assistantwire.ToolCall, card proto.Interaction, key, action string, before, after devicewire.DevicePrefValue, target devicewire.DevicePrefTargetID, save func(context.Context) error) (bool, error) {
+	if !h.s.internalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID) {
+		return false, nil
+	}
+	restore := reversibleSettingJSON(map[string]any{
+		"action": "set", "scope": "device", "key": key, "target": target, "value": before,
+	})
+	return true, h.s.auditFleetAutonomy(ctx, call.MachineID, call.SessionID, settings.ToolName, settings.ToolName+"."+action, key, card.Summary,
+		reversibleSettingJSON(before), reversibleSettingJSON(after), settings.ToolName, restore, card.DecisionClass, save)
+}
 
 func (h settingsHost) ManagerSettings(ctx context.Context) iter.Seq[assistantwire.Setting] {
 	return func(yield func(assistantwire.Setting) bool) {

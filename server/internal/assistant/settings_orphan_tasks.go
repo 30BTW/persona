@@ -11,6 +11,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // orphanTaskOwnSetting exposes only a saved new-namespace override whose task
@@ -95,12 +96,8 @@ func (s *Service) prepareOrphanTaskClear(ctx context.Context, id string) (*ownCh
 		return nil, err
 	}
 	revision := record.Revision
-	before := modelGroupCardBinding(s.lang(ctx), record.Binding)
-	return &ownChange{applyChecksProposal: true, revision: &revision, cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_orphan_task", i18n.Args{
-			"task": id, "before": modelGroupCardBinding(l, record.Binding),
-			"after": i18n.T(l, "assistant-settings_tool.orphan_task_inherit")})
-	}, apply: func(ctx context.Context) (string, error) {
+	before := models.ModelGroupCardBinding(s.lang(ctx), record.Binding)
+	applyFn := func(ctx context.Context) (string, error) {
 		s.models().LockModels()
 		current, err := s.orphanTaskRecordLocked(ctx, id)
 		if err == nil && (current.Revision != revision || current.Binding != record.Binding) {
@@ -123,5 +120,14 @@ func (s *Service) prepareOrphanTaskClear(ctx context.Context, id string) (*ownCh
 		}
 		raw, err := json.Marshal(map[string]any{"key": models.ModelKey(id), "before": before, "revision": saved.Revision, "override": saved.Binding, "inherited": true})
 		return string(raw), err
+	}
+	return &ownChange{applyChecksProposal: true, revision: &revision, decisionClass: proto.DecisionDirection, cardText: func(l i18n.Lang) string {
+		return i18n.T(l, "assistant-settings_tool.change_orphan_task", i18n.Args{
+			"task": id, "before": models.ModelGroupCardBinding(l, record.Binding),
+			"after": i18n.T(l, "assistant-settings_tool.orphan_task_inherit")})
+	}, apply: applyFn, reversible: &reversibleSetting{
+		before:     reversibleSettingJSON(map[string]any{"revision": revision, "override": record.Binding}),
+		after:      json.RawMessage("null"),
+		customSave: applyFn,
 	}}, nil
 }

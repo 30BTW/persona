@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -553,21 +554,17 @@ func (s *Service) setMachineFallbacks(ctx context.Context, raw json.RawMessage) 
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	list := func(l i18n.Lang, names []string) string {
-		if len(names) == 0 {
-			return i18n.T(l, "assistant-settings_tool.none")
-		}
-		return strings.Join(names, " → ")
-	}
+	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.machine_fallbacks_saved", i18n.Args{"value": settings.FormatFallbackList(s.lang(ctx), value)})
 	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_machine_fallbacks", i18n.Args{"before": list(l, before), "after": list(l, value)})
+		return i18n.T(l, "assistant-settings_tool.change_machine_fallbacks", i18n.Args{"before": settings.FormatFallbackList(l, before), "after": settings.FormatFallbackList(l, value)})
 	}, apply: func(ctx context.Context) (string, error) {
 		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MachineFallbacks = value; return nil }); err != nil {
 			return "", err
 		}
 		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.machine_fallbacks_saved", i18n.Args{"value": list(s.lang(ctx), value)}), nil
-	}}, nil
+		return savedMsg, nil
+	}, reversible: s.settingsReversible(ctx, settings.NonNilStrings(before), settings.NonNilStrings(value), func(v Settings) any { return v.MachineFallbacks },
+		func(v *Settings) error { v.MachineFallbacks = value; return nil }, savedMsg, nil)}, nil
 }
 
 func (s *Service) setMachineFallbackMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
@@ -583,6 +580,7 @@ func (s *Service) setMachineFallbackMinutes(ctx context.Context, raw json.RawMes
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
+	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.machine_fallback_minutes_saved", i18n.Args{"value": value})
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_machine_fallback_minutes", i18n.Args{"before": before, "after": value})
 	}, apply: func(ctx context.Context) (string, error) {
@@ -591,6 +589,7 @@ func (s *Service) setMachineFallbackMinutes(ctx context.Context, raw json.RawMes
 			return "", err
 		}
 		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.machine_fallback_minutes_saved", i18n.Args{"value": value}), nil
-	}}, nil
+		return savedMsg, nil
+	}, reversible: s.settingsReversible(ctx, before, value, func(v Settings) any { return v.MachineFallbackMinutes },
+		func(v *Settings) error { vCopy := value; v.MachineFallbackMinutes = &vCopy; return nil }, savedMsg, nil)}, nil
 }

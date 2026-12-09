@@ -37,6 +37,14 @@ func (s *Service) schedule() *schedule.Component {
 	}
 	c := schedule.New(scheduleHost{s, s, s, s, s})
 	c.SetParkWake(s.listParkWakeOns, s.applyParkWakeOn)
+	c.SetFleetAutonomy(
+		func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool {
+			return s.internalFleetAutonomyCallerOK(ctx, callerMachine, callerSession) && s.confirmedFleetMachine(ctx, targetMachine)
+		},
+		func(ctx context.Context, machine, session, toolName, op, setting, summary string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, save func(context.Context) error) error {
+			return s.auditFleetAutonomy(ctx, machine, session, toolName, op, setting, summary, before, after, restoreTool, restoreArgs, proto.DecisionDirection, save)
+		},
+	)
 	s.scheduleComponent.CompareAndSwap(nil, c)
 	return s.scheduleComponent.Load()
 }

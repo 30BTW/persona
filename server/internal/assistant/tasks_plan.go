@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -636,6 +637,13 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	var autoStartReasons []string
 	if scope == nil && !needsOwner && !orchestrates {
 		autoStartReasons = s.planAutoStartReasons(ctx, p.Tasks, granted)
+		if autoStartReasons == nil && s.planFleetAutonomyAllowed(ctx, machine, sessionID, space, p.Tasks) {
+			autoStartReasons = make([]string, len(p.Tasks))
+			for i := range autoStartReasons {
+				autoStartReasons[i] = cardpolicy.FleetAutonomyPlanReason
+			}
+			s.logf("task plan %s: auto-start (%s)", p.ID, cardpolicy.FleetAutonomyPlanReason)
+		}
 	}
 	automatic := scope == nil && !needsOwner && (orchestrates || autoStartReasons != nil)
 	var autonomousPlanCaller *autonomyPlanAudit
@@ -1239,6 +1247,29 @@ func (s *Service) planCapabilityCovers(ctx context.Context, machine, sessionID s
 			need = planCapReadonly
 		}
 		if need > ceiling {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) planFleetAutonomyAllowed(ctx context.Context, machine, sessionID, space string, tasks []PlanTask) bool {
+	if len(tasks) == 0 || strings.TrimSpace(space) != "" || !s.internalFleetAutonomyCallerOK(ctx, machine, sessionID) {
+		return false
+	}
+	if !s.planCapabilityCovers(ctx, machine, sessionID, tasks) {
+		return false
+	}
+	homes := s.trustHomes(ctx)
+	for _, t := range tasks {
+		if t.Skipped {
+			continue
+		}
+		if !s.confirmedFleetMachine(ctx, t.Machine) {
+			return false
+		}
+		h := homes[t.Machine]
+		if !cardpolicy.ValidFleetTaskDir(t.Cwd, h.home, h.real) || !cardpolicy.ValidFleetTaskDir(taskRunDir(t), h.home, h.real) {
 			return false
 		}
 	}

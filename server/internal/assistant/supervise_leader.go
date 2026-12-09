@@ -11,6 +11,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -465,6 +466,40 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 	// (#11392): the card clips both lists to 120 characters, three ids and a bit, so with four or more leaders the
 	// owner's pin or unpin after them left the text as it was, and approving wrote the card's list over it.
 	beforeLines, afterLines := strings.Join(before, "\n"), strings.Join(list, "\n")
+	applyFn := func(ctx context.Context) (string, error) {
+		if _, err := s.leaderList(ctx, s.settings(ctx), in); err != nil {
+			return "", fmt.Errorf("%w: validate the approved operation against current state: %v", approvalops.ErrNotApplied, err)
+		}
+		if _, err := s.updateSettings(ctx, func(v *Settings) error {
+			if !sameLeaders(v.Leaders, before) {
+				return fmt.Errorf("assistant.leaders changed after the card was shown, so nothing was saved: get it and set it again for a new card (%w)", approvalops.ErrStale)
+			}
+			if err := s.checkDirectionsAvailable(ctx, list); err != nil {
+				return fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
+			}
+			v.Leaders = list
+			s.directionRolesChanged(ctx, before, list)
+			return nil
+		}); err != nil {
+			return "", err
+		}
+		// A lead taken out ends its direction as Unpin does: its open tasks go to main's supervision.
+		handed := 0
+		for _, id := range before {
+			if !slices.Contains(list, id) {
+				handed += s.handBackDirectionTasks(context.WithoutCancel(ctx), id)
+			}
+		}
+		s.settingsChanged(ctx)
+		out := fmt.Sprintf("assistant.leaders is %q: a manually started Agent the owner explicitly puts under one keeps its ordinary "+
+			"supervision there. A direction lead supervises its own task_plan work, including failed starts, retry and review; "+
+			"main supervises its own tasks and receives the lead's owner-decision escalations.", list)
+		if handed > 0 {
+			out += fmt.Sprintf(" The %d open tasks of the leads taken out are supervised by the main conversation now, as "+
+				"agent_transfer moves a task; making a lead again does not take them back.", handed)
+		}
+		return out, nil
+	}
 	return &ownChange{
 		applyChecksProposal: true,
 		preview:             &settingChangePreview{before: beforeLines, after: afterLines},
@@ -472,40 +507,9 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		cardText: func(l i18n.Lang) string {
 			return i18n.T(l, "assistant-settings_tool.change_leaders", i18n.Args{"before": shown(l, before), "after": shown(l, list)})
 		},
-		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.leaderList(ctx, s.settings(ctx), in); err != nil {
-				return "", fmt.Errorf("%w: validate the approved operation against current state: %v", approvalops.ErrNotApplied, err)
-			}
-			if _, err := s.updateSettings(ctx, func(v *Settings) error {
-				if !sameLeaders(v.Leaders, before) {
-					return fmt.Errorf("assistant.leaders changed after the card was shown, so nothing was saved: get it and set it again for a new card (%w)", approvalops.ErrStale)
-				}
-				if err := s.checkDirectionsAvailable(ctx, list); err != nil {
-					return fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-				}
-				v.Leaders = list
-				s.directionRolesChanged(ctx, before, list)
-				return nil
-			}); err != nil {
-				return "", err
-			}
-			// A lead taken out ends its direction as Unpin does: its open tasks go to main's supervision.
-			handed := 0
-			for _, id := range before {
-				if !slices.Contains(list, id) {
-					handed += s.handBackDirectionTasks(context.WithoutCancel(ctx), id)
-				}
-			}
-			s.settingsChanged(ctx)
-			out := fmt.Sprintf("assistant.leaders is %q: a manually started Agent the owner explicitly puts under one keeps its ordinary "+
-				"supervision there. A direction lead supervises its own task_plan work, including failed starts, retry and review; "+
-				"main supervises its own tasks and receives the lead's owner-decision escalations.", list)
-			if handed > 0 {
-				out += fmt.Sprintf(" The %d open tasks of the leads taken out are supervised by the main conversation now, as "+
-					"agent_transfer moves a task; making a lead again does not take them back.", handed)
-			}
-			return out, nil
-		}}, nil
+		apply:      applyFn,
+		reversible: &reversibleSetting{before: reversibleSettingJSON(settings.NonNilStrings(before)), after: reversibleSettingJSON(settings.NonNilStrings(list)), customSave: applyFn},
+	}, nil
 }
 
 // leaderCandidateSession finds a non-guest, non-deleted assistant conversation id on any computer owned by this

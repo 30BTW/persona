@@ -1283,6 +1283,11 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
 		return commitNew(ctx, false)
 	}
+	if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
+		return c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+			return commitNew(applyCtx, false)
+		})
+	}
 	if c.internalScheduleMaySkipCard(ctx, consentReq) {
 		c.internalScheduleAudit(consentReq)
 		return commitNew(ctx, false)
@@ -1567,6 +1572,12 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 	}
 	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
 		reply, err := commitOwn(ctx, false)
+		return reply, true, err
+	}
+	if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
+		reply, err := c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+			return commitOwn(applyCtx, true)
+		})
 		return reply, true, err
 	}
 	if c.internalScheduleMaySkipCard(ctx, consentReq) {
@@ -2297,6 +2308,11 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			}
 		}
 		return commitRoutine(ctx, false)
+	}
+	if s.fleetAutonomyRecurringEligible(ctx, consentReq) {
+		return s.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+			return commitRoutine(applyCtx, true)
+		})
 	}
 	if s.internalScheduleMaySkipCard(ctx, consentReq) {
 		s.internalScheduleAudit(consentReq)

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Profile tools expose the same operations as settings, without copying credentials into model context.
@@ -149,7 +150,7 @@ func (s *Service) modelProfileToolViews(ctx context.Context, machine string, pro
 
 // An exact batch grant and a standalone phone card both approve the same proposal.
 func (s *Service) toolModelProfileRemoval(ctx context.Context, call ToolCall, tool string, args json.RawMessage) (string, error) {
-	if err := decodeManagedProfileJSON(args, &struct{}{}); err != nil {
+	if err := models.DecodeManagedProfileJSON(args, &struct{}{}); err != nil {
 		return "", err
 	}
 	execution, err := s.consumeOwnerBuiltin(ctx, call.MachineID, call.SessionID, tool, args)
@@ -169,14 +170,36 @@ func (s *Service) toolModelProfileRemoval(ctx context.Context, call ToolCall, to
 			if err != nil {
 				return nil, err
 			}
-			return &ownChange{
+			applyFn := func(ctx context.Context) (string, error) {
+				return s.applyApprovedModelProfileRemoval(ctx, tool, proposal)
+			}
+			ch := &ownChange{
 				applyChecksProposal: true,
 				revision:            &proposal.Revision,
+				decisionClass:       proto.DecisionDirection,
 				cardText:            func(i18n.Lang) string { return proposal.Display },
-				apply: func(ctx context.Context) (string, error) {
-					return s.applyApprovedModelProfileRemoval(ctx, tool, proposal)
-				},
-			}, nil
+				apply:               applyFn,
+			}
+			if tool == "model_profile_clear" {
+				ch.decisionClass = proto.DecisionIrreversible
+			} else {
+				state, _ := s.models().ReadModelProfileState(ctx)
+				restoreTool, restoreArgs := "model_profile_deactivate", json.RawMessage(`{}`)
+				if state.Active != "" {
+					restoreTool = "model_profile_switch"
+					restoreArgs = reversibleSettingJSON(map[string]string{"id": state.Active})
+				}
+				ch.reversible = &reversibleSetting{
+					before:      reversibleSettingJSON(map[string]any{"revision": proposal.Revision, "active": state.Active}),
+					after:       reversibleSettingJSON(map[string]any{"revision": proposal.Revision, "active": ""}),
+					customSave:  applyFn,
+					toolName:    tool,
+					operation:   tool,
+					restoreTool: restoreTool,
+					restoreArgs: restoreArgs,
+				}
+			}
+			return ch, nil
 		},
 	}
 	return s.ownSettingActionExact(ctx, call, setting, "set", args, execution)

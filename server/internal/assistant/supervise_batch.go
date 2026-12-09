@@ -237,6 +237,7 @@ func (s *Service) setSupervisionBatchMinutes(ctx context.Context, raw json.RawMe
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
+	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.supervision_batch_minutes_saved", i18n.Args{"value": value})
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_supervision_batch_minutes", i18n.Args{"before": before, "after": value})
 	}, apply: func(ctx context.Context) (string, error) {
@@ -245,6 +246,8 @@ func (s *Service) setSupervisionBatchMinutes(ctx context.Context, raw json.RawMe
 		}
 		s.settingsChanged(ctx)
 		s.rescheduleSupervision()
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.supervision_batch_minutes_saved", i18n.Args{"value": value}), nil
-	}}, nil
+		return savedMsg, nil
+	}, reversible: s.settingsReversible(ctx, before, value, func(v Settings) any { return v.SupervisionBatchMinutes },
+		func(v *Settings) error { v.SupervisionBatchMinutes = &value; return nil }, savedMsg,
+		func(context.Context) { s.rescheduleSupervision() })}, nil
 }

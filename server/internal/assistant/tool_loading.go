@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -82,7 +83,16 @@ func adaptSettingsChange(summary string, cardText func(i18n.Lang) string, apply 
 	return &ownChange{cardText: cardText, apply: apply}, nil
 }
 func (s *Service) setToolFolding(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	return adaptSettingsChange(settings.SetToolFolding(ctx, v, s))
+	before := s.ToolFoldingOn(ctx)
+	ch, err := adaptSettingsChange(settings.SetToolFolding(ctx, v, s))
+	if err == nil && ch != nil && ch.apply != nil {
+		var on bool
+		_ = json.Unmarshal(v, &on)
+		ch.reversible = s.settingsReversible(ctx, before, on, func(v Settings) any { return v.ToolFolding },
+			func(v *Settings) error { v.ToolFolding = &on; return nil },
+			fmt.Sprintf("assistant.tool_folding is %v: running conversations are sent their new tool list now.", on), nil)
+	}
+	return ch, err
 }
 func (s *Service) setToolFoldingSensitive(ctx context.Context, v json.RawMessage) (*ownChange, error) {
 	return adaptSettingsChange(settings.SetToolFoldingSensitive(ctx, v, s))
