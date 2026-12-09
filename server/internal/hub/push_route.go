@@ -84,10 +84,15 @@ func (p *Pusher) routeOfID(id string) (pushRoute, bool) {
 }
 
 // pushed notes how a push to d's own token went: err nil, it went.
+// Stale outcomes after a device re-registered a different push target or was removed are ignored.
 func (p *Pusher) pushed(d Device, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err != nil {
+		cur, ok := p.devices[d.DeviceID]
+		if !ok || !samePushTarget(cur, d) {
+			return
+		}
 		p.failed[d.DeviceID] = pushFailure{text: clipRelayError(err.Error()), at: p.now().UTC()}
 		return
 	}
@@ -112,10 +117,10 @@ func (p *Pusher) pushedAs(d Device, pushType string, err error) {
 }
 
 // acceptedLocked notes that APNs or the relay took a push for d: d's LastPushAt, saved by maintenance. It is false,
-// and notes nothing, when the device registered another token or relay since. p.mu is held.
+// and notes nothing, when the device was removed or registered another push target since. p.mu is held.
 func (p *Pusher) acceptedLocked(d Device) bool {
 	cur, ok := p.devices[d.DeviceID]
-	if !ok || cur.APNSToken != d.APNSToken || cur.RelayURL != d.RelayURL {
+	if !ok || !samePushTarget(cur, d) {
 		return false
 	}
 	cur.LastPushAt = p.now().UTC()

@@ -332,7 +332,7 @@ func (p *Pusher) registerContext(ctx context.Context, d Device) error {
 	defer p.changed() // after mu is let go
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if d.APNSToken != cur.APNSToken || d.RelayURL != cur.RelayURL {
+	if !samePushTarget(d, cur) {
 		delete(p.failed, d.DeviceID)
 	}
 	for id, old := range p.devices {
@@ -403,9 +403,13 @@ func (p *Pusher) routed(id string) bool {
 	return false
 }
 
+func samePushTarget(a, b Device) bool {
+	return a.APNSToken == b.APNSToken && a.RelayURL == b.RelayURL && a.PushKey == b.PushKey && a.Topic == b.Topic && a.APNSEnv == b.APNSEnv
+}
+
 func (p *Pusher) currentPushTarget(d Device) bool {
 	cur, ok := p.device(d.DeviceID)
-	return ok && cur.APNSToken == d.APNSToken && cur.RelayURL == d.RelayURL && cur.PushKey == d.PushKey && cur.Topic == d.Topic && cur.APNSEnv == d.APNSEnv
+	return ok && samePushTarget(cur, d)
 }
 
 func (p *Pusher) device(id string) (Device, bool) {
