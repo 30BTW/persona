@@ -7,7 +7,17 @@ import type { ForwardChat, ForwardPick } from "../../lib/forward";
 import type { ShareImageSelectionSource, ShareImageSource } from "../../lib/share-image";
 import { SHARE_REDACT_TERMS_KEY } from "../../lib/share-redact";
 import type { Item, Session } from "../../lib/types";
-import { disposeShareImageHost, ExportImage, keep, WIDTH_PRESETS } from "./ExportImage";
+import {
+  clampShareWidth,
+  computeStageScale,
+  disposeShareImageHost,
+  ExportImage,
+  keep,
+  MIN_SHARE_WIDTH,
+  SHARE_WIDTH_SLIDER_MAX,
+  sheetMetrics,
+  WIDTH_PRESETS,
+} from "./ExportImage";
 import { loadSharePrefs, saveSharePrefs, SHARE_IMAGE_PREFS_KEY } from "./share-image-prefs";
 import { openShareImage, openShareMessage, openShareSelection } from "./share-image";
 
@@ -180,7 +190,7 @@ describe("Share-Image Studio UI (#26357)", () => {
 
     const sheet = document.querySelector<HTMLElement>("[data-export-sheet]")!;
     expect(sheet).not.toBeNull();
-    expect(sheet.dataset.exportWidth).toBe(String(WIDTH_PRESETS.narrow));
+    expect(sheet.dataset.exportWidth).toBe(String(WIDTH_PRESETS.mobile));
     expect(sheet.dataset.exportFramed).toBe("true");
     expect(sheet.dataset.surface).toBe("mist");
     expect(sheet.dataset.exportTheme).toBe("light");
@@ -261,7 +271,9 @@ describe("Share-Image Studio UI (#26357)", () => {
     act(() => document.querySelector<HTMLButtonElement>('[data-surface-option="aurora"]')!.click());
     expect(sheet.dataset.surface).toBe("aurora");
 
-    // Width 390 -> 640
+    // Width presets: 390 (mobile) -> 640 (standard) -> 840 (wide)
+    act(() => document.querySelector<HTMLButtonElement>('[data-width-option="standard"]')!.click());
+    expect(sheet.dataset.exportWidth).toBe(String(WIDTH_PRESETS.standard));
     act(() => document.querySelector<HTMLButtonElement>('[data-width-option="wide"]')!.click());
     expect(sheet.dataset.exportWidth).toBe(String(WIDTH_PRESETS.wide));
 
@@ -453,7 +465,7 @@ describe("Share-Image Studio UI (#26357)", () => {
     act(() => document.querySelector<HTMLButtonElement>('[data-wm-strength="strong"]')!.click());
     act(() => document.querySelector<HTMLButtonElement>('[data-surface-option="aurora"]')!.click());
     act(() => document.querySelector<HTMLButtonElement>('[data-theme-option="dark"]')!.click());
-    act(() => document.querySelector<HTMLButtonElement>('[data-width-option="wide"]')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[data-width-option="standard"]')!.click());
     act(() => document.querySelector<HTMLButtonElement>('[data-paging-option="single"]')!.click());
     act(() => document.querySelector<HTMLButtonElement>('.share-stage-tools-right [data-c="violet"]')!.click());
     act(() => document.querySelector<HTMLButtonElement>('.share-stage-tools-right [data-hl-style="underline"]')!.click());
@@ -537,6 +549,8 @@ describe("Share-Image Studio UI (#26357)", () => {
       <div data-html-card-actions><span>Bar</span></div>
       <div class="share-live-brush-overlay"></div>
       <div data-share-page-break>Break</div>
+      <div data-share-resize-handle="right"><span class="share-resize-grip"></span></div>
+      <div data-share-resize-badge>840px</div>
       <p>Kept text</p>
     `;
     expect(keep(wrapper.querySelector("[data-code-bar] span")!)).toBe(true);
@@ -546,7 +560,202 @@ describe("Share-Image Studio UI (#26357)", () => {
     expect(keep(wrapper.querySelector("[data-html-card-actions]")!)).toBe(false);
     expect(keep(wrapper.querySelector(".share-live-brush-overlay")!)).toBe(false);
     expect(keep(wrapper.querySelector("[data-share-page-break]")!)).toBe(false);
+    expect(keep(wrapper.querySelector("[data-share-resize-handle]")!)).toBe(false);
+    expect(keep(wrapper.querySelector("[data-share-resize-badge]")!)).toBe(false);
     expect(keep(wrapper.querySelector("p")!)).toBe(true);
+  });
+
+  it("supports 3 width presets, uncapped free-form width input (e.g. 1400px / 1800px), slider sync, lower-bound floor, and legacy narrow/wide migration", async () => {
+    // Legacy preference migration: widthMode "narrow" -> 390, "wide" -> 640
+    localStorage.setItem(SHARE_IMAGE_PREFS_KEY, JSON.stringify({ widthMode: "narrow" }));
+    expect(loadSharePrefs().canvasWidth).toBe(390);
+    localStorage.setItem(SHARE_IMAGE_PREFS_KEY, JSON.stringify({ widthMode: "wide" }));
+    expect(loadSharePrefs().canvasWidth).toBe(640);
+    // Exact numeric width (including ultra-wide > 1000px) persists uncapped; below floor clamps to MIN_SHARE_WIDTH
+    localStorage.setItem(SHARE_IMAGE_PREFS_KEY, JSON.stringify({ canvasWidth: 1600 }));
+    expect(loadSharePrefs().canvasWidth).toBe(1600);
+    localStorage.setItem(SHARE_IMAGE_PREFS_KEY, JSON.stringify({ canvasWidth: 180 }));
+    expect(loadSharePrefs().canvasWidth).toBe(MIN_SHARE_WIDTH);
+    localStorage.clear();
+
+    act(() => root.render(<ExportImage source={defaultSource} onClose={() => {}} />));
+    await flushStudio();
+
+    const sheet = () => document.querySelector<HTMLElement>("[data-export-sheet]")!;
+    const slider = () => document.querySelector<HTMLInputElement>("[data-width-slider]")!;
+    const input = () => document.querySelector<HTMLInputElement>("[data-width-input]")!;
+
+    expect(sheet().dataset.exportWidth).toBe("390");
+    expect(input().value).toBe("390");
+    expect(input().getAttribute("max")).toBeNull();
+
+    // 3 presets: 390 / 640 / 840
+    act(() => document.querySelector<HTMLButtonElement>('[data-width-option="standard"]')!.click());
+    expect(sheet().dataset.exportWidth).toBe("640");
+    expect(input().value).toBe("640");
+    act(() => document.querySelector<HTMLButtonElement>('[data-width-option="wide"]')!.click());
+    expect(sheet().dataset.exportWidth).toBe("840");
+    expect(input().value).toBe("840");
+
+    // Slider updates width and input
+    act(() => setInputValue(slider(), "960"));
+    expect(sheet().dataset.exportWidth).toBe("960");
+    expect(input().value).toBe("960");
+
+    // Uncapped free-form numeric width (1400px, 1800px) applies live without artificial 1000px cap
+    act(() => setInputValue(input(), "14"));
+    // Intermediate sub-floor typing does not prematurely overwrite the draft or clamp width
+    expect(input().value).toBe("14");
+    expect(sheet().dataset.exportWidth).toBe("960");
+
+    act(() => setInputValue(input(), "1400"));
+    expect(sheet().dataset.exportWidth).toBe("1400");
+    expect(sheet().style.width).toBe("1400px");
+    // Slider thumb pins cleanly at its max while canvasWidth stays 1400
+    expect(Number(slider().value)).toBe(SHARE_WIDTH_SLIDER_MAX);
+    expect(loadSharePrefs().canvasWidth).toBe(1400);
+
+    act(() => setInputValue(input(), "1800"));
+    expect(sheet().dataset.exportWidth).toBe("1800");
+    expect(loadSharePrefs().canvasWidth).toBe(1800);
+
+    // Sub-floor value clamps cleanly to MIN_SHARE_WIDTH (320) on blur
+    act(() => {
+      input().focus();
+      setInputValue(input(), "200");
+      input().blur();
+    });
+    expect(sheet().dataset.exportWidth).toBe(String(MIN_SHARE_WIDTH));
+    expect(input().value).toBe(String(MIN_SHARE_WIDTH));
+    expect(loadSharePrefs().canvasWidth).toBe(MIN_SHARE_WIDTH);
+
+    // Pressing Enter also commits and clamps sub-floor input
+    act(() => {
+      input().focus();
+      setInputValue(input(), "150");
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(sheet().dataset.exportWidth).toBe(String(MIN_SHARE_WIDTH));
+    expect(input().value).toBe(String(MIN_SHARE_WIDTH));
+
+    // Reset restores default 390px and clears persisted width
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Reset defaults"]')!.click());
+    expect(sheet().dataset.exportWidth).toBe("390");
+    expect(input().value).toBe("390");
+    expect(localStorage.getItem(SHARE_IMAGE_PREFS_KEY)).toBeNull();
+  });
+
+  it("supports stage-edge drag resizing with live width badge, keyboard stepping, fit-to-stage scaling, and true-width PNG export", async () => {
+    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-export-preview")) return 840;
+      return 0;
+    });
+    const origGetComputedStyle = window.getComputedStyle;
+    const csSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      const base = origGetComputedStyle.call(window, el);
+      if (el instanceof HTMLElement && el.hasAttribute("data-export-preview")) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === "paddingLeft" || prop === "paddingRight") return "28px";
+            const value = Reflect.get(target, prop);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return base;
+    });
+
+    try {
+      act(() => root.render(<ExportImage source={defaultSource} onClose={() => {}} />));
+      await flushStudio();
+
+      const sheet = () => document.querySelector<HTMLElement>("[data-export-sheet]")!;
+      const metaPill = () => document.querySelector<HTMLElement>("[data-share-meta-pill]")!;
+      const rightHandle = () => document.querySelector<HTMLElement>('[data-share-resize-handle="right"]')!;
+      const frame = () => document.querySelector<HTMLElement>("[data-share-canvas-frame]")!;
+      const scaleBox = () => document.querySelector<HTMLElement>("[data-share-scale-box]")!;
+
+      // At 390px inside 784px available stage width: unscaled (100%)
+      expect(metaPill().textContent).toContain("390px · Light");
+      expect(metaPill().textContent).not.toContain("%");
+
+      // Drag right edge handle +225px -> +450px total width (centered symmetry) = 840px
+      act(() => {
+        rightHandle().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }));
+      });
+      expect(document.querySelector("[data-share-resize-badge]")?.textContent).toContain("390px");
+
+      act(() => {
+        window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 725 }));
+      });
+      expect(sheet().dataset.exportWidth).toBe("840");
+      expect(document.querySelector("[data-share-resize-badge]")?.textContent).toContain("840px");
+
+      act(() => {
+        window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 725 }));
+      });
+      expect(document.querySelector("[data-share-resize-badge]")).toBeNull();
+      expect(loadSharePrefs().canvasWidth).toBe(840);
+
+      // Keyboard ArrowRight + Shift steps by +50px
+      act(() => {
+        rightHandle().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+      });
+      expect(sheet().dataset.exportWidth).toBe("890");
+
+      // Enter ultra-wide 1400px: stageInnerWidth = 840 - 56 = 784 -> 784 / 1400 = 0.56 (56%)
+      const input = document.querySelector<HTMLInputElement>("[data-width-input]")!;
+      act(() => setInputValue(input, "1400"));
+      expect(sheet().dataset.exportWidth).toBe("1400");
+      expect(metaPill().textContent).toContain("1400px (56%)");
+      expect(frame().dataset.previewScale).toBe("56");
+      expect(frame().style.width).toBe("784px");
+      expect(scaleBox().style.transform).toContain("scale(0.56)");
+
+      // Exporting PNG clones the sheet at true unscaled 1400px with no resize handle or badge inside
+      let capturedNodeWidth = "";
+      let capturedHasHandle = false;
+      toBlobMock.mockImplementationOnce(async (node: HTMLElement) => {
+        capturedNodeWidth = node.style.width;
+        capturedHasHandle = Boolean(node.querySelector("[data-share-resize-handle], [data-share-resize-badge]"));
+        return new Blob(["png-1400"], { type: "image/png" });
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="export-download"]')!.click();
+      });
+      await flushStudio(() => capturedNodeWidth !== "");
+      expect(capturedNodeWidth).toBe("1400px");
+      expect(capturedHasHandle).toBe(false);
+    } finally {
+      clientWidthSpy.mockRestore();
+      csSpy.mockRestore();
+    }
+  });
+
+  it("computes smooth continuous sheetMetrics and stage scale across arbitrary widths", () => {
+    expect(clampShareWidth(200)).toBe(MIN_SHARE_WIDTH);
+    expect(clampShareWidth(1400)).toBe(1400);
+    expect(clampShareWidth(2400)).toBe(2400);
+
+    const m390 = sheetMetrics(390, "mist");
+    const m640 = sheetMetrics(640, "mist");
+    const m840 = sheetMetrics(840, "mist");
+    const m1400 = sheetMetrics(1400, "mist");
+    const m1400Plain = sheetMetrics(1400, "plain");
+
+    expect(m390).toMatchObject({ canvasWidth: 390, outerPad: 22, cardPadX: 20, cardPadTop: 20, cardPadBottom: 16 });
+    expect(m640).toMatchObject({ canvasWidth: 640, outerPad: 28, cardPadX: 26, cardPadTop: 24, cardPadBottom: 18 });
+    expect(m840.outerPad).toBeGreaterThan(m640.outerPad);
+    expect(m840.contentWidth).toBe(840 - m840.outerPad * 2 - m840.cardPadX * 2);
+    expect(m1400.canvasWidth).toBe(1400);
+    expect(m1400.contentWidth).toBeGreaterThan(1200);
+    expect(m1400Plain.outerPad).toBe(0);
+    expect(m1400Plain.contentWidth).toBe(1400 - m1400Plain.cardPadX * 2);
+
+    expect(computeStageScale(390, 800)).toBe(1);
+    expect(computeStageScale(840, 840)).toBe(1);
+    expect(computeStageScale(1400, 784)).toBeCloseTo(0.56, 4);
+    expect(computeStageScale(1400, 0)).toBe(1);
   });
 });
 

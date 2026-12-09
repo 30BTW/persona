@@ -116,11 +116,13 @@ describe("Copy and Export image's text and pages (lib/pick-export.ts)", () => {
     expect(tall.map((s) => [s.from, s.to])).toEqual([[0, 400], [400, 800], [800, 1000]]);
   });
 
-  it("keeps a page within the canvas's pixels and memory", () => {
-    const h = pageHeight(390, 3);
-    expect(h * 3).toBeLessThanOrEqual(16_000);
-    expect(390 * 3 * h * 3 * 4).toBeLessThanOrEqual(64 * 1024 * 1024);
-    expect(pageHeight(390, 2) * 2).toBeLessThanOrEqual(16_000);
+  it("keeps a page within the canvas's pixels and memory across narrow, wide, and ultra-wide widths", () => {
+    for (const [w, scale] of [[390, 3], [390, 2], [640, 2], [840, 2], [1400, 2], [2000, 2], [2000, 3]] as const) {
+      const h = pageHeight(w, scale);
+      expect(h).toBeGreaterThan(0);
+      expect(h * scale).toBeLessThanOrEqual(16_000);
+      expect(w * scale * h * scale * 4).toBeLessThanOrEqual(64 * 1024 * 1024);
+    }
   });
 
   it("says the day, or the days, and who answers", () => {

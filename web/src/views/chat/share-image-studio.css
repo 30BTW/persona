@@ -22,7 +22,7 @@
   --studio-primary-ink: var(--surface);
   --studio-ease: cubic-bezier(0.22, 1, 0.36, 1);
   width: 100%;
-  max-width: 1090px;
+  max-width: min(1280px, calc(100vw - 48px));
   height: min(760px, calc(100dvh - 40px));
   background: var(--surface);
   border: 1px solid var(--line-strong);
@@ -182,11 +182,86 @@
 
 .share-stage-scroll {
   flex: 1;
-  overflow: auto;
-  padding: 28px 24px 36px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 28px 28px 36px;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.share-stage-canvas-frame {
+  position: relative;
+  flex-shrink: 0;
+}
+.share-stage-canvas-frame.is-resizing {
+  user-select: none;
+}
+.share-stage-scale-box {
+  transform-origin: top left;
+}
+
+/* ── Stage-edge drag resize handles & live pixel-width badge ── */
+.share-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.share-resize-handle.is-right { right: -16px; }
+.share-resize-handle.is-left { left: -16px; }
+.share-resize-grip {
+  width: 4px;
+  height: 48px;
+  max-height: 40%;
+  border-radius: 999px;
+  background: var(--ink-3);
+  opacity: 0;
+  transition: opacity 140ms var(--studio-ease), background 140ms var(--studio-ease), transform 140ms var(--studio-ease);
+}
+.share-stage-canvas-frame:hover .share-resize-grip {
+  opacity: 0.45;
+}
+.share-resize-handle:hover .share-resize-grip,
+.share-resize-handle:focus-visible .share-resize-grip,
+.share-resize-handle[data-dragging="true"] .share-resize-grip {
+  opacity: 1;
+  background: var(--ink);
+  transform: scaleY(1.08);
+}
+.share-resize-handle:focus-visible .share-resize-grip {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+.share-resize-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 8;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--studio-primary);
+  color: var(--studio-primary-ink);
+  font-size: var(--text-submeta);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-raised);
+  white-space: nowrap;
+}
+.share-resize-badge-scale {
+  opacity: 0.74;
+  font-weight: 500;
 }
 
 /* ── Export sheet & 4 dual-theme surfaces ── */
@@ -230,18 +305,18 @@
   --hl-violet-line: color-mix(in oklab, color-mix(in oklch, var(--mark-red) 27%, var(--mark-blue)) 98%, var(--mark-black));
 
   width: 390px;
-  max-width: 100%;
+  max-width: none;
+  flex-shrink: 0;
   border-radius: 20px;
-  padding: 22px;
+  padding: var(--share-outer-pad, 22px);
   background: var(--c-canvas);
   color: var(--c-ink-1);
   box-shadow: 0 20px 50px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.09);
   transition: width 200ms var(--studio-ease), padding 160ms var(--studio-ease), background 180ms var(--studio-ease);
   user-select: text;
 }
-.share-export-sheet.wide {
-  width: 640px;
-  padding: 28px;
+.share-export-sheet.is-resizing {
+  transition: none;
 }
 .share-export-sheet[data-surface="plain"] {
   padding: 0;
@@ -315,11 +390,8 @@
   background: var(--c-card);
   border: 1px solid var(--c-card-border);
   border-radius: 14px;
-  padding: 20px 20px 16px;
+  padding: var(--share-card-pad-top, 20px) var(--share-card-pad-x, 20px) var(--share-card-pad-bottom, 16px);
   box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.14);
-}
-.share-export-sheet.wide .share-export-card {
-  padding: 24px 26px 18px;
 }
 .share-export-sheet[data-surface="plain"] .share-export-card {
   border: none;
@@ -354,7 +426,7 @@
   padding: 24px;
 }
 .share-wm-center-text {
-  font-size: 2rem;
+  font-size: var(--share-wm-center-size, 2rem);
   font-weight: 700;
   letter-spacing: 0.14em;
   transform: rotate(-22deg);
@@ -364,9 +436,6 @@
   line-height: 1.25;
   max-width: 92%;
   word-break: break-word;
-}
-.share-export-sheet.wide .share-wm-center-text {
-  font-size: 2.75rem;
 }
 .share-wm-layer.center.strong .share-wm-center-text {
   opacity: 0.18;
@@ -1023,10 +1092,116 @@
   align-items: center;
   gap: 10px;
 }
+.share-ctrl-row.align-start {
+  align-items: start;
+}
+.share-ctrl-row.align-start .share-ctrl-name {
+  padding-top: 6px;
+}
 .share-ctrl-name {
   font-size: var(--text-label);
   color: var(--ink-2);
   white-space: nowrap;
+}
+.share-width-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.share-width-free-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.share-width-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+.share-width-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+.share-width-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  box-shadow: var(--shadow-btn);
+  transition: transform 120ms var(--studio-ease);
+}
+.share-width-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+.share-width-slider:focus-visible {
+  outline: none;
+}
+.share-width-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-btn);
+}
+.share-width-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+.share-width-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  box-shadow: var(--shadow-btn);
+}
+.share-width-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  width: 76px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  padding-right: 7px;
+  transition: border-color 120ms var(--studio-ease);
+}
+.share-width-input-wrap:focus-within {
+  border-color: var(--line-strong);
+}
+.share-width-number {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding: 4px 3px 4px 6px;
+  outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.share-width-number::-webkit-outer-spin-button,
+.share-width-number::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.share-width-unit {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+  user-select: none;
+  flex-shrink: 0;
 }
 
 /* ── Panel footer ── */
@@ -1188,6 +1363,9 @@
   .share-studio-backdrop,
   .share-studio-modal,
   .share-export-sheet,
+  .share-resize-grip,
+  .share-width-slider::-webkit-slider-thumb,
+  .share-width-input-wrap,
   .share-tool-seg button,
   .share-seg-btn,
   .share-chip,

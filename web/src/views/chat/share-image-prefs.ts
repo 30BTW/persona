@@ -4,8 +4,27 @@
 import { removeStoredValue, storedValue, storeValue } from "../../lib/compatibility";
 import { SHARE_REDACT_TERMS_KEY, type RedactMode } from "../../lib/share-redact";
 
+export type ShareWidthPreset = "mobile" | "standard" | "wide";
+/** Legacy two-option width mode kept for backward-compatible localStorage migration. */
 export type ShareWidthMode = "narrow" | "wide";
 export type ShareThemeMode = "auto" | "light" | "dark";
+
+export const MIN_SHARE_WIDTH = 320;
+export const DEFAULT_SHARE_WIDTH = 390;
+export const SHARE_WIDTH_SLIDER_MIN = 320;
+export const SHARE_WIDTH_SLIDER_MAX = 1200;
+
+export const SHARE_WIDTH_PRESETS: Record<ShareWidthPreset, number> = {
+  mobile: 390,
+  standard: 640,
+  wide: 840,
+};
+
+/** Clamps a card width to the safe lower bound (`>= 320px`) with no artificial upper cap. */
+export function clampShareWidth(width: number, fallback = DEFAULT_SHARE_WIDTH): number {
+  if (!Number.isFinite(width)) return fallback;
+  return Math.max(MIN_SHARE_WIDTH, Math.round(width));
+}
 export type ShareSurface = "plain" | "mist" | "paper" | "aurora";
 export type SharePagingMode = "auto" | "single";
 export type ShareFooterLayout = "left" | "outer" | "center" | "split";
@@ -41,7 +60,7 @@ export interface ShareStudioPrefs {
   watermarkStrength: ShareWatermarkStrength;
   surface: ShareSurface;
   themeMode: ShareThemeMode;
-  widthMode: ShareWidthMode;
+  canvasWidth: number;
   paging: SharePagingMode;
   hlColor: ShareHighlightColor;
   hlStyle: ShareHighlightStyle;
@@ -64,7 +83,7 @@ export const DEFAULT_SHARE_PREFS: ShareStudioPrefs = {
   watermarkStrength: "soft",
   surface: "mist",
   themeMode: "auto",
-  widthMode: "narrow",
+  canvasWidth: DEFAULT_SHARE_WIDTH,
   paging: "auto",
   hlColor: "amber",
   hlStyle: "fill",
@@ -74,7 +93,6 @@ export const DEFAULT_SHARE_PREFS: ShareStudioPrefs = {
 const MODES = new Set<RedactMode>(["off", "redact", "mask-solid", "mask-mosaic"]);
 const SURFACES = new Set<ShareSurface>(["plain", "mist", "paper", "aurora"]);
 const THEMES = new Set<ShareThemeMode>(["auto", "light", "dark"]);
-const WIDTHS = new Set<ShareWidthMode>(["narrow", "wide"]);
 const PAGINGS = new Set<SharePagingMode>(["auto", "single"]);
 const FOOTER_LAYOUTS = new Set<ShareFooterLayout>(["left", "outer", "center", "split"]);
 const WM_STYLES = new Set<ShareWatermarkStyle>(["tiled", "center", "corner", "ribbon"]);
@@ -99,6 +117,15 @@ function asString(value: unknown, fallback: string, maxLen: number): string {
 
 function asEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>, fallback: T): T {
   return typeof value === "string" && allowed.has(value as T) ? (value as T) : fallback;
+}
+
+function resolveCanvasWidth(obj: Record<string, unknown>, fallback: number): number {
+  if (typeof obj.canvasWidth === "number" && Number.isFinite(obj.canvasWidth) && obj.canvasWidth > 0) {
+    return clampShareWidth(obj.canvasWidth, fallback);
+  }
+  if (obj.widthMode === "wide") return SHARE_WIDTH_PRESETS.standard;
+  if (obj.widthMode === "narrow") return SHARE_WIDTH_PRESETS.mobile;
+  return fallback;
 }
 
 export function loadSharePrefs(store?: Storage): ShareStudioPrefs {
@@ -135,7 +162,7 @@ export function loadSharePrefs(store?: Storage): ShareStudioPrefs {
       watermarkStrength: asEnum(obj.watermarkStrength, WM_STRENGTHS, base.watermarkStrength),
       surface: asEnum(obj.surface, SURFACES, base.surface),
       themeMode: asEnum(obj.themeMode, THEMES, base.themeMode),
-      widthMode: asEnum(obj.widthMode, WIDTHS, base.widthMode),
+      canvasWidth: resolveCanvasWidth(obj, base.canvasWidth),
       paging: asEnum(obj.paging, PAGINGS, base.paging),
       hlColor: asEnum(obj.hlColor, HL_COLORS, base.hlColor),
       hlStyle: asEnum(obj.hlStyle, HL_STYLES, base.hlStyle),
