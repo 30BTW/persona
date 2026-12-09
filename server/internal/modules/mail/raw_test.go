@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/emersion/go-imap/v2"
@@ -125,5 +128,204 @@ func TestGmailSearchSortsAndDeduplicatesUIDsForPagination(t *testing.T) {
 	}
 	if len(page3.Messages) != 1 || page3.Messages[0].UID != 1 || page3.HasMore {
 		t.Fatalf("page3 = %+v, want UIDs [1], HasMore=false", page3)
+	}
+}
+
+func TestGmailSearchEncodesUTF7MailboxAndUTF8LiteralQuery(t *testing.T) {
+	ctx := context.Background()
+
+	type recorded struct {
+		selectArg  string
+		searchHead string
+		searchBody string
+		searchTail string
+	}
+
+	startStrictServer := func(t *testing.T, rejectSearch bool, uids []imap.UID) (int, *sync.Mutex, *[]recorded) {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { ln.Close() })
+
+		var mu sync.Mutex
+		var recs []recorded
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					_, _ = io.WriteString(c, "* OK Gimap ready\r\n")
+					br := bufio.NewReader(c)
+					var rec recorded
+					for {
+						line, err := br.ReadString('\n')
+						if err != nil {
+							return
+						}
+						line = strings.TrimRight(line, "\r\n")
+						tag, cmd, ok := strings.Cut(line, " ")
+						if !ok {
+							continue
+						}
+						// RFC 3501 commands without UTF8=ACCEPT must be 7-bit ASCII on the command line.
+						hasNonASCII := false
+						for i := 0; i < len(cmd); i++ {
+							if cmd[i] >= 0x80 {
+								hasNonASCII = true
+								break
+							}
+						}
+						if hasNonASCII {
+							_, _ = io.WriteString(c, tag+" BAD non-ASCII byte in command line\r\n")
+							continue
+						}
+						switch {
+						case strings.HasPrefix(cmd, "LOGIN "):
+							_, _ = io.WriteString(c, tag+" OK logged in\r\n")
+						case strings.HasPrefix(cmd, "SELECT "):
+							arg := strings.TrimPrefix(cmd, "SELECT ")
+							rec.selectArg = arg
+							_, _ = io.WriteString(c, tag+" OK [READ-WRITE] selected\r\n")
+						case strings.HasPrefix(cmd, "UID SEARCH "):
+							if rejectSearch {
+								_, _ = io.WriteString(c, tag+" NO [BADCHARSET (US-ASCII)] charset unsupported\r\n")
+								continue
+							}
+							rec.searchHead = cmd
+							if open := strings.LastIndexByte(cmd, '{'); open >= 0 && strings.HasSuffix(cmd, "}") {
+								n, err := strconv.Atoi(cmd[open+1 : len(cmd)-1])
+								if err != nil || n < 0 {
+									_, _ = io.WriteString(c, tag+" BAD invalid literal length\r\n")
+									continue
+								}
+								_, _ = io.WriteString(c, "+ go ahead\r\n")
+								buf := make([]byte, n)
+								if _, err := io.ReadFull(br, buf); err != nil {
+									return
+								}
+								tail, err := br.ReadString('\n')
+								if err != nil {
+									return
+								}
+								rec.searchBody = string(buf)
+								rec.searchTail = strings.TrimRight(tail, "\r\n")
+							}
+							mu.Lock()
+							recs = append(recs, rec)
+							mu.Unlock()
+							if len(uids) > 0 {
+								var parts []string
+								for _, u := range uids {
+									parts = append(parts, strconv.FormatUint(uint64(u), 10))
+								}
+								_, _ = io.WriteString(c, "* SEARCH "+strings.Join(parts, " ")+"\r\n")
+							}
+							_, _ = io.WriteString(c, tag+" OK SEARCH completed\r\n")
+						default:
+							_, _ = io.WriteString(c, tag+" BAD unknown command\r\n")
+						}
+					}
+				}(conn)
+			}
+		}()
+		return ln.Addr().(*net.TCPAddr).Port, &mu, &recs
+	}
+
+	s, err := New(t.TempDir(), newMemRecords())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	port, mu, recs := startStrictServer(t, false, []imap.UID{9, 4})
+	acct := &MailAccount{
+		ID:           "acc_gmail_utf8",
+		Email:        "me@example.com",
+		Username:     "me@example.com",
+		Password:     "secret",
+		Provider:     ProviderGmail,
+		Auth:         AuthPassword,
+		IMAPHost:     "127.0.0.1",
+		IMAPPort:     port,
+		IMAPSecurity: "none",
+	}
+
+	cases := []struct {
+		name       string
+		mailbox    string
+		wantSelect string
+		query      string
+		beforeUID  uint32
+	}{
+		{
+			name:       "ampersand mailbox and UTF-8 query",
+			mailbox:    "R&D",
+			wantSelect: `"R&-D"`,
+			query:      "from:alice@example.com 发票",
+		},
+		{
+			name:       "RFC 3501 modified UTF-7 vector with beforeUID",
+			mailbox:    "~peter/mail/台北/日本語",
+			wantSelect: `"~peter/mail/&U,BTFw-/&ZeVnLIqe-"`,
+			query:      "会议纪要",
+			beforeUID:  8,
+		},
+		{
+			name:       "Gmail CJK label and emoji query",
+			mailbox:    "[Gmail]/已发送邮件",
+			wantSelect: `"[Gmail]/&XfJT0ZABkK5O9g-"`,
+			query:      "subject:报告 📎",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			*recs = nil
+			mu.Unlock()
+
+			uids, err := s.gmailSearch(ctx, acct, tc.mailbox, tc.query, tc.beforeUID)
+			if err != nil {
+				t.Fatalf("gmailSearch(%q, %q): %v", tc.mailbox, tc.query, err)
+			}
+			if !slices.Equal(uids, []imap.UID{4, 9}) {
+				t.Fatalf("uids = %v, want [4 9]", uids)
+			}
+
+			mu.Lock()
+			got := slices.Clone(*recs)
+			mu.Unlock()
+			if len(got) != 1 {
+				t.Fatalf("recorded %d searches, want 1", len(got))
+			}
+			if got[0].selectArg != tc.wantSelect {
+				t.Fatalf("SELECT arg = %s, want %s", got[0].selectArg, tc.wantSelect)
+			}
+			if !strings.Contains(got[0].searchHead, "CHARSET UTF-8") {
+				t.Fatalf("search head %q missing CHARSET UTF-8", got[0].searchHead)
+			}
+			if got[0].searchBody != tc.query {
+				t.Fatalf("literal query = %q, want %q", got[0].searchBody, tc.query)
+			}
+			if tc.beforeUID > 1 {
+				wantRange := fmt.Sprintf("UID 1:%d", tc.beforeUID-1)
+				if !strings.Contains(got[0].searchHead, wantRange) && !strings.Contains(got[0].searchTail, wantRange) {
+					t.Fatalf("beforeUID range %q missing from head %q / tail %q", wantRange, got[0].searchHead, got[0].searchTail)
+				}
+			}
+		})
+	}
+
+	// Early tagged NO before literal continuation must return the server error cleanly without hanging.
+	rejectPort, _, _ := startStrictServer(t, true, nil)
+	rejectAcct := *acct
+	rejectAcct.IMAPPort = rejectPort
+	if _, err := s.gmailSearch(ctx, &rejectAcct, "INBOX", "发票", 0); err == nil || !strings.Contains(err.Error(), "BADCHARSET") {
+		t.Fatalf("early rejection err = %v, want BADCHARSET error", err)
 	}
 }

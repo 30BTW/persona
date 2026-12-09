@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/emersion/go-imap/v2"
 )
@@ -40,14 +42,25 @@ func (s *Service) gmailSearch(ctx context.Context, a *MailAccount, mailbox, quer
 	if err := raw.login(ctx, a, token); err != nil {
 		return nil, err
 	}
-	if _, err := raw.command(ctx, "SELECT "+quoteIMAP(mailbox)); err != nil {
+	if _, err := raw.command(ctx, "SELECT "+quoteIMAP(encodeIMAPUTF7(mailbox))); err != nil {
 		return nil, err
 	}
-	criteria := "X-GM-RAW " + quoteIMAP(query)
-	if beforeUID > 1 {
-		criteria += fmt.Sprintf(" UID 1:%d", beforeUID-1)
+	var lines []string
+	if needsIMAPUTF8Literal(query) {
+		lit := strings.ReplaceAll(query, "\x00", "")
+		head := "UID SEARCH CHARSET UTF-8"
+		if beforeUID > 1 {
+			head += fmt.Sprintf(" UID 1:%d", beforeUID-1)
+		}
+		head += fmt.Sprintf(" X-GM-RAW {%d}", len(lit))
+		lines, err = raw.commandWithLiteral(ctx, head, lit)
+	} else {
+		criteria := "X-GM-RAW " + quoteIMAP(query)
+		if beforeUID > 1 {
+			criteria += fmt.Sprintf(" UID 1:%d", beforeUID-1)
+		}
+		lines, err = raw.command(ctx, "UID SEARCH "+criteria)
 	}
-	lines, err := raw.command(ctx, "UID SEARCH "+criteria)
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +142,17 @@ func (rc *rawConn) readLine(ctx context.Context) (string, error) {
 // command sends one command and returns its untagged response lines, or an
 // error built from the tagged NO/BAD response.
 func (rc *rawConn) command(ctx context.Context, cmd string) ([]string, error) {
+	return rc.execCommand(ctx, cmd, nil)
+}
+
+// commandWithLiteral sends a command ending in a synchronizing literal ({<n>}),
+// writes literal bytes after the server's '+' continuation response, and returns
+// the untagged response lines.
+func (rc *rawConn) commandWithLiteral(ctx context.Context, head, literal string) ([]string, error) {
+	return rc.execCommand(ctx, head, &literal)
+}
+
+func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string) ([]string, error) {
 	rc.tag++
 	tag := fmt.Sprintf("J%d", rc.tag)
 	if d, ok := ctx.Deadline(); ok {
@@ -138,6 +162,7 @@ func (rc *rawConn) command(ctx context.Context, cmd string) ([]string, error) {
 		return nil, err
 	}
 	var lines []string
+	literalSent := false
 	for {
 		line, err := rc.readLine(ctx)
 		if err != nil {
@@ -151,6 +176,16 @@ func (rc *rawConn) command(ctx context.Context, cmd string) ([]string, error) {
 			return lines, errors.New("imap: " + rest)
 		}
 		if strings.HasPrefix(line, "+") {
+			if literal != nil && !literalSent {
+				if d, ok := ctx.Deadline(); ok {
+					rc.conn.SetWriteDeadline(d)
+				}
+				if _, err := io.WriteString(rc.conn, *literal+"\r\n"); err != nil {
+					return nil, err
+				}
+				literalSent = true
+				continue
+			}
 			// Unexpected continuation: abort it so the session can continue.
 			if _, err := io.WriteString(rc.conn, "\r\n"); err != nil {
 				return nil, err
@@ -159,6 +194,54 @@ func (rc *rawConn) command(ctx context.Context, cmd string) ([]string, error) {
 		}
 		lines = append(lines, line)
 	}
+}
+
+var imapUTF7Base64 = base64.NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,").WithPadding(base64.NoPadding)
+
+// encodeIMAPUTF7 encodes a mailbox name using RFC 3501 section 5.1.3 modified UTF-7.
+func encodeIMAPUTF7(src string) string {
+	var sb strings.Builder
+	sb.Grow(len(src))
+	for i := 0; i < len(src); {
+		ch := src[i]
+		if ch >= 0x20 && ch <= 0x7e {
+			sb.WriteByte(ch)
+			if ch == '&' {
+				sb.WriteByte('-')
+			}
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(src) && (src[i] < 0x20 || src[i] > 0x7e) {
+			i++
+		}
+		seg := src[start:i]
+		buf := make([]byte, 0, len(seg)*2)
+		for len(seg) > 0 {
+			r, size := utf8.DecodeRuneInString(seg)
+			seg = seg[size:]
+			if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
+				buf = append(buf, byte(r1>>8), byte(r1), byte(r2>>8), byte(r2))
+			} else {
+				buf = append(buf, byte(r>>8), byte(r))
+			}
+		}
+		sb.WriteByte('&')
+		sb.WriteString(imapUTF7Base64.EncodeToString(buf))
+		sb.WriteByte('-')
+	}
+	return sb.String()
+}
+
+func needsIMAPUTF8Literal(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 || s[i] == '\r' || s[i] == '\n' || s[i] == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (rc *rawConn) login(ctx context.Context, a *MailAccount, token string) error {
