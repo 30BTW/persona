@@ -170,6 +170,8 @@ describe("ExtensionNavPage assistant-switch isolation", () => {
     await act(async () => root.render(<ExtensionNavPage extension="example-app" ui="detail" onToggleSidebar={() => {}} />));
     await flush();
     expect(host.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(host.querySelector("[data-extension-page-container]")!.className).toContain("max-w-[880px]");
+    expect(host.querySelector("[data-extension-page-container]")!.getAttribute("data-extension-page-layout")).toBe("reading");
     expect(calls.map((c) => c.path)).not.toContain("/api/v1/extensions/example-app/-/ui/detail");
     act(() => (host.querySelector('[data-testid="ext-web-fallback-btn"]') as HTMLButtonElement).click());
     expect(location.pathname).toBe("/extension/example-app/standard");

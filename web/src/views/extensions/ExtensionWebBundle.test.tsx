@@ -1121,4 +1121,116 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       reviewer: { provider: "launcher.openai-api", model: "gpt-5" },
     });
   });
+
+  it("signals full-viewport mode only while the authorized sandbox host is mounted and resets on revoke, hub revocation, and unmount (#27741)", async () => {
+    const passReceipt = {
+      receipt_id: "r-pass-full",
+      digest: DIGEST_V1,
+      revision: "fixture-revision-1",
+      verdict: "PASS" as const,
+      report: "Clean offline table.",
+      reviewed_at: "2026-12-09T10:00:00Z",
+    };
+    const pending = baseStatus({ state: "reviewed_pending_owner", receipt: passReceipt });
+    let grantSeq = 0;
+    let currentGrantId = "";
+    let resolvePayload!: (payload: WebBundlePayload) => void;
+    const onFullViewport = vi.fn();
+    const client: ExtensionWebBundleClient = {
+      getStatus: vi.fn(async () => pending),
+      startReview: vi.fn(async () => pending),
+      authorize: vi.fn(async () => {
+        currentGrantId = `active-grant-${++grantSeq}`;
+        return enabledStatus({ grant_id: currentGrantId, receipt: passReceipt });
+      }),
+      revoke: vi.fn(async () => pending),
+      loadBundle: vi.fn(() => new Promise<WebBundlePayload>((resolve) => { resolvePayload = resolve; })),
+      invokeAction: vi.fn(async () => ({ state: "complete" })),
+    };
+
+    mount(
+      <ExtensionWebBundleView
+        extensionId="steam"
+        pageId="mahjong-table"
+        manager="manager-example"
+        client={client}
+        onFullViewport={onFullViewport}
+      />,
+    );
+
+    // Loading state and Risk Card keep centered reading layout (full-viewport off).
+    expect(onFullViewport).toHaveBeenLastCalledWith(false);
+    await flushUi();
+    expect(container.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(onFullViewport).toHaveBeenLastCalledWith(false);
+
+    // Authorize transitions to payload loading (still full-viewport off until payload mounts host).
+    await clickAsync(byTestId("ext-web-authorize-btn"));
+    await flushUi();
+    expect(container.querySelector("[data-extension-web-host]")).toBeNull();
+    expect(onFullViewport).toHaveBeenLastCalledWith(false);
+
+    // Payload resolves -> host mounts -> full-viewport turns on, preserving compact chrome & isolation invariants.
+    await act(async () => {
+      resolvePayload(makePayload());
+      await Promise.resolve();
+    });
+    const hostEl = container.querySelector<HTMLElement>("[data-extension-web-host]")!;
+    const chromeEl = container.querySelector<HTMLElement>("[data-extension-web-chrome]")!;
+    const sandboxEl = container.querySelector<HTMLElement>("[data-extension-web-sandbox]")!;
+    const iframeEl = sandboxEl.querySelector("iframe")!;
+    expect(hostEl.className).toContain("flex-1");
+    expect(hostEl.className).toContain("min-h-0");
+    expect(chromeEl.className).toContain("py-1.5");
+    expect(chromeEl.contains(iframeEl)).toBe(false);
+    expect(sandboxEl.className).toContain("isolate");
+    expect(sandboxEl.className).toContain("z-0");
+    expect(iframeEl.getAttribute("sandbox")).toBe(FRAME_SANDBOX);
+    expect(iframeEl.className).toContain("flex-1");
+    expect(iframeEl.className).toContain("min-h-0");
+    expect(onFullViewport).toHaveBeenLastCalledWith(true);
+
+    // Revoking immediately restores full-viewport off and returns to Risk Card.
+    await clickAsync(byTestId("ext-web-revoke-btn"));
+    await flushUi();
+    expect(container.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(onFullViewport).toHaveBeenLastCalledWith(false);
+
+    // Re-authorize, mount payload, then simulate Hub revocation -> synchronously turns full-viewport off.
+    await clickAsync(byTestId("ext-web-authorize-btn"));
+    await flushUi();
+    await act(async () => {
+      resolvePayload(makePayload());
+      await Promise.resolve();
+    });
+    expect(onFullViewport).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      hubEvents.get(WEB_BUNDLE_GRANT_REVOKED)?.forEach((receive) =>
+        receive({ manager: "manager-example", grant_id: currentGrantId }),
+      );
+    });
+    expect(container.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(onFullViewport).toHaveBeenLastCalledWith(false);
+
+    // Unmounting while active also cleanly signals full-viewport off.
+    const unmountSignal = vi.fn();
+    const freshActive = enabledStatus({ grant_id: "active-grant-unmount", receipt: passReceipt });
+    const activeClient = clientFor(freshActive);
+    mount(
+      <ExtensionWebBundleView
+        extensionId="steam"
+        pageId="mahjong-table"
+        initialStatus={freshActive}
+        client={activeClient}
+        onFullViewport={unmountSignal}
+      />,
+    );
+    await flushUi();
+    expect(unmountSignal).toHaveBeenLastCalledWith(true);
+    act(() => {
+      root!.unmount();
+      root = null;
+    });
+    expect(unmountSignal).toHaveBeenLastCalledWith(false);
+  });
 });

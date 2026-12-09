@@ -196,9 +196,11 @@ type ExtensionUIProps = Parameters<typeof LegacyExtensionUI>[0] & {
    *  it again (lib/extension-view-cache.ts). */
   remember?: boolean;
   webBundlePlace?: Pick<UIPlace, "web_bundle" | "fallback_ui" | "icon" | "nav_icon_url">;
+  /** Called by a custom Web bundle page when its authorized sandbox host enters or leaves active full-viewport mode. */
+  onFullViewport?: (active: boolean) => void;
 };
 
-export function ExtensionUI({ client, manager, webBundlePlace, ...props }: ExtensionUIProps) {
+export function ExtensionUI({ client, manager, webBundlePlace, onFullViewport, ...props }: ExtensionUIProps) {
   const defaultId = useKnownDefault();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const explicit = client?.managerId ?? manager;
@@ -222,6 +224,7 @@ export function ExtensionUI({ client, manager, webBundlePlace, ...props }: Exten
             fallbackUi={webBundlePlace.fallback_ui}
             icon={webBundlePlace.icon}
             navIconUrl={webBundlePlace.nav_icon_url}
+            onFullViewport={onFullViewport}
             onSwitchToFallback={(page) => navigate(pageHref(props.extension, page))}
             onOpenReviewSession={(sid, mid) => { if (mid) navigate({ name: "session", mid, sid }); }}
           />

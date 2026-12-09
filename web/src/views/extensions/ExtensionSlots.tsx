@@ -114,7 +114,17 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   // scene, map) take the page's whole width; everything else stays a column
   const [wideAt, setWideAt] = useState<{ at: string; wide: boolean }>();
   const onWide = useCallback((next: boolean) => setWideAt({ at, wide: next }), [at]);
-  const wide = !!place?.web_bundle || (wideAt?.at === at && wideAt.wide);
+  const wide = wideAt?.at === at && wideAt.wide;
+  // an authorized custom Web bundle host fills the available workspace below the header; its risk card, loading, and
+  // error states stay in the centered reading column
+  const [fullViewportAt, setFullViewportAt] = useState<{ at: string; active: boolean }>();
+  const onFullViewport = useCallback((active: boolean) => {
+    setFullViewportAt((prev) => {
+      if (!active && prev && prev.at !== at) return prev;
+      return prev?.at === at && prev.active === active ? prev : { at, active };
+    });
+  }, [at]);
+  const fullViewport = fullViewportAt?.at === at && fullViewportAt.active;
   const missingView = (
     <div role="status">
       <Empty
@@ -150,8 +160,20 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
         <span className="flex-1" />
         <IconButton icon="retry" label={t("extensions-extensionslots.redraw")} onClick={() => setN((x) => x + 1)} />
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div data-extension-page-container className={cx("mx-auto flex flex-col px-4 py-6 sm:px-8", wide ? "max-w-[1680px]" : "max-w-[880px]")}>
+      <div
+        data-extension-page-viewport={fullViewport ? "full" : undefined}
+        className={cx("min-h-0 flex-1", fullViewport ? "flex flex-col overflow-hidden" : "overflow-y-auto")}
+      >
+        <div
+          data-extension-page-container
+          data-extension-page-layout={fullViewport ? "full-viewport" : wide ? "wide" : "reading"}
+          className={cx(
+            "flex flex-col",
+            fullViewport
+              ? "min-h-0 w-full flex-1 p-2 sm:p-3"
+              : cx("mx-auto px-4 py-6 sm:px-8", wide ? "max-w-[1680px]" : "max-w-[880px]"),
+          )}
+        >
           <Suspense fallback={<Loading />}>
             <ExtensionUI
               key={JSON.stringify([extension, ui, owner, switchKey, n])}
@@ -165,6 +187,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
               webBundlePlace={place}
               missingView={missingView}
               onWide={onWide}
+              onFullViewport={onFullViewport}
               remember
               openPage={openPage}
               onTitle={pages ? onTitle : undefined}

@@ -253,7 +253,7 @@ export function ExtensionWebBundleHost({
 
   return (
     <div
-      className={cx("flex min-h-[480px] flex-1 flex-col overflow-hidden rounded-card bg-surface shadow-card", className)}
+      className={cx("flex min-h-0 flex-1 flex-col overflow-hidden rounded-card bg-surface shadow-card", className)}
       data-extension-web-host=""
       data-sandbox-state={phase.kind}
       data-sandbox-reason={phase.kind === "stopped" ? phase.reason : undefined}
@@ -262,7 +262,7 @@ export function ExtensionWebBundleHost({
     >
       {/* Unforgeable native Persona identity bar strictly outside the sandbox frame */}
       <div
-        className="relative z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3.5 py-2 sm:px-4"
+        className="relative z-10 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-surface px-3 py-1.5 sm:px-3.5"
         data-extension-web-chrome=""
       >
         <span className="flex size-6 shrink-0 items-center justify-center rounded-chip bg-field text-ink-2">
@@ -330,7 +330,7 @@ export function ExtensionWebBundleHost({
       </div>
 
       {/* Strictly isolated sandbox viewport: cannot escape or stack above Persona chrome/dialogs */}
-      <div className="relative isolate z-0 flex min-h-[420px] flex-1 flex-col overflow-hidden bg-page" data-extension-web-sandbox="">
+      <div className="relative isolate z-0 flex min-h-[300px] flex-1 flex-col overflow-hidden bg-page" data-extension-web-sandbox="">
         {live ? (
           <>
             {phase.kind === "loading" && (
@@ -345,7 +345,7 @@ export function ExtensionWebBundleHost({
               referrerPolicy="no-referrer"
               title={frameTitle}
               style={{ colorScheme: dark ? "dark" : "light" }}
-              className="block size-full min-h-[420px] flex-1 border-0 bg-transparent"
+              className="block size-full min-h-0 flex-1 border-0 bg-transparent"
             />
           </>
         ) : (
@@ -413,6 +413,8 @@ export interface ExtensionWebBundleViewProps {
   navIconUrl?: string;
   onSwitchToFallback?: (fallbackUi: string) => void;
   onOpenReviewSession?: (sessionId: string, machineId?: string) => void;
+  /** Signals whether the authorized sandbox host is actively mounted and should fill the available viewport. */
+  onFullViewport?: (active: boolean) => void;
   worker?: () => Worker;
 }
 
@@ -444,6 +446,7 @@ export function ExtensionWebBundleView({
   navIconUrl,
   onSwitchToFallback,
   onOpenReviewSession,
+  onFullViewport,
   worker,
 }: ExtensionWebBundleViewProps) {
   const [snapshot, setStatus] = useState<WebBundlePageStatus | null>(initialStatus ?? null);
@@ -687,6 +690,19 @@ export function ExtensionWebBundleView({
   const fallbackButton = switchToFallback && (
     <Button tone="quiet" size="sm" onClick={switchToFallback}>{t("extensions-webbundle.standard_view")}</Button>
   );
+  const activeHost = Boolean(
+    !loading &&
+    presentation &&
+    gateState === "enabled" &&
+    !revoking &&
+    payload &&
+    payload.digest === presentation.digest &&
+    payload.revision === presentation.revision,
+  );
+  useLayoutEffect(() => {
+    onFullViewport?.(activeHost);
+  }, [activeHost, onFullViewport]);
+  useLayoutEffect(() => () => onFullViewport?.(false), [onFullViewport]);
 
   if (loading) {
     return (
