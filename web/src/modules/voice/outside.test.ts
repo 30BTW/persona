@@ -7,9 +7,10 @@ const lead = vi.hoisted(() => ({ text: "" }));
 vi.mock("../../lib/attention-signals", () => ({ setTitleLead: (s: string) => void (lead.text = s) }));
 // the voice strings are not loaded here: a key with its arguments
 vi.mock("../../i18n", async (orig) => ({ ...(await orig<typeof import("../../i18n")>()), t: (k: string, a?: Record<string, string>) => (a ? `${k} ${Object.values(a).join(" ")}` : k) }));
-const pip = vi.hoisted(() => ({ mounted: 0, unmounted: 0 }));
+const pip = vi.hoisted(() => ({ mounted: 0, unmounted: 0, failMount: false }));
 vi.mock("./chat/PipCall", () => ({
   mountPipCall: () => {
+    if (pip.failMount) throw new Error("mount failed");
     pip.mounted++;
     return () => void pip.unmounted++;
   },
@@ -42,6 +43,9 @@ beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   lead.text = "";
+  pip.mounted = 0;
+  pip.unmounted = 0;
+  pip.failMount = false;
   ms = fakeSession();
   vi.stubGlobal("navigator", { mediaSession: ms });
   vi.stubGlobal("MediaMetadata", class {
@@ -107,5 +111,112 @@ describe("a live call outside its tab", () => {
     showOutside(null);
     expect(win.close).toHaveBeenCalledTimes(1);
     expect(ms.handlers.get("enterpictureinpicture")).toBeNull();
+  });
+
+  it("ignores concurrent openCallPip calls while requestWindow is still pending", async () => {
+    const win = { closed: false, close: vi.fn(() => void (win.closed = true)), document: { head: { append: () => {} }, documentElement: { setAttribute: () => {} }, title: "" }, addEventListener: () => {} };
+    let resolveWindow!: (w: typeof win) => void;
+    const requestWindow = vi.fn(() => new Promise<typeof win>((r) => void (resolveWindow = r)));
+    vi.stubGlobal("documentPictureInPicture", { requestWindow });
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    const { openCallPip, showOutside } = await import("./outside");
+
+    showOutside({ call: fakeCall() as never, label: "Persona", since: Date.now(), end: () => {} });
+    openCallPip();
+    openCallPip();
+    expect(requestWindow).toHaveBeenCalledTimes(1);
+
+    resolveWindow(win);
+    await vi.waitFor(() => expect(pip.mounted).toBe(1));
+    showOutside(null);
+    expect(win.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a late-resolving PiP window without copying styles or blocking the next call", async () => {
+    const makeWin = () => {
+      const w = { closed: false, close: vi.fn(() => void (w.closed = true)), document: { head: { append: vi.fn() }, documentElement: { setAttribute: vi.fn() }, title: "" }, addEventListener: () => {} };
+      return w;
+    };
+    const w1 = makeWin();
+    const w2 = makeWin();
+    const resolvers: Array<(w: typeof w1) => void> = [];
+    const requestWindow = vi.fn(() => new Promise<typeof w1>((r) => void resolvers.push(r)));
+    vi.stubGlobal("documentPictureInPicture", { requestWindow });
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    const { openCallPip, showOutside } = await import("./outside");
+
+    showOutside({ call: fakeCall() as never, label: "First", since: Date.now(), end: () => {} });
+    openCallPip();
+    showOutside(null);
+
+    showOutside({ call: fakeCall() as never, label: "Second", since: Date.now(), end: () => {} });
+    openCallPip();
+    expect(requestWindow).toHaveBeenCalledTimes(2);
+
+    resolvers[0]!(w1);
+    await vi.waitFor(() => expect(w1.close).toHaveBeenCalledTimes(1));
+    expect(w1.document.title).toBe("");
+    expect(pip.mounted).toBe(0);
+
+    resolvers[1]!(w2);
+    await vi.waitFor(() => expect(pip.mounted).toBe(1));
+    expect(w2.document.title).toBe("Second");
+    showOutside(null);
+    expect(w2.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the open PiP window when switching directly to another call", async () => {
+    const makeWin = () => {
+      const w = { closed: false, close: vi.fn(() => void (w.closed = true)), document: { head: { append: () => {} }, documentElement: { setAttribute: () => {} }, title: "" }, addEventListener: () => {} };
+      return w;
+    };
+    const w1 = makeWin();
+    const w2 = makeWin();
+    const requestWindow = vi.fn().mockResolvedValueOnce(w1).mockResolvedValueOnce(w2);
+    vi.stubGlobal("documentPictureInPicture", { requestWindow });
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    const { openCallPip, showOutside } = await import("./outside");
+
+    showOutside({ call: fakeCall() as never, label: "First", since: Date.now(), end: () => {} });
+    openCallPip();
+    await vi.waitFor(() => expect(pip.mounted).toBe(1));
+
+    showOutside({ call: fakeCall() as never, label: "Second", since: Date.now(), end: () => {} });
+    expect(w1.close).toHaveBeenCalledTimes(1);
+
+    openCallPip();
+    await vi.waitFor(() => expect(pip.mounted).toBe(2));
+    expect(w2.document.title).toBe("Second");
+    showOutside(null);
+    expect(w2.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the blank PiP window and allows reopening when mounting fails", async () => {
+    const makeWin = () => {
+      const w = { closed: false, close: vi.fn(() => void (w.closed = true)), document: { head: { append: () => {} }, documentElement: { setAttribute: () => {} }, title: "" }, addEventListener: () => {} };
+      return w;
+    };
+    const w1 = makeWin();
+    const w2 = makeWin();
+    const requestWindow = vi.fn().mockResolvedValueOnce(w1).mockResolvedValueOnce(w2);
+    vi.stubGlobal("documentPictureInPicture", { requestWindow });
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    const { openCallPip, showOutside } = await import("./outside");
+
+    pip.failMount = true;
+    showOutside({ call: fakeCall() as never, label: "Persona", since: Date.now(), end: () => {} });
+    openCallPip();
+    await vi.waitFor(() => expect(w1.close).toHaveBeenCalledTimes(1));
+    expect(pip.mounted).toBe(0);
+
+    pip.failMount = false;
+    openCallPip();
+    await vi.waitFor(() => expect(pip.mounted).toBe(1));
+    showOutside(null);
+    expect(w2.close).toHaveBeenCalledTimes(1);
   });
 });

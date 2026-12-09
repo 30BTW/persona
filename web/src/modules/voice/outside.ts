@@ -28,6 +28,8 @@ let shown: Outside | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let micActive: boolean | null = null;
 let pipWindow: Window | null = null;
+let pipOpening = false;
+let pipGen = 0;
 
 /** Shows `o`, the live call, outside the tab; null takes it all away. Cheap to call on every change of the call. */
 export function showOutside(o: Outside | null): void {
@@ -49,6 +51,7 @@ export function showOutside(o: Outside | null): void {
     return;
   }
   if (changed) {
+    closeCallPip();
     setMediaSession(o);
     if (tick === null) tick = setInterval(lead, 1000);
   }
@@ -114,36 +117,63 @@ export function pipSupported(): boolean {
 /** Opens the small call window (inside a click, or the browser's own enterpictureinpicture); once is enough. */
 export function openCallPip(): void {
   const o = shown;
-  if (!o || !pipSupported() || (pipWindow && !pipWindow.closed)) return;
+  if (!o || !pipSupported() || pipOpening || (pipWindow && !pipWindow.closed)) return;
   let request: Promise<Window>;
   try {
     request = (window as unknown as { documentPictureInPicture: PictureInPicture }).documentPictureInPicture.requestWindow({ width: 340, height: 96 });
   } catch {
     return;
   }
+  const gen = ++pipGen;
+  pipOpening = true;
   void request.then(
     async (w) => {
-      pipWindow = w;
-      copyLook(w.document, o.label);
-      const { mountPipCall } = await import("./chat/PipCall");
-      if (w.closed || shown?.call !== o.call) return w.close();
-      const unmount = mountPipCall(w, o);
-      w.addEventListener(
-        "pagehide",
-        () => {
-          unmount();
+      if (gen !== pipGen || w.closed || shown?.call !== o.call) {
+        if (gen === pipGen) pipOpening = false;
+        if (!w.closed) w.close();
+        return;
+      }
+      let unmount: (() => void) | null = null;
+      try {
+        copyLook(w.document, o.label);
+        const { mountPipCall } = await import("./chat/PipCall");
+        if (gen !== pipGen || w.closed || shown?.call !== o.call) {
+          if (gen === pipGen) pipOpening = false;
+          if (!w.closed) w.close();
+          return;
+        }
+        unmount = mountPipCall(w, o);
+        w.addEventListener(
+          "pagehide",
+          () => {
+            unmount?.();
+            if (pipWindow === w) pipWindow = null;
+          },
+          { once: true },
+        );
+        pipOpening = false;
+        pipWindow = w;
+      } catch {
+        unmount?.();
+        if (gen === pipGen) {
+          pipOpening = false;
           if (pipWindow === w) pipWindow = null;
-        },
-        { once: true },
-      );
+        }
+        if (!w.closed) w.close();
+      }
     },
-    () => {},
+    () => {
+      if (gen === pipGen) pipOpening = false;
+    },
   );
 }
 
 function closeCallPip() {
-  pipWindow?.close();
+  pipGen++;
+  pipOpening = false;
+  const w = pipWindow;
   pipWindow = null;
+  if (w && !w.closed) w.close();
 }
 
 /** The window is a document of its own: it takes the page's styles, theme and text size, and the call's name. */
