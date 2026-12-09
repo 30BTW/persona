@@ -389,7 +389,12 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", fmt.Errorf("task %d: %w", i+1, i18n.Err("rpc-errors.agent_assistant_workspace"))
 		}
 		if err := s.checkPlanDirectory(ctx, *t); err != nil {
-			return "", fmt.Errorf("task %d: %w", i+1, err)
+			// When a pool placed this task on a machine lacking the local directory, clone the linked repository if possible.
+			if t.Pool != "" && (t.Workspace == nil || t.Workspace.Mode == workspaceNone) && s.taskCanCloneOnMachine(ctx, *t, t.Machine) {
+				t.Workspace = &TaskWorkspace{Mode: workspaceNew}
+			} else {
+				return "", fmt.Errorf("task %d: %w", i+1, err)
+			}
 		}
 		takesModes, own := true, t.launchPick()
 		if t.Machine != string(resolved.Machine) {
