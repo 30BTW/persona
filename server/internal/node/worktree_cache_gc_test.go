@@ -33,10 +33,18 @@ func TestWorktreeCacheGCTTLEvictionAndBudgetCap(t *testing.T) {
 		}
 		_ = os.MkdirAll(filepath.Join(dir, "target", "debug", ".fingerprint"), 0o755)
 		_ = os.WriteFile(filepath.Join(sub, "blob.bin"), bytes.Repeat([]byte("a"), payloadSize), 0o644)
-		_ = writeTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile), targetCacheMeta{
+		meta := filepath.Join(dir, targetCacheMetaFile)
+		_ = writeTargetCacheMeta(meta, targetCacheMeta{
 			Mode:      targetCacheModeExt4,
 			UpdatedAt: now.Add(-age),
 		})
+		// An entry's age is the later of UpdatedAt and meta.json's mtime (cacheEntryUpdatedAtTime), so the file is
+		// backdated too. Left at the time of writing, every entry was a few milliseconds old: TTL removed none, and
+		// the budget pass ordered them by write time. Linux stamps files from a clock that ticks every few
+		// milliseconds, so all three shared one mtime and the tie by name evicted cargo-newest.
+		if err := os.Chtimes(meta, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
 		return dir
 	}
 
