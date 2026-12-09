@@ -3741,7 +3741,7 @@ struct ChatView: View {
                     if !queued.isEmpty || !sending.isEmpty, style == .dev || session?.assistant == true {
                         QueueStrip(key: key, queued: queued, own: session?.ownQueuedCount ?? queued.count, sending: sending,
                                    photoMarks: model.chat(key).queuePhotoMarks,
-                                   steers: session?.steersQueue == true || (session?.assistant == true && session?.canSend == true),
+                                   sendsNow: session?.steersQueue == true, reorders: session?.reordersQueue == true,
                                    persona: session?.assistant == true ? model.assistantShownName : nil,
                                    agentName: session?.agentLabel ?? "Claude")
                     }

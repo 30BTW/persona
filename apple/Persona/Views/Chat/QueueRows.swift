@@ -28,8 +28,9 @@ nonisolated enum QueueStripHint {
 /// Input typed while Claude works and not yet taken, shown above the composer instead of in the chat.
 /// Folded to its one-line summary by default; opened, it shows about three rows and scrolls past them.
 /// Editing pulls it back (like ↑ in the terminal); the other queued messages are re-queued in order.
-/// A Claude in a terminal (`Session.steersQueue`, #6088) also takes them now (Send Now, at one tap since #7169; its
-/// VoiceOver hint says what happens to what it is doing), and each moves up or down.
+/// Where the node says so, or an older node's agent can (`Session.steersQueue`, #6088, #27885), they are also taken now
+/// (Send Now, at one tap since #7169; its VoiceOver hint says what happens to what it is doing); a Claude in a terminal
+/// or a Persona conversation (`Session.reordersQueue`) also moves each up or down.
 struct QueueStrip: View {
     @Environment(AppModel.self) private var model
     let key: SessionKey
@@ -42,7 +43,10 @@ struct QueueStrip: View {
     private var total: Int { queued.count + sending.count }
     /// Local photo counts derived by `ChatStore` for the own rows; Agent attachment marks come from `QueuedDraft`.
     var photoMarks: [Int] = []
-    var steers = false
+    /// Send Now (`Session.steersQueue`).
+    var sendsNow = false
+    /// Move Up / Down (`Session.reordersQueue`).
+    var reorders = false
     /// A Persona chat names the persona; an Agent chat names its agent (`agentName`).
     var persona: String? = nil
     /// The Agent chat's agent as its row names it (`Session.agentLabel`): Claude, Codex, a Paseo provider such as Grok
@@ -60,13 +64,14 @@ struct QueueStrip: View {
     private static let visibleRows: CGFloat = 3
 
     init(key: SessionKey, queued: [String], own: Int, sending: [PendingMessage] = [], photoMarks: [Int] = [],
-         steers: Bool = false, persona: String? = nil, agentName: String = "Claude") {
+         sendsNow: Bool = false, reorders: Bool = false, persona: String? = nil, agentName: String = "Claude") {
         self.key = key
         self.queued = queued
         self.own = own
         self.sending = sending
         self.photoMarks = photoMarks
-        self.steers = steers
+        self.sendsNow = sendsNow
+        self.reorders = reorders
         self.persona = persona
         self.agentName = agentName
         relays = queued.dropFirst(own).map { QueuedRelay($0) }
@@ -82,7 +87,7 @@ struct QueueStrip: View {
                     relays: relays,
                     sending: sending,
                     photoMarks: photoMarks,
-                    steers: steers,
+                    reorders: reorders,
                     relayedCount: relayedCount,
                     drawnCount: drawnCount,
                     relayedExpanded: $relayedExpanded,
@@ -144,13 +149,13 @@ struct QueueStrip: View {
         }
     }
 
-    /// Send Now when a Claude in a terminal has the user's own messages queued, or the spinner while the queue is being
-    /// handed over. It sends at one tap, as on the web (#7169, #7154): nothing is lost, the messages only go now rather
-    /// than at the next step, and Delete and Stop act at one tap too (`docs/design/DESIGN_SYSTEM.md` 4.4).
+    /// Send Now when the session takes it (`sendsNow`) and has the user's own messages queued, or the spinner while the
+    /// queue is being handed over. It sends at one tap, as on the web (#7169, #7154): nothing is lost, the messages only
+    /// go now rather than at the next step, and Delete and Stop act at one tap too (`docs/design/DESIGN_SYSTEM.md` 4.4).
     @ViewBuilder private var sendNowButton: some View {
         if busy {
             ProgressView().controlSize(.mini)
-        } else if steers, own > 0 {
+        } else if sendsNow, own > 0 {
             Button(action: sendNow) {
                 Label("Send Now [Queue Strip]", systemImage: Theme.Icon.sendNow).lineLimit(1).fixedSize()
             }
@@ -186,7 +191,8 @@ struct QueueRowsView: View {
     var relays: [QueuedRelay?]
     var sending: [PendingMessage]
     var photoMarks: [Int]
-    var steers: Bool
+    /// Move Up / Down (`Session.reordersQueue`).
+    var reorders: Bool
     var relayedCount: Int
     var drawnCount: Int
     @Binding var relayedExpanded: Bool
@@ -242,7 +248,7 @@ struct QueueRowsView: View {
         let draft = QueuedDraft(q, photoCount: photos)
         return Menu {
             Button { act(i, delete: false) } label: { Label("Take Back to Edit", systemImage: Theme.Icon.edit) }
-            if steers, own > 1 {
+            if reorders, own > 1 {
                 Button { move(i, by: -1) } label: { Label("Move Up [Queue Strip]", systemImage: Theme.Icon.queueUp) }
                     .disabled(i == 0)
                     .accessibilityIdentifier("queue-move-up")

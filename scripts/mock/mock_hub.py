@@ -2499,6 +2499,14 @@ if os.environ.get("MOCK_PERSONA_QUEUE") == "1":
     ASSISTANT[0].update({"state": "working", "status": "working", "queued_relayed": 1,
                          "queued": list(PERSONA_QUEUE_MESSAGES)})
 
+# MOCK_QUEUE=agy (#27885): the queued widget session is an Antigravity CLI pane, whose node offers Send Now but no new
+# order (`queue_send_now: true`, `queue_edit: false`, node sessions.go).
+if os.environ.get("MOCK_QUEUE") == "agy":
+    next(s for s in SESSIONS if s["session_id"] == WIDGET).update(
+        agent="agy", agent_label="Antigravity CLI", launcher="agy",
+        capabilities={"read": True, "send": True, "interrupt": True, "approve": True, "terminal": True, "modes": False,
+                      "queue_edit": False, "queue_send_now": True})
+
 # MOCK_UNDELIVERED=1 (#10194, docs/assistant/assistant.md "Messages that could not go in"): the first Persona chat could
 # not start, and its manager keeps two of the owner's messages: one it sends again by itself, one that gave up (Retry /
 # Delete).

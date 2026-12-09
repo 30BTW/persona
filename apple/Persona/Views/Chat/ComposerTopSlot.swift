@@ -37,7 +37,7 @@ struct ComposerQueuedTop: View {
                                            queued: queued, stripShown: true).strip
         if !queued.isEmpty || !sending.isEmpty {
             let relays = queued.dropFirst(own).map { QueuedRelay($0) }
-            let steers = session?.steersQueue == true || (session?.assistant == true && session?.canSend == true)
+            let sendsNow = session?.steersQueue == true
             let photoMarks = chat.queuePhotoMarks
             let persona = model.assistantShownName
             let total = queued.count + sending.count
@@ -46,7 +46,7 @@ struct ComposerQueuedTop: View {
             let preview = Self.collapsedPreview(queued: queued, own: own, sending: sending, photoMarks: photoMarks)
 
             VStack(alignment: .leading, spacing: 0) {
-                header(total: total, preview: preview, own: own, steers: steers, persona: persona)
+                header(total: total, preview: preview, own: own, sendsNow: sendsNow, persona: persona)
                 if expanded {
                     ScrollView {
                         QueueRowsView(
@@ -56,7 +56,7 @@ struct ComposerQueuedTop: View {
                             relays: relays,
                             sending: sending,
                             photoMarks: photoMarks,
-                            steers: steers,
+                            reorders: session?.reordersQueue == true,
                             relayedCount: relayedCount,
                             drawnCount: drawnCount,
                             relayedExpanded: $relayedExpanded,
@@ -86,13 +86,13 @@ struct ComposerQueuedTop: View {
         }
     }
 
-    private func header(total: Int, preview: QueuedDraft?, own: Int, steers: Bool, persona: String) -> some View {
+    private func header(total: Int, preview: QueuedDraft?, own: Int, sendsNow: Bool, persona: String) -> some View {
         let layout = typeSize >= Theme.interfaceLargestTypeSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
             : AnyLayout(HStackLayout(spacing: Theme.Space.m))
         return layout {
             toggleButton(total: total, preview: preview)
-            sendNowButton(own: own, steers: steers, persona: persona)
+            sendNowButton(own: own, sendsNow: sendsNow, persona: persona)
         }
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.sm)
@@ -136,10 +136,10 @@ struct ComposerQueuedTop: View {
     }
 
     @ViewBuilder
-    private func sendNowButton(own: Int, steers: Bool, persona: String) -> some View {
+    private func sendNowButton(own: Int, sendsNow: Bool, persona: String) -> some View {
         if busy {
             ProgressView().controlSize(.mini).tapTargetFrame()
-        } else if steers, own > 0 {
+        } else if sendsNow, own > 0 {
             Button(action: sendNow) {
                 Text("Send Now [Queue Strip]")
                     .font(Theme.Font.captionStrong)

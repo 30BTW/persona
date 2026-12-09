@@ -21,7 +21,7 @@ import UIKit
         defer { window.isHidden = true }
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 240)
         let strip = QueueStrip(key: SessionKey(machineID: "macbook", sessionID: "queue-hint"), queued: ["Update the screenshots too"],
-                               own: 1, steers: true, persona: persona)
+                               own: 1, sendsNow: true, persona: persona)
             .environment(AppModel())
         window.rootViewController = UIHostingController(rootView: strip)
         window.isHidden = false

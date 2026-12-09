@@ -4,7 +4,7 @@ import UIKit
 @testable import Persona
 import PersonaWire
 
-/// Steering a Claude's queue (#6088): which agents get Send Now and Move Up / Down, and the order a move asks for.
+/// Steering a queue (#6088, #27885): which sessions get Send Now and Move Up / Down, and the order a move asks for.
 @MainActor
 struct QueueSteerTests {
     private func session(_ extra: String) throws -> Session {
@@ -52,12 +52,90 @@ struct QueueSteerTests {
         #expect(try session(queue + #","queued_relayed":-2"#).ownQueuedCount == 3, "a malformed negative count is none")
     }
 
-    @Test func onlyAClaudeInATerminalSteersItsQueue() throws {
-        #expect(try session(#","agent":"claude","pane_id":"w1:p1""#).steersQueue)
+    /// A capabilities object that sends, with `queue_send_now` as given (nil: the key left out, as an older node does).
+    private static func caps(sendNow: Bool?, send: Bool = true) -> String {
+        let said = sendNow.map { #","queue_send_now":\#($0)"# } ?? ""
+        return #","capabilities":{"read":true,"send":\#(send),"interrupt":true,"terminal":true\#(said)}"#
+    }
+
+    @Test func queueSendNowDecodes() throws {
+        let decode = { (raw: String) throws -> Bool? in
+            try JSON.decoder.decode(SessionCapabilities.self, from: Data(raw.utf8)).queueSendNow
+        }
+        #expect(try decode(#"{"send":true,"queue_send_now":true}"#) == true)
+        #expect(try decode(#"{"send":true,"queue_send_now":false}"#) == false)
+        #expect(try decode(#"{"send":true}"#) == nil, "an older node leaves it out")
+        #expect(try decode(#"{"send":true,"queue_send_now":"yes"}"#) == nil, "a value this app cannot read is no answer")
+        let agy = try session(#","agent":"agy","pane_id":"w1:p1""# + Self.caps(sendNow: true))
+        #expect(agy.capabilities?.queueSendNow == true)
+        let again = try JSON.decoder.decode(Session.self, from: JSON.encoder.encode(agy))
+        #expect(again.capabilities?.queueSendNow == true, "kept when the session is saved and read back")
+    }
+
+    /// The node's `queue_send_now` decides Send Now for every Agent that is not the main chat, as on the web (#27885):
+    /// true and false win over the agent, and an omitted one falls back to Claude Code, Antigravity CLI and Codex.
+    @Test func queueSendNowDecidesSendNowForEveryAgent() throws {
+        for agent in ["agy", "codex", "claude"] {
+            let pane = #","agent":"\#(agent)","pane_id":"w1:p1""#
+            #expect(try session(pane + Self.caps(sendNow: true)).steersQueue, "\(agent): the node says it can")
+            #expect(try !session(pane + Self.caps(sendNow: false)).steersQueue, "\(agent): the node says it cannot")
+            #expect(try session(pane + Self.caps(sendNow: nil)).steersQueue, "\(agent): an older node, the web's fallback")
+            #expect(try session(pane).steersQueue, "\(agent): an older node with no capabilities at all")
+            #expect(try !session(pane + Self.caps(sendNow: true, send: false)).steersQueue,
+                    "\(agent): never where nothing can be sent")
+            #expect(try !session(pane + #","archived":true"#).steersQueue, "\(agent): a stopped Agent takes no messages")
+        }
         #expect(try session(#","pane_id":"w1:p1""#).steersQueue, "an older hub that does not name the agent: Claude")
-        #expect(try !session(#","agent":"codex","pane_id":"w1:p1""#).steersQueue)
-        #expect(try !session(#","agent":"claude""#).steersQueue, "not in a terminal pane")
-        #expect(try !session(#","agent":"claude","pane_id":"w1:p1","assistant":true"#).steersQueue)
+        #expect(try !session(#","agent":"opencode","pane_id":"w1:p1""# + Self.caps(sendNow: nil)).steersQueue,
+                "an agent the fallback does not know waits for its node to say")
+        #expect(try session(#","agent":"opencode","pane_id":"w1:p1""# + Self.caps(sendNow: true)).steersQueue)
+    }
+
+    /// A runtime's session (Orca, Paseo, agy's own runtime) takes Send Now only where its runtime says so (#27885).
+    @Test func aRuntimeSessionSendsNowOnlyWhereItsRuntimeSays() throws {
+        let runtime = #","agent":"agy","source_kind":"runtime""#
+        #expect(try session(runtime + Self.caps(sendNow: true)).steersQueue)
+        #expect(try !session(runtime + Self.caps(sendNow: false)).steersQueue)
+        #expect(try !session(runtime + Self.caps(sendNow: nil)).steersQueue, "the web's fallback leaves runtimes out")
+        let desktop = #","agent":"codex","source_kind":"codex_app_server""#
+        #expect(try !session(desktop + Self.caps(sendNow: false)).steersQueue, "an external Codex owner says no")
+    }
+
+    /// Persona conversations other than the main one (another chat, a direction's or a space's) keep Send Now; the node's
+    /// word wins there too, as on the web.
+    @Test func everyPersonaConversationSendsNow() throws {
+        #expect(try session(#","assistant":true"#).steersQueue, "a Persona conversation")
+        #expect(try session(#","assistant":true,"space":"health""#).steersQueue, "a space's conversation")
+        #expect(try session(#","assistant":true,"agent":"agy""#).steersQueue, "a Persona conversation running on agy")
+        #expect(try session(#","assistant":true,"agent":"codex","pane_id":"w1:p1""#).steersQueue)
+        #expect(try !session(#","assistant":true"# + Self.caps(sendNow: false)).steersQueue)
+        #expect(try !session(#","assistant":true"# + Self.caps(sendNow: nil, send: false)).steersQueue)
+    }
+
+    /// Move Up / Down is not Send Now (#27885): an Antigravity CLI's node takes Send Now but no new order
+    /// (`queue_edit: false`), so only a Claude Code in a terminal and a Persona conversation reorder, as before.
+    @Test func onlyAClaudeInATerminalOrAPersonaChatReordersItsQueue() throws {
+        #expect(try session(#","agent":"claude","pane_id":"w1:p1""#).reordersQueue)
+        #expect(try session(#","pane_id":"w1:p1""#).reordersQueue, "an older hub that does not name the agent: Claude")
+        #expect(try session(#","assistant":true"#).reordersQueue)
+        #expect(try !session(#","agent":"agy","pane_id":"w1:p1""# + Self.caps(sendNow: true)).reordersQueue)
+        #expect(try !session(#","agent":"codex","pane_id":"w1:p1""# + Self.caps(sendNow: true)).reordersQueue)
+        #expect(try !session(#","agent":"claude""#).reordersQueue, "not in a terminal pane")
+        #expect(try !session(#","agent":"claude","pane_id":"w1:p1""# + Self.caps(sendNow: true, send: false)).reordersQueue)
+    }
+
+    /// Send Now from an Agent that is not Claude Code reaches the hub (#27885): the app adds no Claude-only gate.
+    @Test func sendNowFromAnAntigravityAgentReachesTheHub() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/sessions/m/s/queue/send-now", json: #"{"sent":true}"#)
+        let model = AppModel(stateFolder: Self.scratch())
+        model.apiForTests = hub.client
+        let agy = try session(#","agent":"agy","pane_id":"w1:p1","queued":["one"]"# + Self.caps(sendNow: true))
+        #expect(agy.steersQueue)
+        model.applySessions([MachineRef(group: "", id: "m"): [agy]])
+        await model.sendQueuedNow(SessionKey(machineID: "m", sessionID: "s"))
+        #expect(hub.sent("POST", "/api/v1/sessions/m/s/queue/send-now").count == 1)
+        #expect(model.toast?.style == .success, "\(String(describing: model.toast?.message))")
     }
 
     @Test func relayedMessagesCannotBeEditedMovedOrSentNow() async throws {

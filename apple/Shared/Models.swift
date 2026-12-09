@@ -1215,6 +1215,11 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     /// or Codex): `default`, its own approval, and `bypassPermissions` where it has an Allow Everything
     /// (`Session.listedModes`). Nil from an older node, on any other row, or a value this app cannot read.
     var permissionModes: [String]?
+    /// The node's word on Send Now for this session's queue (`queue_send_now`, #27885; web `QueuePanel.tsx` `takesNow`):
+    /// true for an Antigravity CLI pane, a Codex pane with a live app-server route or a Claude Code it drives, false for
+    /// an external Codex owner or Codex Desktop. Nil from an older node, or a value this app cannot read: the app keeps
+    /// its agent-based fallback (`Session.steersQueue`).
+    var queueSendNow: Bool?
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
@@ -1222,6 +1227,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         case rewindCode = "rewind_code"
         case editInPlace = "edit_in_place"
         case permissionModes = "permission_modes"
+        case queueSendNow = "queue_send_now"
     }
 
     init(from decoder: Decoder) throws {
@@ -1242,6 +1248,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         rewindCode = try? c.decodeIfPresent(Bool.self, forKey: .rewindCode)
         editInPlace = try? c.decodeIfPresent(Bool.self, forKey: .editInPlace)
         permissionModes = try? c.decodeIfPresent([String].self, forKey: .permissionModes)
+        queueSendNow = try? c.decodeIfPresent(Bool.self, forKey: .queueSendNow)
     }
 }
 
@@ -1895,10 +1902,19 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// Claude Code (or an older hub that does not name the agent): what the Claude-only controls (modes, /clear,
     /// /model) are for. Any other agent — named or not yet known to this app — does not get them.
     var isClaude: Bool { !isCodex && (agent == nil || agent == "" || agent == "claude") }
-    /// Its queue can be sent now and reordered (#6088): a Claude Code in a terminal pane, whose own send-now ("ctrl+enter
-    /// to send now" or "ctrl+x ctrl+s to send now", #2467) the node presses. Other agents refuse it
-    /// (`send_now_unsupported`).
-    var steersQueue: Bool { isClaude && !assistant && !hasSource && paneID != nil && canSend }
+    /// Its queue can be sent now (Send Now, #6088, #27885), as on the web (`QueuePanel.tsx` `takesNow`): the node's
+    /// `capabilities.queue_send_now` where it says, within what can be sent here at all. An older node that omits it
+    /// keeps the web's fallback: a Persona conversation, or a Claude Code, Antigravity CLI or Codex that is not a
+    /// runtime's session; the node answers `send_now_unsupported` where its CLI has no send-now after all.
+    var steersQueue: Bool {
+        guard canSend else { return false }
+        if let declared = capabilities?.queueSendNow { return declared }
+        return assistant || (sourceKind != "runtime" && (isClaude || isCodex || agent == "agy"))
+    }
+    /// Its queued messages move up and down (#6088): a Claude Code in a terminal pane, whose queue the node re-types in
+    /// the new order, or a Persona conversation. Send Now reaches further (`steersQueue`): an Antigravity CLI's queue
+    /// takes Send Now but not a new order (its node says `queue_edit: false`).
+    var reordersQueue: Bool { canSend && (assistant || (isClaude && !hasSource && paneID != nil)) }
     /// A declared modes capability wins, including a runtime such as Orca or agy; an older hub that omits it keeps the old rule.
     /// As on the web, a non-assistant must be live, while an assistant can apply its modes to the next run even while offline.
     var canChangeModes: Bool { canSend && (assistant || status.isLive) && (capabilities?.modes ?? (assistant || isClaude)) }
