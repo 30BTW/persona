@@ -149,7 +149,30 @@ func TestCoreTaskWritesRouteByManager(t *testing.T) {
 	const linkInbox = `{"items":[{"id":"example-update"}]}`
 	inboxPath := path + "/inbox-items"
 	taskHTTP(t, mux, http.MethodPost, inboxPath, h.cfg.Token, team, "", linkInbox, http.StatusConflict)
-	current := connect(team, teamToken, "inbox-writer", true, &teamCalls, assistantwire.CapabilityTaskInbox)
+	laterPath := path + "/decision-later"
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		taskHTTP(t, mux, method, laterPath, h.cfg.Token, team, "", "{}", http.StatusConflict)
+	}
+	current := connect(team, teamToken, "inbox-writer", true, &teamCalls, assistantwire.CapabilityTaskInbox, assistantwire.CapabilityTaskDecisionLater)
+	list, err := h.managerList(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capable []string
+	for _, m := range list {
+		if m.TasksDecisionLaterV1 {
+			capable = append(capable, m.ID)
+		}
+	}
+	if !slices.Equal(capable, []string{team}) {
+		t.Fatalf("Managers advertising decision deferral: %v, want %s", capable, team)
+	}
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		got := taskHTTP(t, mux, method, laterPath, h.cfg.Token, team, "", "{}", http.StatusOK)
+		if !strings.Contains(got, `"manager":"`+team+`"`) || !strings.Contains(got, `"method":"`+method+`"`) {
+			t.Fatalf("%s Later did not reach the selected Manager: %s", method, got)
+		}
+	}
 	if got := taskHTTP(t, mux, http.MethodPost, inboxPath, h.cfg.Token, team, "", linkInbox, http.StatusOK); !strings.Contains(got, `"manager":"`+team+`"`) {
 		t.Fatalf("Inbox link did not reach the selected Manager: %s", got)
 	}
@@ -276,6 +299,25 @@ func TestCoreTaskWriteReceiptsAndLegacyClientsOverPostgres(t *testing.T) {
 		t.Fatalf("legacy image replay changed the receipt: %s", again)
 	}
 	assertReceipt(imageOp, image)
+
+	// Either client can restore a decision deferred by the other using the same receipt.
+	round := fmt.Sprintf(`{"round_at":%q}`, now.Format(time.RFC3339Nano))
+	laterPath := "/" + askTask + "/decision-later"
+	var previous assistantwire.DecisionLaterReceipt
+	for _, endpoints := range [][2]string{{"/tasks", "/todos"}, {"/todos", "/tasks"}} {
+		deferPath, restorePath := endpoints[0]+laterPath, endpoints[1]+laterPath
+		raw := do(http.MethodPut, deferPath, "", round, http.StatusOK)
+		var later assistantwire.TodoDecisionLater
+		if err := json.Unmarshal([]byte(raw), &later); err != nil || !later.RoundAt.Equal(now) || later.Receipt == "" || later.Receipt == previous {
+			t.Fatalf("Later receipt from %s: %s (%v)", deferPath, raw, err)
+		}
+		if replay := do(http.MethodPut, restorePath, "", round, http.StatusOK); replay != raw {
+			t.Fatalf("Later receipt differs across routes: %s vs %s", raw, replay)
+		}
+		restore, _ := json.Marshal(assistantwire.TodoDecisionLaterRequest{RoundAt: later.RoundAt, Receipt: later.Receipt})
+		do(http.MethodDelete, restorePath, "", string(restore), http.StatusNoContent)
+		previous = later.Receipt
+	}
 
 	const askOp = "d0000000-0000-4000-8000-000000000024"
 	const answer = `{"outcome":"decline"}`

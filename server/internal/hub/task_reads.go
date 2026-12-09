@@ -20,9 +20,10 @@ import (
 type taskConnectionKey struct{}
 
 type taskConnection struct {
-	conn       *busConn
-	bodyStream bool
-	inbox      bool
+	conn          *busConn
+	bodyStream    bool
+	inbox         bool
+	decisionLater bool
 	// search: the manager's Task list takes `q` (offersTaskSearch), read under the bus lock with the rest.
 	search bool
 }
@@ -49,8 +50,11 @@ func (h *Hub) taskConnections(ids []string, writes bool) ([]taskConnection, int)
 			emptyStatus = http.StatusConflict
 			continue
 		}
-		targets = append(targets, taskConnection{conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream), inbox: writes && c.presence.offersTaskInbox(),
-			search: c.presence.offersTaskSearch()})
+		targets = append(targets, taskConnection{
+			conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream),
+			inbox: writes && c.presence.offersTaskInbox(), decisionLater: writes && c.presence.offersTaskDecisionLater(),
+			search: c.presence.offersTaskSearch(),
+		})
 	}
 	if len(targets) == 0 {
 		return nil, emptyStatus

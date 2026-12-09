@@ -145,6 +145,7 @@ push.grading         DELETE /api/v1/push/grading/layer
 -                    DELETE /api/v1/task-trust
 -                    DELETE /api/v1/tasks/{id}
 todos.write          DELETE /api/v1/tasks/{id}/agents/{mid}/{sid}
+-                    DELETE /api/v1/tasks/{id}/decision-later
 todos.write          DELETE /api/v1/tasks/{id}/external-run
 -                    DELETE /api/v1/tasks/{id}/gates/{gid}
 -                    DELETE /api/v1/tasks/{id}/inbox-items/{inbox_id}
@@ -1344,6 +1345,7 @@ push.grading         PUT /api/v1/push/grading/layer
 -                    PUT /api/v1/sharing/site
 -                    PUT /api/v1/subscriptions/{id}
 todos.write          PUT /api/v1/tasks/{id}/agents/{mid}/{sid}
+-                    PUT /api/v1/tasks/{id}/decision-later
 todos.write          PUT /api/v1/tasks/{id}/external-run
 -                    PUT /api/v1/tasks/{id}/links
 -                    PUT /api/v1/tasks/{id}/quiet

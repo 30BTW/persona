@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { clearTaskCache, taskID, taskManagerID, type TaskDetailsResponse } from "../../features/tasks";
 import { settleRosterDefault } from "../../lib/manager-choice";
-import { getState } from "../../lib/store";
 import { setRoster } from "../../lib/managers";
 import { TaskDetailView } from "./TaskDetailView";
 
@@ -24,15 +23,15 @@ const flush = async (times = 8) => {
 };
 
 const asked = "2026-12-05T01:00:00Z";
+const roster = { default: "assistant", managers: [{ id: "assistant", name: "Home", online: true, tasks_contracts_v1: true, tasks_decision_later_v1: true }] };
 let host: HTMLDivElement;
 let root: Root;
 let posts: { path: string; body: unknown }[];
 
 beforeEach(() => {
   clearTaskCache();
-  Object.assign(getState(), { features: ["todo_decision_later"] });
   settleRosterDefault();
-  setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true, tasks_contracts_v1: true }] });
+  setRoster(roster);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -43,7 +42,6 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setRoster(null);
-  Object.assign(getState(), { features: [] });
   clearTaskCache();
   vi.unstubAllGlobals();
 });
@@ -51,6 +49,7 @@ afterEach(() => {
 async function render() {
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, location.origin);
+    if (url.pathname === "/api/v1/managers") return Response.json(roster);
     if (init?.method === "POST") {
       posts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
       return Response.json({ ask: `todo:decision@${asked}`, outcome: "answered", delivered: "none" });

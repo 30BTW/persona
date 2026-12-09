@@ -56,6 +56,8 @@ export interface Manager {
   tasks_contracts_v1?: boolean;
   /** The connected assistant advertises the Core Task Kernel write routes (#19908). */
   tasks_write_routes_v1?: boolean;
+  /** The connected assistant serves decision deferral and restore through Core Tasks. */
+  tasks_decision_later_v1?: boolean;
   /** The connected assistant advertises the Task Kernel's Inbox commands (#22810). */
   tasks_inbox_v1?: boolean;
   /** The connected assistant's Task list takes `q`, searching every task's title and notes (#25604). */

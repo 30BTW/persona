@@ -122,7 +122,8 @@ func (s *Service) changeDecisionLater(ctx context.Context, id string, in assista
 }
 
 func (s *Service) taskDecisionLaterRoutes() {
-	for _, path := range []string{assistantwire.RouteTodoDecisionLater, assistantwire.RouteTodoUndoDecisionLater} {
+	for _, path := range []string{assistantwire.RouteTodoDecisionLater, assistantwire.RouteTodoUndoDecisionLater,
+		assistantwire.RouteTaskDecisionLater, assistantwire.RouteTaskUndoDecisionLater} {
 		s.handle(path, func(w http.ResponseWriter, r *http.Request) {
 			if !fullRole(r) {
 				apierr.Write(w, http.StatusForbidden, i18n.ErrEnglish("http-status.forbidden"))
@@ -130,8 +131,7 @@ func (s *Service) taskDecisionLaterRoutes() {
 			}
 			undo := r.Method == http.MethodDelete
 			var in assistantwire.TodoDecisionLaterRequest
-			r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.RoundAt.IsZero() || undo != (in.Receipt != "") {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil || in.RoundAt.IsZero() || undo != (in.Receipt != "") {
 				apierr.WriteCode(w, http.StatusBadRequest, "decision_later_fields", i18n.ErrEnglish("assistant-tasks.decision_later_fields"))
 				return
 			}

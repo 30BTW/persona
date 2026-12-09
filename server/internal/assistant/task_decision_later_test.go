@@ -19,7 +19,7 @@ func TestTaskDecisionLaterPostgresRoundTrip(t *testing.T) {
 	env := dismissalEnv(t, store, round, false)
 	env.s.tview.now = func() time.Time { return now }
 	body, _ := json.Marshal(assistantwire.TodoDecisionLaterRequest{RoundAt: round})
-	w := env.must(http.MethodPut, "/api/v1/todos/task/decision-later", string(body))
+	w := env.must(http.MethodPut, "/api/v1/tasks/task/decision-later", string(body))
 	var state assistantwire.TodoDecisionLater
 	stateErr := json.Unmarshal(w.Body.Bytes(), &state)
 	restarted := dismissalEnv(t, store, round, false)

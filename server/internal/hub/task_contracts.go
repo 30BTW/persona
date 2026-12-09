@@ -22,6 +22,10 @@ func (p busPresence) offersTaskInbox() bool {
 	return p.offersTaskWrites() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskInbox)
 }
 
+func (p busPresence) offersTaskDecisionLater() bool {
+	return p.offersTaskWrites() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskDecisionLater)
+}
+
 // offersTaskSearch: the manager's Task list takes `q` (assistantwire.CapabilityTaskSearch).
 func (p busPresence) offersTaskSearch() bool {
 	return p.offersTaskContracts() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskSearch)

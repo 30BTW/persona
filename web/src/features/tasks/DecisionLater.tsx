@@ -12,15 +12,16 @@ function resumeTime(later: TodoDecisionLater) {
 
 /** Acknowledged writes and the toast share one owner, manager and round, even after the caller unmounts. */
 export function useDecisionLater({
-  id, manager: ownerManager, round, onSaved, onPending,
+  id, manager: ownerManager, round, core, onSaved, onPending,
 }: {
   id?: string;
   manager?: string;
   round?: string;
+  core?: { canWrite: boolean };
   onSaved?: (value: TodoDecisionLater | undefined) => void;
   onPending?: (pending: boolean) => void;
 }) {
-  const supported = useStore((s) => hubHas(s.features, "todo_decision_later"));
+  const supported = useStore((s) => core ? core.canWrite : hubHas(s.features, "todo_decision_later"));
   const owner = credentialOwner();
   const manager = ownerManager || defaultManager();
   const admission = useRef(false);
@@ -38,11 +39,11 @@ export function useDecisionLater({
   }
 
   async function write(receipt?: TodoDecisionLater) {
-    if (admission.current || !id || !round || !current()) return;
+    if (!supported || admission.current || !id || !round || !current()) return;
     admission.current = true;
     setBusy(true);
     if (!receipt) onPending?.(true);
-    const path = `/todos/${enc(id)}/decision-later`;
+    const path = `/${core ? "tasks" : "todos"}/${enc(id)}/decision-later`;
     try {
       if (receipt) {
         await api(path, {
