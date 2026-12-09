@@ -1,5 +1,11 @@
 # enkeep-memory changelog
 
+## 0.7.23
+
+- **Refresh synthetic test fixtures, comments, and manifest descriptive copy.**
+  - Update test fixture strings, inline comments, and documentation wording to use consistent synthetic placeholders and neutral phrasing.
+  - Refine the `history_lane.model` configuration description in `persona-extension.json` without changing any setting keys, defaults, enum values, runtime behavior, prompt versions, ruleset versions, or the root marketplace catalog.
+
 ## 0.7.22
 
 - **Streaming cross-page work folding, incremental JSON byte counting, bounded dig shown retention, and post-digest reference cleanup (`internal/hubapi`, `internal/signals`, `internal/curate`).**

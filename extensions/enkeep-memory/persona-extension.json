@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "enkeep-memory",
   "name": "enkeep 记忆",
-  "version": "0.7.22",
+  "version": "0.7.23",
   "icon": "assets/icon.png",
   "description": "从你在 Persona 里的对话、Agent 会话、卡片问答和消息来源里，整理你和 AI 怎么打交道、AI 怎么用工具、你的默认判断和做事方式、你的人和事、你自己，以及和你有来往的人；每条都带出处，你可以改、删、点对错。",
   "publisher": "nwverse",
@@ -598,7 +598,7 @@
           "model": {
             "type": "string",
             "title": "历史通道专用模型 ID / Lane model id",
-            "description": "历史通道专用模型候选 ID（Hub model.complete 的 models 链只走这一个模型，覆盖在线主路由的 Sonnet/Haiku 链；在线日跑不受影响）。留空表示继承主路由模型链。公开包不内置任何具体部署模型 ID；经影子 A/B 验收的 SSD 模型由部署配置填写，例如由运维在 Hub 配置中填入验收通过的模型 ID。字符限字母数字与 ._:/+-，最长 200。 / Dedicated model id for the lane; empty inherits the main route. No deployment-specific id is shipped.",
+            "description": "历史通道专用模型候选 ID（Hub model.complete 的 models 链只走这一个模型，覆盖在线主路由的 Sonnet/Haiku 链；在线日跑不受影响）。留空表示继承主路由模型链。公开包不内置具体模型 ID，历史通道专用模型由部署配置填写。字符限字母数字与 ._:/+-，最长 200。 / Dedicated model id for the lane; empty inherits the main route. No deployment-specific id is shipped.",
             "default": "",
             "maxLength": 200,
             "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,198}[A-Za-z0-9]$|^[A-Za-z0-9]$"
