@@ -69,7 +69,16 @@ func (c cardPush) kept(now time.Time) bool { return now.Sub(c.at) <= cmp.Or(c.ke
 type withdrawQueue struct {
 	cards []withdrawCard
 	timer *time.Timer
+	gen   uint64
 	last  time.Time // when the last withdrawal push went
+}
+
+func stopWithdrawTimerLocked(q *withdrawQueue) {
+	if q.timer != nil {
+		q.timer.Stop()
+		q.timer = nil
+		q.gen++
+	}
 }
 
 // withdrawCard keeps the legacy id list and the occurrence-aware entry in lockstep.
@@ -167,6 +176,9 @@ func (p *Pusher) cardPushedFor(id, device string, keep time.Duration) {
 		// A fresh push for the same id (e.g. a superseded to-do decision's new round) supersedes any queued withdrawal
 		// from the earlier round so the delayed background push cannot wipe the new alert.
 		q.cards = slices.DeleteFunc(q.cards, func(queued withdrawCard) bool { return queued.ID == id })
+		if len(q.cards) == 0 {
+			stopWithdrawTimerLocked(q)
+		}
 	}
 	c, ok := w.pushed[id]
 	if !ok {
@@ -215,21 +227,41 @@ func (p *Pusher) scheduleWithdrawLocked(device string, q *withdrawQueue, now tim
 	}
 	w := &p.withdrawals
 	wait := w.gather
-	if next := q.last.Add(w.every).Sub(now); next > wait {
-		wait = next
+	if !q.last.IsZero() {
+		if next := q.last.Add(w.every).Sub(now); next > wait {
+			wait = next
+		}
 	}
-	q.timer = time.AfterFunc(wait, func() { p.flushWithdraw(device) })
+	q.gen++
+	gen := q.gen
+	q.timer = time.AfterFunc(wait, func() { p.flushWithdrawGen(device, gen) })
 }
 
 func (p *Pusher) flushWithdraw(device string) {
+	p.flushWithdrawNow(device, 0, true)
+}
+
+func (p *Pusher) flushWithdrawGen(device string, gen uint64) {
+	p.flushWithdrawNow(device, gen, false)
+}
+
+func (p *Pusher) flushWithdrawNow(device string, gen uint64, force bool) {
 	w := &p.withdrawals
 	w.mu.Lock()
 	q := w.queue[device]
-	if q == nil {
+	if q == nil || (!force && q.gen != gen) {
 		w.mu.Unlock()
 		return
 	}
-	q.timer = nil
+	if force {
+		stopWithdrawTimerLocked(q)
+	} else {
+		q.timer = nil
+	}
+	if len(q.cards) == 0 {
+		w.mu.Unlock()
+		return
+	}
 	cards := q.cards
 	if n := withdrawBatch(cards); n < len(cards) {
 		cards, q.cards = cards[:n:n], cards[n:]
@@ -239,9 +271,6 @@ func (p *Pusher) flushWithdraw(device string) {
 	q.last = p.now()
 	p.scheduleWithdrawLocked(device, q, q.last) // what did not fit
 	w.mu.Unlock()
-	if len(cards) == 0 {
-		return
-	}
 	ids := make([]string, len(cards))
 	for i, card := range cards {
 		ids[i] = card.ID
