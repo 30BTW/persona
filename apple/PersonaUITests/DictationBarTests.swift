@@ -29,11 +29,11 @@ final class DictationBarTests: XCTestCase {
         super.tearDown()
     }
 
-    @MainActor private func openMain(_ more: [String] = []) {
+    @MainActor private func openMain(_ more: [String] = [], heard: String? = nil) {
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app = XCUIApplication()
         app.launchArguments = ["-pairURL", pair, "-app.tab", "assistant", "-tab", "assistant", "-openAssistant", main,
-                               "-showDictationSample", words] + more
+                               "-showDictationSample", heard ?? words] + more
         app.launchPinned()
         XCTAssertTrue(mic.waitForExistence(timeout: 30), "no mic")
         clearDraft()
@@ -230,13 +230,20 @@ final class DictationBarTests: XCTestCase {
         shot("composer-focused")
         hide.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
+        // A long transcript, tapped and held: it never sits under the mic or gets clipped (#26755). A fresh composer
+        // for each, as a tap right after the keyboard went down could miss the mic on a busy simulator.
+        let long = "Remind me to book the train to the coast for Saturday morning, pick up the dry cleaning on the way "
+            + "home, and ask Sam whether the dinner on Sunday is still at seven"
+        app.terminate()
+        openMain(heard: long)
         dictate()
+        sleep(10) // one word every 350 ms
         shot("mic-tapped")
         bar("cancel").tap()
         XCTAssertTrue(closed(), "the bar did not close")
         for (name, left) in [("mic-held", "0"), ("mic-sliding", "110")] {
             app.terminate()
-            openMain(["-showDictationHold", left])
+            openMain(["-showDictationHold", left], heard: long)
             sleep(3)
             shot(name)
         }

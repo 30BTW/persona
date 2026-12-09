@@ -162,19 +162,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         #endif
     }
 
-    /// The field takes a press as a hold (`ComposerFieldHoldCatcher`, iOS): unfocused, and the dictation bar is not up.
-    /// A draft or attachments too: a hold adds to them, a cancel leaves them as they were.
-    private var holdCatches: Bool {
-        #if os(iOS)
-        !focused.wrappedValue && !barOn
-        #else
-        false
-        #endif
-    }
-
-    /// The unfocused, empty field reads "Hold to transcribe" in a well (`ComposerHoldHint`) instead of the placeholder.
-    private var showsHoldHint: Bool { holdCatches && text.isEmpty }
-
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("ShellComposerBar")
@@ -220,7 +207,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                         .accessibilityIdentifier("shell-composer-modes")
                 }
                 // While the agent works, voice and stop share the line and dictation waits in the card's row.
-                // The one voice entry (#26755): a tap opens the dictation bar, a hold dictates while held.
+                // The one voice entry (#26755, #27743): a tap opens the dictation bar, a hold dictates while held.
                 if expanded || voice == nil || stop == nil { mic }
                 // One place for send and what it replaces, so they swap over each other rather than side by side. The line
                 // has it only for voice and stop: empty, it would still take the row's spacing.
@@ -279,7 +266,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                     .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
                     .onTapGesture {
                         #if os(iOS)
-                        // A hold on the field ends as the finger lifts: that lift is not a tap that raises the keyboard.
+                        // A held mic ends as the finger lifts: that lift is not a tap that raises the keyboard.
                         guard !hold.holding else { return }
                         #endif
                         if !barOn { focused.wrappedValue = true }
@@ -298,7 +285,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         }
         .modifier(ComposerSurface())
         #if os(iOS)
-        .overlay { ComposerHoldOverlay(hold: hold) }
+        .overlay { ComposerHoldOverlay(hold: hold, meter: dictation.meter) }
         .coordinateSpace(.named(ComposerHold.space))
         #endif
         .composerGlow(glows)
@@ -390,7 +377,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             // first (#8002).
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier("shell-composer-field")
-            .accessibilityHint(holdCatches ? String(localized: "Tap to type, or touch and hold to transcribe.") : "")
             .readingContent() // what is typed grows past the interface's cap, as in Messages
             .font(Theme.Font.body)
             .overlay(alignment: .leading) {
@@ -398,7 +384,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 // text and shrunk before truncation ("Ask Per…"). While focused and empty with unconsumed clipboard
                 // content, `ComposerPastePlaceholder` adds a trailing paste capsule inside `fieldRightInset`, staying
                 // clear of the top-trailing expand button.
-                if text.isEmpty, !showsHoldHint {
+                if text.isEmpty {
                     ComposerPastePlaceholder(
                         placeholder: placeholder,
                         focused: focused.wrappedValue && !barOn,
@@ -435,29 +421,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .background(alignment: .topLeading) {
                 if !enlarged { measuring }
             }
-            // Unfocused and empty: a well with "Hold to transcribe" centered in it, across the field's whole box.
-            .overlay {
-                if showsHoldHint {
-                    ComposerHoldHint(hold: hold)
-                        .padding(.top, expanded ? Theme.Space.s : 0)
-                        .padding(.horizontal, expanded ? Theme.Space.s : 0)
-                        .transition(.opacity)
-                }
-            }
-            // The whole field, its padding included, takes the press while unfocused, a draft or attachments too; the
-            // outer padding of the line is the bar's, so the catcher reaches over it to the box's edge.
-            .overlay {
-                ComposerFieldHoldCatcher(
-                    enabled: holdCatches,
-                    hold: hold,
-                    dictation: dictation,
-                    text: $text,
-                    hints: dictationHints,
-                    tap: { focused.wrappedValue = true }
-                )
-                .padding(.vertical, expanded ? 0 : -Theme.Space.xxs)
-            }
-            // Over the catcher: a long unfocused draft's expand button stays a button.
+            // A long draft's expand button in the field's corner.
             .overlay(alignment: .topTrailing) {
                 if offersEnlarge {
                     enlargeButton
@@ -535,6 +499,9 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     }
 
     private func enlarge() {
+        // A held mic is still down (#27743): it ends here with what it heard in the draft, so the finger
+        // lifting later can't write the pre-hold draft back over the page's edits.
+        hold.close(dictation, text: $text, reduceMotion: reduceMotion)
         // What the keyboard is still composing goes into the draft first: the page's editor is another text view (#2203).
         if focused.wrappedValue {
             TypedText.commitFocused(into: $text)
@@ -833,12 +800,16 @@ private struct ComposerBoxLayout: Layout {
     }
 }
 
-/// The composer's surface: the white card with its stroke and shadow, or in the BeautifulUI style its raised surface.
+/// The composer's surface: Liquid Glass in the glass styles, the white card with its stroke and shadow in the solid ones, or
+/// in the BeautifulUI style its raised surface.
 /// The voice bar wears it too (it takes the composer's place in a call, docs/assistant/voice.md 6.2).
 struct ComposerSurface: ViewModifier {
     func body(content: Content) -> some View {
         if AppStyle.current.usesBeautifulUI {
             content.buiSurface(radius: Theme.Shell.composerRadius, elevation: .raised)
+        } else if StyleSpec.current.usesGlass {
+            // One Liquid Glass capsule around + / field / mic / send (#27743), as the system's own composers.
+            content.surface(in: RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous))
         } else {
             content
                 .background {

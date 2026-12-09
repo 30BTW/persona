@@ -66,9 +66,11 @@ enum ShellTabChoice: Hashable {
 
 /// The Tab Bar layout on an iPhone (#26754, the owner's decision of 2026-12-09): the system `TabView` and its tab bar —
 /// Liquid Glass floating over the content on iOS 26 and later, minimised as a list scrolls down, the overflow the
-/// system's — as the open iPhone Duo keeps it (#10362). The chats show no bar: the Assistant conversation hides it on
-/// its tab, and an Agent's chat pushed over Agents takes it away with the push (`hidesTabBarWhenShown`), so the composer
-/// stands alone at the foot. From a chat the drawer (the avatar, the screen's left edge) is the way to another place.
+/// system's — as the open iPhone Duo keeps it (#10362). The Assistant page is the app's front door, not just a chat, so
+/// it keeps the bar with its floating composer standing over it (#27743, the owner, 2026-12-10): the places stay in
+/// sight where the app opens, the bar shrinks while older messages are read, and the keyboard covers it while typing.
+/// An Agent's chat pushed over Agents takes the bar away with the push (`hidesTabBarWhenShown`), so its composer stands
+/// alone at the foot.
 struct ShellSystemTabs: View {
     let shell: ShellState
     @Environment(AppModel.self) private var model
@@ -77,11 +79,8 @@ struct ShellSystemTabs: View {
         let pins = TabPins.shown(model: model)
         TabView(selection: Binding(get: { ShellTabChoice(shell) }, set: { $0.apply(to: shell) })) {
             Tab(ShellTabBar.title(.assistant), systemImage: ShellTabBar.symbol(.assistant), value: ShellTabChoice.page(0)) {
+                // The front door: the bar stays under its composer (#27743).
                 AssistantView()
-                    // A chat: only its composer at the foot (#26754). The tab is a root, never pushed, so the bar is
-                    // simply away while it is chosen and never toggled under a drag (`test_apple_compiler_traps.py`
-                    // bans `toolbarVisibility` for the tab bar for that reason).
-                    .toolbar(.hidden, for: .tabBar)
             }
             .badge(model.badges.assistant ?? 0)
             Tab(ShellTabBar.title(.agents), systemImage: ShellTabBar.symbol(.agents), value: ShellTabChoice.page(1)) {

@@ -2,7 +2,7 @@ import XCTest
 
 /// The drawer in the Tab Bar layout (#24480 batch 2, docs/apple/ios.md「Tab Bar layout」): over the chats it holds the
 /// same places as the bar, in the same order, and the chats end with View All Chats, as the web's sidebar does
-/// (#25970); the archived ones are All Chats' Archived filter. The pages are gone from it — they are More's cards.
+/// (#25970); the archived ones are All Chats' Archived filter. The bar is the system `TabView`'s (#26806). The pages are gone from it — they are More's cards.
 /// Against scripts/mock/mock_hub.py (PERSONA_MOCK_HUB; MOCK_ASSISTANT_ARCHIVED=<n> gives the archived chats), on an
 /// iPhone simulator. TEST_RUNNER_PERSONA_SHOTS=<dir> keeps screenshots.
 final class TabBarDrawerTests: XCTestCase {
@@ -57,7 +57,7 @@ final class TabBarDrawerTests: XCTestCase {
         XCTAssertFalse(element("sidebar-machines").exists, "Resources is still a row of the drawer")
         XCTAssertFalse(element("sidebar-main").exists, "the Main Chat row is still in the drawer")
         // The drawer is the navigation while it is out: the bar would stand over its New Chat and Settings.
-        XCTAssertFalse(element("shell-tab-bar").exists, "the bar is drawn over the open drawer")
+        XCTAssertFalse(app.systemTabBarShown, "the bar is drawn over the open drawer")
         shot("places")
     }
 
@@ -114,7 +114,7 @@ final class TabBarDrawerTests: XCTestCase {
         element("sidebar-place-more").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         usleep(1_500_000)
         XCTAssertTrue(element("more-page").waitForExistence(timeout: 10), "More did not open:\n\(app.debugDescription)")
-        XCTAssertTrue(element("shell-tab-bar").exists, "the bar is gone after the drawer opened More")
+        XCTAssertTrue(app.waitSystemTabBar(true), "the bar is gone after the drawer opened More:\n\(app.debugDescription)")
         shot("more-from-drawer")
     }
 }

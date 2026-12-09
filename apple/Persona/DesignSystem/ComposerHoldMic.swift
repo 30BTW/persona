@@ -2,9 +2,8 @@
 import BeautifulUI
 import SwiftUI
 
-/// What a held mic is doing, shared by the mic (which takes the finger) and the composer's box (which draws the strip
-/// and the circle under the finger over itself, `ComposerHoldOverlay`). A hold on the unfocused field runs the same
-/// hold (`ComposerFieldHoldCatcher`, #26755): one voice entry, whichever of the two the finger is on.
+/// What a held mic is doing, shared by the mic (which takes the finger) and the composer's box (which draws the hold's
+/// strip, wave and mic over itself, `ComposerHoldOverlay`). The mic is the composer's one voice entry (#27743).
 @MainActor @Observable
 final class ComposerHold {
     /// The finger is holding the mic and dictation is on; what is heard waits here, not in the draft.
@@ -15,8 +14,6 @@ final class ComposerHold {
     private(set) var since = Date.now
     /// The mic's frame in the box (`ComposerHold.space`); zero while no mic is on screen.
     var micFrame: CGRect = .zero
-    /// A finger is down on the unfocused field (`ComposerFieldHoldCatcher`): its well draws pressed (`ComposerHoldHint`).
-    private(set) var fieldPressed = false
     /// The draft when the hold began; what is heard goes after it.
     @ObservationIgnored private var draft = ""
     @ObservationIgnored private var run = UUID()
@@ -61,9 +58,10 @@ final class ComposerHold {
         end(reduceMotion: reduceMotion)
     }
 
-    /// The field's pressed look follows the finger; written only when it changes, so a move redraws nothing.
-    func setFieldPressed(_ pressed: Bool) {
-        if fieldPressed != pressed { fieldPressed = pressed }
+    /// Something else takes the draft while the finger is still down (the page editor opening, #27743): the hold ends
+    /// now, what was heard kept after the draft, and the finger's later lift finds nothing to finish.
+    func close(_ dictation: any DictationStarting, text: Binding<String>, reduceMotion: Bool) {
+        finish(.keep, dictation, text: text, reduceMotion: reduceMotion)
     }
 
     #if DEBUG
@@ -127,48 +125,123 @@ struct ComposerHoldMic: View {
     }
 }
 
-/// Over the box while the mic is held: a strip with the recording dot, the time, what is heard so far and "Slide to
-/// cancel" following the finger at half its pace; the circle under the finger.
+/// The held transcript's top edge fades over `Theme.Size.fadeEdge` once older lines have scrolled up past it (#27743),
+/// so a line cut there reads as "more above"; words that fit are drawn as they are, with no mask at all.
+private struct TranscriptTopFade: ViewModifier {
+    @State private var scrolled = false
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: [CGFloat].self) { g in
+                [g.contentOffset.y + g.contentInsets.top, g.containerSize.height]
+            } action: { _, now in
+                scrolled = now[0] > 1
+                height = now[1]
+            }
+            .mask {
+                if scrolled, height > 0 {
+                    let f = min(Theme.Size.fadeEdge / height, 0.4)
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: f),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                } else {
+                    Rectangle()
+                }
+            }
+    }
+}
+
+/// Over the box while the mic is held (#26755): a card the box's width with what is heard so far, wrapped over as many
+/// lines as it takes (scrolling at the newest line past `Theme.Hold.transcriptMaxHeight`), above one calm row of the recording
+/// dot, the time, the voice's wave and "Slide to cancel" level with the mic. The mic stays in its own slot as the same thin
+/// glyph, tinted while held (no circle grows around it, #27743); the card grows upward when the words need more room.
 struct ComposerHoldOverlay: View {
     let hold: ComposerHold
+    let meter: DictationMeter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.buiTheme) private var theme
+    /// The most the words take before they scroll, following the text size.
+    @ScaledMetric(relativeTo: .body) private var transcriptMax = Theme.Hold.transcriptMaxHeight
 
     var body: some View {
-        // Each part comes and goes with its own transition: one around them all would hide theirs.
-        ZStack(alignment: .topLeading) {
-            if hold.holding { strip.transition(.opacity) }
-            // A field hold while no mic is on screen (voice and stop hold the line): the strip alone.
-            if hold.holding, hold.micFrame != .zero { circle }
+        GeometryReader { box in
+            // Each part comes and goes with its own transition: one around them all would hide theirs.
+            ZStack(alignment: .topLeading) {
+                if hold.holding {
+                    card(box.size)
+                        .frame(width: box.size.width, height: box.size.height, alignment: .bottom)
+                        .transition(.opacity)
+                }
+                // No mic on screen (it went with the box mid-hold): the card alone.
+                if hold.holding, hold.micFrame != .zero { mic }
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private var surface: Color { AppStyle.current.usesBeautifulUI ? theme.colors.surface : Theme.Shell.composer }
 
-    private var strip: some View {
+    /// The mic's slot at the trailing end, kept clear of everything the card draws.
+    private func micSlot(_ size: CGSize) -> CGFloat {
+        hold.micFrame == .zero ? Theme.Space.l : max(Theme.Space.l, size.width - hold.micFrame.minX + Theme.Space.s)
+    }
+
+    private func card(_ size: CGSize) -> some View {
+        let mic = hold.micFrame
+        // The status row sits level with the mic; without one, it is centred in the box's last line.
+        let rowHeight = mic == .zero ? size.height : mic.height
+        let below = mic == .zero ? 0 : max(0, size.height - mic.maxY)
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            if !hold.heard.isEmpty {
+                transcript
+                    .padding(.top, Theme.Space.s)
+                    .padding(.trailing, Theme.Space.l)
+                    .transition(.opacity)
+            }
+            statusRow
+                .frame(height: rowHeight)
+                .padding(.trailing, micSlot(size))
+                .padding(.bottom, below)
+        }
+        .padding(.leading, Theme.Space.l)
+        .frame(width: size.width)
+        .frame(minHeight: size.height, alignment: .bottom)
+        // Its own height, not the box's: the card's surface has to reach over every line of the words.
+        .fixedSize(horizontal: false, vertical: true)
+        // The composer's own surface, its edge and shadow included: the card reads as the box grown upward.
+        .modifier(ComposerSurface())
+        .animation(reduceMotion ? nil : Theme.Motion.state, value: hold.heard.isEmpty)
+    }
+
+    /// Every word, wrapped across the card's width; past `transcriptMax` it scrolls, held at the newest line, instead
+    /// of being cut off. Under the card's fixed size the scroll view takes its words' height, up to that.
+    private var transcript: some View {
+        ScrollView(.vertical) {
+            Text(verbatim: hold.heard)
+                .font(Theme.Font.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom)
+        .modifier(TranscriptTopFade())
+        .frame(maxHeight: transcriptMax)
+    }
+
+    private var statusRow: some View {
         HStack(spacing: Theme.Space.s) {
             RecordingDot(blinks: !reduceMotion)
             Text(timerInterval: hold.since...Date.distantFuture, countsDown: false)
-                .font(Theme.Font.body.monospacedDigit())
+                .font(Theme.Font.secondary.monospacedDigit())
+                .foregroundStyle(.secondary)
                 .fixedSize()
-            VStack(alignment: .leading, spacing: 0) {
-                if !hold.heard.isEmpty {
-                    Text(verbatim: hold.heard)
-                        .font(Theme.Font.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                slideLabel
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped() // the label slides away under the time
-            Spacer(minLength: hold.micFrame.width)
+            DictationWaveView(meter: meter, listening: hold.holding, id: "composer-hold-wave")
+                .frame(maxWidth: .infinity)
+            slideLabel
+                .fixedSize()
         }
-        .padding(.leading, Theme.Space.l)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(surface, in: .rect(cornerRadius: Theme.Shell.composerRadius, style: .continuous))
+        .clipped() // the label slides away under the wave
     }
 
     /// Telegram's: it follows the finger at half its pace and fades over the last points before the drop.
@@ -183,17 +256,16 @@ struct ComposerHoldOverlay: View {
         .opacity(DictationHold.labelOpacity(hold.translation))
     }
 
-    private var circle: some View {
-        let mic = hold.micFrame
-        let left = DictationHold.travel(hold.translation)
+    /// The mic where it is, the idle face's size and weight, tinted while held: no filled circle grows over the row.
+    private var mic: some View {
+        let frame = hold.micFrame
         return ThemedIcon(Theme.Icon.dictating)
-            .font(Theme.Font.title)
-            .foregroundStyle(AppStyle.current.usesBeautifulUI ? theme.colors.canvas : Theme.Shell.inkText)
-            .frame(width: Theme.Hold.circle, height: Theme.Hold.circle)
-            .background(AppStyle.current.usesBeautifulUI ? theme.colors.ink : Theme.Shell.ink, in: .circle)
-            .scaleEffect(DictationHold.circleScale(hold.translation))
-            .position(x: mic.midX - left, y: mic.midY)
-            .transition(.scale(scale: Theme.Motion.holdAppearScale).combined(with: .opacity))
+            .font(Theme.Font.heading)
+            .fontWeight(.medium)
+            .foregroundStyle(Theme.accent)
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .transition(.opacity)
     }
 }
 

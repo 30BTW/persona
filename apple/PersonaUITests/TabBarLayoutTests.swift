@@ -1,7 +1,7 @@
 import XCTest
 
-/// The Tab Bar layout on an iPhone (#24480, docs/apple/ios.md「Tab Bar layout」): the places lie along the foot, Agents
-/// first, then Assistant and More, with no Assistant | Agents switch over the chat; More is every page of the user's
+/// The Tab Bar layout on an iPhone (#24480, docs/apple/ios.md「Tab Bar layout」): the places lie along the system tab
+/// bar (#26806), Assistant, Agents and More, with no Assistant | Agents switch over the chat, which hides the bar; More is every page of the user's
 /// navigation as cards, and the first screen offers the way back to the old navigation. Against
 /// scripts/mock/mock_hub.py (PERSONA_MOCK_HUB), on an iPhone simulator. TEST_RUNNER_PERSONA_SHOTS=<dir> keeps screenshots.
 final class TabBarLayoutTests: XCTestCase {
@@ -42,40 +42,29 @@ final class TabBarLayoutTests: XCTestCase {
 
     @MainActor private func settle() { usleep(1_500_000) }
 
-    /// The bar holds the places in the owner's order, the chat has no switch, and each tab opens its own page.
+    /// The bar holds the places in the owner's order, each tab opens its own page, and the Assistant page keeps the bar
+    /// under its composer (#27743): it is where the app opens, so the places stay in sight there.
     @MainActor func testThePlacesAreAlongTheFootAndEachOneOpens() {
-        launch(["-tab", "assistant"])
-        let bar = element("shell-tab-bar")
-        XCTAssertTrue(bar.waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
-        // The bar stands clear of the home indicator and above the composer: moving it off one of them onto the other
-        // is what each earlier try did, so both are held here.
+        launch(["-tab", "dev"])
+        XCTAssertTrue(app.waitSystemTabBar(true, timeout: 20), "no tab bar:\n\(app.debugDescription)")
+        let bar = app.systemTabBar
+        // The bar stands clear of the home indicator.
         let screen = app.frame
         XCTAssertLessThanOrEqual(bar.frame.maxY, screen.maxY - 20,
                                  "the bar runs into the home indicator: bar \(bar.frame), screen \(screen)")
-        // The composer by its own id: `app.textViews.firstMatch` found nothing here, so the check it was meant to make
-        // never ran while the bar stood over the composer (12-07).
-        let input = element("shell-composer-field")
-        XCTAssertTrue(input.waitForExistence(timeout: 10), "no composer on the Assistant page:\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(bar.frame.minY, input.frame.maxY - 1,
-                                    "the bar covers the composer: bar \(bar.frame), composer \(input.frame)")
-        XCTAssertLessThanOrEqual(input.frame.maxY, screen.maxY,
-                                 "the composer is off the screen's foot: composer \(input.frame), screen \(screen)")
-        XCTAssertFalse(app.buttons["shell-agents"].firstMatch.exists, "the Assistant | Agents switch is still there")
-        for id in ["shell-tab-agents", "shell-tab-assistant", "shell-tab-more"] {
-            XCTAssertTrue(element(id).exists, "\(id) is not on the bar:\n\(app.debugDescription)")
+        let assistant = app.systemTab(XCUIApplication.assistantTabNames)
+        let agents = app.systemTab(XCUIApplication.agentsTabNames)
+        let more = app.systemTab(XCUIApplication.moreTabNames)
+        for (name, tab) in [("Assistant", assistant), ("Agents", agents), ("More", more)] {
+            XCTAssertTrue(tab.exists, "\(name) is not on the bar: \(app.systemTabs.map(\.label))")
         }
-        // Photographed before the order is asserted, so a run against an older build still takes the before frame.
-        shot("assistant")
-        // Assistant first, then Agents, then More (the owner, 2026-12-08, #25980; Agents came first from 12-06).
-        let order = ["shell-tab-assistant", "shell-tab-agents", "shell-tab-more"].map { element($0).frame.minX }
+        XCTAssertTrue(element("agents-top-bar").waitForExistence(timeout: 10), "Agents is not in front:\n\(app.debugDescription)")
+        shot("agents")
+        // Assistant first, then Agents, then More (the owner, 2026-12-08, #25980).
+        let order = [assistant, agents, more].map(\.frame.minX)
         XCTAssertEqual(order, order.sorted(), "the places are out of order: \(order)")
 
-        element("shell-tab-agents").tap()
-        settle()
-        XCTAssertTrue(element("agents-top-bar").waitForExistence(timeout: 10), "Agents did not open:\n\(app.debugDescription)")
-        shot("agents")
-
-        element("shell-tab-more").tap()
+        more.tap()
         settle()
         XCTAssertTrue(element("more-page").waitForExistence(timeout: 10), "More did not open:\n\(app.debugDescription)")
         let inbox = element("more-card-inbox")
@@ -83,24 +72,34 @@ final class TabBarLayoutTests: XCTestCase {
         shot("more")
 
         // The card's tap lands on its own page, not on a row of the place under More (which once opened an Agent's
-        // chat), and the page it opens keeps the bar and comes back with Back.
-        // A touch at the card's own middle, not `inbox.tap()`: the pages under More are UIKit's navigation stacks,
-        // which lie after More's own host in the window whatever SwiftUI's order says (`ShellPageSlide`), so XCUI
-        // reads the card as not hittable. What has to hold is where a finger lands, which is what this taps.
+        // chat), and the page it opens keeps the bar.
+        // A touch at the card's own middle, not `inbox.tap()`: XCUI can read the card as not hittable; what has to
+        // hold is where a finger lands, which is what this taps.
         inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         settle()
         XCTAssertTrue(element("inbox.views").waitForExistence(timeout: 10),
                       "the Inbox card did not open the Inbox:\n\(app.debugDescription)")
-        XCTAssertTrue(element("shell-tab-bar").exists, "a page opened from More lost the bar")
+        XCTAssertTrue(app.waitSystemTabBar(true), "a page opened from More lost the bar")
         shot("more-inbox")
+
+        // The Assistant page: its composer over the bar, the bar still there, and no Assistant | Agents switch.
+        assistant.tap()
+        settle()
+        let input = element("shell-composer-field")
+        XCTAssertTrue(input.waitForExistence(timeout: 10), "no composer on the Assistant page:\n\(app.debugDescription)")
+        XCTAssertTrue(app.waitSystemTabBar(true), "the Assistant page lost the bar:\n\(app.debugDescription)")
+        XCTAssertLessThanOrEqual(input.frame.maxY, app.systemTabBar.frame.minY + 1,
+                                 "the composer runs into the bar: composer \(input.frame), bar \(app.systemTabBar.frame)")
+        XCTAssertFalse(app.buttons["shell-agents"].firstMatch.exists, "the Assistant | Agents switch is still there")
+        shot("assistant")
     }
 
     /// Health opens inside More and keeps the bar, as every other card does (#24916). It used to be the one card that
     /// stepped out of More, because its home was only the Assistant page's `navigationDestination`.
     @MainActor func testTheHealthCardOpensInsideMoreAndKeepsTheBar() throws {
-        launch(["-tab", "assistant"])
-        XCTAssertTrue(element("shell-tab-more").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
-        element("shell-tab-more").tap()
+        launch(["-tab", "dev"])
+        XCTAssertTrue(app.waitSystemTabBar(true, timeout: 20), "no tab bar:\n\(app.debugDescription)")
+        app.systemTab(XCUIApplication.moreTabNames).tap()
         settle()
         XCTAssertTrue(element("more-page").waitForExistence(timeout: 10), "More did not open:\n\(app.debugDescription)")
         let health = element("more-card-health")
@@ -112,7 +111,7 @@ final class TabBarLayoutTests: XCTestCase {
         // the Assistant page's own pushed pages do not, so this says where the page landed and not only that one came.
         XCTAssertTrue(element("shell-place-sidebar").waitForExistence(timeout: 10),
                       "Health did not open as a place of More's stack:\n\(app.debugDescription)")
-        XCTAssertTrue(element("shell-tab-bar").exists, "the card that opened Health lost the bar")
+        XCTAssertTrue(app.waitSystemTabBar(true), "the card that opened Health lost the bar")
         shot("more-health")
     }
 
@@ -125,7 +124,7 @@ final class TabBarLayoutTests: XCTestCase {
 
         element("tabs-notice-back").tap()
         settle()
-        XCTAssertFalse(element("shell-tab-bar").exists, "the bar is still there after switching back:\n\(app.debugDescription)")
+        XCTAssertFalse(app.systemTabBarShown, "the bar is still there after switching back:\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["shell-agents"].firstMatch.waitForExistence(timeout: 10),
                       "the old switch did not come back:\n\(app.debugDescription)")
         shot("switched-back")

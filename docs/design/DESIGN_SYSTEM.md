@@ -1536,8 +1536,9 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   there (at most two) and More, in that order (#25980). Liquid Glass floating over the content on iOS 26 and later,
   minimised on scroll (`tabBarMinimizeBehavior(.onScrollDown)`), its counts the system's badges (Needs You on Agents and
   Persona, a pin's needs-you count, a dot on More), its overflow, text size and Reduce Transparency the system's, as
-  the iPad's and the open iPhone Duo's (#10362). It shows on the list places and never over a chat: the Assistant
-  conversation and an Agent's chat show only the composer at the foot, and the drawer is the way out. Who it serves:
+  the iPad's and the open iPhone Duo's (#10362). It shows on the Assistant page, under its floating composer (the
+  page the app opens on keeps the places in sight, #27743), and on the list places; never over an Agent's chat, which
+  shows only the composer at the foot, with the drawer as the way out. Who it serves:
   anyone on a phone — the assistant and whatever they use daily, one thumb away. The layout is Settings › Appearance ›
   Sidebar › Tab Bar, what a phone gets with nothing picked (`docs/apple/ios.md` "Tab Bar layout").
 - **Phone tab bar (web, opt-in, #16761)**: Settings › Advanced › Appearance › **Phone navigation** › **Tab bar** puts four

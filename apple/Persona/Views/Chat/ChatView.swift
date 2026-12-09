@@ -225,6 +225,8 @@ struct ChatView: View {
     @State private var chrome = ChatChrome()
     /// The page's height, read by the pending cards only (#926).
     @State private var footerRoom = FooterRoom()
+    /// The chat pane's bottom safe area (the home indicator, or the keyboard): a floating composer's list runs on under it.
+    @State private var paneSafeBottom: CGFloat = 0
     /// Where each pending card's message is in the chat, for its View in Chat (#9392).
     @State private var cardSources = CardSources()
     /// The assistant's pager over the composer and its To Decide entry (#12831).
@@ -2896,6 +2898,9 @@ struct ChatView: View {
             }
             ChatRegion(name: "ChatTranscript.body") {
                 chatScroll()
+                    // Run on under the home indicator past the footer (`floatsComposer`) without taking its inset: safe
+                    // areas land on the wrong end of the flipped list, which keeps its own room (`underFooter`).
+                    .ignoresSafeArea(.container, edges: floatsComposer ? .bottom : [])
                     // What reaches the footer fades out behind it, under everything drawn over the list (#3696).
                     .overlay(alignment: .bottom) { footerFog(under: under) }
                     // The navigator and the arrow keep to the part of the list over the footer.
@@ -2976,6 +2981,9 @@ struct ChatView: View {
         .keepsHeightUnderUndockedKeyboard()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             if abs(footerRoom.height - h) >= 1 { footerRoom.height = h }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { b in
+            if abs(paneSafeBottom - b) >= 1 { paneSafeBottom = b }
         }
         // As short as the list may get while the keyboard is up: the header over it (folded or not) and the hairline above
         // it. The cards take the rest (#1912).
@@ -5402,8 +5410,18 @@ struct ChatView: View {
         return Self.underDock
     }
 
+    /// The composer floats over the conversation as one Liquid Glass capsule (#27743): a chat on the shell's composer in
+    /// a glass style, an Agents chat or the Assistant's (where the tab bar stands under it). The list then runs on under
+    /// the whole footer, the tab bar and the home indicator, to the screen's foot, with no fog and no band of page under
+    /// the composer; its newest end keeps that much room, so the last message still rests clear above the capsule.
+    private var floatsComposer: Bool {
+        usesShellComposer && !backgroundActivity && viewing == nil
+            && StyleSpec.current.components != .beautiful && StyleSpec.current.usesGlass
+    }
+
     private var underFooter: CGFloat {
-        Self.underFooterHeight(isAssistant: style == .assistant,
+        if floatsComposer { return footerRoom.footer + paneSafeBottom }
+        return Self.underFooterHeight(isAssistant: style == .assistant,
                                backgroundActivity: backgroundActivity,
                                viewing: viewing != nil,
                                inVoiceCall: model.voice?.isLive(on: key) ?? false,
@@ -5415,7 +5433,9 @@ struct ChatView: View {
     /// the bottom of the capsules behind the footer down to the list's bottom edge. A fixed size at the list's bottom:
     /// scrolling and typing do not draw it again.
     @ViewBuilder private func footerFog(under: CGFloat) -> some View {
-        FooterFog(height: Self.newestGap + under, solid: under > 0 ? Self.underDockSolid : 0)
+        if !floatsComposer {
+            FooterFog(height: Self.newestGap + under, solid: under > 0 ? Self.underDockSolid : 0)
+        }
     }
 
     /// An Agents chat whose actions are in the system's side column (no header of its own).

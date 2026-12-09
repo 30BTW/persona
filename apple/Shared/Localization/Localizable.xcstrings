@@ -107079,29 +107079,6 @@
         }
       }
     },
-    "Hold to transcribe": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hold to transcribe"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可按住 转文字"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "長押しで文字起こし"
-          }
-        }
-      }
-    },
     "Holds an agent's stop once to ask what's done, merged, deployed and missing": {
       "extractionState": "manual",
       "localizations": {
@@ -228802,29 +228779,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "轻点开始说，说完再点一下；也可以按住说，松手发出。"
-          }
-        }
-      }
-    },
-    "Tap to type, or touch and hold to transcribe.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap to type, or touch and hold to transcribe."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻点输入文字，按住可语音转文字。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タップして入力、長押しで文字起こし。"
           }
         }
       }
