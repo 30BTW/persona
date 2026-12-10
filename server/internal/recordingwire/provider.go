@@ -35,6 +35,20 @@ type WritersInCore interface {
 	SummarizeRecordings(ctx context.Context, max int) int
 }
 
+// EnhancementProvider is the optional write/read side behind the three explicitly scoped extension RPCs. *writers.Writers
+// implements it; NoProvider and other module-off providers do not, so the assistant answers recording_unavailable
+// instead of silently doing nothing. The methods take an already validated recording id and own all path handling.
+type EnhancementProvider interface {
+	// ImportSpeakerTurns imports one raw timeline under the existing idempotency and recording-kind rules.
+	ImportSpeakerTurns(rawID string, req SpeakerTurnsImportRequest, now time.Time) (changed bool, err error)
+	// AudioHeld lists the audio spans currently stored for rawID.
+	AudioHeld(rawID string) ([][2]float64, error)
+	// AudioRead reads at most len(p) bytes of contiguous held PCM from fromSeconds.
+	AudioRead(rawID string, fromSeconds float64, p []byte) (int, error)
+	// AskMinutes asks the existing asynchronous minutes/day-recap round to regenerate the recording's text.
+	AskMinutes(rawID string) error
+}
+
 // NoProvider is the Provider of a knowledge base without the recording module: every round writes nothing and
 // answers 0 (no model call, no file touched), and there is no audio writer to tell.
 type NoProvider struct{}

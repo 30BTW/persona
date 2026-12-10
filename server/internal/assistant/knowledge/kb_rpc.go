@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -20,10 +21,22 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// defaultRPCParamsLimit is the ordinary KB call's object budget.
+const defaultRPCParamsLimit = 1 << 20
+
 // DecodeParams is strict so a misspelled update cannot silently succeed without applying the intended change.
 func DecodeParams(method string, raw json.RawMessage, out any) error {
-	if len(raw) > 1<<20 || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
-		return kbInvalidParams(method, "expected an object of at most 1 MiB")
+	return DecodeParamsLimit(method, raw, out, defaultRPCParamsLimit)
+}
+
+// DecodeParamsLimit is DecodeParams with an explicit object budget for a call whose payload legitimately exceeds the
+// ordinary limit (a speaker timeline).
+func DecodeParamsLimit(method string, raw json.RawMessage, out any, limit int64) error {
+	if int64(len(raw)) > limit || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		if limit == defaultRPCParamsLimit {
+			return kbInvalidParams(method, "expected an object of at most 1 MiB")
+		}
+		return kbInvalidParams(method, fmt.Sprintf("expected an object of at most %d bytes", limit))
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -60,9 +73,14 @@ func kbRPCError(err error) error {
 }
 
 // handleKBRPC binds the request and reply types while keeping the existing error prefix for enveloped calls.
-func handleKBRPC[P, R any](ctx context.Context, _ buswire.Method[P, R], errorMethod string, raw json.RawMessage, run func(context.Context, P) (*R, error)) (any, bool, error) {
+func handleKBRPC[P, R any](ctx context.Context, method buswire.Method[P, R], errorMethod string, raw json.RawMessage, run func(context.Context, P) (*R, error)) (any, bool, error) {
+	return handleKBRPCLimit(ctx, method, errorMethod, raw, defaultRPCParamsLimit, run)
+}
+
+// handleKBRPCLimit is handleKBRPC with a larger raw-object budget for a speaker timeline envelope.
+func handleKBRPCLimit[P, R any](ctx context.Context, method buswire.Method[P, R], errorMethod string, raw json.RawMessage, limit int64, run func(context.Context, P) (*R, error)) (any, bool, error) {
 	var params P
-	if err := DecodeParams(errorMethod, raw, &params); err != nil {
+	if err := DecodeParamsLimit(errorMethod, raw, &params, limit); err != nil {
 		return nil, true, err
 	}
 	return rpcAnswer(run(ctx, params))
@@ -115,6 +133,17 @@ func (c *Component) RPCRequest(ctx context.Context, method string, raw json.RawM
 		return handleKBRPC(ctx, assistantwire.KBExtensionPutDocMethod, assistantwire.MethodKBPutDoc, raw, c.kbPutDoc)
 	case assistantwire.MethodKBPutDoc:
 		return rpcAnswer(c.kbBarePutDoc(ctx, raw))
+	case assistantwire.MethodKBExtensionPutSpeakerTurns:
+		return handleKBRPCLimit(ctx, assistantwire.KBExtensionPutSpeakerTurnsMethod, assistantwire.MethodKBPutSpeakerTurns,
+			raw, maxSpeakerEnvelope, c.kbExtensionPutSpeakerTurnsRPC)
+	case assistantwire.MethodKBPutSpeakerTurns:
+		return rpcAnswer(c.kbBarePutSpeakerTurns(ctx, raw))
+	case assistantwire.MethodKBReadRecordingAudio:
+		return handleKBRPC(ctx, assistantwire.KBReadRecordingAudioMethod, assistantwire.MethodKBReadRecordingAudio, raw, c.kbReadRecordingAudioRPC)
+	case assistantwire.MethodKBExtensionRegenerateRecap:
+		return handleKBRPC(ctx, assistantwire.KBExtensionRegenerateRecapMethod, assistantwire.MethodKBRegenerateRecap, raw, c.kbExtensionRegenerateRecapRPC)
+	case assistantwire.MethodKBRegenerateRecap:
+		return rpcAnswer(c.kbBareRegenerateRecap(ctx, raw))
 	case assistantwire.MethodKBCLIPutDoc: // personad kb put-doc: owner write over the node's local channel
 		return handleKBRPC(ctx, assistantwire.KBCLIPutDocMethod, method, raw, c.kbCLIPutDocRPC)
 	default:

@@ -7509,11 +7509,15 @@ export const KBKINDS = ["projects", "chats", "people", "docs", "meetings", "even
  * error.code of a knowledge-base call besides permission_denied (data {scope}, the one missing): invalid_params,
  * not_found, assistant_offline (the manager is away), kb_unavailable (not open yet), conflict (kb.update touches
  * fields the user or another extension holds; data KBConflict, nothing was written). assistant_offline and
- * kb_unavailable are worth trying again; conflict is for the user to decide. deleted: kb.put_recording of a recording
- * the user deleted, which is not made again.
+ * kb_unavailable are worth trying again; conflict is for the user to decide. deleted: a recording the user deleted,
+ * which is not made again. Recording enhancement errors: audio_not_found (no stored audio), recording_unavailable
+ * (the recording module is off), unsupported_recording (the generic speaker layer does not accept this recording),
+ * run_reused (one speaker-import run id with another body), speakers_cleared (the owner cleared the roster),
+ * transcript_expired (only minutes remain), recording_incomplete (no usable transcript yet), recording_error (an
+ * unexpected storage failure; the message contains no host path).
  */
-export type KBErrorCode = "invalid_params" | "not_found" | "assistant_offline" | "kb_unavailable" | "conflict" | "deleted" | (string & {});
-export const KBERROR_CODES = ["invalid_params", "not_found", "assistant_offline", "kb_unavailable", "conflict", "deleted"] as const;
+export type KBErrorCode = "invalid_params" | "not_found" | "assistant_offline" | "kb_unavailable" | "conflict" | "deleted" | "audio_not_found" | "recording_unavailable" | "unsupported_recording" | "run_reused" | "speakers_cleared" | "transcript_expired" | "recording_incomplete" | "recording_error" | (string & {});
+export const KBERROR_CODES = ["invalid_params", "not_found", "assistant_offline", "kb_unavailable", "conflict", "deleted", "audio_not_found", "recording_unavailable", "unsupported_recording", "run_reused", "speakers_cleared", "transcript_expired", "recording_incomplete", "recording_error"] as const;
 
 /**
  * The data of a conflict error: field → who holds it (user, or ext:<extension id>); a linked entity's field is
@@ -8138,6 +8142,92 @@ export type KBRecordingMeetingID = string & { readonly __brand: "KBRecordingMeet
 /** A KBRecordingMeetingID from its raw string. */
 export function kBRecordingMeetingID(raw: string): KBRecordingMeetingID {
   return raw as KBRecordingMeetingID;
+}
+
+/**
+ * One engine-labelled speaking interval encoded as [start_seconds, end_seconds, cluster]. The hub validates the
+ * finite, nonnegative times and nonempty cluster, then assigns its own speaker ids; no names or voiceprints are
+ * accepted. Opaque JSON: Heterogeneous JSON tuple [start, end, cluster].
+ */
+export type KBRawSpeakerTurn = unknown;
+
+/**
+ * kb.put_speaker_turns (permission kb.put_speaker_turns, granted by name only): import a generic raw speaker timeline
+ * into a day recording or a meeting accepted by the existing speaker layer. run identifies this attempt for
+ * idempotent retries: the same run and body change nothing, and the same run with another body returns run_reused.
+ * engine names the producing tool. covered optionally lists the analyzed spans in recording seconds. Only times and
+ * raw cluster labels are accepted; the hub never stores embeddings, voiceprint vectors, speaker names or
+ * extension-specific profile fields. A cleared roster, expired transcript, unsupported recording, deleted recording
+ * or read-only knowledge base is refused with a structured code.
+ */
+export interface KBPutSpeakerTurnsParams {
+  id: KBRecordingID;
+  /** Stable id of this import attempt; a retry must repeat the exact body. */
+  run: string;
+  /** Name and optional version of the audio-analysis tool, stored as provenance only. */
+  engine: string;
+  /** Analyzed [start, end] spans in recording seconds; omitted when unknown. */
+  covered?: (number[])[];
+  turns: KBRawSpeakerTurn[];
+}
+
+export interface KBPutSpeakerTurnsResult {
+  id: KBRecordingID;
+  /** False for an exact idempotent retry that wrote nothing. */
+  changed: boolean;
+}
+
+/**
+ * kb.read_recording_audio (permission kb.read_recording_audio, granted by name only): read the audio the hub holds
+ * for one recording. The id is a recording UUID; there is no path, chunk name or host file parameter. from_seconds is
+ * a recording-time offset (default 0), rounded to the nearest PCM sample. max_bytes is the even PCM byte budget
+ * (default 524288, maximum 4194304). A recording with no held audio returns audio_not_found; a gap at from_seconds
+ * returns zero bytes and the next held position rather than crossing the gap.
+ */
+export interface KBReadRecordingAudioParams {
+  id: KBRecordingID;
+  from_seconds?: number;
+  /** Must be even: the audio is 16-bit mono samples. */
+  max_bytes?: number;
+}
+
+export interface KBReadRecordingAudioResult {
+  id: KBRecordingID;
+  /** Always pcm_s16le: signed 16-bit little-endian PCM. */
+  format: string;
+  /** Always 16000. */
+  sample_rate: number;
+  /** Always 1 (mono). */
+  channels: number;
+  /** The sample-aligned position the bytes start at. */
+  from_seconds: number;
+  /** Standard base64 of the contiguous PCM bytes; empty when the requested position is in a gap. */
+  data: string;
+  /** Number of decoded PCM bytes before base64 encoding. */
+  bytes: number;
+  /** Every currently held audio span [start, end] in recording seconds. */
+  held: (number[])[];
+  /**
+   * The next position to request: the current position while more contiguous audio may remain, or the next held span
+   * after a gap. Absent when no held audio remains at or after this read.
+   */
+  next_from_seconds?: number;
+}
+
+/**
+ * kb.regenerate_recap (permission kb.regenerate_recap, granted by name only): ask the existing asynchronous
+ * minutes/day-recap round to regenerate this recording's text. A day recording's recap is regenerated; a supported
+ * meeting's minutes are. The call only marks the existing state due and wakes the round; it neither writes the recap
+ * directly nor waits for the model.
+ */
+export interface KBRegenerateRecapParams {
+  id: KBRecordingID;
+}
+
+export interface KBRegenerateRecapResult {
+  id: KBRecordingID;
+  /** Always pending: the existing round will write the result and notify clients. */
+  state: string;
 }
 
 /**
@@ -12433,6 +12523,9 @@ export const CALLS: Record<string, Call> = {
   "kb.sent_markers": { from: "program", params: "KBSentMarkersParams", result: "KBSentMarkersResult" },
   "kb.put_recording": { from: "program", params: "KBPutRecordingParams", result: "KBPutRecordingResult" },
   "kb.put_doc": { from: "program", params: "KBPutDocParams", result: "KBPutDocResult" },
+  "kb.put_speaker_turns": { from: "program", params: "KBPutSpeakerTurnsParams", result: "KBPutSpeakerTurnsResult" },
+  "kb.read_recording_audio": { from: "program", params: "KBReadRecordingAudioParams", result: "KBReadRecordingAudioResult" },
+  "kb.regenerate_recap": { from: "program", params: "KBRegenerateRecapParams", result: "KBRegenerateRecapResult" },
   "event.kb.changed": { from: "hub", params: "KBChangedEvent", event: true },
   "event.kb.forgotten": { from: "hub", params: "KBForgottenEvent", event: true },
   "event.todo.changed": { from: "hub", params: "TodoChangedEvent", event: true },

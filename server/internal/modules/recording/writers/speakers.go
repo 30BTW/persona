@@ -631,7 +631,7 @@ func validateSpeakerImportRequest(req SpeakerTurnsImportRequest) error {
 		return fmt.Errorf("%w: engine is required", ErrBadSpeakers)
 	}
 	if !req.Source.Valid() {
-		return fmt.Errorf("%w: source must be hub", ErrBadSpeakers)
+		return fmt.Errorf("%w: source must be hub or extension", ErrBadSpeakers)
 	}
 	for _, sp := range req.Covered {
 		if !finite(sp[0]) || !finite(sp[1]) || sp[0] < 0 || sp[1] < sp[0] {

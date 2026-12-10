@@ -52,6 +52,8 @@ const (
 	SpeakerQualityTooManyAttendees      = kbwire.SpeakerQualityTooManyAttendees
 
 	SpeakerSourceHub = kbwire.SpeakerSourceHub
+	// SpeakerSourceExtension is a timeline imported through kb.put_speaker_turns (explicit extension grant).
+	SpeakerSourceExtension = kbwire.SpeakerSourceExtension
 )
 
 // TranscriptTiming describes how reliable a hub transcript's segment timestamps are

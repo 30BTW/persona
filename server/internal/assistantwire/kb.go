@@ -166,7 +166,9 @@ func init() {
 		MethodKBRecent, MethodKBGet, MethodKBDay, MethodKBExtensionDay, MethodKBSearch, MethodKBUpdate,
 		MethodKBExtensionUpdate, MethodKBExtensionPutRecording, MethodKBPutRecording, MethodKBExtensionPutDoc,
 		MethodKBPutDoc, MethodKBCLIPutDoc, MethodKBOwner, MethodKBContext, MethodKBProjects, MethodKBForget, MethodKBPostsPut,
-		MethodKBPostsComments, MethodKBPostsPending, MethodKBArchivedChats, MethodKBItemsPut)
+		MethodKBPostsComments, MethodKBPostsPending, MethodKBArchivedChats, MethodKBItemsPut,
+		MethodKBExtensionPutSpeakerTurns, MethodKBPutSpeakerTurns, MethodKBReadRecordingAudio,
+		MethodKBExtensionRegenerateRecap, MethodKBRegenerateRecap)
 	addModuleEvents(EventKBKick, EventKBAgentTurn)
 }
 

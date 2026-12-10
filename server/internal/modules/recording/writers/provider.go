@@ -206,6 +206,7 @@ func (w *Writers) RecordOf(rawID string) ([]RecordingSegment, error) {
 }
 
 var _ recordingwire.Provider = (*Writers)(nil)
+var _ recordingwire.EnhancementProvider = (*Writers)(nil)
 
 // The requests of the module's routes and jobs about the upload, a day's appends, the live log, meeting.json and the
 // material of an answer: each is the writer of the same name (recordings.go, recording_day.go, live.go, meeting.go,

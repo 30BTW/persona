@@ -80,6 +80,14 @@ func (c *Component) bus(k seam.Kernel) {
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionPutDocMethod,
 		strict(assistantwire.MethodKBPutDoc, deref(c.kbPutDoc))))
 	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBPutDoc, deref(c.kbBarePutDoc)))
+	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionPutSpeakerTurnsMethod,
+		strictLimit(assistantwire.MethodKBPutSpeakerTurns, maxSpeakerEnvelope, deref(c.kbExtensionPutSpeakerTurnsRPC))))
+	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBPutSpeakerTurns, deref(c.kbBarePutSpeakerTurns)))
+	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBReadRecordingAudioMethod,
+		strict(assistantwire.MethodKBReadRecordingAudio, deref(c.kbReadRecordingAudioRPC))))
+	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionRegenerateRecapMethod,
+		strict(assistantwire.MethodKBRegenerateRecap, deref(c.kbExtensionRegenerateRecapRPC))))
+	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBRegenerateRecap, deref(c.kbBareRegenerateRecap)))
 	// `personad kb put-doc` reaches the kernel through the node link's generic module fallback
 	// (assistant/fleet_events.go nodeRequest); it is the owner's user-write path, not an extension envelope.
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBCLIPutDocMethod,
@@ -102,9 +110,14 @@ func (c *Component) bus(k seam.Kernel) {
 // strict is run behind DecodeParams, the decoder the knowledge base shares with the apps' and MCP's entry, as the
 // kernel answers a call with it: params it refuses are answered invalid_params naming errorMethod.
 func strict[P, R any](errorMethod string, run func(context.Context, P) (R, error)) func(context.Context, json.RawMessage) (R, error) {
+	return strictLimit(errorMethod, defaultRPCParamsLimit, run)
+}
+
+// strictLimit is strict with a larger raw-object budget for a speaker timeline envelope.
+func strictLimit[P, R any](errorMethod string, limit int64, run func(context.Context, P) (R, error)) func(context.Context, json.RawMessage) (R, error) {
 	return func(ctx context.Context, raw json.RawMessage) (R, error) {
 		var p P
-		if err := DecodeParams(errorMethod, raw, &p); err != nil {
+		if err := DecodeParamsLimit(errorMethod, raw, &p, limit); err != nil {
 			var none R
 			return none, err
 		}

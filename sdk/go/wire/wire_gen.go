@@ -7234,19 +7234,31 @@ var KBKinds = []string{"projects", "chats", "people", "docs", "meetings", "event
 // KBErrorCode: error.code of a knowledge-base call besides permission_denied (data {scope}, the one missing):
 // invalid_params, not_found, assistant_offline (the manager is away), kb_unavailable (not open yet), conflict
 // (kb.update touches fields the user or another extension holds; data KBConflict, nothing was written).
-// assistant_offline and kb_unavailable are worth trying again; conflict is for the user to decide. deleted:
-// kb.put_recording of a recording the user deleted, which is not made again.
+// assistant_offline and kb_unavailable are worth trying again; conflict is for the user to decide. deleted: a
+// recording the user deleted, which is not made again. Recording enhancement errors: audio_not_found (no stored
+// audio), recording_unavailable (the recording module is off), unsupported_recording (the generic speaker layer does
+// not accept this recording), run_reused (one speaker-import run id with another body), speakers_cleared (the owner
+// cleared the roster), transcript_expired (only minutes remain), recording_incomplete (no usable transcript yet),
+// recording_error (an unexpected storage failure; the message contains no host path).
 const (
-	KBErrorCodeInvalidParams    = "invalid_params"
-	KBErrorCodeNotFound         = "not_found"
-	KBErrorCodeAssistantOffline = "assistant_offline"
-	KBErrorCodeKbUnavailable    = "kb_unavailable"
-	KBErrorCodeConflict         = "conflict"
-	KBErrorCodeDeleted          = "deleted"
+	KBErrorCodeInvalidParams        = "invalid_params"
+	KBErrorCodeNotFound             = "not_found"
+	KBErrorCodeAssistantOffline     = "assistant_offline"
+	KBErrorCodeKbUnavailable        = "kb_unavailable"
+	KBErrorCodeConflict             = "conflict"
+	KBErrorCodeDeleted              = "deleted"
+	KBErrorCodeAudioNotFound        = "audio_not_found"
+	KBErrorCodeRecordingUnavailable = "recording_unavailable"
+	KBErrorCodeUnsupportedRecording = "unsupported_recording"
+	KBErrorCodeRunReused            = "run_reused"
+	KBErrorCodeSpeakersCleared      = "speakers_cleared"
+	KBErrorCodeTranscriptExpired    = "transcript_expired"
+	KBErrorCodeRecordingIncomplete  = "recording_incomplete"
+	KBErrorCodeRecordingError       = "recording_error"
 )
 
 // KBErrorCodes are the values of KBErrorCode, in order.
-var KBErrorCodes = []string{"invalid_params", "not_found", "assistant_offline", "kb_unavailable", "conflict", "deleted"}
+var KBErrorCodes = []string{"invalid_params", "not_found", "assistant_offline", "kb_unavailable", "conflict", "deleted", "audio_not_found", "recording_unavailable", "unsupported_recording", "run_reused", "speakers_cleared", "transcript_expired", "recording_incomplete", "recording_error"}
 
 // KBConflict: the data of a conflict error: field → who holds it (user, or ext:<extension id>); a linked entity's
 // field is <kind>/<id>.<field>.
@@ -7788,6 +7800,91 @@ type KBRecordingMeetingID string
 
 // String returns the ID as it is on the wire.
 func (v KBRecordingMeetingID) String() string { return string(v) }
+
+// KBRawSpeakerTurn: one engine-labelled speaking interval encoded as [start_seconds, end_seconds, cluster]. The hub
+// validates the finite, nonnegative times and nonempty cluster, then assigns its own speaker ids; no names or
+// voiceprints are accepted.
+// It stays opaque: Heterogeneous JSON tuple [start, end, cluster].
+type KBRawSpeakerTurn json.RawMessage
+
+// MarshalJSON writes the JSON as it is (null when empty).
+func (v KBRawSpeakerTurn) MarshalJSON() ([]byte, error) { return json.RawMessage(v).MarshalJSON() }
+
+// UnmarshalJSON keeps a copy of the JSON as it is.
+func (v *KBRawSpeakerTurn) UnmarshalJSON(data []byte) error {
+	return (*json.RawMessage)(v).UnmarshalJSON(data)
+}
+
+// KBPutSpeakerTurnsParams: kb.put_speaker_turns (permission kb.put_speaker_turns, granted by name only): import a
+// generic raw speaker timeline into a day recording or a meeting accepted by the existing speaker layer. run
+// identifies this attempt for idempotent retries: the same run and body change nothing, and the same run with another
+// body returns run_reused. engine names the producing tool. covered optionally lists the analyzed spans in recording
+// seconds. Only times and raw cluster labels are accepted; the hub never stores embeddings, voiceprint vectors,
+// speaker names or extension-specific profile fields. A cleared roster, expired transcript, unsupported recording,
+// deleted recording or read-only knowledge base is refused with a structured code.
+type KBPutSpeakerTurnsParams struct {
+	ID KBRecordingID `json:"id"`
+	// Stable id of this import attempt; a retry must repeat the exact body.
+	Run string `json:"run"`
+	// Name and optional version of the audio-analysis tool, stored as provenance only.
+	Engine string `json:"engine"`
+	// Analyzed [start, end] spans in recording seconds; omitted when unknown.
+	Covered [][]float64        `json:"covered,omitempty"`
+	Turns   []KBRawSpeakerTurn `json:"turns"`
+}
+
+type KBPutSpeakerTurnsResult struct {
+	ID KBRecordingID `json:"id"`
+	// False for an exact idempotent retry that wrote nothing.
+	Changed bool `json:"changed"`
+}
+
+// KBReadRecordingAudioParams: kb.read_recording_audio (permission kb.read_recording_audio, granted by name only):
+// read the audio the hub holds for one recording. The id is a recording UUID; there is no path, chunk name or host
+// file parameter. from_seconds is a recording-time offset (default 0), rounded to the nearest PCM sample. max_bytes
+// is the even PCM byte budget (default 524288, maximum 4194304). A recording with no held audio returns
+// audio_not_found; a gap at from_seconds returns zero bytes and the next held position rather than crossing the gap.
+type KBReadRecordingAudioParams struct {
+	ID          KBRecordingID `json:"id"`
+	FromSeconds float64       `json:"from_seconds,omitempty"`
+	// Must be even: the audio is 16-bit mono samples.
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+type KBReadRecordingAudioResult struct {
+	ID KBRecordingID `json:"id"`
+	// Always pcm_s16le: signed 16-bit little-endian PCM.
+	Format string `json:"format"`
+	// Always 16000.
+	SampleRate int `json:"sample_rate"`
+	// Always 1 (mono).
+	Channels int `json:"channels"`
+	// The sample-aligned position the bytes start at.
+	FromSeconds float64 `json:"from_seconds"`
+	// Standard base64 of the contiguous PCM bytes; empty when the requested position is in a gap.
+	Data string `json:"data"`
+	// Number of decoded PCM bytes before base64 encoding.
+	Bytes int `json:"bytes"`
+	// Every currently held audio span [start, end] in recording seconds.
+	Held [][]float64 `json:"held"`
+	// The next position to request: the current position while more contiguous audio may remain, or the next held span
+	// after a gap. Absent when no held audio remains at or after this read.
+	NextFromSeconds *float64 `json:"next_from_seconds,omitempty"`
+}
+
+// KBRegenerateRecapParams: kb.regenerate_recap (permission kb.regenerate_recap, granted by name only): ask the
+// existing asynchronous minutes/day-recap round to regenerate this recording's text. A day recording's recap is
+// regenerated; a supported meeting's minutes are. The call only marks the existing state due and wakes the round; it
+// neither writes the recap directly nor waits for the model.
+type KBRegenerateRecapParams struct {
+	ID KBRecordingID `json:"id"`
+}
+
+type KBRegenerateRecapResult struct {
+	ID KBRecordingID `json:"id"`
+	// Always pending: the existing round will write the result and notify clients.
+	State string `json:"state"`
+}
 
 // KBPutRecordingParams: kb.put_recording (kb.write): create or update the extension's own recording with its minutes
 // and, optionally, its transcript (docs/extensions/extensions.md "Writing recordings and minutes"). It is the
@@ -13017,6 +13114,12 @@ var newDef = map[string]func() any{
 	"KBHit":                           func() any { return new(KBHit) },
 	"KBUpdateParams":                  func() any { return new(KBUpdateParams) },
 	"KBUpdateResult":                  func() any { return new(KBUpdateResult) },
+	"KBPutSpeakerTurnsParams":         func() any { return new(KBPutSpeakerTurnsParams) },
+	"KBPutSpeakerTurnsResult":         func() any { return new(KBPutSpeakerTurnsResult) },
+	"KBReadRecordingAudioParams":      func() any { return new(KBReadRecordingAudioParams) },
+	"KBReadRecordingAudioResult":      func() any { return new(KBReadRecordingAudioResult) },
+	"KBRegenerateRecapParams":         func() any { return new(KBRegenerateRecapParams) },
+	"KBRegenerateRecapResult":         func() any { return new(KBRegenerateRecapResult) },
 	"KBPutRecordingParams":            func() any { return new(KBPutRecordingParams) },
 	"KBRecordingMinutes":              func() any { return new(KBRecordingMinutes) },
 	"KBMinutesItem":                   func() any { return new(KBMinutesItem) },
@@ -13354,6 +13457,9 @@ var Calls = map[string]Call{
 	"kb.sent_markers":                  {Name: "kb.sent_markers", From: "program", Params: "KBSentMarkersParams", Result: "KBSentMarkersResult"},
 	"kb.put_recording":                 {Name: "kb.put_recording", From: "program", Params: "KBPutRecordingParams", Result: "KBPutRecordingResult"},
 	"kb.put_doc":                       {Name: "kb.put_doc", From: "program", Params: "KBPutDocParams", Result: "KBPutDocResult"},
+	"kb.put_speaker_turns":             {Name: "kb.put_speaker_turns", From: "program", Params: "KBPutSpeakerTurnsParams", Result: "KBPutSpeakerTurnsResult"},
+	"kb.read_recording_audio":          {Name: "kb.read_recording_audio", From: "program", Params: "KBReadRecordingAudioParams", Result: "KBReadRecordingAudioResult"},
+	"kb.regenerate_recap":              {Name: "kb.regenerate_recap", From: "program", Params: "KBRegenerateRecapParams", Result: "KBRegenerateRecapResult"},
 	"event.kb.changed":                 {Name: "event.kb.changed", From: "hub", Params: "KBChangedEvent", Result: "", Event: true},
 	"event.kb.forgotten":               {Name: "event.kb.forgotten", From: "hub", Params: "KBForgottenEvent", Result: "", Event: true},
 	"event.todo.changed":               {Name: "event.todo.changed", From: "hub", Params: "TodoChangedEvent", Result: "", Event: true},

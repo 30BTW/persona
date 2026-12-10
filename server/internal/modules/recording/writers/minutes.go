@@ -25,7 +25,7 @@ var (
 	// ErrMinutesStale: the minutes were written again since the version a request names.
 	ErrMinutesStale = errors.New("the minutes changed since; read them again")
 	// ErrRecordingIncomplete: the transcript is not complete yet, so there is nothing to make minutes of.
-	ErrRecordingIncomplete = errors.New("the transcript is not complete yet")
+	ErrRecordingIncomplete = recordingwire.ErrRecordingIncomplete
 	// errMinutesUnusable: the model answered, but nothing in it cites the transcript (or a photo).
 	errMinutesUnusable = errors.New("no item of the answer cites a transcript line")
 )

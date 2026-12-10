@@ -46,6 +46,14 @@ func TestPluginNodeHubCallParamsJSON(t *testing.T) {
 	if !PluginNodeHubMethod("kb.put_doc") || PluginNodeHubMethod("kb.extension_put_doc") {
 		t.Fatalf("PluginNodeHubMethod allowlist mismatch for kb.put_doc")
 	}
+	for _, method := range []string{"kb.put_speaker_turns", "kb.read_recording_audio", "kb.regenerate_recap"} {
+		if !PluginNodeHubMethod(method) {
+			t.Fatalf("PluginNodeHubMethod must relay %s", method)
+		}
+	}
+	if PluginNodeHubMethod("kb.extension_put_speaker_turns") || PluginNodeHubMethod("kb.extension_regenerate_recap") {
+		t.Fatal("the manager-attributed recording methods must not be node-relayed")
+	}
 }
 
 func TestPluginNodeFieldTypes(t *testing.T) {

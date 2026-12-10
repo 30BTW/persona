@@ -21,6 +21,12 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 		scope = extension.ScopeKBRead
 	case assistantwire.MethodKBUpdate, assistantwire.MethodKBPutRecording, assistantwire.MethodKBPutDoc:
 		scope = extension.ScopeKBWrite
+	case assistantwire.MethodKBPutSpeakerTurns:
+		scope = extension.ScopeKBPutSpeakerTurns
+	case assistantwire.MethodKBReadRecordingAudio:
+		scope = extension.ScopeKBReadRecordingAudio
+	case assistantwire.MethodKBRegenerateRecap:
+		scope = extension.ScopeKBRegenerateRecap
 	default:
 		return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: "unknown method " + method}
 	}
@@ -48,7 +54,10 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 		return extensionKBDay(readCtx, call, params, ps.reg.HubScopeAllowed(id, extension.ScopeSentRead))
 	case assistantwire.MethodKBOwner:
 		err = call(readCtx, method, params, &out)
-	case assistantwire.MethodKBUpdate, assistantwire.MethodKBPutRecording, assistantwire.MethodKBPutDoc: // the write is the extension's: say whose (#6100)
+	case assistantwire.MethodKBReadRecordingAudio:
+		out, err = callExtensionKBRead(readCtx, call, assistantwire.KBReadRecordingAudioMethod, params)
+	case assistantwire.MethodKBUpdate, assistantwire.MethodKBPutRecording, assistantwire.MethodKBPutDoc,
+		assistantwire.MethodKBPutSpeakerTurns, assistantwire.MethodKBRegenerateRecap: // the write is the extension's: say whose (#6100)
 		storageID, identityErr := ps.assistantStorageID(ctx, ps.reg.SnapshotExact(id))
 		if identityErr != nil {
 			return nil, identityErr
@@ -59,6 +68,10 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionPutRecordingMethod, envelope)
 		case assistantwire.MethodKBPutDoc:
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionPutDocMethod, envelope)
+		case assistantwire.MethodKBPutSpeakerTurns:
+			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionPutSpeakerTurnsMethod, envelope)
+		case assistantwire.MethodKBRegenerateRecap:
+			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionRegenerateRecapMethod, envelope)
 		default:
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionUpdateMethod, envelope)
 		}

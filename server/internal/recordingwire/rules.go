@@ -337,6 +337,9 @@ var (
 // ErrTranscriptExpired: the recording was trimmed; only its minutes are kept.
 var ErrTranscriptExpired = errors.New("the transcript expired; only the minutes are kept")
 
+// ErrRecordingIncomplete: the transcript is not complete yet, so there is nothing to make minutes or a recap of.
+var ErrRecordingIncomplete = errors.New("the transcript is not complete yet")
+
 // The model purposes of the meeting recordings' calls (docs/assistant/model-config.md): the minutes job, a question
 // asked during a meeting, an attended meeting's room conversation.
 const (
