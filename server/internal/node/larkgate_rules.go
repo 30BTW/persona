@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -457,6 +459,45 @@ func classifyGateAction(method, path string) (string, int) {
 	}
 	return "", larkgateport.BoundaryOrdinary
 }
+
+// gateRawRouteSuspectsOutbound is the fail-closed net for a gate route the strict parser rejects (dot segments,
+// encoded separators or other ambiguous encoding) or that decodes to a case variant the canonical table misses. It
+// best-effort unescapes (repeatedly, to see through double encoding) and cleans the route, then asks the outbound
+// taxonomy case-insensitively. Because the route was already rejected as ambiguous, a loose write-plus-keyword check
+// is enough to keep Full access from auto-approving it; it only answers yes for write methods carrying an
+// outward-message keyword, so a rejected read route keeps the ordinary unknown-command flow.
+func gateRawRouteSuspectsOutbound(method, rawRoute string) bool {
+	route := rawRoute
+	if i := strings.IndexAny(route, "?#"); i >= 0 {
+		route = route[:i]
+	}
+	for range 3 {
+		decoded, err := url.PathUnescape(route)
+		if err != nil || decoded == route {
+			break
+		}
+		route = decoded
+	}
+	cleaned := path.Clean(route)
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	upper := strings.ToUpper(method)
+	if _, boundary := classifyGateAction(upper, strings.ToLower(cleaned)); boundary == larkgateport.BoundaryOutbound {
+		return true
+	}
+	if !slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch}, upper) {
+		return false
+	}
+	// Loose keyword net on both the cleaned and the un-cleaned decoded spelling: a traversal may collapse the
+	// conversation segment away (c1/.. -> /conversations) while still naming a messages/send/comment action.
+	return larkLooseOutboundKeyword.MatchString(strings.ToLower(cleaned)) ||
+		larkLooseOutboundKeyword.MatchString(strings.ToLower(route))
+}
+
+// larkLooseOutboundKeyword is the broad segment keyword net used only for an already-rejected ambiguous write
+// route, where failing closed (a card) is the safe direction.
+var larkLooseOutboundKeyword = lazyre.New(`/(?:messages?|batch_messages|threads|comments?|replies?|send|reply|forward|urgent)(?:/|$)`)
 
 func larkDeletionCall(c larkCall) bool {
 	_, boundary := classifyGateAction(c.Method, c.Path) // the lark module's rules live in modules/lark/larkgate now

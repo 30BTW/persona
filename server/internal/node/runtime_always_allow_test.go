@@ -267,8 +267,10 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 		if card.ToolName != "示例" || !card.OutwardWrite {
 			t.Fatalf("expected Lark gate card, got %+v", card)
 		}
-		if !slices.Equal(card.AlwaysKeys, []string{"lark:POST /conversations/*/messages"}) {
-			t.Fatalf("Lark gate AlwaysKeys = %q, want [lark:POST /conversations/*/messages]", card.AlwaysKeys)
+		// Owner-identity message sends are the absolute per-use red line: the runtime card offers no
+		// session Always key even in default mode (#28424).
+		if len(card.AlwaysKeys) != 0 || len(card.FamilyKeys) != 0 {
+			t.Fatalf("Lark send card must withhold Always/Family keys, got always=%q family=%q", card.AlwaysKeys, card.FamilyKeys)
 		}
 	})
 

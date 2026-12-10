@@ -382,10 +382,10 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 				want := "deny"
 				cards := 0
 				if action == "allow" {
-					want = "allow"
-				} else if action == "confirm" && mode == proto.ModeBypass {
-					want = "allow" // Full access lets a confirm rule through without a card (#25228)
+					want = "allow" // a precise allow rule authorizes the single send even in Full access
 				} else if action == "confirm" {
+					// A confirm rule is an explicit ask; Full access must not downgrade an owner send to silent
+					// approval (#28424), so the fake hub's decline yields deny with one card in both modes.
 					cards = 1
 				}
 				if err != nil || decision != want || len(fh.interactions()) != cards {
@@ -414,9 +414,14 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 			}
 			decision, reason, err := n.larkCheck(context.Background(), sid, t.TempDir(), command,
 				proto.Interaction{SessionID: sid, ExpiresAt: time.Now().Add(time.Minute)})
-			if boundary == "mixed" { // Full access lets the mixed command through without a card (#25228)
-				if err != nil || decision != "allow" || len(fh.interactions()) != 0 {
-					t.Fatalf("mixed decision = %q (%s), cards = %d, err = %v; want allow without card", decision, reason, len(fh.interactions()), err)
+			if boundary == "mixed" {
+				// A compound command carrying an owner send is confirmed as a whole even when the send has a
+				// precise allow rule: the Full-access sweep never hides a send inside a mixed command (#28424).
+				if err != nil || decision != "deny" || len(fh.interactions()) != 1 {
+					t.Fatalf("mixed decision = %q (%s), cards = %d, err = %v; want one confirmation then decline", decision, reason, len(fh.interactions()), err)
+				}
+				if !strings.Contains(reason, "没有同意") {
+					t.Fatalf("mixed-command refusal = %q, want the whole-command confirmation path", reason)
 				}
 				return
 			}

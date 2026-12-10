@@ -75,6 +75,7 @@ type larkVerdict struct {
 	unknown                  bool   // a CLI call or indirect execution could not be classified
 	dynamic                  bool   // an expansion supplies an executable name
 	cliWrite                 bool   // a lark-cli call that is not a known read, even in a command the gate cannot follow
+	suspectOutbound          bool   // an unparsed/ambiguous route best-effort decodes/cleans to an outbound send shape: fail closed
 	unread                   []int  // gates (indexes in the config's Gates) called in a way the gate could not read
 	nonCallMentionsGateOrCLI bool   // any non-call segment, assignment, redirect or wrapper mentions lark-cli or a gate
 	executableEnv            bool   // an untrusted executable-loading environment assignment (PATH, LD_*, etc.) appeared
@@ -338,6 +339,13 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	}
 	safe := len(v.calls) > 0 && classified
 	boundary := slices.ContainsFunc(v.calls, func(c larkCall) bool { return !canBypass(c) })
+	// Command-family grants apply only to statically bound calls. A message send is an absolute
+	// confirmation boundary: it is never covered by a family and never swept in by Full access.
+	staticBound := !v.unparsed && !v.unknown && !v.unsure
+	hasUserMessageSend := larkCallsHaveUserMessageSend(v.calls)
+	// Global family grants are an owner-local assistant convenience: spaces, remote runtimes, guests
+	// and Inbox conversations confirm every write and must not persist cross-session families.
+	familyScope := n.isAssistantSession(session) && !confirmWrites && origin != originInbox
 	// Level 1 proxy-write hard denials inside loops/scripts must always refuse before any custom rules.
 	if v.other {
 		// A write through a gate whose credentials are at the proxy goes there only as a call read off the command and
@@ -397,15 +405,15 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		}
 		// Text naming lark-cli in a command with no call is not one: classifyLark marks unknown what could run it
 		// (larkgate_text.go), so a grep pattern or a note written to a file is no card (#8119).
-		needsCard := write || boundary || v.cliWrite || v.unknown || larkCLIRe.MatchString(analysisCommand) && !classified
+		needsCard := write || boundary || v.cliWrite || v.unknown || v.suspectOutbound || larkCLIRe.MatchString(analysisCommand) && !classified
 		if gatewayTier2 != nil && (len(v.calls) > 0 || len(v.unread) > 0 || textMentionsGateOrCLI(cfg.Gates, analysisCommand)) {
 			needsCard = true
 		}
-		if needsCard && autoApprove {
+		if needsCard && autoApprove && !hasUserMessageSend && !v.suspectOutbound {
 			n.grantGateCalls(cfg, session, v.calls, proto.LarkLetThrough{Kind: proto.LarkThroughBypass})
 			return larkCheckOutcome{decision: "allow", reason: "Full access allows this command."}, nil
 		}
-		if needsCard && gatewayTier2 == nil && canRelaxNonGatedBypassScript(effectivePolicy, cfg, v, command, analysisCommand, bypass, origin, write, boundary) {
+		if needsCard && gatewayTier2 == nil && !v.suspectOutbound && canRelaxNonGatedBypassScript(effectivePolicy, cfg, v, command, analysisCommand, bypass, origin, write, boundary) {
 			return larkCheckOutcome{}, nil
 		}
 		if needsCard {
@@ -422,6 +430,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.calls, larkKnownWrite)
 			ix.OutwardWrite = wholeCommandOutwardWrite(cfg.Gates, v, write, title)
 			describeLarkDownloadApproval(&ix, cfg.Gates, v, command, write, i18n.From(ctx))
+			if familyScope {
+				ix.FamilyKeys = larkFamilyKeys(v.calls, staticBound)
+			}
 			if gatewayTier2 != nil && strings.TrimSpace(ix.Summary) == "" {
 				ix.Summary = i18n.T(i18n.From(ctx), "node-larkgate.gateway_approval_needed")
 			}
@@ -449,12 +460,19 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	for _, c := range v.calls {
 		decision := larkDecision(cfg, c)
 		if c.CLI && classified && !confirmWrites && mode == proto.ModeBypass && origin != originInbox &&
-			decision == "confirm" && canBypass(c) {
+			decision == "confirm" && canBypass(c) && !larkCallUserMessageSend(c) {
+			// Owner message sends (including send-like routes the exact table does not name) never take this
+			// early bypass; the hard boundary below keeps them for per-use confirmation. The --as bot shortcut
+			// reports not-a-user-send and keeps its narrower exemption.
 			bypassed = append(bypassed, c)
 			continue
 		}
 		if bypass && decision != "allow" {
-			if canBypass(c) || autoApprove {
+			// Owner-identity message sends are the one boundary Full access never skips: they stay
+			// per-call confirmed and cannot be covered by a command-family grant. The documented
+			// --as bot shortcut keeps its narrower bypass exemption above.
+			sendHard := slices.ContainsFunc([]larkCall{c}, larkCallUserMessageSend)
+			if !sendHard && (canBypass(c) || autoApprove) {
 				bypassed = append(bypassed, c)
 				continue
 			}
@@ -506,6 +524,13 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		slices.ContainsFunc(ask, func(c larkCall) bool { return larkCallHasVoiceHardBlocks(cfg, c) }) {
 		// The download's destination is a flag, outside the route-based remembered scope; hard-blocked drafts never cache Always.
 		remember = nil
+	} else {
+		// The outbound-message red line is absolute for every actor: such a call is confirmed on every use and can
+		// never be persisted as a session "Always allow" key, even in default mode or for the documented --as bot
+		// shortcut. The remembered key is route-only (larkPattern drops flags, so it carries no --as actor); keeping
+		// a bot-send route key could otherwise be replayed by a later `--as user` call of the same shortcut. The
+		// one-time execution grant still mints from ask below; only the remembered subset excludes every emit.
+		remember = slices.DeleteFunc(slices.Clone(remember), larkCallOutboundMessage)
 	}
 	// The hub remembers these routes for assistant conversations and checks them again on every call.
 	ix.AlwaysKeys = nil
@@ -513,6 +538,11 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		if k := "lark:" + larkPattern(c); !slices.Contains(ix.AlwaysKeys, k) {
 			ix.AlwaysKeys = append(ix.AlwaysKeys, k)
 		}
+	}
+	// Coarse binary-plus-domain grants persist across conversations. The helper drops every message-send
+	// call and returns nil for a card that mixes one in, so a family can never cover a send.
+	if familyScope {
+		ix.FamilyKeys = larkFamilyKeys(ask, staticBound)
 	}
 	ix.OutwardWrite = slices.ContainsFunc(ask, func(c larkCall) bool { return larkCallOutwardWrite(cfg.Gates, c) })
 	describeLarkDownloadApproval(&ix, cfg.Gates, v, command, false, lang)

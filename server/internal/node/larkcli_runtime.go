@@ -96,7 +96,7 @@ func (n *Node) serveLarkCLIApproval(w http.ResponseWriter, r *http.Request, key 
 	if confirmWrites && (!known || !larkCallRead(cfg.Gates, c)) {
 		decision = "confirm"
 	}
-	if bypass && origin != originInbox && decision != "allow" {
+	if bypass && origin != originInbox && decision != "allow" && !larkCallUserMessageSend(c) {
 		decision = "allow" // Full access means no approval cards (#25228); deny rules and Inbox limits refused above
 	}
 	if decision != "allow" {
@@ -109,8 +109,16 @@ func (n *Node) serveLarkCLIApproval(w http.ResponseWriter, r *http.Request, key 
 		ix.WriteOperation = larkKnownWrite(c)
 		ix.OutwardWrite = !known || larkCallOutwardWrite(cfg.Gates, c)
 		describeLarkDownloadApproval(&ix, cfg.Gates, v, command, false, lang)
-		if known && !confirmWrites && !bypass && !c.isCLIResourceDownload() {
+		// Every outbound emit (including the documented --as bot shortcut) is excluded from a route-only session
+		// Always key: larkPattern carries no --as actor, so a remembered bot route must not later cover --as user.
+		// Guests never persist either scope.
+		if known && !confirmWrites && !bypass && !guest && !c.isCLIResourceDownload() && !larkCallOutboundMessage(c) {
 			ix.AlwaysKeys = []string{"lark:" + larkPattern(c)}
+		}
+		// Global command-family grants apply to owner-local assistant calls; the helper withholds the
+		// key for any message send, so a family never covers this card's send boundary.
+		if known && !confirmWrites && !guest && origin != originInbox && n.isAssistantSession(key.session) {
+			ix.FamilyKeys = larkFamilyKeys([]larkCall{c}, true)
 		}
 		out, err := n.confirmLark(r.Context(), key.session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, ix.ToolName)
 		if err != nil || out.decision != "allow" {

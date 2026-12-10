@@ -41,8 +41,10 @@ var larkActions = []actionRule{
 	{lazyre.New(`^CLI /im/\+messages-send`), "发消息", boundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
 	{lazyre.New(`^CLI /im/\+messages-reply`), "回复消息", boundaryOutbound},
+	// Reaction create/add is an emit; `reactions/list` is a read (the risk read also short-circuits bypass) and
+	// `reactions/delete` matches the deletion rule above.
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/reactions/`), "表情回复", boundaryOutbound},
+	{lazyre.New(`^CLI /im/reactions/(?:create|add)(?:/|$)`), "表情回复", boundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
 	{lazyre.New(`^CLI /im/(messages/(forward|merge_forward)|threads/forward)`), "转发消息", boundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
@@ -110,6 +112,12 @@ func (g *Gate) CLIBypassSafe(path, risk string, args []string) bool {
 // CLIBotActor reports whether args explicitly select --as bot under pflag's last-value rules.
 func (*Gate) CLIBotActor(args []string) bool {
 	return flagValue(args, "--as") == "bot"
+}
+
+// CLIBotOutbound reports the narrow documented exemption for an exact message send/reply shortcut run as
+// the app bot. Raw API calls, mail and comments never match the path allowlist, so --as bot cannot exempt them.
+func (g *Gate) CLIBotOutbound(path string, args []string) bool {
+	return botOutboundPaths[path] && g.CLIBotActor(args)
 }
 
 // ActorLabel is who a lark-cli write acts as on the phone card: the app's bot with --as bot, the user otherwise.
@@ -186,10 +194,17 @@ func flagValue(flags []string, name string) string {
 			if cliBoolFlags[key] {
 				continue
 			}
-			// An unknown flag may be boolean or consume the next flag as text. Neither
-			// interpretation may retain an earlier bot identity as a bypass exemption.
-			if key != name && (i+1 >= len(flags) || strings.HasPrefix(flags[i+1], "-")) {
-				return ""
+			if key != name {
+				if i+1 >= len(flags) {
+					// A trailing flag of unknown arity cannot change a --as value already parsed; keep it.
+					break
+				}
+				// An unknown flag followed by another dash token may be a value flag consuming that token as its
+				// value (so a later --as is not an option). Neither interpretation may retain an earlier bot
+				// identity as a bypass exemption.
+				if strings.HasPrefix(flags[i+1], "-") {
+					return ""
+				}
 			}
 			if i+1 >= len(flags) {
 				if key == name {

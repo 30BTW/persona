@@ -112,8 +112,8 @@ func TestAgyAssistantCommandGateUsesModeAtPermissionRequest(t *testing.T) {
 	t.Run("unresolved executable runs in Full access", func(t *testing.T) {
 		ask(t, proto.ModeBypass, `CHROME=$(find /opt -name chromium | head -n 1); "$CHROME" --headless --screenshot=/tmp/example.png`, 0)
 	})
-	t.Run("outbound command runs in Full access", func(t *testing.T) {
-		ask(t, proto.ModeBypass, `ex POST /conversations/example/messages '{"text":"hello"}'`, 0)
+	t.Run("outbound owner send still confirms in Full access", func(t *testing.T) {
+		ask(t, proto.ModeBypass, `ex POST /conversations/example/messages '{"text":"hello"}'`, 1)
 	})
 	t.Run("request reports a stricter mode than stale inventory", func(t *testing.T) { ask(t, proto.ModePlan, screenshot, 1) })
 	setMode(proto.ModeDefault)
@@ -328,8 +328,8 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 		if card.Cwd != cwd {
 			t.Fatalf("card.Cwd = %q, want %q", card.Cwd, cwd)
 		}
-		if !slices.Contains(card.AlwaysKeys, "lark:POST /conversations/*/messages") {
-			t.Fatalf("card.AlwaysKeys = %v, want lark route key", card.AlwaysKeys)
+		if len(card.AlwaysKeys) != 0 || len(card.FamilyKeys) != 0 {
+			t.Fatalf("owner send card must offer no Always/Family key, got always=%v family=%v", card.AlwaysKeys, card.FamilyKeys)
 		}
 
 		// The one-use grant lets this exact request through once, then blocks replay.
@@ -382,7 +382,7 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 		}
 	})
 
-	t.Run("bypassPermissions auto-allows non-gated commands and outbound writes and fails closed on empty command", func(t *testing.T) {
+	t.Run("bypassPermissions auto-allows non-gated commands, confirms owner sends, and fails closed on empty command", func(t *testing.T) {
 		n.noteModes(sid, proto.ModeBypass, "")
 		t.Cleanup(func() { n.noteModes(sid, proto.ModeDefault, "") })
 
@@ -398,7 +398,8 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 			t.Fatalf("bypass non-gated command raised card: %+v", asked)
 		}
 
-		// Full access lets an outbound send through without a card and still grants the proxy token (#25228).
+		// An owner-identity outbound send is the #28424 red line: Full access still raises one confirmation card,
+		// and approving it mints the one-use proxy grant (#25228's non-send auto-approve does not cover sends).
 		resetAsked()
 		allow := true
 		hub.mu.Lock()
@@ -409,13 +410,13 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 			t.Fatal(err)
 		}
 		if res.Allow == nil || !*res.Allow {
-			t.Fatalf("bypass send resolution = %+v, want allow=true", res)
+			t.Fatalf("approved bypass send resolution = %+v, want allow=true", res)
 		}
-		if asked := askedSnapshot(); len(asked) != 0 {
-			t.Fatalf("bypass send cards = %+v, want none", asked)
+		if asked := askedSnapshot(); len(asked) != 1 {
+			t.Fatalf("bypass owner send cards = %d, want exactly one confirmation", len(asked))
 		}
 		if code, _ := send(t, "POST", base+"/api/v1/conversations/c1/messages", `{"text":"bypass-confirmed"}`); code != http.StatusOK {
-			t.Fatalf("bypass-allowed write = %d, want 200", code)
+			t.Fatalf("confirmed write = %d, want 200", code)
 		}
 
 		// Empty and truncated Bash commands fail closed to the phone instead of bypassing uninspected.

@@ -163,12 +163,15 @@ func TestCustomCwdRuntimeAssistantCommandGateAndBypass(t *testing.T) {
 				}
 			})
 
-			// Full access lets the external write through without a card (#25228); the deny rule below shows the
-			// command gate still reads this conversation's commands.
-			t.Run("external write command goes through in bypass mode", func(t *testing.T) {
+			// Full access auto-allows ordinary writes (#25228), but an owner-identity message send is the
+			// absolute per-use red line and still raises its confirmation card (#28424).
+			t.Run("owner message send still asks in bypass mode", func(t *testing.T) {
 				res, asked := ask(t, tc.sid, `ex POST /conversations/example/messages '{"text":"hello"}'`)
-				if len(asked) != 0 || res.Allow == nil || !*res.Allow {
-					t.Fatalf("got %d approval cards for external write (res=%+v), want allow without card", len(asked), res)
+				if len(asked) != 1 {
+					t.Fatalf("got %d approval cards for owner send (res=%+v), want exactly one confirmation", len(asked), res)
+				}
+				if !asked[0].OutwardWrite {
+					t.Fatalf("owner send card must be marked outward write: %+v", asked[0])
 				}
 			})
 

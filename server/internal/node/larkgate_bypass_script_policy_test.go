@@ -299,12 +299,14 @@ func TestLarkBypassScriptPolicyMatrix(t *testing.T) {
 			cmd       string
 			authProxy bool
 			wantDeny  bool
+			wantCard  bool // owner outbound message statically bound: reconciled hard boundary still cards in Full access
 			cliRules  []proto.LarkRule
 		}{
 			// Case 5: Redline 1 - variable pointing to lark-cli
 			{
-				name: "5_var_points_to_lark_cli",
-				cmd:  `L=lark-cli; $L im +messages-send --chat-id oc_1 --text hi`,
+				name:     "5_var_points_to_lark_cli",
+				cmd:      `L=lark-cli; $L im +messages-send --chat-id oc_1 --text hi`,
+				wantCard: true,
 			},
 			{
 				name: "5b_loop_var_points_to_lark_cli",
@@ -348,8 +350,9 @@ func TestLarkBypassScriptPolicyMatrix(t *testing.T) {
 				wantDeny:  true,
 			},
 			{
-				name: "8b_ol_non_proxy_outbound_write_mixed_asks",
-				cmd:  `ADMIN="${X:-~/bin/a}"; $ADMIN ok; ol POST /conversations/1/messages '{"text":"hi"}'`,
+				name:     "8b_ol_non_proxy_outbound_write_mixed_asks",
+				cmd:      `ADMIN="${X:-~/bin/a}"; $ADMIN ok; ol POST /conversations/1/messages '{"text":"hi"}'`,
+				wantCard: true,
 			},
 			{
 				name: "8c_ol_non_proxy_ordinary_write_mixed_asks",
@@ -456,6 +459,12 @@ func TestLarkBypassScriptPolicyMatrix(t *testing.T) {
 				if tc.wantDeny {
 					if res.decision != "deny" || len(fh.interactions()) != 0 {
 						t.Fatalf("%s: decision=%q cards=%d, want hard DENY with 0 cards", tc.name, res.decision, len(fh.interactions()))
+					}
+					return
+				}
+				if tc.wantCard {
+					if len(fh.interactions()) != 1 || res.decision == "allow" {
+						t.Fatalf("%s: decision=%q reason=%q cards=%d, want one confirmed hard-boundary card", tc.name, res.decision, res.reason, len(fh.interactions()))
 					}
 					return
 				}

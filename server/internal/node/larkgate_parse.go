@@ -652,6 +652,11 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 				v.other, v.unknown = true, true
 				v.unread = append(v.unread, gate)
 				v.nonCallMentionsGateOrCLI = true
+				if len(args) >= 2 && gateRawRouteSuspectsOutbound(args[0], args[1]) {
+					// The strict parser rejected the route (traversal, encoded separator or bad encoding), but its
+					// best-effort form is a send/reply/comment/mail shape. Full access must not auto-approve it.
+					v.suspectOutbound = true
+				}
 				continue
 			}
 			prefixLen := len(s.Words) - len(words)
@@ -1759,6 +1764,11 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 	if strings.Contains(route, "$") || strings.Contains(path, "$(") || strings.Contains(path, "`") || !resolved && method != "GET" {
 		return larkCall{}, "", false
 	}
+	// validateGateProxyPath rejects ambiguous/traversal routes and returns the decoded canonical route the proxy
+	// forwards. We deliberately keep c.Path on the RAW spelling for rule matching and grant identity: the hook is
+	// conservative about encoded ids (an encoded conversation id must not silently match a served allow rule; it
+	// asks, and only the proxy decodes once it enforces). The outbound hard boundary decodes the route itself so an
+	// encoded send suffix (`%6dessages`) cannot evade confirmation.
 	if _, err := validateGateProxyPath(strings.TrimPrefix(route, "/")); err != nil {
 		return larkCall{}, "", false
 	}

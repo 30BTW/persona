@@ -347,6 +347,11 @@ type Interaction struct {
 	// answers a later card whose keys are all kept by itself: the agent's own session rule dies with its process
 	// (docs/assistant/assistant.md "Always allow in this session"). Absent on Agents sessions' cards.
 	AlwaysKeys []string `json:"always_keys,omitempty"`
+	// FamilyKeys are the coarse binary-plus-domain command families the card's "Always allow" grants
+	// globally across conversations (for example "lark-cli:base"), set by the node. Unlike AlwaysKeys
+	// they are not scoped to this conversation and are checked in assistant_command_families. A message
+	// send/reply family is never named here: such calls stay confirmed every time.
+	FamilyKeys []string `json:"family_keys,omitempty"`
 	// AlwaysHonored is the manager's word on whether an answer of "Always allow" on this permission card is kept
 	// (docs/protocol/protocol.md "Always allow"): true when it is (a node's card with AlwaysKeys the manager remembers,
 	// a card of its own that says what it keeps in AlwaysLabel), false when nothing would keep it (the manager's other

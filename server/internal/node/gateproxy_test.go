@@ -374,11 +374,15 @@ func TestGateLetsThroughWhatThePhoneConfirmed(t *testing.T) {
 		t.Fatalf("the write the phone confirmed: %d", code)
 	}
 	cards := asked()
-	if d, _ := check(`ex POST /conversations/F2/messages '{"text":"again"}'`); d != "allow" || asked() != cards {
-		t.Fatalf("本会话总是允许: %s, %d cards (was %d)", d, asked(), cards)
+	// Owner-identity sends are never session-Always remembered (#28424): the blanked
+	// `POST /conversations/*/messages` key would cover every conversation's send, so F2 raises a fresh card
+	// even though F1 was answered Always. The hub auto-approves this test's card, so the one-use grant still lets
+	// the F2 request through once.
+	if d, _ := check(`ex POST /conversations/F2/messages '{"text":"again"}'`); d != "allow" || asked() != cards+1 {
+		t.Fatalf("owner send must confirm per use: %s, %d cards (was %d)", d, asked(), cards)
 	}
 	if code, _ := send(t, "POST", base+"/api/v1/conversations/F2/messages", `{"text":"again"}`); code != http.StatusOK {
-		t.Fatalf("a write Always allow covers: %d", code)
+		t.Fatalf("a freshly confirmed write goes through once: %d", code)
 	}
 	if got := api.requests(); len(got) != 2 {
 		t.Fatalf("the API got %+v", got)
@@ -753,7 +757,8 @@ func TestGateProxyReportDoesNotHoldTheResponse(t *testing.T) {
 }
 
 // larkCheck's side of it: the card a write was confirmed on, who answered it and the conversation come to the proxy
-// with the grant, and "Always allow for this session" makes the next write the conversation's own, without a card.
+// with the grant. Owner-identity sends are confirmed per use (#28424), so even an "Always allow" answer does not
+// cover the next send: each conversation's send gets its own card and its own card-scoped grant.
 func TestGateReportNamesTheCardAndTheConversation(t *testing.T) {
 	api := newFakeAPI(t)
 	h := newScriptHub(t, func(context.Context, proto.Interaction) (any, error) {
@@ -786,19 +791,20 @@ func TestGateReportNamesTheCardAndTheConversation(t *testing.T) {
 	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.created) != 1 || h.created[0].ID == "" {
-		t.Fatalf("cards %+v: one, with an id of its own", h.created)
+	if len(h.created) != 2 || h.created[0].ID == "" || h.created[1].ID == "" {
+		t.Fatalf("cards %+v: owner sends need one card each, with their own ids", h.created)
 	}
 	first, second := h.larkSent[0], h.larkSent[1]
 	if first.Path == "/conversations/F2/messages" {
 		first, second = second, first
 	}
-	want := proto.LarkLetThrough{Kind: proto.LarkThroughCard, InteractionID: h.created[0].ID, AnsweredBy: proto.AnsweredByAssistant}
-	if first.Path != "/conversations/F1/messages" || first.Text != "first" || first.SessionID != "s1" || first.LetThrough != want {
-		t.Fatalf("the write the card allowed: %+v, want %+v", first, want)
+	wantFirst := proto.LarkLetThrough{Kind: proto.LarkThroughCard, InteractionID: h.created[0].ID, AnsweredBy: proto.AnsweredByAssistant}
+	wantSecond := proto.LarkLetThrough{Kind: proto.LarkThroughCard, InteractionID: h.created[1].ID, AnsweredBy: proto.AnsweredByAssistant}
+	if first.Path != "/conversations/F1/messages" || first.Text != "first" || first.SessionID != "s1" || first.LetThrough != wantFirst {
+		t.Fatalf("the write the first card allowed: %+v, want %+v", first, wantFirst)
 	}
-	if second.Text != "second" || second.SessionID != "s1" || second.LetThrough != (proto.LarkLetThrough{Kind: proto.LarkThroughAlways}) {
-		t.Fatalf("the write Always allow covered: %+v", second)
+	if second.Text != "second" || second.SessionID != "s1" || second.LetThrough != wantSecond {
+		t.Fatalf("the second owner send must carry its own card grant, got %+v want %+v", second, wantSecond)
 	}
 }
 

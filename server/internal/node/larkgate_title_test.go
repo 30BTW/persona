@@ -18,20 +18,21 @@ func TestWholeCommandCardNamesOnlyWhatTheCommandShows(t *testing.T) {
 		name, command, tool string
 		lark                bool // the card identifies a gated service
 		write               bool // the gate classified a known write for display routing
+		hardSend            bool // owner send stays on the hard confirmation boundary in Full access
 	}{
-		{"scheduled report executable variable", `timeout 30 journalctl --list-boots; timeout 30 journalctl --user -b -1; O=/opt/tools/orca; [ -x "$O" ] && timeout 30 "$O" automations runs --id example --json | grep status`, "Bash", false, false},
-		{"admin script through a variable", admin, "Bash", false, false},
-		{"variable command name", "CMD=$SCRIPT_PATH; $CMD POST /api/v2/items/example", "Bash", false, false},
-		{"lark-cli write in a loop", "for value in one; do lark-cli im +messages-send --text hello; done", "飞书", true, true},
-		{"lark-cli through a variable", "L=lark-cli; $L im +messages-send --text hello; git status", "飞书", true, true},
-		{"lark-cli path through a variable", "L=/usr/local/bin/lark-cli; $L im +messages-send --text hello; git status", "飞书", true, true},
-		{"gate write through a variable path", "for value in one; do ex POST $route; done", "示例", true, true},
-		{"gate call it cannot read", "for value in one; do ex events list; done", "示例", true, false},
-		{"unknown lark-cli command", "lark-cli $CMD", "飞书", true, false},
-		{"unknown lark-cli shortcut with a write suffix", "lark-cli im +invented-send", "飞书", true, false},
-		{"method with a write prefix", "for value in one; do ex POSTPONE /items; done", "示例", true, false},
-		{"variable gate HTTP method", "ex $METHOD /links/open", "示例", true, false},
-		{"gate read beside a variable command", "ex GET /health; $ADMIN POST /api/items", "示例", true, false},
+		{"scheduled report executable variable", `timeout 30 journalctl --list-boots; timeout 30 journalctl --user -b -1; O=/opt/tools/orca; [ -x "$O" ] && timeout 30 "$O" automations runs --id example --json | grep status`, "Bash", false, false, false},
+		{"admin script through a variable", admin, "Bash", false, false, false},
+		{"variable command name", "CMD=$SCRIPT_PATH; $CMD POST /api/v2/items/example", "Bash", false, false, false},
+		{"lark-cli write in a loop", "for value in one; do lark-cli im +messages-send --text hello; done", "飞书", true, true, true},
+		{"lark-cli through a variable", "L=lark-cli; $L im +messages-send --text hello; git status", "飞书", true, true, true},
+		{"lark-cli path through a variable", "L=/usr/local/bin/lark-cli; $L im +messages-send --text hello; git status", "飞书", true, true, true},
+		{"gate write through a variable path", "for value in one; do ex POST $route; done", "示例", true, true, false},
+		{"gate call it cannot read", "for value in one; do ex events list; done", "示例", true, false, false},
+		{"unknown lark-cli command", "lark-cli $CMD", "飞书", true, false, false},
+		{"unknown lark-cli shortcut with a write suffix", "lark-cli im +invented-send", "飞书", true, false, true},
+		{"method with a write prefix", "for value in one; do ex POSTPONE /items; done", "示例", true, false, false},
+		{"variable gate HTTP method", "ex $METHOD /links/open", "示例", true, false, false},
+		{"gate read beside a variable command", "ex GET /health; $ADMIN POST /api/items", "示例", true, false, false},
 	} {
 		for _, mode := range []string{"default", proto.ModeBypass} {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
@@ -55,7 +56,13 @@ func TestWholeCommandCardNamesOnlyWhatTheCommandShows(t *testing.T) {
 				decision, reason, err := n.larkCheck(context.Background(), sid, t.TempDir(), tc.command,
 					proto.Interaction{SessionID: sid, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute)})
 				cards := fh.interactions()
-				if mode == proto.ModeBypass { // Full access lets it through without a card (#25228)
+				if mode == proto.ModeBypass { // Full access auto-approves non-send calls; owner sends stay confirmed.
+					if tc.hardSend {
+						if err != nil || decision == "allow" || len(cards) != 1 {
+							t.Fatalf("decision=%q reason=%q err=%v cards=%d, want one hard-send card", decision, reason, err, len(cards))
+						}
+						return
+					}
 					if err != nil || decision != "allow" || len(cards) != 0 {
 						t.Fatalf("decision=%q reason=%q err=%v cards=%d, want allow without card", decision, reason, err, len(cards))
 					}

@@ -103,43 +103,80 @@ func parseLarkCLIArgs(args []string, risk larkRisk, remote, actual bool) (c lark
 	return parseLarkCLIArgsWithOpts(args, risk, larkDownloadOpts{remote: remote}, actual)
 }
 
+// splitLarkCLIArgs separates lark-cli argv into positional command words and the flag tokens with their values. It
+// follows Cobra/pflag's interspersed parsing (mirroring cobra's stripFlags): flags may occur between command words,
+// a bare flag without "=" consumes the next token unless it is a known boolean flag, and an unknown bare flag is
+// assumed to take a value exactly as Cobra does (Lookup fails -> NoOptDefVal empty). "--" ends flag parsing; the rest
+// are positionals Cobra hands to the resolved command, so command-word recovery stops there. leadingUnknown reports an
+// unrecognized flag encountered before the first command word, where the command identity itself cannot be trusted;
+// callers fail closed instead of classifying a possibly wrong route.
+func splitLarkCLIArgs(args []string) (words, flags []string, leadingUnknown bool) {
+	seenWord := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			// Everything after "--" is a positional argument to the resolved command, not a command word; keep it in
+			// flags so the dynamic-expansion scan still sees a "$" there.
+			flags = append(flags, args[i:]...)
+			return words, flags, leadingUnknown
+		case a == "-" || !strings.HasPrefix(a, "-"):
+			words = append(words, a)
+			seenWord = true
+		case strings.HasPrefix(a, "--"):
+			flags = append(flags, a)
+			key, _, inline := strings.Cut(a, "=")
+			if inline {
+				continue
+			}
+			if !larkCLIKnownBoolFlags[key] && !larkCLIKnownValueFlags[key] && !seenWord {
+				leadingUnknown = true
+			}
+			if larkCLIKnownBoolFlags[key] {
+				continue
+			}
+			if i+1 < len(args) { // a value flag consumes the next token even when it starts with "-"
+				i++
+				flags = append(flags, args[i])
+			}
+		default: // short flag(s)
+			flags = append(flags, a)
+			if strings.Contains(a, "=") || len(a) > 2 || larkCLIKnownBoolFlags[a] {
+				continue // attached value (-ofile), a boolean cluster (-vh), or a known boolean short flag
+			}
+			if !larkCLIKnownBoolFlags[a] && !larkCLIKnownValueFlags[a] && !seenWord {
+				leadingUnknown = true
+			}
+			// A bare two-character short flag (-o, -q, or an unknown -x) consumes the next word: Cobra does the
+			// same when the flag has no NoOptDefVal, and an unknown short flag cannot be proven boolean here.
+			if i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		}
+	}
+	return words, flags, leadingUnknown
+}
+
 func parseLarkCLIWithOpts(args []string, risk larkRisk, opts larkDownloadOpts) (c larkCall, deny string, ok bool) {
 	return parseLarkCLIArgsWithOpts(args, risk, opts, false)
 }
 
 func parseLarkCLIArgsWithOpts(args []string, risk larkRisk, opts larkDownloadOpts, actual bool) (c larkCall, deny string, ok bool) {
 	c = larkCall{Gate: -1, CLI: true, Method: "CLI", Args: args}
-	var words, flags []string
 	for _, f := range args {
 		if f == "--profile" || strings.HasPrefix(f, "--profile=") {
 			return c, "lark-cli 的配置档由管理者定（manager.json 的 lark.cli.profile），不要自己传 --profile。", false
 		}
 	}
-	i := 0
-	for i < len(args) && strings.HasPrefix(args[i], "-") {
-		name, _, inline := strings.Cut(args[i], "=")
-		if !strings.Contains(" --as --format -q --jq -o --output ", " "+name+" ") {
-			break
-		}
-		flags = append(flags, args[i])
-		i++
-		if !inline {
-			if i == len(args) {
-				return c, "", false
-			}
-			flags = append(flags, args[i])
-			i++
-		}
+	// The command words are collected with Cobra/pflag interspersed semantics: a flag may sit between the domain,
+	// resource and verb (`im --as user +messages-send`), and a bare value flag consumes the next token. Stopping at
+	// the first flag used to truncate the route to its domain, which let a send hide behind an interspersed flag.
+	words, flags, leadingUnknown := splitLarkCLIArgs(args)
+	if leadingUnknown {
+		return c, "", false // an unrecognized leading option could move or hide the command path
 	}
-	for ; i < len(args); i++ {
-		a := args[i]
-		if strings.HasPrefix(a, "-") {
-			flags = append(flags, args[i:]...)
-			break
-		}
-		words = append(words, a)
-	}
-	if !actual && (strings.Contains(strings.Join(words, " "), "$") || larkCLIDynamicFlagsUnsafe(flags)) {
+	if !actual && (slices.ContainsFunc(words, func(w string) bool { return strings.Contains(w, "$") }) || larkCLIDynamicFlagsUnsafe(flags)) {
 		return c, "", false // a variable names the command, a sensitive flag, or a flag/positional slot: risk or actor is unknown
 	}
 	c.Path = "/" + strings.Join(words, "/")

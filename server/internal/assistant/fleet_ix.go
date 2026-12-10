@@ -2480,10 +2480,10 @@ const maxAlwaysKeys = 32
 // card for one of Persona's own MCP tools (personaToolTitle).
 func nodeCard(ix proto.Interaction, remembers, confirms, assistant bool) proto.Interaction {
 	ix.AlwaysHonored, ix.ToolTitle, ix.ToolNameTitle = nil, "", ""
-	if ix.Kind != proto.IxPermission || ix.SessionID == "" || (len(ix.AlwaysKeys) == 0 && !confirms && !assistant) {
+	if ix.Kind != proto.IxPermission || ix.SessionID == "" || (len(ix.AlwaysKeys) == 0 && len(ix.FamilyKeys) == 0 && !confirms && !assistant) {
 		return ix
 	}
-	kept := remembers && !confirms && alwaysCard(ix)
+	kept := remembers && !confirms && rememberableCard(ix)
 	ix.AlwaysHonored = &kept
 	return ix
 }
@@ -2653,6 +2653,16 @@ func alwaysCard(ix proto.Interaction) bool {
 		len(ix.AlwaysKeys) <= maxAlwaysKeys && len(ix.Fields) == 0
 }
 
+// familyCard is a permission card naming global command-family keys. It has the same size and
+// fields constraints as alwaysCard so a card cannot smuggle an unbounded or field-bound grant.
+func familyCard(ix proto.Interaction) bool {
+	return ix.Kind == proto.IxPermission && ix.SessionID != "" && len(ix.FamilyKeys) > 0 &&
+		len(ix.FamilyKeys) <= maxAlwaysKeys && len(ix.Fields) == 0
+}
+
+// rememberableCard reports whether the card offers any "Always allow" scope the manager can keep.
+func rememberableCard(ix proto.Interaction) bool { return alwaysCard(ix) || familyCard(ix) }
+
 type interactionOriginKey struct{}
 
 func withInteractionOrigin(ctx context.Context, origin string) context.Context {
@@ -2707,31 +2717,49 @@ func (s *Service) isInboxWholeBashAlways(ctx context.Context, ix proto.Interacti
 		s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, true)
 }
 
-// alwaysAllowed: every key ix names was granted with "Always allow in this session" in its conversation.
+// alwaysAllowed: every key ix names was granted either with "Always allow in this session" in its
+// conversation (AlwaysKeys) or with a long-term global command-family grant (FamilyKeys). Each scope
+// is checked independently: a match on either scope answers the card.
 func (s *Service) alwaysAllowed(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	st := s.fleetStore()
-	if st == nil || !alwaysCard(ix) || s.isInboxWholeBashAlways(ctx, ix) {
+	if s.isInboxWholeBashAlways(ctx, ix) {
 		return proto.Resolution{}, false
 	}
-	ok, err := st.AlwaysAllowed(ctx, ix.SessionID, ix.AlwaysKeys)
-	if err != nil {
-		s.logf("[%s] 本会话总是允许: %v", ix.MachineID, err)
-		return proto.Resolution{}, false
-	}
-	if !ok {
-		return proto.Resolution{}, false
-	}
-	s.logf("[%s] %s allowed: 本会话总是允许 in this conversation", ix.MachineID, ix.ToolName)
 	yes := true
-	return proto.Resolution{Allow: &yes, Always: true, Remembered: true}, true
+	// Defense in depth for the owner-send red line: never honour a session Always key that names an outbound
+	// send/reply/comment/mail route, even if an older node or a legacy row produced it (#28424).
+	if alwaysCard(ix) && !cardHasLarkSendAlwaysKey(ix.AlwaysKeys) {
+		st := s.fleetStore()
+		if st != nil {
+			ok, err := st.AlwaysAllowed(ctx, ix.SessionID, ix.AlwaysKeys)
+			if err != nil {
+				s.logf("[%s] 本会话总是允许: %v", ix.MachineID, err)
+			} else if ok {
+				s.logf("[%s] %s allowed: 本会话总是允许 in this conversation", ix.MachineID, ix.ToolName)
+				return proto.Resolution{Allow: &yes, Always: true, Remembered: true}, true
+			}
+		}
+	}
+	if familyCard(ix) && !cardHasLarkSendAlwaysKey(ix.AlwaysKeys) {
+		fs := s.commandFamilies()
+		if fs != nil {
+			ok, err := fs.CommandFamiliesAllowed(ctx, ix.FamilyKeys)
+			if err != nil {
+				s.logf("[%s] 命令族总是允许: %v", ix.MachineID, err)
+			} else if ok {
+				s.logf("[%s] %s allowed: command-family grant", ix.MachineID, ix.ToolName)
+				return proto.Resolution{Allow: &yes, Always: true, Remembered: true}, true
+			}
+		}
+	}
+	return proto.Resolution{}, false
 }
 
-// keepAlways keeps what a card answered with "Always allow in this session" grants, then answers the conversation's other cards
+// keepAlways keeps what a card answered with "Always allow" grants, then answers the conversation's other cards
 // waiting meanwhile that it covers now (parallel tool calls ask at once). It runs before the hook hears the answer,
-// so each database call is bounded by historyTimeout: a grant that cannot be kept is only logged.
+// so each database call is bounded by historyTimeout: a grant that cannot be kept is only logged. Session keys go
+// to assistant_always; global command-family keys go to assistant_command_families.
 func (s *Service) keepAlways(ix proto.Interaction, r proto.Resolution) {
-	st := s.fleetStore()
-	if st == nil || !alwaysCard(ix) || r.Allow == nil || !*r.Allow || !r.Always {
+	if r.Allow == nil || !*r.Allow || !r.Always || !rememberableCard(ix) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyTimeout)
@@ -2739,17 +2767,30 @@ func (s *Service) keepAlways(ix proto.Interaction, r proto.Resolution) {
 		cancel()
 		return
 	}
-	err := st.AllowAlways(ctx, ix.SessionID, ix.ToolName, ix.AlwaysKeys)
-	cancel()
-	if err != nil {
-		s.logf("[%s] keep 本会话总是允许: %v", ix.MachineID, err)
-		return
+	if alwaysCard(ix) {
+		// Never persist an outbound-send session key: the red line is per-use confirmation (#28424).
+		keys := withoutLarkSendAlwaysKeys(ix.AlwaysKeys)
+		if len(keys) > 0 {
+			if st := s.fleetStore(); st != nil {
+				if err := st.AllowAlways(ctx, ix.SessionID, ix.ToolName, keys); err != nil {
+					s.logf("[%s] keep 本会话总是允许: %v", ix.MachineID, err)
+				}
+			}
+		}
 	}
+	if familyCard(ix) {
+		if fs := s.commandFamilies(); fs != nil {
+			if err := fs.AllowCommandFamilies(ctx, ix.ToolName, ix.FamilyKeys); err != nil {
+				s.logf("[%s] keep 命令族总是允许: %v", ix.MachineID, err)
+			}
+		}
+	}
+	cancel()
 	s.fleet.mu.Lock()
 	var waiting []proto.Interaction
 	for _, p := range s.fleet.interactions {
 		if p.ix.ID != ix.ID && p.ix.SessionID == ix.SessionID && p.ix.MachineID == ix.MachineID &&
-			p.local == nil && !p.codex && !p.claimed && alwaysCard(p.ix) && (p.ix.AlwaysHonored == nil || *p.ix.AlwaysHonored) {
+			p.local == nil && !p.codex && !p.claimed && rememberableCard(p.ix) && (p.ix.AlwaysHonored == nil || *p.ix.AlwaysHonored) {
 			waiting = append(waiting, p.ix)
 		}
 	}

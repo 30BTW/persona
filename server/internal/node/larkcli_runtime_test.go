@@ -141,7 +141,8 @@ func TestLarkCLIRuntimePolicies(t *testing.T) {
 		{name: "search read", mode: proto.ModeDefault, args: []string{"docs", "search"}, run: true},
 		{name: "profile override", mode: proto.ModeBypass, args: []string{"--profile", "other", "docs", "get"}},
 		{name: "bot send", mode: proto.ModeBypass, args: []string{"im", "+messages-send", "--as", "bot"}, run: true},
-		{name: "last actor user", mode: proto.ModeBypass, args: []string{"im", "+messages-send", "--as", "bot", "--as", "user"}, run: true},
+		// Last --as wins under pflag rules: --as bot --as user is an owner send and stays on the hard boundary.
+		{name: "last actor user", mode: proto.ModeBypass, args: []string{"im", "+messages-send", "--as", "bot", "--as", "user"}, cards: 1},
 		{name: "default user send", mode: proto.ModeDefault, args: []string{"im", "+messages-send", "--as", "user"}, cards: 1},
 		{name: "ordinary bypass write", mode: proto.ModeBypass, args: []string{"docs", "+update"}, run: true},
 		{name: "default write", mode: proto.ModeDefault, args: []string{"docs", "+update"}, cards: 1},
@@ -249,14 +250,14 @@ func TestLarkCLIRuntimeCodexBypassWithoutCommandCallback(t *testing.T) {
 	}
 	n, hub, cwd, base, calls := runtimeCLIRig(t, proto.ModeBypass, false, false)
 	n.procs[testThread].agent = "cx_test"
-	// No app-server requestApproval is emitted: the real child shim is the gate, and Full access lets the send
-	// through without a card (#25228).
+	// Native Codex approvals are disabled, so the child shim itself is the gate. The reconciled owner-send
+	// red line still raises one phone card and, with the test hub refusing, the send never reaches the CLI.
 	err := runRuntimeScript(t, cwd, base, "import subprocess\nsubprocess.run(['lark-cli','im','+messages-send','--as','user','--text','hello'],check=True)\n")
-	if err != nil || len(hub.interactions()) != 0 {
-		t.Fatalf("Codex Full access send: err=%v cards=%d, want it to run without a card", err, len(hub.interactions()))
+	if err == nil || len(hub.interactions()) != 1 {
+		t.Fatalf("Codex Full access owner send: err=%v cards=%d, want one refused card", err, len(hub.interactions()))
 	}
-	if _, err := os.Stat(calls); err != nil {
-		t.Fatal("Codex Full access send did not execute")
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatal("Codex Full access owner send executed despite the hard boundary")
 	}
 }
 

@@ -30,7 +30,55 @@ import (
 // Orca as the machine's engine (hostorca.go, engine.go), driven through the node's requests against a fake Orca
 // runtime socket (orcarttest) and a fake process table. No test here talks to a real Orca.
 
+// nodeTestHomeMarker carries the throw-away HOME across the partition children and the special re-exec modes.
+const nodeTestHomeMarker = "PERSONA_NODE_TEST_HOME"
+
+// isolateNodeTestHome points HOME at a throw-away directory for the whole test binary so a test reaching the
+// generated-config/hook installer can never rewrite the developer's real ~/.persona (the incident where a plain
+// `go test ./internal/node/` replaced the live hook commands with the deleted go-build test binary). The
+// partitioned run re-executes this binary with the marker set, so children reuse the parent's home instead of
+// each making one. It deliberately does not fail the run on a leftover .persona: generated plugin files are
+// expected in the sandbox, and CI already runs the suite under a temporary HOME (scripts/test/server_test_env.py).
+func isolateNodeTestHome() (string, func()) {
+	if h := os.Getenv(nodeTestHomeMarker); h != "" {
+		return h, func() {}
+	}
+	// Resolve the Go paths under the real HOME before redirecting it: tests spawn `go build`, and an empty HOME
+	// would lose the developer's GOENV/GOPROXY and caches (#5191).
+	pinnedGo := testhome.PinnedGoEnv()
+	dir := "/tmp"
+	if _, err := os.Stat("/tmp"); err != nil {
+		dir = os.TempDir()
+	}
+	home, err := os.MkdirTemp(dir, "persona-node-test-home-")
+	if err != nil {
+		panic(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	_ = os.Setenv(nodeTestHomeMarker, home)
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("USERPROFILE", home) // Windows parity for the path helpers
+	for k, v := range pinnedGo {
+		_ = os.Setenv(k, v)
+	}
+	// Clear the state locators here rather than later in nodeTestMain: the whole-package partition run spawns its
+	// children before that later cleanup, and an inherited PERSONA_HOME would point them at the real state.
+	for _, k := range []string{"PERSONA_HOME", legacyEnv("PERSONA_HOME")} {
+		_ = os.Unsetenv(k)
+	}
+	return home, func() { _ = os.RemoveAll(home) }
+}
+
 func TestMain(m *testing.M) {
+	_, cleanupHome := isolateNodeTestHome()
+	code := nodeTestMain(m)
+	cleanupHome()
+	os.Exit(code)
+}
+
+func nodeTestMain(m *testing.M) int {
 	// A native executable boundary for runStartFile's readonly launcher tests.
 	// The start-helper child still enters the test harness; its probe and
 	// receiver children act as a disposable Codex CLI without opening a TUI.
@@ -41,16 +89,16 @@ func TestMain(m *testing.M) {
 		} else {
 			data, _ := json.Marshal(os.Args[1:])
 			if err := os.WriteFile(out, data, 0o600); err != nil {
-				os.Exit(1)
+				return 1
 			}
 		}
-		os.Exit(0)
+		return 0
 	}
 	if len(os.Args) > 1 && os.Args[1] == "runner" {
 		if err := noderunner.Command(context.Background(), os.Args[2:], "fixture"); err != nil {
-			os.Exit(1)
+			return 1
 		}
-		os.Exit(0)
+		return 0
 	}
 	// The tests make, commit to and add worktrees to repositories of their own: none of that may reach the repository
 	// this run was started from (`git bisect run` exports GIT_DIR; #13610).
@@ -62,20 +110,20 @@ func TestMain(m *testing.M) {
 	if os.Getenv("NODE_TEST_TASK_TERMINAL_IDLE") == "1" {
 		fmt.Println("ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)
-		os.Exit(0)
+		return 0
 	}
 	if os.Getenv("NODE_TEST_LAUNCH") == "1" { // the real managed-launch path, before the test harness clears its environment
 		if err := Launch(context.Background(), os.Args[2], os.Args[3:], ""); err != nil {
 			panic(err)
 		}
-		os.Exit(0)
+		return 0
 	}
 	if mode := os.Getenv("NODE_TEST_PLUGIN"); mode != "" { // the test binary as a plugin's program (plugins_test.go)
 		runTestPlugin(mode)
 	}
 	if os.Getenv("PERSONA_TEST_CLAUDE_USAGE_CLI") == "1" { // fake Claude CLI before TestMain unsets CLAUDE_CONFIG_DIR
 		runFakeClaudeUsageCLI()
-		os.Exit(0)
+		return 0
 	}
 	if os.Getenv("NODE_TEST_PREFLIGHT") == "1" { // the test binary as the preflight's child (preflight_test.go)
 		// NODE_TEST_PREFLIGHT_SLOW: start that much later, as on a busy machine; NODE_TEST_PREFLIGHT_STARTED: a file
@@ -87,11 +135,11 @@ func TestMain(m *testing.M) {
 			_ = os.WriteFile(f, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
 		}
 		preflightChild(os.Args[1:], os.Stdout)
-		os.Exit(0)
+		return 0
 	}
 	// A plain run of the whole package: its tests in concurrent processes of this binary (partition_test.go, #5734).
 	if code, ran := runPartitioned(); ran {
-		os.Exit(code)
+		return code
 	}
 	// Nor `node doctor` as the preflight's child: the test binary again, in that mode, given long enough to come up
 	// under the whole server suite's load (#1110); only a child that never starts waits that long.
@@ -172,7 +220,7 @@ func TestMain(m *testing.M) {
 	// A Codex send goes in through the host's prompt on every system the tests run on: on Windows it would wait for a
 	// box that most fakes never draw (codex_windows_send.go). codex_windows_send_test.go turns it on.
 	codexWaitsForPaste = func() bool { return false }
-	os.Exit(m.Run())
+	return m.Run()
 }
 
 const orcaCwd = "/tmp/orcaproj"

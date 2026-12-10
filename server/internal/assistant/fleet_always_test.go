@@ -72,6 +72,66 @@ func TestAssistantAlwaysAllowKept(t *testing.T) {
 	}
 }
 
+// familyIx builds a permission card that names only global command-family keys (no exact session keys).
+func familyIx(id, session string, families ...string) proto.Interaction {
+	ix := alwaysIx(id, session)
+	ix.AlwaysKeys = nil
+	ix.FamilyKeys = families
+	return ix
+}
+
+// A command-family "Always allow" is stored globally, so a later card in another conversation that names the same
+// families is answered without a phone card. Every named family must be granted; a missing one fails closed.
+func TestAssistantCommandFamilyGrantKeptAndReusedAcrossSessions(t *testing.T) {
+	ft := newFleetTest(t)
+	s := ft.s
+	yes := true
+	ask(t, s, familyIx("fx_1", "conv-a", "lark-cli:base", "lark-cli:docs"), &proto.Resolution{Allow: &yes, Always: true})
+	ft.waitPending(0)
+	for _, sess := range []string{"conv-a", "conv-b"} {
+		got := ask(t, s, familyIx("fx_"+sess, sess, "lark-cli:docs", "lark-cli:base"), nil)
+		if got.Allow == nil || !*got.Allow || !got.Always || !got.Remembered {
+			t.Fatalf("family grant did not answer %s: %+v", sess, got)
+		}
+	}
+	for _, ix := range []proto.Interaction{
+		familyIx("fx_3", "conv-b", "lark-cli:base", "lark-cli:im"), // im not granted: compound needs every family
+		familyIx("fx_4", "conv-b", "lark-cli:calendar"),            // unrelated family
+	} {
+		if _, ok := s.alwaysAllowed(context.Background(), ix); ok {
+			t.Fatalf("ungranted family card %v was auto-allowed", ix.FamilyKeys)
+		}
+	}
+	if n := len(s.pendingInteractions()); n != 0 {
+		t.Fatalf("%d cards shown for granted families", n)
+	}
+}
+
+// The node withholds FamilyKeys from every send card (a mixed compound names none either). At the manager, such a
+// card is therefore not a family card and an im family granted from non-send im reads/writes can never answer it.
+func TestAssistantCommandFamilyNeverCoversSend(t *testing.T) {
+	ft := newFleetTest(t)
+	s := ft.s
+	yes := true
+	// Grant the im family from a non-send im command (e.g. chat search/list).
+	ask(t, s, familyIx("fx_im", "conv-a", "lark-cli:im"), &proto.Resolution{Allow: &yes, Always: true})
+	ft.waitPending(0)
+	// A send card carries only the exact-route session key (the node emits no FamilyKeys for an outbound call).
+	sendIx := alwaysIx("ix_send", "conv-a", "lark:CLI /im/+messages-send")
+	if familyCard(sendIx) {
+		t.Fatal("a send card with no FamilyKeys must not be a family card")
+	}
+	if _, ok := s.alwaysAllowed(context.Background(), sendIx); ok {
+		t.Fatal("the im command family must not cover an exact send route")
+	}
+	// A mixed card the node sends with no FamilyKeys at all is likewise never family-answered.
+	mixed := alwaysIx("ix_mixed", "conv-a")
+	mixed.FamilyKeys = nil
+	if _, ok := s.alwaysAllowed(context.Background(), mixed); ok {
+		t.Fatal("a keyless mixed card must not be auto-allowed")
+	}
+}
+
 // A card of the same conversation waiting when another one is answered with "Always Allow in Session" is answered with it.
 func TestAssistantAlwaysAnswersWaitingCards(t *testing.T) {
 	ft := newFleetTest(t)
