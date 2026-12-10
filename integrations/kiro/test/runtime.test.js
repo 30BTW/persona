@@ -1166,3 +1166,57 @@ test('an image turn lost before Kiro saved it is kept once after reload', async 
   assert.equal(images.length, 1)
   assert.equal(images[0].client_msg_id, 'lost-image-turn')
 })
+
+test('an unsaved text failure after an unsaved image-only turn restores once in order', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd, prompt: 'save first', client_msg_id: 'saved-first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('saved reply', async () => (await read()).at(-1)?.text === 'echo: save first')
+  await call('session.send', {
+    session_id, text: '', client_msg_id: 'image-only-lost',
+    images: [{ data: 'ZGlzY29ubmVjdA==', media_type: 'image/png' }],
+  })
+  await until('image crash notice', async () => (await read()).at(-1)?.kind === 'notice')
+  await call('session.send', { session_id, text: 'disconnect', client_msg_id: 'text-lost' })
+  await until('text crash notice', async () => (await read()).filter((item) => item.kind === 'notice').length === 2)
+  await call('session.send', { session_id, text: 'after both' })
+  await until('reply after both failures', async () => (await read()).at(-1)?.text === 'echo: after both')
+  const items = await read()
+  const inputs = items.filter((item) => item.role === 'user' && item.kind === 'text')
+  const images = items.filter((item) => item.role === 'user' && item.kind === 'image')
+  assert.deepEqual(inputs.map((item) => item.text), ['save first', 'disconnect', 'after both'])
+  assert.equal(items.filter((item) => item.text === 'echo: save first').length, 1)
+  assert.equal(images.length, 1)
+  assert.equal(images[0].client_msg_id, 'image-only-lost')
+  assert.ok(items.indexOf(images[0]) < items.indexOf(inputs[1]), 'the image must stay before the lost text turn')
+  assert.ok(items.indexOf(inputs[1]) < items.indexOf(inputs[2]), 'the lost text turn must stay before the next turn')
+})
+
+test('a saved text failure after an unsaved image-only turn keeps its native position and client ID', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd, prompt: 'save first', client_msg_id: 'saved-first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('saved reply', async () => (await read()).at(-1)?.text === 'echo: save first')
+  await call('session.send', {
+    session_id, text: '', client_msg_id: 'image-only-lost',
+    images: [{ data: 'ZGlzY29ubmVjdA==', media_type: 'image/png' }],
+  })
+  await until('image crash notice', async () => (await read()).at(-1)?.kind === 'notice')
+  await call('session.send', { session_id, text: 'saved disconnect', client_msg_id: 'saved-text-lost' })
+  await until('saved text crash notice', async () => (await read()).filter((item) => item.kind === 'notice').length === 2)
+  await call('session.send', { session_id, text: 'after both failures' })
+  await until('reply after saved text', async () => (await read()).at(-1)?.text === 'echo: after both failures')
+  const items = await read()
+  const inputs = items.filter((item) => item.role === 'user' && item.kind === 'text')
+  const images = items.filter((item) => item.role === 'user' && item.kind === 'image')
+  assert.deepEqual(inputs.map((item) => item.text), ['save first', 'saved disconnect', 'after both failures'])
+  assert.equal(inputs[1].client_msg_id, 'saved-text-lost')
+  assert.equal(items.filter((item) => item.text === 'echo: save first').length, 1)
+  assert.equal(items.filter((item) => item.text === 'saved before exit').length, 1)
+  assert.equal(images.length, 1)
+  assert.equal(images[0].client_msg_id, 'image-only-lost')
+  assert.ok(items.indexOf(images[0]) < items.indexOf(inputs[1]), 'the image must stay before the saved text turn')
+  assert.ok(items.indexOf(inputs[1]) < items.indexOf(inputs[2]), 'the saved text turn must stay before the next turn')
+})

@@ -144,6 +144,9 @@ async function acp() {
           await save([agent('saved before exit')])
           process.exit(1)
         }
+        // A pure-image prompt can disconnect too: this image name makes the worker
+        // exit before saving, so only the companion's local copy holds the turn.
+        if (images[0]?.data === 'ZGlzY29ubmVjdA==') process.exit(1)
         if (images.length) {
           await finish([agent(`images: ${images.length} ${images[0].mimeType || 'image/png'}`)])
           break
