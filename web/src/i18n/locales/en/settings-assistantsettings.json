@@ -103,7 +103,7 @@
   "memory_load_failed": "Couldn't read memory: {error}",
   "memory_empty": "No memory yet. Persona keeps your preferences and the things you've corrected here.",
   "runs_on_title": "Runs on",
-  "runs_on_footer": "Each chat runs in the background in this directory on {machine}, outside herdr. Transcripts and memory stay on that machine; About me, scheduled tasks, and settings live on the hub. Pick the model under Model settings › Main chat.",
+  "runs_on_footer": "Each chat runs in the background in this directory on {machine} — not as a terminal session you can take over. Transcripts and memory stay on that machine; About me, scheduled tasks and settings live on the Persona server. Choose the model under Model settings › Main chat.",
   "machine": "Machine",
   "main_place": "Main chat runs in",
   "main_runtime": "Main chat runs with",

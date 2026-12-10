@@ -100,7 +100,7 @@
   "memory_load_failed": "无法读取记忆：{error}",
   "memory_empty": "暂无记忆。Persona 会将你的偏好以及你曾纠正过的内容记录在这里。",
   "runs_on_title": "运行位置",
-  "runs_on_footer": "每段对话都在 {machine} 的此目录中后台运行（不经过 herdr）。对话记录与记忆保存在该机器上，「关于我」、定时任务及设置则保存在 hub 上。如需更改所用模型，请前往「模型配置 › 主对话」。",
+  "runs_on_footer": "每段对话都在 {machine} 的这个目录里后台运行，不是可以接管的终端会话。对话记录和记忆保存在那台电脑上；「关于我」、定时任务和设置保存在 Persona 服务器上。要换模型，去「模型配置 › 主对话」。",
   "machine": "机器",
   "main_place": "主对话运行于",
   "main_runtime": "主对话运行工具",
