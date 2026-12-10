@@ -272,7 +272,7 @@ internal fun ChatHeader(
         }
         actions()
         if (onSearch != null && searchPlacement == UIPlacementVisibility.Pinned) {
-            JIconButton(PhIcons.MagnifyingGlass, stringResource(R.string.chat_chrome_search), onSearch)
+            JIconButton(PersonaIcons.search, stringResource(R.string.chat_chrome_search), onSearch)
         }
         // Permission mode lives in the composer across every style (S-09); no duplicate top-bar button.
         JIconButton(PhIcons.DotsThree, stringResource(R.string.chat_chrome_more), { menu = true })
@@ -306,7 +306,7 @@ internal fun ChatHeader(
             addAll(codexTakeoverMenuActions(session, takeover, enabled = online && machine?.online != false))
         }
         if (onSearch != null && searchPlacement == UIPlacementVisibility.More) {
-            add(JAction(stringResource(R.string.chat_chrome_search), PhIcons.MagnifyingGlass, onClick = onSearch))
+            add(JAction(stringResource(R.string.chat_chrome_search), PersonaIcons.search, onClick = onSearch))
         }
         onFiles?.let { add(JAction(stringResource(R.string.chat_chrome_files), PhIcons.FolderSimple, onClick = it)) }
         onGit?.let { add(JAction(gitLabel, onClick = it)) }

@@ -127,6 +127,8 @@ data class SettingsServices(
     val capabilitiesCatalog: CapabilitiesCatalogApi? = null,
     /** Per-manager built-in module switches (`GET`/`PUT /api/v1/assistant/modules`); null in demo or older call sites. */
     val assistantModules: AssistantModulesApi? = null,
+    /** The public layout of the selected Hub group, shared with chat. */
+    val uiPlacements: persona.core.contracts.UIPlacementEditor? = null,
 )
 
 fun EntryProviderScope<NavKey>.settingsEntries(navigator: Navigator, services: SettingsServices? = null) {

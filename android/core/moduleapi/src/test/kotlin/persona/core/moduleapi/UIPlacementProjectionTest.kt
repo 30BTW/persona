@@ -6,15 +6,21 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.UIPlacementSnapshot
+import persona.core.contracts.generated.UIPlacementAdoptRecommendation
 import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementClearOverride
 import persona.core.contracts.generated.UIPlacementID
 import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementLeaf
 import persona.core.contracts.generated.UIPlacementRecommendation
 import persona.core.contracts.generated.UIPlacementRegionID
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementSetVisibility
 import persona.core.contracts.generated.UIPlacementVariantID
 import persona.core.contracts.generated.UIPlacementVisibility
 
@@ -99,5 +105,33 @@ class UIPlacementProjectionTest {
         val projection = input.copy(layout = knownVisibility).project(region.copy(entries = region.entries - voice), UIPlacementFormFactor.Compact)
         assertEquals(listOf(links, find), projection.entries.map { it.id })
         assertEquals(UIPlacementVariantID("dense"), projection.variant)
+    }
+
+    @Test fun visibilityEditsAndResetAddressOnlyTheirOwnAndroidScope() {
+        val input = snapshot(androidCase, "before")
+        val phone = requireNotNull(input.visibilityTarget(region, UIPlacementFormFactor.Compact, find))
+        val tablet = requireNotNull(input.visibilityTarget(region, UIPlacementFormFactor.Regular, find))
+        val compactScope = UIPlacementScope("android:compact")
+        val regularScope = UIPlacementScope("android:regular")
+        assertEquals(compactScope, (phone.change(UIPlacementVisibility.Hidden).patch(input).operations.single() as UIPlacementSetVisibility).target.scope)
+        assertEquals(regularScope, (tablet.change(UIPlacementVisibility.More).patch(input).operations.single() as UIPlacementSetVisibility).target.scope)
+        assertTrue(phone.hasOverride)
+        val reset = phone.change(null).patch(input).operations.single() as UIPlacementClearOverride
+        assertEquals(compactScope, reset.target.scope)
+        assertEquals(UIPlacementLeaf.Visibility, reset.leaf)
+        val iosOnly = input.copy(layout = input.layout.copy(overrides = input.layout.overrides.filter { it.scope.raw == "ios:compact" }))
+        assertFalse(requireNotNull(iosOnly.visibilityTarget(region, UIPlacementFormFactor.Compact, find)).hasOverride)
+    }
+
+    @Test fun missingAndroidBindingConfirmsOnlyTheDestinationLayerBeforeSettingVisibility() {
+        val input = snapshot(androidCase, "before")
+        val legacy = input.copy(layout = input.layout.copy(baseline = emptyList(), overrides = emptyList()))
+        val phone = requireNotNull(legacy.visibilityTarget(region, UIPlacementFormFactor.Compact, find))
+        val operations = phone.change(UIPlacementVisibility.Pinned).patch(legacy).operations
+        val adoption = operations[0] as UIPlacementAdoptRecommendation
+        val visibility = operations[1] as UIPlacementSetVisibility
+        assertEquals(visibility.target, adoption.confirmed.single().target)
+        assertEquals(UIPlacementScope("android:compact"), visibility.target.scope)
+        assertEquals(UIPlacementLeaf.Binding, adoption.confirmed.single().leaf)
     }
 }

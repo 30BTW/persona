@@ -733,6 +733,9 @@ private fun SettingsPageContent(
         "labs" -> LabsPage(services, assistant, connection, onBack = back, footer = deviceFeedback)
         "style" -> JListPage(title = stringResource(R.string.settings_style_title), onBack = back) {
             item { AppearanceSettings(agentsDisplay = services.agentsDisplay) }
+            services.uiPlacements?.let { editor ->
+                item("conversation-search-placement") { ConversationSearchPlacementSettings(editor) }
+            }
             item { deviceFeedback() }
         }
         "sidebar-pages" -> SidebarPagesSettingsPage(services.sidebarNavigation, services.sidebarOrganizerPages, onBack = back)

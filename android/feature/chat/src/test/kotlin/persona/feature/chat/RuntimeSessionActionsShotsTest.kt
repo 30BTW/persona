@@ -43,6 +43,7 @@ import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionCapabilities
+import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.api.ChatAction
 import persona.core.contracts.api.ChatActionResult
@@ -59,7 +60,7 @@ import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.sort.SessionRenamer
-import persona.core.moduleapi.LocalUIPlacementSnapshots
+import persona.core.moduleapi.LocalUIPlacementState
 import java.io.File
 
 /**
@@ -165,7 +166,7 @@ class RuntimeSessionActionsShotsTest {
     @Test fun searchUsesTheSamePlacementsAtLargeTextSize() = verifySearchPlacement(2)
 
     private fun verifySearchPlacement(scale: Int) {
-        val placements = MutableStateFlow<UIPlacementSnapshot?>(null)
+        val placements = MutableStateFlow(UIPlacementEditorState())
         var style by mutableStateOf(AppStyle.Glass)
         var dark by mutableStateOf(false)
         var round by mutableIntStateOf(0)
@@ -175,7 +176,7 @@ class RuntimeSessionActionsShotsTest {
                 val scope = rememberCoroutineScope()
                 val resources = androidx.compose.ui.platform.LocalResources.current
                 val chrome = remember { ChatChromeState(resources, actions, scope, {}, {}, renamer) }
-                CompositionLocalProvider(LocalUIPlacementSnapshots provides placements) {
+                CompositionLocalProvider(LocalUIPlacementState provides placements) {
                     key(round) {
                         Box(Modifier.fillMaxWidth().height(100.dp).background(PersonaTheme.palette.background).testTag("header")) {
                             ChatHeader(session, machine, listOf(session), chrome, null, false,
@@ -202,7 +203,7 @@ class RuntimeSessionActionsShotsTest {
             val before = searched
             rule.runOnIdle {
                 style = s; dark = d; round++
-                placements.value = if (scale == 1) null else UIPlacementSnapshot(UIPlacementLayout(), recommendation)
+                placements.value = UIPlacementEditorState(if (scale == 1) null else UIPlacementSnapshot(UIPlacementLayout(), recommendation))
             }
             settle()
             val look = "${s.name.lowercase()}-${if (d) "dark" else "light"}-${scale}x"
@@ -212,21 +213,21 @@ class RuntimeSessionActionsShotsTest {
             rule.onNodeWithText("Search").performClick()
             settle()
 
-            rule.runOnIdle { placements.value = accepted(UIPlacementVisibility.Pinned) }
+            rule.runOnIdle { placements.value = UIPlacementEditorState(accepted(UIPlacementVisibility.Pinned)) }
             settle()
             save(rule.onNodeWithTag("header").captureToImage().asAndroidBitmap(), "search-pinned-$look")
             rule.onNodeWithContentDescription("Search").performClick()
             rule.runOnIdle { assertEquals(before + 2, searched) }
         }
 
-        rule.runOnIdle { placements.value = accepted(UIPlacementVisibility.Pinned, limit = 0) }
+        rule.runOnIdle { placements.value = UIPlacementEditorState(accepted(UIPlacementVisibility.Pinned, limit = 0)) }
         settle()
         rule.onAllNodesWithContentDescription("Search").assertCountEquals(0)
         openMenu()
         rule.onNodeWithText("Search").performClick()
         settle()
 
-        rule.runOnIdle { placements.value = accepted(UIPlacementVisibility.Hidden) }
+        rule.runOnIdle { placements.value = UIPlacementEditorState(accepted(UIPlacementVisibility.Hidden)) }
         settle()
         rule.onAllNodesWithContentDescription("Search").assertCountEquals(0)
         openMenu()

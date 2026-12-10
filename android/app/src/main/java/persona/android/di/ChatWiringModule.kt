@@ -134,7 +134,7 @@ internal suspend fun createChatWiring(
             repositories.snapshots.todoCache(), quickResults = quickResults),
         execution = persona.core.hub.HttpExecutionConfig(connection),
         review = persona.core.hub.HttpReviewApi(connection, ::current),
-        uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection).state)
+        uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection))
 }
 
 /** Resolve each operation against the current route and reject late replies from a previous route. */
