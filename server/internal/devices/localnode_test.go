@@ -106,4 +106,9 @@ func TestLocalNodeProgram(t *testing.T) {
 	if got := run(manager); got != manager || len(logged) != 0 {
 		t.Fatalf("opted out: %q %q", got, logged)
 	}
+	d.opts.LocalNodeExecutable = node
+	cmd := m.command(context.Background())
+	if cmd.Path != node || strings.Join(cmd.Args[1:], " ") != "node --stdio" {
+		t.Fatalf("explicit node executable: %v", cmd.Args)
+	}
 }

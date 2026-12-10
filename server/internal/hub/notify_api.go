@@ -15,13 +15,13 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// POST /api/v1/notify lets an extension with the notify scope (or any full credential) alert the user's devices, at the level it
-// decides: what deserves a nudge (an agent stuck, a scheduled task failing, the same session not twice in half an
-// hour) is the extension's call, the delivery is the hub's (docs/extensions/extensions.md "Sending notifications", #1477).
+// POST /api/v1/notify lets extensions with the notify scope, full credentials and peer components alert the user's
+// devices. The caller decides what deserves a nudge and the Hub handles delivery.
 
 // Notification levels a caller may ask for (UNNotificationInterruptionLevel). "critical" needs an Apple entitlement and
 // is not offered; "passive" never alerts, which is not what this is for.
@@ -382,6 +382,11 @@ func (h *Hub) notifyRoutes(api *http.ServeMux) {
 		if err := decodeJSONBody(w, r, &in, 16<<10); err != nil {
 			writeBodyErr(w, err, err)
 			return
+		}
+		if p.Role == bus.RoleComponent {
+			// Only the component alert fields contribute to the notification. In particular a component
+			// cannot target a session or replace an alert sent by another credential.
+			in = notifyRequest{Title: in.Title, Body: in.Body, Route: in.Route}
 		}
 		// Whether the caller named push_level before validate() fills its P1 default: a category's priority is the
 		// default only when the request did not name a level (#13402 design 6.4 case 6).

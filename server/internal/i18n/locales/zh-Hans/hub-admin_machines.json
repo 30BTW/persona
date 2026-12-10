@@ -4,5 +4,6 @@
   "exists": "已经有这个 id 的电脑",
   "invalid_name": "名字最多 40 个字，不能换行",
   "keeps_machines": "这个助手自己的列表里还有电脑。删除它之前，先把这些电脑移给别的助手",
+  "devices_owner": "请先在 hub 配置中为未分配的电脑指定其他管理器，再移除此管理器",
   "default_machine": "这是 hub 自带的默认电脑，每次启动都会回来。要删掉它，在 hub.json 里写 \"machines\": [] 然后重启 hub"
 }

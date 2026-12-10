@@ -435,6 +435,9 @@ func (m *Machine) command(ctx context.Context) *exec.Cmd {
 		return m.nodeCmd(ctx)
 	}
 	if m.cfg.Kind == "local" {
+		if bin := m.d.opts.LocalNodeExecutable; bin != "" {
+			return exec.CommandContext(ctx, bin, "node", "--stdio")
+		}
 		self, _ := os.Executable()
 		return exec.CommandContext(ctx, m.localNode(ctx, self, nil), "node", "--stdio")
 	}

@@ -118,7 +118,7 @@ func TestComponentBus(t *testing.T) {
 	go func() { _ = peer.peer.Serve(ctx, lineConn) }()
 	requireEqual(t, rpcCode(peer.call("test.echo", nil, nil)), bus.CodeStaleConnection, "component RPC before hello")
 	info := componentInfo{ID: id, Prefixes: []string{prefix}, WSEvents: []string{event, "notify"}, Capabilities: []string{"export"},
-		UIEntries: []ComponentUIEntry{{ID: "reports", Title: "Reports", Path: "/reports", Icon: "chart", Order: 5}}}
+		UIEntries: []extwire.ComponentUIEntry{{ID: "reports", Title: "Reports", Path: "/reports", Icon: "chart", Order: 5}}}
 	var hello map[string]any
 	requireNoError(t, peer.call(busHello, info, &hello))
 	requireEqual(t, hello["role"], bus.RoleComponent, "hello role")

@@ -4,5 +4,6 @@
   "exists": "There’s already a computer with this id",
   "invalid_name": "The name can be at most 40 characters, on one line",
   "keeps_machines": "This assistant keeps computers in its own list. Move them to another assistant before removing it",
+  "devices_owner": "Choose another manager for unassigned computers in the hub configuration before removing this one",
   "default_machine": "This is the hub’s own default computer, which comes back at every start. To remove it, set \"machines\": [] in hub.json and restart the hub"
 }

@@ -263,6 +263,29 @@ func (h *Hub) devicesOwner() string {
 	return assistantwire.AssistantID
 }
 
+// validateDevicesOwner checks the persisted role. An identity can be enrolled after the Hub starts.
+func (h *Hub) validateDevicesOwner(ctx context.Context) error {
+	id := h.cfg.DevicesOwner
+	if id == "" {
+		return nil
+	}
+	if !busManagerID.MatchString(id) {
+		return fmt.Errorf("devices_owner %q is not a valid manager ID", clip(id, 64))
+	}
+	s := h.managerStore()
+	if s == nil {
+		return errors.New("devices_owner cannot be checked without the manager store")
+	}
+	ident, err := s.BusIdentityByID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("check devices_owner %q: %w", id, err)
+	}
+	if ident != nil && ident.Role != bus.RoleManager {
+		return fmt.Errorf("devices_owner %q requires a manager identity", id)
+	}
+	return nil
+}
+
 // managerOwnsMachine: a machine of hub.json's, or one the apps see (a member hub's), is manager id's (machineOwner).
 func (h *Hub) managerOwnsMachine(id string) bool {
 	for _, mc := range h.cfgEntries() {
@@ -803,8 +826,7 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			writeJSON(w, map[string]any{"source": src, "manager": id, "from": from})
 		}
 	})
-	// Revoke: its token stops working and its connection is hung up; a pending install is called off. Not the
-	// default (make another one the default first) and not the one the hub runs itself.
+	// Revoke a manager's token and connection, or call off a pending install.
 	api.HandleFunc("DELETE /api/v1/managers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		info, ok := h.findManager(w, r, id)
@@ -817,6 +839,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			return
 		case info.Default:
 			writeErrCode(w, http.StatusConflict, "default_manager", errors.New("make another manager the default first"))
+			return
+		case id == h.devicesOwner():
+			writeErrCode(w, http.StatusConflict, "devices_owner", i18n.Err("hub-admin_machines.devices_owner"))
 			return
 		}
 		// Installed or not, its codes and then its identity go in one transaction (DeleteBusIdentity): a join that

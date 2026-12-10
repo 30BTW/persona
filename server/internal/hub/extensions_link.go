@@ -722,7 +722,11 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", "manager"
-			pr.Out.Host = "manager"
+			if isComponent && pr.In.Host != "" {
+				pr.Out.Host = pr.In.Host
+			} else {
+				pr.Out.Host = "manager"
+			}
 			if guardedRevoke {
 				// A legacy manager receives its existing endpoint only after this hub enforced the owner.
 				segments := strings.SplitN(pr.Out.URL.EscapedPath(), "/", 8)

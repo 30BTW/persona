@@ -99,6 +99,8 @@ type Options struct {
 	// DialNode replaces every way to a machine's node with a connection to an in-process one (tests; nil for a
 	// machine: its own ways).
 	DialNode func(machine string) func(context.Context) (net.Conn, error)
+	// LocalNodeExecutable runs a local machine's node when the host binary has no node command.
+	LocalNodeExecutable string
 	// Event takes a node's event (and a session list the manager passes on again) before the hub would: what is the
 	// manager's of it (the interactions, the sessions' states, the pushes: docs/server/machines.md "Who handles computer events"); false:
 	// the hub does not get it. nil: every event goes to the hub.
