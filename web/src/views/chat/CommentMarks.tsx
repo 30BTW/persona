@@ -4,7 +4,7 @@
 // that pin to edit or delete in place without jumping focus down to the bottom composer.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { credentialOwner, getToken, subscribeCredentialOwner } from "../../lib/api";
-import { clearInstanceHighlights, setInstanceHighlights, supportsCustomHighlight } from "../../lib/comment-highlights";
+import { clearInstanceHighlights, clearSelectionOver, setInstanceHighlights, supportsCustomHighlight } from "../../lib/comment-highlights";
 import { anchorOf, jumpToComment, onJumpToComment, rangeFor, readElementBounds, sameBounds } from "../../lib/comment-marks";
 import { textQuote, type TextAnchor } from "../../lib/comments";
 import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote, useQuotes, type CommentImage, type CommentImagePicker } from "../../lib/drafts";
@@ -438,13 +438,17 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     (activeFlash: string | null) => {
       if (!nativeHighlight) return;
       const base: Range[] = [];
+      const draft: Range[] = [];
       const pulsed: Range[] = [];
       for (const [id, range] of rangesNow.current) {
-        if (id === draftMarkId || id === activeFlash) pulsed.push(range);
+        if (id !== null && id === activeFlash) pulsed.push(range);
+        // The open draft (id null, or the quote an attachment numbered) keeps its own highlight: the browser selection
+        // usually still lies on it, and the flash's light text under the selection's pale fill was unreadable.
+        else if (id === draftMarkId) draft.push(range);
         else base.push(range);
       }
       if (activeFlash && recoveredRange.current && getQuotes(key).list.some((q) => q.id === activeFlash)) pulsed.push(recoveredRange.current);
-      setInstanceHighlights(highlightOwner, base, pulsed);
+      setInstanceHighlights(highlightOwner, base, pulsed, draft);
     },
     [highlightOwner, nativeHighlight, key, draftMarkId],
   );
@@ -544,6 +548,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
         visitMessage(anchor, (range) => {
           recoveredRange.current = anchor ? undefined : range;
           navigationNow.current.measure();
+          clearSelectionOver(rangesNow.current.get(id) ?? recoveredRange.current);
           window.clearTimeout(flashTimer.current);
           setFlash(id);
           flashTimer.current = window.setTimeout(() => {

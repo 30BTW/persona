@@ -252,6 +252,12 @@ describe("selected transcript text actions", () => {
   ])("highlights a blockquote while writing a comment ($mode, $action)", async ({ mode, action }) => {
     if (mode === "fallback") vi.stubGlobal("Highlight", undefined);
     const host = await select("Read this exact passage.", 5, 15, undefined, true);
+    // The bar is open while the browser selection still lies on the words: the draft has its own highlight, not the flash.
+    if (mode === "native") {
+      expect(document.getSelection()!.toString()).toBe("this exact");
+      expect(highlightTexts("persona-comment-draft")).toEqual(["this exact"]);
+      expect(highlightsMap.has("persona-comment-flash")).toBe(false);
+    }
     const field = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
     act(() => field.focus());
     await act(async () => {
@@ -267,14 +273,17 @@ describe("selected transcript text actions", () => {
     expect(document.activeElement).toBe(field);
     expect(document.getSelection()!.isCollapsed).toBe(true);
     expect(host.querySelector("[data-comment-pin]")).toBeNull();
-    if (mode === "native") expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
-    else expect(draftRect()?.getAttribute("style")).toContain("border-bottom");
+    if (mode === "native") {
+      expect(highlightTexts("persona-comment-draft")).toEqual(["this exact"]);
+      expect(highlightsMap.has("persona-comment-flash")).toBe(false);
+    } else expect(draftRect()?.getAttribute("style")).toContain("border-bottom");
 
     await act(async () => {
       if (action === "save") button(t("chat-comments.save"))!.click();
       else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(document.querySelector("[data-comment-bar]")).toBeNull();
+    expect(highlightTexts("persona-comment-draft")).toEqual([]);
     expect(highlightTexts("persona-comment-flash")).toEqual([]);
     expect(draftRect()).toBeNull();
     if (action === "save") {
@@ -311,6 +320,27 @@ describe("selected transcript text actions", () => {
     expect(quote).toMatchObject({ text: "this exact", comment: { body: "", anchor: { item: "reply#0" } } });
     expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
     act(() => { expect(jumpToComment(quote!.id!)).toBe(true); });
+    expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
+  });
+
+  it("clears a selection lying on the words a jump flashes and keeps one elsewhere", async () => {
+    const host = await select("Read this exact passage.", 5, 15);
+    await act(async () => button(t("chat-comments.save"))!.click());
+    const [quote] = getQuotes(draftKey).list;
+    const node = host.querySelector("p")!.firstChild!;
+    const pick = (from: number, to: number) => {
+      const range = document.createRange();
+      range.setStart(node, from);
+      range.setEnd(node, to);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(range);
+    };
+    pick(16, 23);
+    act(() => { expect(jumpToComment(quote!.id!)).toBe(true); });
+    expect(document.getSelection()!.toString()).toBe("passage");
+    pick(10, 23);
+    act(() => { expect(jumpToComment(quote!.id!)).toBe(true); });
+    expect(document.getSelection()!.isCollapsed).toBe(true);
     expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
   });
 

@@ -42,6 +42,9 @@ for (const theme of ["light", "dark"] as const) {
       const quote = page.locator(".prose-j blockquote p").filter({ hasText: selected });
       await expect(quote).toBeVisible();
       await quote.scrollIntoViewIfNeeded();
+      // The shipped faces register after the first paint (ui/font-startup.ts) and widen the words when Inter replaces
+      // the fallback; measure only after that, or the drag can end a letter short.
+      await page.waitForFunction(() => [...document.fonts].some((face) => face.family.replace(/["']/g, "") === "Inter" && face.status === "loaded"));
       await page.evaluate(async () => { await document.fonts.ready; });
       const { left, right, y } = await quote.evaluate((paragraph, length) => {
         const text = paragraph.firstChild!;
@@ -61,11 +64,15 @@ for (const theme of ["light", "dark"] as const) {
 
       const bar = page.locator("[data-comment-bar]");
       const field = bar.getByRole("textbox");
+      // The bar opens with the selection still on the words: the draft is lit like that selection, never by the flash.
+      await expect.poll(() => markedText(page, "persona-comment-draft")).toEqual([selected]);
+      expect(await markedText(page, "persona-comment-flash")).toEqual([]);
       await field.click();
       await page.keyboard.type(noteText);
       await expect(field).toBeFocused();
       await expect(field).toHaveValue(noteText);
-      expect.soft(await markedText(page, "persona-comment-flash")).toEqual([selected]);
+      expect.soft(await markedText(page, "persona-comment-draft")).toEqual([selected]);
+      expect.soft(await markedText(page, "persona-comment-flash")).toEqual([]);
       await shot(page, `${theme}-${width}-writing`);
 
       await bar.getByRole("button", { name: "Save comment", exact: true }).click();
@@ -73,6 +80,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator('[data-comment-pin="1"]')).toBeVisible();
       await expect.poll(() => markedText(page, "persona-comment")).toEqual([selected]);
       expect(await markedText(page, "persona-comment-flash")).toEqual([]);
+      expect(await markedText(page, "persona-comment-draft")).toEqual([]);
       await shot(page, `${theme}-${width}-saved`);
     });
   }
