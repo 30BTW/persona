@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -1271,4 +1272,211 @@ func TestMeetingBotCardSetAttendanceAndWebSync(t *testing.T) {
 
 	cancel()
 	svc.Wait(t.Context())
+}
+
+type stubIdleAudioConn struct {
+	mu           sync.Mutex
+	frames       []extwire.MeetingAudioFrame
+	writeEntered chan struct{}
+	writeOnce    sync.Once
+}
+
+func (c *stubIdleAudioConn) Read(ctx context.Context) (bool, []byte, error) {
+	<-ctx.Done()
+	return false, nil, ctx.Err()
+}
+
+func (c *stubIdleAudioConn) WriteText(_ context.Context, data []byte) error {
+	var f extwire.MeetingAudioFrame
+	if json.Unmarshal(data, &f) == nil {
+		c.mu.Lock()
+		c.frames = append(c.frames, f)
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *stubIdleAudioConn) WriteBinary(_ context.Context, _ []byte) error {
+	c.writeOnce.Do(func() {
+		if c.writeEntered != nil {
+			close(c.writeEntered)
+		}
+	})
+	return nil
+}
+
+func (c *stubIdleAudioConn) Close() error { return nil }
+
+func (c *stubIdleAudioConn) speakEndCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, f := range c.frames {
+		if f.Type == extwire.MAFSpeakEnd {
+			n++
+		}
+	}
+	return n
+}
+
+type stubIdleVoiceConn struct {
+	reads        int
+	read3Entered chan struct{}
+	releaseRead3 chan struct{}
+	read3Once    sync.Once
+	closeEntered chan struct{}
+	releaseClose chan struct{}
+	closeOnce    sync.Once
+}
+
+func (c *stubIdleVoiceConn) Read(ctx context.Context) (bool, []byte, error) {
+	c.reads++
+	switch c.reads {
+	case 1:
+		return false, []byte(`{"type":"ready","input_rate":24000,"output_rate":24000}`), nil
+	case 2:
+		return true, make([]byte, 480), nil
+	default:
+		c.read3Once.Do(func() {
+			if c.read3Entered != nil {
+				close(c.read3Entered)
+			}
+		})
+		if c.releaseRead3 != nil {
+			<-c.releaseRead3
+			return false, nil, ctx.Err()
+		}
+		<-ctx.Done()
+		return false, nil, ctx.Err()
+	}
+}
+
+func (c *stubIdleVoiceConn) WriteText(_ context.Context, _ []byte) error   { return nil }
+func (c *stubIdleVoiceConn) WriteBinary(_ context.Context, _ []byte) error { return nil }
+
+func (c *stubIdleVoiceConn) Close() error {
+	c.closeOnce.Do(func() {
+		if c.closeEntered != nil {
+			close(c.closeEntered)
+		}
+	})
+	if c.releaseClose != nil {
+		<-c.releaseClose
+	}
+	return nil
+}
+
+func TestRunVoiceAttemptIdleTimerDoesNotSpeakEndAfterCancel(t *testing.T) {
+	room := recordingwire.RoomView{
+		State:     recordingwire.RoomReady,
+		MachineID: "m1",
+		SessionID: "room-sess-idle",
+	}
+
+	t.Run("during_close_teardown", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			audioConn := &stubIdleAudioConn{
+				writeEntered: make(chan struct{}),
+			}
+			voiceConn := &stubIdleVoiceConn{
+				closeEntered: make(chan struct{}),
+				releaseClose: make(chan struct{}),
+			}
+			svc := NewService(&fakeHost{
+				t: t,
+				dialVoice: func(context.Context) (meetingVoiceConn, error) {
+					return voiceConn, nil
+				},
+			})
+			sess := &session{
+				svc:         svc,
+				recordingID: "rec-idle-close",
+				attendance:  recordingwire.AttendanceParticipant,
+			}
+			var writeMu sync.Mutex
+			sess.setAudioUplink(newAudioUplink(audioConn, &writeMu, nil, extwire.MeetingAudioFrame{
+				Protocol:         extwire.MeetingAudioProtocolV2,
+				UplinkSampleRate: 24000,
+			}))
+
+			vctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- sess.runVoiceAttempt(vctx, room)
+			}()
+
+			<-audioConn.writeEntered
+			synctest.Wait()
+
+			// Cancel voice attempt as stopVoiceSession/reconcileVoice does after clearing uplink.
+			cancel()
+			<-voiceConn.closeEntered
+
+			// Advance virtual time past voiceIdleEndAudioDelay while conn.Close is still unwinding.
+			<-time.After(voiceIdleEndAudioDelay + 100*time.Millisecond)
+			synctest.Wait()
+
+			close(voiceConn.releaseClose)
+			if err := <-done; err != nil {
+				t.Fatalf("runVoiceAttempt returned %v, want nil on cancel", err)
+			}
+			synctest.Wait()
+
+			if n := audioConn.speakEndCount(); n != 0 {
+				t.Fatalf("idleTimer emitted %d SpeakEnd frame(s) after context cancel during teardown, want 0", n)
+			}
+		})
+	})
+
+	t.Run("after_cancel_before_defer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			audioConn := &stubIdleAudioConn{
+				writeEntered: make(chan struct{}),
+			}
+			voiceConn := &stubIdleVoiceConn{
+				read3Entered: make(chan struct{}),
+				releaseRead3: make(chan struct{}),
+			}
+			svc := NewService(&fakeHost{
+				t: t,
+				dialVoice: func(context.Context) (meetingVoiceConn, error) {
+					return voiceConn, nil
+				},
+			})
+			sess := &session{
+				svc:         svc,
+				recordingID: "rec-idle-cancel",
+				attendance:  recordingwire.AttendanceParticipant,
+			}
+			var writeMu sync.Mutex
+			sess.setAudioUplink(newAudioUplink(audioConn, &writeMu, nil, extwire.MeetingAudioFrame{
+				Protocol:         extwire.MeetingAudioProtocolV2,
+				UplinkSampleRate: 24000,
+			}))
+
+			vctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- sess.runVoiceAttempt(vctx, room)
+			}()
+
+			<-voiceConn.read3Entered
+			synctest.Wait()
+
+			// Cancel voice attempt before Read unwinds into defer while idleTimer is armed.
+			cancel()
+			<-time.After(voiceIdleEndAudioDelay + 100*time.Millisecond)
+			synctest.Wait()
+
+			close(voiceConn.releaseRead3)
+			if err := <-done; err != nil {
+				t.Fatalf("runVoiceAttempt returned %v, want nil on cancel", err)
+			}
+			synctest.Wait()
+
+			if n := audioConn.speakEndCount(); n != 0 {
+				t.Fatalf("idleTimer emitted %d SpeakEnd frame(s) after context cancel before defer, want 0", n)
+			}
+		})
+	})
 }

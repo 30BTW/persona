@@ -407,6 +407,7 @@ connected:
 		curText      string
 		sawReplyCtrl bool
 		idleTimer    *time.Timer
+		closed       bool
 	)
 
 	nextUttID := func() string {
@@ -435,7 +436,11 @@ connected:
 		if up == nil || !up.SupportsSpeak() {
 			return
 		}
-		uctx, ucancel := context.WithTimeout(context.Background(), voiceClearTimeout)
+		baseCtx := context.Background()
+		if !clear {
+			baseCtx = attemptCtx
+		}
+		uctx, ucancel := context.WithTimeout(baseCtx, voiceClearTimeout)
 		defer ucancel()
 		if clear {
 			_ = up.Clear(uctx, id, reason)
@@ -446,13 +451,24 @@ connected:
 
 	defer func() {
 		cancelAttempt()
+		stateMu.Lock()
+		closed = true
+		stopIdleTimerLocked()
+		if ctx.Err() != nil {
+			curUttID = ""
+			speakOpened = false
+			curText = ""
+		}
+		stateMu.Unlock()
 		_ = conn.Close()
 		pumpWG.Wait()
 		stateMu.Lock()
 		if speakOpened && ctx.Err() == nil {
 			finishUtteranceLocked(true, extwire.MAClearStop)
 		} else {
-			stopIdleTimerLocked()
+			curUttID = ""
+			speakOpened = false
+			curText = ""
 		}
 		stateMu.Unlock()
 	}()
@@ -499,7 +515,7 @@ connected:
 				expectedID := curUttID
 				idleTimer = time.AfterFunc(voiceIdleEndAudioDelay, func() {
 					stateMu.Lock()
-					if speakOpened && curUttID == expectedID {
+					if !closed && attemptCtx.Err() == nil && speakOpened && curUttID == expectedID {
 						finishUtteranceLocked(false, "")
 					}
 					stateMu.Unlock()
