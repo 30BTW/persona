@@ -74,7 +74,7 @@ This is a public open-source repository; everyone and every Agent maintains it t
   addresses, tokens, keys or project IDs. Examples use placeholders (`<hub address>`, `me@example.com`). `scripts/privacy_check.py` checks
   (`git config core.hooksPath scripts/hooks` runs it on commit and push; `docs/operations/testing.md`, "Privacy scan").
 - **Make it configurable**: machine names, domains, accounts, paths, launchers and preferences come from config (build / deploy:
-  `~/.config/persona/config.json`; hub runtime: `~/.persona/hub.json`). The UI says "the hub machine" and "your computers".
+  `~/.config/persona/config.json`; hub runtime: `~/.persona/hub.json`). The UI says "the Persona server" and "your computers".
 - **Secrets never enter the repository**: the hub token and database password live only in `~/.persona/hub.json` (0600); mail
   credentials are AES-GCM encrypted in Postgres with the key file kept out of the database.
 
