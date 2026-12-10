@@ -22,6 +22,15 @@ const (
 	skillInspectMaxVisits = 512
 )
 
+// The skills.inspect node RPC (#28794). Not bound to a session, so it is answered from the method table
+// (node_methods.go), not a case in Node.handleMethod.
+func init() { nodeRPC(assistantwire.DeviceSkillInspect, (*Node).inspectSkillRPC) }
+
+// inspectSkillRPC answers the skills.inspect node RPC with inspectSkill.
+func (n *Node) inspectSkillRPC(ctx context.Context, in assistantwire.SkillInspectRequest) (assistantwire.SkillInspection, error) {
+	return n.inspectSkill(ctx, in), nil
+}
+
 func (n *Node) inspectSkill(ctx context.Context, in assistantwire.SkillInspectRequest) assistantwire.SkillInspection {
 	out := assistantwire.SkillInspection{Status: assistantwire.SkillInspectNotFound, Files: []assistantwire.SkillInspectFile{}}
 	if !assistantwire.ValidSkillInspectFile(in.File) {
