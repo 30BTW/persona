@@ -516,6 +516,7 @@ internal fun ChatLineContent(
     onTerminal: (() -> Unit)? = null,
     /** A work group's attached views are already shown above its expanded steps. */
     showToolViews: Boolean = true,
+    supervisionActivity: persona.core.domain.tasks.SupervisionActivity? = null,
 ) {
     val res = LocalResources.current
     if (turnFix != null) {
@@ -542,6 +543,8 @@ internal fun ChatLineContent(
                 }
                 when {
                     injected?.kind == "extension_event" -> ExtensionEventStrip(line.row.id, injected, showDetail = !hideTaskPrompts)
+                    supervisionActivity != null -> SupervisionActivityInput(supervisionActivity,
+                        onToggle = { onToggle(line.id) }, images = userPictures(userImages, session, loader))
                     source != null -> SourceMessage(item, source, showSourceLabel, textUpdates[item.id],
                         images = userPictures(userImages, session, loader), hidePrompt = hideTaskPrompts)
                     injected != null -> InjectedLine(line.row.id, injected, showDetail = !hideTaskPrompts)
@@ -589,7 +592,12 @@ internal fun ChatLineContent(
         }
         is ChatLine.Extra -> {
             val round = line.payload as? persona.core.domain.tasks.BackgroundRound
-            if (round != null) BackgroundRoundLine(round, onToggle) else AssistantExtraLine(line.payload, LocalAssistantTaskHost.current)
+            when {
+                round != null && supervisionActivity != null ->
+                    SupervisionActivityHeader(supervisionActivity, summary = round.summary, onToggle = { onToggle(round.id) })
+                round != null -> BackgroundRoundLine(round, onToggle)
+                else -> AssistantExtraLine(line.payload, LocalAssistantTaskHost.current)
+            }
         }
         is ChatLine.ApiError -> WithLiveText(line.item.item, textUpdates[line.item.id],
             liveText[line.item.id], line.item.id in streamingItemIds) { update ->
@@ -678,9 +686,10 @@ internal fun ChatLine.Work.hasVisibleCompactSteps(hidesThoughts: Boolean): Boole
  */
 @Composable
 internal fun AssistantFoldLine(label: String, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit, active: Boolean = false,
-    leading: persona.core.designsystem.icons.PhIcon? = null) {
+    leading: persona.core.designsystem.icons.PhIcon? = null, supporting: String? = null) {
     val state = stringResource(if (open) R.string.chat_tasks_expanded else R.string.chat_tasks_collapsed)
-    val spoken = stringResource(persona.core.designsystem.R.string.designsystem_with_state, label, state)
+    val spokenLabel = supporting?.let { "$label. $it" } ?: label
+    val spoken = stringResource(persona.core.designsystem.R.string.designsystem_with_state, spokenLabel, state)
     Row(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle)
         .then(Modifier.semantics { stateDescription = state; contentDescription = spoken })
         .padding(vertical = Tokens.Space.s), verticalAlignment = Alignment.CenterVertically,
@@ -689,9 +698,17 @@ internal fun AssistantFoldLine(label: String, open: Boolean, modifier: Modifier 
         JIcon(if (open) PhIcons.CaretDown else PhIcons.CaretRight, decorative = true,
             size = Tokens.Space.m, tint = PersonaTheme.palette.ink3)
         if (leading != null) JIcon(leading, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink3)
-        Text(label,
-            style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (supporting == null) {
+            Text(label, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Column {
+                Text(label, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(supporting, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

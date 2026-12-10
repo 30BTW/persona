@@ -102,7 +102,15 @@ internal fun ModelProfileTierCandidate.choosingSource(provider: ModelProvider): 
 
 internal fun roleBindingSummary(res: Resources, role: ModelRole, providers: List<ModelProvider>): String? {
     val primary = role.tier.candidates.firstOrNull() ?: role.tier.firstCandidate()
-    val resolved = role.resolved
+    return roleCandidateSummary(res, primary, providers, role.resolved)
+}
+
+internal fun roleCandidateSummary(
+    res: Resources,
+    primary: ModelProfileTierCandidate,
+    providers: List<ModelProvider>,
+    resolved: persona.core.contracts.api.ResolvedBinding? = null,
+): String? {
     val id = resolved?.provider?.takeIf(String::isNotBlank) ?: primary.providerId
     val sources = roleLauncherSources(providers, id, resolved?.providerName)
     val provider = sources.firstOrNull { it.id == id }

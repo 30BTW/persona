@@ -1,13 +1,19 @@
 package persona.core.domain.tasks
 
 import persona.core.contracts.Item
+import persona.core.contracts.MessageSource
 import persona.core.domain.sourceMetadata
 import persona.core.domain.sourceOf
 import persona.core.domain.lines.ChatLine
 import persona.core.domain.lines.WorkItem
+import persona.core.domain.lines.isTurnInterrupt
 
 /** Display-only partition: the repository and timeline keep every original record and fold range. */
-data class AssistantConversation(val foreground: List<ChatLine>, val background: List<ChatLine>) {
+data class AssistantConversation(
+    val foreground: List<ChatLine>,
+    val background: List<ChatLine>,
+    val supervisionActivities: Map<String, SupervisionActivity> = emptyMap(),
+) {
     companion object {
         /**
          * [folding]: the main and leader conversations fold their background rounds (#4314, #6595, [BackgroundFolding]); null
@@ -24,6 +30,7 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
             folding: BackgroundFolding? = null,
             inline: Boolean = false,
             supervisingConversation: Boolean = true,
+            collaborationRoles: Boolean = false,
         ): AssistantConversation {
             val quiet = mutableSetOf<String>()
             val hints = mutableSetOf<String>()
@@ -32,14 +39,19 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
             var quietRound: String? = null
             // The folded round each item belongs to (its first input's id), and each such round's source and items.
             val roundOf = mutableMapOf<String, String>()
-            val rounds = mutableMapOf<String, Pair<persona.core.contracts.MessageSource, MutableList<Item>>>()
+            val rounds = mutableMapOf<String, Pair<MessageSource, MutableList<Item>>>()
             var round: String? = null
             items.sortedBy { it.seq }.forEach { item ->
                 if (item.kind == "text" && item.role == "user") {
                     val injected = item.injected
                     val metadata = sourceMetadata(item.text.orEmpty())
                     // Only structured provenance can move a whole exchange out of the conversation.
-                    val source = if (item.source != null || injected != null || metadata.found) sourceOf(item) else null
+                    val source = when {
+                        item.source != null || injected != null || metadata.found -> sourceOf(item)
+                        // Older hubs can persist the canonical supervision frame without provenance fields.
+                        collaborationRoles -> sourceOf(item)?.takeIf { it.kind == BackgroundFolding.supervision.kind }
+                        else -> null
+                    }
                     val systemHint = injected?.kind == "system" && injected.state != "supervise"
                     if (systemHint) hints += item.id
                     else {
@@ -51,11 +63,13 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                                 (injected?.kind == "followup" && injected.state in setOf("once", "daily", "interval")) ||
                                 injected?.kind in setOf("routine", "patrol", "schedule"))
                         val ownerVisible = source?.ownerVisible == true
+                        val roleActivity = collaborationRoles && isSupervision
                         val quietCandidate = !ownerVisible && !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
                         // A round lasts until the next genuine input, a queued one included; a folded one is drawn, not moved.
                         // A routed internal card review (web #22683) folds whatever the background rounds switch says.
-                        round = folding?.takeUnless { ownerVisible }?.let { f ->
+                        round = folding?.takeUnless { ownerVisible && !roleActivity }?.let { f ->
                             InternalCardReview.of(item)?.messageSource
+                                ?: source?.takeIf { roleActivity && it.kind == BackgroundFolding.supervision.kind }
                                 ?: BackgroundFolding.supervision.takeIf { (inline || !supervisingConversation) && isSupervision }
                                 ?: BackgroundFolding.sourceOf(item)?.takeIf { f.rounds }
                         }?.let { folded ->
@@ -117,7 +131,10 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 } else line
             }
             if (folding == null || rounds.isEmpty()) return AssistantConversation(visible, record)
-            return AssistantConversation(fold(visible, items, folding, roundOf, rounds, liveRound = round), record)
+            val activities = mutableMapOf<String, SupervisionActivity>()
+            val foreground = fold(visible, items, folding, roundOf, rounds, liveRound = round,
+                activities = activities.takeIf { collaborationRoles })
+            return AssistantConversation(foreground, record, activities)
         }
 
         /**
@@ -126,7 +143,8 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
          */
         private fun fold(
             lines: List<ChatLine>, items: List<Item>, folding: BackgroundFolding, roundOf: Map<String, String>,
-            rounds: Map<String, Pair<persona.core.contracts.MessageSource, List<Item>>>, liveRound: String?,
+            rounds: Map<String, Pair<MessageSource, List<Item>>>, liveRound: String?,
+            activities: MutableMap<String, SupervisionActivity>?,
         ): List<ChatLine> {
             val workRound = mutableMapOf<String, String>()
             fun of(line: ChatLine): String? = when (line) {
@@ -157,10 +175,26 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 i = end + 1
                 val live = members.any { (it is ChatLine.Work && it.live) || (it is ChatLine.Collaboration && it.live) }
                 val (source, ordered) = rounds.getValue(id)
-                // A card review round always folds, as on the web: what it decided is the card's, not a message to the user.
-                if (source.kind != InternalCardReview.KIND && supervisionVisible(ordered, results, live)) { out += members; continue }
+                // Card reviews always fold. Owner-visible replies and requests keep their regular chat rows.
+                val promoted = source.kind != InternalCardReview.KIND && supervisionVisible(ordered, results, live)
                 val lineId = BackgroundFolding.lineId(id)
-                val open = lineId in folding.open || ordered.any { it.id == folding.reveal }
+                val disclosureId = if (promoted) id else lineId
+                val open = disclosureId in folding.open || ordered.any { it.id == folding.reveal }
+                if (activities != null && source.kind == BackgroundFolding.supervision.kind) {
+                    val input = ordered.first()
+                    val activity = SupervisionActivity(
+                        input = input,
+                        source = source,
+                        promoted = promoted,
+                        live = live,
+                        open = open,
+                        failed = !live && (ordered.any(::isTurnInterrupt) || members.any { it is ChatLine.ApiError }),
+                        model = ordered.lastOrNull { it.role == "assistant" && !it.model.isNullOrBlank() }?.model,
+                    )
+                    activities[id] = activity
+                    if (!promoted) activities[lineId] = activity
+                }
+                if (promoted) { out += members; continue }
                 val record = members.filterNot { it is ChatLine.Collaboration }
                 val summary = if (live) null else backgroundSummary(ordered, results, source)
                 out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, record, summary))
@@ -171,6 +205,17 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
         }
     }
 }
+
+/** Display state for one supervision turn. Its reply, requests and work remain their own transcript rows. */
+data class SupervisionActivity(
+    val input: Item,
+    val source: MessageSource,
+    val promoted: Boolean,
+    val live: Boolean,
+    val open: Boolean,
+    val failed: Boolean,
+    val model: String?,
+)
 
 private fun WorkItem.originalId(): String = when (this) {
     is WorkItem.Tool -> call.use.id

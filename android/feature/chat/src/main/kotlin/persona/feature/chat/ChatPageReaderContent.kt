@@ -125,6 +125,7 @@ internal fun ChatPageReaderContent(
     earlierEngines: EarlierEnginePresentation?,
     onReadEarlierText: (SessionKey, Item) -> Unit,
     hasPendingCards: Boolean = false,
+    supervisionActivities: Map<String, persona.core.domain.tasks.SupervisionActivity> = emptyMap(),
 ) {
     val horizontalPadding = pagePadding
     val res = LocalResources.current
@@ -419,7 +420,8 @@ internal fun ChatPageReaderContent(
                                 } == true,
                                 plan = (line as? ChatLine.Step)?.let { contentPlans[it.groupId] },
                                 showSourceLabel = line.id in contentSourceLabels, waiting = waitingOnYou,
-                                closeoutReply = closeoutReplyId, hideTaskPrompts = foldsBackground, onTerminal = onTerminal)
+                                closeoutReply = closeoutReplyId, hideTaskPrompts = foldsBackground, onTerminal = onTerminal,
+                                supervisionActivity = supervisionActivities[line.id])
                         }
                     }
                     }

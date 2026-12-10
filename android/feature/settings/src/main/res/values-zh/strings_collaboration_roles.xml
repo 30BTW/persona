@@ -10,7 +10,7 @@
     <string name="settings_roles_name">显示名称</string>
     <string name="settings_roles_description">适用场景</string>
     <string name="settings_roles_binding">模型配置</string>
-    <string name="settings_roles_inherit">跟随督办模型的默认设置</string>
+    <string name="settings_roles_inherit">继承主对话设置</string>
     <string name="settings_roles_prompt">角色指令（选填）</string>
     <string name="settings_roles_set_default">设为默认派发角色</string>
     <string name="settings_roles_default_badge">默认</string>
@@ -32,4 +32,14 @@
     <string name="settings_roles_deleted">已删除角色</string>
     <string name="settings_roles_delete">删除角色</string>
     <string name="settings_roles_confirm_delete">删除 %1$s？</string>
+    <string name="settings_roles_dispatch_heading">派发角色</string>
+    <string name="settings_roles_dispatch_description">派发任务时选择角色，省略时使用默认角色。</string>
+    <string name="settings_roles_system_heading">系统角色</string>
+    <string name="settings_roles_system_description">系统事件会在对话中自动触发这些角色。</string>
+    <string name="settings_roles_system_badge">系统触发</string>
+    <string name="settings_roles_system_notice">Persona 会在对话中自动触发此角色进行督办。派发任务时请选择派发角色。</string>
+    <string name="settings_roles_inherited_setup">继承主对话</string>
+    <string name="settings_roles_primary_setup">主配置</string>
+    <string name="settings_roles_fallback_summary">备选：%1$s</string>
+    <string name="settings_roles_fallback_order">主配置不可用时，Persona 会按下方顺序尝试备选配置。</string>
 </resources>

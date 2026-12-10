@@ -10,7 +10,7 @@
     <string name="settings_roles_name">Display name</string>
     <string name="settings_roles_description">When to use this role</string>
     <string name="settings_roles_binding">Model setup</string>
-    <string name="settings_roles_inherit">Follow the supervision model default</string>
+    <string name="settings_roles_inherit">Inherit main chat settings</string>
     <string name="settings_roles_prompt">Role instructions (optional)</string>
     <string name="settings_roles_set_default">Set as default dispatch role</string>
     <string name="settings_roles_default_badge">Default</string>
@@ -32,4 +32,14 @@
     <string name="settings_roles_deleted">Role deleted</string>
     <string name="settings_roles_delete">Delete role</string>
     <string name="settings_roles_confirm_delete">Delete %1$s?</string>
+    <string name="settings_roles_dispatch_heading">Dispatch roles</string>
+    <string name="settings_roles_dispatch_description">Choose a role when sending work. If you skip this choice, Persona uses the default.</string>
+    <string name="settings_roles_system_heading">System roles</string>
+    <string name="settings_roles_system_description">Persona starts these roles automatically in the conversation.</string>
+    <string name="settings_roles_system_badge">System-triggered</string>
+    <string name="settings_roles_system_notice">Persona starts this role automatically when it needs to check work in this conversation. To assign a task, choose a dispatch role.</string>
+    <string name="settings_roles_inherited_setup">Inherits main chat</string>
+    <string name="settings_roles_primary_setup">Primary setup</string>
+    <string name="settings_roles_fallback_summary">Fallback: %1$s</string>
+    <string name="settings_roles_fallback_order">If the primary setup is unavailable, Persona tries the fallbacks below in order.</string>
 </resources>

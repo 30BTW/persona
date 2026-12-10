@@ -1806,6 +1806,7 @@ private fun ChatPageReaderHost(ctx: ChatPageContext, pagePaddingValues: PaddingV
         machineName = ctx.pageSources.machines.value.firstOrNull { it.id == ctx.key.machineId }?.name,
         subagentCards = ctx.pageLines.subagentCards, messageMenu = ctx.messageMenu,
         turnLauncher = ctx.session?.launcher, hasPendingCards = ctx.pageRequests.requests.isNotEmpty(),
+        supervisionActivities = ctx.pageLines.assistantPresentation.supervisionActivities,
     )
 }
 

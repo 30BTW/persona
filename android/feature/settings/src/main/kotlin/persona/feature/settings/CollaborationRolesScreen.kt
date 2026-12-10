@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,7 +23,7 @@ import androidx.compose.ui.res.stringResource
 import persona.core.contracts.api.MODEL_ROLE_LIMIT
 import persona.core.contracts.api.ModelProfileTierCandidate
 import persona.core.contracts.api.ModelProvider
-import persona.core.contracts.api.SUPERVISE_ROLE
+import persona.core.contracts.api.ModelRole
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 
@@ -32,13 +33,23 @@ internal fun LazyListScope.collaborationRolesSection(
     onOpen: (RoleEditorSession) -> Unit,
     onReload: () -> Unit,
 ) {
+    val view = state.view
+    val enabled = !state.loading && !state.working
     item("collaboration-roles") {
-        val view = state.view
-        val roles = view?.roles?.entries.orEmpty().sortedWith(compareBy({ it.key != SUPERVISE_ROLE }, { it.key }))
-        val enabled = !state.loading && !state.working
-        val atLimit = view?.canAddRole() == false
-        JSectionHeader(stringResource(R.string.settings_roles_card_title), action = {
-            if (view != null) {
+        Column(Modifier.testTag("collaboration-roles-card")) {
+            JSectionHeader(stringResource(R.string.settings_roles_card_title))
+            state.error?.let { problem ->
+                JNotice(problem.text(), status = Status.NeedsYou, actionLabel = stringResource(R.string.settings_src_retry), onAction = onReload)
+            }
+            if (state.loading && view == null) JLoading()
+        }
+    }
+    if (view == null) return
+    val (system, dispatch) = view.roles.entries.sortedBy { it.key }.partition { (id, role) -> role.isSystem(id) }
+    val atLimit = !view.canAddRole()
+    item("dispatch-roles-heading") {
+        Column(Modifier.testTag("collaboration-dispatch-roles")) {
+            JSectionHeader(stringResource(R.string.settings_roles_dispatch_heading), action = {
                 JButton(
                     text = stringResource(R.string.settings_roles_add),
                     onClick = { onOpen(view.openEditor()) },
@@ -48,43 +59,60 @@ internal fun LazyListScope.collaborationRolesSection(
                     size = JButtonSize.Small,
                     icon = PersonaIcons.add,
                 )
-            }
-        })
-        Column(Modifier.testTag("collaboration-roles-card")) {
-            state.error?.let { problem ->
-                JNotice(problem.text(), status = Status.NeedsYou, actionLabel = stringResource(R.string.settings_src_retry), onAction = onReload)
-            }
-            if (state.loading && view == null) JLoading()
-            roles.forEachIndexed { index, (id, role) ->
-                val setup = roleBindingSummary(LocalResources.current, role, providers)
-                val summary = listOfNotNull(setup, role.tier.description?.takeIf(String::isNotBlank))
-                    .joinToString("\n").ifEmpty { null }
-                val defaultBadge: (@Composable () -> Unit)? = if (view?.effectiveDefaultRole == id) {
-                    { JTag(stringResource(R.string.settings_roles_default_badge), Modifier.testTag("collaboration-role-effective-default")) }
-                } else null
-                val title = role.tier.displayName?.takeIf(String::isNotBlank)?.let { name ->
-                    stringResource(R.string.settings_roles_handle_name, "@$id", name)
-                } ?: "@$id"
-                JGroupItem(GroupPosition.of(index, roles.size)) {
-                    JRow(
-                        title = title,
-                        modifier = Modifier.testTag("collaboration-role-$id"),
-                        subtitle = summary,
-                        subtitleLines = 6,
-                        titleLines = 2,
-                        titleAccessory = defaultBadge,
-                        enabled = enabled,
-                        onClick = { onOpen(requireNotNull(view).openEditor(id)) },
-                    )
-                }
-            }
+            })
+            SettingsCaption(stringResource(R.string.settings_roles_dispatch_description), Modifier.padding(horizontal = rowPadding))
             if (atLimit) {
-                SettingsCaption(
-                    stringResource(R.string.settings_roles_limit, MODEL_ROLE_LIMIT),
-                    Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s),
-                )
+                SettingsCaption(stringResource(R.string.settings_roles_limit, MODEL_ROLE_LIMIT),
+                    Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s))
             }
         }
+    }
+    itemsIndexed(dispatch, key = { _, (id, _) -> "role-$id" }) { index, (id, role) ->
+        CollaborationRoleItem(id, role, providers, GroupPosition.of(index, dispatch.size), enabled,
+            isDefault = view.effectiveDefaultRole == id) { onOpen(view.openEditor(id)) }
+    }
+    item("system-roles-heading") {
+        Column(Modifier.testTag("collaboration-system-roles")) {
+            JSectionHeader(stringResource(R.string.settings_roles_system_heading))
+            SettingsCaption(stringResource(R.string.settings_roles_system_description), Modifier.padding(horizontal = rowPadding))
+        }
+    }
+    itemsIndexed(system, key = { _, (id, _) -> "role-$id" }) { index, (id, role) ->
+        CollaborationRoleItem(id, role, providers, GroupPosition.of(index, system.size), enabled,
+            isSystem = true) { onOpen(view.openEditor(id)) }
+    }
+}
+
+@Composable
+private fun CollaborationRoleItem(
+    id: String,
+    role: ModelRole,
+    providers: List<ModelProvider>,
+    position: GroupPosition,
+    enabled: Boolean,
+    isDefault: Boolean = false,
+    isSystem: Boolean = false,
+    onOpen: () -> Unit,
+) {
+    val res = LocalResources.current
+    val setup = if (role.inherit) stringResource(R.string.settings_roles_inherited_setup)
+        else roleBindingSummary(res, role, providers)
+    val fallback = role.tier.candidates.drop(1).mapNotNull { roleCandidateSummary(res, it, providers) }
+    val fallbackLine = if (!role.inherit && fallback.isNotEmpty())
+        stringResource(R.string.settings_roles_fallback_summary, fallback.joinToString(" → ")) else null
+    val summary = listOfNotNull(role.tier.description?.takeIf(String::isNotBlank), setup, fallbackLine)
+        .joinToString("\n").ifEmpty { null }
+    val badge: (@Composable () -> Unit)? = when {
+        isSystem -> { { JTag(stringResource(R.string.settings_roles_system_badge)) } }
+        isDefault -> { { JTag(stringResource(R.string.settings_roles_default_badge), Modifier.testTag("collaboration-role-effective-default")) } }
+        else -> null
+    }
+    val title = role.tier.displayName?.takeIf { it.isNotBlank() && it != id }?.let { name ->
+        stringResource(R.string.settings_roles_handle_name, "@$id", name)
+    } ?: "@$id"
+    JGroupItem(position) {
+        JRow(title, Modifier.testTag("collaboration-role-$id"), subtitle = summary, subtitleLines = 6, titleLines = 2,
+            titleAccessory = badge, enabled = enabled, onClick = onOpen)
     }
 }
 
@@ -110,9 +138,12 @@ internal fun CollaborationRoleEditor(
         dismissible = !busy,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.m), modifier = Modifier.testTag("collaboration-role-editor")) {
+            if (editor.system) {
+                JNotice(stringResource(R.string.settings_roles_system_notice))
+            }
             JSectionHeader(stringResource(R.string.settings_roles_identity))
             val handleLabel = stringResource(R.string.settings_roles_handle)
-            if (editor.builtIn) {
+            if (editor.fixedHandle) {
                 JGroupItem(GroupPosition.Single) {
                     JRow(handleLabel, Modifier.testTag("collaboration-role-handle"), value = "@${draft.handle}", chevron = false)
                 }
@@ -145,7 +176,7 @@ internal fun CollaborationRoleEditor(
             }
 
             JSectionHeader(stringResource(R.string.settings_roles_binding))
-            if (editor.builtIn) {
+            if (editor.canInherit) {
                 JGroupItem(GroupPosition.Single) {
                     JSwitchRow(stringResource(R.string.settings_roles_inherit), draft.inherit,
                         onCheckedChange = { draft = draft.copy(inherit = it) }, enabled = !busy)
@@ -203,6 +234,10 @@ private fun RoleCandidateFields(draft: RoleDraft, catalog: RoleBindingCatalog, e
     }))
     fun edit(index: Int, value: ModelProfileTierCandidate) =
         onChange(draft.copy(candidates = candidates.mapIndexed { at, candidate -> if (at == index) value else candidate }))
+    if (candidates.size > 1) {
+        Text(stringResource(R.string.settings_roles_primary_setup), style = PersonaTheme.type.headline, color = PersonaTheme.palette.ink)
+        SettingsCaption(stringResource(R.string.settings_roles_fallback_order))
+    }
     RoleBindingFields(candidates.first(), catalog, enabled, onChange = { edit(0, it) })
     if (candidates.size > 1) {
         JGroupItem(GroupPosition.Single) {

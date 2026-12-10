@@ -10,7 +10,7 @@
     <string name="settings_roles_name">表示名</string>
     <string name="settings_roles_description">このロールを使う場面</string>
     <string name="settings_roles_binding">モデル設定</string>
-    <string name="settings_roles_inherit">監督モデルの既定値に従う</string>
+    <string name="settings_roles_inherit">メインチャットの設定を継承</string>
     <string name="settings_roles_prompt">ロールへの指示（任意）</string>
     <string name="settings_roles_set_default">既定の割り当てロールに設定</string>
     <string name="settings_roles_default_badge">既定</string>
@@ -32,4 +32,14 @@
     <string name="settings_roles_deleted">ロールを削除しました</string>
     <string name="settings_roles_delete">ロールを削除</string>
     <string name="settings_roles_confirm_delete">%1$s を削除しますか？</string>
+    <string name="settings_roles_dispatch_heading">派遣ロール</string>
+    <string name="settings_roles_dispatch_description">タスクを任せるロールです。省略すると既定のロールを使います。</string>
+    <string name="settings_roles_system_heading">システムロール</string>
+    <string name="settings_roles_system_description">システムイベントに応じて会話内で自動的に実行されます。</string>
+    <string name="settings_roles_system_badge">自動実行</string>
+    <string name="settings_roles_system_notice">この会話で作業の確認が必要になると、Persona がこのロールを自動で実行します。作業の依頼には派遣ロールを選んでください。</string>
+    <string name="settings_roles_inherited_setup">メインチャットを継承</string>
+    <string name="settings_roles_primary_setup">主設定</string>
+    <string name="settings_roles_fallback_summary">代替候補：%1$s</string>
+    <string name="settings_roles_fallback_order">メイン設定を利用できないときは、下の代替設定を上から順に試します。</string>
 </resources>

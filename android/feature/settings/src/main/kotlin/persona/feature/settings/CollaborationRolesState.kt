@@ -30,8 +30,11 @@ internal data class RoleEditorSession(
     val role: ModelRole? = null,
     val configuredDefault: Boolean? = null,
 ) {
-    val builtIn: Boolean get() = id == SUPERVISE_ROLE || role?.builtIn == true
-    val canDelete: Boolean get() = id != null && !builtIn
+    val system: Boolean get() = id != null && role?.isSystem(id) == true
+    val fixedHandle: Boolean get() = system || id == SUPERVISE_ROLE || role?.builtIn == true
+    // Only the reserved role's save endpoint currently supports inheritance.
+    val canInherit: Boolean get() = id == SUPERVISE_ROLE
+    val canDelete: Boolean get() = id != null && !fixedHandle
     val savedCandidates: List<ModelProfileTierCandidate> get() =
         role?.tier?.let { it.candidates.ifEmpty { listOf(it.firstCandidate()) } }.orEmpty()
 }
@@ -44,7 +47,7 @@ internal fun ModelRolesView.openEditor(id: String? = null): RoleEditorSession = 
 )
 
 internal fun ModelRolesView.canAddRole(): Boolean =
-    roles.count { (id, role) -> id != SUPERVISE_ROLE && !role.builtIn } < MODEL_ROLE_LIMIT
+    roles.count { (id, role) -> !role.isSystem(id) } < MODEL_ROLE_LIMIT
 
 internal data class RoleDraft(
     val handle: String,
@@ -58,12 +61,12 @@ internal data class RoleDraft(
     val id: String get() = handle.trim().removePrefix("@")
 
     fun canSetDefault(editor: RoleEditorSession): Boolean =
-        editor.configuredDefault != null && !editor.builtIn && id != SUPERVISE_ROLE
+        editor.configuredDefault != null && !editor.fixedHandle && id != SUPERVISE_ROLE
 
     fun validation(view: ModelRolesView, editor: RoleEditorSession): ResText? = when {
         !roleHandle.matches(id) -> ResText.of(R.string.settings_roles_invalid_handle)
         id != editor.id && (id == SUPERVISE_ROLE || id in view.roles) -> ResText.of(R.string.settings_roles_duplicate_handle)
-        editor.builtIn && id != editor.id -> ResText.of(R.string.settings_roles_duplicate_handle)
+        editor.fixedHandle && id != editor.id -> ResText.of(R.string.settings_roles_duplicate_handle)
         editor.id == null && !view.canAddRole() -> ResText.of(R.string.settings_roles_limit, MODEL_ROLE_LIMIT)
         name.trim().runeCount() > MAX_DISPLAY_NAME -> ResText.of(R.string.settings_roles_text_limit, MAX_DISPLAY_NAME)
         description.any { it == '\n' || it == '\r' } -> ResText.of(R.string.settings_roles_description_line)
@@ -167,7 +170,7 @@ internal class CollaborationRolesModel(private val api: AssistantManagement) {
     suspend fun delete(editor: RoleEditorSession): Boolean {
         val id = editor.id ?: return false
         val saved = state.value.view?.roles?.get(id) ?: return false
-        if (!editor.canDelete || saved.builtIn) return false
+        if (!editor.canDelete || saved.builtIn || saved.isSystem(id)) return false
         return edit(editor) { api.deleteModelRole(id, editor.revision) }
     }
 

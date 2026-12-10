@@ -2,6 +2,7 @@ package persona.core.contracts
 
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +12,19 @@ import persona.core.contracts.api.ModelRolesView
 import persona.core.contracts.api.SUPERVISE_ROLE
 
 class ModelRolesContractTest {
+    @Test fun roleKindIsAdditiveAndKeepsLegacyClassification() {
+        val view = JsonCodec.decodeFromString<ModelRolesView>(
+            """{"revision":7,"roles":{"dispatch":{"role_kind":"worker","built_in":true},"automatic":{"role_kind":"system"},
+                "supervise":{},"legacy":{"built_in":true},"plain":{},"future":{"role_kind":"other","built_in":true}}}""",
+        )
+        val roles = view.roles
+        assertEquals("system", roles.getValue("automatic").roleKind)
+        listOf("automatic", "supervise", "legacy", "future").forEach { assertTrue(roles.getValue(it).isSystem(it)) }
+        listOf("dispatch", "plain").forEach { assertFalse(roles.getValue(it).isSystem(it)) }
+        assertEquals(view, JsonCodec.decodeFromString<ModelRolesView>(JsonCodec.encodeToString(ModelRolesView.serializer(), view)))
+        assertFalse("role_kind" in ModelRoleSaveInput(view.revision, roles.getValue("automatic").tier).toJson())
+    }
+
     @Test fun readsEmbeddedTierAndResolvedBinding() {
         val view = JsonCodec.decodeFromString<ModelRolesView>(
             """{"revision":9,"roles":{"supervise":{"built_in":true,"inherited":true,"display_name":"Supervision",

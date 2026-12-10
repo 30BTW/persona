@@ -357,10 +357,10 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     // Every Persona conversation folds a routed internal card review (web #22683), whatever the background rounds switch says.
     val backgroundFolding = if (renderStyle.compactToolSummary)
         persona.core.domain.tasks.BackgroundFolding(openWork, search.selected?.itemId ?: resolvedJumpItem, rounds = foldsBackground) else null
-    val assistantPresentation = remember(projection, snapshot.items, feed, renderStyle, backgroundFolding, inlineRecords, supervisingConversation) {
+    val assistantPresentation = remember(projection, snapshot.items, feed, renderStyle, backgroundFolding, inlineRecords, supervisingConversation, collaborationRoles) {
         if (renderStyle.compactToolSummary) {
             val presentation = persona.core.domain.tasks.AssistantConversation.project(projection.lines, snapshot.items, backgroundFolding,
-                inline = inlineRecords, supervisingConversation = supervisingConversation)
+                inline = inlineRecords, supervisingConversation = supervisingConversation, collaborationRoles = collaborationRoles)
             presentation.copy(background = persona.core.domain.tasks.AssistantLines.backgroundLines(presentation.background,
                 persona.core.domain.tasks.AssistantTaskCards.backgroundFeed(feed, inlineRecords)))
         } else persona.core.domain.tasks.AssistantConversation(projection.lines, emptyList())
