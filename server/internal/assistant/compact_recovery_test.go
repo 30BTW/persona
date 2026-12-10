@@ -61,51 +61,26 @@ func TestCompactRecoveryAssemblyAndByteBudget(t *testing.T) {
 
 func TestCompactRecoveryStateTruncationPreservesHTMLEntities(t *testing.T) {
 	raw := strings.Repeat(`<tag> & "q" 'a' `, 400)
-	for pad := range 8 {
+	for pad := range 8 { // each source length cuts the escaped text at a different byte
 		src := "project/p/STATE.md" + strings.Repeat("x", pad)
-		data := compactRecoveryData{
-			State: []prompts.RecoveryEntry{{Source: src, Text: raw}},
-		}
-		got := assembleCompactRecovery("English", "cp-1", data, 3072, false)
-		if len(got) > 3072 || !utf8.ValidString(got) {
-			t.Fatalf("pad=%d: invalid recovery block (%d bytes, valid=%v)", pad, len(got), utf8.ValidString(got))
-		}
-		marker := "[state | " + src + "]\n"
-		idx := strings.Index(got, marker)
-		if idx < 0 {
-			t.Fatalf("pad=%d: missing state entry in %q", pad, got)
-		}
-		after := got[idx+len(marker):]
-		body, _, found := strings.Cut(after, "\n</persona-context>")
-		if !found || !strings.HasSuffix(body, " …") {
-			t.Fatalf("pad=%d: expected truncated state entry ending with ellipsis, got %q", pad, body)
-		}
-		prefix := strings.TrimSuffix(body, " …")
-		if reescaped := html.EscapeString(html.UnescapeString(prefix)); reescaped != prefix {
-			t.Fatalf("pad=%d: truncated state split an HTML entity: tail=%q", pad, prefix[max(0, len(prefix)-16):])
+		got := assembleCompactRecovery("English", "cp-1", compactRecoveryData{State: []prompts.RecoveryEntry{{Source: src, Text: raw}}}, 3072, false)
+		_, after, entry := strings.Cut(got, "[state | "+src+"]\n")
+		body, _, closed := strings.Cut(after, "\n</persona-context>")
+		prefix, cut := strings.CutSuffix(body, " …")
+		if len(got) > 3072 || !utf8.ValidString(got) || !entry || !closed || !cut || html.EscapeString(html.UnescapeString(prefix)) != prefix {
+			t.Fatalf("pad=%d: want a valid block of at most 3072 bytes whose state entry ends in \" …\" after whole HTML entities; got %d bytes: %q", pad, len(got), got)
 		}
 	}
 }
 
 func TestCompactRecoveryMultiStateEnforcesEntryLimit(t *testing.T) {
-	// With budget=3072, available is ~2600 and stateBudget is ~650 (cap/2 ~325).
-	// Entry 1's source alone exceeds cap/2 (~325) while still fitting inside total stateBudget (~650);
-	// it must not bypass entryLimit and starve Entry 2.
-	data := compactRecoveryData{
-		State: []prompts.RecoveryEntry{
-			{Source: "todo/" + strings.Repeat("s", 600), Text: "short"},
-			{Source: "project/p/STATE.md", Text: "important project state"},
-		},
-	}
-	got := assembleCompactRecovery("English", "cp-2", data, 3072, false)
-	if len(got) > 3072 {
-		t.Fatalf("exceeded budget: %d bytes", len(got))
-	}
-	if strings.Contains(got, strings.Repeat("s", 600)) {
-		t.Fatalf("oversized state entry bypassed capBytes/2 limit:\n%s", got)
-	}
-	if !strings.Contains(got, "important project state") {
-		t.Fatalf("second state entry was starved:\n%s", got)
+	// At budget 3072 the state budget is about 650 and an entry's limit (cap/2) about 325: the first source alone is over
+	// that limit but inside the state budget, and must not pass the limit and starve the second entry.
+	long := strings.Repeat("s", 600)
+	got := assembleCompactRecovery("English", "cp-2", compactRecoveryData{State: []prompts.RecoveryEntry{{Source: "todo/" + long, Text: "short"},
+		{Source: "project/p/STATE.md", Text: "important project state"}}}, 3072, false)
+	if len(got) > 3072 || strings.Contains(got, long) || !strings.Contains(got, "important project state") {
+		t.Fatalf("want at most 3072 bytes, the oversized entry left out and the second one kept; got %d bytes:\n%s", len(got), got)
 	}
 }
 
