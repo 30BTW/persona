@@ -243,3 +243,69 @@ func TestGenericSourceHasNoInventory(t *testing.T) {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
+
+func TestRelayInventorySummaryWindowScope(t *testing.T) {
+	t.Run("read_only_403_fallback_matches_summary_entry_scope", func(t *testing.T) {
+		g := newGateway(t, summaryAccounts, func([]string) (int, string) {
+			return 403, `{"error":{"code":"admin_role_forbidden"}}`
+		})
+		res, err := Fetch(context.Background(), g.cfg(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]int{}
+		for i, a := range res.Inventory {
+			byID[a.AccountID] = i
+		}
+		a1 := res.Inventory[byID["a1"]]
+		var gotA1 []string
+		for _, w := range a1.Windows {
+			gotA1 = append(gotA1, fmt.Sprintf("%s:%s:%s", w.Kind, w.Scope, w.ScopedModel))
+		}
+		if fmt.Sprint(gotA1) != "[weekly:account: weekly_fable:model: weekly:model:Opus]" {
+			t.Errorf("a1 inventory windows = %v, want [weekly:account: weekly_fable:model: weekly:model:Opus]", gotA1)
+		}
+		c1 := res.Inventory[byID["c1"]]
+		var gotC1 []string
+		for _, w := range c1.Windows {
+			gotC1 = append(gotC1, fmt.Sprintf("%s:%s:%s", w.Kind, w.Scope, w.ScopedModel))
+		}
+		if fmt.Sprint(gotC1) != "[five_hour:account: codex_weekly:account: credits:account:]" {
+			t.Errorf("c1 inventory windows = %v, want [five_hour:account: codex_weekly:account: credits:account:]", gotC1)
+		}
+	})
+
+	t.Run("empty_usage_windows_and_disabled_fallback_infer_model_scope_from_kind", func(t *testing.T) {
+		accounts := `{"accounts":[
+		 {"id":"ag1","name":"ag active","provider":"Antigravity","status":"active","schedulable":true,
+		  "quota_summary":[{"kind":"antigravity_weekly","used_ratio":0.2},
+		                   {"kind":"gemini_argon_weekly","used_ratio":1},
+		                   {"kind":"kiro_bonus","used_ratio":0.1}]},
+		 {"id":"ag2","name":"ag off","provider":"Antigravity","status":"disabled","schedulable":false,
+		  "quota_summary":[{"kind":"weekly_fable","used_ratio":1},
+		                   {"kind":"monthly","used_ratio":0.5}]}]}`
+		g := newGateway(t, accounts, echoUsage(`{"accounts":[{"account_id":"ag1","plan":"pro","windows":[]}]}`))
+		res, err := Fetch(context.Background(), g.cfg(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]int{}
+		for i, a := range res.Inventory {
+			byID[a.AccountID] = i
+		}
+		var got1 []string
+		for _, w := range res.Inventory[byID["ag1"]].Windows {
+			got1 = append(got1, fmt.Sprintf("%s:%s:%s", w.Kind, w.Scope, w.ScopedModel))
+		}
+		if fmt.Sprint(got1) != "[antigravity_weekly:account: gemini_argon_weekly:model: kiro_bonus:account:]" {
+			t.Errorf("ag1 inventory windows = %v, want [antigravity_weekly:account: gemini_argon_weekly:model: kiro_bonus:account:]", got1)
+		}
+		var got2 []string
+		for _, w := range res.Inventory[byID["ag2"]].Windows {
+			got2 = append(got2, fmt.Sprintf("%s:%s:%s", w.Kind, w.Scope, w.ScopedModel))
+		}
+		if fmt.Sprint(got2) != "[weekly_fable:model: monthly:account:]" {
+			t.Errorf("ag2 inventory windows = %v, want [weekly_fable:model: monthly:account:]", got2)
+		}
+	})
+}

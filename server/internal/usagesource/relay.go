@@ -199,13 +199,23 @@ func summaryEntry(a relayAccount) relayEntry {
 	e := relayEntry{AccountID: a.ID, Windows: make([]relayWindow, 0, len(a.QuotaSummary))}
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
 	for _, w := range a.QuotaSummary {
-		scope := "account"
-		if _, rest, _ := splitKind(w.Kind); strings.TrimSpace(w.ScopedModel) != "" || (rest != "" && rest != provider) {
-			scope = "model"
-		}
+		scope := summaryWindowScope(w.Kind, w.ScopedModel, provider)
 		e.Windows = append(e.Windows, relayWindow{Kind: w.Kind, Scope: scope, ScopedModel: w.ScopedModel, UsedRatio: w.UsedRatio, ResetsAt: w.ResetsAt})
 	}
 	return e
+}
+
+// summaryWindowScope classifies a compact-list quota_summary window as "model" when it names a scoped_model or its
+// kind carries words beside its length other than the account's normalized provider (for example "weekly_fable", not
+// "codex_weekly"), matching what the usage endpoint's scope field reports.
+func summaryWindowScope(kind, scopedModel, provider string) string {
+	if strings.TrimSpace(scopedModel) != "" {
+		return "model"
+	}
+	if _, rest, _ := splitKind(kind); rest != "" && rest != provider {
+		return "model"
+	}
+	return "account"
 }
 
 // relayList reads the account list, page by page: {"accounts": [...], "next_after_id", "next_after_priority"}
@@ -341,6 +351,7 @@ func inventoryAccount(a relayAccount, e relayEntry, read bool) proto.GatewayAcco
 		}
 	}
 	if !read || len(e.Windows) == 0 {
+		rawProvider := strings.ToLower(strings.TrimSpace(a.Provider))
 		summary := false
 		for _, w := range a.QuotaSummary {
 			if len(out.Windows) >= WindowsMost {
@@ -350,11 +361,8 @@ func inventoryAccount(a relayAccount, e relayEntry, read bool) proto.GatewayAcco
 			if kind == "" {
 				continue
 			}
-			scope := "account"
 			model := clip(strings.TrimSpace(w.ScopedModel), 80)
-			if model != "" {
-				scope = "model"
-			}
+			scope := summaryWindowScope(w.Kind, model, rawProvider)
 			out.Windows = append(out.Windows, proto.GatewayWindow{Kind: kind, Scope: scope, ScopedModel: model,
 				UsedRatio: finite(w.UsedRatio), ResetsAt: utc(w.ResetsAt)})
 			summary = true
