@@ -21,10 +21,17 @@ import (
 // the origins' and the to-dos' books under their locks, the info tags and the categories, and so stay with them; the
 // switch the settings' view and tool read; and the root's names for what service_run.go and profile.go call.
 
-// memoryDreams is the Service's memory dreaming (internal/assistant/memorydream). It holds no state, so each use makes
-// it on the Service, a Service a test builds as a literal too.
+// memoryDreams is the Service's memory dreaming (internal/assistant/memorydream). A Service gets it at its first use,
+// including a Service a test builds as a literal, so Loop, Routes, and recovery share in-flight operation tracking.
 func (s *Service) memoryDreams() *memorydream.Component {
-	return memorydream.New(memoryDreamHost{s, s, s})
+	if c := s.memoryDreamComponent.Load(); c != nil {
+		return c
+	}
+	c := memorydream.New(memoryDreamHost{s, s, s})
+	if s.memoryDreamComponent.CompareAndSwap(nil, c) {
+		return c
+	}
+	return s.memoryDreamComponent.Load()
 }
 
 // memoryDreamLoop runs the memory dreaming until ctx ends (service_run.go).

@@ -1062,3 +1062,10 @@ func TestMemoryDreamStylePass1Regressions(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceSharesSingleMemoryDreamComponent(t *testing.T) {
+	var literal Service
+	if literal.memoryDreams() == nil || literal.memoryDreams() != literal.memoryDreams() {
+		t.Fatal("Service.memoryDreams() must cache one shared Component per Service")
+	}
+}

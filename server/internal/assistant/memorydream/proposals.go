@@ -1216,6 +1216,10 @@ func EnqueueGlobalBoundary(
 // ReconcileClaimedProposals resolves any pending proposals left with an ApplyingRunID after a crash
 // between Journal completion and proposal settlement, or between ClaimApplying and Journal.BeginWithID.
 func ReconcileClaimedProposals(ctx context.Context, st Store, now time.Time, staleAfter time.Duration) error {
+	return reconcileClaimedProposals(ctx, st, now, staleAfter, nil)
+}
+
+func reconcileClaimedProposals(ctx context.Context, st Store, now time.Time, staleAfter time.Duration, skipRun func(assistantwire.MemoryDreamOperationID) bool) error {
 	if st == nil {
 		return nil
 	}
@@ -1242,7 +1246,7 @@ func ReconcileClaimedProposals(ctx context.Context, st Store, now time.Time, sta
 		historyByID[h.ID] = h
 	}
 	for _, rec := range claimed {
-		if b.Active != nil && b.Active.ID == rec.ApplyingRunID {
+		if (b.Active != nil && b.Active.ID == rec.ApplyingRunID) || (skipRun != nil && skipRun(rec.ApplyingRunID)) {
 			continue
 		}
 		if entry, ok := historyByID[rec.ApplyingRunID]; ok {

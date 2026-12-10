@@ -213,8 +213,8 @@ func (c *Component) recoverMemoryDreamRuns(parent context.Context) {
 	if c.host.Store() == nil || c.host.Hello(ctx).Assistant.Standby {
 		return
 	}
-	At(c.host.Store()).Recover(ctx, c.memoryDreamOutcome, c.finishMemoryDreamRun, c.finishMemoryDreamUndo, c.host.Logf)
-	if err := ReconcileClaimedProposals(ctx, c.host.Store(), time.Now().UTC(), 30*time.Second); err != nil {
+	At(c.host.Store()).recover(ctx, c.isInFlightRun, c.isInFlightUndo, c.memoryDreamOutcome, c.finishMemoryDreamRun, c.finishMemoryDreamUndo, c.host.Logf)
+	if err := reconcileClaimedProposals(ctx, c.host.Store(), time.Now().UTC(), 30*time.Second, c.isInFlightRun); err != nil {
 		c.host.Logf("memory dreaming: reconcile proposals: %v", err)
 	}
 }
@@ -246,6 +246,8 @@ func (c *Component) Routes() {
 		if c.host.Hello(ctx).Assistant.Standby {
 			return "", ErrUnavailable
 		}
+		releaseUndo := c.trackInFlightUndo(assistantwire.MemoryDreamOperationID(id))
+		defer releaseUndo()
 		entry, err := At(c.host.Store()).RequestUndo(ctx, id, time.Now())
 		if err != nil || entry.Undo != assistantwire.MemoryDreamUndoPending {
 			return entry.Undo, err

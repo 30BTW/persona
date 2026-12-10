@@ -12,6 +12,7 @@ package memorydream
 
 import (
 	"context"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -97,11 +98,80 @@ type Host interface {
 	UserText(it proto.Item) (string, bool)
 }
 
-// Component is the memory dreaming. It holds no state of its own: the runs, the checkpoints and the proposals are in
-// the store, so the root makes it at each use.
+// Component is the memory dreaming. Persistent state lives in the store, while activeRuns and activeUndos track
+// in-process operations so periodic recovery does not abort a live approval or double-execute an in-flight undo.
 type Component struct {
-	host Host
+	host        Host
+	inFlightMu  sync.Mutex
+	activeRuns  map[assistantwire.MemoryDreamOperationID]int
+	activeUndos map[assistantwire.MemoryDreamOperationID]int
 }
 
 // New is the memory dreaming on h.
 func New(h Host) *Component { return &Component{host: h} }
+
+func (c *Component) trackInFlightRun(id assistantwire.MemoryDreamOperationID) func() {
+	if id == "" {
+		return func() {}
+	}
+	c.inFlightMu.Lock()
+	if c.activeRuns == nil {
+		c.activeRuns = map[assistantwire.MemoryDreamOperationID]int{}
+	}
+	c.activeRuns[id]++
+	c.inFlightMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.inFlightMu.Lock()
+			if n := c.activeRuns[id]; n <= 1 {
+				delete(c.activeRuns, id)
+			} else {
+				c.activeRuns[id] = n - 1
+			}
+			c.inFlightMu.Unlock()
+		})
+	}
+}
+
+func (c *Component) isInFlightRun(id assistantwire.MemoryDreamOperationID) bool {
+	if id == "" {
+		return false
+	}
+	c.inFlightMu.Lock()
+	defer c.inFlightMu.Unlock()
+	return c.activeRuns[id] > 0
+}
+
+func (c *Component) trackInFlightUndo(id assistantwire.MemoryDreamOperationID) func() {
+	if id == "" {
+		return func() {}
+	}
+	c.inFlightMu.Lock()
+	if c.activeUndos == nil {
+		c.activeUndos = map[assistantwire.MemoryDreamOperationID]int{}
+	}
+	c.activeUndos[id]++
+	c.inFlightMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.inFlightMu.Lock()
+			if n := c.activeUndos[id]; n <= 1 {
+				delete(c.activeUndos, id)
+			} else {
+				c.activeUndos[id] = n - 1
+			}
+			c.inFlightMu.Unlock()
+		})
+	}
+}
+
+func (c *Component) isInFlightUndo(id assistantwire.MemoryDreamOperationID) bool {
+	if id == "" {
+		return false
+	}
+	c.inFlightMu.Lock()
+	defer c.inFlightMu.Unlock()
+	return c.activeUndos[id] > 0
+}

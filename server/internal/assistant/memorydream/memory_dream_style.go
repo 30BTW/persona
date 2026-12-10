@@ -1155,6 +1155,8 @@ func (c *Component) approveMemoryDreamProposal(ctx context.Context, id assistant
 	}
 	now := time.Now().UTC()
 	runID := NewOperationID(now, randomHex(12))
+	releaseInFlight := c.trackInFlightRun(runID)
+	defer releaseInFlight()
 	ps := ProposalsAt(st)
 	rec, err := ps.ClaimApplying(ctx, id, runID)
 	if err != nil {

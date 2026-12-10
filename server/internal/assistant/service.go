@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
+	"github.com/nwverse/persona/server/internal/assistant/memorydream"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
@@ -247,6 +248,9 @@ type Service struct {
 	// scheduleComponent is the schedule component (schedule_wire.go: schedule() reads it, and makes it for a Service a
 	// test builds as a literal): the tasks, runs and delayed waits, and what the scheduler keeps of them (#23799).
 	scheduleComponent atomic.Pointer[schedule.Component]
+	// memoryDreamComponent is the memory dreaming component (memorydream_wire.go: memoryDreams() reads it, and makes
+	// it for a Service a test builds as a literal) so Loop, Routes, and recovery share in-flight operation tracking.
+	memoryDreamComponent atomic.Pointer[memorydream.Component]
 	// refs is the provider extensions' values for launcher keys that are references (launcher_secrets.go); nil: none.
 	refs models.LauncherSecrets
 	// trans reaches the transcription contributions (meeting_transcribe_ext.go): the extensions' when they offer it

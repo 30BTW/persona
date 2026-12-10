@@ -307,8 +307,20 @@ func (j Journal) Recover(
 	finishUndo func(context.Context, Entry) (assistantwire.MemoryDreamUndo, error),
 	logf func(string, ...any),
 ) {
+	j.recover(ctx, nil, nil, outcome, finishRun, finishUndo, logf)
+}
+
+func (j Journal) recover(
+	ctx context.Context,
+	skipRun func(assistantwire.MemoryDreamOperationID) bool,
+	skipUndo func(assistantwire.MemoryDreamOperationID) bool,
+	outcome func(context.Context, Run) (assistantwire.MemoryDreamState, assistantwire.MemoryDreamReason, error),
+	finishRun func(context.Context, Run, assistantwire.MemoryDreamState, assistantwire.MemoryDreamReason) error,
+	finishUndo func(context.Context, Entry) (assistantwire.MemoryDreamUndo, error),
+	logf func(string, ...any),
+) {
 	active, err := j.Active(ctx)
-	if err == nil && active != nil {
+	if err == nil && active != nil && (skipRun == nil || !skipRun(active.ID)) {
 		state, reason, recoveryErr := outcome(ctx, *active)
 		err = recoveryErr
 		if err == nil {
@@ -323,6 +335,9 @@ func (j Journal) Recover(
 		return
 	}
 	for _, entry := range pending {
+		if skipUndo != nil && skipUndo(entry.ID) {
+			continue
+		}
 		if _, err := finishUndo(ctx, entry); err != nil {
 			logf("memory dreaming: recover undo: %v", err)
 		}
