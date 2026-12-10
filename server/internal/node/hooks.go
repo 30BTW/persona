@@ -32,6 +32,9 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+// hookPeerPID lets tests model SO_PEERCRED returning zero across sibling PID namespaces.
+var hookPeerPID = peerPID
+
 func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBinding) {
 	if n.restrictReadonlySocket(ctx, c) {
 		c.Close()
@@ -55,9 +58,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		return
 	}
 	if req.Kind == "hook" && req.AgentPID > 0 {
-		if peer, err := peerPID(c); err == nil && peer > 0 {
-			req.AgentPID, req.AgentStart = translatePeerPID(peer, req.AgentPID, req.AgentStart)
-		}
+		peer, _ := hookPeerPID(c)
+		req.AgentPID, req.AgentStart = translatePeerPID(peer, req.AgentPID, req.AgentStart)
 	}
 	if strings.HasPrefix(req.Kind, "net.") {
 		n.serveNetSock(ctx, c, r, line)

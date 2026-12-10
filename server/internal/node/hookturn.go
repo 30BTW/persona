@@ -96,7 +96,7 @@ func (h *hookTurns) agent(id string, pid int, start string, now time.Time) {
 		*t = hookTurn{touched: now}
 	}
 	if t.pid == 0 {
-		t.bypass = claudeCanBypass(pid) // its arguments, read once (no exec): this runs on every hook
+		t.bypass = start != "" && processAlive(pid, start) && claudeCanBypass(pid)
 	}
 	t.pid, t.start = pid, start
 }

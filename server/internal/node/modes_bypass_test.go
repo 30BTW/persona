@@ -65,6 +65,10 @@ func TestClaudeCanBypassReadsTheProcess(t *testing.T) {
 // The hooks name the claude they run under; its arguments are read once per process, never on every hook, and the
 // session list says whether Allow All can be chosen while it runs.
 func TestHookTurnsReadBypassOncePerProcess(t *testing.T) {
+	run := withProcesses(t)
+	run(100, true)
+	run(200, true)
+	run(300, true)
 	reads := map[int]int{}
 	argv := map[int][]string{100: {"claude", "--dangerously-skip-permissions"}, 200: {"claude", "--resume", "s"}}
 	old := processArgv

@@ -226,11 +226,8 @@ func translatePeerPID(connPeerHostPID, reportedPID int, reportedStart string) (i
 		if hostPID <= 0 {
 			return 0, ""
 		}
-		start := procStartMark(hostPID)
-		if start == "" {
-			start = reportedStart
-		}
-		return hostPID, start
+		// Translating the PID must not replace the reported process identity after PID reuse.
+		return hostPID, reportedStart
 	default:
 		return 0, ""
 	}
