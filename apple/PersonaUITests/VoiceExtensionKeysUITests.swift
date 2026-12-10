@@ -1,6 +1,6 @@
 import XCTest
 
-/// Settings › Extensions › 实时语音: the realtime service's Key and the TTS endpoint's TTS Key, each shown as set or not,
+/// Settings › Extensions › the voice extension: the realtime service's Key and the TTS endpoint's TTS Key, each shown as set or not,
 /// and each set, replaced and cleared on the phone as on the web. Against scripts/mock/mock_hub.py with
 /// MOCK_EXTENSIONS=1 MOCK_VOICE_EXTENSION=1 (a hub that refuses a key before its address, 400 `needs_url`: its words
 /// show in the key's sheet, which keeps the typed key, and Save goes through once the address is saved) or
