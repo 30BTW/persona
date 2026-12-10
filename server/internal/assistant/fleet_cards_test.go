@@ -20,6 +20,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -342,8 +343,8 @@ func TestScreenCardWithoutDialogShowsWithoutAPush(t *testing.T) {
 		ft.waitShown("scr_mac_s1", 2*time.Second)
 		// Persona Link's summary lists it, but notifies only the real card, which the phone is pushed for.
 		summary := func() link.Attention {
-			agents, ixs, told := ft.s.fleetInputs()
-			return linkAttention("en", agents, ixs, told)
+			agents, ixs, told := ft.s.fleetLive().FleetInputs()
+			return fleetlive.LinkAttention("en", agents, ixs, told)
 		}
 		if a := summary(); len(a.Items) != 1 || a.Items[0].InteractionID != "scr_mac_s1" || a.Items[0].Notify {
 			t.Fatalf("summary with the placeholder %+v", a)
@@ -491,8 +492,8 @@ func TestScreenCardBackHalfDrawnAfterTheNodeReconnectsIsQuiet(t *testing.T) {
 		// Persona Link: the card read before the dialog matched only by its session (an older card's mark matches so too):
 		// not the user's; the dialog's card back by its own id is, as it rang before the detach.
 		summarized := func() link.AttentionItem {
-			agents, ixs, told := s.fleetInputs()
-			a := linkAttention("en", agents, ixs, told)
+			agents, ixs, told := s.fleetLive().FleetInputs()
+			a := fleetlive.LinkAttention("en", agents, ixs, told)
 			if len(a.Items) != 1 {
 				t.Fatalf("summary %+v", a)
 			}

@@ -5,6 +5,7 @@ package assistant
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,16 +20,16 @@ func TestFleetCountsCodexRootsOnly(t *testing.T) {
 				{SessionID: "root-only", RootSessionID: "missing"},
 				{SessionID: "flag-only", IsSubagent: true},
 			}
-			agents := []fleetInput{{Session: &root}}
+			agents := []fleetlive.Input{{Session: &root}}
 			var interactions []proto.Interaction
 			for _, child := range children {
 				child.MachineID, child.Agent, child.State = "box", "codex", state
-				agents = append(agents, fleetInput{Session: &child})
+				agents = append(agents, fleetlive.Input{Session: &child})
 				interactions = append(interactions, proto.Interaction{ID: child.SessionID, MachineID: "box", SessionID: child.SessionID, Kind: proto.IxPermission})
 			}
 			// Non-Codex ancestry keeps its existing independent-task semantics.
-			agents = append(agents, fleetInput{Session: &proto.Session{MachineID: "box", SessionID: "ordinary", Agent: "claude", ParentSessionID: "root", IsSubagent: true, State: state}})
-			st := buildFleet(agents, interactions)
+			agents = append(agents, fleetlive.Input{Session: &proto.Session{MachineID: "box", SessionID: "ordinary", Agent: "claude", ParentSessionID: "root", IsSubagent: true, State: state}})
+			st := fleetlive.BuildFleet(agents, interactions)
 			if st.Working+st.NeedsYou+st.Unread != 2 || len(st.Items) != 2 {
 				t.Fatalf("children changed root counts: %+v", st)
 			}
@@ -37,7 +38,7 @@ func TestFleetCountsCodexRootsOnly(t *testing.T) {
 					t.Fatalf("child counted as independent task: %+v", item)
 				}
 			}
-			if st := buildFleet(agents[1:len(agents)-1], interactions); st.Working+st.NeedsYou+st.Unread != 0 {
+			if st := fleetlive.BuildFleet(agents[1:len(agents)-1], interactions); st.Working+st.NeedsYou+st.Unread != 0 {
 				t.Fatalf("missing parents made children count: %+v", st)
 			}
 		})
@@ -49,12 +50,12 @@ func TestFleetCountsCodexRootsOnly(t *testing.T) {
 // user, and then it counts and is listed like any session.
 func TestFleetCountsARuntimeSubtaskOnlyWhileItNeedsYou(t *testing.T) {
 	lead := proto.Session{MachineID: "box", SessionID: "lead", Agent: "claude", SourceKind: proto.SourceRuntime, State: proto.StateWorking}
-	delegated := func(id, agent, state string) fleetInput {
-		return fleetInput{Session: &proto.Session{MachineID: "box", SessionID: id, Agent: agent, SourceKind: proto.SourceRuntime,
+	delegated := func(id, agent, state string) fleetlive.Input {
+		return fleetlive.Input{Session: &proto.Session{MachineID: "box", SessionID: id, Agent: agent, SourceKind: proto.SourceRuntime,
 			IsSubagent: true, ParentSessionID: "lead", RootSessionID: "lead", State: state}}
 	}
 	for _, state := range []string{proto.StateWorking, proto.StateUnread, proto.StateIdle} {
-		st := buildFleet([]fleetInput{{Session: &lead}, delegated("review", "codex", state), delegated("tests", "claude", state)}, nil)
+		st := fleetlive.BuildFleet([]fleetlive.Input{{Session: &lead}, delegated("review", "codex", state), delegated("tests", "claude", state)}, nil)
 		if st.Working != 1 || st.NeedsYou+st.Unread != 0 || len(st.Items) != 1 || st.Items[0].ID != "box/lead" {
 			t.Fatalf("%s: the agents it created counted beside it: %+v", state, st)
 		}
@@ -62,13 +63,13 @@ func TestFleetCountsARuntimeSubtaskOnlyWhileItNeedsYou(t *testing.T) {
 	// One waits for the user: by its row's state, and by a card that reached the hub before that row did.
 	card := []proto.Interaction{{ID: "ix-1", MachineID: "box", SessionID: "tests", Kind: proto.IxPermission}}
 	for name, c := range map[string]struct {
-		asking fleetInput
+		asking fleetlive.Input
 		cards  []proto.Interaction
 	}{
 		"its row says so": {delegated("tests", "claude", proto.StateNeedsYou), nil},
 		"with its card":   {delegated("tests", "claude", proto.StateNeedsYou), card},
 	} {
-		st := buildFleet([]fleetInput{{Session: &lead}, delegated("review", "codex", proto.StateWorking), c.asking}, c.cards)
+		st := fleetlive.BuildFleet([]fleetlive.Input{{Session: &lead}, delegated("review", "codex", proto.StateWorking), c.asking}, c.cards)
 		if st.NeedsYou != 1 || st.Working != 1 || len(st.Items) != 2 || st.Items[0].ID != "box/tests" {
 			t.Fatalf("%s: %+v", name, st)
 		}
@@ -92,7 +93,7 @@ func TestFleetDecorationPreservesCodexHierarchy(t *testing.T) {
 	if got.ParentThreadID != child.ParentThreadID || got.ParentSessionID != child.ParentSessionID || got.RootSessionID != child.RootSessionID || !got.IsSubagent || got.RepoRoot != child.RepoRoot {
 		t.Fatalf("decoration lost source hierarchy: %+v", got)
 	}
-	if st := ft.s.fleetSnapshot(); st.Working != 1 || len(st.Items) != 1 || st.Items[0].ID != "mac/root" {
+	if st := ft.s.fleetLive().FleetSnapshot(); st.Working != 1 || len(st.Items) != 1 || st.Items[0].ID != "mac/root" {
 		t.Fatalf("decorated fleet counted a child: %+v", st)
 	}
 }

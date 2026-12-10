@@ -1124,8 +1124,8 @@ func TestCoalescerNeedsYouBothWays(t *testing.T) {
 	}
 }
 
-// A card with fields names no interaction on its row (the assistant's fleet_live.go): another such card of the same
-// agent, after the first was answered, is still a new request and goes out at once.
+// A card with fields names no interaction on its row (the assistant's fleetlive/fleet_live.go): another such card of
+// the same agent, after the first was answered, is still a new request and goes out at once.
 func TestCoalescerNewCardWithFieldsOfTheSameAgent(t *testing.T) {
 	var c coalescer
 	first := FleetState{Phase: "needsYou", NeedsYou: 1, Items: []FleetItem{{ID: "m/p", Kind: proto.IxPermission, Since: 1761700000}}}

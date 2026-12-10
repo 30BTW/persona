@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -15,7 +16,7 @@ func TestOldNodeStartScriptTitleFallsBack(t *testing.T) {
 	if got := screencard.CleanTitle(ix).SessionTitle; got != "demo" {
 		t.Errorf("card title = %q, want demo", got)
 	}
-	if got := sessionTitle(&sess); got != "demo" {
+	if got := fleetlive.SessionTitle(&sess); got != "demo" {
 		t.Errorf("session title = %q, want demo", got)
 	}
 	ft := newFleetTest(t)

@@ -93,7 +93,7 @@ type pending struct {
 	// decides on it, nor when it is only put back on the apps (show) by a way back that cannot tell whether it rang
 	// before (a restart, a hook asking again for a card only the history has, a Codex card listed again): those count
 	// once tell rings them. A hook claiming its card again in the same manager resumes this pending, and keeps it.
-	// Persona Link's summary notifies by it (fleet_attention.go).
+	// Persona Link's summary notifies by it (internal/assistant/fleetlive).
 	told bool
 	// pushed: a phone push (NotifyInput) was actually sent for this pending card; follow-up reminders fire only then.
 	pushed bool
@@ -393,7 +393,7 @@ func (s *Service) tellApps(ix proto.Interaction) proto.Interaction {
 	s.markTold(ix)
 	s.tellCard(ix)
 	s.publishSessions(ix.MachineID)
-	s.liveChanged(false) // whether it is told counts for Persona Link's summary, not for the list
+	s.fleetLive().LiveChanged(false) // whether it is told counts for Persona Link's summary, not for the list
 	s.cardStateChanged(ix)
 	return ix
 }
@@ -411,9 +411,9 @@ func (s *Service) tellUser(ix proto.Interaction, push bool) {
 	s.recordConfirmationNotification(ix)
 	if push && !s.muted(ix.MachineID, ix.SessionID) && s.takeOwnerQuestionPush(ix) {
 		if esc, ok := s.escalatedCardOf(context.Background(), ix); ok && esc.explicit {
-			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.linkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
+			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
 		} else {
-			s.notifyInteraction(ix, s.machineName(ix.MachineID), s.linkCovers(ix))
+			s.notifyInteraction(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
 		}
 		s.armPendingReminder(ix)
 		go s.threadAgentAsks(ix) // and the topic of the todo this agent works on, if it has one
@@ -472,11 +472,11 @@ func (s *Service) firePendingReminder(id string, p *pending) {
 			return
 		}
 		if esc.explicit {
-			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.linkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
+			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
 			return
 		}
 	}
-	s.notifyInteraction(ix, s.machineName(ix.MachineID), s.linkCovers(ix))
+	s.notifyInteraction(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
 }
 
 // show puts a card on every app without a push: one they were told about already (a way back), or one that is not the
@@ -487,7 +487,7 @@ func (s *Service) show(ix proto.Interaction) {
 	shown := s.withTask(ix)
 	s.tellCard(shown)
 	s.publishSessions(ix.MachineID)
-	s.liveChanged(false) // the card, and whether the assistant decides on it, count for Persona Link's summary
+	s.fleetLive().LiveChanged(false) // the card, and whether the assistant decides on it, count for Persona Link's summary
 	s.cardStateChanged(shown)
 }
 

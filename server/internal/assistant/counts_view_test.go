@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
@@ -54,25 +55,25 @@ func readNeedsYouCases(t *testing.T) []needsYouCase {
 }
 
 // On one live round, agents_needs_you is the needs-you fixture's badge over the round's inputs: the case's sessions as
-// fleetInputsInto hands them over (quiet and directory-hidden ones left out, muted by the owner's mutes) and its cards.
-// Its counted rows are the badge's rows, and totals repeat its number.
+// fleetlive's fleetInputsInto hands them over (quiet and directory-hidden ones left out, muted by the owner's mutes)
+// and its cards. Its counted rows are the badge's rows, and totals repeat its number.
 func TestCountsViewFollowsTheSharedFixtures(t *testing.T) {
 	for _, c := range readNeedsYouCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			s := newFleetTestNoStore(t).s
 			setMutes(s, c.Input.Mutes)
-			var agents []fleetInput
+			var agents []fleetlive.Input
 			for i := range c.Input.Sessions {
 				sess := &c.Input.Sessions[i]
 				sess.Quiet = slices.Contains(c.Input.Quiet, sess.MachineID+"/"+sess.SessionID)
-				if fleetcountadapt.Visibility(sess).LeftOut() { // as fleetInputsInto
+				if fleetcountadapt.Visibility(sess).LeftOut() { // as fleetlive's fleetInputsInto
 					continue
 				}
-				agents = append(agents, fleetInput{Machine: "Mac", Session: sess,
+				agents = append(agents, fleetlive.Input{Machine: "Mac", Session: sess,
 					Muted: s.mutedAs(sess.MachineID, sess.SessionID, sess.SpaceName)})
 			}
-			var r fleetRound
-			_, v := r.linkAndCounts("en", agents, c.Input.Interactions, nil, nil, opt.None[assistantwire.TodoCounts]())
+			var r fleetlive.FleetRound
+			_, v := r.LinkAndCounts("en", agents, c.Input.Interactions, nil, nil, opt.None[assistantwire.TodoCounts]())
 			count := v.Counts.AgentsNeedsYou
 			if count == nil || v.Totals == nil || v.Totals.AgentsNeedsYou == nil {
 				t.Fatalf("no agents_needs_you: %+v", v)
@@ -100,12 +101,12 @@ func TestCountsViewFollowsTheSharedFixtures(t *testing.T) {
 	}
 }
 
-// countsRound is one of liveLoop's rounds over s's fleet, the Live Activity left out: the summary and the counts view
-// made, with the to-dos as the manager last counted them, and the view told.
-func countsRound(s *Service, r *fleetRound) {
-	var quiet []fleetInput
-	agents, ixs, told := s.fleetInputsForRound(nil, &quiet)
-	_, v := r.linkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
+// countsRound is one of the live loop's rounds over s's fleet, the Live Activity left out: the summary and the counts
+// view made, with the to-dos as the manager last counted them, and the view told.
+func countsRound(s *Service, r *fleetlive.FleetRound) {
+	var quiet []fleetlive.Input
+	agents, ixs, told := s.fleetLive().FleetInputsForRound(nil, &quiet)
+	_, v := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
 	s.tellCounts(v)
 }
 
@@ -145,7 +146,7 @@ func TestTheCountsViewIsToldWhenItChanges(t *testing.T) {
 		}
 		ft.d.setSessions("mac", list)
 	}
-	var r fleetRound
+	var r fleetlive.FleetRound
 	waiting("s-1")
 	before := time.Now().UnixMilli()
 	countsRound(s, &r)
@@ -167,7 +168,7 @@ func TestTheCountsViewIsToldWhenItChanges(t *testing.T) {
 	if views, _ := countsTold(t, ft); len(views) != 1 {
 		t.Fatalf("rounds that changed nothing told %d views", len(views)-1)
 	}
-	s.liveChanged(true) // a handshake: the hub may have restarted
+	s.fleetLive().LiveChanged(true) // a handshake: the hub may have restarted
 	countsRound(s, &r)
 	views, raw := countsTold(t, ft)
 	if len(views) != 2 || !bytes.Equal(raw[0], raw[1]) {
@@ -190,14 +191,14 @@ func TestTheCountsViewIsToldWhenItChanges(t *testing.T) {
 	}
 }
 
-// liveLoop tells the view in its round, after the Live Activity's state.
+// The live loop tells the view in its round, after the Live Activity's state.
 func TestLiveLoopTellsTheCountsView(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	at := time.Now().Add(-time.Hour).UTC()
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "s-1", Cwd: "/home/user/project", Status: proto.StatusIdle,
 		State: proto.StateNeedsYou, StateSince: at, UpdatedAt: at}})
 	startAttention(t, ft.s)
-	ft.s.liveChanged(true)
+	ft.s.fleetLive().LiveChanged(true)
 	waitUntil(t, func() bool { return len(ft.toldOf(assistantwire.EventCountsView)) > 0 })
 	ft.f.mu.Lock()
 	defer ft.f.mu.Unlock()
@@ -288,8 +289,8 @@ func TestCountsViewCountsTheToDosAsTheListDoes(t *testing.T) {
 			}
 			s := newFleetTestNoStore(t).s
 			s.todosCounted(s.todoViewGen(), p, nil)
-			var r fleetRound
-			_, v := r.linkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.kept())
+			var r fleetlive.FleetRound
+			_, v := r.LinkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.kept())
 			got := v.Counts.TodosNeedsYou
 			if got == nil || v.Totals == nil || v.Totals.TodosNeedsYou == nil || got.N != want ||
 				*v.Totals.TodosNeedsYou != want || got.More != want || got.Keys != nil || got.Held != nil {
@@ -355,7 +356,7 @@ func TestCountsViewFollowsTheToDoList(t *testing.T) {
 		}
 		return list.Counts.NeedsYou
 	}
-	var r fleetRound
+	var r fleetlive.FleetRound
 	last := func(views int) assistantwire.CountsView {
 		t.Helper()
 		countsRound(s, &r)
@@ -463,7 +464,7 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	s.setStore(func() Store { return slow })
 	clock := &todosClock{until: map[string][]func(){}}
 	s.tpush.after, s.fleet.live.counts.todos.after, s.tview.after = clock.on("push"), clock.on("recount"), clock.on("view")
-	var r fleetRound
+	var r fleetlive.FleetRound
 
 	countsRound(s, &r) // nothing counted yet: the round asks for a count
 	if n := clock.waiting("recount"); n != 1 {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -60,9 +61,9 @@ func logicalAssistantFixture(t *testing.T) (*fleetTest, *logicalRouteMemStore) {
 }
 
 func personaCardsCount(s *Service) int {
-	var round fleetRound
-	agents, ixs, told := s.fleetInputs()
-	_, view := round.linkAndCounts(i18n.Default, agents, ixs, told, nil, opt.None[assistantwire.TodoCounts]())
+	var round fleetlive.FleetRound
+	agents, ixs, told := s.fleetLive().FleetInputs()
+	_, view := round.LinkAndCounts(i18n.Default, agents, ixs, told, nil, opt.None[assistantwire.TodoCounts]())
 	if view.Counts.PersonaCards == nil {
 		return 0
 	}

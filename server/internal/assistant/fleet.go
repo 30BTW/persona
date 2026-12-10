@@ -33,7 +33,7 @@ import (
 //   - each Agent's state as the apps get it — the unified state, "Needs you", "Unread" / "Seen", the work and todos it shows —
 //     and the session lists (this file, fleet_sessions.go, fleet_seen.go);
 //   - the pushes and the Live Activity's content: when a finished turn is worth a push, a card's push, what the
-//     activity shows (fleet_push.go, fleet_live.go);
+//     activity shows (fleet_push.go, internal/assistant/fleetlive);
 //   - the nodes' MCP tools and assistant.lark (fleet_tools.go).
 //
 // The hub is told what the apps need (assistantwire fleet.*: the lists, the pending interactions, the fleet, the
@@ -179,10 +179,10 @@ type fleetBook struct {
 
 	undelivered heldActs // answers the manager's own Action did not take yet
 
-	live liveState // the Live Activity's content as last told (fleet_live.go)
+	live liveState // the Live Activity's content as last told, the counts view's and the trays' (fleetlive_wire.go)
 
 	started  sync.Once
-	loops    sync.WaitGroup // expireLoop and liveLoop (fleetStart)
+	loops    sync.WaitGroup // expireLoop and the live loop (fleetStart)
 	restored sync.Once      // the first reconnect and the first arriving card both wait for prior-process cleanup
 
 	q         fleetQueue // what the nodes' events start for the assistant, in order (fleet_follow.go)
@@ -419,7 +419,7 @@ func (s *Service) fleetStart(ctx context.Context) {
 		loops, stop := context.WithCancel(ctx)
 		context.AfterFunc(s.runCtx(), stop)
 		s.fleet.loops.Go(func() { s.expireLoop(loops) })
-		s.fleet.loops.Go(func() { s.liveLoop(loops) })
+		s.fleet.loops.Go(func() { s.fleetLive().Loop(loops) })
 	})
 	s.loadSeen(once)
 	s.loadEngagement(once)

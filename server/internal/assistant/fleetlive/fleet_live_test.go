@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package fleetlive
 
 import (
 	"encoding/json"
@@ -10,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -17,14 +16,14 @@ import (
 
 func TestBuildFleet(t *testing.T) {
 	t0 := time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)
-	agent := func(id, state string, mod func(*proto.Session)) fleetInput {
+	agent := func(id, state string, mod func(*proto.Session)) Input {
 		s := proto.Session{MachineID: "m", SessionID: id, Title: "agent " + id, State: state, UpdatedAt: t0, SpaceName: "web", SlotName: "2", SlotIndex: 2}
 		if mod != nil {
 			mod(&s)
 		}
-		return fleetInput{Machine: "box", Session: &s}
+		return Input{Machine: "box", Session: &s}
 	}
-	agents := []fleetInput{
+	agents := []Input{
 		agent("w1", proto.StateWorking, nil),
 		agent("w2", proto.StateWorking, nil),
 		agent("p", proto.StateNeedsYou, nil),
@@ -72,20 +71,20 @@ func TestBuildFleet(t *testing.T) {
 	}
 
 	// Without the request and the workers: only the finished one, its first line.
-	st = buildFleet([]fleetInput{agents[3], agents[4]}, nil)
+	st = buildFleet([]Input{agents[3], agents[4]}, nil)
 	if st.Phase != "done" || len(st.Items) != 1 || st.Items[0].Detail != "All tests pass." {
 		t.Fatalf("done %+v", st)
 	}
-	if st := buildFleet([]fleetInput{agents[4], agents[5], agents[6], agents[7], muted}, nil); st.Phase != "" || len(st.Items) != 0 {
+	if st := buildFleet([]Input{agents[4], agents[5], agents[6], agents[7], muted}, nil); st.Phase != "" || len(st.Items) != 0 {
 		t.Fatalf("should be empty: %+v", st)
 	}
 	// A blocked agent with no interaction yet counts as a terminal prompt.
-	st = buildFleet([]fleetInput{agent("b", proto.StateNeedsYou, nil)}, nil)
+	st = buildFleet([]Input{agent("b", proto.StateNeedsYou, nil)}, nil)
 	if st.Phase != "needsYou" || st.Items[0].Kind != proto.IxScreen {
 		t.Fatalf("screen %+v", st)
 	}
 	// An interaction on a muted agent is left out.
-	if st := buildFleet([]fleetInput{muted}, []proto.Interaction{{ID: "x", MachineID: "m", SessionID: "muted", Kind: proto.IxPlan}}); st.Phase != "" {
+	if st := buildFleet([]Input{muted}, []proto.Interaction{{ID: "x", MachineID: "m", SessionID: "muted", Kind: proto.IxPlan}}); st.Phase != "" {
 		t.Fatalf("muted interaction %+v", st)
 	}
 }
@@ -112,7 +111,7 @@ func TestLoadPercent(t *testing.T) {
 func TestBuildFleetBackground(t *testing.T) {
 	run := proto.Workflow{TaskID: "w1", Name: "parity-audit", Running: true, Status: proto.WorkflowRunning, Phase: "Verify",
 		AgentsStarted: 185, AgentsDone: 169}
-	agents := []fleetInput{
+	agents := []Input{
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "wf", State: proto.StateWorking, BackgroundWorking: true,
 			Workflows: []proto.Workflow{run}}},
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "sh", State: proto.StateWorking, BackgroundWorking: true,
@@ -120,7 +119,7 @@ func TestBuildFleetBackground(t *testing.T) {
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "busy", State: proto.StateWorking}},
 	}
 	st := buildFleetIn("zh-Hans", agents, nil)
-	got := map[string]FleetItem{}
+	got := map[string]assistantwire.FleetItem{}
 	for _, it := range st.Items {
 		got[string(it.ID)] = it
 	}
@@ -128,7 +127,7 @@ func TestBuildFleetBackground(t *testing.T) {
 		t.Errorf("workflow: %+v", it)
 	}
 	// The bar under it (#3437): the same counts as the line.
-	if p := got["m/wf"].Progress; p == nil || *p != (FleetProgress{Done: 169, Started: 185}) {
+	if p := got["m/wf"].Progress; p == nil || *p != (assistantwire.FleetProgress{Done: 169, Started: 185}) {
 		t.Errorf("workflow progress: %+v", p)
 	}
 	if it := got["m/sh"]; !it.Background || it.Detail != "后台 2 个任务在跑" || it.Progress != nil {
@@ -151,16 +150,16 @@ func TestBuildFleetBackgroundProgress(t *testing.T) {
 		background bool
 		runs       []proto.Workflow
 		detail     string
-		want       *FleetProgress
+		want       *assistantwire.FleetProgress
 	}{
-		{"the first running one", true, []proto.Workflow{ended, newer, older}, "review · Verify · 1/3", &FleetProgress{Done: 1, Started: 3}},
+		{"the first running one", true, []proto.Workflow{ended, newer, older}, "review · Verify · 1/3", &assistantwire.FleetProgress{Done: 1, Started: 3}},
 		{"no agent started yet", true, []proto.Workflow{fresh, older}, "fresh · 0/0", nil},
 		{"only ended runs", true, []proto.Workflow{ended}, "后台 0 个任务在跑", nil},
 		{"foreground turn", false, []proto.Workflow{older}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := proto.Session{MachineID: "m", SessionID: "s", State: proto.StateWorking, BackgroundWorking: tc.background, Workflows: tc.runs}
-			st := buildFleetIn("zh-Hans", []fleetInput{{Session: &s}}, nil)
+			st := buildFleetIn("zh-Hans", []Input{{Session: &s}}, nil)
 			if len(st.Items) != 1 {
 				t.Fatalf("items: %+v", st.Items)
 			}
@@ -191,8 +190,8 @@ func TestBuildFleetProgressAddsNoChanges(t *testing.T) {
 		{"no name", "", "", ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			step := func(runs ...proto.Workflow) fleetInput {
-				return fleetInput{Machine: "box", TurnStart: at, Session: &proto.Session{MachineID: "m", SessionID: "s", State: proto.StateWorking,
+			step := func(runs ...proto.Workflow) Input {
+				return Input{Machine: "box", TurnStart: at, Session: &proto.Session{MachineID: "m", SessionID: "s", State: proto.StateWorking,
 					BackgroundWorking: true, UpdatedAt: at, Workflows: runs}}
 			}
 			wf := func(phase bool, done, started int) proto.Workflow {
@@ -203,7 +202,7 @@ func TestBuildFleetProgressAddsNoChanges(t *testing.T) {
 				return w
 			}
 			other := proto.Workflow{TaskID: "w0", Name: "docs-sweep", Running: true, StartedAt: at.Add(-time.Hour), AgentsDone: 1, AgentsStarted: 2}
-			steps := []fleetInput{
+			steps := []Input{
 				step(wf(false, 0, 0)), step(wf(true, 0, 4)), step(wf(true, 0, 4)), step(wf(true, 1, 4)), step(wf(true, 2, 4)),
 				step(wf(true, 2, 9)), step(wf(true, 2, 9), other), step(wf(true, 3, 9), other), step(wf(true, 9, 9), other),
 				// The older run moves while the newer one, the one the line names, stands still: neither line nor bar changes.
@@ -212,7 +211,7 @@ func TestBuildFleetProgressAddsNoChanges(t *testing.T) {
 			changes := func(withBar bool) int {
 				n, last := 0, ""
 				for _, in := range steps {
-					st := buildFleetIn("en", []fleetInput{in}, nil)
+					st := buildFleetIn("en", []Input{in}, nil)
 					if !withBar {
 						for i := range st.Items {
 							st.Items[i].Progress = nil
@@ -230,7 +229,7 @@ func TestBuildFleetProgressAddsNoChanges(t *testing.T) {
 			}
 			// Each line, however clipped, still ends with the counts the bar draws, and stays within the usual length.
 			for _, in := range steps {
-				it := buildFleetIn("en", []fleetInput{in}, nil).Items[0]
+				it := buildFleetIn("en", []Input{in}, nil).Items[0]
 				w := in.Session.Workflows[0]
 				if want := fmt.Sprintf(" · %d/%d", w.AgentsDone, w.AgentsStarted); !strings.HasSuffix(it.Detail, want) {
 					t.Errorf("detail %q lost its counts %q", it.Detail, want)
@@ -248,11 +247,11 @@ func TestBuildFleetBackgroundDetailKeepsCounts(t *testing.T) {
 	name := strings.Repeat("n", 55)
 	s := proto.Session{MachineID: "m", SessionID: "s", State: proto.StateWorking, BackgroundWorking: true,
 		Workflows: []proto.Workflow{{TaskID: "w1", Name: name, Running: true, Phase: "Verify", AgentsDone: 169, AgentsStarted: 185}}}
-	it := buildFleetIn("en", []fleetInput{{Session: &s}}, nil).Items[0]
+	it := buildFleetIn("en", []Input{{Session: &s}}, nil).Items[0]
 	if want := name[:50] + "… · 169/185"; it.Detail != want {
 		t.Errorf("detail = %q, want %q", it.Detail, want)
 	}
-	if p := it.Progress; p == nil || *p != (FleetProgress{Done: 169, Started: 185}) {
+	if p := it.Progress; p == nil || *p != (assistantwire.FleetProgress{Done: 169, Started: 185}) {
 		t.Errorf("progress = %+v", p)
 	}
 }
@@ -260,7 +259,7 @@ func TestBuildFleetBackgroundDetailKeepsCounts(t *testing.T) {
 // An agent with two cards up is one agent that needs you, as in the Agents list: one item, its oldest card (#3571).
 func TestBuildFleetOneItemPerAgent(t *testing.T) {
 	t0 := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
-	agents := []fleetInput{
+	agents := []Input{
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "a", State: proto.StateNeedsYou}},
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "b", State: proto.StateNeedsYou}},
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "w", State: proto.StateWorking}},
@@ -316,7 +315,7 @@ func TestBuildFleetWorkflowSince(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := proto.Session{MachineID: "m", SessionID: "s", State: proto.StateWorking, UpdatedAt: at,
 				BackgroundWorking: tc.background, Workflows: tc.runs}
-			st := buildFleetIn("zh-Hans", []fleetInput{{Session: &s, TurnStart: tc.turn}}, nil)
+			st := buildFleetIn("zh-Hans", []Input{{Session: &s, TurnStart: tc.turn}}, nil)
 			if len(st.Items) != 1 {
 				t.Fatalf("items: %+v", st.Items)
 			}
@@ -334,7 +333,7 @@ func TestBuildFleetWorkflowSince(t *testing.T) {
 // the card only: their rows on the Live Activity name no interaction, so the activity draws no Allow / Deny for them
 // (FleetActionRow); the rows themselves stay.
 func TestBuildFleetOffersNoAllowForACardWithFields(t *testing.T) {
-	agents := []fleetInput{{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "p", Title: "Persona", State: proto.StateNeedsYou}},
+	agents := []Input{{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "p", Title: "Persona", State: proto.StateNeedsYou}},
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "q", Title: "agent q", State: proto.StateNeedsYou}},
 		{Machine: "box", Session: &proto.Session{MachineID: "m", SessionID: "r", Title: "agent r", State: proto.StateNeedsYou}}}
 	ixs := []proto.Interaction{
@@ -348,7 +347,7 @@ func TestBuildFleetOffersNoAllowForACardWithFields(t *testing.T) {
 	if len(st.Items) != 3 || st.NeedsYou != 3 {
 		t.Fatalf("items %+v", st.Items)
 	}
-	byID := map[string]FleetItem{}
+	byID := map[string]assistantwire.FleetItem{}
 	for _, it := range st.Items {
 		byID[string(it.ID)] = it
 	}
@@ -370,7 +369,7 @@ func TestBuildFleetOffersNoAllowForACardWithFields(t *testing.T) {
 // #12982: Allow / Deny only for a card that says what approving does.
 func TestFleetButtonsOnlyForDecidableCards(t *testing.T) {
 	now := time.Now()
-	agents := []fleetInput{
+	agents := []Input{
 		{Machine: "M", Session: &proto.Session{MachineID: "m", SessionID: "a", Title: "With summary", State: proto.StateNeedsYou}},
 		{Machine: "M", Session: &proto.Session{MachineID: "m", SessionID: "b", Title: "Tool only", State: proto.StateNeedsYou}},
 	}
@@ -384,5 +383,75 @@ func TestFleetButtonsOnlyForDecidableCards(t *testing.T) {
 	}
 	if st.Items[0].Interaction != "ix_a" || st.Items[1].Interaction != "" {
 		t.Fatalf("buttons: %+v", st.Items)
+	}
+}
+
+// The Live Activity counts a folded side session under its parent, the parent once in the state it shows with its
+// sides, as the lists do: a side's card stands for the parent, a working side makes it work, an unseen side makes it
+// finished unseen. A side whose parent the fleet does not have counts on its own, and a muted side nowhere (#7944).
+func TestFleetCountsASideUnderItsParent(t *testing.T) {
+	t0 := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	agent := func(id, state string, mod func(*proto.Session)) Input {
+		s := proto.Session{MachineID: "m", SessionID: id, Title: "agent " + id, State: state, UpdatedAt: t0}
+		if mod != nil {
+			mod(&s)
+		}
+		return Input{Machine: "box", Session: &s}
+	}
+	asSide := func(s *proto.Session) { s.SetParentAgentID("parent"); s.SetFold("parent", proto.FoldedAsSide, "", nil) }
+	parent := agent("parent", proto.StateIdle, nil)
+
+	// A side that needs you, by its card: the parent's item, the side's card on it.
+	ixs := []proto.Interaction{{ID: "ix-side", MachineID: "m", SessionID: "side", Kind: proto.IxPermission, Summary: "npm test", CreatedAt: t0}}
+	st := buildFleet([]Input{parent, agent("side", proto.StateNeedsYou, asSide)}, ixs)
+	if st.NeedsYou != 1 || st.Working+st.Unread != 0 || len(st.Items) != 1 || st.Items[0].ID != "m/parent" ||
+		st.Items[0].Interaction != "ix-side" || st.Items[0].Title != "agent parent" {
+		t.Fatalf("a side's card: %+v", st)
+	}
+	// A card that reached the hub before the side's row says so stands for the parent too.
+	if st := buildFleet([]Input{parent, agent("side", proto.StateWorking, asSide)}, ixs); st.NeedsYou != 1 || st.Working != 0 ||
+		len(st.Items) != 1 || st.Items[0].ID != "m/parent" {
+		t.Fatalf("a side's card before its row: %+v", st)
+	}
+	// Working, from when the side began.
+	working := agent("side", proto.StateWorking, asSide)
+	working.TurnStart = t0.Add(-3 * time.Minute)
+	if st := buildFleet([]Input{parent, working}, nil); st.Working != 1 || len(st.Items) != 1 || st.Items[0].ID != "m/parent" ||
+		st.WorkingSince != float64(t0.Add(-3*time.Minute).Unix()) {
+		t.Fatalf("a working side: %+v", st)
+	}
+	// Finished unseen.
+	unseen := agent("side", proto.StateUnread, func(s *proto.Session) { asSide(s); s.UpdatedAt = t0.Add(time.Minute) })
+	if st := buildFleet([]Input{parent, unseen}, nil); st.Unread != 1 || st.Working+st.NeedsYou != 0 || st.Items[0].ID != "m/parent" ||
+		st.Items[0].Since != float64(t0.Add(time.Minute).Unix()) {
+		t.Fatalf("an unseen side: %+v", st)
+	}
+	// The parent awaiting the user's reply does not show its side working (the list's rule), and its row is not changed.
+	awaiting := agent("parent", proto.StateIdle, func(s *proto.Session) { s.AwaitsReply = true })
+	if st := buildFleet([]Input{awaiting, working}, nil); st.Working+st.NeedsYou+st.Unread != 0 || awaiting.Session.State != proto.StateIdle {
+		t.Fatalf("a parent awaiting a reply: %+v", st)
+	}
+	// A side's own child that needs you counts for the parent too.
+	kid := agent("kid", proto.StateNeedsYou, func(s *proto.Session) {
+		s.SourceKind, s.IsSubagent, s.ParentSessionID = proto.SourceRuntime, true, "side"
+		s.SetFold("parent", "", "side", nil)
+	})
+	if st := buildFleet([]Input{parent, agent("side", proto.StateIdle, asSide), kid}, nil); st.NeedsYou != 1 || len(st.Items) != 1 ||
+		st.Items[0].ID != "m/parent" {
+		t.Fatalf("a side's child: %+v", st)
+	}
+	// Without its parent (a quiet task's agent) the side counts on its own; muted, nowhere.
+	if st := buildFleet([]Input{agent("side", proto.StateWorking, asSide)}, nil); st.Working != 1 || st.Items[0].ID != "m/side" {
+		t.Fatalf("a side with no parent in the fleet: %+v", st)
+	}
+	muted := agent("side", proto.StateNeedsYou, asSide)
+	muted.Muted = true
+	if st := buildFleet([]Input{parent, muted}, ixs); st.NeedsYou+st.Working+st.Unread != 0 {
+		t.Fatalf("a muted side: %+v", st)
+	}
+	// Nothing folds: the agents and cards are the caller's, as they were.
+	plain := []Input{parent, agent("other", proto.StateWorking, nil)}
+	if a, x := foldSidesIn(plain, ixs); &a[0] != &plain[0] || &x[0] != &ixs[0] {
+		t.Fatal("a fleet without sides was copied")
 	}
 }

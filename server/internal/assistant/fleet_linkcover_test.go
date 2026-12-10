@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -16,8 +17,8 @@ import (
 // A card's push spares the phone (LinkCovered) only once the manager's Persona Link desktop confirmed it handed the
 // card's notification to Notification Center, and the manager waits for that only for a card its summary is to ring
 // for (the card that stands for its agent, notifying, among the listed items). These tests have the manager look at the
-// fleet by hand (as liveLoop does) and play the desktop's app (appRings), so what each summary holds and which cards
-// the app confirms is the test's to say; they check every card's push.
+// fleet by hand (as the live loop does) and play the desktop's app (appRings), so what each summary holds and which
+// cards the app confirms is the test's to say; they check every card's push.
 
 // coverFlow is a manager with n blocked agents on "mac" (s01…), one Persona Link desktop, and an assistant that decides
 // on questions when told (decided).
@@ -56,10 +57,10 @@ func newCoverFlow(t *testing.T, n int, delegate bool) *coverFlow {
 	return cf
 }
 
-// look is one of liveLoop's looks: the summary of the fleet as it is now, handed to the devices.
+// look is one of the live loop's looks: the summary of the fleet as it is now, handed to the devices.
 func (cf *coverFlow) look() {
-	agents, ixs, told := cf.s.fleetInputs()
-	cf.d.SetAttention(linkAttention(cf.s.lang(context.Background()), agents, ixs, told))
+	agents, ixs, told := cf.s.fleetLive().FleetInputs()
+	cf.d.SetAttention(fleetlive.LinkAttention(cf.s.lang(context.Background()), agents, ixs, told))
 }
 
 // raise has a hook raise ix (it waits for an answer until the test ends) and waits until the card is pending.
@@ -85,7 +86,7 @@ func (cf *coverFlow) appRings() {
 // told waits until n cards are the user's (tell rang them).
 func (cf *coverFlow) told(t *testing.T, n int) {
 	t.Helper()
-	waitUntil(t, func() bool { _, _, told := cf.s.fleetInputs(); return len(told) >= n })
+	waitUntil(t, func() bool { _, _, told := cf.s.fleetLive().FleetInputs(); return len(told) >= n })
 }
 
 func permissionCard(id, session string, at time.Time) proto.Interaction {

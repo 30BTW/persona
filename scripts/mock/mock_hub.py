@@ -11647,7 +11647,7 @@ def _fleet_unix(stamp):
 
 
 def _fleet_background(s):
-    """A working session's background part, as the hub's buildFleet adds it (server/internal/assistant/fleet_live.go):
+    """A working session's background part, as the hub's buildFleet adds it (server/internal/assistant/fleetlive/fleet_live.go):
     {} unless its turn is over while background work runs; else background, the one-line detail, the bar's counts of the
     workflow that line names (the first running one, #3437), and since from the earliest running workflow (#3433)."""
     runs = [w for w in s.get("workflows") or [] if w.get("running")]

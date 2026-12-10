@@ -22,8 +22,8 @@ Section 6 and the lines it changes were re-checked on `origin/main` at 81361c1dd
   maps and the catalog (`counts=1`, `with_counts=1`, `catalog=1`). The hello, health and every push carry no count:
   nothing in `server/internal/hub` sets `aps.badge`, and no Android code calls `setNumber`.
 - **So every badge is counted by the client that draws it, from raw lists.** "Agents that need you" alone is counted by
-  **19 functions in five codebases**. Server: `needsYou` with `liveCounts` (`assistant/fleet_live.go`), `linkAttention`
-  (`assistant/fleet_attention.go`), `addCount` (`sessionlist/query.go`). iOS: `AgentsNeedsYou.badge`,
+  **19 functions in five codebases**. Server: `needsYou` with `liveCounts` (`assistant/fleetlive/fleet_live.go`), `linkAttention`
+  (`assistant/fleetlive/fleet_attention.go`), `addCount` (`sessionlist/query.go`). iOS: `AgentsNeedsYou.badge`,
   `AgentsNeedsYou.rows` for the section, `AssistantBadges.waiting`, `WatchPet.status`, `IntentPicker.waiting`. Android:
   `ShellCounts.agentRows`, `agentNeedsYouRows`, `ManagerRoster.waiting`, `NeedsYou.kt` `needsYou`. Web: `stateCounts`,
   manager-attention's `waitingAgents`, `islandState`, `filterCounts`, the Machines page's `agentCounts`, and inbox.ts's
@@ -67,8 +67,8 @@ Paths in the server rows are under `server/internal`. Every row was checked at e
 
 | Count | Computed by | From | Shown on | Semantics |
 | --- | --- | --- | --- | --- |
-| Live Activity `needsYou` / `working` / `unread` | manager: `assistant/fleet_live.go` buildFleetIn → needsYou(liveCounts, cardStands), foldSidesIn | decorated rows, visible pending cards, mutes | Live Activity (APNs); the open Apple and Android apps (`{type:fleet}`); Android's ongoing notification, widget and tile; the hub's widget wakes (`hub/widget_wake.go` widgetCountsOf) | One per agent. Quiet and directory-hidden rows are skipped (fleetInputsInto); muted agents and subtasks are out; sides count under their parent. A Persona conversation counts only by a standing card. An elicitation does not stand. No card on no session. `working` includes rows that only wait in the background. Default manager only |
-| Persona Link `needs_you` | manager: `assistant/fleet_attention.go` linkAttention | same inputs | Persona Link | Rows in needs_you, not the assistant's and not quiet. Muted agents and delegating cards count. At most 20 items plus `more`. Equal to the web badge's rule (`spec/fixtures/attention`) |
+| Live Activity `needsYou` / `working` / `unread` | manager: `assistant/fleetlive/fleet_live.go` buildFleetIn → needsYou(liveCounts, cardStands), foldSidesIn | decorated rows, visible pending cards, mutes | Live Activity (APNs); the open Apple and Android apps (`{type:fleet}`); Android's ongoing notification, widget and tile; the hub's widget wakes (`hub/widget_wake.go` widgetCountsOf) | One per agent. Quiet and directory-hidden rows are skipped (fleetInputsInto); muted agents and subtasks are out; sides count under their parent. A Persona conversation counts only by a standing card. An elicitation does not stand. No card on no session. `working` includes rows that only wait in the background. Default manager only |
+| Persona Link `needs_you` | manager: `assistant/fleetlive/fleet_attention.go` linkAttention | same inputs | Persona Link | Rows in needs_you, not the assistant's and not quiet. Muted agents and delegating cards count. At most 20 items plus `more`. Equal to the web badge's rule (`spec/fixtures/attention`) |
 | Roster `inbox_needs_you` | manager: `assistant/inbox_store.go` tellInboxNeedsYou; hub: `hub/managers.go` | inbox items' status() | every client's switcher | Open action items, read or not. Told on every change; the hub drops repeats and coalesces the push over 1 s |
 | Paged session counts and catalog | hub: `sessionlist/query.go` addCount; `hub/sessions_catalog.go` | the sessionlist index | web badge on bounded hubs; Android paged chips; the Rust core's aggregates | A state map over the whole filtered list. No mutes or quiet applied. `background_waiting` is a subset of working, `just_finished` of idle |
 | TodoCounts and places | manager: `assistant/todo/projection/list.go` Counts; hub sum: `hub/todo_view.go` | to-dos, linked sessions, cards | iOS only, behind the V1 gate (TodoCountsSource) | N is the Needs you section, each to-do once; quiet and Can wait are out; a step counts with its parent |
@@ -278,8 +278,8 @@ the guard, the report switch in the existing replays, the lane differ, and entri
 (`scripts/test/counts_agreement.py`: iOS agrees on every case, Android on all but its D1 mark) and check-fast's rule.
 `scripts/ci/paths.py` needed no entry: CI's lanes already select every file (`spec/**`, and `**` for scripts).
 
-**5. The counting core.** *Change:* the rules of needsYou, liveCounts and cardStands (`assistant/fleet_live.go`) and
-linkAttention's predicate (`assistant/fleet_attention.go`) move into fleetcount, with fleetcountadapt building its
+**5. The counting core.** *Change:* the rules of needsYou, liveCounts and cardStands (`assistant/fleetlive/fleet_live.go`) and
+linkAttention's predicate (`assistant/fleetlive/fleet_attention.go`) move into fleetcount, with fleetcountadapt building its
 inputs and rendering its Tally (section 6.2); add `agents_needs_you`, replaying the needs-you fixture through the
 adapter. fleetInputsInto and foldSidesIn stay. *Conflict:* the four repair PRs, whose `fleet_live.go` hunks were in
 fleetInputsInto (lines 170 and 180), closed unmerged on 2026-11-22; #12986 (a draft) edits needItem (line 485), one of
@@ -710,7 +710,7 @@ Section 6.2 says what the decisions change in the steps, and 6.3 which docs chan
   values from proto (a rejected session is logged and counted as skipped, never defaulted), and its renderer, a
   TallyVisitor, fills FleetState's and `link.Attention`'s needs-you rows by Slot; the proto-to-contract formatting it
   shares with package assistant's working rows moves to a small library package both import. The step leaves
-  fleetInputsInto's loop (`assistant/fleet_live.go` lines 167-185) byte-identical while an open PR edits it, the adapter
+  fleetInputsInto's loop (assistant/fleet_live.go lines 167-185 then) byte-identical while an open PR edits it, the adapter
   running on fleetInputsInto's result, and LeftOut replaces the quiet line once none does: the four repair PRs that did
   closed on 2026-11-22, and the step re-measures with `git merge-tree` against its own head, as the Inbox plan's section
   4 does. foldSidesIn and workingSince stay until step 11. archguard gets a names-only movedClusters row and no

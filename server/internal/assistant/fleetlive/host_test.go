@@ -1,0 +1,97 @@
+package fleetlive
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// fakeHost is the component's Host in its tests: the platform's fake, one machine "mac" listing sessions, the cards
+// in cards (told: told), and mutes by session id. It has no hub and no devices, and the fleet is off: a test that
+// needs one of those gives this struct the field that says it.
+type fakeHost struct {
+	*platformtest.FakeBase
+	sessions []proto.Session
+	cards    []proto.Interaction
+	told     map[string]bool
+	muted    map[string]bool
+	pruned   int
+}
+
+func (*fakeHost) Computers() ports.Devices { return nil }
+
+func (h *fakeHost) DecoratedInto(machine string, buf []proto.Session) []proto.Session {
+	return append(buf[:0], h.sessions...)
+}
+
+func (*fakeHost) FleetMachines() []Machine { return []Machine{NewMachine("mac", "Mac")} }
+
+func (*fakeHost) FleetOn() bool { return false }
+
+func (*fakeHost) ForgetCountsTold() {}
+
+func (*fakeHost) HideAgentIntroducedUnread(context.Context) bool { return false }
+
+func (*fakeHost) Hub() ports.Hub { return nil }
+
+func (*fakeHost) MachineName(id string) string { return id }
+
+func (h *fakeHost) MutedAs(_, sessionID, _ string) bool { return h.muted[sessionID] }
+
+func (h *fakeHost) PruneRemovedFoldMachines() { h.pruned++ }
+
+func (*fakeHost) TellCounts(assistantwire.CountsView) {}
+
+func (*fakeHost) TellTrays(_, _ []Input, _ []proto.Interaction) {}
+
+func (*fakeHost) TodoCounts() opt.Option[assistantwire.TodoCounts] {
+	return opt.None[assistantwire.TodoCounts]()
+}
+
+func (*fakeHost) TurnStarts() func(key string) time.Time {
+	return func(string) time.Time { return time.Time{} }
+}
+
+func (h *fakeHost) VisiblePendingCards() ([]proto.Interaction, map[string]bool) {
+	return h.cards, h.told
+}
+
+var _ Host = (*fakeHost)(nil)
+
+// The component is made from a Host alone, and reads the fleet through it: the card of an agent that needs the user,
+// told, is what Persona Link's summary rings for, unless the user muted the agent; a card of an agent the machine no
+// longer lists is not; and every look prunes the folds of machines that went.
+func TestNewTakesNoService(t *testing.T) {
+	at := time.Date(2026, 11, 9, 7, 0, 0, 0, time.UTC)
+	card := proto.Interaction{ID: "ix-1", MachineID: "mac", SessionID: "s-1", Kind: proto.IxQuestion, CreatedAt: at}
+	h := &fakeHost{
+		FakeBase: platformtest.NewBase(t),
+		sessions: []proto.Session{{MachineID: "mac", SessionID: "s-1", State: proto.StateNeedsYou, UpdatedAt: at}},
+		cards:    []proto.Interaction{card},
+		told:     map[string]bool{"ix-1": true},
+		muted:    map[string]bool{},
+	}
+	c := New(h)
+	if !c.LinkCovers(card) {
+		t.Fatal("the told card of an agent that needs the user is not what Persona Link's summary rings for")
+	}
+	h.muted["s-1"] = true
+	if c.LinkCovers(card) {
+		t.Fatal("Persona Link's summary rings for a muted agent's card")
+	}
+	h.muted["s-1"] = false
+	h.sessions = nil
+	if c.LinkCovers(card) {
+		t.Fatal("Persona Link's summary rings for a card of an agent its machine no longer lists")
+	}
+	if h.pruned != 3 {
+		t.Fatalf("pruned the removed machines' folds %d times in 3 looks", h.pruned)
+	}
+	c.LiveChanged(true) // the fleet is off: nothing to tell, nothing to wait for
+}

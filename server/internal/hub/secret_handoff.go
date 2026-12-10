@@ -33,7 +33,8 @@ import (
 // The device that may approve goes to the manager in HTTPRequest.HandoffApprover, never in a header, on an answer to a
 // hand-off card and on one to a card the hub does not hold (after a restart, before the manager reported its cards
 // again): the manager approves a hand-off only with it, so it checks the cards the hub could not. A card's push never
-// offers buttons (interactionPayloadIn), and the Live Activity shows it without Allow / Deny (assistant/fleet_live.go).
+// offers buttons (interactionPayloadIn), and the Live Activity shows it without Allow / Deny
+// (assistant/fleetlive/fleet_live.go).
 
 // featureSecretHandoff: the request approving a hand-off card comes from the card itself, which its client shows whole
 // (what is handed over, from where, to which Agent on which computer). A client sends it on that request only, never in

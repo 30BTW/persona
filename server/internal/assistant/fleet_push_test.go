@@ -59,7 +59,7 @@ func TestQuietAgents(t *testing.T) {
 		if !listed(t, s, "mac", "s1").Quiet || listed(t, s, "mac", "s2").Quiet {
 			t.Fatal("quiet flags")
 		}
-		if st := s.fleetSnapshot(); st.Working != 1 || len(st.Items) != 1 || st.Items[0].ID != "mac/s2" {
+		if st := s.fleetLive().FleetSnapshot(); st.Working != 1 || len(st.Items) != 1 || st.Items[0].ID != "mac/s2" {
 			t.Fatalf("fleet = %+v", st)
 		}
 		s.announce(proto.Interaction{ID: "ix_q", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, OutwardWrite: true, ToolName: "Bash"})

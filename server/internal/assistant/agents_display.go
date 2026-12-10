@@ -264,7 +264,7 @@ func (s *Service) agentsDisplayRoutes() {
 		}
 		if in.HideAgentIntroducedUnread != nil {
 			s.setHideAgentIntroducedUnreadCached(*in.HideAgentIntroducedUnread)
-			s.liveChanged(false)
+			s.fleetLive().LiveChanged(false)
 		}
 		out, err := s.readAgentsDisplay(r.Context())
 		if err != nil {

@@ -316,11 +316,11 @@ func (s *Service) quietNoticeRefused(ctx context.Context, msg relayMsg) {
 					return
 				}
 				if esc.explicit {
-					s.notifyInteractionWithEscalation(s.withTask(ix), s.machineName(ix.MachineID), s.linkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
+					s.notifyInteractionWithEscalation(s.withTask(ix), s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
 					return
 				}
 			}
-			s.notifyInteraction(s.withTask(ix), s.machineName(ix.MachineID), s.linkCovers(ix))
+			s.notifyInteraction(s.withTask(ix), s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
 		}
 	case "failed":
 		machine, reason := "", ""

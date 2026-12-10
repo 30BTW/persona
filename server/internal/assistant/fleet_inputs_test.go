@@ -10,13 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// liveRound is what one of liveLoop's rounds reads and makes of the fleet: every agent's row copied out, the
+// liveRound is what one of the live loop's rounds reads and makes of the fleet: every agent's row copied out, the
 // interactions, and the state and Persona Link's summary built from them.
 type liveRound struct {
 	rows      []proto.Session
@@ -30,9 +31,9 @@ type liveRound struct {
 	json      string // state and attention, as they are told
 }
 
-func roundOf(t *testing.T, agents []fleetInput, ixs []proto.Interaction, told map[string]bool) liveRound {
+func roundOf(t *testing.T, agents []fleetlive.Input, ixs []proto.Interaction, told map[string]bool) liveRound {
 	t.Helper()
-	r := liveRound{ixs: ixs, told: told, state: buildFleetIn("en", agents, ixs), attention: linkAttention("en", agents, ixs, told)}
+	r := liveRound{ixs: ixs, told: told, state: fleetlive.BuildFleetIn("en", agents, ixs), attention: fleetlive.LinkAttention("en", agents, ixs, told)}
 	for _, a := range agents {
 		r.rows, r.machines, r.muted, r.started = append(r.rows, *a.Session), append(r.machines, a.Machine), append(r.muted, a.Muted), append(r.started, a.TurnStart)
 	}
@@ -80,9 +81,9 @@ func TestLiveRoundsOverKeptListsAreFreshRounds(t *testing.T) {
 	}
 	round := func(what string) {
 		t.Helper()
-		agents, ixs, told := s.fleetInputsInto(kept)
+		agents, ixs, told := s.fleetLive().FleetInputsInto(kept)
 		got := roundOf(t, agents, ixs, told)
-		agents, ixs, told = s.fleetInputs()
+		agents, ixs, told = s.fleetLive().FleetInputs()
 		want := roundOf(t, agents, ixs, told)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: over the kept lists\n%+v\nover new copies\n%+v", what, got, want)
@@ -176,8 +177,8 @@ func TestLiveRoundWithAMachineListedTwice(t *testing.T) {
 	s := New(Options{Hub: newFakeHub(), Logf: func(string, ...any) {}, Devices: d})
 	kept := map[string][]proto.Session{}
 	for range 3 {
-		agents, ixs, told := s.fleetInputsInto(kept)
-		fresh, fixs, ftold := s.fleetInputs()
+		agents, ixs, told := s.fleetLive().FleetInputsInto(kept)
+		fresh, fixs, ftold := s.fleetLive().FleetInputs()
 		if got, want := roundOf(t, agents, ixs, told), roundOf(t, fresh, fixs, ftold); !reflect.DeepEqual(got, want) || len(agents) != 6 {
 			t.Fatalf("over the kept list\n%+v\nover new copies\n%+v", got, want)
 		}
@@ -206,18 +207,18 @@ func liveFleet(tb testing.TB, machines, rows int) *Service {
 	return New(Options{Hub: newFakeHub(), Logf: func(string, ...any) {}, Devices: d})
 }
 
-// liveRoundOnce is one of liveLoop's rounds without the telling: the fleet read (over kept, nil: new copies) and the
-// state, the summary and the counts view built from it, over the needs-you arrays r kept from its last round, as
-// liveLoop's.
-func liveRoundOnce(s *Service, kept map[string][]proto.Session, r *fleetRound) (assistantwire.FleetState, link.Attention) {
-	var quiet []fleetInput
-	agents, ixs, told := s.fleetInputsForRound(kept, &quiet)
-	st := r.buildFleet("en", agents, ixs)
-	attention, _ := r.linkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
+// liveRoundOnce is one of the live loop's rounds without the telling: the fleet read (over kept, nil: new copies) and
+// the state, the summary and the counts view built from it, over the needs-you arrays r kept from its last round, as
+// the live loop's.
+func liveRoundOnce(s *Service, kept map[string][]proto.Session, r *fleetlive.FleetRound) (assistantwire.FleetState, link.Attention) {
+	var quiet []fleetlive.Input
+	agents, ixs, told := s.fleetLive().FleetInputsForRound(kept, &quiet)
+	st := r.BuildRound("en", agents, ixs)
+	attention, _ := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
 	return st, attention
 }
 
-// BenchmarkLiveRound: one of liveLoop's rounds over 10 computers of 50 sessions, with new copies of the lists
+// BenchmarkLiveRound: one of the live loop's rounds over 10 computers of 50 sessions, with new copies of the lists
 // (way=fresh, how every round was) and over the lists the last round kept (way=kept). Compare the two with
 // `benchstat -col /way`.
 func BenchmarkLiveRound(b *testing.B) {
@@ -228,7 +229,7 @@ func BenchmarkLiveRound(b *testing.B) {
 			if way == "kept" {
 				kept = map[string][]proto.Session{}
 			}
-			var r fleetRound
+			var r fleetlive.FleetRound
 			if st, _ := liveRoundOnce(s, kept, &r); st.Working != 10 {
 				b.Fatalf("the fleet: %+v", st)
 			}
@@ -256,12 +257,12 @@ func TestLiveRoundsOverKeptListsFoldChildren(t *testing.T) {
 		s.fleet.foldMu.Lock()
 		s.fleet.folds = nil
 		s.fleet.foldMu.Unlock()
-		agents, ixs, told := s.fleetInputsInto(kept)
+		agents, ixs, told := s.fleetLive().FleetInputsInto(kept)
 		got := roundOf(t, agents, ixs, told)
 		s.fleet.foldMu.Lock()
 		keptFold := s.fleet.folds["mac"]
 		s.fleet.foldMu.Unlock()
-		fresh, fixs, ftold := s.fleetInputs()
+		fresh, fixs, ftold := s.fleetLive().FleetInputs()
 		want := roundOf(t, fresh, fixs, ftold)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("round %d: over the kept list\n%+v\nover new copies\n%+v", i, got, want)

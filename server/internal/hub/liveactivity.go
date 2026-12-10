@@ -328,8 +328,8 @@ func (la *liveActivities) snapshot() FleetState {
 	return st
 }
 
-// The activity's content and numbers are the manager's (assistant/fleet_live.go): the hub gives each device its part
-// and pushes it.
+// The activity's content and numbers are the manager's (assistant/fleetlive/fleet_live.go): the hub gives each device
+// its part and pushes it.
 type (
 	FleetState    = assistantwire.FleetState
 	FleetLook     = assistantwire.FleetLook

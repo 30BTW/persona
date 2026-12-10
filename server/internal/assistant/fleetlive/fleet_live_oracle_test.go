@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package fleetlive
 
 import (
 	"bytes"
@@ -17,13 +15,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// The fleet as it was worked out before fleetInput held a pointer to its session and the items were made only for
-// what is shown (BenchmarkFleetSnapshot): kept here as the oracle the random fleets below are checked against.
+// The fleet as it was worked out before Input held a pointer to its session and the items were made only for what is
+// shown (the root's BenchmarkFleetSnapshot): kept here as the oracle the random fleets below are checked against.
 
 type oracleInput struct {
 	Machine   string
@@ -75,15 +75,15 @@ func oracleNeedsYou(agents []oracleInput, ixs []proto.Interaction, counts func(o
 
 func oracleLiveCounts(a oracleInput) bool { return !a.Session.IsCodexSubagent() && !a.Muted }
 
-func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interaction) FleetState {
-	var st FleetState
-	var needs, working, unread []FleetItem
+func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interaction) assistantwire.FleetState {
+	var st assistantwire.FleetState
+	var needs, working, unread []assistantwire.FleetItem
 	asked := map[string]bool{}
 	for _, n := range oracleNeedsYou(agents, ixs, oracleLiveCounts, cardStands) {
 		sess := n.agent.Session
 		key := sess.MachineID + "/" + sess.SessionID
 		asked[key] = true
-		item := FleetItem{
+		item := assistantwire.FleetItem{
 			ID:     assistantwire.FleetItemID(key),
 			Title:  agentTitle(&sess, fleetTitleMax),
 			Place:  agentPlace(n.agent.Machine, &sess, fleetPlaceMax),
@@ -91,14 +91,14 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			Detail: i18n.T(l, "hub-liveactivity.screen"),
 		}
 		if ix := n.card; ix != nil {
-			item.Kind, item.Detail = assistantwire.FleetItemKind(ix.Kind), clip(oneLine(interactionDetail(l, *ix)), fleetDetailMax)
+			item.Kind, item.Detail = assistantwire.FleetItemKind(ix.Kind), textfmt.Clip(textfmt.OneLine(interactionDetail(l, *ix)), fleetDetailMax)
 			item.Interaction, item.Since = ix.ID, unixSeconds(ix.CreatedAt)
 			if !ix.CreatedAt.IsZero() {
 				item.InteractionCreatedAt = ix.CreatedAt.UTC().Format(time.RFC3339Nano)
 			}
 			// #12982: no buttons for a permission without a summary or a plan without a title.
 			blind := ix.Kind == proto.IxPermission && strings.TrimSpace(ix.Summary) == "" ||
-				ix.Kind == proto.IxPlan && strings.TrimSpace(planTitle(ix.Plan)) == ""
+				ix.Kind == proto.IxPlan && strings.TrimSpace(textfmt.PlanTitle(ix.Plan)) == ""
 			if len(ix.Fields) > 0 || blind {
 				item.Interaction = ""
 				item.InteractionCreatedAt = ""
@@ -133,7 +133,7 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			if since.IsZero() {
 				since = sess.UpdatedAt
 			}
-			it := FleetItem{
+			it := assistantwire.FleetItem{
 				ID:    assistantwire.FleetItemID(key),
 				Title: agentTitle(&sess, fleetTitleMax),
 				Place: agentPlace(a.Machine, &sess, fleetPlaceMax),
@@ -149,12 +149,12 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			if sess.Assistant || sess.Loop != nil {
 				continue
 			}
-			unread = append(unread, FleetItem{
+			unread = append(unread, assistantwire.FleetItem{
 				ID:     assistantwire.FleetItemID(key),
 				Title:  agentTitle(&sess, fleetTitleMax),
 				Place:  agentPlace(a.Machine, &sess, fleetPlaceMax),
 				Kind:   assistantwire.FleetItemKindUnread,
-				Detail: clip(oneLine(firstLine(sess.LastText)), fleetDetailMax),
+				Detail: textfmt.Clip(textfmt.OneLine(textfmt.FirstLine(sess.LastText)), fleetDetailMax),
 				Since:  unixSeconds(sess.UpdatedAt),
 			})
 		}
@@ -173,7 +173,7 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 	if len(working) > 0 {
 		st.WorkingSince = working[0].Since
 	}
-	st.Items = append(append(append([]FleetItem{}, needs...), working...), unread...)
+	st.Items = append(append(append([]assistantwire.FleetItem{}, needs...), working...), unread...)
 	if len(st.Items) > fleetMaxItems {
 		st.Items = st.Items[:fleetMaxItems]
 	}
@@ -213,9 +213,9 @@ func oracleLinkAttention(l i18n.Lang, agents []oracleInput, ixs []proto.Interact
 		sess := n.agent.Session
 		it := link.AttentionItem{MachineID: sess.MachineID, SessionID: sess.SessionID, Title: fit(agentTitle(&sess, linkTextMax), linkTextMax),
 			Place: fit(agentPlace(n.agent.Machine, &sess, linkTextMax), linkTextMax), Kind: proto.IxScreen,
-			Detail: i18n.T(l, "hub-liveactivity.screen"), Muted: n.agent.Muted, Route: sessionPath(sess.MachineID, sess.SessionID, false)}
+			Detail: i18n.T(l, "hub-liveactivity.screen"), Muted: n.agent.Muted, Route: deeplink.Session(sess.MachineID, sess.SessionID)}
 		if ix := n.card; ix != nil {
-			it.Kind, it.Detail, it.InteractionID = ix.Kind, fit(oneLine(interactionDetail(l, *ix)), linkDetailMax), ix.ID
+			it.Kind, it.Detail, it.InteractionID = ix.Kind, fit(textfmt.OneLine(interactionDetail(l, *ix)), linkDetailMax), ix.ID
 		}
 		if since := oracleWaitingSince(n); !since.IsZero() {
 			it.Since = since.UTC().Truncate(time.Second).Format(time.RFC3339)
@@ -238,7 +238,7 @@ func oracleWaitingSince(n oracleNeeder) time.Time {
 
 // randomFleet is a fleet of a few machines whose agents are in every state the fleet tells apart, with cards on some
 // of them (and on agents it does not list), some told, some delegating.
-func randomFleet(rng *rand.Rand) ([]fleetInput, []proto.Interaction, map[string]bool) {
+func randomFleet(rng *rand.Rand) ([]Input, []proto.Interaction, map[string]bool) {
 	base := time.Unix(1700000000, 0)
 	at := func() time.Time {
 		if rng.IntN(8) == 0 {
@@ -247,7 +247,7 @@ func randomFleet(rng *rand.Rand) ([]fleetInput, []proto.Interaction, map[string]
 		return base.Add(time.Duration(rng.IntN(40)) * time.Second) // ties on purpose: the sorts must stay stable
 	}
 	pick := func(s ...string) string { return s[rng.IntN(len(s))] }
-	var agents []fleetInput
+	var agents []Input
 	for m := range 1 + rng.IntN(3) {
 		mid := fmt.Sprintf("m%d", m)
 		for i := range rng.IntN(12) + rng.IntN(2)*rng.IntN(60) { // past Persona Link's cap now and then
@@ -274,7 +274,7 @@ func randomFleet(rng *rand.Rand) ([]fleetInput, []proto.Interaction, map[string]
 					s.Background = append(s.Background, proto.BackgroundTask{})
 				}
 			}
-			agents = append(agents, fleetInput{Machine: pick("Mac", "Box"), Session: s, Muted: rng.IntN(6) == 0, TurnStart: at()})
+			agents = append(agents, Input{Machine: pick("Mac", "Box"), Session: s, Muted: rng.IntN(6) == 0, TurnStart: at()})
 		}
 	}
 	var ixs []proto.Interaction
@@ -311,7 +311,7 @@ func TestFleetMatchesOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	for round := range 1500 {
 		agents, ixs, told := randomFleet(rng)
-		agents = slices.DeleteFunc(agents, func(a fleetInput) bool { return fleetcountadapt.Visibility(a.Session).LeftOut() })
+		agents = slices.DeleteFunc(agents, func(a Input) bool { return fleetcountadapt.Visibility(a.Session).LeftOut() })
 		old := make([]oracleInput, len(agents))
 		for i, a := range agents {
 			old[i] = oracleInput{Machine: a.Machine, Session: *a.Session, Muted: a.Muted, TurnStart: a.TurnStart}
@@ -335,7 +335,7 @@ func TestFleetMatchesOracle(t *testing.T) {
 func cardStands(ix proto.Interaction) bool { return ix.Kind != proto.IxElicitation }
 
 func agentTitle(sess *proto.Session, n int) string {
-	return fleetview.AgentTitle(sessionTitle(sess), n)
+	return fleetview.AgentTitle(SessionTitle(sess), n)
 }
 
 var (

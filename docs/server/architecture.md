@@ -1780,6 +1780,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   and `profile.go` (Settings v2) compile unchanged through one-line forwarders under the names they call. The root's
   integration tests of the feed stay in the root while they read it through a `Service`; the component's own tests run
   on a `platformtest.FakeBase`.
+- **The fleet's live content** is `assistant/fleetlive` (#7891): the "Fleet" Live Activity's content and the island's
+  numbers the manager tells the hub, Persona Link's "Needs you" summary it hands the devices, and the counts view's
+  fill of the same agents and cards, worked out by one loop. `fleet_live.go` and `fleet_attention.go` moved with the
+  codemod (`server/scripts/assistant_extract/fleetlive.map` has the replay command). What was told the hub last and
+  the round the summary reuses are the component's; the root reaches it through `s.fleetLive()`
+  (`fleetlive_wire.go`, with its `Host` over `platform.Base`), which makes it on first use through an atomic pointer in
+  the fleet's book, so the `Service` gains no field. The hub and the devices come in as ports, and the fleet as narrow
+  questions: its machines, their decorated lists, the mutes, the visible pending cards, the turns' starts and the
+  to-dos' counts. The counts view's and the trays' tellers stay in the root (`counts_view.go`), as does the session
+  lists' report (`fleet_snapshot.go`), which root files of #19908's lane read field by field; `task_close_work.go` and
+  `fleet_sessions.go` compile unchanged through two one-line forwarders in the wire file. The root's integration tests
+  run the live content through a whole `Service` and reach it through `hooks.go`; the builds' and the summary's own
+  tests and the oracle, which need no root production code, are the component's.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

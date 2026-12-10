@@ -256,7 +256,7 @@ func TestPublishedStateMarksIgnoreReads(t *testing.T) {
 	}{
 		{"decoratedInto", func(_ *testing.T, s *Service) ([]proto.Session, error) {
 			kept := map[string][]proto.Session{machine: make([]proto.Session, 0, 2)}
-			s.fleetInputsInto(kept)
+			s.fleetLive().FleetInputsInto(kept)
 			return kept[machine], nil
 		}},
 		{"decorated", func(_ *testing.T, s *Service) ([]proto.Session, error) {

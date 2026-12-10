@@ -154,6 +154,11 @@ var movedClusters = []struct {
 	// profile.go call) is the root's side and matches neither prefix; the root's integration tests keep their files'
 	// names.
 	{"assistant", "assistant/feed", []string{"feed_scope", "feed_pagination"}, nil},
+	// The fleet's live content (#7891): the Live Activity's content and the island's numbers, Persona Link's "Needs
+	// you" summary and the counts view's fill of the same agents. fleetlive_wire.go (the Host, the book of the counts
+	// view and the trays, and the forwarders task_close_work.go and fleet_sessions.go call) and fleet_snapshot.go (the
+	// session lists' report) stay in the root and match neither prefix; the root's integration tests keep their names.
+	{"assistant", "assistant/fleetlive", []string{"fleet_live", "fleet_attention"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

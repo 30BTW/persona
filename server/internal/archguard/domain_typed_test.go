@@ -44,7 +44,7 @@ var typedRules = map[string]typedRule{
 	"typed-discard": {
 		"an outcome or a failure dropped is a failure nobody handles",
 		"unpack it (outcome.Unpack) and act on the failure, or log it through the adapter's Log",
-		"server/internal/assistant/fleet_live.go (fill)",
+		"server/internal/assistant/fleetlive/fleet_live.go (fill)",
 	},
 	"typed-codec": {
 		"fmt, log, slog, json, templates, and custom loggers or any-typed sinks read a value's unexported fields through reflection, a getter by another name",

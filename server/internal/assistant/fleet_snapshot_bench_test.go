@@ -9,13 +9,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// BenchmarkFleetSnapshot: the live fleet the assistant computes after every session change (fleet_live.go), for one
-// machine listing 300 sessions.
+// BenchmarkFleetSnapshot: the live fleet the assistant computes after every session change
+// (internal/assistant/fleetlive), for one machine listing 300 sessions.
 func BenchmarkFleetSnapshot(b *testing.B) {
 	s := fleetOf300(b.Logf)
 	b.ReportAllocs()
 	for b.Loop() {
-		s.fleetSnapshot()
+		s.fleetLive().FleetSnapshot()
 	}
 }
 
@@ -29,7 +29,7 @@ func TestFleetSnapshotMutedSpace(t *testing.T) {
 		{SessionID: "s2", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p2", SpaceName: "app"},
 		{SessionID: "s3", Cwd: "/code/web", Agent: "claude", Status: proto.StatusWorking, PaneID: "p3", SpaceName: "web"},
 	})
-	st := ft.s.fleetSnapshot()
+	st := ft.s.fleetLive().FleetSnapshot()
 	var ids []string
 	for _, it := range st.Items {
 		ids = append(ids, string(it.ID))

@@ -224,7 +224,7 @@
       "shown_on": "Persona Link's Needs you summary",
       "count": ["agents_needs_you"],
       "scope": "manager",
-      "code": [{"file": "server/internal/assistant/fleet_attention.go", "symbol": "linkAttention"}],
+      "code": [{"file": "server/internal/assistant/fleetlive/fleet_attention.go", "symbol": "linkAttention"}],
       "tests": [{"file": "server/internal/assistant/fleet_attention_test.go", "symbol": "TestLinkAttentionFollowsTheSharedFixtures"}],
       "status": "differs",
       "decisions": ["D3", "D1", "D11"],

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -283,12 +284,12 @@ func TestBlockedDirectoryOlderNodeFallsBackToHide(t *testing.T) {
 			t.Fatalf("agents_list state=%s: %s", state, got)
 		}
 	}
-	fleet := ft.s.fleetSnapshot()
+	fleet := ft.s.fleetLive().FleetSnapshot()
 	if fleet.NeedsYou != 0 || fleet.Unread != 0 || fleet.Working != 1 {
 		t.Fatalf("counts: %+v", fleet)
 	}
-	agents, ixs, told := ft.s.fleetInputs()
-	if got := linkAttention(i18n.Default, agents, ixs, told); got.NeedsYou != 0 {
+	agents, ixs, told := ft.s.fleetLive().FleetInputs()
+	if got := fleetlive.LinkAttention(i18n.Default, agents, ixs, told); got.NeedsYou != 0 {
 		t.Fatalf("needs-you: %+v", got)
 	}
 	if !ft.s.muted("mac", "bot-done") {

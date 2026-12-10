@@ -115,7 +115,7 @@ func TestAgentSessionArchiveActivityPermanentlyRestores(t *testing.T) {
 func TestFleetReadsPersistArchiveActivityRestore(t *testing.T) {
 	for name, read := range map[string]func(*Service){
 		"publish": func(s *Service) { s.publishList("mac") },
-		"live":    func(s *Service) { s.fleetInputsForRound(map[string][]proto.Session{}, nil) },
+		"live":    func(s *Service) { s.fleetLive().FleetInputsForRound(map[string][]proto.Session{}, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ft, rows := archiveTestService(t)

@@ -608,7 +608,7 @@ func (s *Service) fleetUpReset(ctx context.Context, resetSent bool) {
 	for _, m := range s.fleetMachines() {
 		s.publishSessions(m.ID)
 	}
-	s.liveChanged(true)
+	s.fleetLive().LiveChanged(true)
 }
 
 // FleetEvent takes the hub's fleet.* events.
@@ -652,7 +652,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		for _, m := range s.fleetMachines() {
 			s.publishSessions(m.ID)
 		}
-		s.liveChanged(false)
+		s.fleetLive().LiveChanged(false)
 	case assistantwire.EventPins:
 		var p assistantwire.FleetPins
 		if json.Unmarshal(params, &p) != nil || p.Pins == nil {

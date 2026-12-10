@@ -564,7 +564,7 @@ persona-link only relays the summary into its status: it shows nothing itself, a
 - `rev`: a hash of the rest; the same summary has the same `rev`, so sending it again changes nothing.
 
 **When it is sent**
-- The manager works it out in `liveLoop` from the Live Activity's inputs (woken by session lists, cards and mutes, at most every 100 ms, and every 15 seconds) and hands it on only when it changed.
+- The manager works it out in its live loop (`server/internal/assistant/fleetlive/fleet_live.go`) from the Live Activity's inputs (woken by session lists, cards and mutes, at most every 100 ms, and every 15 seconds) and hands it on only when it changed.
   The Live Activity's own count does not change: it leaves muted agents out and counts questions the assistant is still deciding on.
 - Active mode: to a link whose hello listed `features: ["attention"]`, once right after `endpoints`, then on every change.
 - Passive mode: `POST /api/v1/connector/attention` to a connector whose `info` listed `attention`, on every change; and again after an `info` read whose `attention_rev` is not the summary's
