@@ -2198,6 +2198,14 @@ argue the model round in the inbox prompt (#5965). Things that cost time while m
 - The plugin API types are written per Claude Code build (`plugin-authoring` skill, `types/claude-code.d.ts`); read the
   build you test against, not an older copy.
 
+## A missing launcher is not a failed shell (2026-12-10, #29066)
+
+Exit status 127 alone cannot distinguish an undefined launcher from a startup file that exits or a launcher whose
+child command is missing. Check `builtin command -v` inside the probe after shell startup: a completed negative lookup
+can return unseen, while startup and launcher exit errors must still refuse profile selection and Agent startup
+(#27960). Resume tests that expect a particular launcher must define it or use `knownProbes`; an undefined name is not
+proof of its agent type. Cover both bash and zsh, including rc-file exits and failures inside a defined launcher.
+
 ## A check before every message must not start a login shell (2026-11-16, #8947)
 
 The assistant's profile check (#4310) ran the launcher probe before every message. That probe is an interactive login

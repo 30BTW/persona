@@ -30,10 +30,8 @@ const probeMarker = "__PERSONA_LAUNCHER_PROBE__"
 const probeEnv = `__jp_env() { /usr/bin/env | while IFS= read -r __jp_line; do printf '%s\0' "$__jp_line"; done; }`
 const probeShellEnv = `printf '\n%s' '` + probeMarker + ` base '; __jp_env; printf '\n'`
 
-// errProbeUnseen is a launcher the stubs never saw start an agent: it reaches claude some way they cannot stand in for
-// (a function that runs a script of its own, which execs claude by its absolute path). Nothing is known about what it
-// sets, which is not the same as being broken: a send through it goes ahead as it did before the probe, the model
-// passed as --model (launcherModelCheck), and its page says what cannot be seen.
+// errProbeUnseen means a completed probe saw no agent: the launcher is undefined or never reached a stub.
+// It provides no evidence of the launcher's agent or profile; starts must not infer either from its name.
 var errProbeUnseen = errors.New("看不出这个启动器的网关和模型：它没有直接调用 claude / codex（比如经过别的脚本、按绝对路径启动），试运行时截不到；照常能用")
 
 // probeScript runs launcher `name` with the agents stubbed, unless the shell finds a file for it (PATH): a script runs
@@ -89,6 +87,8 @@ elif [ "$(type -t %[3]s 2>/dev/null)" = file ]; then
   __jp_file=$(type -P %[3]s 2>/dev/null)
 fi
 if [ -n "$__jp_file" ]; then printf '%%s\n' "%[1]s file $__jp_file"; exit 0; fi
+# Only a completed lookup can answer unseen; startup and launcher failures must keep their exit status.
+if ! builtin command -v %[3]s >/dev/null 2>&1; then exit 0; fi
 ( %[2]s ) </dev/null
 `, probeMarker, command, name, probeShellEnv)
 }

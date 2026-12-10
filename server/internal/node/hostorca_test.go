@@ -1162,6 +1162,7 @@ func TestOrcaPromptSubmitFails(t *testing.T) {
 // A message to a stopped agent is refused (#4754); the user's Resume (session.start) brings back a Claude session
 // whose pane is gone on Orca (#5548), and on Herdr App as herdr does (#2532).
 func TestNotRunningOnAnEngineWithoutResume(t *testing.T) {
+	knownProbes(t, "claude-gpt")
 	pid, exit := idleTerminalTestProcess(t)
 	n, o, procs := orcaSessionWithPID(t, pid)
 	n.claudeStart, n.claudeReady = 200*time.Millisecond, 200*time.Millisecond
@@ -1190,9 +1191,9 @@ func TestNotRunningOnAnEngineWithoutResume(t *testing.T) {
 		t.Fatalf("a message to a stopped agent: %v", err)
 	}
 	starts := orcaTypedStarts(o)
-	_, _ = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
+	_, err = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
 	if s := strings.Join(starts(), "\n"); !strings.Contains(s, "--resume "+sidA) || !strings.Contains(s, "claude-gpt") {
-		t.Fatalf("gone: not resumed with its launcher; calls %v", o.Trace())
+		t.Fatalf("gone: not resumed with its launcher; calls %v; start error: %v", o.Trace(), err)
 	}
 	const unknown = "0e000000-0000-4000-8000-0000000000ff" // no Claude transcript: not Orca's to resume
 	_, err = request(t, n, "session.send", map[string]any{"session_id": unknown, "text": "hello"})

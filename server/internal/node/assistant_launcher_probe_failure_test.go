@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,10 +16,12 @@ import (
 
 func TestAssistantLauncherProbeFailureClosesStart(t *testing.T) {
 	t.Setenv("SHELL", "/bin/zsh")
-	for _, tc := range []struct{ name, body, cause string }{
-		{"exit", "return 23", "exit status 23"},
-		{"timeout", "sleep 30", "context deadline exceeded"},
-		{"unseen", "return 0", ""},
+	for _, tc := range []struct{ name, rc, cause string }{
+		{"exit", "function probe_failure { return 23; }", "exit status 23"},
+		{"exit 127", "function probe_failure { return 127; }", "exit status 127"},
+		{"timeout", "function probe_failure { sleep 30; }", "context deadline exceeded"},
+		{"unseen", "function probe_failure { return 0; }", ""},
+		{"undefined", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
@@ -28,7 +32,7 @@ func TestAssistantLauncherProbeFailureClosesStart(t *testing.T) {
 				launcherProbeTimeout = 100 * time.Millisecond
 			}
 			t.Cleanup(func() { launcherProbeTimeout = old })
-			writeFile(t, filepath.Join(n.home, ".zshrc"), "function probe_failure { "+tc.body+"; }\n")
+			writeFile(t, filepath.Join(n.home, ".zshrc"), tc.rc+"\n")
 			settleFile(t, filepath.Join(n.home, ".zshrc"))
 			refused := func(err error) {
 				t.Helper()
@@ -165,6 +169,59 @@ func TestLauncherProbeFailureIsNotCached(t *testing.T) {
 	id := sendFirst(t, f, map[string]any{"launcher": "probe_failure", "cwd": filepath.Join(n.dir, "assistant"), "text": "hello", "model_fingerprint": "probe-test"})
 	if st, _ := n.state.get(id); st.ConfigDir != want {
 		t.Fatalf("successful empty profile started in %q, want %q", st.ConfigDir, want)
+	}
+}
+
+func TestLauncherProbeMissingCommandAndShellFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell exit status contract")
+	}
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skip("no " + shell)
+			}
+			bin := t.TempDir()
+			if err := os.Symlink(path, filepath.Join(bin, shell)); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			t.Setenv("SHELL", path)
+			shellLaunchers(t, "probe_missing")
+			for _, tc := range []struct {
+				name, rc string
+				status   int
+			}{
+				{"undefined", "", 0},
+				{"unobserved", "function probe_missing { return 0; }", 0},
+				{"startup exit", "exit 127", 127},
+				{"launcher exit", "function probe_missing { return 127; }", 127},
+				{"missing child", "function probe_missing { probe_missing_child; }", 127},
+				{"other failure", "function probe_missing { return 23; }", 23},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					home := t.TempDir()
+					t.Setenv("HOME", home)
+					t.Setenv("ZDOTDIR", home)
+					for _, rc := range []string{".bashrc", ".zshrc"} {
+						writeFile(t, filepath.Join(home, rc), tc.rc+"\n")
+					}
+					n := &Node{home: home}
+					_, err := n.launcherProbe(t.Context(), "probe_missing")
+					if tc.status == 0 {
+						if !errors.Is(err, errProbeUnseen) {
+							t.Fatalf("completed probe = %v, want errProbeUnseen", err)
+						}
+						return
+					}
+					var exit *exec.ExitError
+					if errors.Is(err, errProbeUnseen) || !errors.As(err, &exit) || exit.ExitCode() != tc.status {
+						t.Fatalf("failed probe = %v, want exit status %d", err, tc.status)
+					}
+				})
+			}
+		})
 	}
 }
 
