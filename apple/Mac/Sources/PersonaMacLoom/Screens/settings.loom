@@ -6,6 +6,8 @@ import app
 state settings = ["launchAtLogin": false, "island": false, "notifications": true, "closeToMenuBar": true, "dictation": false,
                   "dictationPaste": true, "dictationKey": "rightOption", "dictationLanguage": "auto", "hub": "", "device": ""]
 state permissions = ["microphone": "", "speech": "", "accessibility": false]
+state placements = ["status": "loading", "visibility": "pinned", "hasOverride": false, "canRetry": false, "feedback": ""]
+let placementChoices = ["pinned", "more", "hidden"]
 let dictationKeys = ["rightOption", "rightCommand", "function"]
 let dictationLanguages = ["auto", "en-US", "zh-CN", "ja-JP"]
 state error = ""
@@ -37,6 +39,14 @@ exclusive on change(name, value) {
         error = str(err)
     }
 }
+
+exclusive on editPlacement(choice) {
+    if placements.status == "ready" || (choice == "retry" && placements.canRetry) {
+        let result = await app.editTerminalPlacement(choice)
+    }
+}
+
+func placementStatus() = placements.status == "ready" ? placements.feedback : placements.status
 
 exclusive on signOut() {
     try {
@@ -88,6 +98,31 @@ ZStack {
                     SwitchRow(title: l10n("Settings.CloseToMenuBar"), subtitle: l10n("Settings.CloseToMenuBarNote"), on: settings.closeToMenuBar == true, name: "closeToMenuBar")
                     SwitchRow(title: l10n("Settings.Notifications"), on: settings.notifications == true, name: "notifications")
                     SwitchRow(title: l10n("Settings.Island"), subtitle: l10n("Settings.IslandNote"), on: settings.island == true, name: "island")
+                }
+                SectionTitle(text: l10n("Layout.Title"))
+                Card {
+                    HStack(spacing: 10) {
+                        Text(l10n("Layout.Terminal")).grow()
+                        Segments(titles: [l10n("Layout.pinned"), l10n("Layout.more"), l10n("Layout.hidden")],
+                                 selected: indexOf(placementChoices, placements.visibility))
+                            .onChange { emit("editPlacement", placementChoices[newValue]) }
+                            .disabled(placements.status != "ready").accessibilityLabel(l10n("Layout.Terminal"))
+                            .frame(width: 300).id("terminal-placement")
+                    }.padding(h: 14, v: 8)
+                    HStack(spacing: 10) {
+                        Text(l10n("Layout.Scope")).font(.caption).color(.secondary).grow()
+                        Button(l10n("Layout.Restore")) { emit("editPlacement", "restore") }
+                            .disabled(placements.status != "ready" || !placements.hasOverride).id("restore-placement")
+                    }.padding(h: 14, v: 8)
+                    if placementStatus() != "" {
+                        Row(title: l10n("Layout.\(placementStatus())")).id("placement-status")
+                    }
+                    if placements.canRetry {
+                        HStack {
+                            Spacer()
+                            Button(l10n("Layout.Retry")) { emit("editPlacement", "retry") }.id("retry-placement")
+                        }.padding(h: 14, v: 8)
+                    }
                 }
                 SectionTitle(text: l10n("Dictation.Section"))
                 Card {

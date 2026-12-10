@@ -46,3 +46,29 @@ test "grant asks for that permission" {
     expectCall("app.requestDictationPermission", args: ["accessibility"])
     expect(element("granted-accessibility").exists)
 }
+
+test "edits Terminal and restores only a saved override" {
+    handle("appear")
+    advance(20)
+    expect(!element("terminal-placement").disabled && element("restore-placement").disabled)
+    select("terminal-placement", 1)
+    advance(20)
+    expectCall("app.editTerminalPlacement", args: ["more"], count: 1)
+    expect(state("placements").visibility == "pinned")
+    set(placements: ["status": "ready", "visibility": "more", "hasOverride": true, "canRetry": false, "feedback": ""])
+    tap("restore-placement")
+    advance(20)
+    expectCall("app.editTerminalPlacement", args: ["restore"], count: 1)
+}
+
+test "legacy and unavailable layouts explain why their controls are disabled" {
+    set(placements: ["status": "legacyHub", "visibility": "pinned", "hasOverride": false, "canRetry": false, "feedback": ""])
+    expect(element("terminal-placement").disabled && element("placement-status").exists)
+    handle("editPlacement", args: ["hidden"])
+    expectCall("app.editTerminalPlacement", count: 0)
+    set(placements: ["status": "unavailable", "visibility": "more", "hasOverride": true, "canRetry": true, "feedback": ""])
+    expect(element("restore-placement").disabled && element("retry-placement").exists)
+    tap("retry-placement")
+    advance(20)
+    expectCall("app.editTerminalPlacement", args: ["retry"], count: 1)
+}

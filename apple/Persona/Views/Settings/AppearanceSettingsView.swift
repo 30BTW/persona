@@ -63,6 +63,11 @@ struct AppearanceSection: View {
                 }
                 .settingsListRow(SettingsPage.layout)
                 .accessibilityIdentifier("settings-layout-page")
+                NavigationLink(value: SettingsPage.conversationLayout) {
+                    SettingsRow(title: String(localized: "Conversation Layout"), symbol: Theme.Icon.terminal, tint: Theme.Hue.orange, look: .oneLine)
+                }
+                .settingsListRow(SettingsPage.conversationLayout)
+                .accessibilityIdentifier("settings-conversation-layout")
                 #endif
                 NavigationLink(value: SettingsPage.colorScheme) {
                     SettingsRow(title: String(localized: "Light & Dark"), symbol: Theme.Icon.colorScheme, tint: Theme.Hue.indigo,

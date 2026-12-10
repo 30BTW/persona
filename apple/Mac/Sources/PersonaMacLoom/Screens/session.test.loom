@@ -64,17 +64,22 @@ test "watches the open session's live items" {
     expectCall("hub.watch", args: ["laptop", "s-1"], count: 1)
 }
 
-test "only an explicit placement hides the optional Terminal shortcut" {
+test "Terminal stays native in the toolbar or its More menu" {
     set(params: ["mid": "laptop", "sid": "s-1"])
     handle("appear")
     advance(20)
     expect(element("terminal").exists && element("web").exists)
     tap("terminal")
     expectCall("app.open", args: ["/terminal/laptop/s-1"], count: 1)
-    set(showsTerminal: false)
+    set(terminalPlacement: "more")
+    expect(!element("terminal").exists && element("session-more").exists)
+    tap("session-more")
+    expectCall("app.openTerminalMenu", args: ["/terminal/laptop/s-1"], count: 1)
+    set(terminalPlacement: "hidden")
     expect(!element("terminal").exists)
+    expect(!element("session-more").exists)
     expect(element("web").exists && element("composer").exists && element("allow-p1").exists)
-    set(showsTerminal: true)
+    set(terminalPlacement: "pinned")
     expect(element("terminal").exists)
 }
 

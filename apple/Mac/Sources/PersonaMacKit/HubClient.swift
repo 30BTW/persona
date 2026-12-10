@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// What a hub call came to when it did not succeed, in the terms the screens show.
 public enum HubError: Error, Equatable, Sendable {
@@ -133,6 +134,15 @@ public final class HubClient {
     }
 
     public func get(_ path: String) async throws -> Data { try await call(.get, path) }
+
+    public func placements(_ patch: UIPlacementPatch? = nil) async throws -> Data {
+        do {
+            let body = try patch.map { try JSON.encoder.encode($0) }
+            return try await call(patch == nil ? .get : .patch, UIPlacementHello.path, body: body)
+        } catch let HubError.http(status, code, _) {
+            throw UIPlacementReader.HTTPFailure(status: status, code: code)
+        }
+    }
 
     public func post(_ path: String, json: [String: Any]) async throws -> Data {
         try await call(.post, path, body: try JSONSerialization.data(withJSONObject: json))

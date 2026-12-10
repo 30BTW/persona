@@ -3,6 +3,13 @@ import PersonaWire
 import Testing
 
 struct ConversationHeaderPlacementTests {
+    @Test func anUnacceptedLayoutUsesTheExistingNativePlacement() {
+        let terminal = ConversationHeaderPlacement.terminal
+        #expect(terminal.visibility(in: nil, on: .iPhone) == .more)
+        #expect(terminal.visibility(in: nil, on: .iPad) == .more)
+        #expect(terminal.visibility(in: nil, on: .mac) == .pinned)
+    }
+
     @Test func onlyAcceptedVisibilityCanHideTheRegisteredTerminal() throws {
         let action = ConversationHeaderPlacement.terminal
         let region = ConversationHeaderPlacement.region

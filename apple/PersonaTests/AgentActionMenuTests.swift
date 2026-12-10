@@ -67,7 +67,7 @@ import PersonaWire
     @Test func aHeaderPlacementOnlyRemovesTheTerminalShortcut() throws {
         let s = try session()
         let normal = AgentActionFacts(session: s, terminalResume: .available)
-        let hidden = AgentActionFacts(session: s, terminalResume: .available, showsTerminal: false)
+        let hidden = AgentActionFacts(session: s, terminalResume: .available, terminalPlacement: .hidden)
         let normalIDs = normal.items.map(\.id)
         let hiddenIDs = hidden.items.map(\.id)
         let expected = normalIDs.filter { $0 != .terminal }
@@ -183,6 +183,19 @@ import PersonaWire
         #expect(!ended.top.contains { $0.id == .interrupt }, "an ended Agent has nothing to interrupt")
         #expect(ended.last?.id == .delete)
         #expect(!ended.more.contains { $0.id == .delete || $0.id == .close })
+    }
+
+    @Test func pinningTerminalUsesRoomWithoutMovingProtectedActions() throws {
+        let s = try session("unread", status: "idle")
+        let chat = AgentActionFacts(session: s, terminalPlacement: .pinned, autoRename: true).layout
+        #expect(chat.top.contains { $0.id == .terminal })
+        #expect(chat.more.contains { $0.id == .autoRename })
+        #expect(chat.last?.id == .close)
+
+        let full = AgentActionFacts(session: s, currentPane: .files, terminalPlacement: .pinned).layout
+        #expect(full.top.map(\.id) == [.backToChat, .interrupt, .markSeen, .rename, .pin])
+        #expect(full.more.contains { $0.id == .terminal })
+        #expect(full.topLevelCount == AgentActionLayout.topLimit)
     }
 
     @Test func bothEntryPointsConstructTheIdenticalView() throws {

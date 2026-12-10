@@ -3,7 +3,7 @@ import LoomCore
 import PersonaMacKit
 import ServiceManagement
 
-/// This Mac's own preferences (everything the hub does not keep). Hub-side settings stay in the web settings page.
+/// Preferences stored locally on this Mac.
 final class MacSettings {
     private let defaults = UserDefaults.standard
     var onChange: ((String) -> Void)?

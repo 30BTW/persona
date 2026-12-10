@@ -300,6 +300,7 @@
     },
     "app.openWeb": null,
     "app.open": null,
+    "app.openTerminalMenu": null,
     "hub.watch": null
   },
   "scenarios": {

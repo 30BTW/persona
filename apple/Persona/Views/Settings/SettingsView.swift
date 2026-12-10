@@ -368,6 +368,7 @@ struct SettingsView: View {
         }
         else if d.string(forKey: "openKnowledgeSelection") != nil { p.append(SettingsPage.knowledgeSelection) } // (rule | chat | doc: with that sheet)
         else if d.string(forKey: "openAppearance") == "layout" { p.append(SettingsPage.layout) } // Layout (#2530)
+        else if d.string(forKey: "openAppearance") == "conversationLayout" { p.append(SettingsPage.conversationLayout) }
         else if d.string(forKey: "openAppearance") == "navigation" { p.append(SettingsPage.navigation) } // Navigation (#6332)
         else if d.string(forKey: "openAppearance") == "sidebarPages" { p.append(SettingsPage.navigation); p.append(SettingsPage.sidebarPages) } // Sidebar Pages (#23392)
         else if d.string(forKey: "openAppearance") == "language" { p.append(SettingsPage.language) } // Language and dictation (#5005)
@@ -436,6 +437,7 @@ enum SettingsPage: Hashable {
     case agentFollowUp
     /// Settings › Appearance › Layout (#2530): how the Agents list draws its agents.
     case layout
+    case conversationLayout
     /// Settings › Appearance › Navigation (#6332): Separate or Sidebar (`NavigationLayout`).
     case navigation
     /// Settings › Appearance › Sidebar › Sidebar Pages (#23392): cross-device sidebar page order and visibility.
@@ -562,6 +564,7 @@ private struct SettingsDestinations: ViewModifier {
         case .language: LanguageSettingsPage()
         #if os(iOS)
         case .layout: LayoutSettingsPage()
+        case .conversationLayout: ConversationLayoutSettingsPage()
         case .navigation: NavigationSettingsPage()
         case .sidebarPages:
             #if canImport(PersonaNavigationSchedules)
@@ -572,6 +575,7 @@ private struct SettingsDestinations: ViewModifier {
         case .knowledgeSelection: KnowledgeSelectionView()
         #else
         case .layout: EmptyView()
+        case .conversationLayout: EmptyView()
         case .navigation: EmptyView()
         case .sidebarPages: EmptyView()
         case .knowledgeSelection: EmptyView()

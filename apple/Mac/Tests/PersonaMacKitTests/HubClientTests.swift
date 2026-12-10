@@ -35,6 +35,28 @@ final class HubClientTests: XCTestCase {
         XCTAssertTrue(MacClientFeatures.socket.contains(UIPlacementHello.feature))
     }
 
+    func testPlacementPatchSendsTheNamedEnvelopeToThePublicOwner() async throws {
+        let transport = MockTransport([(409, #"{"code":"revision_conflict","reread":true}"#)])
+        let client = HubClient(base: URL(string: "https://hub.example.com")!, token: "t", transport: transport)
+        let owner = UIPlacementOwnerRef(kind: .hubPublic, hubScope: "example", managerId: UIPlacementManagerID("layout"))
+        let target = UIPlacementTarget(scope: UIPlacementScope("macos:regular"), regionId: UIPlacementRegionID("core/conversation.header"),
+                                       id: UIPlacementID("core/conversation.terminal"))
+        let patch = UIPlacementPatch(owner: owner, revision: UIPlacementRevision("rev"),
+                                     operations: [.setVisibility(.init(target: target, visibility: .more))])
+        do {
+            _ = try await client.placements(patch)
+            XCTFail("a rejected placement patch returned a receipt")
+        } catch {
+            XCTAssertTrue(error is UIPlacementReader.HTTPFailure)
+        }
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "PATCH")
+        XCTAssertEqual(request.url?.path, UIPlacementHello.path)
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Persona-Manager"))
+        let data = try XCTUnwrap(request.httpBody)
+        XCTAssertEqual(try JSON.decoder.decode(UIPlacementPatch.self, from: data), patch)
+    }
+
     func testOnlyAPIPathsAreAllowed() {
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions"))
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions/m/s/screen?lines=60"))

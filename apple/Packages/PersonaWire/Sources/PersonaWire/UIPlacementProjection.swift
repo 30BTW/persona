@@ -18,6 +18,10 @@ public enum AppleUIPlacementScope: String, CaseIterable, Sendable {
     fileprivate func implements(_ entry: UIPlacementEntry) -> Bool {
         entry.binding?.hosts.contains(host) == true
     }
+
+    fileprivate func buckets(_ sheet: [UIPlacementBucket], in region: UIPlacementRegionID) -> [UIPlacementBucket] {
+        layers.compactMap { layer in sheet.first { $0.scope == layer && $0.regionId == region } }
+    }
 }
 
 /// What the native host has registered for a region. Open IDs on the wire cannot create native controls.
@@ -48,12 +52,8 @@ public struct UIPlacementProjection: Equatable, Sendable {
 
     public init(layout: UIPlacementLayout, recommendation: UIPlacementRecommendation,
                 scope: AppleUIPlacementScope, region: UIPlacementRegion) {
-        func layers(_ sheet: [UIPlacementBucket]) -> [UIPlacementBucket] {
-            scope.layers.compactMap { layer in sheet.first { $0.scope == layer && $0.regionId == region.id } }
-        }
-
-        let accepted = layers(layout.baseline) + layers(layout.overrides)
-        let available = Set(Self.combine(layers(recommendation.baseline)).filter(scope.implements).map(\.id))
+        let accepted = scope.buckets(layout.baseline, in: region.id) + scope.buckets(layout.overrides, in: region.id)
+        let available = Set(Self.combine(scope.buckets(recommendation.baseline, in: region.id)).filter(scope.implements).map(\.id))
         entries = Self.combine(accepted).compactMap { entry in
             guard region.entries.contains(entry.id), available.contains(entry.id), scope.implements(entry),
                   let visibility = entry.visibility else { return nil }
@@ -62,6 +62,28 @@ public struct UIPlacementProjection: Equatable, Sendable {
         }
         limit = accepted.reversed().lazy.compactMap(\.limit).first
         variant = accepted.reversed().lazy.compactMap(\.variant).first(where: region.variants.contains)
+    }
+
+    struct EditEntry: Equatable, Sendable {
+        let requiresAdoption: Bool
+        let hasOverride: Bool
+    }
+
+    static func editEntries(layout: UIPlacementLayout, recommendation: UIPlacementRecommendation,
+                            scope: AppleUIPlacementScope, region: UIPlacementRegion) -> [UIPlacementID: EditEntry] {
+        let overrides = scope.buckets(layout.overrides, in: region.id)
+        let accepted = Set(combine(scope.buckets(layout.baseline, in: region.id) + overrides).filter(scope.implements).map(\.id))
+        let local = overrides.first { $0.scope.rawValue == scope.rawValue }?.entries ?? []
+        let available = combine(scope.buckets(recommendation.baseline, in: region.id))
+        var entries: [UIPlacementID: EditEntry] = [:]
+        for entry in available where region.entries.contains(entry.id) && scope.implements(entry) {
+            let visibility = local.first { $0.id == entry.id }?.visibility
+            if case .unknown? = visibility { continue }
+            let requiresAdoption = !accepted.contains(entry.id)
+            if requiresAdoption && recommendation.digest.isEmpty { continue }
+            entries[entry.id] = EditEntry(requiresAdoption: requiresAdoption, hasOverride: visibility != nil)
+        }
+        return entries
     }
 
     /// Match the shared placement spec: merge leaves, then permute only positions occupied by each order's IDs.

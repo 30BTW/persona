@@ -99,7 +99,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func show(route: AppRoute) {
         sidebarItem.isCollapsed = false
         var state = ["params": HostedScreen.params(route.params)]
-        if route.name == "session" { state["showsTerminal"] = .bool(controller.showsSessionTerminal) }
+        if route.name == "session" { state["terminalPlacement"] = .string(controller.sessionTerminalPlacement.rawValue) }
+        if route.name == "settings" { state["placements"] = controller.placementEditorValue() }
         guard let screen = HostedScreen.make(route.name, controller: controller, state: state) else {
             controller.openWeb(path: route.path)
             return
@@ -124,9 +125,28 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func deliver(type: String, event: Value) { current?.deliver(type: type, event: event) }
 
-    func sessionTerminalChanged(_ showsTerminal: Bool) {
+    func sessionTerminalChanged(_ placement: String) {
         guard current?.name == "session" else { return }
-        current?.set("showsTerminal", .bool(showsTerminal))
+        current?.set("terminalPlacement", .string(placement))
+    }
+
+    func placementEditorChanged(_ editor: Value) {
+        guard current?.name == "settings" else { return }
+        current?.set("placements", editor)
+    }
+
+    func openTerminalMenu(path: String) {
+        guard let view = current?.view, let button = view.element(id: "session-more") else { return }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: controller.l10n("Session.Terminal"), action: #selector(openTerminal(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = path
+        let anchor = view.rect(of: button)
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.minX, y: anchor.maxY), in: view)
+    }
+
+    @objc private func openTerminal(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String { controller.open(path: path) }
     }
 
     func linkChanged(_ name: String) { sidebar?.set("link", .string(name)) }

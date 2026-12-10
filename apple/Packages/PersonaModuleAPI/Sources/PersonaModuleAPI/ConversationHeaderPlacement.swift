@@ -7,11 +7,21 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
 
     public static let region = UIPlacementRegion(
         id: UIPlacementRegionID("core/conversation.header"),
-        entries: Set(allCases.map { UIPlacementID($0.rawValue) })
+        entries: Set(allCases.map(\.id))
     )
+
+    public var id: UIPlacementID { UIPlacementID(rawValue) }
 
     /// This slot controls whether its optional action is offered. Each host owns its native position and label.
     public func shows(in projection: UIPlacementProjection?) -> Bool {
-        projection?.entries.first { $0.id.rawValue == rawValue }?.visibility != .hidden
+        projection?.entries.first { $0.id == id }?.visibility != .hidden
+    }
+
+    public func visibility(in projection: UIPlacementProjection?, on scope: AppleUIPlacementScope) -> UIPlacementVisibility {
+        projection?.entries.first { $0.id == id }?.visibility ?? defaultVisibility(on: scope)
+    }
+
+    public func defaultVisibility(on scope: AppleUIPlacementScope) -> UIPlacementVisibility {
+        scope == .mac ? .pinned : .more
     }
 }

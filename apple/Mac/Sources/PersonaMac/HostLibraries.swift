@@ -34,6 +34,9 @@ final class HostLibraries {
         libs.implementAction("app.openWeb") { [weak self] args, _ in
             if let path = args.first?.asString { self?.controller?.openWeb(path: path) }
         }
+        libs.implementAction("app.openTerminalMenu") { [weak self] args, _ in
+            if let path = args.first?.asString { self?.controller?.window.openTerminalMenu(path: path) }
+        }
         libs.implementAction("app.openURL") { args, _ in
             guard let raw = args.first?.asString, let url = URL(string: raw),
                   let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
@@ -70,6 +73,13 @@ final class HostLibraries {
                 call.reply(controller.settingsValue())
             } catch {
                 call.fail(.string("http"))
+            }
+        }
+        libs.implementAsync("app.editTerminalPlacement") { [weak self] args, call in
+            guard let controller = self?.controller, let choice = args.first?.asString else { return call.fail(.string("http")) }
+            Task { @MainActor in
+                await controller.editTerminalPlacement(choice)
+                call.reply(.null)
             }
         }
         libs.implementAsync("app.dictationPermissions") { _, call in

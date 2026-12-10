@@ -651,6 +651,13 @@ this by changing a locale, allowing an address or rearranging the generated plis
 - `xcrun --show-sdk-build-version` reports the SDK's `System/Library/CoreServices/SystemVersion.plist`
   `ProductBuildVersion`; a copy of the Xcode SDKs on Linux holds the same file, so both key the same SDK the same way.
 
+## Static XCFramework headers in Xcode 27.2 (#28869)
+
+When PersonaCore and PersonaTerminalVT both unpack `Headers/module.modulemap` to the same simulator build products folder,
+Xcode fails with `Multiple commands produce …/include/module.modulemap` before compiling Swift. For local verification,
+placing the TerminalVT module map and C header together in `Headers/PersonaTerminalVTC` inside the generated framework
+lets both modules build. The XCFramework plist still points to `Headers`, and this does not change either static library.
+
 ## Resuming an interrupted TestFlight archive (#8890)
 
 A retained release worktree is not clean just because its source is unchanged: `release.sh` generates

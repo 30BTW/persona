@@ -4185,6 +4185,19 @@ done, not applicable, or deviated (with the reason). It is short on purpose. The
 - [ ] Review size: says whether the change is large or small (section 1.4); a large one has had a person look at its screenshots.
 - [ ] Performance (Apple clients): the review checklist in `docs/apple/performance.md` is pasted and marked; no new main-thread IO, expensive `@State` initial value or work in `body`, and a change to a hot path (chat list, composer, Agents list, pushes, launch, images) attaches before and after numbers.
 
+## Conversation layout on Apple (#28869)
+
+People who use Terminal from an Agent conversation can change where the shortcut appears. On iPhone and iPad,
+**Settings › Appearance & Navigation › Conversation Layout** uses the system's inline picker. **Move to More** is
+the default. **Show in Main Menu** uses a spare slot in the conversation menu. If the menu is full, Terminal stays
+in More. Native Mac Settings offers the same choice in its Conversation Layout section. **Toolbar** is the Mac
+default, and **More** puts the shortcut in an AppKit menu. Hiding removes the shortcut from the conversation header.
+
+The setting applies to devices of the same kind on the selected Hub. **Restore Default** clears that device kind's
+override so the shortcut follows the inherited layout. While saving, the picker keeps the last confirmed selection.
+A conflict reloads the current selection and asks the user to review it before choosing again. An older Hub or an
+unreachable layout owner leaves the controls read-only and explains why.
+
 ## Page-sized settings and large-window keyboard shortcuts (Android)
 
 - When `LocalLargeWindowInput` is true, `JSettingsPresentationFrame` presents the existing Settings navigation as a centered dialog card with the style's opaque surface, panel radius, one scrim and reduced-motion-aware fade; the enclosing `JSheet` clears its full-window container and outer scrim so they do not blend twice. Compact and wide-phone windows keep the original opaque full-window presentation. `SettingsPageSizing.maximumWidth` and `maximumHeight` alias `ReadingWidth`; `minimumWindowMargin` is `Tokens.Space.xl`. The card is centered inside `safeDrawingPadding`; it does not read a device model or introduce another window breakpoint. The existing list-detail directive still decides when its two panes fit and falls back to one pane without squeezing them.

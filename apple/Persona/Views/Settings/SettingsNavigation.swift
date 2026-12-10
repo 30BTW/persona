@@ -190,6 +190,8 @@ enum SettingsCatalog {
                   aliases: String(localized: "settings.search.meetings"), shown: .hubModule("recording")),
             .init(id: "layout", title: String(localized: "Agents List Layout"), symbol: Theme.Icon.listView, group: .device, page: .layout,
                   aliases: String(localized: "settings.search.layout")),
+            .init(id: "conversation-layout", title: String(localized: "Conversation Layout"), symbol: Theme.Icon.terminal,
+                  group: .device, page: .conversationLayout, aliases: String(localized: "Terminal Shortcut")),
             .init(id: "sidebarPages", title: String(localized: "Sidebar Pages", defaultValue: "Sidebar Pages", comment: "Settings search title for sidebar page arrangement"), symbol: Theme.Icon.sidebar, group: .device, page: .sidebarPages,
                   aliases: String(localized: "settings.search.sidebar_pages", defaultValue: "sidebar navigation order visibility pages", comment: "Settings search aliases for Sidebar Pages"),
                   shown: .pairedHub),

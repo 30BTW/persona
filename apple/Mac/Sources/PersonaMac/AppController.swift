@@ -29,16 +29,20 @@ final class AppController {
     private(set) var counts = CountsBook()
     private(set) var link: HubLink = .signedOut
     private(set) var sessions: [Value] = []
-    private(set) var showsSessionTerminal = true
+    private(set) var sessionTerminalPlacement: UIPlacementVisibility = .pinned
 
     private lazy var uiPlacements: UIPlacementReader = {
         let reader = UIPlacementReader(scope: .mac, region: ConversationHeaderPlacement.region)
         reader.onProjectionChanged = { [weak self] in
             guard let self else { return }
-            let shows = ConversationHeaderPlacement.terminal.shows(in: self.uiPlacements.projection)
-            guard shows != self.showsSessionTerminal else { return }
-            self.showsSessionTerminal = shows
-            self.window.sessionTerminalChanged(shows)
+            let placement = ConversationHeaderPlacement.terminal.visibility(in: self.uiPlacements.projection, on: .mac)
+            guard placement != self.sessionTerminalPlacement else { return }
+            self.sessionTerminalPlacement = placement
+            self.window.sessionTerminalChanged(placement.rawValue)
+        }
+        reader.onEditorChanged = { [weak self] in
+            guard let self else { return }
+            self.window.placementEditorChanged(self.placementEditorValue())
         }
         return reader
     }()
@@ -124,7 +128,7 @@ final class AppController {
         switch event.type {
         case "hello":
             if let client, let hello = try? JSON.decoder.decode(UIPlacementHello.self, from: event.json) {
-                uiPlacements.hello(hello) { try await client.get(UIPlacementHello.path) }
+                uiPlacements.hello(hello, write: { try await client.placements($0) }) { try await client.placements() }
             }
         case UIPlacementHello.invalidationType:
             if let change = try? JSON.decoder.decode(UIPlacementInvalidation.self, from: event.json) {
@@ -212,6 +216,27 @@ final class AppController {
 
     func settingsValue() -> Value {
         settings.value(hub: account?.url.absoluteString ?? "", device: account?.deviceName ?? Host.current().localizedName ?? "Mac")
+    }
+
+    func placementEditorValue() -> Value {
+        let terminal = ConversationHeaderPlacement.terminal
+        let editor = uiPlacements.editor(for: terminal.id)
+        return .record([
+            "status": .string(editor.status.rawValue),
+            "visibility": .string((editor.visibility ?? terminal.defaultVisibility(on: .mac)).rawValue),
+            "hasOverride": .bool(editor.hasOverride),
+            "canRetry": .bool(editor.canRetry),
+            "feedback": .string(editor.feedback?.rawValue ?? ""),
+        ])
+    }
+
+    func editTerminalPlacement(_ choice: String) async {
+        let terminal = ConversationHeaderPlacement.terminal
+        switch choice {
+        case "retry": uiPlacements.retry()
+        case "restore": await uiPlacements.edit(.restoreDefault, entry: terminal.id)
+        default: await uiPlacements.edit(.setVisibility(UIPlacementVisibility(rawValue: choice)), entry: terminal.id)
+        }
     }
 
     private func applySettings() {

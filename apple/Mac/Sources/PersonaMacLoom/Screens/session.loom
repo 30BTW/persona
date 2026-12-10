@@ -18,9 +18,10 @@ state cards = []
 state draft = ""
 state error = ""
 state sending = false
-state showsTerminal = true
+state terminalPlacement = "pinned"
 
 func base() = "/api/v1/sessions/\(seg(params.mid))/\(seg(params.sid))"
+func terminalPath() = "/terminal/\(seg(params.mid))/\(seg(params.sid))"
 // The transcript's words (proto.Item text items); thoughts, tool calls and notices are not bubbles.
 func itemText(it) = it.text ?? ""
 func mine(it) = it.role == "user"
@@ -84,8 +85,12 @@ exclusive on send() {
 Page(title: title != "" ? title : params.sid, subtitle: "\(params.mid) · \(info.cwd ?? "")") {
     slot actions {
         HStack(spacing: 8) {
-            if showsTerminal {
-                Button(l10n("Session.Terminal")) { app.open("/terminal/\(seg(params.mid))/\(seg(params.sid))") }.id("terminal")
+            if terminalPlacement == "pinned" {
+                Button(l10n("Session.Terminal")) { app.open(terminalPath()) }.id("terminal")
+            } else if terminalPlacement == "more" {
+                Button(l10n("Settings.More")) {
+                    app.openTerminalMenu(terminalPath())
+                }.accessibilityLabel(l10n("Session.MoreActions")).id("session-more")
             }
             Button(l10n("Action.OpenInBrowser")) { app.openWeb("/s/\(seg(params.mid))/\(seg(params.sid))") }.id("web")
         }

@@ -44824,6 +44824,52 @@
         }
       }
     },
+    "Changes apply to iPads on this hub.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to iPads connected to this server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーに接続する iPad に適用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用于连接此服务器的 iPad。"
+          }
+        }
+      }
+    },
+    "Changes apply to iPhones on this hub.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to iPhones connected to this server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーに接続する iPhone に適用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用于连接此服务器的 iPhone。"
+          }
+        }
+      }
+    },
     "Check %lld tasks": {
       "localizations": {
         "en": {
@@ -45417,6 +45463,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "内容"
+          }
+        }
+      }
+    },
+    "Conversation Layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation Layout"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話のレイアウト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话布局"
           }
         }
       }
@@ -122320,6 +122389,29 @@
       },
       "extractionState": "manual"
     },
+    "Layout settings are temporarily unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout settings are temporarily unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在、レイアウト設定を利用できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法编辑布局。"
+          }
+        }
+      }
+    },
     "Leader: %@ [Inbox Task Links]": {
       "extractionState": "manual",
       "localizations": {
@@ -126099,6 +126191,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在加载更多…"
+          }
+        }
+      }
+    },
+    "Loading layout…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading layout…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトを読み込み中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载布局…"
           }
         }
       }
@@ -135717,6 +135832,29 @@
       },
       "extractionState": "manual"
     },
+    "Move to More": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to More"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「その他」に移動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起到“更多”"
+          }
+        }
+      }
+    },
     "Native Terminal Rendering [Settings Labs]": {
       "localizations": {
         "en": {
@@ -136731,6 +136869,29 @@
         }
       }
     },
+    "Saving layout…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving layout…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトを保存中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在保存布局…"
+          }
+        }
+      }
+    },
     "Scheduled check [Supervision Trigger]": {
       "localizations": {
         "en": {
@@ -136819,6 +136980,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "展开 %1$@"
+          }
+        }
+      }
+    },
+    "Show in Menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Main Menu"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインメニューに表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示在主菜单"
           }
         }
       }
@@ -137137,6 +137321,52 @@
         }
       }
     },
+    "Terminal Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal Shortcut"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルのショートカット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端入口"
+          }
+        }
+      }
+    },
+    "The layout changed. Review the latest setting and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The layout changed. Review the latest setting and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトが変更されました。最新の設定を確認してからやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "布局已更新。请查看当前设置后重试。"
+          }
+        }
+      }
+    },
     "The meeting starts at three. [Settings Preview]": {
       "extractionState": "manual",
       "localizations": {
@@ -137224,6 +137454,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "このデバイスのみ。"
+          }
+        }
+      }
+    },
+    "This layout is read-only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This layout is read-only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このレイアウトは読み取り専用です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此布局为只读。"
           }
         }
       }
@@ -137452,6 +137705,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "オンにすると、保存したフレーズと完全に一致する返信で、カードの操作をまとめて承認できます。オフの場合はカードの承認ボタンを使います。"
+          }
+        }
+      }
+    },
+    "Update your hub to edit this layout.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update your Persona server to edit this layout."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトを編集するには、Persona サーバーを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Persona 服务器后即可编辑布局。"
           }
         }
       }
@@ -137766,6 +138042,29 @@
         }
       }
     },
+    "When the menu is full, Terminal stays in More.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the menu is full, Terminal stays in More."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メニューに空きがない場合は「その他」に表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单已满时，终端仍会显示在“更多”中。"
+          }
+        }
+      }
+    },
     "While it's on, the page, its visitors and the assistant can't change this page's data. You can still delete it here. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -137830,6 +138129,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "你已回复 Agent"
+          }
+        }
+      }
+    },
+    "Your change could not be confirmed. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your change could not be confirmed. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更を確認できませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认更改是否保存。请重试。"
           }
         }
       }
