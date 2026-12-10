@@ -203,7 +203,7 @@ type claudeDesktopIndex struct {
 	// entries counts the readable entries. gone reads both.
 	named   map[string]bool
 	entries int
-	// deleted: the ids the app's deleted_<uuid> markers name (deletedMarkers): a transcript among them is gone at once.
+	// deleted: the ids the app's deleted_<uuid> markers name (filterDeletedMarkers): a transcript among them is gone at once.
 	deleted map[string]bool
 	// deletedFromEntry: transcripts a deleted local session's previously readable entry named. A local-only tombstone
 	// hides exactly these, never every unnamed old transcript.
@@ -223,17 +223,45 @@ type claudeDesktopNow struct {
 	archived   bool
 }
 
+// desktopIndexFiles lists each index leaf once for both entries and deletion markers, in Glob order.
+func desktopIndexFiles(dirs []string) (entries, markers []string) {
+	for _, dir := range dirs {
+		leaves, _ := filepath.Glob(filepath.Join(dir, "claude-code-sessions", "*", "*"))
+		for _, leaf := range leaves {
+			// Like Glob, follow directory symlinks and skip other entries before opening.
+			info, err := os.Stat(leaf)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			d, err := os.Open(leaf)
+			if err != nil {
+				continue
+			}
+			names, _ := d.Readdirnames(-1) // Glob uses any names read before an error.
+			_ = d.Close()
+			slices.Sort(names)
+			for _, name := range names {
+				if matched, _ := filepath.Match("local_*.json", name); matched {
+					entries = append(entries, filepath.Join(leaf, name))
+				}
+				if matched, _ := filepath.Match("deleted_*", name); matched {
+					markers = append(markers, filepath.Join(leaf, name))
+				}
+			}
+		}
+	}
+	return entries, markers
+}
+
 // readClaudeDesktopIndex reads the index under home; a file is parsed again only when it changed.
 func readClaudeDesktopIndex(home string) claudeDesktopIndex {
-	var paths []string
-	deleted, markerPaths := deletedMarkers(home)
+	dirs := claudeDesktopDirs(home)
+	paths, markers := desktopIndexFiles(dirs)
+	deleted, markerPaths := filterDeletedMarkers(markers)
 	x := claudeDesktopIndex{visible: map[string]bool{}, earlier: map[string][]claudeDesktopNow{}, about: map[string]claudeDesktopAbout{},
 		environments: map[string]claudeDesktopEnvironment{}, parents: map[string]string{}, origins: map[string]string{}, seen: map[string]claudeDesktopSeen{}, named: map[string]bool{},
 		deleted: deleted, deletedFromEntry: map[string]bool{}, before: map[string][]string{}, scheduled: map[string]bool{}}
-	dirs := claudeDesktopDirs(home)
 	for _, dir := range dirs {
-		found, _ := filepath.Glob(filepath.Join(dir, "claude-code-sessions", "*", "*", "local_*.json"))
-		paths = append(paths, found...)
 		if environments, err := readClaudeDesktopEnvironments(dir); err == nil {
 			for _, environment := range environments {
 				x.environments[claudeDesktopEnvironmentID(dir, environment.AccountID, environment.ID)] = environment
@@ -510,19 +538,17 @@ func desktopPathInAny(path string, dirs []string) bool {
 	return false
 }
 
-// deletedMarkers are the ids the app's deleted_<uuid> markers name under home: a deleted session's own (local_<uuid>
-// without its prefix) and the transcripts it ran. The paths retain which index directory each marker belongs to so a
-// local session id can be matched only to an entry observed beside it.
-func deletedMarkers(home string) (map[string]bool, []string) {
+// filterDeletedMarkers takes the marker paths listed by desktopIndexFiles and returns the IDs the app's
+// deleted_<uuid> markers name: a deleted session's own ID (local_<uuid> without its prefix) and the IDs of the
+// transcripts it ran. The returned paths retain each marker's index directory so a local session ID can be
+// matched only to an entry observed beside it.
+func filterDeletedMarkers(markers []string) (map[string]bool, []string) {
 	out := map[string]bool{}
 	var paths []string
-	for _, dir := range claudeDesktopDirs(home) {
-		found, _ := filepath.Glob(filepath.Join(dir, "claude-code-sessions", "*", "*", "deleted_*"))
-		for _, p := range found {
-			if id := strings.TrimPrefix(filepath.Base(p), "deleted_"); validID(id) {
-				out[id] = true
-				paths = append(paths, p)
-			}
+	for _, p := range markers {
+		if id := strings.TrimPrefix(filepath.Base(p), "deleted_"); validID(id) {
+			out[id] = true
+			paths = append(paths, p)
 		}
 	}
 	return out, paths
