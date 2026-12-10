@@ -125,6 +125,9 @@ func cleanUpload(u *RecordingUpload) error {
 		if !c.JoinedAt.IsZero() {
 			c.JoinedAt = c.JoinedAt.UTC()
 		}
+		if !c.OwnerAskedAt.IsZero() {
+			c.OwnerAskedAt = c.OwnerAskedAt.UTC()
+		}
 		u.Capture = &c
 	}
 	u.Day, u.TZ, u.Part, u.Coverage = "", "", 0, nil // a day recording's only

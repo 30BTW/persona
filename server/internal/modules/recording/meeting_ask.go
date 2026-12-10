@@ -137,6 +137,7 @@ type askRequest struct {
 	At       *float64
 	LiveNext *int
 	Spoken   bool // the phone transcribed the question from a Talk span (#3862)
+	Captions bool // a meeting bot's caption that named Persona (capturePort.AskFromCaptions): heard, never from a request
 }
 
 // parseAsk reads a POST …/ask body: 400 for an id that is not a UUID, a question over maxAskQuestionRunes, neither a
@@ -352,7 +353,7 @@ func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req 
 	var failed recordingwire.LiveAsk
 	if i := slices.IndexFunc(l.Asks, func(x recordingwire.LiveAsk) bool { return strings.EqualFold(x.ID, req.ID) }); i >= 0 {
 		stored := l.Asks[i]
-		if stored.QuestionSent != req.Question || !sameAt(stored.At, req.At) || stored.Spoken != req.Spoken {
+		if stored.QuestionSent != req.Question || !sameAt(stored.At, req.At) || stored.Spoken != req.Spoken || stored.Captions != req.Captions {
 			return stored, nil, errOpIDReused
 		}
 		if stored.State != askFailed {
@@ -383,7 +384,7 @@ func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req 
 		State: askPending, Sources: []recordingwire.AskSource{}, AskedAt: time.Now().UTC().Truncate(time.Second), Spoken: req.Spoken}
 	switch {
 	case req.Question == "":
-		a.QuestionSource = askHeard
+		a.QuestionSource, a.Captions = askHeard, req.Captions
 	case req.Spoken:
 		a.QuestionSource, a.Question = askSpoken, oneLine(req.Question)
 	default:
@@ -536,7 +537,8 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 		return failed(askModelError)
 	}
 	system := prompts.RenderMeetingAnswer(prompts.MeetingAnswer{Owner: s.owner(ctx), Assistant: s.hello(ctx).AssistantName,
-		Today: time.Now().In(s.location(ctx)).Format("2006-01-02 (Monday)"), Language: a.Lang, EarlierAvailable: m.EarlierAvailable})
+		Today: time.Now().In(s.location(ctx)).Format("2006-01-02 (Monday)"), Language: a.Lang, EarlierAvailable: m.EarlierAvailable,
+		Captions: a.Captions})
 	var out meetingReply
 	err = s.meetingAnswerModel().JSONMax(ctx, system, prompts.RenderMeetingAnswerInput(s.answerInput(ctx, m, a, heard)), 1024, &out)
 	switch {
@@ -550,6 +552,9 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 		return failAsk(a, askModelError)
 	}
 	answer := plainAnswer(out.Answer)
+	if answer == "" && a.Captions {
+		return failAsk(a, askNoAnswer) // the caption was not for Persona: nobody is told
+	}
 	if answer == "" {
 		return failAsk(a, askModelError)
 	}

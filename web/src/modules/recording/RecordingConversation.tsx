@@ -504,8 +504,12 @@ export function MeetingAttendance({ detail, rec, meeting }: { detail: KBDetail; 
   if (!meeting.on || !(meeting.canSpeak || listenOnly) || !running) return null;
   const role = listenOnly ? "listener" : shown ?? meeting.attendance ?? rec.attendance ?? "listener";
   const isParticipant = role === "participant";
+  // realtime_refused: the meeting runs on Feishu's captions; as a participant Persona still answers when called by
+  // name, in the owner's Feishu chat (the hub's meetingbot captions_ask.go).
+  const stored = meeting.attendance ?? rec.attendance;
   const why = !listenOnly ? ""
-    : meeting.speakUnavailable === "realtime_refused" ? t("recording.attendance_unavailable_realtime_refused")
+    : meeting.speakUnavailable === "realtime_refused"
+      ? t(stored === "participant" ? "recording.attendance_captions_answering" : "recording.attendance_unavailable_realtime_refused")
     : meeting.speakUnavailable === "voice_outdated" ? t("recording.attendance_unavailable_voice_outdated") : t("recording.attendance_unavailable");
   const change = async (next: boolean) => {
     const target: "listener" | "participant" = next ? "participant" : "listener";

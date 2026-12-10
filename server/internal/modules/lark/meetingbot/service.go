@@ -111,6 +111,9 @@ type Service struct {
 	voiceRoomPoll      time.Duration
 	now                func() time.Time
 
+	// owners: the meetings whose owner was asked to authorize realtime audio (owner_identity.go).
+	owners ownerAsked
+
 	startOnce sync.Once
 	wg        sync.WaitGroup
 }

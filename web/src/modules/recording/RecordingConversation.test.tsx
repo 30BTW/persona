@@ -610,27 +610,34 @@ describe("live online meeting participant / listener switch", () => {
     const sw = box!.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(sw.getAttribute("aria-checked")).toBe("false");
     expect(sw.disabled).toBe(true);
-    expect(box!.textContent).toContain("Feishu didn’t open live audio for this meeting, so Persona can only listen.");
-    expect(box!.textContent).toContain("Captions and minutes continue as usual.");
+    // Running on captions: a participant still answers when called by name, in Feishu.
+    expect(box!.textContent).toContain("On captions · Feishu didn’t open live audio for this meeting, so Persona follows it through Feishu captions.");
+    expect(box!.textContent).toContain("When someone calls Persona by name, it answers you in Feishu instead of aloud.");
     await act(async () => { sw.click(); });
     expect(pending(attendancePath)).toHaveLength(0);
 
-    // A reason this page doesn't know reads as plain listen-only.
+    // A listener on captions only listens.
     fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 3 } });
-    await reply(pending(`${livePath}?parts=room`)[0], { room: ready, attendance: "listener", speak_unavailable: "something_new", revs: { room: 3 } });
+    await reply(pending(`${livePath}?parts=room`)[0], { room: ready, attendance: "listener", speak_unavailable: "realtime_refused", revs: { room: 3 } });
+    expect(attendanceBox()!.textContent).toContain("Persona follows it through Feishu captions and can only listen.");
+    expect(attendanceBox()!.textContent).not.toContain("calls Persona by name");
+
+    // A reason this page doesn't know reads as plain listen-only.
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 4 } });
+    await reply(pending(`${livePath}?parts=room`)[1], { room: ready, attendance: "listener", speak_unavailable: "something_new", revs: { room: 4 } });
     expect(attendanceBox()!.textContent).toContain("Persona can’t speak in this meeting right now.");
 
     // The voice extension too old to talk in a meeting (#28665): held on Listener, disabled, and says so.
-    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 4 } });
-    await reply(pending(`${livePath}?parts=room`)[1], { room: ready, attendance: "participant", speak_unavailable: "voice_outdated", revs: { room: 4 } });
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 5 } });
+    await reply(pending(`${livePath}?parts=room`)[2], { room: ready, attendance: "participant", speak_unavailable: "voice_outdated", revs: { room: 5 } });
     const outdated = attendanceBox()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(outdated.disabled).toBe(true);
     expect(outdated.getAttribute("aria-checked")).toBe("false");
     expect(attendanceBox()!.textContent).toContain("Realtime voice needs an update before Persona can speak in meetings.");
 
     // Granted again: the switch works as before.
-    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 5 } });
-    await reply(pending(`${livePath}?parts=room`)[2], { room: ready, attendance: "listener", can_speak: true, revs: { room: 5 } });
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 6 } });
+    await reply(pending(`${livePath}?parts=room`)[3], { room: ready, attendance: "listener", can_speak: true, revs: { room: 6 } });
     const again = attendanceBox()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(again.disabled).toBe(false);
     expect(attendanceBox()!.textContent).toContain("Listener · Persona only listens");

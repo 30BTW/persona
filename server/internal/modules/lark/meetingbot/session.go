@@ -86,6 +86,10 @@ type session struct {
 	onUplinkChange   func(canSpeak bool)
 	// speakWhy is why the bot cannot speak in the meeting, while it says (#28501): Feishu refused its live audio.
 	speakWhy recordingwire.SpeakUnavailable
+	// realtime is which identity asks for the live audio (owner_identity.go); heard is the captions asked about while
+	// the meeting runs on captions (captions_ask.go).
+	realtime realtimeState
+	heard    captionAsks
 
 	audioCancel context.CancelFunc
 	audioWG     sync.WaitGroup
@@ -152,6 +156,9 @@ func (sess *session) seedFromActiveLocked(ac recordingwire.ActiveCapture, botOpe
 	}
 	if ac.Capture.CardChatID != "" {
 		sess.cardChatID = string(ac.Capture.CardChatID)
+	}
+	if !ac.Capture.OwnerAskedAt.IsZero() && sess.recordingID != "" {
+		sess.svc.owners.seed(sess.recordingID) // the owner got this meeting's card before (owner_identity.go)
 	}
 	if ac.Transcription != "" {
 		sess.transcription = ac.Transcription
@@ -826,6 +833,7 @@ func (sess *session) pollOnce(ctx context.Context) {
 		}
 	}
 
+	sess.askAddressedCaptions(ctx)
 	if ended {
 		sess.requestEnd("events_ended")
 		return

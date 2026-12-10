@@ -41,10 +41,16 @@
   "mode_listener": "当前模式：旁听（仅记录，不发言）",
   "switch_to_listener": "切换为旁听",
   "switch_to_participant": "切换为参会",
-  "listen_only_realtime_refused": "当前模式：只能旁听。飞书没有为这场会议开放实时音频，Persona 只能旁听，字幕和纪要照常记录。",
+  "listen_only_realtime_refused": "当前模式：字幕模式。飞书没有为这场会议开放实时音频，Persona 通过飞书字幕跟进会议，不能发言；参会模式下有人点名 Persona 时，它会在这里回答你。纪要照常生成。",
   "listen_only_voice_outdated": "当前模式：只能旁听。实时语音需要更新后，Persona 才能在会议中发言，字幕和纪要照常记录。",
   "listen_only": "当前模式：只能旁听。Persona 暂时不能在这场会议中发言，字幕和纪要照常记录。",
   "toast_participant": "已切换为参会模式，Persona 可直接语音回答。",
   "toast_listener": "已切换为旁听模式，Persona 将不再发言。",
-  "toast_unavailable": "当前会议暂不支持切换参会/旁听模式。"
+  "toast_unavailable": "当前会议暂不支持切换参会/旁听模式。",
+  "owner_grant_title": "让 Persona 听到这场会议",
+  "owner_grant_body": "飞书没有向 Persona 的应用开放「{title}」的实时音频。允许 Persona 以你的身份收听，它会立刻接入会议音频；在那之前，它通过飞书字幕跟进会议。",
+  "owner_grant_button": "允许",
+  "owner_grant_note": "Persona 只申请会议音频权限，随时可以在 Persona 的飞书设置里关闭。",
+  "caption_someone": "有人",
+  "caption_answer": "在「{title}」里，{speaker}问 Persona：{heard}\n\nPersona：{answer}"
 }

@@ -1907,7 +1907,8 @@ func (s *Service) remind(ctx context.Context) {
 					fresh = true
 				}
 			}
-			if fresh {
+			// A binding whose daily sync is off (one a meeting's authorization made, say) is not the sync's to remind of.
+			if fresh && b.Enabled {
 				label := b.Label
 				if a := st.account(b.AccountID); label == "" && a != nil {
 					label = textfmt.FirstNonEmpty(a.Label, a.Name)

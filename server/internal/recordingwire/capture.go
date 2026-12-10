@@ -62,6 +62,9 @@ type MeetingCapture struct {
 	JoinedAt      time.Time        `json:"joined_at,omitzero"`
 	CardMessageID CaptureCardID    `json:"card_message_id,omitempty"`
 	CardChatID    CaptureChatID    `json:"card_chat_id,omitempty"`
+	// OwnerAskedAt is when the owner was sent the card that authorizes hearing this meeting as them (meetingbot
+	// owner_identity.go): one card a meeting, also across a restart.
+	OwnerAskedAt time.Time `json:"owner_asked_at,omitzero"`
 }
 
 // CaptureLiveSnapshot is a read-only snapshot of an online meeting's live notes, shared material,

@@ -205,6 +205,9 @@ func (e *engine) putMeetingFields(id string, u *RecordingUpload, now time.Time) 
 			if u.Capture.CardChatID != "" {
 				c.CardChatID = u.Capture.CardChatID
 			}
+			if !u.Capture.OwnerAskedAt.IsZero() {
+				c.OwnerAskedAt = u.Capture.OwnerAskedAt.UTC()
+			}
 			m.Capture = &c
 		}
 	}
@@ -277,6 +280,22 @@ func (e *engine) UpdateCaptureCard(rawID string, messageID recordingwire.Capture
 		}
 		if cid := recordingwire.CaptureChatID(strings.TrimSpace(string(chatID))); cid != "" {
 			m.Capture.CardChatID = cid
+		}
+		return nil
+	})
+	return err
+}
+
+// UpdateCaptureOwnerAsked persists capture.owner_asked_at (at, UTC) in recording rawID's meeting.json; a time already
+// kept stays (the first ask is the one that counts).
+// Errors: ErrRecordingDeleted, ErrNotFound, ErrReadOnly, recordingwire.ErrNoCapture.
+func (e *engine) UpdateCaptureOwnerAsked(rawID string, at time.Time) error {
+	_, err := e.MeetingUpdate(rawID, func(m *Meeting, _ Recording) error {
+		if m.Capture == nil {
+			return recordingwire.ErrNoCapture
+		}
+		if m.Capture.OwnerAskedAt.IsZero() && !at.IsZero() {
+			m.Capture.OwnerAskedAt = at.UTC()
 		}
 		return nil
 	})

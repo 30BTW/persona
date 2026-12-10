@@ -112,6 +112,9 @@ func (s *Recordings) meetingRoutes() {
 		}
 		asks := make([]askView, 0, len(l.Asks))
 		for _, a := range l.Asks {
+			if a.Captions && a.State != askAnswered {
+				continue // a caption question shows only once answered: one not for Persona is nobody's business
+			}
 			asks = append(asks, viewAsk(a))
 		}
 		view := s.liveView(r.Context(), l, rec, asks)

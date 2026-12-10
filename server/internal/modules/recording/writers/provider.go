@@ -258,6 +258,9 @@ func (w *Writers) UpdateCapturePageToken(rawID, pageToken string) error {
 func (w *Writers) UpdateCaptureCard(rawID string, messageID recordingwire.CaptureCardID, chatID recordingwire.CaptureChatID) error {
 	return w.engine().UpdateCaptureCard(rawID, messageID, chatID)
 }
+func (w *Writers) UpdateCaptureOwnerAsked(rawID string, at time.Time) error {
+	return w.engine().UpdateCaptureOwnerAsked(rawID, at)
+}
 func (w *Writers) ActiveCaptures(kind recordingwire.CaptureKind) []recordingwire.ActiveCapture {
 	return w.engine().ActiveCaptures(kind)
 }

@@ -41,10 +41,16 @@
   "mode_listener": "Mode: Listener (listen only, stays silent)",
   "switch_to_listener": "Switch to Listener",
   "switch_to_participant": "Switch to Participant",
-  "listen_only_realtime_refused": "Mode: Listener only. Feishu didn't open live audio for this meeting, so Persona can only listen. Captions and minutes continue as usual.",
+  "listen_only_realtime_refused": "Mode: On captions. Feishu didn't open live audio for this meeting, so Persona follows it through Feishu captions and can't speak. As a participant it answers you here when someone calls it by name. Minutes continue as usual.",
   "listen_only_voice_outdated": "Mode: Listener only. Realtime voice needs an update before Persona can speak in meetings. Captions and minutes continue as usual.",
   "listen_only": "Mode: Listener only. Persona can't speak in this meeting right now. Captions and minutes continue as usual.",
   "toast_participant": "Switched to Participant. Persona may now answer by voice.",
   "toast_listener": "Switched to Listener. Persona will stay silent.",
-  "toast_unavailable": "Voice mode switching is unavailable for this meeting."
+  "toast_unavailable": "Voice mode switching is unavailable for this meeting.",
+  "owner_grant_title": "Let Persona hear this meeting",
+  "owner_grant_body": "Feishu won’t open the live audio of “{title}” to Persona’s app. Allow Persona to listen as you and it joins the audio right away; until then it follows the meeting through Feishu captions.",
+  "owner_grant_button": "Allow",
+  "owner_grant_note": "Persona asks only for meeting audio. You can turn it off any time in Persona’s Lark settings.",
+  "caption_someone": "Someone",
+  "caption_answer": "In “{title}”, {speaker} asked Persona: {heard}\n\nPersona: {answer}"
 }

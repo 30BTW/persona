@@ -371,6 +371,7 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 	meetingID := sess.meetingID
 	recordingID := sess.recordingID
 	sess.mu.Unlock()
+	sess.realtime.setLife(ctx) // waiting for the owner's grant ends with this stream (owner_identity.go)
 
 	backoff := sess.svc.audioRetryDelay()
 	if backoff <= 0 {
@@ -404,15 +405,9 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 			sess.svc.logf("meetingbot: meeting_audio provider no longer available recording=%s; stopping audio stream", recordingID)
 			return
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		// The owner's grant coming in (owner_identity.go) cuts the wait short: the meeting asks again at once.
+		if !sess.realtimeWait(ctx, feedDone, wait) {
 			return
-		case <-feedDone:
-			timer.Stop()
-			return
-		case <-timer.C:
 		}
 		if !refused {
 			delay *= 2
@@ -607,16 +602,15 @@ func (sess *session) runAudioAttempt(
 				// is not asked again until the next probe.
 				resp.Code = extwire.MACodeEndpointUnavailable
 			} else {
+				// As the app, and after the app is refused as the owner (owner_identity.go). Never log raw URLs,
+				// query strings, tokens, response bodies, or raw error text: realtimeEndpoint logs only the identity,
+				// the sanitized failure category, numeric error code / HTTP status, and key names on empty_url.
 				fetchCtx, cancelFetch := context.WithTimeout(ctx, meetingCallTimeout)
-				ep, fetchErr := sess.client.RealtimeEndpoint(fetchCtx, meetingID)
+				ep, bothRefused, _ := sess.realtimeEndpoint(fetchCtx, meetingID, recordingID)
 				cancelFetch()
-				if fetchErr != nil || strings.TrimSpace(ep.WebSocketURL()) == "" {
-					// Never log raw URLs, query strings, tokens, response bodies, or raw error text; log only
-					// the sanitized failure category, numeric error code / HTTP status, and key names on empty_url.
-					sess.svc.logf("meetingbot: fetch realtime endpoint failed meeting_id=%s recording=%s%s",
-						meetingID, recordingID, formatRealtimeEndpointFailure(ep, fetchErr))
+				if strings.TrimSpace(ep.WebSocketURL()) == "" {
 					resp.Code = extwire.MACodeEndpointUnavailable
-					refusedNow = isRealtimeRefused(fetchErr) && sess.pastRealtimeJoinGrace()
+					refusedNow = bothRefused && sess.pastRealtimeJoinGrace()
 				} else {
 					resp.URL = ep.WebSocketURL()
 					sess.clearSpeakUnavailable(recordingwire.SpeakRealtimeRefused)
@@ -749,7 +743,7 @@ func classifyRealtimeEndpointFailure(ep larkmeetingwire.RealtimeEndpoint, err er
 // classifyFeishuAPICode is the sanitized category of a Feishu error code from the realtime endpoint.
 func classifyFeishuAPICode(code int) string {
 	switch {
-	case botcard.TokenGone(code):
+	case userTokenGone(code): // the app's token codes, and a user token's invalid or expired (owner_identity.go)
 		return "token_invalid"
 	case code == 99991672 || code == 99991676 || code == 99991679 || code == 99991401:
 		return "permission_denied"

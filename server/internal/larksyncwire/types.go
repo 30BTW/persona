@@ -789,7 +789,7 @@ const (
 var (
 	SealedPrefsFields    = []string{"registration_device_enc"}
 	SealedBotsFields     = []string{"secret_enc", "registration_device_enc"}
-	SealedBindingsFields = []string{"access_token_enc", "refresh_token_enc", "auth_verifier_enc", "auth_device_enc"}
+	SealedBindingsFields = []string{"access_token_enc", "refresh_token_enc", "auth_verifier_enc", "auth_device_enc", "auth_link_enc"}
 )
 
 // OutboxRow is one row of the lark_sync_outbox table: a chat batch (OutboxChat) or a document (OutboxDoc), its

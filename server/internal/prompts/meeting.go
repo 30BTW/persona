@@ -11,6 +11,9 @@ type MeetingAnswer struct {
 	Owner, Today, Language string
 	Assistant              string // what the owner calls the assistant; "" is Persona
 	EarlierAvailable       bool
+	// Captions: the question is a caption that named the assistant (a meeting bot without the meeting's audio), answered
+	// only when it speaks to the assistant; otherwise question and answer stay empty.
+	Captions bool
 }
 
 func RenderMeetingAnswer(d MeetingAnswer) string { return render("meeting/answer", d) }
@@ -109,9 +112,20 @@ func RenderMeetingRoomRole(d MeetingRoomRole) string { return render("meeting/ro
 type MeetingRoomHeard struct {
 	Owner, At string
 	Lines     []MeetingLine
+	// Captions: the last line is a caption that named Persona, answered only when it speaks to Persona; the room
+	// replies MeetingNoAnswer alone otherwise.
+	Captions bool
 }
 
-func RenderMeetingRoomHeard(d MeetingRoomHeard) string { return render("meeting/room_heard", d) }
+// MeetingNoAnswer is a room's whole reply to a caption question that was not for Persona.
+const MeetingNoAnswer = "NO_ANSWER"
+
+func RenderMeetingRoomHeard(d MeetingRoomHeard) string {
+	return render("meeting/room_heard", struct {
+		MeetingRoomHeard
+		NoAnswer string
+	}{d, MeetingNoAnswer})
+}
 
 // MeetingRoomPhoto is the text that goes into the room with a photo, the image beside it (meeting/room_photo): its
 // number, its time in the meeting, the owner's caption and the text the phone recognized in it.

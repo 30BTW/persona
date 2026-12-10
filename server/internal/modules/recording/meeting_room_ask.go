@@ -295,7 +295,7 @@ func (s *Recordings) roomAskMessage(ctx context.Context, e *kb.Engine, id string
 		return "", nil, askNothingHeard
 	}
 	a.Heard = heard
-	d := prompts.MeetingRoomHeard{Owner: s.owner(ctx), At: meetingClock(*a.At)}
+	d := prompts.MeetingRoomHeard{Owner: s.owner(ctx), At: meetingClock(*a.At), Captions: a.Captions}
 	for _, sg := range heard {
 		d.Lines = append(d.Lines, prompts.MeetingLine{At: meetingClock(sg.Start), Text: oneLine(sg.Text)})
 	}
@@ -318,8 +318,8 @@ func (s *Recordings) roomSendAsk(ctx context.Context, machine, session, msgID, t
 // roomAnswered is a, answered with the room's reply: Markdown removed, cut at a sentence end to maxAnswerRunes.
 func roomAnswered(a recordingwire.LiveAsk, reply string, sources []recordingwire.AskSource) recordingwire.LiveAsk {
 	answer := plainAnswer(stripMarkdown(reply))
-	if answer == "" {
-		return failAsk(a, askNoAnswer)
+	if answer == "" || a.Captions && strings.Trim(answer, " .。") == prompts.MeetingNoAnswer {
+		return failAsk(a, askNoAnswer) // a caption question that was not for Persona ends here: nobody is told
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	if sources == nil {
