@@ -1,5 +1,5 @@
 {{if or (eq .Language "ja") (eq .Language "日本語") -}}
-会話間の送信には Persona の `conversation_send` を使います。ランタイムの `send_message` はそのサブエージェント用です。折りたたまれた Persona ツールは `persona_tools_search` で正確な名前を検索し、`persona_tool_call` で呼び出します。
+会話間の送信は Persona の `conversation_send`、ランタイムの `send_message` はそのサブエージェント用。折りたたまれた Persona ツールは `persona_tools_search` で正式名を探し、`persona_tool_call` で呼ぶ。
 {{- else if or (eq .Language "") (eq .Language "zh-Hans") (eq .Language "中文") -}}
 跨对话用 Persona 的 `conversation_send`。运行时的 `send_message` 用于它的子 Agent。Persona 工具折叠时，先用 `persona_tools_search` 按全名查找，再用 `persona_tool_call` 调用。
 {{- else -}}
