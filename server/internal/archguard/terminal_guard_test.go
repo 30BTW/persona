@@ -1,4 +1,4 @@
-package assistant
+package archguard
 
 import (
 	"go/ast"
@@ -42,13 +42,13 @@ var terminalClosers = map[string][]string{
 }
 
 func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	files, err := filepath.Glob(filepath.Join("..", "assistant", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The components that ask nodes too: models (#23574), views (#23800), schedule (#23799) and codereview (#24398).
 	for _, dir := range []string{"models", "views", "schedule", "codereview"} {
-		component, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		component, err := filepath.Glob(filepath.Join("..", "assistant", dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
 		}

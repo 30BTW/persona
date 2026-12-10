@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_conversation
-
-package assistant
+package archguard
 
 import (
 	"go/ast"
@@ -141,10 +139,10 @@ func TestEveryStartPathIsSupervisedOrOptedOut(t *testing.T) {
 // them. A start entry of a component must have a name the root has not, so each list names one function.
 func startPaths(t *testing.T) (map[string]pkgFunc, []string) {
 	t.Helper()
-	funcs := parsePackageFuncs(t, ".")
+	funcs := parsePackageFuncs(t, filepath.Join("..", "assistant"))
 	entries := startEntries(funcs)
 	for _, dir := range []string{"models", "schedule"} {
-		component := parsePackageFuncs(t, dir)
+		component := parsePackageFuncs(t, filepath.Join("..", "assistant", dir))
 		for _, name := range startEntries(component) {
 			if f, ok := funcs[name]; ok {
 				t.Fatalf("%s starts an Agent in %s and the root has a function of that name (%s): rename one", name,
@@ -284,7 +282,7 @@ func countsAsAResume(s *Service) { s.start() }
 }
 
 func TestRetiredLeaderReworkUsesSupervisedResume(t *testing.T) {
-	funcs := parsePackageFuncs(t, ".")
+	funcs := parsePackageFuncs(t, filepath.Join("..", "assistant"))
 	if !funcs["sendTaskInput"].calls["resumeStoppedTaskAgent"] ||
 		!funcs["resumeStoppedTaskAgent"].calls["resumeAndSend"] || supervisedStarts["resumeAndSend"] != "resumeAndSend" {
 		t.Fatal("rework must resume the retired leader through the supervised agent resume")
