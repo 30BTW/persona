@@ -9,6 +9,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -117,7 +118,7 @@ func northStarCommand(ctx context.Context, manager, hub *db.DB, date, split, tz 
 	if _, err := manager.Setting(ctx, settingsKey, &stored); err != nil {
 		return Readout{}, err
 	}
-	loc := zoneOf(stored.Timezone)
+	loc := settings.Zone(stored.Timezone)
 	if tz != "" {
 		l, err := time.LoadLocation(tz)
 		if err != nil {

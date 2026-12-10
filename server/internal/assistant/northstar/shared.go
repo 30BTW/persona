@@ -11,17 +11,6 @@ import "time"
 // (the root's profile.go).
 const settingsKey = "assistant"
 
-// zoneOf is the time zone named tz, else this machine's own (tz empty or not a zone this machine knows) (the root's
-// zone.go).
-func zoneOf(tz string) *time.Location {
-	if tz != "" {
-		if loc, err := time.LoadLocation(tz); err == nil {
-			return loc
-		}
-	}
-	return time.Local
-}
-
 // direction is what the proactive-sync gauge reads of one direction in the directions setting
 // (settings.DirectionsKey): when it ended, and its leader's latest progress (the root's directions.go).
 type direction struct {

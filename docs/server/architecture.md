@@ -1719,8 +1719,10 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   start is saved is the component's, held by the `Service` in one field in its place; the root reaches it through
   `s.northStar()` (`northstar_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it on
   first use. The `Host` asks for the build, the history timeout, the id of a session's to-do (not the to-do) and the
-  work-event writes. The readout keeps copies of the few root words it reads (`shared.go`): the settings key, the zone
-  lookup, and the fields of a direction, a leader's progress and the leader reports that the proactive-sync gauge reads.
+  work-event writes. The readout keeps copies of the few root words it reads (`shared.go`): the settings key and the
+  fields of a direction, a leader's progress and the leader reports that the proactive-sync gauge reads. The zone lookup,
+  whose fallback is the machine's own zone, moved down to `settings.Zone` instead, so the time-zone guard
+  (`internal/tzguard`) still allows it in one file; the root's `zoneOf` forwards to it.
   The weekly readout (`north_star_weekly.go`) stays in the root, because it counts the to-do, task and supervise records
   in their own types; the command reaches it, and hub.json's database, through `northstar.CommandHost`. The hub's report
   of an app's send (`ConversationSent`), which four other parts hear too, and the facts a task's run opens with stay
