@@ -332,8 +332,8 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, sess.Token), bridgeEnd, rh.logger.Printf)
 	b.settings = st.settings
 	b.stateDB = st.stateDB
-	if rh.path != "" { // the started waiting sessions an earlier bridge kept, beside the runtime socket
-		b.waitFile = filepath.Join(filepath.Dir(rh.path), t3codeWaitingFile)
+	if rh.dataDir != "" { // the started waiting sessions an earlier bridge kept
+		b.waitFile = filepath.Join(rh.dataDir, t3codeWaitingFile)
 	}
 	b.loadWaiting()
 	rh.setT3CodeStatus("")

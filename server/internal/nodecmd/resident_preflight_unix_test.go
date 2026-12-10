@@ -49,7 +49,7 @@ func shortResidentHome(t *testing.T) {
 
 func TestResidentPreflightRejectsLegacyBeforeClosingAttach(t *testing.T) {
 	shortResidentHome(t)
-	transport, err := node.OpenResidentTransport(t.Context())
+	transport, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestResidentPreflightWaitsForFirstRunScan(t *testing.T) {
 
 func TestLegacyStartupRecoveryReleasesListenerAndRunLock(t *testing.T) {
 	shortResidentHome(t)
-	transport, err := node.OpenResidentTransport(t.Context())
+	transport, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

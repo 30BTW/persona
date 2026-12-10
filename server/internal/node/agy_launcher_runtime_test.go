@@ -146,10 +146,10 @@ func TestAgyStartRoutesHerdrAndCompanion(t *testing.T) {
 			var companion *fakeRuntime
 			if tc.companion {
 				n.logger = log.New(io.Discard, "", 0)
-				n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+				path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 				ctx, cancel := context.WithCancel(t.Context())
 				t.Cleanup(cancel)
-				if _, err := n.listenRuntimeSocket(ctx); err != nil {
+				if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 					t.Fatal(err)
 				}
 				hello := assistantRuntimeHello()
@@ -264,10 +264,10 @@ func TestAgyCompanionHostAwayIsRefused(t *testing.T) {
 	}
 
 	n.logger = log.New(io.Discard, "", 0)
-	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+	if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 		t.Fatal(err)
 	}
 	hello := assistantRuntimeHello()
@@ -309,10 +309,10 @@ func TestAgyShellLauncherUsesDefaultHostAndRefusesCompanion(t *testing.T) {
 		t.Fatal("the wrapper was not discovered as a shell launcher")
 	}
 	n.logger = log.New(io.Discard, "", 0)
-	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+	if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 		t.Fatal(err)
 	}
 	hello := assistantRuntimeHello()
@@ -401,10 +401,10 @@ func TestAgyCompanionPlanStartNeedsReadonly(t *testing.T) {
 		t.Run(map[bool]string{true: "readonly", false: "unverified"}[readonly], func(t *testing.T) {
 			n, f, home := herdrNode(t)
 			n.logger = log.New(io.Discard, "", 0)
-			n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+			path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
-			if _, err := n.listenRuntimeSocket(ctx); err != nil {
+			if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 				t.Fatal(err)
 			}
 			hello := assistantRuntimeHello()
@@ -440,10 +440,10 @@ func TestAgyCompanionPlanStartNeedsReadonly(t *testing.T) {
 func TestAgyCompanionBypassStartReachesCompanion(t *testing.T) {
 	n, f, home := herdrNode(t)
 	n.logger = log.New(io.Discard, "", 0)
-	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+	if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 		t.Fatal(err)
 	}
 	hello := assistantRuntimeHello()
@@ -514,10 +514,10 @@ func TestAgyRuntimeSessionSendForwardsModelOverride(t *testing.T) {
 func TestAgyRuntimeSessionSendForwardsMode(t *testing.T) {
 	n, f, home := herdrNode(t)
 	n.logger = log.New(io.Discard, "", 0)
-	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+	if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 		t.Fatal(err)
 	}
 	hello := assistantRuntimeHello()

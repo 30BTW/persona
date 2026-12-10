@@ -247,10 +247,10 @@ alias agy-b='export AGY_ACCOUNT=b; command "$HOME/.local/bin/agy" --model fixed-
 func TestExternalAgyRuntimeLauncherBypassesHerdrPane(t *testing.T) {
 	n, f, home := herdrNode(t)
 	n.logger = log.New(io.Discard, "", 0)
-	n.runtimeSock = filepath.Join(filepath.Dir(f.sock), "runtime.sock")
+	path := filepath.Join(filepath.Dir(f.sock), "runtime.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	if _, err := n.listenRuntimeSocket(ctx); err != nil {
+	if _, err := listenNodeTestRuntime(ctx, n, path); err != nil {
 		t.Fatal(err)
 	}
 

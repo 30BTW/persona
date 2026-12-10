@@ -5,6 +5,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -51,7 +52,7 @@ func fixtureSocket(t *testing.T, path string) *net.UnixListener {
 	return ln
 }
 
-func TestSocketWatchPathReplacement(t *testing.T) {
+func TestSocketOwnerPathReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		repair bool
@@ -68,14 +69,10 @@ func TestSocketWatchPathReplacement(t *testing.T) {
 			if tc.name == "permission denied" && (goruntime.GOOS != "linux" || os.Geteuid() == 0) {
 				t.Skip("requires Linux socket mode enforcement and an unprivileged user")
 			}
-			path := filepath.Join(shortHome(t), "runtime.sock")
+			shortHome(t)
+			path := RuntimeSocketPath()
 			o := openTestResident(t).sockets
-			w := &socketWatch{ctx: t.Context(), owner: o, path: path}
-			if err := w.check(0); err != nil {
-				t.Fatal(err)
-			}
-			old := w.view
-			t.Cleanup(func() { _ = w.view.Close() })
+			old := takeSocket(t, o, path)
 			if tc.name != "same inode" {
 				if err := os.Rename(path, path+".old"); err != nil {
 					t.Fatal(err)
@@ -106,10 +103,11 @@ func TestSocketWatchPathReplacement(t *testing.T) {
 				before = socketFile(t, path)
 			}
 
-			err := w.check(0)
+			err := o.check(t.Context(), path, false, 0)
+			fresh := o.binding(path)
 			switch {
 			case tc.repair:
-				if err != nil || w.view == old || !w.view.matchesPath() || os.SameFile(before, socketFile(t, path)) {
+				if err != nil || fresh == old || !fresh.matchesPath() || os.SameFile(before, socketFile(t, path)) {
 					t.Fatalf("did not repair %s: %v", tc.name, err)
 				}
 				if _, err := old.Accept(); !errors.Is(err, net.ErrClosed) {
@@ -117,21 +115,21 @@ func TestSocketWatchPathReplacement(t *testing.T) {
 				}
 				c := sendLine(t, path, "new")
 				defer c.Close()
-				if got := acceptLine(t, w.view); got != "new\n" {
+				if got := acceptLine(t, fresh); got != "new\n" {
 					t.Fatalf("new listener read %q", got)
 				}
 			case tc.name == "same inode":
-				if err != nil || w.view != old {
+				if err != nil || fresh != old {
 					t.Fatalf("healthy listener changed: %v", err)
 				}
 				// No accept loop ran. A probe would be first in the queue.
 				c := sendLine(t, path, "first")
 				defer c.Close()
-				if got := acceptLine(t, w.view); got != "first\n" {
+				if got := acceptLine(t, fresh); got != "first\n" {
 					t.Fatalf("health check queued a connection before the client: %q", got)
 				}
 			default:
-				if err == nil || w.view != old || !os.SameFile(before, socketFile(t, path)) {
+				if err == nil || fresh != old || !os.SameFile(before, socketFile(t, path)) {
 					t.Fatalf("changed %s instead of reporting it: %v", tc.name, err)
 				}
 				if tc.name == "permission denied" && !errors.Is(err, os.ErrPermission) {
@@ -149,14 +147,15 @@ func TestSocketRepairRechecksEntryAndCancellationAfterProbe(t *testing.T) {
 			name = "entry changed"
 		}
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(shortHome(t), "runtime.sock")
-			_ = fixtureSocket(t, path).Close()
-			before := socketFile(t, path)
+			shortHome(t)
+			path := RuntimeSocketPath()
 			o := openTestResident(t).sockets
+			fixtureSocket(t, path)
+			before := socketFile(t, path)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			err := o.write(ctx, 0, func() error {
-				_, err := o.listenLocked(ctx, path, false, nil, nil, func() {
+				return o.listenLocked(ctx, path, false, func(net.Conn) bool {
 					if changed {
 						if err := os.Rename(path, path+".old"); err != nil {
 							t.Fatal(err)
@@ -166,10 +165,10 @@ func TestSocketRepairRechecksEntryAndCancellationAfterProbe(t *testing.T) {
 					} else {
 						cancel()
 					}
+					return false
 				})
-				return err
 			})
-			if err == nil || !os.SameFile(before, socketFile(t, path)) || o.kept[path] != nil {
+			if err == nil || !os.SameFile(before, socketFile(t, path)) || o.binding(path) != nil {
 				t.Fatalf("obsolete check changed the endpoint: %v", err)
 			}
 		})
@@ -179,7 +178,7 @@ func TestSocketRepairRechecksEntryAndCancellationAfterProbe(t *testing.T) {
 type socketRecoveryCount struct{ count atomic.Int32 }
 
 func (r *socketRecoveryCount) Write(line []byte) (int, error) {
-	if bytes.HasPrefix(line, []byte("recovered socket listener at ")) {
+	if bytes.HasSuffix(line, []byte("runtime.sock\n")) && bytes.HasPrefix(line, []byte("listening on ")) {
 		r.count.Add(1)
 	}
 	return len(line), nil
@@ -189,27 +188,21 @@ func TestRuntimeSocketWakeRepairsPathWithoutDroppingStreams(t *testing.T) {
 	shortHome(t)
 	tr := openTestResident(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	rh := NewRuntimeHost("test", "")
+	rh := testRuntimeHost(t, "test", "")
 	recoveries := &socketRecoveryCount{}
 	rh.logger = log.New(recoveries, "", 0)
-	w := rh.runtimeSocket(ctx, tr.sockets)
-	if err := w.check(0); err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	rh.startSocket(w)
+	_, stop := tr.sockets.startLocal(ctx, tr.config, rh, newStandby(nil, t.Logf), rh.logger.Printf)
 	t.Cleanup(func() {
 		cancel()
-		<-rh.socketDone
+		stop()
 		rh.waitDone()
-		if got := recoveries.count.Load(); got != 1 {
-			t.Errorf("concurrent wakeups produced %d repairs, want one", got)
+		if got := recoveries.count.Load(); got != 2 {
+			t.Errorf("concurrent wakeups produced %d runtime binds, want initial bind and one repair", got)
 		}
 	})
-	hello := dshHello()
-	hello["runtime"] = "antigravity"
-	hello["instance"] = "old"
+	hello := withInstance(agyTestHello("agy"), "repair-agy")
 	old := dialRuntimeAt(t, rh.path, hello)
+	began := time.Now()
 	if err := os.Rename(rh.path, rh.path+".old"); err != nil {
 		t.Fatal(err)
 	}
@@ -217,37 +210,53 @@ func TestRuntimeSocketWakeRepairsPathWithoutDroppingStreams(t *testing.T) {
 	holdSocketEntry(t, rh.path)
 	stale := socketFile(t, rh.path)
 
+	if err := old.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": "old-stream", "status": "done"}}}); err != nil {
+		t.Fatalf("the runtime lost its stream when the path was replaced: %v", err)
+	}
+	waitFor(t, "session from the original stream while the path is stale", func() bool {
+		return len(rh.reg.appendSessions(nil)) == 1
+	})
 	var calls sync.WaitGroup
 	for range 40 {
 		calls.Go(rh.RequestSocketCheck)
 	}
 	calls.Wait()
-	waitFor(t, "dead runtime path to be repaired", func() bool {
+	waitWithin(t, socketCheckEvery+socketProbeWait+time.Second, "dead runtime path to be repaired", func() bool {
 		fi, err := os.Lstat(rh.path)
 		return err == nil && !os.SameFile(stale, fi)
 	})
-	dialRuntimeAt(t, rh.path, dshHello())
-	if err := old.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": "old-stream", "status": "done"}}}); err != nil {
-		t.Fatalf("the runtime that was connected before recovery lost its stream: %v", err)
+	repaired := time.Since(began)
+	next := dialRuntimeAt(t, rh.path, hello)
+	registered := time.Since(began)
+
+	next.mu.Lock()
+	next.answer = func(method string, _ json.RawMessage) (any, error) {
+		if method != "launchers.models" {
+			return nil, errors.New("unexpected runtime request")
+		}
+		return map[string]string{"model": "fixture-model"}, nil
 	}
-	waitFor(t, "session from the original stream", func() bool {
-		return len(rh.reg.appendSessions(nil)) == 1
-	})
+	next.mu.Unlock()
+	callCtx, end := context.WithTimeout(ctx, 3*time.Second)
+	defer end()
+	var models map[string]string
+	if err := lookupTestRuntime(rh.reg, "agy").peer.Call(callCtx, "launchers.models", nil, &models); err != nil || models["model"] != "fixture-model" {
+		t.Fatalf("first business request on the new stream: %v, %v", models, err)
+	}
+	t.Logf("runtime path repaired at %v, agy hello at %v, first model request at %v", repaired, registered, time.Since(began))
 }
 
 func TestStandaloneContendersClaimWholePair(t *testing.T) {
 	shortHome(t)
-	ctx := t.Context()
+	config := DefaultLocalConfig()
 	type contender struct {
-		hook, rt *socketWatch
-		err      error
+		owner *socketOwner
+		err   error
 	}
 	newContender := func() *contender {
-		o := &socketOwner{lockPath: AttachSocketPath() + ".run"}
-		return &contender{
-			hook: &socketWatch{ctx: ctx, owner: o, path: nodeclient.SocketPath(), hook: true},
-			rt:   &socketWatch{ctx: ctx, owner: o, path: RuntimeSocketPath()},
-		}
+		o := newSocketOwner(config.AttachPath+".run", nil, config.HookPath, config.RuntimePath)
+		t.Cleanup(func() { o.close(nil) })
+		return &contender{owner: o}
 	}
 	start := make(chan struct{})
 	var callers sync.WaitGroup
@@ -255,7 +264,7 @@ func TestStandaloneContendersClaimWholePair(t *testing.T) {
 	for _, c := range []*contender{a, b} {
 		callers.Go(func() {
 			<-start
-			c.err = claimStandaloneSockets(c.hook, c.rt)
+			c.err = c.owner.claimStandalone(t.Context(), config)
 		})
 	}
 	close(start)
@@ -263,47 +272,40 @@ func TestStandaloneContendersClaimWholePair(t *testing.T) {
 	if a.err != nil {
 		a, b = b, a
 	}
-	if a.err != nil || b.err == nil || b.hook.view != nil || b.rt.view != nil {
+	if a.err != nil || b.err == nil || b.owner.binding(config.HookPath) != nil || b.owner.binding(config.RuntimePath) != nil {
 		t.Fatalf("expected one full pair and one refusal: %v / %v", a.err, b.err)
 	}
-	for _, w := range []*socketWatch{a.hook, a.rt} {
-		t.Cleanup(func() { _ = w.view.Close() })
-		if !w.view.matchesPath() {
-			t.Fatalf("winner lost %s", w.path)
-		}
-	}
 
-	// A resident can acquire .run while the standalone pair still listens.
+	// Starting the resident does not take the run lock away from the live pair's listeners.
 	openTestResident(t)
-	for _, w := range []*socketWatch{a.hook, a.rt} {
-		if !w.view.matchesPath() {
-			t.Fatalf("late resident changed %s", w.path)
+	for _, path := range []string{config.HookPath, config.RuntimePath} {
+		if binding := a.owner.binding(path); binding == nil || !binding.matchesPath() {
+			t.Fatalf("standalone lost %s", path)
 		}
 	}
 }
 
 func TestStandaloneDoesNotRepairWhileResidentHoldsRunLock(t *testing.T) {
 	shortHome(t)
-	owner := &socketOwner{lockPath: AttachSocketPath() + ".run"}
-	hook := &socketWatch{ctx: t.Context(), owner: owner, path: nodeclient.SocketPath(), hook: true}
-	rt := &socketWatch{ctx: t.Context(), owner: owner, path: RuntimeSocketPath()}
-	if err := claimStandaloneSockets(hook, rt); err != nil {
+	config := DefaultLocalConfig()
+	owner := newSocketOwner(config.AttachPath+".run", nil, config.HookPath, config.RuntimePath)
+	if err := owner.claimStandalone(t.Context(), config); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { owner.close(nil) })
 	openTestResident(t)
-	for _, w := range []*socketWatch{hook, rt} {
-		t.Cleanup(func() { _ = w.view.Close() })
-		if err := os.Rename(w.path, w.path+".old"); err != nil {
+	for _, path := range []string{config.HookPath, config.RuntimePath} {
+		if err := os.Rename(path, path+".old"); err != nil {
 			t.Fatal(err)
 		}
-		_ = fixtureSocket(t, w.path).Close()
-		holdSocketEntry(t, w.path)
-		before := socketFile(t, w.path)
-		if err := w.check(0); !errors.Is(err, link.ErrLocked) {
-			t.Fatalf("standalone check bypassed the resident lock for %s: %v", w.path, err)
+		_ = fixtureSocket(t, path).Close()
+		holdSocketEntry(t, path)
+		before := socketFile(t, path)
+		if err := owner.check(t.Context(), path, path == config.HookPath, 0); !errors.Is(err, link.ErrLocked) {
+			t.Fatalf("standalone check bypassed the resident lock for %s: %v", path, err)
 		}
-		if !os.SameFile(before, socketFile(t, w.path)) {
-			t.Fatalf("standalone wrote %s while the resident held the lock", w.path)
+		if !os.SameFile(before, socketFile(t, path)) {
+			t.Fatalf("standalone wrote %s while the resident held the lock", path)
 		}
 	}
 }
@@ -369,7 +371,7 @@ func TestResidentRetainsRuntimeHostAfterInitialBindFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.logger.SetOutput(io.Discard)
-	rh := NewRuntimeHost("test", "")
+	rh := testRuntimeHost(t, "test", "")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -406,5 +408,91 @@ func TestResidentRetainsRuntimeHostAfterInitialBindFails(t *testing.T) {
 	rt := dialRuntimeAt(t, rh.path, dshHello())
 	if hub, _ := rt.helloR["hub"].(bool); !hub {
 		t.Fatal("the recovered runtime socket lost the current manager")
+	}
+}
+
+// listenAt serves node.sock as a live node would (a `node --stdio` serving by itself): every request gets {"live":true}.
+func listenAt(t *testing.T) net.Listener {
+	t.Helper()
+	path := nodeclient.SocketPath()
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				buf := make([]byte, 4096)
+				_, _ = c.Read(buf)
+				_, _ = c.Write([]byte(`{"live":true}` + "\n"))
+			}()
+		}
+	}()
+	return ln
+}
+
+func deadAt(t *testing.T) net.Listener {
+	t.Helper()
+	path := nodeclient.SocketPath()
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	return ln
+}
+
+func answeredBy(t *testing.T) string {
+	t.Helper()
+	line, err := nodeclient.Dial(context.Background(), sockRequest{Kind: "ping"})
+	if err != nil {
+		return "nobody"
+	}
+	var r map[string]any
+	_ = json.Unmarshal(line, &r)
+	switch {
+	case r["live"] == true:
+		return "live"
+	case r["standby"] == true:
+		return "standby"
+	}
+	return string(line)
+}
+
+func TestResidentStartupYieldsToARespondingStandalone(t *testing.T) {
+	shortHome(t)
+	live := listenAt(t)
+	defer live.Close()
+	tr := openTestResident(t)
+	ctx := t.Context()
+	path := tr.config.HookPath
+	before := socketFile(t, path)
+	if err := tr.sockets.check(ctx, path, true, 0); err == nil || tr.sockets.binding(path) != nil ||
+		!os.SameFile(before, socketFile(t, path)) || answeredBy(t) != "live" {
+		t.Fatalf("startup disturbed an answering standalone: %v", err)
+	}
+
+	_ = live.Close()
+	_ = deadAt(t) // accepts the probe but sends no node ping on its abandoned endpoint
+	if err := tr.sockets.check(ctx, path, true, 0); err != nil || tr.sockets.binding(path) == nil {
+		t.Fatalf("resident did not acquire the unresponsive hook endpoint: %v", err)
 	}
 }

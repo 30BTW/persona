@@ -1222,7 +1222,7 @@ func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- n.Serve(ctx, pr, io.Discard) }()
+	go func() { serveDone <- n.Serve(ctx, pr, io.Discard, nil) }()
 
 	_ = pw.Close()
 	select {

@@ -41,7 +41,7 @@ func TestA2ARuntimeMCPTicket(t *testing.T) {
 		return nil, nil, false
 	}
 	hub.mu.Unlock()
-	provider, err := helloAt(t, n.runtimeSock, withInstance(dshHello(), "provider"))
+	provider, err := helloAt(t, n.runtimeHost.path, withInstance(dshHello(), "provider"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestA2ARuntimeMCPTicket(t *testing.T) {
 	}
 	other := dshHello()
 	other["runtime"] = "other"
-	second, err := helloAt(t, n.runtimeSock, other)
+	second, err := helloAt(t, n.runtimeHost.path, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestA2ARuntimeMCPTicket(t *testing.T) {
 	if got := n.scopedA2AMCP(t.Context(), expand).(proto.ToolResult); !got.IsError {
 		t.Fatal("event ticket attested a different recipient")
 	}
-	reconnected, err := helloAt(t, n.runtimeSock, withInstance(dshHello(), "provider"))
+	reconnected, err := helloAt(t, n.runtimeHost.path, withInstance(dshHello(), "provider"))
 	if err != nil {
 		t.Fatal(err)
 	}

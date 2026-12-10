@@ -132,7 +132,7 @@ func TestUpdateInventoryExemptsUpdateOnlyExternalAgyConnections(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	n, target := updateInventoryFixture(t)
-	host := NewRuntimeHost("test-v2", "runtime.sock")
+	host := testRuntimeHost(t, "test-v2", "runtime.sock")
 	host.autoCompanions = true
 	n.runtimeHost = host
 	n.runtimes = host.reg

@@ -76,7 +76,7 @@ func t3codeRefreshed(t *testing.T, f *fakeT3Code) {
 func t3codeKept(t *testing.T, n *Node) t3codeWaitingFileBody {
 	t.Helper()
 	var body t3codeWaitingFileBody
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(n.runtimeHost.path), t3codeWaitingFile))
+	raw, err := os.ReadFile(filepath.Join(n.runtimeHost.dataDir, t3codeWaitingFile))
 	if err != nil {
 		t.Fatalf("reading %s: %v", t3codeWaitingFile, err)
 	}

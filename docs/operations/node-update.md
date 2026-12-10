@@ -210,7 +210,7 @@ after the existing restart barrier. A relay gives an unresponsive resident a bou
 On Unix, the resident retains a healthy listener while standby and hub connections take turns accepting from it.
 Checks compare the path with the entry recorded at bind time. A missing path can be rebound. The node probes a
 replacement socket and, after a refused connection, rechecks the directory entry under the lock before removing it.
-Standby can also reclaim a hook socket that accepts connections and stops answering the node ping.
+At startup the resident can also acquire a standalone hook socket that accepts connections and stops answering the node ping.
 
 - **Unix (in-place exec).** The three-field `PERSONA_NODE_HANDOVER` attach and run-lock ticket keeps its original
   format. For `node.sock` and `runtime.sock`, normal updates and startup rollbacks negotiate an optional ticket via
@@ -231,7 +231,7 @@ Standby can also reclaim a hook socket that accepts connections and stops answer
 - hub: `TestLinkedDeploy*`, `TestUpdateNodesQueuesOfflineLinkedMachine`, covering chunking, resume position, bad confirm positions, no update while busy, becoming busy before commit, target version confirmation, recovery after a hub restart, and offline targets.
 - Unix socket handover: `TestSocketExecKeepsHealthyBacklogs` runs two consecutive execs with queued hook, MCP, runtime
   and attach clients. `TestSocketExecMixedVersions` exercises both directions of the legacy ticket transition.
-  `TestFailedExecGivesTheKeptSocketsBack` checks live accept loops after a failed exec.
+  `TestFailedExecResumesTheOwnedAcceptLoop` checks live accept loops after a failed exec.
 - node / local updater: isolated executable and temporary HOME, covering a complete package, a corrupt package, the wrong version, concurrent requests, resident process restart, confirmation and rollback on failure. Never install or stop the dev machine's real `com.persona.node` service.
 - Windows: `TestWindowsSupervisedUpdateConfirmsOrRollsBack` runs the node as persona-link's supervisor does (restarted at once on the restart code): the update confirms after the restart, and an unconfirmed version, one that crashes at startup and a build that cannot take updates on Windows (never records its new pid) are rolled back; `TestReplaceFileMovesARunningProgramAside` and `TestDiscardRetiresAFileInUse` cover the swap of a running program's file and a backup still in use. CI cross-compiles Windows only, so run these on a Windows computer when changing `nodeupdate`.
 - Declared supervisor: `TestDeclaredSupervisor*` run the node without systemd's or launchd's environment, as `node --attach --supervised` under a loop that restarts it on exit: the update confirms in place (same pid, no restart, no `systemd-run`), an unconfirmed version and a version that crashes at startup are both rolled back and the old one comes back through the restart, and a `ps` that cannot report start times (BusyBox) is refused with its own reason. Also run as uid 2000 in a Debian container with `--cap-drop ALL`, `no-new-privileges` and `--init`.

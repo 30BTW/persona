@@ -1246,7 +1246,7 @@ func TestWebPublishRequiresVerifiedCallerAcrossHarnesses(t *testing.T) {
 
 	// Clear Claude-only sessionScope before publishing runtime sessions so Antigravity sessions are listed normally.
 	n.sessionScope = nil
-	rt, err := helloAt(t, n.runtimeSock, withInstance(hello, "desktop-main"))
+	rt, err := helloAt(t, n.runtimeHost.path, withInstance(hello, "desktop-main"))
 	if err != nil {
 		t.Fatal(err)
 	}

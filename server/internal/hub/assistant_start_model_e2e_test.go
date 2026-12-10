@@ -459,7 +459,7 @@ done
 	go func() { _ = peer.Serve(ctx, n2hR) }()
 	go func() {
 		defer close(nodeDone)
-		_ = n.Serve(ctx, h2nR, n2hW)
+		_ = node.ServeStandalone(ctx, n, node.DefaultLocalConfig(), h2nR, n2hW)
 	}()
 
 	m.mu.Lock()

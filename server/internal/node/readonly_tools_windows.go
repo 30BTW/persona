@@ -21,31 +21,20 @@ import (
 // A seam for testing unknown restricted tokens without modifying OS accounts.
 var readonlyPeerRestrictedSIDs = peerRestrictedSIDs
 
-func (n *Node) refreshReadonlySocket(ctx context.Context, owner *socketOwner, binding *socketBinding) {
+func refreshReadonlySocket(ctx context.Context, n *Node, owner *socketOwner, path string) {
 	go func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
+		var last *socketBinding
 		granted := map[string]string{}
-		for ctx.Err() == nil && binding.matchesPath() {
-			for _, home := range n.readonlySocketHomes() {
-				sid, err := readonlyCodexSID(home)
-				if err != nil || granted[home] == sid.String() {
-					continue
-				}
-				err = owner.write(ctx, 0, func() error {
-					if !binding.matchesPath() {
-						return net.ErrClosed
-					}
-					return allowReadonlyCodexSocket(binding.path, home)
-				})
-				switch {
-				case err == nil:
-					granted[home] = sid.String()
-				case errors.Is(err, net.ErrClosed), ctx.Err() != nil:
-					return
-				case !errors.Is(err, link.ErrLocked):
-					n.logf("read-only Codex socket capability: %v", err)
-				}
+		for ctx.Err() == nil {
+			binding := owner.binding(path)
+			if binding != last {
+				clear(granted)
+				last = binding
+			}
+			if binding != nil {
+				refreshReadonlyGrants(ctx, n, owner, binding, granted)
 			}
 			select {
 			case <-ctx.Done():
@@ -54,6 +43,29 @@ func (n *Node) refreshReadonlySocket(ctx context.Context, owner *socketOwner, bi
 			}
 		}
 	}()
+}
+
+func refreshReadonlyGrants(ctx context.Context, n *Node, owner *socketOwner, binding *socketBinding, granted map[string]string) {
+	for _, home := range n.readonlySocketHomes() {
+		sid, err := readonlyCodexSID(home)
+		if err != nil || granted[home] == sid.String() {
+			continue
+		}
+		err = owner.write(ctx, 0, func() error {
+			if owner.endpoints[binding.path].binding != binding || !binding.matchesPath() {
+				return net.ErrClosed
+			}
+			return allowReadonlyCodexSocket(binding.path, home)
+		})
+		switch {
+		case err == nil:
+			granted[home] = sid.String()
+		case errors.Is(err, net.ErrClosed), ctx.Err() != nil:
+			return
+		case !errors.Is(err, link.ErrLocked):
+			n.logf("read-only Codex socket capability: %v", err)
+		}
+	}
 }
 
 // Inspect local homes associated with current panes, excluding historical and

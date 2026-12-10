@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 	served, serveErr := make(chan struct{}), error(nil)
 	go func() {
 		defer close(served)
-		serveErr = n.serveStdio(ctx, struct{ io.Reader }{h2nR}, n2hW) // a blocking stdin: nothing closes it
+		serveErr = serveStandalone(ctx, n, DefaultLocalConfig(), struct{ io.Reader }{h2nR}, n2hW) // a blocking stdin: nothing closes it
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -140,7 +141,7 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 	hookBefore := socketFile(t, nodeclient.SocketPath())
 	runtimeBefore := socketFile(t, RuntimeSocketPath())
 	resident := openTestResident(t)
-	ln := resident.Listener
+	ln := resident.sockets.binding(resident.config.AttachPath)
 	looks := make(chan int64, 64)
 	go func() {
 		for {
@@ -166,6 +167,10 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 			t.Fatal("no look at the resident node's socket")
 		}
 	}
+	config := resident.config
+	rh := NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	_, stopLocal := resident.sockets.startLocal(t.Context(), config, rh, newStandby(nil, t.Logf), t.Logf)
+	defer stopLocal()
 	quiet("while ending would cut work")
 	if !os.SameFile(hookBefore, socketFile(t, nodeclient.SocketPath())) ||
 		!os.SameFile(runtimeBefore, socketFile(t, RuntimeSocketPath())) {
@@ -213,6 +218,19 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the connection did not end once the resident node listened")
 	}
+	waitWithin(t, socketCheckEvery+5*time.Second, "resident to acquire the relinquished pair", func() bool {
+		hook := resident.sockets.binding(config.HookPath)
+		runtime := resident.sockets.binding(config.RuntimePath)
+		return hook != nil && runtime != nil && hook.matchesPath() && runtime.matchesPath()
+	})
+	got, err := nodeclient.Dial(t.Context(), sockRequest{Kind: "ping"})
+	if err != nil || !strings.Contains(string(got), `"standby":true`) {
+		t.Fatalf("resident did not serve the relinquished hook endpoint: %s, %v", got, err)
+	}
+	if hello := dialRuntimeAt(t, config.RuntimePath, dshHello()).helloR; hello["hub"] != false {
+		t.Fatalf("resident did not serve hello while offline: %v", hello)
+	}
+
 }
 
 // Only a node serving itself where a resident node ran announces it: not one with no resident node's socket on the

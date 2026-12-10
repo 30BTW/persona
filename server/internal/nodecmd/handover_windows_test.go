@@ -23,7 +23,7 @@ func TestWindowsResidentStartupPreparesDACLDirsAndDetectsHandover(t *testing.T) 
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("PERSONA_HOME", home)
 
-	tr, err := node.OpenResidentTransport(t.Context())
+	tr, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func TestServeWithoutResidentKeeperReturnsAfterItsConversations(t *testing.T) {
 	stubborn, polite, spare := connectionEndProcs(t, n)
 
 	done := make(chan error, 1)
-	go func() { done <- n.Serve(context.Background(), strings.NewReader(""), io.Discard) }() // the hub went away at once
+	go func() { done <- n.Serve(context.Background(), strings.NewReader(""), io.Discard, nil) }() // the hub went away at once
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):

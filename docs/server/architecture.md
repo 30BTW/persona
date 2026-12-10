@@ -24,7 +24,8 @@ The phone connects to the hub directly: HTTPS / WSS over the public internet (TL
                      stdio JSON-RPC over `ssh <host> personad node --stdio`
                      (on the hub machine itself, started directly as a child process)
                                                     ▼
-                              personad node (one per machine, lifetime follows the hub's connection)
+                              resident node (one per machine, serves successive manager sessions)
+                               ├─ node-attach.sock ◄── local and SSH relays
                                ├─ herdr socket API (~/.config/herdr/herdr.sock, CLI fallback): create tab, start claude, prompt,
                                │   send-keys, read, agent status; events.subscribe pushes changes
                                ├─ tail ~/.claude/projects/*/<session>.jsonl → structured events
@@ -38,14 +39,47 @@ The hub keeps `listen` (HTTP `:18660` by default); TLS is enabled separately wit
 
 Candidate addresses come from config and the local network interfaces, ordered IPv6, domain names, LAN, public IPv4. After auth they are sent through `/api/v1/endpoints` and the WS `hello`; address change events go only to connections that declare the `endpoints` capability. An address on an interface does not mean the modem or firewall lets traffic in; it still has to be verified from outside. Existing iOS / Watch apps, without code changes, keep using the original LAN / VPN address.
 
-A single binary `personad`, four modes:
+The same `personad` binary provides these modes.
 
 | Mode | Where it runs | What it does |
 | --- | --- | --- |
 | `hub` | An always-on machine, resident under systemd --user | The app's API, event fan-out, push delivery, forwarding to the managers (the built-in manager keeps the interactions and mail and connects to the nodes) |
-| `node --stdio` | Every machine, started by the manager over SSH | Relays local herdr / claude / transcript / hooks |
+| `node --attach` | Each computer with the resident service installed | Owns the local protocol endpoints and serves successive manager sessions |
+| `node --stdio` | Every machine, started by the manager over SSH | Relays to the resident node or serves the manager directly when the resident is absent |
 | `hook <event>` | Called by Claude Code hooks | Hands events to the node; for things a person must decide (questions, plans, permissions) it blocks waiting for the phone's answer |
 | `mcp` | Claude Code MCP (stdio) | Exposes phone data, mail and other tools; a phone tool's call goes node → manager → hub → phone |
+
+## Resident node and manager sessions
+
+The resident process holds the run lock and owns three independent local protocol listeners through
+`ResidentTransport` and `AttachWithTransport`. Each endpoint has one accept loop for the resident's lifetime.
+
+- `node-attach.sock` accepts local and SSH relays. A remote transport can also deliver a manager session to the resident.
+- `node.sock` serves hooks, MCP, CLI requests, plugin HTTP and terminal output. The connection keeps the identity of
+  the listener that accepted it and the handler selected at admission. Windows keeps this endpoint in the
+  DACL-protected socket directory and checks restricted peers before interpreting their requests.
+- `runtime.sock` serves runtime registration and streaming. Windows companions can also use the host's private
+  named pipe. The `RuntimeHost` holds registrations across manager reconnects.
+
+The node startup configuration provides the data directory and the three addresses separately. Runtime configuration,
+packages and runner data live under the data directory. The default disk layout and addresses stay compatible with
+older nodes and clients. Standalone stdio claims its local endpoints under the same write lock and yields through the
+restart barrier when a resident arrives and the work is safe to move.
+
+`Node.Serve` serves one manager session with injected local services. Authorization, pending RPCs and subscriptions
+belong to that session. A successful `rpc.resume` replaces its transport and keeps the session. A fresh manager
+connection replaces the session. During an outage the resident dispatches local requests to standby, which can
+spool notifications. When the manager returns, already accepted standby requests finish writing the spool and
+the session replays it before opening online dispatch. Entries the replay cannot deliver are retained for retry under
+the spool's delivery rules. An admitted MCP operation finishes or is canceled with its original session.
+
+A Unix executable update pauses accept so new connections stay in the kernel backlog. Upgrade checks answer three
+separate questions.
+
+1. The resident transport checks ownership of the public listeners and the binding identities of retained optional slots.
+2. `sessionhost/handover` verifies the worker identities and their applied cursors.
+3. `RuntimeHost` observes `runtime.hello` from the expected runtime instance in the replacement image. A slow companion
+   can continue reconnecting while the resident and the handed-over workers are running.
 
 ## Why it is designed this way
 

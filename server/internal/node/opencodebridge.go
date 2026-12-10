@@ -183,7 +183,7 @@ var opencodeBridgeCommand = func(ctx context.Context, rh *RuntimeHost, opencodeB
 	if pkg == nil {
 		return nil, errors.New("this personad carries no opencode runtime package (built without go generate ./internal/runtimepkg)")
 	}
-	dir, err := writePackage(filepath.Join(filepath.Dir(rh.path), "runtime-packages", opencodePackage), pkg)
+	dir, err := writePackage(filepath.Join(rh.dataDir, "runtime-packages", opencodePackage), pkg)
 	if err != nil {
 		return nil, fmt.Errorf("write opencode runtime: %w", err)
 	}
@@ -197,7 +197,7 @@ var opencodeBridgeCommand = func(ctx context.Context, rh *RuntimeHost, opencodeB
 		args = append(args, "--instance", instance)
 	}
 	cmd := exec.Command(js.Path, args...)
-	cmd.Env = withOpGuardEnv(js.env(append(os.Environ(), "PERSONA_RUNTIME_SOCKET="+rh.dialPath())), filepath.Dir(rh.path))
+	cmd.Env = withOpGuardEnv(js.env(append(os.Environ(), "PERSONA_RUNTIME_SOCKET="+rh.dialPath())), rh.dataDir)
 	cmd.Dir = dir
 	return cmd, nil
 }

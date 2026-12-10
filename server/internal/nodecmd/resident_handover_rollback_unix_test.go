@@ -238,7 +238,7 @@ func TestResidentRefusedHandoverRollsBackWithoutSIGKILL(t *testing.T) {
 			exe := filepath.Join(binDir, "persona-node")
 			copyFixtureExe(t, oldBin, exe)
 
-			transport, err := node.OpenResidentTransport(t.Context())
+			transport, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -272,7 +272,7 @@ func TestResidentRefusedHandoverRollsBackWithoutSIGKILL(t *testing.T) {
 						n.SetResidentReload(reload)
 					}
 					return n, err
-				}, nil, nil, transport)
+				}, nil, node.NewRuntimeHost("old", node.DefaultLocalConfig().DataDir, node.RuntimeSocketPath()), transport)
 			}()
 			t.Cleanup(func() {
 				cancel()
@@ -431,7 +431,7 @@ func TestUnmanagedResidentManualReloadPreflightAndHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	transport, err := node.OpenResidentTransport(t.Context())
+	transport, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestUnmanagedResidentManualReloadPreflightAndHandover(t *testing.T) {
 				n.SetResidentReload(reload)
 			}
 			return n, err
-		}, nil, nil, transport)
+		}, nil, node.NewRuntimeHost("old", node.DefaultLocalConfig().DataDir, node.RuntimeSocketPath()), transport)
 	}()
 	t.Cleanup(func() {
 		cancel()

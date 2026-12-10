@@ -104,8 +104,6 @@ type Node struct {
 	// previous herdr server, so the restart is what ended it (interrupted.go).
 	bootAt time.Time
 
-	socketOwner *socketOwner // the resident's write gate, nil for a standalone connection
-
 	// claudeStart, claudeReady: when set, how long a start waits for the shell to run claude, then for claude's
 	// input box, in place of claudeStartWait and claudeReadyWait (tests; claudeready.go). readyPoll replaces only
 	// the Claude/Codex polling interval for scripted hosts; the normal interval remains 500 ms.
@@ -430,12 +428,8 @@ type Node struct {
 	// The durable copy lives in session state (state.put); this map is the working one and its hydration source.
 	recoveryMarks map[string]*proto.ModelRecovery
 
-	// runtimes: agent runtimes without a terminal, connected on runtime.sock (runtimes.go); runtimeSock overrides the
-	// socket path (tests).
-	runtimes    *runtimeRegistry
-	runtimeSock string
-	// runtimeHost: the runtime socket this Node lists runtimes from — the resident node's, shared by its Nodes
-	// (attach.go), or its own for the one connection it serves (runtimehost.go).
+	// The active manager session uses the registry belonging to its process's runtime services.
+	runtimes       *runtimeRegistry
 	runtimeHost    *RuntimeHost
 	autoCompanions bool
 	// keeper: a resident node's conversations between hub connections (assistant_keep.go); nil without one.
@@ -695,42 +689,54 @@ func New(version string) (*Node, error) {
 	return n, nil
 }
 
-// ServeStdio runs the node protocol on stdin/stdout until the hub disconnects or ctx ends (SIGTERM, stdio_stop.go).
-func (n *Node) ServeStdio(ctx context.Context) error {
+// ServeStandalone runs the stdio protocol with its own local endpoints after
+// nodecmd has determined that there is no resident to relay to.
+func ServeStandalone(ctx context.Context, n *Node, config LocalConfig, in io.Reader, out io.Writer) error {
 	n.autoCompanions = true
-	return n.serveStdio(ctx, os.Stdin, os.Stdout)
+	return serveStandalone(ctx, n, config, in, out)
 }
 
-// serveStdio is ServeStdio on in / out. in may be a read nothing interrupts: the connection still ends with ctx.
-// Handed to a resident node that started meanwhile (moveToResident), it ends without an error.
-func (n *Node) serveStdio(ctx context.Context, in io.Reader, out io.Writer) error {
+func serveStandalone(ctx context.Context, n *Node, config LocalConfig, in io.Reader, out io.Writer) error {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	if n.ResidentSocket != "" && n.onPeer == nil {
+	owner := newSocketOwner(config.AttachPath+".run", nil, config.HookPath, config.RuntimePath)
+	if err := owner.claimStandalone(ctx, config); err != nil {
+		return fmt.Errorf("standalone node sockets: %w", err)
+	}
+	defer owner.close(nil)
+	n.prepareAgentFiles()
+	rh := NewRuntimeHost(n.Version, config.DataDir, config.RuntimePath)
+	rh.autoCompanions = n.autoCompanions
+	services, stopLocal := owner.startLocal(ctx, config, rh, nil, n.logf)
+	defer stopLocal()
+	if n.ResidentSocket != "" {
 		n.onPeer = func(p *rpc.Peer) { go n.moveToResident(ctx, p, func() { end(errMovedToResident) }) }
 	}
 	r, release := readUntilDone(ctx, in)
 	defer release()
-	err := n.Serve(ctx, r, out)
+	err := n.Serve(ctx, r, out, services)
 	if errors.Is(context.Cause(ctx), errMovedToResident) {
 		return nil
 	}
 	return err
 }
 
-// Serve runs the node protocol for one hub connection on r / w until it ends. One Node serves one connection:
-// `personad node --attach` makes a new one per connection (attach.go).
-func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
+func (n *Node) prepareAgentFiles() {
+	if err := n.writeClaudeConfig(); err != nil {
+		n.logger.Printf("write claude config: %v", err)
+	}
+	n.ensureAgyHooks()
+	n.ensureAgyDesktopMCP()
+}
+
+// Serve runs the manager protocol for one session using injected local services.
+func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *localServices) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if n.keeper != nil {
 		defer n.handOverAssistants() // last, once nothing of this connection runs (assistant_keep.go)
 	}
-	if err := n.writeClaudeConfig(); err != nil {
-		n.logger.Printf("write claude config: %v", err)
-	}
-	n.ensureAgyHooks()      // agyhooks.go
-	n.ensureAgyDesktopMCP() // agy_desktop_mcp.go
+
 	n.sessionConfigReady = make(chan struct{})
 	n.assistantConfigReady = make(chan struct{})
 	n.sessionListingPending.Store(true)
@@ -795,30 +801,11 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 	n.fsw.start(ctx, func(c fsChanged) { _ = n.peer.Notify(methodFsChanged, c) })
 	defer n.fsw.close()
-	// Initialize the runtime registry before background workers and hook requests use it.
-	owner := n.socketOwner
-	if owner == nil {
-		owner = &socketOwner{lockPath: AttachSocketPath() + ".run"}
+	if local != nil {
+		n.runtimeHost = local.runtime
+		n.runtimes = local.runtime.reg
 	}
-	hook := n.hookSocket(ctx, owner)
-	if n.runtimeHost == nil && n.socketOwner == nil {
-		rh := n.newRuntimeHost()
-		runtime := rh.runtimeSocket(ctx, owner)
-		if err := claimStandaloneSockets(hook, runtime); err != nil {
-			return fmt.Errorf("standalone node sockets: %w", err)
-		}
-		rh.startSocket(runtime)
-		n.runtimeHost = rh
-		defer func() {
-			cancel()
-			<-rh.socketDone
-		}()
-	}
-	if n.runtimeHost != nil {
-		n.runtimes = n.runtimeHost.reg
-	} else if n.runtimes == nil {
-		n.runtimes = newRuntimeRegistry()
-	}
+
 	n.cdirs.report = func(dirs []string) { _ = n.peer.Notify("claude.dirs", map[string]any{"dirs": dirs}) }
 	go n.watchClaudePlugin(ctx) // claudeplugin.go
 	go n.watchOrcaEngine(ctx)   // orcaengine.go
@@ -829,30 +816,22 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		n.installRunnerAdoptions() // runners an earlier node process handed over (runner_handover.go)
 		adopted = n.keeper.adopt(n)
 	}
-	n.startState(ctx, adopted)
-	// The runtimes before the hook socket: its MCP requests read n.runtimes, which attach uses (clicall.go mcpAssistantOf).
-	if rh := n.runtimeHost; rh != nil {
-		rh.attach(n)
-		defer rh.detach(n)
-	}
-	if hook.view == nil {
-		if err := hook.check(0); err != nil {
-			n.logger.Printf("hook socket: %v", err)
+	startLocalSession := func() {
+		n.startState(ctx, adopted)
+		if rh := n.runtimeHost; rh != nil {
+			rh.attach(n)
 		}
 	}
-	serveHook := func(view *socketView) { n.serveHookSocket(ctx, hook, view) }
-	if hook.view != nil {
-		serveHook(hook.view)
+	if local == nil {
+		startLocalSession()
+	} else {
+		retire := local.hooks.activate(ctx, n, startLocalSession)
+		defer retire()
 	}
-	hookDone := make(chan struct{})
-	go func() {
-		defer close(hookDone)
-		hook.run(serveHook)
-	}()
-	defer func() {
-		cancel()
-		<-hookDone
-	}()
+	if rh := n.runtimeHost; rh != nil {
+		defer rh.detach(n)
+	}
+
 	go n.startWhenConfigured(ctx) // polling and the engine's events, once the hub said which engine (engine.go)
 	go n.warmTranscripts(ctx)
 	reaped := make(chan struct{})
@@ -885,11 +864,13 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	// First once the connection ended: the hook events it never sent are in the spool before the next one replays it.
 	defer n.hookOut.wait(5 * time.Second)
 	defer n.termOutput.revokeAll()
-	return n.peer.Serve(ctx, r)
+	err := n.peer.Serve(ctx, r)
+	cancel() // accepted local calls stay with this session as it ends
+	return err
 }
 
 // startState loads the session state for this connection and, on a resident node's, replays what its standby took
-// (spool_replay.go): the replay waits for the state, and new hooks for the replay (serveSock). A first try that
+// (spool_replay.go): the replay waits for the state, and local dispatch for the replay. A first try that
 // fails is tried again on this connection (reloadState).
 func (n *Node) startState(ctx context.Context, adopted []*assistantProc) {
 	n.stateReady, n.stateMissed = make(chan struct{}), make(chan struct{})

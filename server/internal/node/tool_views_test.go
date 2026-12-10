@@ -153,7 +153,7 @@ func TestToolViewsStrippedBeforeModelRuntimeAcrossAllCallPaths(t *testing.T) {
 	}
 
 	// 3. scopedA2AMCP: ToolViews zeroed while tracked for session.
-	provider, err := helloAt(t, n.runtimeSock, withInstance(dshHello(), "tv-provider"))
+	provider, err := helloAt(t, n.runtimeHost.path, withInstance(dshHello(), "tv-provider"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestToolViewsWatchPushSplitBatchesAndSizeAccounting(t *testing.T) {
 
 func TestToolViewsRuntimeEventsCallsAndAgyPane(t *testing.T) {
 	n, hub := runtimeNode(t)
-	rt, err := helloAt(t, n.runtimeSock, dshHello())
+	rt, err := helloAt(t, n.runtimeHost.path, dshHello())
 	if err != nil {
 		t.Fatal(err)
 	}

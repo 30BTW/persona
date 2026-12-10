@@ -72,7 +72,7 @@ func (rh *RuntimeHost) WaitClosed() {
 	}
 }
 
-// SetHandoverPipe configures a one-shot handed-over named pipe path for rh to reclaim when Listen
+// SetHandoverPipe configures a one-shot handed-over named pipe path for rh to reclaim when the host
 // starts after a Windows Spawn handover. Invalid names are ignored so fresh random naming is used.
 func (rh *RuntimeHost) SetHandoverPipe(name string) {
 	if rh == nil || !validRuntimePipeName(name) {

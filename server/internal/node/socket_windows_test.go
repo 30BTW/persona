@@ -3,9 +3,7 @@
 package node
 
 import (
-	"context"
 	"io"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -165,7 +163,7 @@ func TestVerifyDACLSIDsRules(t *testing.T) {
 	}
 }
 
-func TestNodeAndStandbyListenOnIsolatedWindowsSocketWithProtectedDACL(t *testing.T) {
+func TestResidentUsesIsolatedWindowsSocketWithProtectedDACL(t *testing.T) {
 	dir, err := os.MkdirTemp("", "node-win-sock-")
 	if err != nil {
 		t.Fatal(err)
@@ -180,38 +178,24 @@ func TestNodeAndStandbyListenOnIsolatedWindowsSocketWithProtectedDACL(t *testing
 		t.Fatalf("nodeclient.SocketPath() = %q, want %q", got, wantSock)
 	}
 
-	n := &Node{logger: log.New(io.Discard, "", 0)}
-	ctx, cancel := context.WithCancel(context.Background())
-	ln, err := n.listenOnce(ctx)
+	ctx := t.Context()
+	config := DefaultLocalConfig()
+	tr, err := OpenResidentTransport(ctx, config)
 	if err != nil {
-		cancel()
-		t.Fatalf("listenOnce: %v", err)
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	rh := NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	_, stop := tr.sockets.startLocal(ctx, config, rh, newStandby(nil, t.Logf), t.Logf)
+	defer stop()
+	if tr.sockets.binding(wantSock) == nil {
+		t.Fatal("the resident did not bind the isolated endpoint")
 	}
 	if err := VerifyPrivateDirDACL(filepath.Dir(wantSock)); err != nil {
-		cancel()
-		_ = ln.Close()
 		t.Fatalf("VerifyPrivateDirDACL: %v", err)
 	}
 	if err := VerifyPrivateSocketDACL(wantSock); err != nil {
-		cancel()
-		_ = ln.Close()
 		t.Fatalf("VerifyPrivateSocketDACL: %v", err)
-	}
-	cancel()
-	_ = ln.Close()
-
-	// Standby cleanly rebuilds node.sock inside the same protected directory after the node exits.
-	sb := newStandby(nil, func(string, ...any) {})
-	sb.want()
-	t.Cleanup(sb.unwant)
-	if !sb.listening() {
-		t.Fatal("standby did not listen on isolated node.sock")
-	}
-	if err := VerifyPrivateDirDACL(filepath.Dir(wantSock)); err != nil {
-		t.Fatalf("standby VerifyPrivateDirDACL: %v", err)
-	}
-	if err := VerifyPrivateSocketDACL(wantSock); err != nil {
-		t.Fatalf("standby VerifyPrivateSocketDACL: %v", err)
 	}
 }
 

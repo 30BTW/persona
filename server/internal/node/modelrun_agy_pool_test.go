@@ -1808,7 +1808,7 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {
-			serveDone <- n.Serve(ctx, pr, io.Discard)
+			serveDone <- n.Serve(ctx, pr, io.Discard, nil)
 		}()
 
 		// Warm up a worker on this live Node.

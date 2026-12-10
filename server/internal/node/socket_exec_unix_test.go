@@ -274,7 +274,7 @@ func TestSocketExecChild(t *testing.T) {
 	}
 	hook := takeSocket(t, tr.sockets, nodeclient.SocketPath())
 	rt := takeSocket(t, tr.sockets, RuntimeSocketPath())
-	rh := NewRuntimeHost(version, "")
+	rh := testRuntimeHost(t, version, "")
 	rh.logger = log.New(io.Discard, "", 0)
 	n := &Node{Version: version, logger: rh.logger, runtimes: rh.reg}
 	fmt.Printf("ready %s %d\n", version, os.Getpid())
@@ -309,11 +309,11 @@ func TestSocketExecChild(t *testing.T) {
 			}
 			switch fields[1] {
 			case "hook":
-				serveQueued(t, hook.ln, count, func(c net.Conn) { n.serveHookConn(t.Context(), c, hook.socketBinding) })
+				serveQueued(t, hook.ln, count, func(c net.Conn) { n.serveHookConn(t.Context(), c, hook) })
 			case "runtime":
 				serveQueued(t, rt.ln, count, func(c net.Conn) { rh.serve(t.Context(), c) })
 			case "attach":
-				serveQueued(t, tr.Listener.(*osproc.UnixListener), count, func(c net.Conn) { _, _ = fmt.Fprintln(c, version) })
+				serveQueued(t, tr.sockets.binding(tr.config.AttachPath).ln, count, func(c net.Conn) { _, _ = fmt.Fprintln(c, version) })
 			default:
 				t.Fatalf("unexpected listener %s", fields[1])
 			}
@@ -332,7 +332,7 @@ func TestSocketExecChild(t *testing.T) {
 func adoptLegacySocketFixture(t *testing.T, tr *ResidentTransport, ticket string) {
 	t.Helper()
 	parts := strings.Split(ticket, ":")
-	paths := handedSocketPaths()
+	paths := tr.config.handedPaths()
 	if len(parts) != 3 || parts[0] != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("invalid legacy ticket %q", ticket)
 	}
@@ -350,7 +350,7 @@ func adoptLegacySocketFixture(t *testing.T, tr *ResidentTransport, ticket string
 		ul := ln.(*osproc.UnixListener)
 		ul.SetUnlinkOnClose(false)
 		path := paths[i]
-		tr.sockets.keepLocked(&socketBinding{path: path, ln: ul, boundFileInfo: socketFile(t, path)})
+		tr.sockets.installLocked(&socketBinding{path: path, ln: ul, boundFileInfo: socketFile(t, path)})
 	}
 }
 

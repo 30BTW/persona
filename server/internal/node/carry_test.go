@@ -177,7 +177,7 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 	extra := make(chan net.Conn)
 	done := make(chan error, 1)
 	go func() {
-		done <- Attach(ctx, func() (*Node, error) {
+		done <- attachTestResident(ctx, func() (*Node, error) {
 			n, err := New("test")
 			if err == nil {
 				// Only the fixture's transcripts participate, regardless of agents running on this machine.

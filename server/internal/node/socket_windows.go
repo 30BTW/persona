@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -181,8 +180,8 @@ func connectionRefused(err error) bool { return errors.Is(err, windows.WSAECONNR
 
 func prepareResidentSocketDirs(dataDir string) error { return PrepareWindowsSocketDirs(dataDir) }
 
-func sweepLegacyResidentSocket(ctx context.Context) {
-	sweepResidentSockets(ctx, nodeclient.LegacySocketPath())
+func sweepLegacyResidentSocket(ctx context.Context, config LocalConfig) {
+	sweepResidentSockets(ctx, filepath.Join(config.DataDir, "node.sock"))
 }
 
 // The resident calls this with the run lock held and the listeners closed.
@@ -202,8 +201,10 @@ func sweepResidentSockets(ctx context.Context, paths ...string) {
 
 func (t *ResidentTransport) PrepareSpawnClose() {
 	if t != nil {
-		t.close(func() {
-			sweepResidentSockets(context.Background(), t.Listener.Addr().String(), nodeclient.SocketPath(), nodeclient.LegacySocketPath(), RuntimeSocketPath())
+		config := t.config
+		t.sockets.close(func() {
+			sweepResidentSockets(context.Background(), config.AttachPath, config.HookPath, config.RuntimePath)
+			sweepLegacyResidentSocket(context.Background(), config)
 		})
 	}
 }

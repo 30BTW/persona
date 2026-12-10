@@ -236,7 +236,7 @@ func TestJSRuntimeEnv(t *testing.T) {
 func TestPaseoBridgeArgsNameTheNodesMCPConfig(t *testing.T) {
 	sock := filepath.FromSlash("/data/persona/runtime.sock")
 	for _, pipe := range []string{"", `\\.\pipe\persona-runtime-0123456789abcdef`} {
-		rh := &RuntimeHost{path: sock, pipe: pipe}
+		rh := &RuntimeHost{dataDir: filepath.FromSlash("/data/persona"), path: sock, pipe: pipe}
 		got := paseoBridgeArgs("/pkg", rh.dialPath(), rh.mcpConfig(), "/home/u/.paseo")
 		want := []string{filepath.FromSlash("/pkg/paseo/bridge.mjs"), "--socket", rh.dialPath(), "--paseo-home", "/home/u/.paseo",
 			"--mcp-config", filepath.FromSlash("/data/persona/mcp.json"), "--allow-tools", ownToolsRule}

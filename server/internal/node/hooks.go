@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/acceptloop"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
@@ -33,33 +32,18 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-func (n *Node) hookSocket(ctx context.Context, owner *socketOwner) *socketWatch {
-	return &socketWatch{ctx: ctx, owner: owner, path: nodeclient.SocketPath(), hook: true, logf: n.logf}
-}
-
-func (n *Node) serveHookSocket(ctx context.Context, w *socketWatch, view *socketView) {
-	clearRestartMark()
-	if _, err := ensureLaunchKey(nodeclient.LaunchKeyPath()); err != nil {
-		n.logf("launch key: %v", err)
-	}
-	n.refreshReadonlySocket(ctx, w.owner, view.socketBinding)
-	go acceptloop.Run(ctx, view, n.logf, func(c net.Conn) {
-		go n.serveHookConn(ctx, c, view.socketBinding)
-	})
-}
-
 func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBinding) {
 	if n.restrictReadonlySocket(ctx, c) {
 		c.Close()
 		return
 	}
 	defer c.Close()
-	if ctx.Err() != nil { // this node is going away (its listener closes): it answers nothing, not even a ping
-		return
-	}
 	r := bufio.NewReader(c)
+	// An accepted client that has not spoken cannot keep the old session
+	// alive. Once a request starts it can still reply as it is canceled.
+	stopRead := context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })
 	line, err := r.ReadBytes('\n')
-	if err != nil {
+	if !stopRead() || err != nil || ctx.Err() != nil {
 		return
 	}
 	if isHTTPRequestLine(line) { // Persona's Claude Code plugin (ccplugin.go)
@@ -101,26 +85,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		return
 	}
 
-	switch req.Kind {
-	case "hook", "ask", "notify": // after what standby took while the manager was away (spool_replay.go)
-		if n.replayed != nil {
-			// Not for ever: a report-only hook gives up after 3 s (nodeclient.ReportHook), and a replay that takes long
-			// (a manager slow to answer) must not hold the others past what they wait for. Out of order beats lost.
-			wait := replayGateMost
-			if req.ReportOnly {
-				wait = 2 * time.Second
-			}
-			late := time.After(wait)
-			select {
-			case <-n.replayed:
-			case <-late:
-			case <-ctx.Done():
-				return
-			}
-			if req.Kind == "hook" {
-				n.ahead.note(req) // before the replay is done: it leaves what this one moved on alone (spool_replay.go)
-			}
-		}
+	if req.Kind == "hook" && n.replayed != nil {
+		n.ahead.note(req) // a deferred replay leaves newer live hooks alone
 	}
 
 	var resp any

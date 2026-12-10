@@ -86,7 +86,7 @@ func TestSetAgyBridgeStartConcurrentStopAndRestart(t *testing.T) {
 	findAgyExecutable = func() string { return "" }
 	t.Cleanup(func() { findAgyExecutable = oldFindAgy })
 
-	rh := NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+	rh := testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 	t.Cleanup(func() { rh.waitDone() })
 
 	// Hold runnerHandover so setAgyBridge(true) blocks inside expectAgyCompanion()
@@ -190,7 +190,7 @@ func TestSetAgyBridgeStopDoesNotWipeRestartedAdopted(t *testing.T) {
 		agyBridgeCommand = oldAgyCmd
 	})
 
-	rh := NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+	rh := testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 	t.Cleanup(func() {
 		gate.releaseAll()
 		rh.setAgyBridge(false)
@@ -282,7 +282,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					findAgyExecutable = oldFind
 					agyBridgeCommand = oldCmd
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setAgyBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.setAgyBridge(false) },
@@ -316,7 +316,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					findAgyDesktopHub = oldFind
 					agyDesktopBridgeCommand = oldCmd
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setAgyDesktopBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.setAgyDesktopBridge(false) },
@@ -341,7 +341,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					findOpencodeExecutable = oldFind
 					opencodeBridgeCommand = oldCmd
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setOpencodeBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.setOpencodeBridge(false) },
@@ -363,7 +363,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					gate.releaseAll()
 					paseoBridgeCommand = oldCmd
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setPaseoBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.stopPaseoBridge("test stop") },
@@ -386,7 +386,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					gate.releaseAll()
 					orcaClient = oldClient
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setOrcaBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.stopOrcaBridge("test stop") },
@@ -423,7 +423,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					gate.releaseAll()
 					cindyBin = oldBin
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setCindyBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.stopCindyBridge("test stop") },
@@ -463,7 +463,7 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 					t3codeAlive = oldAlive
 					t3codeRun = oldRun
 				})
-				return NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},
 			start: func(rh *RuntimeHost) { rh.setT3CodeBridge(true) },
 			stop:  func(rh *RuntimeHost) { rh.stopT3CodeBridge("test stop") },

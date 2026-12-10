@@ -436,11 +436,6 @@ func (c *agyCompanion) supervise(dataDir, socket string) {
 	}
 }
 
-// agyCompanionDataDir is the data directory whose runners hold the Antigravity companion: the runtime socket's
-// directory, which is the node's data directory (identity.SocketDir), so the session host the handover lists is the
-// same one.
-var agyCompanionDataDir = func(rh *RuntimeHost) string { return filepath.Dir(rh.path) }
-
 // newAgyCompanionConv names a companion's runner: short, since the runner's socket path must fit a Unix socket
 // address, and new for every launch, so a companion stopping never holds up the next one.
 func newAgyCompanionConv() string { return "agyc-" + randHex(4) }
@@ -451,7 +446,7 @@ func (rh *RuntimeHost) launchAgyCompanion(ctx context.Context, agyBin, instance 
 	if err != nil {
 		return nil, err
 	}
-	r, err := launchHostedProcess(ctx, agyCompanionDataDir(rh), newAgyCompanionConv(), agyCompanionRuntime, noderunner.CommandSpec(cmd))
+	r, err := launchHostedProcess(ctx, rh.dataDir, newAgyCompanionConv(), agyCompanionRuntime, noderunner.CommandSpec(cmd))
 	if err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}

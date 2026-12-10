@@ -4,41 +4,56 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
-	"path/filepath"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-// ResidentTransport owns the attach listener and its run lock independently of a connection's Node.
-// Keeping duplicates through exec leaves the same socket and accept backlog available to reconnecting relays.
+// LocalConfig gives the node's data and protocol endpoints independent locations.
+type LocalConfig struct {
+	DataDir     string
+	AttachPath  string
+	HookPath    string
+	RuntimePath string
+}
+
+// DefaultLocalConfig resolves the installed layout for the node being started.
+func DefaultLocalConfig() LocalConfig {
+	return LocalConfig{
+		DataDir:     identity.HomeDir(),
+		AttachPath:  AttachSocketPath(),
+		HookPath:    nodeclient.SocketPath(),
+		RuntimePath: RuntimeSocketPath(),
+	}
+}
+
+// ResidentTransport owns the public listeners and their run lock for the
+// resident's lifetime, including the descriptor handover through exec.
 type ResidentTransport struct {
-	Listener net.Listener
-	sockets  *socketOwner
-	reload   *ResidentReload
+	config  LocalConfig
+	sockets *socketOwner
+	reload  *ResidentReload
 }
 
-// SetReload attaches the resident's reload coordinator so standby mode can also serve bundle_update.* socket calls.
+// SetReload attaches the resident's reload coordinator for bundle_update.* calls in standby.
 func (t *ResidentTransport) SetReload(reload *ResidentReload) {
-	if t != nil {
-		t.reload = reload
+	t.reload = reload
+}
+
+func newResidentTransport(config LocalConfig, lock *os.File) *ResidentTransport {
+	return &ResidentTransport{
+		config:  config,
+		sockets: newSocketOwner(config.AttachPath+".run", lock, config.AttachPath, config.HookPath, config.RuntimePath),
 	}
 }
 
-func newResidentTransport(path string, ln net.Listener, lock *os.File) *ResidentTransport {
-	o := &socketOwner{lockPath: path + ".run", lock: lock}
-	if SocketHandoverSupported {
-		o.kept = make(map[string]*keptSocket)
-	}
-	return &ResidentTransport{Listener: ln, sockets: o}
-}
-
-func OpenResidentTransport(ctx context.Context) (*ResidentTransport, error) {
-	path := AttachSocketPath()
-	if transport, inherited, err := inheritedResidentTransport(path); inherited || err != nil {
+func OpenResidentTransport(ctx context.Context, config LocalConfig) (*ResidentTransport, error) {
+	if transport, inherited, err := inheritedResidentTransport(config); inherited || err != nil {
 		return transport, err
 	}
+	path := config.AttachPath
 	lock, err := lockSocketRun(ctx, path+".run", socketLockWait)
 	if errors.Is(err, link.ErrLocked) {
 		return nil, fmt.Errorf("a resident node is already running (%s.run is locked)", path)
@@ -46,38 +61,37 @@ func OpenResidentTransport(ctx context.Context) (*ResidentTransport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resident node lock: %w", err)
 	}
-	if err := prepareResidentSocketDirs(filepath.Dir(path)); err != nil {
-		_ = lock.Close()
+	t := newResidentTransport(config, lock)
+	if err := prepareResidentSocketDirs(config.DataDir); err != nil {
+		t.Close()
 		return nil, err
 	}
-	// The transport does not exist yet. This owner holds the run lock while
-	// inspecting and binding attach, and while cleaning up the legacy Windows path.
-	initial := &socketOwner{lock: lock}
-	view, err := initial.listenLocked(ctx, path, false, nil, nil, nil)
-	if err != nil {
-		_ = lock.Close()
+	if err := t.sockets.listenLocked(ctx, path, false, nil); err != nil {
+		t.Close()
 		return nil, err
 	}
-	sweepLegacyResidentSocket(ctx)
-	return newResidentTransport(path, view.Listener, lock), nil
+	sweepLegacyResidentSocket(ctx, config)
+	return t, nil
 }
 
-func (t *ResidentTransport) Close() { t.close(nil) }
+func (t *ResidentTransport) Close() { t.sockets.close(nil) }
 
-func (t *ResidentTransport) close(sweep func()) {
-	o := t.sockets
+func (o *socketOwner) close(sweep func()) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
 		return
 	}
 	o.closed = true
-	_ = t.Listener.Close()
-	for _, k := range o.kept {
-		k.close()
+	for _, endpoint := range o.endpoints {
+		if endpoint.binding != nil {
+			_ = endpoint.binding.Close()
+		}
 	}
 	if sweep != nil {
 		sweep()
 	}
-	_ = o.lock.Close()
+	if o.lock != nil {
+		_ = o.lock.Close()
+	}
 }

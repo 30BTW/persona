@@ -182,7 +182,7 @@ func TestRuntimeLiveCleanupOnUnwatchDisconnectAndHelloFeature(t *testing.T) {
 	n.logger = log.New(io.Discard, "", 0)
 	var out liveTestBuf
 	n.peer = rpc.New("test", &out)
-	rh := n.newRuntimeHost()
+	rh := newNodeTestRuntime(n, "")
 	rh.attach(n)
 
 	clientConn, serverConn := net.Pipe()

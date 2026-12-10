@@ -60,7 +60,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 
 			oldPlatform := handoverPlatformSupported
 			handoverPlatformSupported = false
-			oldHost := NewRuntimeHost("v1", socket)
+			oldHost := NewRuntimeHost("v1", data, socket)
 			oldHost.setAgyBridge(true)
 			waitFor(t, "legacy companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
 			var oldConv string
@@ -151,7 +151,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 
 			// New RuntimeHost starts a fresh companion runner and writes its companion record so
 			// subsequent session_host_v1 updates preserve it.
-			nextHost := NewRuntimeHost("v2", socket)
+			nextHost := NewRuntimeHost("v2", data, socket)
 			nextLogs := &syncBuffer{}
 			nextHost.logger = log.New(nextLogs, "", 0)
 			nextHost.EnableAutoCompanions()
@@ -246,7 +246,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		}
 		cliWait(t, "first Claude turn answered on legacy node", func() bool { return deltaHellos(a) >= 1 })
 
-		oldHost := NewRuntimeHost("v1", socket)
+		oldHost := NewRuntimeHost("v1", data, socket)
 		oldHost.setAgyBridge(true)
 		waitFor(t, "predecessor companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
 		var oldCompConv string
@@ -290,7 +290,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		// Successor v2 adopts Claude via importLegacyRunnerRecords and reclaims the unrecorded companion.
 		bf := residentFixture(t, data, "v2")
 		adoptOrReclaimRunnersIn(ctx, data, "v2", func(string, ...any) {})
-		nextHost := NewRuntimeHost("v2", socket)
+		nextHost := NewRuntimeHost("v2", data, socket)
 		nextHost.EnableAutoCompanions()
 		nextHost.setAgyBridge(true)
 		t.Cleanup(func() { nextHost.setAgyBridge(false) })
@@ -356,7 +356,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 
 		// Predecessor with node_hot_update_v1 (no session_host_v1), 0 Claude conversations,
 		// 1 live unrecorded companion runner: writes update.json with empty Runners and no v2 snapshot.
-		oldHost := NewRuntimeHost("v1", socket)
+		oldHost := NewRuntimeHost("v1", data, socket)
 		oldHost.setAgyBridge(true)
 		waitFor(t, "predecessor companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
 		var oldCompConv string
@@ -384,7 +384,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 
 		bf := residentFixture(t, data, "v2")
 		adoptOrReclaimRunnersIn(ctx, data, "v2", func(string, ...any) {})
-		nextHost := NewRuntimeHost("v2", socket)
+		nextHost := NewRuntimeHost("v2", data, socket)
 		nextHost.EnableAutoCompanions()
 		nextHost.setAgyBridge(true)
 		t.Cleanup(func() { nextHost.setAgyBridge(false) })

@@ -24,7 +24,9 @@ const SpawnHandoverSupported = true
 
 type ResidentFiles struct{}
 
-func inheritedResidentTransport(string) (*ResidentTransport, bool, error) { return nil, false, nil }
+func inheritedResidentTransport(LocalConfig) (*ResidentTransport, bool, error) {
+	return nil, false, nil
+}
 func (*ResidentTransport) PrepareExec(nodeupdate.Check) (*ResidentFiles, error) {
 	return nil, errors.New("resident listener handover requires Unix")
 }

@@ -147,9 +147,9 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	stop := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	home, _ := os.UserHomeDir()
-	dataDir := identity.DataDir(home)
-	transport, err := node.OpenResidentTransport(ctx)
+	local := node.DefaultLocalConfig()
+	dataDir := local.DataDir
+	transport, err := node.OpenResidentTransport(ctx, local)
 	if err != nil {
 		return err
 	}
@@ -256,7 +256,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			return
 		}
 	}()
-	runtimeHost := node.NewRuntimeHost(b.Version, "")
+	runtimeHost := node.NewRuntimeHost(b.Version, dataDir, local.RuntimePath)
 	configureResidentRuntimeHost(runtimeHost, handoverPipe)
 	runtimeHost.EnableAutoCompanions()
 	err = node.AttachWithTransport(ctx, func() (*node.Node, error) {

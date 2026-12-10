@@ -216,7 +216,7 @@ type daemonRun struct {
 
 // daemonsPath is the config beside the runtime socket: ~/.persona/daemons.json for the node's own socket.
 func (rh *RuntimeHost) daemonsPath() string {
-	return filepath.Join(filepath.Dir(rh.path), "daemons.json")
+	return filepath.Join(rh.dataDir, "daemons.json")
 }
 
 // reservedID: id belongs to a daemon in the config (a runtime on the socket may not use it).

@@ -365,7 +365,7 @@ func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 		t.Fatal("the instance was not left to the reconnected runtime")
 	}
 	// A conflicting process with another instance is refused and does not disturb the claimant.
-	conflictConn, err := net.Dial("unix", n.runtimeSock)
+	conflictConn, err := net.Dial("unix", n.runtimeHost.path)
 	if err != nil {
 		t.Fatal(err)
 	}

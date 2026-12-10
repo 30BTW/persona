@@ -58,7 +58,7 @@ func TestReadonlyStandbyTokenGatePrecedesAllProtocols(t *testing.T) {
 				go func() {
 					c, err := ln.Accept()
 					if err == nil {
-						s.serve(c)
+						s.serve(t.Context(), c)
 					}
 				}()
 				c, err := net.Dial("unix", ln.Addr().String())
@@ -83,28 +83,25 @@ func TestReadonlyStandbyTokenGatePrecedesAllProtocols(t *testing.T) {
 
 func TestReadonlyStandbyUnknownPeerFailsClosed(t *testing.T) {
 	server, client := net.Pipe()
-	go newStandby(nil, t.Logf).serve(server)
+	go newStandby(nil, t.Logf).serve(t.Context(), server)
 	assertReadonlyStandbyClosed(t, client, `{"kind":"bundle_update.prepare"}`)
 }
 
 func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
 	dir := readonlySocketTestDir(t)
 	t.Setenv("PERSONA_HOME", dir)
-	n := codexTestNode(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	tr, err := OpenResidentTransport(ctx)
+	tr, err := OpenResidentTransport(ctx, DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tr.Close)
-	// Exercise the peer-token gate even when a view retains the old ACL.
-	tr.sockets.kept = make(map[string]*keptSocket)
-	n.socketOwner = tr.sockets
-	ln, err := n.listenOnce(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	config := tr.config
+	s := newStandby(nil, t.Logf)
+	rh := NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	_, stop := tr.sockets.startLocal(ctx, config, rh, s, t.Logf)
+	t.Cleanup(stop)
 	path := nodeclient.SocketPath()
 	before, err := os.Stat(path)
 	if err != nil {
@@ -114,16 +111,6 @@ func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
 	group, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 	if err := grantReadonlySocketData(path, cap, group); err != nil {
 		t.Fatal(err)
-	}
-	cancel()
-	_ = ln.Close()
-	s := newStandby(nil, t.Logf)
-	s.owner = tr.sockets
-	s.want()
-	t.Cleanup(s.unwant)
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(before, after) {
-		t.Fatal("standby replaced the retained capability-bearing socket")
 	}
 	original := readonlyPeerRestrictedSIDs
 	t.Cleanup(func() { readonlyPeerRestrictedSIDs = original })
@@ -144,5 +131,9 @@ func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
 	line, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil || !strings.Contains(string(line), `"standby":true`) {
 		t.Fatalf("normal handover protocol changed: %s %v", line, err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("standby replaced the capability-bearing socket")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/acceptloop"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -18,17 +19,31 @@ const (
 	socketCheckEvery = 15 * time.Second
 	socketProbeWait  = 300 * time.Millisecond
 	socketLockWait   = 2 * time.Second
-	keptPoll         = 250 * time.Millisecond
 )
 
 // socketOwner serializes writes to the local endpoints. A resident holds the
 // run lock until exit. Standalone takes the same lock for each write transaction.
 type socketOwner struct {
-	mu       sync.Mutex
-	lockPath string
-	lock     *os.File
-	closed   bool
-	kept     map[string]*keptSocket // Unix residents retain listeners across views and exec
+	mu        sync.Mutex
+	lockPath  string
+	lock      *os.File
+	closed    bool
+	endpoints map[string]*socketEndpoint
+}
+
+// Each endpoint keeps its first accept loop through directory-entry repair.
+// The owner guards changes to binding, and ready closes at the first binding.
+type socketEndpoint struct {
+	binding *socketBinding
+	ready   chan struct{}
+}
+
+func newSocketOwner(lockPath string, lock *os.File, paths ...string) *socketOwner {
+	o := &socketOwner{lockPath: lockPath, lock: lock, endpoints: make(map[string]*socketEndpoint, len(paths))}
+	for _, path := range paths {
+		o.endpoints[path] = &socketEndpoint{ready: make(chan struct{})}
+	}
+	return o
 }
 
 func lockSocketRun(ctx context.Context, path string, wait time.Duration) (*os.File, error) {
@@ -71,18 +86,24 @@ func (o *socketOwner) write(ctx context.Context, wait time.Duration, change func
 	return change()
 }
 
-// socketBinding records the directory entry created by bind. A view and every
-// connection it accepts keep this identity even after the path changes.
+// socketBinding records the directory entry created by bind. Every accepted
+// connection keeps this identity even after the path changes.
 type socketBinding struct {
 	path          string
 	ln            *osproc.UnixListener
 	boundFileInfo os.FileInfo
+	accept        sync.Mutex // excludes Accept while exec changes the descriptor's blocking mode
 }
 
-type socketView struct {
-	net.Listener
-	*socketBinding
+func (b *socketBinding) Accept() (net.Conn, error) {
+	b.accept.Lock()
+	defer b.accept.Unlock()
+	return b.ln.Accept()
 }
+
+func (b *socketBinding) Addr() net.Addr { return b.ln.Addr() }
+
+func (b *socketBinding) Close() error { return b.ln.Close() }
 
 // socketEntry never follows the final path component. Snapshot the identity
 // before probing, including on Windows where SameFile first loads it lazily.
@@ -155,6 +176,8 @@ func bindSocket(ctx context.Context, path string, observed os.FileInfo, hook boo
 		if err := prepareNodeSocketDir(path); err != nil {
 			return nil, err
 		}
+	} else if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -201,267 +224,120 @@ func (b *socketBinding) discard() {
 	_ = removeSocketEntry(b.path, b.boundFileInfo)
 }
 
-func (o *socketOwner) listenLocked(ctx context.Context, path string, hook bool, current *socketView, ping func(net.Conn) bool, afterProbe func()) (*socketView, error) {
+func (o *socketOwner) binding(path string) *socketBinding {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.endpoints[path].binding
+}
+
+func (o *socketOwner) check(ctx context.Context, path string, hook bool, wait time.Duration) error {
+	if b := o.binding(path); b != nil && b.matchesPath() {
+		return nil
+	}
+	return o.write(ctx, wait, func() error {
+		// A resident starting beside a standalone may take a hook path that
+		// accepts connections but no longer answers. Repair of an owned
+		// path always preserves a live replacement.
+		var ping func(net.Conn) bool
+		if hook && o.lock != nil && o.endpoints[path].binding == nil {
+			ping = answersPing
+		}
+		return o.listenLocked(ctx, path, hook, ping)
+	})
+}
+
+func (o *socketOwner) listenLocked(ctx context.Context, path string, hook bool, ping func(net.Conn) bool) error {
 	fi, err := socketEntry(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if current != nil && os.SameFile(fi, current.boundFileInfo) {
-		return current, nil
-	}
-	if k := o.kept[path]; k != nil && os.SameFile(fi, k.boundFileInfo) {
-		return &socketView{Listener: k.view(), socketBinding: k.socketBinding}, nil
+	if b := o.endpoints[path].binding; b != nil && os.SameFile(fi, b.boundFileInfo) {
+		return nil
 	}
 	if fi != nil {
 		if err := probeSocket(ctx, path, ping); err != nil {
-			return nil, err
+			return err
 		}
-	}
-	if afterProbe != nil {
-		afterProbe()
 	}
 	b, err := bindSocket(ctx, path, fi, hook)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return o.keepLocked(b), nil
+	o.installLocked(b)
+	return nil
 }
 
-func (o *socketOwner) keepLocked(b *socketBinding) *socketView {
-	if o.kept == nil {
-		return &socketView{Listener: b.ln, socketBinding: b}
+func (o *socketOwner) installLocked(b *socketBinding) {
+	endpoint := o.endpoints[b.path]
+	old := endpoint.binding
+	endpoint.binding = b
+	if old == nil {
+		close(endpoint.ready)
+	} else {
+		_ = old.Close()
 	}
-	k := &keptSocket{socketBinding: b}
-	old := o.kept[b.path]
-	o.kept[b.path] = k
-	if old != nil {
-		old.close()
-	}
-	return &socketView{Listener: k.view(), socketBinding: b}
 }
 
-// claimStandaloneSockets checks both paths before binding either, and rolls
-// back a partial bind before releasing the lock. The live pair claims the
-// endpoints while standalone serves, leaving the run lock available to a
-// resident that starts later.
-func claimStandaloneSockets(hook, runtime *socketWatch) error {
-	return hook.owner.write(hook.ctx, socketLockWait, func() error {
-		watches := [2]*socketWatch{hook, runtime}
+// claimStandalone checks both paths before binding either and rolls back a
+// partial bind before releasing the lock. The live pair claims the endpoints
+// while leaving the run lock available to a resident that starts later.
+func (o *socketOwner) claimStandalone(ctx context.Context, config LocalConfig) error {
+	return o.write(ctx, socketLockWait, func() error {
+		paths := [2]string{config.HookPath, config.RuntimePath}
 		var existing [2]os.FileInfo
-		for i, w := range watches {
-			fi, err := socketEntry(w.path)
+		for i, path := range paths {
+			fi, err := socketEntry(path)
 			if err != nil {
 				return err
 			}
 			if fi != nil {
-				if err := probeSocket(w.ctx, w.path, nil); err != nil {
+				if err := probeSocket(ctx, path, nil); err != nil {
 					return err
 				}
 			}
 			existing[i] = fi
 		}
-		h, err := bindSocket(hook.ctx, hook.path, existing[0], true)
+		hook, err := bindSocket(ctx, paths[0], existing[0], true)
 		if err != nil {
 			return err
 		}
-		r, err := bindSocket(runtime.ctx, runtime.path, existing[1], false)
+		runtime, err := bindSocket(ctx, paths[1], existing[1], false)
 		if err != nil {
-			h.discard()
+			hook.discard()
 			return err
 		}
-		hook.view = hook.owner.keepLocked(h)
-		runtime.view = runtime.owner.keepLocked(r)
+		o.installLocked(hook)
+		o.installLocked(runtime)
 		return nil
 	})
 }
 
-// socketWatch gives the periodic check and requests from other goroutines a
-// single worker. Replacing a view stops its accept loop. Its accepted streams
-// still run with the service context and their own binding.
-type socketWatch struct {
-	ctx   context.Context
-	owner *socketOwner
-	path  string
-	hook  bool
-	view  *socketView // set at startup, then owned by run
-	wake  chan struct{}
-	logf  func(string, ...any)
-}
-
-func (w *socketWatch) check(wait time.Duration) error {
-	if err := w.ctx.Err(); err != nil {
-		return err
-	}
-	if w.view != nil && w.view.matchesPath() {
-		return nil
-	}
-	return w.owner.write(w.ctx, wait, func() error {
-		view, err := w.owner.listenLocked(w.ctx, w.path, w.hook, w.view, nil, nil)
-		if err != nil {
-			return err
-		}
-		if w.view != nil && w.view != view {
-			_ = w.view.Close()
-		}
-		w.view = view
-		return nil
-	})
-}
-
-func (w *socketWatch) run(serve func(*socketView)) {
-	defer func() {
-		if w.view != nil {
-			_ = w.view.Close()
-		}
-	}()
-	tick := time.NewTicker(socketCheckEvery)
-	defer tick.Stop()
-	for {
-		select {
-		case <-w.ctx.Done():
-			return
-		case <-tick.C:
-		case <-w.wake:
-		}
-		// A tick and an early request already waiting share this check.
-		select {
-		case <-tick.C:
-		default:
-		}
-		select {
-		case <-w.wake:
-		default:
-		}
-		previous := w.view
-		if err := w.check(0); err != nil {
-			if w.ctx.Err() == nil {
-				w.logf("check socket %s: %v", w.path, err)
-			}
-		} else if w.view != previous {
-			serve(w.view)
-			w.logf("recovered socket listener at %s", w.path)
-		}
-	}
-}
-
-// Kept sockets stay listening between standby and hub connections. Closing a
-// view stops that owner accepting and leaves the backlog for the next owner.
-type keptSocket struct {
-	*socketBinding
-	accept  sync.Mutex // one Accept at a time, across every view
-	mu      sync.Mutex // pending, closed
-	pending []net.Conn // accepted for a view that closed meanwhile, for the next view
-	closed  bool
-}
-
-// quiesceKept runs with the writer gate held. It stops all views accepting
-// and keeps new connections in the kernel backlog while the image changes.
-func (o *socketOwner) quiesceKept() (release func()) {
-	for _, k := range o.kept {
-		k.accept.Lock()
-		k.mu.Lock()
-		for _, c := range k.pending {
-			_ = c.Close()
-		}
-		k.pending = nil
-		k.mu.Unlock()
-	}
-	return func() {
-		for _, k := range o.kept {
-			k.accept.Unlock()
-		}
-	}
-}
-
-func (k *keptSocket) canHandover() bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return !k.closed && k.matchesPath()
-}
-
-func (k *keptSocket) close() {
-	k.mu.Lock()
-	if k.closed {
-		k.mu.Unlock()
-		return
-	}
-	k.closed = true
-	pending := k.pending
-	k.pending = nil
-	k.mu.Unlock()
-	for _, c := range pending {
-		_ = c.Close()
-	}
-	_ = k.ln.Close()
-}
-
-func (k *keptSocket) view() *keptListenerView {
-	return &keptListenerView{k: k, done: make(chan struct{})}
-}
-
-// keptListenerView is one owner's listener on a kept socket.
-type keptListenerView struct {
-	k    *keptSocket
-	once sync.Once
-	done chan struct{}
-}
-
-func (v *keptListenerView) isClosed() bool {
+// serve is the endpoint's only accept loop. Closing a replaced binding wakes
+// the loop to take up the new one. Accepted streams keep running independently.
+func (o *socketOwner) serve(ctx context.Context, path string, logf func(string, ...any), start func(), handle func(net.Conn, *socketBinding)) {
 	select {
-	case <-v.done:
-		return true
-	default:
-		return false
+	case <-ctx.Done():
+		return
+	case <-o.endpoints[path].ready:
 	}
-}
-
-func (v *keptListenerView) Accept() (net.Conn, error) {
-	for {
-		c, err := v.acceptOnce()
-		if !errors.Is(err, os.ErrDeadlineExceeded) {
-			return c, err
+	if start != nil && ctx.Err() == nil {
+		start()
+	}
+	for b := o.binding(path); ctx.Err() == nil; {
+		stopped := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			// Leave the listener and its kernel backlog with the owner.
+			_ = b.ln.SetDeadline(time.Now())
+			close(stopped)
+		})
+		acceptloop.Run(ctx, b, logf, func(c net.Conn) { handle(c, b) })
+		if !stop() {
+			<-stopped
 		}
+		next := o.binding(path)
+		if b == next {
+			return
+		}
+		b = next
 	}
 }
-
-func (v *keptListenerView) acceptOnce() (net.Conn, error) {
-	k := v.k
-	k.accept.Lock()
-	defer k.accept.Unlock()
-	k.mu.Lock()
-	if k.closed || v.isClosed() {
-		k.mu.Unlock()
-		return nil, net.ErrClosed
-	}
-	if len(k.pending) > 0 {
-		c := k.pending[0]
-		k.pending = k.pending[1:]
-		k.mu.Unlock()
-		return c, nil
-	}
-	k.mu.Unlock()
-	_ = k.ln.SetDeadline(time.Now().Add(keptPoll))
-	c, err := k.ln.Accept()
-	if err != nil {
-		return nil, err
-	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	switch {
-	case k.closed:
-		_ = c.Close()
-	case v.isClosed():
-		k.pending = append(k.pending, c)
-	default:
-		return c, nil
-	}
-	return nil, net.ErrClosed
-}
-
-// Close stops this view; the socket keeps listening for the next one.
-func (v *keptListenerView) Close() error {
-	v.once.Do(func() { close(v.done) })
-	return nil
-}
-
-func (v *keptListenerView) Addr() net.Addr { return v.k.ln.Addr() }

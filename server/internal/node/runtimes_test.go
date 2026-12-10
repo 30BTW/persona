@@ -87,7 +87,6 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 	n, _ := testNode(t)
 	n.logger = log.New(io.Discard, "", 0)
 	n.runtimes = newRuntimeRegistry()
-	n.runtimeSock = filepath.Join(dir, "h.sock")
 	n.hosts = herdrHosts(&herdr.Client{Bin: filepath.Join(dir, "no-herdr")}) // herdr unreachable: no socket, no binary
 	// No running claude to find: the real scan found the hub's assistant, and the list read its transcripts.
 	n.cdirs = newClaudeDirs()
@@ -168,10 +167,9 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 	go func() { _ = peer.Serve(ctx, h2nR) }()
 	var ownRH *RuntimeHost
 	if shared != nil {
-		n.runtimeSock = shared.path
 		shared.attach(n)
 	} else {
-		rh, err := n.listenRuntimeSocket(ctx)
+		rh, err := listenNodeTestRuntime(ctx, n, filepath.Join(dir, "h.sock"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +211,7 @@ func (f *fakeRuntime) got(method string) []json.RawMessage {
 
 func dialRuntime(t *testing.T, n *Node, hello map[string]any) *fakeRuntime {
 	t.Helper()
-	return dialRuntimeAt(t, n.runtimeSock, hello)
+	return dialRuntimeAt(t, n.runtimeHost.path, hello)
 }
 
 // dialRuntimeAt connects a fake runtime to the runtime socket at path and says hello.
@@ -498,7 +496,7 @@ func TestRuntimeAgentAndLabel(t *testing.T) {
 		t.Fatalf("c2 %+v", s)
 	}
 
-	c, err := net.Dial("unix", n.runtimeSock)
+	c, err := net.Dial("unix", n.runtimeHost.path)
 	if err != nil {
 		t.Fatal(err)
 	}

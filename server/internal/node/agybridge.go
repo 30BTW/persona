@@ -260,10 +260,10 @@ func (rh *RuntimeHost) setAgyBridge(on bool) {
 		select {
 		case c := <-b.adopted:
 			if armed, _, _ := runnerHandoverArmed(); armed {
-				c.supervise(agyCompanionDataDir(rh), rh.dialPath())
+				c.supervise(rh.dataDir, rh.dialPath())
 			} else {
 				b.mu.Unlock()
-				c.stop(agyCompanionDataDir(rh))
+				c.stop(rh.dataDir)
 				b.mu.Lock()
 			}
 		default:
@@ -372,7 +372,7 @@ var agyBridgeCommand = func(ctx context.Context, rh *RuntimeHost, agyBin, instan
 	if pkg == nil {
 		return nil, errors.New("this personad carries no Antigravity runtime package (built without go generate ./internal/runtimepkg)")
 	}
-	dir, err := writePackageWithReservation(filepath.Join(filepath.Dir(rh.path), "runtime-packages", agyPackage+"-builtin"), pkg, true)
+	dir, err := writePackageWithReservation(filepath.Join(rh.dataDir, "runtime-packages", agyPackage+"-builtin"), pkg, true)
 	if err != nil {
 		return nil, fmt.Errorf("write Antigravity runtime: %w", err)
 	}
@@ -382,7 +382,7 @@ var agyBridgeCommand = func(ctx context.Context, rh *RuntimeHost, agyBin, instan
 	}
 	args := []string{filepath.Join(dir, "antigravity", "companion.mjs"),
 		"--socket", rh.dialPath(), "--agy-bin", agyBin, "--no-update", "--parent-stdin",
-		"--native-proxy-file", filepath.Join(filepath.Dir(rh.path), "agy-proxy"),
+		"--native-proxy-file", filepath.Join(rh.dataDir, "agy-proxy"),
 		"--companion-source", "builtin"}
 	if instance != "" {
 		args = append(args, "--instance", instance)
@@ -393,7 +393,7 @@ var agyBridgeCommand = func(ctx context.Context, rh *RuntimeHost, agyBin, instan
 		args = append(args, "--personad-bin", bin)
 	}
 	cmd := exec.Command(js.Path, args...)
-	cmd.Env = withOpGuardEnv(js.env(agyBridgeEnv(ctx, rh, os.Environ())), filepath.Dir(rh.path))
+	cmd.Env = withOpGuardEnv(js.env(agyBridgeEnv(ctx, rh, os.Environ())), rh.dataDir)
 	cmd.Dir = dir
 	return cmd, nil
 }
@@ -513,7 +513,7 @@ func (rh *RuntimeHost) clearAgyCompanion(instance string) {
 // bridge stops without a successor.
 func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanion, wake <-chan struct{}) (bool, error) {
 	instance := c.instance
-	dataDir := agyCompanionDataDir(rh)
+	dataDir := rh.dataDir
 	rh.agy.mu.Lock()
 	if rh.agy.instance != instance {
 		rh.agy.hello = companionHello{}

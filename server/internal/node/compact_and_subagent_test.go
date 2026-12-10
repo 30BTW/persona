@@ -346,7 +346,7 @@ func TestAgyDesktopA2ACallerVerification(t *testing.T) {
 		"host_pids": []int{5000},
 		"caps":      map[string]any{"assistant": false},
 	}
-	rt, err := helloAt(t, n.runtimeSock, withInstance(hello, "desktop-main"))
+	rt, err := helloAt(t, n.runtimeHost.path, withInstance(hello, "desktop-main"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,7 @@ func TestStdioNodeStopsWhenCancelledWithStdinStillOpen(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		serveErr = n.serveStdio(ctx, struct{ io.Reader }{h2nR}, n2hW) // no Close to reach: as a blocking stdin
+		serveErr = serveStandalone(ctx, n, DefaultLocalConfig(), struct{ io.Reader }{h2nR}, n2hW) // no Close to reach: as a blocking stdin
 	}()
 	t.Cleanup(func() {
 		cancel()

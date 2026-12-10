@@ -14,8 +14,6 @@ import (
 var (
 	// replayNotifyTimeout bounds one replayed notification.
 	replayNotifyTimeout = 5 * time.Second
-	// replayGateMost is the longest a new hook / ask / notify waits for the replay.
-	replayGateMost = 20 * time.Second
 	// replayRetryAfter are the waits before a connection tries again what the manager did not take: the session state
 	// (reloadState, node.go) and the notifications its replay kept (retryNotifications). The last one repeats.
 	replayRetryAfter = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute}
@@ -106,7 +104,7 @@ func (n *Node) replaySpool(ctx context.Context, sp *spool) (retry bool) {
 }
 
 // replayAhead is what live hooks did on a connection before its replay was done: hooks go first when the replay is
-// held for the session state, or when one waited out replayGateMost. The replay then drops the kept events of a
+// held for the session state. The replay then drops the kept events of a
 // session that had a new hook (the manager heard newer news of it), and binds no pane a new hook bound to the session
 // it had before.
 type replayAhead struct {
@@ -116,7 +114,7 @@ type replayAhead struct {
 	panes    map[string]bool
 }
 
-// note records a live hook that passed the gate (serveSock), unless the replay is done. A resumed hook is not news: it
+// note records a live hook that passed the replay gate, unless the replay is done. A resumed hook is not news: it
 // asks again for an event reported already, or kept by standby (which told it to retry), whose kept copy the replay
 // still has to hand over. A report-only hook binds no pane, so its pane is not taken.
 func (a *replayAhead) note(req sockRequest) {

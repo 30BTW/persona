@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
@@ -81,33 +80,40 @@ func TestTerminalOutputUsesPrivateReadOnlyNodeSocket(t *testing.T) {
 }
 
 func TestTerminalOutputUsesTheAcceptingSocketGeneration(t *testing.T) {
-	for _, kept := range []bool{false, true} {
+	for _, resident := range []bool{false, true} {
 		name := "standalone"
-		if kept {
+		if resident {
 			name = "resident"
 		}
 		t.Run(name, func(t *testing.T) {
 			shortHome(t)
-			ctx := t.Context()
+			ctx, cancel := context.WithCancel(t.Context())
 			n := &Node{machineID: "canonical", peer: rpc.New("n", io.Discard)}
 			u := outputLease(n, localOutputSecret(5))
 			installLocalOutputWatch(ctx, n, u.WatchID)
-			owner := &socketOwner{lockPath: AttachSocketPath() + ".run"}
-			if kept {
+			path := nodeclient.SocketPath()
+			owner := newSocketOwner(AttachSocketPath()+".run", nil, path)
+			if resident {
 				owner = openTestResident(t).sockets
 			}
-			w := n.hookSocket(ctx, owner)
-			if err := w.check(0); err != nil {
+			t.Cleanup(func() { owner.close(nil) })
+			if err := owner.check(ctx, path, true, 0); err != nil {
+				cancel()
 				t.Fatal(err)
 			}
-			old := w.view
-			accepted := make(chan struct{})
-			old.Listener = &notifyingListener{Listener: old.Listener, accepted: accepted}
-			t.Cleanup(func() { _ = old.Close() })
-			n.serveHookSocket(ctx, w, old)
+			accepted := make(chan struct{}, 2)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				owner.serve(ctx, path, t.Logf, nil, func(c net.Conn, b *socketBinding) {
+					accepted <- struct{}{}
+					go n.serveHookConn(ctx, c, b)
+				})
+			}()
+			t.Cleanup(func() { cancel(); <-done })
 			connect := func() net.Conn {
 				t.Helper()
-				c, err := net.DialTimeout("unix", w.path, time.Second)
+				c, err := net.DialTimeout("unix", path, time.Second)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -121,14 +127,12 @@ func TestTerminalOutputUsesTheAcceptingSocketGeneration(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the original listener did not accept the connection")
 			}
-			if err := os.Rename(w.path, w.path+".old"); err != nil {
+			if err := os.Rename(path, path+".old"); err != nil {
 				t.Fatal(err)
 			}
-			if err := w.check(0); err != nil {
+			if err := owner.check(ctx, path, true, 0); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = w.view.Close() })
-			n.serveHookSocket(ctx, w, w.view)
 			fresh := connect()
 			open := func(c net.Conn) terminalOutputOpenReply {
 				t.Helper()
@@ -146,18 +150,4 @@ func TestTerminalOutputUsesTheAcceptingSocketGeneration(t *testing.T) {
 			}
 		})
 	}
-}
-
-type notifyingListener struct {
-	net.Listener
-	accepted chan struct{}
-	once     sync.Once
-}
-
-func (l *notifyingListener) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err == nil {
-		l.once.Do(func() { close(l.accepted) })
-	}
-	return c, err
 }

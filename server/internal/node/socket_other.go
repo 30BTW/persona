@@ -20,4 +20,4 @@ func connectionRefused(err error) bool { return errors.Is(err, syscall.ECONNREFU
 
 func prepareResidentSocketDirs(string) error { return nil }
 
-func sweepLegacyResidentSocket(context.Context) {}
+func sweepLegacyResidentSocket(context.Context, LocalConfig) {}

@@ -12,13 +12,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
-	"github.com/nwverse/persona/server/internal/osproc"
 	"golang.org/x/sys/unix"
 )
 
 func TestResidentListenerHandoverRetainsBacklogAndLock(t *testing.T) {
 	shortHome(t)
-	transport, err := OpenResidentTransport(t.Context())
+	transport, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func TestResidentListenerHandoverRetainsBacklogAndLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer files.Close()
-	_ = transport.Listener.Close()
+	_ = transport.sockets.binding(transport.config.AttachPath).Close()
 	// The original accept loop has ended, but the retained descriptor still accepts connections into its backlog.
 	client, err := net.DialTimeout("unix", AttachSocketPath(), time.Second)
 	if err != nil {
@@ -50,7 +49,7 @@ func TestResidentListenerHandoverRetainsBacklogAndLock(t *testing.T) {
 	}
 	// Duplicate the ticket descriptors as exec would: old Go os.File objects must not own the newly imported fds.
 	t.Setenv(residentHandoverEnv, fmt.Sprintf("%d:%d:%d", os.Getpid(), listenerFD, lockFD))
-	next, err := OpenResidentTransport(t.Context())
+	next, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +61,9 @@ func TestResidentListenerHandoverRetainsBacklogAndLock(t *testing.T) {
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatal("socket was replaced instead of handed over")
 	}
-	next.Listener.(*osproc.UnixListener).SetDeadline(time.Now().Add(time.Second))
-	accepted, err := next.Listener.Accept()
+	binding := next.sockets.binding(next.config.AttachPath)
+	_ = binding.ln.SetDeadline(time.Now().Add(time.Second))
+	accepted, err := binding.Accept()
 	if err != nil {
 		t.Fatalf("queued connection was not inherited: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestResidentReloadReapsIdleProcessesBeforeTransportEnds(t *testing.T) {
 		liveAssistants.Store(proc, struct{}{})
 		t.Cleanup(func() { liveAssistants.Delete(proc) })
 	}
-	transport, err := OpenResidentTransport(t.Context())
+	transport, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

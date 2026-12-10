@@ -289,7 +289,7 @@ func TestAgyBridgeProxyRestartWaitsForIdle(t *testing.T) {
 					return ""
 				}
 			}
-			host := NewRuntimeHost("test", filepath.Join(t.TempDir(), "runtime.sock"))
+			host := testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			logs := &syncBuffer{}
 			host.logger = log.New(logs, "", 0)
 			type result struct {

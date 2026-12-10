@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -45,7 +45,7 @@ func bindingIdentity(fi os.FileInfo) socketIdentity {
 
 type preparedSocket struct {
 	file     *os.File
-	kept     *keptSocket
+	binding  *socketBinding
 	identity socketIdentity
 }
 
@@ -56,16 +56,16 @@ type ResidentFiles struct {
 	sockets        [2]preparedSocket
 }
 
-func handedSocketPaths() [2]string { return [2]string{nodeclient.SocketPath(), RuntimeSocketPath()} }
+func (c LocalConfig) handedPaths() [2]string { return [2]string{c.HookPath, c.RuntimePath} }
 
 // Optional slots are read only after the attach listener and run lock have
 // been validated. An unverifiable slot gets closed and recovered under that lock.
-func (o *socketOwner) inheritedSockets(ticket string, attachFD, lockFD int) {
+func (t *ResidentTransport) inheritedSockets(ticket string, attachFD, lockFD int) {
 	parts := strings.Split(ticket, ":")
 	if len(parts) != 3 || parts[0] != strconv.Itoa(os.Getpid()) {
 		return
 	}
-	paths := handedSocketPaths()
+	paths := t.config.handedPaths()
 	used := map[int]bool{attachFD: true, lockFD: true}
 	for i, field := range parts[1:] {
 		fdField, identity, _ := strings.Cut(field, ",")
@@ -78,7 +78,7 @@ func (o *socketOwner) inheritedSockets(ticket string, attachFD, lockFD int) {
 		if f == nil {
 			continue
 		}
-		err = o.adoptKept(paths[i], f, identity)
+		err = t.sockets.adoptSocket(paths[i], f, identity)
 		_ = f.Close()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "node: handed-over %s not adopted: %v\n", paths[i], err)
@@ -86,7 +86,7 @@ func (o *socketOwner) inheritedSockets(ticket string, attachFD, lockFD int) {
 	}
 }
 
-func (o *socketOwner) adoptKept(path string, f *os.File, identity string) error {
+func (o *socketOwner) adoptSocket(path string, f *os.File, identity string) error {
 	dev, inode, _ := strings.Cut(identity, ",")
 	deviceID, devErr := strconv.ParseUint(dev, 10, 64)
 	inodeID, inoErr := strconv.ParseUint(inode, 10, 64)
@@ -112,11 +112,12 @@ func (o *socketOwner) adoptKept(path string, f *os.File, identity string) error 
 		_ = ul.Close()
 		return errors.New("socket path no longer names the handed-over binding")
 	}
-	o.keepLocked(&socketBinding{path: path, ln: ul, boundFileInfo: fi})
+	o.installLocked(&socketBinding{path: path, ln: ul, boundFileInfo: fi})
 	return nil
 }
 
-func inheritedResidentTransport(path string) (*ResidentTransport, bool, error) {
+func inheritedResidentTransport(config LocalConfig) (*ResidentTransport, bool, error) {
+	path := config.AttachPath
 	ticket := os.Getenv(residentHandoverEnv)
 	_ = os.Unsetenv(residentHandoverEnv)
 	sockets := os.Getenv(residentSocketsEnv)
@@ -164,8 +165,15 @@ func inheritedResidentTransport(path string) (*ResidentTransport, bool, error) {
 	// SealInherited normally did this already. Keep it explicit for direct callers and tests.
 	syscall.CloseOnExec(lockFD)
 	ul.SetUnlinkOnClose(false)
-	t := newResidentTransport(path, ul, lock)
-	t.sockets.inheritedSockets(sockets, listenerFD, lockFD)
+	binding, err := socketEntry(path)
+	if err != nil || binding == nil {
+		_ = ul.Close()
+		_ = lock.Close()
+		return invalid()
+	}
+	t := newResidentTransport(config, lock)
+	t.sockets.installLocked(&socketBinding{path: path, ln: ul, boundFileInfo: binding})
+	t.inheritedSockets(sockets, listenerFD, lockFD)
 	return t, true, nil
 }
 
@@ -176,7 +184,7 @@ func (t *ResidentTransport) PrepareExec(check nodeupdate.Check) (*ResidentFiles,
 	o := t.sockets
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	listener, err := t.Listener.(*osproc.UnixListener).File()
+	listener, err := o.endpoints[t.config.AttachPath].binding.ln.File()
 	if err != nil {
 		return nil, err
 	}
@@ -187,13 +195,13 @@ func (t *ResidentTransport) PrepareExec(check nodeupdate.Check) (*ResidentFiles,
 	}
 	files := &ResidentFiles{listener: listener, lock: os.NewFile(uintptr(fd), "resident-lock"), owner: o, withIdentity: check.SocketHandoverIdentity}
 	if check.SocketHandover {
-		for i, path := range handedSocketPaths() {
-			k := o.kept[path]
-			if k == nil || !k.canHandover() {
+		for i, path := range t.config.handedPaths() {
+			b := o.endpoints[path].binding
+			if b == nil || !b.matchesPath() {
 				continue
 			}
-			if f, err := k.ln.File(); err == nil {
-				files.sockets[i] = preparedSocket{file: f, kept: k, identity: bindingIdentity(k.boundFileInfo)}
+			if f, err := b.ln.File(); err == nil {
+				files.sockets[i] = preparedSocket{file: f, binding: b, identity: bindingIdentity(b.boundFileInfo)}
 			}
 		}
 	}
@@ -234,18 +242,37 @@ func (f *ResidentFiles) handoverEnv(env []string, fds [4]int) []string {
 	return clean
 }
 
+// quiesce stops the owner accepting while exec takes the descriptors. A
+// deadline wakes any blocked Accept once. The kernel keeps the backlog.
+func (o *socketOwner) quiesce() func() {
+	for _, endpoint := range o.endpoints {
+		if b := endpoint.binding; b != nil {
+			_ = b.ln.SetDeadline(time.Now())
+			b.accept.Lock()
+		}
+	}
+	return func() {
+		for _, endpoint := range o.endpoints {
+			if b := endpoint.binding; b != nil {
+				_ = b.ln.SetDeadline(time.Time{})
+				b.accept.Unlock()
+			}
+		}
+	}
+}
+
 func (f *ResidentFiles) Exec(path string, args, env []string) error {
 	f.owner.mu.Lock()
 	defer f.owner.mu.Unlock()
 	// Fd puts every copy in blocking mode. Quiesce first so Darwin's Accept
 	// cannot block past its deadline, and leave the backlog for the new image.
-	release := f.owner.quiesceKept()
+	release := f.owner.quiesce()
 	defer release()
 	files := [4]*os.File{f.listener, f.lock}
 	for i, s := range f.sockets {
 		// The announcement and drain ran after PrepareExec. Drop this slot
 		// if that generation or its directory entry has since changed.
-		if s.file != nil && f.owner.kept[s.kept.path] == s.kept && s.kept.canHandover() {
+		if s.file != nil && f.owner.endpoints[s.binding.path].binding == s.binding && s.binding.matchesPath() {
 			files[i+2] = s.file
 		}
 	}
@@ -256,7 +283,7 @@ func (f *ResidentFiles) Exec(path string, args, env []string) error {
 		}
 	}
 	defer func() {
-		for i, fd := range fds { // on failure restore non-blocking accept before releasing the views
+		for i, fd := range fds { // on failure restore non-blocking accept before releasing the listeners
 			if i != 1 && fd != 0 {
 				_ = syscall.SetNonblock(fd, true)
 			}

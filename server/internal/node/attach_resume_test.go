@@ -54,7 +54,7 @@ func startResidentAttachWithRequests(t *testing.T, onRequest rpc.Handler) *resid
 	r := &residentAttach{t: t, home: home, ctx: ctx, extra: make(chan net.Conn), done: make(chan error, 1),
 		lost: make(chan error, 64), stop: cancel}
 	go func() {
-		r.done <- Attach(ctx, func() (*Node, error) {
+		r.done <- attachTestResident(ctx, func() (*Node, error) {
 			r.made.Add(1)
 			n, err := New("test")
 			if err == nil {
@@ -334,7 +334,7 @@ func TestAttachIgnoresATransportThatSaidNothing(t *testing.T) {
 	extra := make(chan net.Conn)
 	done := make(chan error, 1)
 	go func() {
-		done <- Attach(ctx, func() (*Node, error) {
+		done <- attachTestResident(ctx, func() (*Node, error) {
 			made.Add(1)
 			n, err := New("test")
 			if err == nil {
@@ -397,8 +397,8 @@ func sendHook(t *testing.T, event, session string) time.Duration {
 	return time.Since(start)
 }
 
-// hookSession is the session of the i-th hook these tests send.
-func hookSession(i int) string { return fmt.Sprintf("%08d-2222-3333-4444-555555555555", i) }
+// hookSessionID is the session of the i-th hook these tests send.
+func hookSessionID(i int) string { return fmt.Sprintf("%08d-2222-3333-4444-555555555555", i) }
 
 // sessionsOf says the sessions of hook events, in the order they came.
 func sessionsOf(events []map[string]any) []string {
@@ -419,7 +419,7 @@ func TestAttachHookEventsDoNotWaitForAResume(t *testing.T) {
 	r := startResidentAttach(t)
 	cctx, ccancel := context.WithTimeout(r.ctx, time.Minute)
 	defer ccancel()
-	if took := sendHook(t, "Stop", hookSession(0)); took > hookEventWait {
+	if took := sendHook(t, "Stop", hookSessionID(0)); took > hookEventWait {
 		t.Fatalf("a hook on a working connection took %v", took)
 	}
 	waitFor(t, "the first event", func() bool { return len(r.hooks.all()) == 1 })
@@ -427,7 +427,7 @@ func TestAttachHookEventsDoNotWaitForAResume(t *testing.T) {
 	r.first.Close()
 	<-r.lost
 	for i := 1; i <= 3; i++ {
-		if took := sendHook(t, "Stop", hookSession(i)); took > hookEventWait+time.Second/2 {
+		if took := sendHook(t, "Stop", hookSessionID(i)); took > hookEventWait+time.Second/2 {
 			t.Fatalf("hook %d waited %v for the transport", i, took)
 		}
 	}
@@ -437,7 +437,7 @@ func TestAttachHookEventsDoNotWaitForAResume(t *testing.T) {
 		t.Fatalf("resume: %v", err)
 	}
 	waitFor(t, "the events after the resume", func() bool { return len(r.hooks.all()) == 4 })
-	if got, want := sessionsOf(r.hooks.all()), []string{hookSession(0), hookSession(1), hookSession(2), hookSession(3)}; !slices.Equal(got, want) {
+	if got, want := sessionsOf(r.hooks.all()), []string{hookSessionID(0), hookSessionID(1), hookSessionID(2), hookSessionID(3)}; !slices.Equal(got, want) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 
@@ -445,7 +445,7 @@ func TestAttachHookEventsDoNotWaitForAResume(t *testing.T) {
 	m2.Close()
 	<-r.lost
 	for i := 4; i <= 5; i++ {
-		if took := sendHook(t, "Stop", hookSession(i)); took > hookEventWait+time.Second/2 {
+		if took := sendHook(t, "Stop", hookSessionID(i)); took > hookEventWait+time.Second/2 {
 			t.Fatalf("hook %d waited %v for the transport", i, took)
 		}
 	}
@@ -463,7 +463,7 @@ func TestAttachHookEventsDoNotWaitForAResume(t *testing.T) {
 	}
 	waitFor(t, "the kept events on the next connection", func() bool { return len(replayed.all()) == 2 })
 	got := replayed.all()
-	if !slices.Equal(sessionsOf(got), []string{hookSession(4), hookSession(5)}) || got[0]["spool_id"] == nil {
+	if !slices.Equal(sessionsOf(got), []string{hookSessionID(4), hookSessionID(5)}) || got[0]["spool_id"] == nil {
 		t.Fatalf("replayed %v", got)
 	}
 	if r.made.Load() != 2 {
@@ -484,7 +484,7 @@ func TestAttachKeepsTheOrderConnectionsCameIn(t *testing.T) {
 	extra := make(chan net.Conn)
 	done := make(chan error, 1)
 	go func() {
-		done <- Attach(ctx, func() (*Node, error) {
+		done <- attachTestResident(ctx, func() (*Node, error) {
 			made.Add(1)
 			n, err := New("test")
 			if err == nil {

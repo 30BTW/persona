@@ -93,7 +93,7 @@ func TestAttachStopsEngineBridgesOnShutdown(t *testing.T) {
 	paseoStarted, paseoCtxDone, release := stubEngineBridgesForShutdownTest(t, home)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	rh := NewRuntimeHost("test", filepath.Join(home, ".persona", "runtime.sock"))
+	rh := testRuntimeHost(t, "test", filepath.Join(home, ".persona", "runtime.sock"))
 	extra := make(chan net.Conn, 1)
 	listened := make(chan struct{}, 1)
 	attachDone := make(chan struct{})
@@ -109,7 +109,7 @@ func TestAttachStopsEngineBridgesOnShutdown(t *testing.T) {
 
 	go func() {
 		defer close(attachDone)
-		attachErr = Attach(ctx, func() (*Node, error) {
+		attachErr = attachTestResident(ctx, func() (*Node, error) {
 			select {
 			case listened <- struct{}{}:
 			default:
@@ -118,7 +118,7 @@ func TestAttachStopsEngineBridgesOnShutdown(t *testing.T) {
 		}, extra, rh)
 	}()
 
-	// Trigger a dummy extra connection so we know Attach has finished rh.Listen(ctx) before touching rh.
+	// Trigger a dummy extra connection so we know Attach has finished listenTestRuntime(ctx, rh) before touching rh.
 	clientSide, serverSide := net.Pipe()
 	t.Cleanup(func() {
 		_ = clientSide.Close()
@@ -209,7 +209,7 @@ func TestNodeServeStopsEngineBridgesOnEOF(t *testing.T) {
 
 	go func() {
 		defer close(serveDone)
-		serveErr = n.Serve(ctx, nodeSide, nodeSide)
+		serveErr = serveStandalone(ctx, n, DefaultLocalConfig(), nodeSide, nodeSide)
 	}()
 
 	hubPeer := rpc.New("hub", hubSide)

@@ -20,202 +20,22 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func standbyHome(t *testing.T) string {
-	t.Helper()
-	home, err := os.MkdirTemp("/tmp", "sb") // short: sun_path
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
-	t.Setenv("HOME", home)
-	clearPersonaHome(t)
-	return home
-}
-
-// listenAt serves node.sock as a live node would (a `node --stdio` serving by itself): every request gets {"live":true}.
-func listenAt(t *testing.T) net.Listener {
-	t.Helper()
-	path := nodeclient.SocketPath()
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				buf := make([]byte, 4096)
-				_, _ = c.Read(buf)
-				_, _ = c.Write([]byte(`{"live":true}` + "\n"))
-			}()
-		}
-	}()
-	return ln
-}
-
-func deadAt(t *testing.T) net.Listener {
-	t.Helper()
-	path := nodeclient.SocketPath()
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer c.Close()
-		}
-	}()
-	return ln
-}
-
-func answeredBy(t *testing.T) string {
-	t.Helper()
-	line, err := nodeclient.Dial(context.Background(), sockRequest{Kind: "ping"})
-	if err != nil {
-		return "nobody"
-	}
-	var r map[string]any
-	_ = json.Unmarshal(line, &r)
-	switch {
-	case r["live"] == true:
-		return "live"
-	case r["standby"] == true:
-		return "standby"
-	}
-	return string(line)
-}
-
-// Standby leaves node.sock to a node that serves it, notices when one takes it over, and takes it back once it is gone.
-func TestStandbyNeverTakesALiveSocket(t *testing.T) {
-	standbyHome(t)
-	live := listenAt(t)
-	sb := newStandby(openSpool(SpoolPath()), t.Logf)
-	sb.retry = 20 * time.Millisecond
-	sb.want()
-	defer sb.unwant()
-	time.Sleep(100 * time.Millisecond)
-	if sb.listening() || answeredBy(t) != "live" {
-		t.Fatalf("standby took the socket of a live node: %s", answeredBy(t))
-	}
-	live.Close() // that node is gone (its file stays, nobody answers)
-	waitFor(t, "standby to take node.sock", func() bool { return answeredBy(t) == "standby" })
-
-	sb.unwant()
-	dead := deadAt(t) // a listener that accepts and never answers (closing, or a stopped process)
-	sb.want()
-	waitFor(t, "standby to take a socket nobody answers on", func() bool { return answeredBy(t) == "standby" })
-	dead.Close()
-
-	other := listenAt(t) // a node serving by itself takes the path from standby
-	defer other.Close()
-	waitFor(t, "standby to let go of a path it no longer owns", func() bool { return !sb.listening() })
-	if answeredBy(t) != "live" {
-		t.Fatalf("answered by %s", answeredBy(t))
-	}
-	other.Close()
-	waitFor(t, "standby to take it back", func() bool { return answeredBy(t) == "standby" })
-	sb.unwant()
-	time.Sleep(100 * time.Millisecond)
-	if sb.listening() {
-		t.Fatal("unwanted standby listens again")
-	}
-}
-
-// A node serving by itself can take node.sock (remove, then listen) while standby asks whether anything answers there.
-// Standby then takes nothing: it removed the node's fresh socket file and kept the path for good, the node listening on
-// a file nobody could reach (#1556).
-func TestStandbyDoesNotRemoveASocketTakenWhileItAsked(t *testing.T) {
-	for _, before := range []string{"a file nobody answers on", "nothing"} {
-		t.Run(before, func(t *testing.T) {
-			standbyHome(t)
-			_ = os.MkdirAll(filepath.Dir(nodeclient.SocketPath()), 0o700)
-			if before != "nothing" {
-				defer deadAt(t).Close()
-			}
-			sb := newStandby(openSpool(SpoolPath()), t.Logf)
-			sb.retry = time.Hour // only the take below, no loop
-			var other net.Listener
-			sb.afterAsk = func() {
-				if other == nil {
-					other = listenAt(t)
-				}
-			}
-			sb.want()
-			defer sb.unwant()
-			defer func() { other.Close() }()
-			if sb.listening() {
-				t.Fatal("standby took a path a node took while standby asked")
-			}
-			if got := answeredBy(t); got != "live" {
-				t.Fatalf("answered by %s", got)
-			}
-		})
-	}
-}
-
-// Standby that finds its socket file gone lets the path be for this round: a node serving by itself removes the file
-// before it listens, and standby listening in between made that node's listen fail (#1556).
-func TestStandbyLetsAPathGoForARoundWhenItsFileIsRemoved(t *testing.T) {
-	standbyHome(t)
-	sb := newStandby(openSpool(SpoolPath()), t.Logf)
-	sb.retry = time.Hour
-	sb.want()
-	defer sb.unwant()
-	if !sb.listening() {
-		t.Fatal("standby did not take a free node.sock")
-	}
-	_ = os.Remove(nodeclient.SocketPath()) // a node taking the path, about to listen
-	sb.check(sb.ctx)
-	if sb.listening() {
-		t.Fatal("standby listened again on a path a node was taking")
-	}
-	other := listenAt(t)
-	if got := answeredBy(t); got != "live" {
-		t.Fatalf("answered by %s", got)
-	}
-	other.Close()
-	sb.check(sb.ctx) // that node is gone (its file stays, nobody answers): standby takes the path back
-	if got := answeredBy(t); got != "standby" {
-		t.Fatalf("answered by %s", got)
-	}
-}
-
 // The hold counts from the last connection that held, not from each standby start: a flapping manager does not keep
 // every permission hook waiting.
 func TestStandbyHoldDoesNotRenewOnFlaps(t *testing.T) {
-	standbyHome(t)
-	now := time.Now()
-	sb := newStandby(openSpool(SpoolPath()), t.Logf)
+	sb := newStandby(nil, t.Logf)
+	now := sb.healthy
 	sb.now = func() time.Time { return now }
-	sb.want()
-	defer sb.unwant()
 	if !sb.holding() {
 		t.Fatal("a resident node starting holds")
 	}
-	for range 5 { // short connections come and go
-		now = now.Add(3 * time.Minute)
-		sb.unwant()
-		sb.want()
-	}
+	now = now.Add(standbyHold)
 	if sb.holding() {
-		t.Fatal("flaps renewed the hold")
+		t.Fatal("the hold did not expire without a sustained manager session")
 	}
-	sb.managerSeen(now) // a connection that held
+	sb.managerSeen(now)
 	if !sb.holding() {
-		t.Fatal("a connection that held renews it")
+		t.Fatal("a connection that held did not renew the hold")
 	}
 }
 
@@ -423,7 +243,7 @@ func TestReplayHoldsUntilTheStateComes(t *testing.T) {
 func TestStateRetriedOnTheConnectionReleasesTheReplay(t *testing.T) {
 	defer func(d []time.Duration) { replayRetryAfter = d }(replayRetryAfter)
 	replayRetryAfter = []time.Duration{10 * time.Millisecond}
-	standbyHome(t)
+	shortHome(t)
 	n, home := testNode(t)
 	n.dir = home
 	n.logger = log.New(io.Discard, "", 0)

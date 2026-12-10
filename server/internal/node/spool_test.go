@@ -144,16 +144,19 @@ func TestStandbyAnswers(t *testing.T) {
 
 // Through the real socket: clients take standby's "away" for no node, and a hook's card retries.
 func TestStandbyOnTheSocket(t *testing.T) {
-	home, err := os.MkdirTemp("/tmp", "sb") // short: sun_path
+	shortHome(t)
+	config := DefaultLocalConfig()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tr, err := OpenResidentTransport(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(home) })
-	t.Setenv("HOME", home)
+	defer tr.Close()
 	sb := newStandby(openSpool(SpoolPath()), t.Logf)
-	sb.want()
-	defer sb.unwant()
-	ctx := context.Background()
+	rh := NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	_, stop := tr.sockets.startLocal(ctx, config, rh, sb, t.Logf)
+	defer stop()
 	if _, err := nodeclient.Dial(ctx, sockRequest{Kind: "launcher.env"}); !errors.Is(err, nodeclient.ErrNoNode) {
 		t.Fatalf("launcher.env in standby: %v, want ErrNoNode", err)
 	}
@@ -167,11 +170,7 @@ func TestStandbyOnTheSocket(t *testing.T) {
 	if n := len(openSpool(SpoolPath()).load()); n != 2 {
 		t.Fatalf("spooled %d, want the notification and the Stop", n)
 	}
-	sb.unwant()
-	sb.want() // started again (the next manager went away too): still serves
-	if _, err := nodeclient.Dial(ctx, sockRequest{Kind: "ping"}); err != nil {
-		t.Fatalf("ping after a restart of standby: %v", err)
-	}
+
 }
 
 // replayHub records what the manager gets from a replay.

@@ -22,7 +22,7 @@ const runtimePushBudget = 646_000
 // hub: what the push costs on its own.
 func runtimePush(tb testing.TB, rows int) (*RuntimeHost, *runtimeConn, json.RawMessage) {
 	tb.Helper()
-	rh := NewRuntimeHost("test", "")
+	rh := testRuntimeHost(tb, "test", "")
 	rh.logger = log.New(io.Discard, "", 0)
 	h := rh.reg.add(nil)
 	h.hello = runtimeHello{Runtime: "load", Name: "Load"}

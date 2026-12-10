@@ -19,26 +19,19 @@ import (
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
-	"github.com/nwverse/persona/server/internal/osproc"
 )
 
-func takeSocket(t *testing.T, owner *socketOwner, path string) *socketView {
+func takeSocket(t *testing.T, owner *socketOwner, path string) *socketBinding {
 	t.Helper()
-	var view *socketView
-	if err := owner.write(t.Context(), 0, func() error {
-		var err error
-		view, err = owner.listenLocked(t.Context(), path, false, nil, nil, nil)
-		return err
-	}); err != nil {
+	if err := owner.check(t.Context(), path, path == nodeclient.SocketPath(), 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = view.Close() })
-	return view
+	return owner.binding(path)
 }
 
 func openTestResident(t *testing.T) *ResidentTransport {
 	t.Helper()
-	tr, err := OpenResidentTransport(t.Context())
+	tr, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,94 +81,11 @@ func acceptLine(t *testing.T, ln net.Listener) string {
 	}
 }
 
-// One socket serves every owner in turn: a connection that comes while nobody accepts waits for the next owner, and
-// the file at the path never changes.
-func TestKeptSocketQueuesBetweenOwners(t *testing.T) {
-	path := filepath.Join(shortHome(t), "k.sock")
-	owner := openTestResident(t).sockets
-	first := takeSocket(t, owner, path)
-	before, _ := os.Stat(path)
-	c1 := sendLine(t, path, "one")
-	defer c1.Close()
-	if got := acceptLine(t, first); got != "one\n" {
-		t.Fatalf("first owner read %q", got)
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.Accept(); err == nil {
-		t.Fatal("a closed view still accepts")
-	}
-	c2 := sendLine(t, path, "two") // between owners
-	defer c2.Close()
-	next := takeSocket(t, owner, path)
-	fi := next.boundFileInfo
-	after, _ := os.Stat(path)
-	if !os.SameFile(before, after) || !os.SameFile(fi, before) {
-		t.Fatal("the socket file was replaced")
-	}
-	if got := acceptLine(t, next); got != "two\n" {
-		t.Fatalf("next owner read %q", got)
-	}
-	next.Close()
-}
-
-// A file that went or was replaced is not kept: the caller binds anew, which replaces (and closes) the old socket.
-func TestKeptSocketIsReboundWhenItsFileGoes(t *testing.T) {
-	path := filepath.Join(shortHome(t), "k.sock")
-	owner := openTestResident(t).sockets
-	old := takeSocket(t, owner, path)
-	_ = os.Remove(path)
-	fresh := takeSocket(t, owner, path)
-	if _, err := old.Accept(); err == nil {
-		t.Fatal("the replaced socket still accepts")
-	}
-	c := sendLine(t, path, "x")
-	defer c.Close()
-	if got := acceptLine(t, fresh); got != "x\n" {
-		t.Fatalf("read %q", got)
-	}
-}
-
-// Without retention (a node serving by itself, or a process that never turned it on) listeners are the plain ones.
-func TestWithoutRetentionListenersArePlain(t *testing.T) {
-	path := filepath.Join(shortHome(t), "k.sock")
-	owner := &socketOwner{lockPath: AttachSocketPath() + ".run"}
-	ln := takeSocket(t, owner, path)
-	if _, ok := ln.Listener.(*osproc.UnixListener); !ok {
-		t.Fatalf("listener %T", ln.Listener)
-	}
-}
-
-// A view closed while it waits returns promptly, and the socket stays for the next.
-func TestClosingAViewEndsItsAccept(t *testing.T) {
-	path := filepath.Join(shortHome(t), "k.sock")
-	owner := openTestResident(t).sockets
-	v := takeSocket(t, owner, path)
-	done := make(chan error, 1)
-	go func() { _, err := v.Accept(); done <- err }()
-	waitAccepting(t, v.Listener)
-	v.Close()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("accepted after close")
-		}
-	case <-time.After(2 * keptPoll):
-		t.Fatal("a closed view kept waiting")
-	}
-	if next := takeSocket(t, owner, path); next.socketBinding != v.socketBinding {
-		t.Fatal("closing a view replaced the socket")
-	}
-}
-
-// waitAccepting waits until v is in the socket's Accept.
-func waitAccepting(t *testing.T, v net.Listener) {
+func waitAccepting(t *testing.T, binding *socketBinding) {
 	t.Helper()
-	k := v.(*keptListenerView).k
-	waitFor(t, "a view accepting", func() bool {
-		if k.accept.TryLock() {
-			k.accept.Unlock()
+	waitFor(t, "the owner accepting", func() bool {
+		if binding.accept.TryLock() {
+			binding.accept.Unlock()
 			return false
 		}
 		return true
@@ -195,7 +105,7 @@ func dupForExec(t *testing.T, f *os.File) int {
 // An image that cannot take the sockets (socket_handover not reported) is handed none: its ticket is the old one.
 func TestSocketsAreNotHandedToAnImageWithoutSupport(t *testing.T) {
 	shortHome(t)
-	transport, err := OpenResidentTransport(t.Context())
+	transport, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +138,7 @@ func TestHandoverWithoutOrWithABadSocketTicketStillStarts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			shortHome(t)
-			transport, err := OpenResidentTransport(t.Context())
+			transport, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -237,17 +147,18 @@ func TestHandoverWithoutOrWithABadSocketTicketStillStarts(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer files.Close()
-			transport.Listener.Close()
+			defer transport.Close()
+			transport.sockets.binding(transport.config.AttachPath).Close()
 			t.Setenv(residentHandoverEnv, fmt.Sprintf("%d:%d:%d", os.Getpid(), dupForExec(t, files.listener), dupForExec(t, files.lock)))
 			if sockets != "" {
 				t.Setenv(residentSocketsEnv, sockets)
 			}
-			next, err := OpenResidentTransport(t.Context())
+			next, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 			if err != nil {
 				t.Fatalf("start refused: %v", err)
 			}
 			defer next.Close()
-			if len(next.sockets.kept) != 0 {
+			if next.sockets.binding(next.config.HookPath) != nil || next.sockets.binding(next.config.RuntimePath) != nil {
 				t.Fatal("a socket was adopted from a bad ticket")
 			}
 			if os.Getenv(residentSocketsEnv) != "" {
@@ -257,65 +168,29 @@ func TestHandoverWithoutOrWithABadSocketTicketStillStarts(t *testing.T) {
 	}
 }
 
-// A Node and standby share node.sock's kept socket: the Node takes the one standby served, and a hook that arrives as
-// the Node goes away waits for standby instead of being refused.
-func TestNodeAndStandbyShareTheKeptHookSocket(t *testing.T) {
+// A failed exec restores the existing accept loop and reseals the descriptors.
+func TestFailedExecResumesTheOwnedAcceptLoop(t *testing.T) {
 	shortHome(t)
-	path := nodeclient.SocketPath()
-	sb := newStandby(nil, t.Logf)
-	sb.owner = openTestResident(t).sockets
-	sb.want()
-	if !sb.listening() {
-		t.Fatal("standby does not listen")
-	}
-	before, _ := os.Stat(path)
-	sb.unwant()
-	n, _ := testNode(t)
-	n.socketOwner = sb.owner
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ln, err := n.listenOnce(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := ln.(*keptListenerView); !ok {
-		t.Fatalf("the Node bound its own socket (%T)", ln)
-	}
-	if after, _ := os.Stat(path); !os.SameFile(before, after) {
-		t.Fatal("the Node replaced standby's socket")
-	}
-	cancel()
-	ln.Close()                                // as the ctx's goroutine does; something it accepts from now on is left for the next owner
-	c := sendLine(t, path, `{"kind":"ping"}`) // between the Node and standby
-	defer c.Close()
-	sb.want()
-	defer sb.unwant()
-	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	line, err := bufio.NewReader(c).ReadString('\n')
-	if err != nil || len(line) < 2 {
-		t.Fatalf("hook queued between owners got %q, %v", line, err)
-	}
-}
+	tr := openTestResident(t)
+	path := tr.config.HookPath
+	binding := takeSocket(t, tr.sockets, path)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tr.sockets.serve(ctx, path, t.Logf, nil, func(c net.Conn, _ *socketBinding) {
+			defer c.Close()
+			_, _ = fmt.Fprintln(c, "accepted")
+		})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	waitAccepting(t, binding)
 
-// An exec that fails gives the sockets back: views accept again, and their Accept still ends at its deadline (the
-// handover's Fd calls left the sockets non-blocking again).
-func TestFailedExecGivesTheKeptSocketsBack(t *testing.T) {
-	shortHome(t)
-	transport, err := OpenResidentTransport(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer transport.Close()
-	path := nodeclient.SocketPath()
-	v := takeSocket(t, transport.sockets, path)
-	files, err := transport.PrepareExec(nodeupdate.Check{SocketHandover: true, SocketHandoverIdentity: true})
+	files, err := tr.PrepareExec(nodeupdate.Check{SocketHandover: true, SocketHandoverIdentity: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer files.Close()
-	closed := make(chan error, 1)
-	go func() { _, err := v.Accept(); closed <- err }()
-	waitAccepting(t, v.Listener)
 	if err := files.Exec(filepath.Join(t.TempDir(), "missing"), []string{"missing"}, nil); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("exec of a missing file: %v", err)
 	}
@@ -330,20 +205,13 @@ func TestFailedExecGivesTheKeptSocketsBack(t *testing.T) {
 	}); err != nil || flagErr != nil || flags&unix.FD_CLOEXEC == 0 {
 		t.Fatalf("exec failure did not reseal listener: flags=%x %v %v", flags, err, flagErr)
 	}
-	v.Close()
-	select {
-	case <-closed:
-	case <-time.After(3 * keptPoll):
-		t.Fatal("an Accept after the failed exec never looked at its deadline (blocking socket)")
+	client := queueSocketClient(t, path)
+	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if got, err := bufio.NewReader(client).ReadString('\n'); err != nil || got != "accepted\n" {
+		t.Fatalf("original accept loop after failed exec: %q, %v", got, err)
 	}
-	next := takeSocket(t, transport.sockets, path)
-	if next.socketBinding != v.socketBinding {
-		t.Fatal("the socket was lost with the failed exec")
-	}
-	c := sendLine(t, path, "after")
-	defer c.Close()
-	if got := acceptLine(t, next); got != "after\n" {
-		t.Fatalf("read %q", got)
+	if !binding.matchesPath() {
+		t.Fatal("the failed exec replaced the socket")
 	}
 }
 
@@ -374,7 +242,7 @@ func TestReceiverRejectsOnlyTheChangedSocketBinding(t *testing.T) {
 	}
 	tr.Close()
 	next := openTestResident(t)
-	if next.sockets.kept[hook.path] != nil || next.sockets.kept[runtime.path] == nil {
+	if next.sockets.binding(hook.path) != nil || next.sockets.binding(runtime.path) == nil {
 		t.Fatal("the receiver did not isolate the changed slot")
 	}
 	if !os.SameFile(current, socketFile(t, hook.path)) {

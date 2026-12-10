@@ -3767,3 +3767,13 @@ Check that the connection still owns the manager ID while holding the roster loc
 replace it after event dispatch checks it. Release the lock before invalidating the apps' roster. Feature reads
 can reacquire that lock through `busRoster()`. Clients reread the affected manager's entry, and client hello and
 initial Node configuration take their module flags from the default manager.
+
+
+## Verify each part of resident node recovery separately (#28492)
+
+- A manager reconnect test should keep a registered runtime stream open and verify the socket bindings through
+  transport resume, session replacement and standby. A repeated ping can succeed after a rebind, so compare the
+  original bindings and count filesystem mutations when checking ownership.
+- With a live stream and a stale socket path, time path recovery, the next runtime hello and a successful business
+  request independently. For exec, also check runner identity and the applied cursor across both images. A probe
+  that accepts a connection during descriptor validation can consume a real client from the inherited backlog.

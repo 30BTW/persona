@@ -81,7 +81,7 @@ func TestAttachIsSingle(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = Attach(ctx, func() (*Node, error) { t.Fatal("served a connection"); return nil, nil }, nil, nil)
+	err = attachTestResident(ctx, func() (*Node, error) { t.Fatal("served a connection"); return nil, nil }, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "already listening") {
 		t.Fatalf("want 'already listening', got %v", err)
 	}
@@ -112,7 +112,7 @@ func TestAttachRefusesWhileLocked(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = Attach(ctx, func() (*Node, error) { t.Error("served a connection"); return nil, io.EOF }, nil, nil)
+	err = attachTestResident(ctx, func() (*Node, error) { t.Error("served a connection"); return nil, io.EOF }, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("want 'already running', got %v", err)
 	}
@@ -123,7 +123,7 @@ func TestAttachRefusesWhileLocked(t *testing.T) {
 	release()
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Attach(ctx2, func() (*Node, error) { return nil, io.EOF }, nil, nil) }()
+	go func() { done <- attachTestResident(ctx2, func() (*Node, error) { return nil, io.EOF }, nil, nil) }()
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if c, err := net.Dial("unix", AttachSocketPath()); err == nil {
 			c.Close()
@@ -154,7 +154,7 @@ func TestAttachReplacesStaleSocket(t *testing.T) {
 	_ = stale.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Attach(ctx, func() (*Node, error) { return nil, io.EOF }, nil, nil) }()
+	go func() { done <- attachTestResident(ctx, func() (*Node, error) { return nil, io.EOF }, nil, nil) }()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		if c, err := net.Dial("unix", AttachSocketPath()); err == nil {
@@ -184,7 +184,7 @@ func TestAttachServesExtraConnections(t *testing.T) {
 	extra := make(chan net.Conn)
 	done := make(chan error, 1)
 	go func() {
-		done <- Attach(ctx, func() (*Node, error) { served <- struct{}{}; return nil, io.EOF }, extra, nil)
+		done <- attachTestResident(ctx, func() (*Node, error) { served <- struct{}{}; return nil, io.EOF }, extra, nil)
 	}()
 	wait := func(what string) {
 		t.Helper()
@@ -264,4 +264,19 @@ func TestAttachSocketPathIsolateFromPersonaHome(t *testing.T) {
 			}
 		})
 	}
+}
+
+func attachTestResident(ctx context.Context, newNode func() (*Node, error), extra <-chan net.Conn, rh *RuntimeHost) error {
+	config := DefaultLocalConfig()
+	if rh == nil {
+		rh = NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	} else {
+		config.RuntimePath = rh.path
+	}
+	t, err := OpenResidentTransport(ctx, config)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	return AttachWithTransport(ctx, newNode, extra, rh, t)
 }

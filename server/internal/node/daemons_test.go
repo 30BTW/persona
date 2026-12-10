@@ -178,13 +178,13 @@ func daemonHost(t *testing.T, daemons ...map[string]any) (*RuntimeHost, *syncBuf
 	if daemons != nil {
 		writeDaemons(t, dir, daemons...)
 	}
-	rh := NewRuntimeHost("test", filepath.Join(dir, "runtime.sock"))
+	rh := testRuntimeHost(t, "test", filepath.Join(dir, "runtime.sock"))
 	rh.dtimes = daemonTimings{reload: 40 * time.Millisecond, backoffMin: 20 * time.Millisecond, backoffMax: time.Second, ping: time.Second, pingWait: time.Second}
 	logs := &syncBuffer{}
 	rh.logger = log.New(logs, "", 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); rh.waitDone() })
-	if err := rh.Listen(ctx); err != nil {
+	if err := listenTestRuntime(ctx, rh); err != nil {
 		t.Fatal(err)
 	}
 	return rh, logs

@@ -19,7 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/acceptloop"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -29,23 +28,17 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// RuntimeHost is the runtime socket (runtime.sock, runtimes.go) and the runtimes connected to it. A resident node
-// (`personad node --attach`, attach.go) makes one when it starts and shares it with the Node it makes for each hub
-// connection, so runtimes connect before the hub does and stay connected while it reconnects: their sessions are in
-// the first list the next connection sends, and nothing on the runtime's side notices the gap. A node serving its one
-// connection itself (`--stdio` with no resident node) has one of its own, for that connection (listenRuntimeSocket).
-//
-// Between hub connections runtimes are still answered: hello (with hub: false), their lists are kept, what they push
-// for the phone is dropped (the hub re-watches from where the phone is when it is back), and an ask answers node_gone
-// so the runtime asks again, with the same id, once a hub is connected. Runtimes are told when the hub comes and goes
-// (runtime.hub), so they do not wait on a phone that cannot answer.
+// RuntimeHost serves runtime connections and owns their registrations. A
+// resident starts it once and attaches each manager session to it in turn.
+// Runtimes can register without a manager and hear when the manager returns.
 type RuntimeHost struct {
 	reg     *runtimeRegistry
+	dataDir string
 	path    string
 	version string
 	logger  *log.Logger
 	// pipe is the named pipe runtimes the node starts dial on Windows (runtimepipe_windows.go); "" elsewhere, or
-	// when it could not be made. Set by Listen before any runtime starts, then fixed.
+	// when it could not be made. Set before any runtime starts, then fixed.
 	pipe string
 
 	mu                   sync.Mutex
@@ -57,7 +50,7 @@ type RuntimeHost struct {
 	gp                   *gateProxy                      // last attached Node's gate proxy (resident keeper's) so disconnects between hub links release leases
 	leaseDisconnectGrace time.Duration                   // zero: runtimeLeaseDisconnectGrace (tests shorten it)
 	pendingReleases      map[string]*pendingLeaseRelease // runtime id -> deferred disconnect release while same instance may reconnect
-	closed               bool                            // Listen context ended; no new deferred timers are armed
+	closed               bool                            // host stopped; no new deferred timers are armed
 	hubGate              hubGate                         // when the hub went away, for mcp.call to wait out a switch (runtimehost_hubwait.go)
 	lastCompanionCheck   time.Time                       // batches nearby startup timeouts into one socket check
 
@@ -67,10 +60,9 @@ type RuntimeHost struct {
 	daemonsSum [32]byte      // daemons.json as last applied
 	dtimes     daemonTimings // zero: defaultDaemonTimings (tests make them quick)
 
-	// ctx is Listen's: what runs for the socket's sake (the Paseo bridge) ends with it.
-	ctx        context.Context
-	socket     *socketWatch
-	socketDone chan struct{}
+	// Companion and engine bridges run for the lifetime of the local services.
+	ctx         context.Context
+	socketCheck chan<- struct{}
 	// paseo runs the Paseo bridge while the machine's engine is Paseo (paseobridge.go).
 	paseo paseoBridge
 	// orca runs the bridge to Orca's structured sessions while the machine's engine is Orca (orcabridge.go).
@@ -101,12 +93,9 @@ func (rh *RuntimeHost) waitDone() {
 	}
 }
 
-// NewRuntimeHost is a runtime socket at path (RuntimeSocketPath when empty) for a resident node; Attach starts it.
-func NewRuntimeHost(version, path string) *RuntimeHost {
-	if path == "" {
-		path = RuntimeSocketPath()
-	}
-	rh := &RuntimeHost{reg: newRuntimeRegistry(), path: path, version: version,
+// NewRuntimeHost takes the node's data directory and the runtime endpoint address. Attach starts it.
+func NewRuntimeHost(version, dataDir, path string) *RuntimeHost {
+	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version,
 		logger: log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
 	rh.reg.logf = rh.logger.Printf
 	return rh
@@ -539,30 +528,11 @@ func (h *runtimeConn) drainHubNotifications() {
 	}
 }
 
-// Listen serves a standalone runtime endpoint until ctx ends. A resident's
-// Attach supplies its run lock to listen instead.
-func (rh *RuntimeHost) Listen(ctx context.Context) error {
-	owner := &socketOwner{lockPath: filepath.Join(filepath.Dir(rh.path), filepath.Base(AttachSocketPath())+".run")}
-	w := rh.runtimeSocket(ctx, owner)
-	if err := w.check(socketLockWait); err != nil {
-		return err
-	}
-	rh.startSocket(w)
-	return nil
-}
-
-func (rh *RuntimeHost) runtimeSocket(ctx context.Context, owner *socketOwner) *socketWatch {
-	return &socketWatch{ctx: ctx, owner: owner, path: rh.path, wake: make(chan struct{}, 1), logf: rh.logger.Printf}
-}
-
-// RequestSocketCheck queues an early check on the same worker as the periodic
-// check. Multiple requests can share one check.
+// RequestSocketCheck queues an early health check with the endpoint owner.
 func (rh *RuntimeHost) RequestSocketCheck() {
-	if rh.socket != nil {
-		select {
-		case rh.socket.wake <- struct{}{}:
-		default:
-		}
+	select {
+	case rh.socketCheck <- struct{}{}:
+	default:
 	}
 }
 
@@ -589,14 +559,14 @@ func (h *companionHello) receive() {
 // watch starts after the child launches or is taken over. A nil exited channel leaves exit
 // cancellation to the bridge's reaper. The returned stop function can be called more than once.
 func (h *companionHello) watch(ctx context.Context, rh *RuntimeHost, exited <-chan struct{}) func() {
-	if h.received || rh.socket == nil || runtime.GOOS == "windows" || rh.pipe != "" {
+	if h.received || rh.socketCheck == nil || runtime.GOOS == "windows" || rh.pipe != "" {
 		return func() {}
 	}
 	wait, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(companionHelloGrace, func() {
 		rh.mu.Lock()
 		defer rh.mu.Unlock()
-		if wait.Err() != nil || rh.socket.ctx.Err() != nil || time.Since(rh.lastCompanionCheck) < companionCheckWindow {
+		if wait.Err() != nil || rh.ctx.Err() != nil || time.Since(rh.lastCompanionCheck) < companionCheckWindow {
 			return
 		}
 		select {
@@ -616,33 +586,24 @@ func (h *companionHello) watch(ctx context.Context, rh *RuntimeHost, exited <-ch
 	return h.stop
 }
 
-func (rh *RuntimeHost) startSocket(w *socketWatch) {
-	rh.ctx, rh.socket = w.ctx, w
-	rh.socketDone = make(chan struct{})
-	rh.listenPipe(w.ctx)
-	rh.startDaemons(w.ctx)
-	var companionsStarted bool
-	serve := func(view *socketView) {
-		if rh.autoCompanions && !companionsStarted && w.ctx.Err() == nil {
-			companionsStarted = true
-			// Record the agy runner expected from a hot upgrade before accepting its hello.
-			rh.setAgyBridge(true)
-			rh.setOpencodeBridge(true)
-			rh.setAgyDesktopBridge(true)
-		}
-		rh.serveRuntimeSocket(w.ctx, view)
+func (rh *RuntimeHost) start(ctx context.Context, socketCheck chan<- struct{}) {
+	rh.ctx, rh.socketCheck = ctx, socketCheck
+	rh.listenPipe(ctx)
+	rh.startDaemons(ctx)
+}
+
+func (rh *RuntimeHost) startAutoCompanions() {
+	if rh.autoCompanions {
+		// Record any agy runner expected from a hot upgrade before accepting its hello.
+		rh.setAgyBridge(true)
+		rh.setOpencodeBridge(true)
+		rh.setAgyDesktopBridge(true)
 	}
-	if w.view != nil {
-		serve(w.view)
-	}
-	rh.bgWG.Add(1)
-	go func() {
-		defer rh.bgWG.Done()
-		defer close(rh.socketDone)
-		w.run(serve)
-		rh.cancelPendingLeaseReleases()
-		rh.stopBridges()
-	}()
+}
+
+func (rh *RuntimeHost) stop() {
+	rh.cancelPendingLeaseReleases()
+	rh.stopBridges()
 }
 
 // stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
@@ -665,24 +626,8 @@ func (rh *RuntimeHost) dialPath() string {
 	return rh.path
 }
 
-// mcpConfig is the node's mcp.json, beside the runtime socket. It follows rh.path, never dialPath: on Windows that is
-// a pipe name, whose directory is \\.\pipe.
 func (rh *RuntimeHost) mcpConfig() string {
-	return filepath.Join(filepath.Dir(rh.path), "mcp.json")
-}
-
-func (rh *RuntimeHost) serveRuntimeSocket(ctx context.Context, view *socketView) {
-	rh.bgWG.Add(1)
-	go func() {
-		defer rh.bgWG.Done()
-		acceptloop.Run(ctx, view, rh.logger.Printf, func(c net.Conn) {
-			rh.bgWG.Add(1)
-			go func() {
-				defer rh.bgWG.Done()
-				rh.serve(ctx, c)
-			}()
-		})
-	}()
+	return filepath.Join(rh.dataDir, "mcp.json")
 }
 
 // serve runs one runtime's connection until it ends; its sessions leave the list with it.

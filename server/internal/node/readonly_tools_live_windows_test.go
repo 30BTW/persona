@@ -53,29 +53,23 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tr, err := OpenResidentTransport(ctx)
+	tr, err := OpenResidentTransport(ctx, DefaultLocalConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tr.Close)
-	// Retain the granted socket for the standby phase of this test.
-	tr.sockets.kept = make(map[string]*keptSocket)
-	hook := n.hookSocket(ctx, tr.sockets)
-	if err := hook.check(socketLockWait); err != nil {
-		t.Fatal(err)
-	}
-	serveHook := func(view *socketView) { n.serveHookSocket(ctx, hook, view) }
-	serveHook(hook.view)
-	hookDone := make(chan struct{})
-	go func() {
-		defer close(hookDone)
-		hook.run(serveHook)
-	}()
-	stopHook := func() {
-		cancel()
-		<-hookDone
-	}
-	t.Cleanup(stopHook)
+	config := tr.config
+	standby := newStandby(nil, t.Logf)
+	rh := NewRuntimeHost("test", config.DataDir, config.RuntimePath)
+	local, stop := tr.sockets.startLocal(ctx, config, rh, standby, t.Logf)
+	t.Cleanup(stop)
+	sessionCtx, stopSession := context.WithCancel(ctx)
+	d := local.hooks
+	d.mu.Lock()
+	d.online = &hookSession{ctx: sessionCtx, node: n}
+	d.refresh(sessionCtx, n)
+	d.mu.Unlock()
+	defer stopSession()
 	cap, err := os.ReadFile(filepath.Join(capHome, "cap_sid"))
 	if err != nil {
 		t.Fatal(err)
@@ -188,11 +182,7 @@ Write-Output 'PROJECT_CREATE_MODIFY_DELETE_RENAME_MKDIR_DENIED'
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopHook()
-	standby := newStandby(nil, t.Logf)
-	standby.owner = tr.sockets
-	standby.want()
-	t.Cleanup(standby.unwant)
+	stopSession()
 	afterStandby, err := os.Stat(nodeclient.SocketPath())
 	if err != nil || !os.SameFile(beforeStandby, afterStandby) {
 		t.Fatal("offline handover replaced the granted socket")

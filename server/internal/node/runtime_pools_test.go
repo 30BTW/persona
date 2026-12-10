@@ -13,7 +13,7 @@ import (
 // A runtime's runtime.pools push is kept per connection and reported with its launchers; a malformed pool, an
 // update-only connection, one that has not said hello and a superseded one report nothing.
 func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
-	rh := NewRuntimeHost("test", "")
+	rh := testRuntimeHost(t, "test", "")
 	rh.logger = log.New(io.Discard, "", 0)
 	h := rh.reg.add(nil)
 	h.hello = runtimeHello{Runtime: "agy", Name: "Antigravity", Launcher: "agy"}

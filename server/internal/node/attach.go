@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/acceptloop"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -132,56 +131,36 @@ func SetResident(program, version string) {
 	residentVersion.Store(version)
 }
 
-// Attach runs a resident node: it listens on AttachSocketPath and serves one hub connection at a time, each relayed
-// by `personad node --stdio`, or arriving on extra (the hub dialing in over tailcat, tailcat.go; nil: none). A new
-// connection replaces the one being served whichever way either came (the hub reconnected, maybe the other way; the
-// old one may not have noticed yet), as a new ssh-started node used to replace the old one. newNode makes the Node
-// for a connection. runtimes, when set, is the runtime socket (runtimehost.go): opened here, once this is the one
-// resident node, and shared by every connection's Node, so runtimes connect before the hub does and stay connected
-// while it reconnects.
-func Attach(ctx context.Context, newNode func() (*Node, error), extra <-chan net.Conn, runtimes *RuntimeHost) error {
-	transport, err := OpenResidentTransport(ctx)
-	if err != nil {
-		return err
-	}
-	defer transport.Close()
-	return AttachWithTransport(ctx, newNode, extra, runtimes, transport)
-}
-
-// AttachWithTransport serves on a resident-owned listener that can retain duplicates through an executable handover.
+// AttachWithTransport runs the resident's three protocols. A new manager
+// connection replaces only the session that answers local requests.
 func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), extra <-chan net.Conn, runtimes *RuntimeHost, transport *ResidentTransport) error {
 	ctx, cancel := context.WithCancel(ctx)
-	ln := transport.Listener
-	attachDone := make(chan struct{})
-	go func() { <-ctx.Done(); _ = ln.Close() }()
-	defer func() {
-		cancel()
-		<-attachDone // before an exec obtains the attach fd and changes its blocking mode
-	}()
+	defer cancel()
+	config := transport.config
 	logger := log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)
 	logf := logger.Printf
-	if runtimes != nil {
-		w := runtimes.runtimeSocket(ctx, transport.sockets)
-		if err := w.check(0); err != nil {
-			logf("runtime socket: %v", err)
-		}
-		runtimes.startSocket(w)
-		defer func() {
-			cancel()
-			<-runtimes.socketDone
-		}()
-	}
+	sp := openSpool(filepath.Join(config.DataDir, spoolFile))
+	sb := newStandby(sp, logf)
+	sb.reload = transport.reload
+	services, stopLocal := transport.sockets.startLocal(ctx, config, runtimes, sb, logf)
+	defer stopLocal()
+
 	relayed := make(chan net.Conn)
+	attachDone := make(chan struct{})
 	go func() {
 		defer close(attachDone)
 		defer close(relayed)
-		acceptloop.Run(ctx, ln, logf, func(c net.Conn) {
+		transport.sockets.serve(ctx, config.AttachPath, logf, nil, func(c net.Conn, _ *socketBinding) {
 			select {
 			case relayed <- c:
-			case <-ctx.Done(): // ctx closes ln too, which ends the loop
-				c.Close()
+			case <-ctx.Done():
+				_ = c.Close()
 			}
 		})
+	}()
+	defer func() {
+		cancel()
+		<-attachDone
 	}()
 
 	keeper := newAssistantKeeper()
@@ -190,17 +169,12 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	finished := &finishedCarry{}  // finished-terminal grace clocks survive hub reconnects (carry.go)
 	// The report of the Agents' lines goes on from one connection's Node to the next: its readers' positions, the
 	// calls it keeps for candidates and the lines it holds (ownerlines.go).
-	ownerLines := newOwnerLineReport(OwnerLinesPath(), logf)
+	ownerLines := newOwnerLineReport(filepath.Join(config.DataDir, ownerLinesFile), logf)
 	// Launcher switches too: one that outlives its connection is seen, waited for and written by the next Node
 	// (switch_share.go).
 	switches := &switchShare{}
-	// No manager connected yet (or between connections): standby answers node.sock (spool_standby.go).
-	sp := openSpool(SpoolPath())
-	sb := newStandby(sp, logf)
-	sb.owner, sb.reload = transport.sockets, transport.reload
-	sb.want()
-	defer sb.unwant()
-	var mu sync.Mutex        // served, cur, and standby's want / unwant with them
+	var filesOnce sync.Once  // generated local configuration belongs to the process
+	var mu sync.Mutex        // cur is published for resume and unread carry
 	var served chan struct{} // closed when the connection being served has ended
 	var cur *attached        // the connection being served (attach_resume.go)
 	var current context.CancelFunc
@@ -306,41 +280,33 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 		mu.Lock()
 		prev, done := served, make(chan struct{})
 		served, cur = done, a
-		sb.unwant() // the new connection's Node takes node.sock; under mu, so an ending one cannot want it back
 		mu.Unlock()
 		began := time.Now()
 		go func() {
 			defer wg.Done()
-			defer func() { // the last connection ended and no other came: standby until the next
-				mu.Lock()
-				defer mu.Unlock()
-				if time.Since(began) >= time.Minute { // a connection that held (replaced or not): the hold counts from now
+			defer func() {
+				if time.Since(began) >= time.Minute {
 					sb.managerSeen(time.Now())
 				}
-				if served != done || ctx.Err() != nil {
-					return
-				}
-				sb.want()
 			}()
 			defer close(done)
 			defer a.end(errReplaced)
 			defer cancel()
-			if prev != nil { // the last connection's Node hands its conversations over as it ends (assistant_keep.go)
+			if prev != nil { // let the previous session finish its carry and spool writes
 				select {
 				case <-prev:
 				case <-time.After(10 * time.Second):
 				}
+			}
+			if cctx.Err() != nil {
+				return
 			}
 			n, err := newNode()
 			if err != nil {
 				logf("%v", err)
 				return
 			}
-			n.socketOwner = transport.sockets
-			if runtimes != nil {
-				n.runtimeHost = runtimes // Serve attaches it for this connection
-				n.runtimes = runtimes.reg
-			}
+			filesOnce.Do(n.prepareAgentFiles)
 			n.adoptBgScans(scans)
 			n.adoptFinishedTerminals(finished)
 			n.ownerLines = ownerLines
@@ -352,7 +318,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 			n.resumeWindow, n.onPeer = resumeWindow, a.setPeer
 			n.unread = unread
 			go func() { <-cctx.Done(); a.end(errReplaced) }() // a replaced connection stops at once, a waiting one too
-			if err := n.Serve(cctx, reader, c); err != nil && !errors.Is(err, io.EOF) && cctx.Err() == nil {
+			if err := n.Serve(cctx, reader, c, services); err != nil && !errors.Is(err, io.EOF) && cctx.Err() == nil {
 				n.logger.Printf("connection ended: %v", err)
 			}
 			n.handOverBgScans(scans)
