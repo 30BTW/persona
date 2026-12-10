@@ -14,6 +14,7 @@
 // More until switched on or moved into a group. Settings remains reachable from More, the assistant menu, ⌘K, and the
 // mobile tab bar. More appears only while it holds pages.
 import { useSyncExternalStore } from "react";
+import { feedCacheScope } from "./feed-cache";
 
 const KEY = "sidebar.pages";
 
@@ -173,7 +174,14 @@ const listeners = new Set<() => void>();
 let cached: { raw: string | null; prefs: SidebarPrefs } = { raw: null, prefs: NONE };
 let volatile: { raw: string | null; prefs: SidebarPrefs } | null = null;
 
+let scope = feedCacheScope();
 export function getSidebarPrefs(): SidebarPrefs {
+  const now = feedCacheScope();
+  if (now !== scope) {
+    const previous = scope;
+    scope = now;
+    if (previous !== null) keep(NONE); // another sign-in must not inherit or hand over this account's copy
+  }
   if (volatile) return volatile.prefs;
   let raw: string | null = null;
   try {
@@ -186,17 +194,22 @@ export function getSidebarPrefs(): SidebarPrefs {
 }
 
 // The hub's copy is told each change made here (lib/start-page.ts), not the ones it sent (adoptSidebarPrefs).
-let told: ((p: SidebarPrefs) => void) | null = null;
-export const onSidebarPrefsSaved = (f: (p: SidebarPrefs) => void) => void (told = f);
+export type SidebarEdit = (p: SidebarPrefs) => SidebarPrefs;
+let told: ((p: SidebarPrefs, edit: SidebarEdit) => void) | null = null;
+export const onSidebarPrefsSaved = (f: NonNullable<typeof told>) => void (told = f);
 
 /** Takes the hub's choices as this browser's. */
 export function adoptSidebarPrefs(v: unknown) {
+  getSidebarPrefs();
   keep(readPrefs(v));
 }
 
-function save(p: SidebarPrefs) {
+function save(edit: SidebarEdit) {
+  const before = getSidebarPrefs();
+  const p = edit(before);
+  if (p === before) return;
   keep(p);
-  told?.(p);
+  told?.(p, edit);
 }
 
 function keep(p: SidebarPrefs) {
@@ -214,17 +227,14 @@ function keep(p: SidebarPrefs) {
 
 /** Puts page `k` in the list (`on`) or under More; the choice sticks over the default. */
 export function setPageShown(k: string, on: boolean) {
-  const p = getSidebarPrefs();
-  save({ ...p, shown: on ? [...p.shown.filter((x) => x !== k), k] : p.shown.filter((x) => x !== k), hidden: on ? p.hidden.filter((x) => x !== k) : [...p.hidden.filter((x) => x !== k), k] });
+  save((p) => ({ ...p, shown: on ? [...p.shown.filter((x) => x !== k), k] : p.shown.filter((x) => x !== k), hidden: on ? p.hidden.filter((x) => x !== k) : [...p.hidden.filter((x) => x !== k), k] }));
 }
 
 /** A page the user has just turned on in Settings (Messages, Starred, the workflow board, a feature module's page)
  *  goes in the list on top, where they see it, unless they already put it somewhere (under More or in a group):
  *  their own placement wins (the owner, 2026-12-01). */
 export function showTurnedOnPage(k: string) {
-  const p = getSidebarPrefs();
-  if (p.shown.includes(k) || p.hidden.includes(k) || p.assign?.[k] !== undefined) return;
-  setPageShown(k, true);
+  save((p) => p.shown.includes(k) || p.hidden.includes(k) || p.assign?.[k] !== undefined ? p : { ...p, shown: [...p.shown, k] });
 }
 
 /** The most keys the hub takes in a list (server/internal/assistant/navigation.go sidebarPagesMost). */
@@ -254,8 +264,7 @@ export function keepAbsent(order: readonly string[], next: readonly string[]): s
 
 /** The whole order, as the list now has it (`keys`: every page there is now); a page not there now keeps its place. */
 export function setPageOrder(keys: readonly string[]) {
-  const p = getSidebarPrefs();
-  save({ ...p, order: keepAbsent(p.order, keys) });
+  save((p) => ({ ...p, order: keepAbsent(p.order, keys) }));
 }
 
 /** Where `placePage` puts a page: next to page `near` (before it, or `after` it), and in group `group` ("" the list's
@@ -266,21 +275,23 @@ export type PagePlace = { near?: string; after?: boolean; group?: string | null 
  *  drag or a menu's move is one write to the hub. Moved under More it leaves any group it was moved to, so switched
  *  back on later it returns to where it would be by default; moved to a group it is in the list there. */
 export function placePage(keys: readonly string[], k: string, place: PagePlace) {
-  const p = getSidebarPrefs();
-  let next = p;
-  if (place.near !== undefined && place.near !== k && keys.includes(place.near)) {
-    const rest = keys.filter((x) => x !== k);
-    rest.splice(rest.indexOf(place.near) + (place.after ? 1 : 0), 0, k);
-    if (rest.some((x, i) => x !== keys[i])) next = { ...next, order: keepAbsent(p.order, rest) };
-  }
-  if (place.group === null) {
-    const { [k]: _left, ...assign } = p.assign ?? {};
-    next = { ...next, shown: p.shown.filter((x) => x !== k), hidden: [...p.hidden.filter((x) => x !== k), k], assign };
-    if (!Object.keys(assign).length) delete next.assign;
-  } else if (place.group !== undefined) {
-    next = { ...next, hidden: p.hidden.filter((x) => x !== k), shown: p.shown.includes(k) ? p.shown : [...p.shown, k], assign: { ...p.assign, [k]: place.group } };
-  }
-  if (next !== p) save(next);
+  save((p) => {
+    let next = p;
+    if (place.near !== undefined && place.near !== k && keys.includes(place.near)) {
+      const current = ordered(keys, p.order);
+      const rest = current.filter((x) => x !== k);
+      rest.splice(rest.indexOf(place.near) + (place.after ? 1 : 0), 0, k);
+      if (rest.some((x, i) => x !== current[i])) next = { ...next, order: keepAbsent(p.order, rest) };
+    }
+    if (place.group === null) {
+      const { [k]: _left, ...assign } = p.assign ?? {};
+      next = { ...next, shown: p.shown.filter((x) => x !== k), hidden: [...p.hidden.filter((x) => x !== k), k], assign };
+      if (!Object.keys(assign).length) delete next.assign;
+    } else if (place.group !== undefined) {
+      next = { ...next, hidden: p.hidden.filter((x) => x !== k), shown: p.shown.includes(k) ? p.shown : [...p.shown, k], assign: { ...p.assign, [k]: place.group } };
+    }
+    return next;
+  });
 }
 
 /** Moves `k` one place up (-1) or down (+1) among `keys` (the order shown). */
@@ -288,19 +299,17 @@ export function movePage(keys: readonly string[], k: string, by: -1 | 1) {
   const i = keys.indexOf(k);
   const j = i + by;
   if (i < 0 || j < 0 || j >= keys.length) return;
-  const next = [...keys];
-  [next[i], next[j]] = [next[j], next[i]];
-  setPageOrder(next);
+  placePage(keys, k, { near: keys[j], after: by === 1 });
 }
 
 /** Puts back choices as they were (a removed group's Undo). */
-export const restoreSidebarPrefs = (p: SidebarPrefs) => save(p);
+export const restoreSidebarPrefs = (p: SidebarPrefs) => save(() => p);
 
 /** Back to the defaults: order, list, More and groups as if nothing had been chosen. Returns the choices it replaced,
  *  for an Undo (`undoSidebarReset`). */
 export function resetSidebarPrefs(): SidebarPrefs {
   const before = getSidebarPrefs();
-  save(NONE);
+  save(() => ({ ...NONE }));
   return before;
 }
 
@@ -308,78 +317,85 @@ export function resetSidebarPrefs(): SidebarPrefs {
  *  taken the defaults' place meanwhile; false then, and nothing changes. */
 export function undoSidebarReset(before: SidebarPrefs): boolean {
   if (chosen(getSidebarPrefs())) return false;
-  save(before);
+  save(() => before);
   return true;
 }
 
 // ── groups (#9071) ───────────────────────────────────────
 // `ids` is the groups' order as drawn (pageGroups): the first change to it writes the whole order down.
 
-const listed = (ids: readonly string[], p: SidebarPrefs): PageGroup[] => ids.map((id) => p.groups?.find((g) => g.id === id) ?? { id });
+const listed = (ids: readonly string[], p: SidebarPrefs): PageGroup[] => {
+  const order = p.groups?.map((g) => g.id) ?? [];
+  if (!order.includes("")) order.unshift("");
+  return ordered(ids, order).map((id) => p.groups?.find((g) => g.id === id) ?? { id });
+};
 
 /** Fill the saved slots of the visible groups. Groups from other assistants keep their slots and metadata. */
-function savePageGroups(p: SidebarPrefs, visible: PageGroup[]) {
+function withPageGroups(p: SidebarPrefs, visible: PageGroup[]): SidebarPrefs {
   const stored = p.groups ?? [];
   const order = stored.map((g) => g.id);
   if (!order.includes("")) order.unshift(""); // Pages is first until explicitly moved.
   const byId = new Map([...stored, ...visible].map((g) => [g.id, g]));
   const groups = keepAbsent(order, visible.map((g) => g.id)).map((id) => byId.get(id) ?? { id });
-  save({ ...p, groups });
+  return { ...p, groups };
 }
 
 /** Makes a group of the user's own at the end, named `title`; its id. */
 export function addPageGroup(ids: readonly string[], title: string): string {
-  const p = getSidebarPrefs();
   const id = `u:${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
-  savePageGroups(p, [...listed(ids, p), { id, title: title.trim() }]);
+  save((p) => withPageGroups(p, [...listed(ids, p), { id, title: title.trim() }]));
   return id;
 }
 
 /** Names group `id` `title` (a blank one gives an extension's group its own name back). */
 export function renamePageGroup(ids: readonly string[], id: string, title: string) {
-  const p = getSidebarPrefs();
-  const name = title.trim();
-  const groups = listed(ids, p).map((g) => {
-    if (g.id !== id) return g;
-    const { title: _previous, ...group } = g;
-    return name ? { ...group, title: name } : group;
+  save((p) => {
+    const name = title.trim();
+    const groups = listed(ids, p).map((g) => {
+      if (g.id !== id) return g;
+      const { title: _previous, ...group } = g;
+      return name ? { ...group, title: name } : group;
+    });
+    return withPageGroups(p, groups);
   });
-  savePageGroups(p, groups);
 }
 
 /** Moves group `id` one place up (-1) or down (+1). */
 export function movePageGroup(ids: readonly string[], id: string, by: -1 | 1) {
-  const p = getSidebarPrefs();
-  const groups = listed(ids, p);
-  const i = groups.findIndex((g) => g.id === id);
-  const j = i + by;
-  if (i < 0 || j < 0 || j >= groups.length) return;
-  [groups[i], groups[j]] = [groups[j], groups[i]];
-  savePageGroups(p, groups);
+  const near = ids[ids.indexOf(id) + by];
+  if (!ids.includes(id) || near === undefined) return;
+  save((p) => {
+    const groups = listed(ids, p);
+    const moved = groups.find((g) => g.id === id)!;
+    const rest = groups.filter((g) => g.id !== id);
+    rest.splice(rest.findIndex((g) => g.id === near) + (by === 1 ? 1 : 0), 0, moved);
+    return withPageGroups(p, rest);
+  });
 }
 
 /** Removes group `id`: its pages go back to where they would be without it (their extension's group, else Pages). An
  *  extension's group stays away until Reset. Pages cannot be removed. */
 export function removePageGroup(id: string) {
   if (!id) return;
-  const p = getSidebarPrefs();
-  const assign = Object.fromEntries(Object.entries(p.assign ?? {}).filter(([, g]) => g !== id));
-  save({ ...p, groups: (p.groups ?? []).filter((g) => g.id !== id), assign, removed: id.startsWith("u:") ? p.removed : [...(p.removed ?? []).filter((g) => g !== id), id] });
+  save((p) => {
+    const assign = Object.fromEntries(Object.entries(p.assign ?? {}).filter(([, g]) => g !== id));
+    return { ...p, groups: (p.groups ?? []).filter((g) => g.id !== id), assign, removed: id.startsWith("u:") ? p.removed : [...(p.removed ?? []).filter((g) => g !== id), id] };
+  });
 }
 
 /** Takes page `k` out of the group it was moved to, back where the default puts it. */
 export function clearPageGroup(k: string) {
-  const p = getSidebarPrefs();
-  if (p.assign?.[k] === undefined) return;
-  const assign = { ...p.assign };
-  delete assign[k];
-  save({ ...p, assign });
+  save((p) => {
+    if (p.assign?.[k] === undefined) return p;
+    const assign = { ...p.assign };
+    delete assign[k];
+    return { ...p, assign };
+  });
 }
 
 /** Moves page `k` into group `id` ("" Pages) and clears any explicit hide so the moved page appears there. */
 export function setPageGroup(k: string, id: string) {
-  const p = getSidebarPrefs();
-  save({ ...p, hidden: p.hidden.filter((x) => x !== k), assign: { ...p.assign, [k]: id } });
+  save((p) => ({ ...p, hidden: p.hidden.filter((x) => x !== k), assign: { ...p.assign, [k]: id } }));
 }
 
 if (typeof window !== "undefined") {

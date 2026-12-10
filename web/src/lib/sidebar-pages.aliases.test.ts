@@ -20,7 +20,7 @@ it("projects Harmony's saved sidebar aliases and saves an edit using shared page
   setPageOrder(["kb", "home", "routines"]);
   expect(saved).toHaveBeenCalledExactlyOnceWith({
     ...fixture.web, order: ["kb", "p:notes/index", "home", "routines"],
-  });
+  }, expect.any(Function));
 });
 
 it("deduplicates mixed spellings and keeps the assignment under the shared page ID", () => {
