@@ -77,7 +77,15 @@ function rowLabelKeys(source: string): string[] {
   return keys;
 }
 
-const labels = [...new Set(PAGES.flatMap((p) => rowLabelKeys(read(p))))].filter((k) => !(k in NOT_SETTINGS));
+// TriageSettings draws its follow-up rows from a list (#28349): each field's row is labelled by its catalog key and
+// anchored by its name. Its fields as the page lists them, while the page still draws them that way.
+const triage = read("./TriageSettings.tsx");
+const triageFields = triage.includes("const label = t(`settings-triagesettings.${field}`);") &&
+  triage.includes('<Row anchor={`triage-${field.replaceAll("_", "-")}`} label={label}')
+  ? Array.from(/const FOLLOW_UP = \[([^\]]*)\]/.exec(triage)?.[1].matchAll(/"([^"]+)"/g) ?? [], (m) => m[1])
+  : [];
+const labels = [...new Set([...PAGES.flatMap((p) => rowLabelKeys(read(p))), ...triageFields.map((f) => `settings-triagesettings.${f}`)])]
+  .filter((k) => !(k in NOT_SETTINGS));
 const views = new URL("../", import.meta.url);
 const sources = (readdirSync(views, { recursive: true }) as string[])
   .filter((f) => f.endsWith(".tsx") && !f.includes(".test."))
@@ -391,6 +399,7 @@ describe("the settings search's index", () => {
       [/^knowledge-(.+)$/, "anchor={`knowledge-${kind}`}", (kind) => kind === "messages" || kind === "docs"],
       [/^settings-(.+)$/, "tab: (id: AgentTab) => `settings-${id}`", (id) => ["claude", "codex", "agy", "omp", "grok"].includes(id)],
       [/^stale-todo-(after|brief-after|owner-after)-minutes$/, 'anchor={field.replaceAll("_", "-")}', () => true],
+      [/^triage-(.+)$/, 'anchor={`triage-${field.replaceAll("_", "-")}`}', (name) => triageFields.some((f) => f.replaceAll("_", "-") === name)],
       [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-derived-nav-derived_nav" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-collaboration-roles-collaboration_roles" || id === "assistant-agents-highlights-agents_highlights" || id === "assistant-worktree-build-cache-worktree_build_cache"],
     ];
     const drawn = (anchor: string) =>
