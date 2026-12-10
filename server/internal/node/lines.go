@@ -116,8 +116,15 @@ func eachLineBackAt(r io.ReaderAt, lo, hi int64, maxLine int, fn func([]byte, in
 			buf = buf[:need]
 			copy(buf[n:], buf[:carry])
 		}
-		if _, err := r.ReadAt(buf[:n], pos-n); err != nil && !errors.Is(err, io.EOF) {
+		got, err := r.ReadAt(buf[:n], pos-n)
+		if err != nil && !errors.Is(err, io.EOF) {
 			return max(end, lo)
+		}
+		if got < int(n) {
+			if carry > 0 || end >= 0 || skipping {
+				return max(end, lo)
+			}
+			buf = buf[:got]
 		}
 		pos -= n
 		data := buf

@@ -159,12 +159,20 @@ func transcriptTurnOver(path string) (over, known bool) {
 	if err != nil {
 		return false, false
 	}
-	from := max(st.Size()-assistantStaleTail, 0)
-	buf := make([]byte, st.Size()-from)
-	if _, err := f.ReadAt(buf, from); err != nil && err != io.EOF {
+	return transcriptTurnOverAt(f, st.Size())
+}
+
+func transcriptTurnOverAt(r io.ReaderAt, size int64) (over, known bool) {
+	if size <= 0 {
 		return false, false
 	}
-	lines := bytes.Split(buf, []byte{'\n'})
+	from := max(size-assistantStaleTail, 0)
+	buf := make([]byte, size-from)
+	n, err := r.ReadAt(buf, from)
+	if err != nil && err != io.EOF {
+		return false, false
+	}
+	lines := bytes.Split(buf[:n], []byte{'\n'})
 	if from > 0 && len(lines) > 0 {
 		lines = lines[1:] // cut in the middle
 	}

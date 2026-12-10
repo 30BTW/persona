@@ -307,12 +307,16 @@ func agyLogPrompt(path string, size int64) (prompt, output string, secret, ok bo
 		return "", "", false, false
 	}
 	defer f.Close()
-	from := max(size-agyInputTail, 0)
-	buf := make([]byte, size-from)
-	if _, err := f.ReadAt(buf, from); err != nil && !errors.Is(err, io.EOF) {
+	if size <= 0 {
 		return "", "", false, false
 	}
-	text := textfmt.StripTerminalEscapes(string(buf))
+	from := max(size-agyInputTail, 0)
+	buf := make([]byte, size-from)
+	n, err := f.ReadAt(buf, from)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", "", false, false
+	}
+	text := textfmt.StripTerminalEscapes(string(buf[:n]))
 	if from > 0 { // the first line was cut: not shown
 		if _, rest, cut := strings.Cut(text, "\n"); cut {
 			text = rest
@@ -467,13 +471,21 @@ func (n *Node) agyTaskCommand(conversation, task string) string {
 	if err != nil {
 		return ""
 	}
-	from := max(info.Size()-agyInputTranscriptTail, 0)
-	buf := make([]byte, info.Size()-from)
-	if _, err := f.ReadAt(buf, from); err != nil && !errors.Is(err, io.EOF) {
+	return agyTaskCommandAt(f, info.Size(), conversation, task)
+}
+
+func agyTaskCommandAt(r io.ReaderAt, size int64, conversation, task string) string {
+	if size <= 0 {
+		return ""
+	}
+	from := max(size-agyInputTranscriptTail, 0)
+	buf := make([]byte, size-from)
+	n, err := r.ReadAt(buf, from)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return ""
 	}
 	mark := []byte("task id: " + conversation + "/" + task)
-	for _, line := range bytes.Split(buf, []byte("\n")) {
+	for _, line := range bytes.Split(buf[:n], []byte("\n")) {
 		if !bytes.Contains(line, mark) {
 			continue
 		}

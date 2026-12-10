@@ -320,8 +320,8 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	m.rewound = prev.rewound
 	whole := off // where the tail's whole lines begin: after the line off cuts
 	buf := make([]byte, st.Size()-off)
-	_, _ = f.ReadAt(buf, off)
-	lines := bytes.Split(buf, []byte("\n"))
+	n, _ := f.ReadAt(buf, off)
+	lines := bytes.Split(buf[:n], []byte("\n"))
 	if off > 0 && len(lines) > 0 {
 		whole += int64(len(lines[0]))
 		lines = lines[1:] // first line is partial

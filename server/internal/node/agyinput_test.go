@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -872,5 +873,25 @@ func TestAgyLinuxProcessStartAvoidsInt64Overflow(t *testing.T) {
 				t.Fatalf("agyLinuxProcessStart(%d) = %v, want %v", tc.ticks, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAgyInputShortReadAt(t *testing.T) {
+	const (
+		conv = "11111111-2222-4333-8444-555555555555"
+		task = "task-7"
+	)
+	step := fmt.Sprintf(`{"content":"task id: %s/%s\nTask Description: Run migrations\n"}`, conv, task)
+	if got := agyTaskCommandAt(bytes.NewReader([]byte(step)), int64(len(step)+32), conv, task); got != "Run migrations" {
+		t.Fatalf("agyTaskCommandAt(short ReadAt) = %q, want %q", got, "Run migrations")
+	}
+
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	if err := os.WriteFile(logPath, []byte(agyTestSignIn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prompt, _, _, ok := agyLogPrompt(logPath, int64(len(agyTestSignIn)+32))
+	if !ok || prompt != "Enter the authorization code:" {
+		t.Fatalf("agyLogPrompt(short ReadAt) = (%q, ok=%v), want (%q, true)", prompt, ok, "Enter the authorization code:")
 	}
 }

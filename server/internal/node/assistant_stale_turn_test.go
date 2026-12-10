@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -239,5 +240,21 @@ func TestTranscriptTurnOver(t *testing.T) {
 	huge := `{"type":"user","message":{"role":"user","content":"` + strings.Repeat("x", assistantStaleTail) + `"}}`
 	if over, known := transcriptTurnOver(write(huge + "\n" + staleEnded + "\n")); !over || !known {
 		t.Errorf("after a cut line: over %v known %v", over, known)
+	}
+}
+
+func TestTranscriptTurnOverShortReadAt(t *testing.T) {
+	// Simulate a file that shrank between Stat and ReadAt, leaving the last line without a trailing newline.
+	// Without slicing buf[:n], trailing NUL bytes break json.Unmarshal on staleUser and fall back to staleEnded.
+	body := []byte(staleEnded + "\n" + staleUser)
+	over, known := transcriptTurnOverAt(bytes.NewReader(body), int64(len(body)+32))
+	if over || !known {
+		t.Fatalf("short ReadAt with trailing user prompt: over=%v known=%v, want false true", over, known)
+	}
+
+	endedOnly := []byte(staleEnded)
+	over, known = transcriptTurnOverAt(bytes.NewReader(endedOnly), int64(len(endedOnly)+32))
+	if !over || !known {
+		t.Fatalf("short ReadAt with trailing ended answer: over=%v known=%v, want true true", over, known)
 	}
 }
