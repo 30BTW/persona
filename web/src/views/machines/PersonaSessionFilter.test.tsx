@@ -90,7 +90,7 @@ describe("PersonaSessionFilter", () => {
 
     expect(sw()?.getAttribute("aria-checked")).toBe("false");
     expect(host.textContent).toContain("仅对这台电脑生效");
-    expect(host.textContent).not.toContain("适用于此 Hub 上的所有机器");
+    expect(host.textContent).not.toContain("适用于此 Persona 服务器上的所有电脑");
 
     // Toggle on: writes only mac's endpoint and leaves studio alone.
     act(() => sw()!.click());
@@ -160,14 +160,14 @@ describe("PersonaSessionFilter", () => {
     await flush();
 
     expect(sw()?.getAttribute("aria-checked")).toBe("false");
-    expect(host.textContent).toContain("适用于此 Hub 上的所有机器");
+    expect(host.textContent).toContain("适用于此 Persona 服务器上的所有电脑");
     expect(host.textContent).toContain("首次更改后，此开关会覆盖各机器的配置文件默认值");
 
     act(() => sw()!.click());
     await flush();
     expect(puts).toEqual(["/api/v1/machines/persona-session-filter"]);
     expect(sw()?.getAttribute("aria-checked")).toBe("true");
-    expect(host.textContent).toContain("适用于此 Hub 上的所有机器");
+    expect(host.textContent).toContain("适用于此 Persona 服务器上的所有电脑");
     expect(host.textContent).not.toContain("首次更改后，此开关会覆盖各机器的配置文件默认值");
   });
 

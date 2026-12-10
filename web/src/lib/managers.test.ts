@@ -66,7 +66,7 @@ it("recognizes only an explicit true capability for the owning assistant in the 
 
 describe("助手", () => {
   it("运行在哪：机器 · 系统 · 怎么跑", () => {
-    expect(whereText(m({ builtin: true, host: "server", os: "linux", deploy: "child" }))).toBe("server · Linux · hub 内置");
+    expect(whereText(m({ builtin: true, host: "server", os: "linux", deploy: "child" }))).toBe("server · Linux · Persona 服务器内置");
     expect(whereText(m({ host: "MacBook", os: "darwin", deploy: "service" }))).toBe("MacBook · macOS · 服务");
     expect(whereText(m({ host: "NAS", os: "linux", deploy: "docker" }))).toBe("NAS · Linux · 容器");
     expect(whereText(m({ os: "freebsd", deploy: "nomad" }))).toBe("freebsd · nomad");
@@ -88,7 +88,7 @@ describe("助手", () => {
   });
 
   it("hub 自己的、默认的不能删，说为什么", () => {
-    expect(deleteBlocked(m({ builtin: true, default: true }))).toBe("无法删除由 hub 自身运行的助手。");
+    expect(deleteBlocked(m({ builtin: true, default: true }))).toBe("无法删除由 Persona 服务器自身运行的助手。");
     expect(deleteBlocked(m({ default: true }))).toBe("无法删除默认助手，请先将其他助手设为默认。");
     expect(deleteBlocked(m({}))).toBe("");
   });
@@ -103,7 +103,7 @@ describe("助手", () => {
   it("hub 的拒绝说成大白话；没有名册的旧 hub 单独认出来", () => {
     const err = (status: number, code?: string) => new ApiError(status, "raw", code ? { error: "raw", code } : { error: "raw" });
     expect(managerError(err(409, "default_manager"))).toBe("这是默认助手，请先将其他助手设为默认后再删除。");
-    expect(managerError(err(409, "builtin_manager"))).toBe("此助手由 hub 自身运行，无法删除或更换安装位置。");
+    expect(managerError(err(409, "builtin_manager"))).toBe("此助手由 Persona 服务器自身运行，无法删除或更换安装位置。");
     expect(managerError(err(404, "no_manager"))).toBe("该助手已不存在。");
     expect(managerError(err(409, "installing"))).toBe("该助手尚未完成安装，安装完成后才能重命名或设为默认。");
     expect(managerError(err(400))).toBe("名称长度需为 1 到 40 个字符。");

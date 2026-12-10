@@ -88,7 +88,7 @@ describe("设置 › 助手", () => {
     await render();
     await answer(0, ROSTER);
     expect(row("助手")?.textContent).toContain("默认");
-    expect(row("助手")?.textContent).toContain("在线 · server · Linux · hub 内置");
+    expect(row("助手")?.textContent).toContain("在线 · server · Linux · Persona 服务器内置");
     expect(row("工作")?.textContent).toContain("MacBook · macOS · 服务");
     expect(row("家里")?.textContent).toMatch(/离线 · 最后同步于 3\s?小时前 · NAS · Linux · 容器/);
     expect(row("测试")?.textContent).toContain("安装中 · 安装码 7 分钟后过期");
@@ -97,7 +97,7 @@ describe("设置 › 助手", () => {
   it("没有名册的旧 hub：说升级 hub", async () => {
     await render();
     await refuse(0, new ApiError(404, "not found", { error: "not found" }));
-    expect(text()).toContain("当前 hub 版本暂不支持助手");
+    expect(text()).toContain("当前 Persona 服务器版本暂不支持助手");
   });
 
   it("名册变了（managers 推送）就重读", async () => {
@@ -193,7 +193,7 @@ describe("设置 › 助手", () => {
     await answer(0, ROSTER);
     await click(row("助手"));
     expect(button("删除")?.disabled).toBe(true);
-    expect(text()).toContain("无法删除由 hub 自身运行的助手");
+    expect(text()).toContain("无法删除由 Persona 服务器自身运行的助手");
     expect(button("更换安装位置")).toBeUndefined();
     await click(button("完成"));
 

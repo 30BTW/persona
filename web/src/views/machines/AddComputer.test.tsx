@@ -208,7 +208,7 @@ describe("AddComputer", () => {
     await flush();
     await type("我的 MacBook");
     await click("下一步");
-    expect(text()).toContain("hub 尚未开启安全连接");
+    expect(text()).toContain("Persona 服务器尚未开启安全连接");
     expect(button("下一步")).toBeTruthy(); // still on the form, to try again
   });
 

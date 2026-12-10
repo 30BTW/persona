@@ -46,7 +46,7 @@
   "font_mono_hint": "ターミナルを開き直すと、このフォントが使われます。",
   "font_serif": "読書用セリフ体",
   "font_browser": "このブラウザーで別のフォントを使う",
-  "font_browser_hint": "オフにすると、同じハブに接続する他のブラウザーとフォント設定を共有します。",
+  "font_browser_hint": "オフにすると、同じ Persona サーバーに接続する他のブラウザーとフォント設定を共有します。",
   "font_apply": "適用",
   "font_browse": "端末内のフォントを探す",
   "font_local_label": "{kind}のインストール済みフォント",

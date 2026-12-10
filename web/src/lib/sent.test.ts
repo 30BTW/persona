@@ -255,7 +255,7 @@ describe("the connector chips", () => {
 describe("the hub's refusals", () => {
   it("no database is said as that, not as the hub being unavailable", () => {
     const e = new ApiError(503, "no database: there is no ledger", { error: "x", code: "no_database" });
-    expect(sentProblem(e)).toEqual({ kind: "no_database", text: "当前 hub 未启用数据库，因此不会记录以你的名义发出的内容。" });
+    expect(sentProblem(e)).toEqual({ kind: "no_database", text: "当前 Persona 服务器未启用数据库，因此不会记录以你的名义发出的内容。" });
     expect(sentProblem(e).text).not.toBe(errorText(e));
   });
 
@@ -270,13 +270,13 @@ describe("the hub's refusals", () => {
   });
 
   it("a 404 with no code is a hub from before the ledger; one with a code is an ordinary failure", () => {
-    expect(sentProblem(new ApiError(404, "404 page not found", { error: "404 page not found" }, false))).toMatchObject({ kind: "unsupported", text: expect.stringContaining("升级 hub") });
+    expect(sentProblem(new ApiError(404, "404 page not found", { error: "404 page not found" }, false))).toMatchObject({ kind: "unsupported", text: expect.stringContaining("升级 Persona 服务器") });
     expect(sentProblem(new ApiError(404, "no such thing", { error: "no such thing", code: "not_found" })).kind).toBe("error");
   });
 
   it("anything else is the usual error text", () => {
     expect(sentProblem(new ApiError(500, "boom", { error: "boom", code: "internal" })).kind).toBe("error");
-    expect(sentProblem(new TypeError("Failed to fetch"))).toMatchObject({ kind: "error", text: expect.stringContaining("hub") });
+    expect(sentProblem(new TypeError("Failed to fetch"))).toMatchObject({ kind: "error", text: expect.stringContaining("Persona 服务器") });
     expect(sentProblem(new Error("plain"))).toEqual({ kind: "error", text: "plain" });
   });
 });
@@ -312,7 +312,7 @@ describe("recall", () => {
     expect(recallProblem(err(503, "connector_unavailable"))).toContain("连接器");
     expect(recallProblem(err(504, "recall_unknown"))).toContain("无法确认");
     expect(recallProblem(err(403, "own_device_only"))).toContain("完整访问权限");
-    expect(recallProblem(err(404))).toContain("升级 hub");
+    expect(recallProblem(err(404))).toContain("升级 Persona 服务器");
     expect(recallProblem(err(502, "recall_refused", "GitHub said no"))).toContain("GitHub said no");
     expect(recallProblem(err(409, "something_new", "a new reason"))).toBe("a new reason");
   });

@@ -8,5 +8,5 @@
   "start_help_directory_missing": "そのコンピューターにあるフォルダーか、別のコンピューターで開始するよう Persona に頼んでください。",
   "start_help_signed_out": "そのコンピューターでサインインするか、別のランチャーを使ってください。",
   "start_help_launcher_missing": "別のランチャーを使うか、そのコンピューターでこのランチャーを設定してください。",
-  "retry_launcher_unsupported": "このハブはまだ別のランチャーで再試行できません。ハブの Persona を更新するか、そのまま再試行してください。"
+  "retry_launcher_unsupported": "この Persona サーバーはまだ別のランチャーで再試行できません。Persona サーバーを更新するか、そのまま再試行してください。"
 }

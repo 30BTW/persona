@@ -1,7 +1,7 @@
 {
   "advanced": "Advanced",
   "title": "Connect over SSH",
-  "hint": "Use an SSH host alias already set up on the hub. The hub must be able to sign in without a prompt.",
+  "hint": "Use an SSH host alias already set up on the computer running the Persona server. The Persona server must be able to sign in without a prompt.",
   "owner": "The computer will appear under {name}.",
   "host": "SSH host alias",
   "name": "Name (optional)",

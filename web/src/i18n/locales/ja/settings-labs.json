@@ -33,7 +33,7 @@
   "terminal_local_output_hint": "デスクトップアプリで、このパソコンのターミナル出力をハブ経由にせず直接表示します。",
   "terminal_local_output_scope": "このコンピューターの Persona デスクトップアプリのみ",
   "terminal_local_output_activation": "このコンピューターで対応する「単一ターミナル」の表示にすぐ反映されます。",
-  "terminal_local_output_rollback": "オフにするとハブ経由で出力を受け取ります。ターミナルは開いたままです。",
+  "terminal_local_output_rollback": "オフにすると Persona サーバー経由で出力を受け取ります。ターミナルは開いたままです。",
   "work_area": "アシスタント",
   "todos_v2_prefs_title": "通知と表示の設定",
   "todos_v2_auto_seen_label": "おまかせで完了したタスクの未読マークを消す",

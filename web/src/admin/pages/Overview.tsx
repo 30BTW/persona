@@ -34,7 +34,7 @@ export function OverviewPage() {
         <Stat icon="lock" label="TLS" value={o.tls ? t("admin-pages-overview.tls_on") : t("admin-pages-overview.tls_off")} hint={o.tls ? t("admin-pages-overview.tls_port", { port: o.tls.port || o.tls.listen }) : t("admin-pages-overview.tls_enable_hint")} onClick={() => navigate("network")} />
       </div>
 
-      <Card title="hub">
+      <Card title={t("admin-pages-overview.section_server")}>
         <NameLine o={o} onSaved={(name, nameSet) => set({ ...o, hub: { ...o.hub, name, name_set: nameSet } })} />
         <Line label={t("admin-pages-overview.version")}>
           <CopyValue value={o.hub.version} />

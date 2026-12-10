@@ -1,7 +1,7 @@
 {
   "advanced": "高级",
   "title": "通过 SSH 连接",
-  "hint": "使用 Hub 上已配置的 SSH 主机别名。Hub 需要能够直接登录，无需手动操作。",
+  "hint": "使用运行 Persona 服务器的电脑上已配置的 SSH 主机别名。Persona 服务器需要能够直接登录，无需手动操作。",
   "owner": "这台电脑将显示在「{name}」下。",
   "host": "SSH 主机别名",
   "name": "名称（选填）",

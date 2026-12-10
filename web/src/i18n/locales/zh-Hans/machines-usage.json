@@ -15,7 +15,7 @@
   "old_node": "这台电脑上的 Persona 暂未记录启动器信息，更新后即可按启动器筛选。",
   "retry": "重试",
   "stale_report": "当前显示此筛选条件下最近一次成功获取的数据，可能已过时。",
-  "old_hub": "更新至新版 hub 后，此处将显示这台电脑的 Token 用量。",
+  "old_hub": "更新至新版 Persona 服务器后，此处将显示这台电脑的 Token 用量。",
   "throughput": "吞吐",
   "per_minute": "每分钟",
   "per_minute_value": "{n}/分",

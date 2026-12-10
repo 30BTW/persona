@@ -71,7 +71,7 @@ it("retains a failed durable revoke and exact opaque id when GET omits it, then 
   const path = `${rules}/${encodeURIComponent(rule.id)}`;
   expect(mutations()[0].path).toBe(path);
   await answer(mutations()[0], { code: "store_failed", error: "synthetic storage error" }, 500);
-  expect(text()).toContain("may return after the hub restarts");
+  expect(text()).toContain("may return after the Persona server restarts");
   await answer(reads(rules).at(-1)!, { rules: [], most: 500 }); await answer(reads(ledger).at(-1)!, { items: [], next: null });
   expect(text()).toContain(rule.chat); await click("Retry revoke");
   expect(mutations()).toHaveLength(2); expect(mutations()[1].path).toBe(path);

@@ -33,7 +33,7 @@
   "terminal_local_output_hint": "桌面应用可直接显示这台电脑的终端新输出，无需先经过中枢。",
   "terminal_local_output_scope": "仅限这台电脑上的 Persona 桌面应用",
   "terminal_local_output_activation": "立即应用到这台电脑上支持此功能的「单个终端」视图。",
-  "terminal_local_output_rollback": "关闭后，终端会继续通过 Hub 接收输出，无需重新打开。",
+  "terminal_local_output_rollback": "关闭后，终端会继续通过 Persona 服务器接收输出，无需重新打开。",
   "work_area": "助手",
   "todos_v2_prefs_title": "注意力与显示偏好",
   "todos_v2_auto_seen_label": "自动清除已代办任务的未读标记",

@@ -3,7 +3,7 @@
   "import_count_other": "{count}件をインポート",
   "import": "インポート",
   "computer": "コンピューター",
-  "computer_hint": "このコンピューターの~/.zshrc、~/.bashrc、~/.bash_aliasesにあるclaudeを呼び出すaliasを読み込み、URLとKeyごとにまとめます。キーはハブがコンピューターから読み込み、ブラウザーは経由しません。",
+  "computer_hint": "このコンピューターの~/.zshrc、~/.bashrc、~/.bash_aliasesにあるclaudeを呼び出すaliasを読み込み、URLとKeyごとにまとめます。キーは Persona サーバーがコンピューターから読み込み、ブラウザーは経由しません。",
   "offline_suffix": "（オフライン）",
   "failed_from": "{computer}からのインポートに失敗しました：{error}",
   "empty": "このコンピューターの~/.zshrc、~/.bashrc、~/.bash_aliasesにインポートできるclaudeのaliasはありません。",

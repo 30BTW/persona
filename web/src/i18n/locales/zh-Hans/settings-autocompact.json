@@ -18,11 +18,11 @@
   "range_minutes": "{min} 到 {max} 分钟",
   "range_tokens": "{min} 到 {max} token",
   "number_invalid": "请输入范围内的整数。{range}",
-  "legacy": "当前 Hub 有些设置无法修改。升级 Hub 后即可调整。",
+  "legacy": "当前 Persona 服务器有些设置无法修改。升级 Persona 服务器后即可调整。",
   "save": "保存压缩与释放设置",
   "saving": "正在保存…",
   "saved": "已保存",
   "save_error": "未能保存设置。{error}",
-  "unconfirmed": "Hub 未确认全部更改。",
-  "wrong_assistant": "Hub 未确认你选择的助手。"
+  "unconfirmed": "Persona 服务器未确认全部更改。",
+  "wrong_assistant": "Persona 服务器未确认你选择的助手。"
 }

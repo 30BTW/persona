@@ -46,7 +46,7 @@
   "font_mono_hint": "重新打开终端后将应用此字体。",
   "font_serif": "阅读用衬线字体",
   "font_browser": "为当前浏览器单独设置字体",
-  "font_browser_hint": "关闭后，字体设置将与连接到同一 hub 的其他浏览器共享。",
+  "font_browser_hint": "关闭后，字体设置将与连接到同一 Persona 服务器的其他浏览器共享。",
   "font_apply": "应用",
   "font_browse": "浏览本机字体",
   "font_local_label": "{kind}：已安装字体",

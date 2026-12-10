@@ -3,7 +3,7 @@
   "open": "查看更新日志",
   "auto_popup": "升级后自动弹出更新日志",
   "disable_auto": "不再自动弹出",
-  "auto_disabled": "已关闭自动弹出，可在「设置 › Hub」重新开启。",
+  "auto_disabled": "已关闭自动弹出，可在「设置 › Persona 服务器」重新开启。",
   "summary_pending": "正在整理更新亮点…",
   "empty": "暂无更新日志。",
   "recent_only": "仅显示近期变更。",

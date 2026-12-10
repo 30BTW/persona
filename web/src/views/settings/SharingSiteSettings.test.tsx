@@ -81,7 +81,7 @@ describe("SharingSiteSettings", () => {
     const view = await renderSettings();
     try {
       expect(view.host.querySelector("[data-settings-sharing-current]")?.textContent).toBe("https://hub.example.com");
-      expect(view.host.textContent).toContain("Using this hub's address by default.");
+      expect(view.host.textContent).toContain("Using this Persona server's address by default.");
       expect(view.host.textContent).toContain("Separate sharing address (optional)");
       const saveBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="settings-sharing-save"]')!;
       expect(saveBtn.disabled).toBe(true);
@@ -100,7 +100,7 @@ describe("SharingSiteSettings", () => {
       expect(puts).toEqual([{ origin: "https://share.example.com" }]);
       expect(view.host.querySelector("[data-settings-sharing-current]")?.textContent).toBe("https://share.example.com");
       const resetBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="settings-sharing-reset"]')!;
-      expect(resetBtn.textContent?.trim()).toBe("Use hub address");
+      expect(resetBtn.textContent?.trim()).toBe("Use Persona server address");
       await act(async () => resetBtn.click());
       await flush();
 

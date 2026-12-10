@@ -79,13 +79,13 @@ describe("连接器的状态", () => {
     expect(switchFooter(off("telegram", "Telegram"))).toContain("私聊和群");
     expect(signInFooter(conn("not_signed_in", { id: "telegram", name: "Telegram" }))).toContain("api_id");
     // an extension's connector says its own storage words in its sign-in hint, so the footer is the generic one
-    expect(signInFooter(conn("not_signed_in", { id: "examplechat", name: "示例聊天" }))).toBe("登录状态会加密保存在 hub 上，退出登录时将自动删除。");
+    expect(signInFooter(conn("not_signed_in", { id: "examplechat", name: "示例聊天" }))).toBe("登录状态会加密保存在 Persona 服务器上，退出登录时将自动删除。");
     expect(connectorOpenTitle("telegram")).toBe("在 Telegram 中回复");
 
     // not in the table: the generic wording, with the connector's own name where one is shown
     const plugin = off("example", "示例");
     expect(switchFooter(plugin)).toBe("开启后即可登录。登录后，其内容将同步至知识库和收件箱，助手也可以搜索相关内容。");
-    expect(signInFooter(plugin)).toBe("登录状态会加密保存在 hub 上，退出登录时将自动删除。");
+    expect(signInFooter(plugin)).toBe("登录状态会加密保存在 Persona 服务器上，退出登录时将自动删除。");
     expect(connectorOpenTitle("example")).toBeUndefined();
     expect(switchFooter({ ...plugin, enabled: true })).toContain("关闭后将停止读取 示例");
     for (const text of [switchFooter(plugin), signInFooter(plugin)]) expect(text).not.toMatch(/Telegram|api_id|私聊和群/);
@@ -112,7 +112,7 @@ describe("连接器的状态", () => {
   it("tells a sign-out that ends the remote session from one that only forgets the hub's copy", () => {
     // Telegram's log-out call ends the session at Telegram: the old wording stays, word for word
     expect(logoutMessage(conn("ok", { id: "telegram", name: "Telegram" }))).toBe(
-      "hub 上保存的 API 凭据和登录状态将被删除，同时会终止该设备在 Telegram 中的会话。下次使用需重新登录。",
+      "Persona 服务器上保存的 API 凭据和登录状态将被删除，同时会终止该设备在 Telegram 中的会话。下次使用需重新登录。",
     );
     // An extension's app key, GitHub's device token, an unknown plugin or an Object.prototype name: nothing is ended or revoked over there
     for (const [id, name] of [["examplechat", "示例聊天"], ["github", "GitHub"], ["example", "示例"], ["constructor", "示例"]]) {
@@ -358,7 +358,7 @@ describe("会话页", () => {
 describe("信息 (iMessage)", () => {
   it("says what 交给 Persona does on and off", () => {
     expect(imessageAIFooter(true)).toContain("关闭后立即停止同步");
-    expect(imessageAIFooter(false)).toContain("hub 上此前已保存的数据仍会保留");
+    expect(imessageAIFooter(false)).toContain("Persona 服务器上此前已保存的数据仍会保留");
   });
 
   it("puts the switch and deletes the data on the hub's iMessage API", async () => {

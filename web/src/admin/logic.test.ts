@@ -146,8 +146,8 @@ describe("time", () => {
 describe("labels", () => {
   it("says how many changes wait for a restart", () => {
     expect(restartText({ required: false, reasons: [] })).toBe("");
-    expect(restartText({ required: true, reasons: ["a"] })).toBe("有更改将在重启 hub 后生效");
-    expect(restartText({ required: true, reasons: ["a", "b"] })).toBe("有 2 项更改将在重启 hub 后生效");
+    expect(restartText({ required: true, reasons: ["a"] })).toBe("有更改将在重启 Persona 服务器后生效");
+    expect(restartText({ required: true, reasons: ["a", "b"] })).toBe("有 2 项更改将在重启 Persona 服务器后生效");
   });
   it("groups doctor items by level", () => {
     const g = groupDoctor([
@@ -205,10 +205,10 @@ const machine = (p: Partial<AdminMachine>): AdminMachine => ({ id: "x", name: "x
 
 describe("paths", () => {
   it("names the hub a path goes through", () => {
-    expect(hubLabel(mesh(), SELF)).toBe("这台 hub");
+    expect(hubLabel(mesh(), SELF)).toBe("这台 Persona 服务器");
     expect(hubLabel(mesh(), OFFICE)).toBe("公司");
     expect(hubLabel(mesh(), "abcdef0123456789")).toBe("abcdef01");
-    expect(hubLabel(null, SELF, SELF)).toBe("这台 hub");
+    expect(hubLabel(null, SELF, SELF)).toBe("这台 Persona 服务器");
     expect(hubLabel(undefined, undefined)).toBe("");
   });
   it("puts the path in use first and keeps the hub's order for the rest", () => {
@@ -221,8 +221,8 @@ describe("paths", () => {
     });
     const rows = pathRows(m, mesh());
     expect(rows.map((r) => r.via)).toEqual(["hub", "link", "service"]);
-    expect(rows[0]).toMatchObject({ label: "经由成员 hub", hub: "公司", self: false, active: true, rtt: 57, ok: true });
-    expect(rows[1]).toMatchObject({ label: "电脑主动连接", hub: "这台 hub", self: true, ok: false, error: "refused" });
+    expect(rows[0]).toMatchObject({ label: "经由成员服务器", hub: "公司", self: false, active: true, rtt: 57, ok: true });
+    expect(rows[1]).toMatchObject({ label: "电脑主动连接", hub: "这台 Persona 服务器", self: true, ok: false, error: "refused" });
     expect(rows[2].rtt).toBeUndefined(); // 0 is "not measured"
     expect(pathRows(machine({}), mesh())).toEqual([]);
   });
@@ -231,7 +231,7 @@ describe("paths", () => {
     expect(rows[0].error).toBeUndefined();
   });
   it("labels every way to a computer", () => {
-    expect(["local", "service", "link", "ssh", "tailcat", "hub"].map(viaLabel)).toEqual(["本机", "hub 主动连接", "电脑主动连接", "ssh", "tailcat", "经由成员 hub"]);
+    expect(["local", "service", "link", "ssh", "tailcat", "hub"].map(viaLabel)).toEqual(["本机", "服务器主动连接", "电脑主动连接", "ssh", "tailcat", "经由成员服务器"]);
     expect(viaLabel("future")).toBe("future");
     expect(viaLabel(undefined)).toBe("");
   });
@@ -327,13 +327,13 @@ describe("the group", () => {
   it("sends a member's admin to the center, and says when it is unreachable", () => {
     const m = mesh({ role: "member", center: { hub_id: OFFICE, name: "公司", online: true } });
     const n = memberNotice(m)!;
-    expect(n.title).toBe("这台 hub 为组成员，由中心 hub「公司」统一管理");
-    expect(n.detail).toContain("设备、互联等设置请前往中心 hub 的管理界面操作");
+    expect(n.title).toBe("这台 Persona 服务器为组成员，由中心服务器「公司」统一管理");
+    expect(n.detail).toContain("设备、互联等设置请前往中心服务器的管理界面操作");
     expect(n.offline).toBe(false);
     expect(n.detail).not.toContain("无法连接");
     const off = memberNotice({ ...m, center: { ...m.center, online: false } })!;
     expect(off.offline).toBe(true);
-    expect(off.detail).toContain("当前无法连接到中心 hub");
+    expect(off.detail).toContain("当前无法连接到中心服务器");
   });
   it("names the center even when the hub did not", () => {
     expect(centerName(mesh({ center: { hub_id: OFFICE, name: "", online: true } }))).toBe("公司");

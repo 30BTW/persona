@@ -46,7 +46,7 @@
   "font_mono_hint": "Reopen terminals to use this font.",
   "font_serif": "Serif for reading",
   "font_browser": "Use different fonts in this browser",
-  "font_browser_hint": "When off, font choices are shared with other browsers connected to this hub.",
+  "font_browser_hint": "When off, font choices are shared with other browsers connected to this Persona server.",
   "font_apply": "Apply",
   "font_browse": "Browse local fonts",
   "font_local_label": "{kind}: installed fonts",

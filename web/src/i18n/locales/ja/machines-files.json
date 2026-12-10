@@ -37,7 +37,7 @@
   "badge_sensitive": "機密",
   "sensitive_env": "環境変数の機密情報 (.env)",
   "sensitive_private_key": "秘密鍵またはキーストア",
-  "sensitive_hub_config": "Persona Hub / Node 設定",
+  "sensitive_hub_config": "Persona サーバーまたはこのコンピューターの Persona の設定",
   "sensitive_credentials": "認証情報ファイル",
   "sensitive_protected": "保護された機密パス",
   "sensitive_banner": "機密ファイル（{reason}）。編集・削除・ダウンロードの前に慎重に確認してください。",

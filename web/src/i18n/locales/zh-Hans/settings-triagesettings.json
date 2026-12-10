@@ -2,7 +2,7 @@
   "save_failed": "保存失败：{error}",
   "load_failed": "无法加载 Agent 自动跟进设置：{error}",
   "retry": "重试",
-  "unsupported": "更新 Persona服务端后即可使用 Agent 自动跟进。",
+  "unsupported": "更新 Persona 服务器后即可使用 Agent 自动跟进。",
   "title": "Agent 自动跟进",
   "footer": "Agent 停下时，Persona 会用你在{model}中选定的模型查看最后一条回复，每轮调用一次。继续或唤醒 Agent 会用它自己的模型再运行一轮。推送代码、部署或发消息等操作会先征求你的同意。",
   "model_path": "「模型与引擎 › Agent 自动跟进」",

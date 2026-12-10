@@ -13,5 +13,5 @@
   "refresh": "Refresh",
   "retry": "Retry",
   "owner_changed": "This computer changed assistants. Refresh the computer's page before trying again.",
-  "revoke_unsupported": "This hub version cannot safely revoke saved approvals. You can view them; update the hub to revoke them."
+  "revoke_unsupported": "This version of the Persona server cannot safely revoke saved approvals. You can view them; update the Persona server to revoke them."
 }

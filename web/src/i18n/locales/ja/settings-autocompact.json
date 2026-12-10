@@ -18,11 +18,11 @@
   "range_minutes": "{min}〜{max}分",
   "range_tokens": "{min}〜{max}トークン",
   "number_invalid": "範囲内の整数を入力してください。{range}",
-  "legacy": "このハブでは一部の設定を変更できません。変更するにはハブを更新してください。",
+  "legacy": "この Persona サーバーでは一部の設定を変更できません。変更するには Persona サーバーを更新してください。",
   "save": "圧縮と解放の設定を保存",
   "saving": "保存中…",
   "saved": "保存済み",
   "save_error": "設定を保存できませんでした。{error}",
-  "unconfirmed": "ハブですべての変更を確認できませんでした。",
-  "wrong_assistant": "ハブで選択したアシスタントを確認できませんでした。"
+  "unconfirmed": "Persona サーバーですべての変更を確認できませんでした。",
+  "wrong_assistant": "Persona サーバーで選択したアシスタントを確認できませんでした。"
 }

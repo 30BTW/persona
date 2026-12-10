@@ -25,7 +25,7 @@
   "action_restart": "Restart",
   "offline": "This computer is offline. Connect it to inspect services and containers.",
   "old_node": "Update Persona on this computer to inspect services and containers.",
-  "old_hub": "Update the hub to inspect services and containers.",
+  "old_hub": "Update the Persona server to inspect services and containers.",
   "forbidden": "Full device credentials are required to manage services.",
   "load_failed": "Couldn't load services: {error}",
   "empty_all": "No user services or Docker containers found on this computer.",

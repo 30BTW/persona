@@ -3,7 +3,7 @@
   "open": "View what’s new",
   "auto_popup": "Show what’s new after upgrades",
   "disable_auto": "Don’t show automatically",
-  "auto_disabled": "Auto-popup is off. Re-enable in Settings › Hub.",
+  "auto_disabled": "Auto-popup is off. Re-enable in Settings › Persona server.",
   "summary_pending": "Preparing the highlights…",
   "empty": "No update notes yet.",
   "recent_only": "Showing recent changes.",

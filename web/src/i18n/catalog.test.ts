@@ -281,7 +281,12 @@ describe("catalogs", () => {
     for (const [ns, cat] of Object.entries(source)) {
       for (const [k, v] of Object.entries(cat)) {
         if (!v.includes("Persona")) continue;
-        for (const lang of LANGS) expect(all[lang][ns][k], `${lang}/${ns}.json "${k}"`).toContain("Persona");
+        for (const lang of LANGS) {
+          // A language that words this one in plural forms (k_one, k_other …) keeps Persona in each of them.
+          const words = all[lang][ns];
+          const forms = k in words ? [k] : Object.keys(words).filter((f) => f.startsWith(`${k}_`) && /_(zero|one|two|few|many|other)$/.test(f));
+          for (const f of forms) expect(words[f], `${lang}/${ns}.json "${f}"`).toContain("Persona");
+        }
       }
     }
   });

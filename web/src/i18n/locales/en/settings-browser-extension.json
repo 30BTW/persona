@@ -2,7 +2,7 @@
   "title": "Browser extension",
   "hint": "Highlight and comment on web pages without leaving the page.",
   "download": "Download ZIP",
-  "download_failed": "The extension ZIP is unavailable. Try again or update your Persona Hub.",
+  "download_failed": "The extension ZIP is unavailable. Try again or update your Persona server.",
   "setup": "Setup guide",
   "step_extract": "Download the ZIP above and extract it to a folder you can keep.",
   "step_install": "Open {page} in Chrome. Turn on Developer mode, choose Load unpacked, and select the extracted folder.",

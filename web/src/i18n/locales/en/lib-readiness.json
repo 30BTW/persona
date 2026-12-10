@@ -14,7 +14,7 @@
   "action_test_assistant": "Try it",
   "action_main_chat_model": "Choose another app or setup",
   "action_pick_model": "Choose another model",
-  "action_open_admin": "Open hub admin",
+  "action_open_admin": "Open Server admin",
   "turn_not_logged_in": "Model not connected: Claude Code CLI isn't signed in",
   "turn_not_logged_in_detail": "The Claude desktop app's sign-in doesn't count for it. Run claude auth login in a terminal on that computer, or use an API key instead.",
   "turn_not_logged_in_other": "Model not connected: not signed in",

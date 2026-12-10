@@ -636,7 +636,7 @@ describe("ProviderWizard device scope", () => {
     type(keyInput(), "sk-test-123456");
     await waitAutoTest();
     act(() => button("电脑")!.click());
-    act(() => button("不分发到电脑（仅 hub 使用）")!.click());
+    act(() => button("不分发到电脑（仅 Persona 服务器使用）")!.click());
     await act(async () => button("保存")!.click());
     await flush();
     const post = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));

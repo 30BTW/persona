@@ -67,12 +67,12 @@ it("opens a Hub secondary page and never implies create, restore, or download", 
   expect(itemIsPage("hub")).toBe(true);
   await mount();
   expect(host.textContent).toContain("Recovery");
-  expect(host.textContent).toContain("Hub and built-in assistant databases");
+  expect(host.textContent).toContain("Persona server and built-in assistant databases");
   expect(host.textContent).toContain("Knowledge base");
   expect(host.textContent).toContain("TLS identity");
   expect(host.textContent).toContain("No authoritative restore or drill history");
   expect(host.textContent).toContain("--writes-quiesced");
-  expect(host.textContent).toContain("stop the hub and built-in assistant");
+  expect(host.textContent).toContain("stop the Persona server and built-in assistant");
   expect(api.inspect).not.toHaveBeenCalled(); expect(api.verify).not.toHaveBeenCalled();
   for (const label of ["Create backup", "Restore", "Download", "Export keys"]) {
     expect([...host.querySelectorAll("button")].some((item) => item.textContent === label)).toBe(false);
@@ -128,7 +128,7 @@ it("drops a passing result when the bundle revision changes", async () => {
 it("keeps an old hub and a failed read honest", async () => {
   api.overview.mockRejectedValue(new ApiError(404, "not found", { error: "not found" }));
   await mount();
-  expect(host.textContent).toContain("This hub does not offer Recovery reads yet");
+  expect(host.textContent).toContain("This Persona server does not offer Recovery reads yet");
   expect(host.textContent).not.toContain("Offline integrity passed");
   expect(host.textContent).toContain("--writes-quiesced");
 });

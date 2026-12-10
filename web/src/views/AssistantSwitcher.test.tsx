@@ -512,9 +512,9 @@ describe("the sidebar's assistant switcher", () => {
     act(() => root.render(<AssistantSwitcher phase="unreachable" online={0} total={3} route={{ name: "persona" }} />));
     await flush();
     expect(head().textContent).toContain("助手");
-    expect(head().textContent).toContain("无法连接 hub");
+    expect(head().textContent).toContain("无法连接 Persona 服务器");
     expect(head().querySelector("[data-avatar-status]")).toBeNull();
-    expectDescribedStatus("无法连接 hub");
+    expectDescribedStatus("无法连接 Persona 服务器");
   });
 
   it("keeps the default face while the roster reloads, then lists every assistant in the same head", async () => {

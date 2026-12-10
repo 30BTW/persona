@@ -43,7 +43,7 @@ describe("machine deployment", () => {
     ["transferring", "传输中", "传输到这台电脑"],
     ["draining", "待空闲重启", "等待当前任务完成后重启"],
     ["restarting", "重启中", "重启"],
-    ["confirming", "确认中", "确认其与 hub 版本一致"],
+    ["confirming", "确认中", "确认其与 Persona 服务器版本一致"],
   ] as const)("keeps %s visible through offline/version transitions and prevents duplicate deployments", (deploy_phase, label, text) => {
     const result = machineDeployment(machine({ kind: "link", can_deploy: false, online: false, node_mismatch: false, deploy_phase }));
     expect(result).toMatchObject({ visible: true, canDeploy: false, busy: true, label });
@@ -66,7 +66,7 @@ describe("machine deployment", () => {
   it("keeps old hubs busy until they report completion without claiming version confirmation", () => {
     const result = machineDeployment(machine({ deploying: true, node_mismatch: false }));
     expect(result).toMatchObject({ visible: true, canDeploy: false, busy: true, label: "部署中" });
-    expect(result.message).toContain("完成后将确认其与 hub 版本一致");
+    expect(result.message).toContain("完成后将确认其与 Persona 服务器版本一致");
   });
 
   it("preserves errors even without a mismatch or while capability is unavailable", () => {

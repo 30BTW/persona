@@ -18,11 +18,11 @@
   "range_minutes": "{min} to {max} minutes",
   "range_tokens": "{min} to {max} tokens",
   "number_invalid": "Enter a whole number in this range. {range}",
-  "legacy": "Some controls are unavailable on this Hub. Update your Hub to change them.",
+  "legacy": "Some controls are unavailable on this Persona server. Update your Persona server to change them.",
   "save": "Save compaction and release",
   "saving": "Saving…",
   "saved": "Saved",
   "save_error": "Couldn’t save these settings. {error}",
-  "unconfirmed": "The Hub did not confirm every change.",
-  "wrong_assistant": "The Hub didn’t confirm the selected assistant."
+  "unconfirmed": "The Persona server did not confirm every change.",
+  "wrong_assistant": "The Persona server didn’t confirm the selected assistant."
 }

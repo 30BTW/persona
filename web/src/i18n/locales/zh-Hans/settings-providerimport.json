@@ -3,7 +3,7 @@
   "import_count_other": "导入 {count} 个",
   "import": "导入",
   "computer": "电脑",
-  "computer_hint": "读取这台电脑的 ~/.zshrc、~/.bashrc 和 ~/.bash_aliases 中调用 claude 的 alias，并按地址和 Key 分组。Key 由 hub 直接从该电脑读取，不会经过浏览器。",
+  "computer_hint": "读取这台电脑的 ~/.zshrc、~/.bashrc 和 ~/.bash_aliases 中调用 claude 的 alias，并按地址和 Key 分组。Key 由 Persona 服务器直接从该电脑读取，不会经过浏览器。",
   "offline_suffix": "（离线）",
   "failed_from": "从 {computer} 导入失败：{error}",
   "empty": "这台电脑的 ~/.zshrc、~/.bashrc 和 ~/.bash_aliases 中未找到可导入的 claude alias。",

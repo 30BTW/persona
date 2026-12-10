@@ -2,7 +2,7 @@
   "title": "浏览器扩展",
   "hint": "不离开当前网页，就能标记内容并写下批注。",
   "download": "下载 ZIP",
-  "download_failed": "无法获取扩展 ZIP。请重试，或更新你的 Persona Hub。",
+  "download_failed": "无法获取扩展 ZIP。请重试，或更新你的 Persona 服务器。",
   "setup": "安装指南",
   "step_extract": "下载上方的 ZIP 压缩包，并解压到一个可以保留的文件夹。",
   "step_install": "在 Chrome 中打开 {page}，开启「开发者模式」，点击「加载已解压的扩展程序」，再选择解压后的文件夹。",

@@ -435,7 +435,7 @@ describe("saveFooter", () => {
 
 describe("nodeProgramStatus", () => {
   it("says how a plugin's program is on a machine switched on for it, in words the user can act on", () => {
-    expect(nodeProgramStatus(undefined)).toBe("等待 hub 下发程序");
+    expect(nodeProgramStatus(undefined)).toBe("等待 Persona 服务器下发程序");
     expect(nodeProgramStatus({ machine_id: "m", state: "running", version: "1.2.0" })).toBe("程序运行中 · 1.2.0");
     expect(nodeProgramStatus({ machine_id: "m", state: "error", error: "exit status 3" })).toBe("程序出错：退出码 3");
     expect(exitText("1.0.0 没有起来：exit status 3")).toBe("1.0.0 没有起来：退出码 3");

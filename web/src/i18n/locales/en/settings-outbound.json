@@ -23,7 +23,7 @@
   "bound_identity": "Authorized sender",
   "request": "Request one-time approval",
   "pending": "Waiting for your permission card. No setting changes before you approve.",
-  "saved": "Approved setting read back from the server.",
+  "saved": "Approved setting read back from the Persona server.",
   "declined": "Not approved. Nothing changed.",
   "failed": "Could not verify the setting. Refresh before trying again.",
   "failed_or_unknown": "Failed or delivery unknown",

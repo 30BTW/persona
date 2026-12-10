@@ -79,7 +79,7 @@ it("explains an older Hub without treating the unknown state as off", async () =
   fetcher.mockResolvedValueOnce(Response.json({ error: "not found" }, { status: 404 }));
   await render();
   expect(toggle()).toBeNull();
-  expect(host.textContent).toContain("Update your hub to see and change this setting.");
+  expect(host.textContent).toContain("Update your Persona server to see and change this setting.");
 });
 
 it("keeps the last known value if an older Hub only supports reading", async () => {

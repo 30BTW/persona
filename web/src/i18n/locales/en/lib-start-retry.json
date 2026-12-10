@@ -8,5 +8,5 @@
   "start_help_directory_missing": "Ask Persona to start it in a folder that's on that computer, or on another computer.",
   "start_help_signed_out": "Sign in on that computer, or use another launcher.",
   "start_help_launcher_missing": "Use another launcher, or set this one up on that computer.",
-  "retry_launcher_unsupported": "This hub can't start it on another launcher yet. Update Persona on the hub, or Retry."
+  "retry_launcher_unsupported": "This Persona server can't start it on another launcher yet. Update the Persona server, or Retry."
 }

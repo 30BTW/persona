@@ -268,21 +268,21 @@ describe("trusted sharing ownership (docs/server/agent-sharing.md「Trusted owne
       unsupported: "这类会话不支持分享",
       outdated: "这台电脑上的 Persona 需要更新",
       offline: "电脑当前不可用",
-      mesh: "通过其他 hub 连接的电脑暂不支持分享",
+      mesh: "通过其他 Persona 服务器连接的电脑暂不支持分享",
     },
     {
       lang: "en",
       unsupported: "This kind of conversation can't be shared",
       outdated: "Persona on this computer needs an update",
       offline: "This computer is currently unavailable",
-      mesh: "connected through another hub",
+      mesh: "connected through another Persona server",
     },
     {
       lang: "ja",
       unsupported: "この種類の会話は共有できません",
       outdated: "このコンピューターの Persona の更新が必要です",
       offline: "コンピューターは現在利用できません",
-      mesh: "別のハブ経由で接続されたコンピューター",
+      mesh: "別の Persona サーバー経由で接続されたコンピューター",
     },
   ])("maps sharing error codes to plain language in $lang", async ({ lang, unsupported, outdated, offline, mesh }) => {
     await initI18n(lang, adminCatalog);

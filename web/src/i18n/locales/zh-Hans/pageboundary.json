@@ -1,7 +1,7 @@
 {
   "chunk_title": "页面加载失败",
   "error_title": "页面出现异常",
-  "chunk_body": "hub 可能刚更新，重新加载即可恢复。",
+  "chunk_body": "Persona 服务器可能刚更新，重新加载即可恢复。",
   "error_body": "请重新加载；如仍异常，可切换页面后返回。",
   "reload": "重新加载"
 }

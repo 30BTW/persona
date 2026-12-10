@@ -18,10 +18,10 @@ describe("normalizeHubURL", () => {
     expect(normalizeHubURL("hub.example.com:8443")).toEqual({ url: "https://hub.example.com:8443" });
   });
   it("says what is wrong with anything that is not just an address", () => {
-    expect(normalizeHubURL("  ")).toEqual({ error: "请输入 hub 地址" });
+    expect(normalizeHubURL("  ")).toEqual({ error: "请输入 Persona 服务器地址" });
     expect(normalizeHubURL("ftp://hub.example.com")).toEqual({ error: "地址必须以 http:// 或 https:// 开头" });
     expect(normalizeHubURL("https://me:pw@hub.example.com")).toEqual({ error: "地址中不能包含用户名和密码" });
-    const noPath = "请仅填写 hub 地址（支持反向代理子路径），不要包含 ? 或 # 及其后的内容";
+    const noPath = "请仅填写 Persona 服务器地址（支持反向代理子路径），不要包含 ? 或 # 及其后的内容";
     expect(normalizeHubURL("https://hub.example.com/settings")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/persona/s/laptop/abc")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/?token=x")).toEqual({ error: noPath });
@@ -156,8 +156,8 @@ describe("the stored list", () => {
   });
   it("adds, renames and removes; refuses duplicates and bad addresses", () => {
     expect(addHub("b.example.com", "工作")).toEqual({ list: [{ url: "https://b.example.com", label: "工作", added: NOW }] });
-    expect(addHub("https://b.example.com:443/")).toEqual({ error: "该 hub 已在列表中" });
-    expect(addHub("https://b.example.com/settings")).toEqual({ error: "请仅填写 hub 地址（支持反向代理子路径），不要包含 ? 或 # 及其后的内容" });
+    expect(addHub("https://b.example.com:443/")).toEqual({ error: "该服务器已在列表中" });
+    expect(addHub("https://b.example.com/settings")).toEqual({ error: "请仅填写 Persona 服务器地址（支持反向代理子路径），不要包含 ? 或 # 及其后的内容" });
     // the same origin under a reverse proxy's sub-path is another hub
     expect(addHub("https://b.example.com/x")).toEqual({ list: [{ url: "https://b.example.com", label: "工作", added: NOW }, { url: "https://b.example.com/x", added: NOW }] });
     removeHub("https://b.example.com/x");
@@ -173,7 +173,7 @@ describe("the stored list", () => {
   });
   it("stops adding at MAX_HUBS", () => {
     for (let i = 0; i < MAX_HUBS; i++) expect("list" in addHub(`https://h${i}.example.com`)).toBe(true);
-    expect(addHub("https://one-more.example.com")).toEqual({ error: `最多可保存 ${MAX_HUBS} 台 hub` });
+    expect(addHub("https://one-more.example.com")).toEqual({ error: `最多可保存 ${MAX_HUBS} 台服务器` });
   });
   it("merges a handed-over list into what it has", () => {
     rememberHub("https://b.example.com", "B");

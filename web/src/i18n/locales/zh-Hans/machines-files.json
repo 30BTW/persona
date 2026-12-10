@@ -37,7 +37,7 @@
   "badge_sensitive": "敏感",
   "sensitive_env": "环境变量密钥（.env）",
   "sensitive_private_key": "私钥或密钥库",
-  "sensitive_hub_config": "Persona Hub / Node 配置",
+  "sensitive_hub_config": "Persona 服务器或这台电脑上 Persona 的配置",
   "sensitive_credentials": "凭据文件",
   "sensitive_protected": "受保护的敏感路径",
   "sensitive_banner": "敏感文件（{reason}），编辑、删除或下载前请谨慎核对。",

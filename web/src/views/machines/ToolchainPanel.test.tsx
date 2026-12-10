@@ -166,7 +166,7 @@ describe("ToolchainPanel", () => {
     );
     act(() => root.render(<ToolchainPanel machines={machines} />));
     await flush();
-    expect(host.textContent).toContain("This hub does not support toolchain profiling yet");
+    expect(host.textContent).toContain("This Persona server does not support toolchain profiling yet");
     expect(host.textContent).not.toContain("Update the node");
 
     // 2. Generic 409 without node_outdated code -> normal error state preserving the server message.

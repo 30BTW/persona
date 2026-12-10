@@ -1,6 +1,6 @@
 {
   "failed_title": "未能撤销此浏览器的访问权限",
-  "failed_body": "hub 未能撤销此浏览器 token。强行退出后该 token 仍有效，需在「设置 › 高级 › 设备」中手动撤销。",
+  "failed_body": "Persona 服务器未能撤销此浏览器 token。强行退出后该 token 仍有效，需在「设置 › 高级 › 设备」中手动撤销。",
   "sign_out_anyway": "仍然退出",
   "retry": "重试",
   "nothing_title": "没有可撤销的 token",
