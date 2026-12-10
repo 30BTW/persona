@@ -4,10 +4,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
-import type { DisplayLine, FeedItem } from "../../lib/feed";
+import { displayLines, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { closePanel, getPanel } from "../../lib/panel";
 import { refresh } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
+import { chatLines } from "../../lib/turns";
 import { groupAssistantLines, HandoffGroupStateContext, InboxForwardFeedRun, isInboxAutoForward } from "./Handoff";
 import { InboxForwardGroup, InboxForwardLine, parseInboxAutoForward } from "./InboxForwardGroup";
 import { FeedLineView } from "./Tasks";
@@ -86,6 +87,38 @@ afterEach(async () => {
 });
 
 describe("isInboxAutoForward & parseInboxAutoForward (#19486)", () => {
+  it("coalesces only the fallback receipt represented by a promoted source", () => {
+    const text = [
+      'Inbox auto-forward fallback for task "Review" (todo-alpha)',
+      "Canonical URL: https://example.com/review",
+      "Fallback reason: Agent unavailable",
+      "",
+      "<persona-untrusted-inbox-event>",
+      "source: github",
+      "inbox_item_id: github:example",
+      "---",
+      "Fictional review event",
+      "</persona-untrusted-inbox-event>",
+    ].join("\n");
+    const feed = [
+      forwardItem("matched", "todo-alpha", "fallback", "Alice", "github:example", 2),
+      forwardItem("other-task", "todo-beta", "fallback", "Alice", "github:example", 3),
+      forwardItem("other-event", "todo-alpha", "fallback", "Alice", "github:other", 4),
+      forwardItem("retry", "todo-alpha", "forwarded", "Alice", "github:example", 5),
+    ];
+    const rows = (original: string, promoted: boolean) => groupAssistantLines(displayLines(chatLines([
+      { id: "notice#0", seq: 1, ts: iso(1), role: "user", kind: "text", text: original, source: { kind: "notice", title: "Task Review" } },
+      { id: "answer#0", seq: 2, ts: iso(2), role: "assistant", kind: "text", text: "The review is ready.", supervision_user: promoted },
+    ], { main: true, background: true, pushGrading: true }), feed));
+
+    expect(rows(text, true)).toContainEqual(expect.objectContaining({
+      kind: "inbox_forward_run", items: feed.slice(1),
+    }));
+    expect(rows(text, false)).toContainEqual(expect.objectContaining({ kind: "inbox_forward_run", items: feed }));
+    expect(rows(text.replace("inbox_item_id: github:example\n", ""), true))
+      .toContainEqual(expect.objectContaining({ kind: "inbox_forward_run", items: feed }));
+  });
+
   it("recognizes structured and legacy inbox auto-forward items while ignoring ordinary routed items", () => {
     const structured = forwardItem("f1", "todo-alpha", "queued", "Alice", "chat:abc123", 1);
     const legacy: FeedItem = {

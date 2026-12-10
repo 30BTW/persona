@@ -19,7 +19,8 @@ import type { PlanTaskPrerequisite, Todo, TodoAsk } from "./todos";
 export type { PlanTaskPrerequisite };
 import { BUILTIN_MANAGER, conversationManager, defaultManager, itemHeaders, MANAGER_HEADER, managerHeaderFor, noteConversation, routedConversationManager, stampedHeaders } from "./manager-choice";
 import { currentRoster, initialRosterRead, managerOf } from "./managers";
-import { canonicalMcpToolName, stripToolResultTimestampHeaders, type ChatLine } from "./turns";
+import { readPersonaToolCall } from "./persona-tool-call";
+import { stripToolResultTimestampHeaders, type ChatLine } from "./turns";
 import { sameValue } from "./stable-lines";
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
@@ -1158,9 +1159,10 @@ function lineTime(l: DisplayLine): number | undefined {
 
 /** A reminder or an event the assistant added on the phone, from its tool call. */
 export function quickResult(use: Item, result?: Item): QuickResult | undefined {
-  const short = (canonicalMcpToolName(use.tool_name) ?? "").split("__").at(-1);
+  if (!result || result.is_error || !result.text) return undefined;
+  const short = readPersonaToolCall(use).name?.split("__").at(-1);
   const kind = short === "phone_reminders_create" ? "reminder" : short === "phone_calendar_create_event" ? "event" : undefined;
-  if (!kind || !result || result.is_error || !result.text) return undefined;
+  if (!kind) return undefined;
   try {
     const o = JSON.parse(stripToolResultTimestampHeaders(result.text)) as Record<string, unknown>;
     if (typeof o.id !== "string" || !o.id) return undefined;

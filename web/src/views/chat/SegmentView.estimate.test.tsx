@@ -78,7 +78,7 @@ describe("an exchange's guessed height", () => {
     const ordinary = segments([relayed])[0].user;
     const promoted = { ...ordinary!, promotedRelay: true };
     expect(segmentHeight(promoted, [])).toBeLessThan(segmentHeight(ordinary, []));
-    expect(segmentHeight(promoted, [])).toBe(72);
+    expect(segmentHeight(promoted, [])).toBe(40);
   });
 
   it("includes compact tool_views height and gap in segmentHeight estimate", () => {

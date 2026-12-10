@@ -34,7 +34,6 @@ import { ModelChangeDivider } from "./ModelChangeDivider";
 import { ReplyModelLabel } from "./ReplyModel";
 import type { ReplyModel } from "../../lib/model-change";
 import { EngineSwitchDivider } from "./EngineSwitchDivider";
-import { SourceMessage } from "./SourceMessage";
 import { SideRequestFrame } from "./SideRequestLabel";
 import { ContextGroup } from "./ContextGroup";
 import type { InlineBubbleContent } from "./InlineUserBubble";
@@ -71,6 +70,8 @@ import { inOpenedFold, useExpanded, useWorkGroupExpansion } from "./expanded";
 
 // a finished reply's Sources row (#9132): its chunk loads only for a turn that looked something up on the web
 const TurnSources = lazy(() => import("./TurnSources").then((m) => ({ default: m.TurnSources })));
+// Source messages load when the transcript contains an automatic or relayed input.
+const SourceMessage = lazy(() => import("./SourceMessage").then((m) => ({ default: m.SourceMessage })));
 // botmux sessions as in Lark: only a botmux session's chat needs them
 const BotmuxPart = lazy(() => import("./BotmuxMessages"));
 // Out-of-band tool views (UI v12 route maps, etc.): lazy-loaded only when a turn carries Fold.tool_views or tool_result.tool_views
@@ -101,8 +102,8 @@ export const MODEL_DIVIDER_HEIGHT = 42.5;
 export const ENGINE_DIVIDER_HEIGHT = MODEL_DIVIDER_HEIGHT;
 /** Compact tool view card height estimate before a deferred turn mounts. */
 export const TOOL_VIEW_HEIGHT = 244;
-/** A promoted relay's collapsed source row before it mounts: card padding, source title, disclosure and their gaps. */
-const PROMOTED_RELAY_SOURCE_HEIGHT = 72;
+/** A promoted source's collapsed row before it mounts: card padding and the inline disclosure. */
+const PROMOTED_RELAY_SOURCE_HEIGHT = 40;
 
 /** A finished exchange's height in px before it is first drawn (content-visibility, docs/web/web.md "Long chats"), by
  *  its text the way bubbleLines counts it: its bubble (folded past BUBBLE_MAX_LINES), its words at 2.5 times the
@@ -749,11 +750,15 @@ export const SegmentView = memo(function SegmentView({
       {/* the first message the conversation's new engine got (#5054): the switch divider above it, the user's words below */}
       {engineSwitch && <EngineSwitchDivider sw={engineSwitch} id={seg.id} item={switchItem(seg)} mid={mid} sid={sid} />}
       {seg.user && (renderTraceInput?.(seg.user, mid, sid) ?? (
-          approvalResult || seg.user.injected?.kind === "extension_event"
+          approvalResult || seg.user.injected?.kind === "extension_event" && !seg.user.promotedRelay
           ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
-          : seg.user.source ? <SourceMessage msg={seg.user} mid={mid} sid={sid} roleActivity={collaborationRoles && seg.user.source.kind === "supervision" ? {
-              live, failed: seg.cut === true, launcher: seg.engineSwitch?.to ?? launcher, model: seg.replyModel?.answered,
-            } : undefined} />
+          : seg.user.source ? (
+            <Suspense fallback={<div aria-hidden="true" className={seg.user.promotedRelay ? "h-10" : "h-24"} />}>
+              <SourceMessage msg={seg.user} mid={mid} sid={sid} roleActivity={collaborationRoles && seg.user.source.kind === "supervision" ? {
+                live, failed: seg.cut === true, launcher: seg.engineSwitch?.to ?? launcher, model: seg.replyModel?.answered,
+              } : undefined} />
+            </Suspense>
+          )
           : seg.user.injected ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
           : seg.user.botmux ? <Suspense fallback={null}><BotmuxPart msg={seg.user} mid={mid} sid={sid} bubble={(m) => <UserBubble msg={m} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={!turnDone} />} /></Suspense>
           : seg.user.parts ? <MergedBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} />

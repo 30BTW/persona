@@ -1,5 +1,5 @@
 import { lazy, Suspense, useId, useMemo } from "react";
-import { isRelayContext, sourceLabel } from "../../lib/message-source";
+import { inboxForwardFallback, isRelayContext, sourceLabel } from "../../lib/message-source";
 import { parseUserText } from "../../lib/turns";
 import type { UserMessage } from "../../lib/turns";
 import { getState } from "../../lib/store";
@@ -114,10 +114,18 @@ function SupervisionRoleActivity({ msg, mid, sid, activity }: SourceProps & { ac
 function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
   const { scope } = useChatContext();
   const [open, setOpen] = useExpanded(`${scope}source:${msg.id}`);
-  const full = useFullText(msg.injected ? undefined : msg.rawInput?.find((item) => item.kind === "text" && item.full_size), mid, sid);
-  // a scheduled task's prompt stays out of the main conversation while background rounds fold (promptHidden)
-  const text = msg.injected ? (msg.promptHidden ? "" : msg.injected.detail) || msg.injected.line : full.text ? parseUserText(full.text).text : msg.text;
-  const hasSummary = hasSystemEventSummary(text);
+  const source = msg.source!;
+  const promoted = msg.promotedRelay === true;
+  const collapsed = promoted && !open;
+  const detail = useId();
+  const cut = !msg.injected || promoted ? msg.rawInput?.find((item) => item.kind === "text" && item.full_size) : undefined;
+  const full = useFullText(cut, mid, sid);
+  const original = full.text || (promoted && msg.injected && !msg.injected.detail ? msg.rawInput?.[0]?.text : undefined);
+  const parsed = !collapsed && original ? parseUserText(original) : undefined;
+  // A folded scheduled prompt stays hidden in its trace. Promoted sources disclose their original on request.
+  const prompt = msg.promptHidden && !promoted ? undefined : msg.injected?.detail;
+  const text = collapsed ? "" : parsed?.text ?? (prompt || (msg.injected?.line ?? msg.text));
+  const hasSummary = !promoted && hasSystemEventSummary(text);
   // folded, the words are clamped to three whole lines (line-clamp counts them across the Markdown's paragraphs; a
   // height cut halved one, #23466); past them (measured, or by their length before a layout) the shared fold's "Show
   // full text" goes under them and the last line fades (DESIGN_SYSTEM 3.10.1). Both classes already ship (first screen).
@@ -128,32 +136,35 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
     setOpen(true);
     return () => setOpen(false);
   });
-  const label = sourceLabel(msg.source!);
-  const role = msg.source!.kind === "supervision";
-  const header = role ? `@${label}` : label;
-  const headerClass = cx("chat-source-label", role && "text-accent-ink");
-  const contexts = (full.text ? parseUserText(full.text).contexts : msg.contexts).filter((context) => context.kind !== "message-source" && !isRelayContext(context));
-  const promoted = msg.promotedRelay === true;
-  const collapsed = promoted && !open;
+  const label = sourceLabel(promoted && !source.title && msg.injected?.title ? { ...source, title: msg.injected.title } : source);
+  const role = source.kind === "supervision";
+  const fallback = promoted && source.kind === "notice" && inboxForwardFallback(msg.text);
+  const header = role ? `@${label}` : fallback ? `${t("assistant-tasks.inbox_forward_status_fallback")} · ${label}` : label;
+  const headerClass = cx("chat-source-label", role && "text-accent-ink", promoted && "min-w-0");
+  const contexts = (parsed?.contexts ?? msg.contexts).filter((context) => context.kind !== "message-source" && !isRelayContext(context));
+  const sourceHeader = (!msg.continuedSource || promoted) && (source.conversation_id ? (
+    <button
+      type="button"
+      data-source-conversation-open={source.conversation_id}
+      className={cx(headerClass, "chat-source-label-button")}
+      title={t("chat-messages.open_source_conversation", { name: label })}
+      aria-label={t("chat-messages.open_source_conversation", { name: label })}
+      onClick={() => openSourceConversation(source.conversation_id!)}
+    >
+      {header}
+    </button>
+  ) : <span className={headerClass} title={header}>{header}</span>);
+  const toggle = (long || promoted) && <DisclosureButton kind="full" open={open}
+    className={promoted ? "ml-auto shrink-0 whitespace-nowrap" : undefined} controls={promoted ? detail : undefined}
+    onToggle={() => {
+      if (!open && promoted && cut) void full.getText().catch(() => {});
+      setOpen((value) => !value);
+    }} />;
   return (
-    <div className="chat-source" data-message-source={msg.source!.kind} data-source-conversation={msg.source!.conversation_id} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
-      {(!msg.continuedSource || promoted) && (
-        msg.source!.conversation_id ? (
-          <button
-            type="button"
-            data-source-conversation-open={msg.source!.conversation_id}
-            className={cx(headerClass, "chat-source-label-button")}
-            title={t("chat-messages.open_source_conversation", { name: label })}
-            aria-label={t("chat-messages.open_source_conversation", { name: label })}
-            onClick={() => openSourceConversation(msg.source!.conversation_id!)}
-          >
-            {header}
-          </button>
-        ) : (
-          <span className={headerClass} title={label}>{header}</span>
-        )
-      )}
-      {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && !hasSummary && "line-clamp-3", !open && !hasSummary && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
+    <div className={cx("chat-source", promoted && "py-1.5")} data-message-source={source.kind} data-source-conversation={source.conversation_id} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
+      {promoted ? <div className="flex w-full min-w-0 items-center gap-2">{sourceHeader}{toggle}</div> : sourceHeader}
+      {collapsed && <div id={detail} hidden />}
+      {!collapsed && <div id={promoted ? detail : undefined} ref={clamp.ref} className={cx("chat-source-body", !open && !hasSummary && "line-clamp-3", !open && !hasSummary && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
         {hasSummary ? (
           <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
             <SystemEventSummaryText text={text} mid={mid} />
@@ -162,13 +173,13 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
           <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
         )}
       </div>}
-      {(long || promoted) && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} />}
+      {!promoted && toggle}
       {!collapsed && <>
         {contexts.length > 0 && <ContextGroup contexts={contexts} align="start" />}
         {msg.images.length > 0 && <div className="flex flex-wrap gap-1.5">{msg.images.map((image) => <Thumb key={image.id} item={image} mid={mid} sid={sid} />)}</div>}
         {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
-        {!msg.injected && full.more}
+        {full.more}
       </>}
     </div>
   );

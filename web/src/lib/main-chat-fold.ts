@@ -1,7 +1,8 @@
-import { PERSONA_SERVERS, stripLeadingContextBlocks } from "./compatibility";
+import { stripLeadingContextBlocks } from "./compatibility";
 import { parseAPIError } from "./api-errors";
 import { injectedOf } from "./injected";
 import { hasOwnerRequestContext, sourceMetadataKind } from "./message-source";
+import { readPersonaToolCall } from "./persona-tool-call";
 import type { Item, MessageSource } from "./types";
 
 // Full-caliber background folding in the main conversation (#7711's push grading): which rounds the owner need not see,
@@ -22,18 +23,6 @@ export interface MainChatFoldSwitches {
 /** Full-caliber folding runs only in the main conversation with both switches on; anything else keeps the old rules. */
 export function foldsMainChatBackground(s: MainChatFoldSwitches): boolean {
   return s.isMain === true && s.foldBackground === true && s.pushGrading === true;
-}
-
-// Antigravity's single-underscore names for Persona's MCP servers (mcp_<server>_<tool>, mcp_<server>_<hex>_<tool>).
-const AGY_PERSONA_MCP_RE = new RegExp(`^mcp_(${[...PERSONA_SERVERS].join("|")})(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$`);
-
-/** A tool's bare name when it is one of Persona's own (mcp__persona__x, Antigravity's mcp_persona_x, or a bare x). */
-function personaBareTool(rawName?: string): string | undefined {
-  const agy = rawName && AGY_PERSONA_MCP_RE.exec(rawName);
-  const name = agy ? `mcp__${agy[1]}__${agy[2]}` : rawName;
-  if (!name?.startsWith("mcp__")) return name;
-  const rest = name.slice(5), i = rest.lastIndexOf("__");
-  return i > 0 && PERSONA_SERVERS.has(rest.slice(0, i).replace(/^plugin_/, "")) ? rest.slice(i + 2) : undefined;
 }
 
 /** A receipt as JSON, tolerating a runtime's leading timestamp headers (`{` … `}` taken as written). */
@@ -58,29 +47,29 @@ function terminalNotice(it: Item): boolean {
 
 /** A round holding a successful `schedule_run_quiet` (`{"quiet":true}`): the run ended with nothing to report. */
 function quietScheduledRun(items: readonly Item[], results?: ReadonlyMap<string, Item>): boolean {
-  return items.some((it) => it.kind === "tool_use" && personaBareTool(it.tool_name) === "schedule_run_quiet" && it.tool_use_id
+  return items.some((it) => it.kind === "tool_use" && readPersonaToolCall(it).bareName === "schedule_run_quiet" && it.tool_use_id
     && !results?.get(it.tool_use_id)?.is_error && receiptOf(results?.get(it.tool_use_id))?.quiet === true);
 }
 
 /** An explicit P1 notify_user without the owner's own words: background news either classifier may fold. */
-export const backgroundNewsNotice = (use: Item): boolean => use.tool_input?.push_level === "P1" && !use.tool_input?.owner_quote;
+export const backgroundNewsNotice = (input: Item["tool_input"]): boolean => input?.push_level === "P1" && !input?.owner_quote;
 
 /** Any signal the round is the owner's (asked, escalated, really notified, an error): never folded. */
 function ownerSignal(items: readonly Item[], results?: ReadonlyMap<string, Item>): boolean {
   for (const it of items) {
     if (it.supervisionUser || it.supervision_user || it.fold?.supervision_user || terminalNotice(it)) return true;
     if (it.kind !== "tool_use") continue;
-    const name = personaBareTool(it.tool_name);
+    const { bareName: name, input } = readPersonaToolCall(it);
     const result = it.tool_use_id ? results?.get(it.tool_use_id) : undefined;
     if (name === "ask_user" || name === "urgent_call") return true;
     if (result?.is_error) continue;
     // An explicit P1 notice without the owner's own words is background news; anything else rings the owner.
-    if (name === "notify_user") { if (backgroundNewsNotice(it)) continue; return true; }
+    if (name === "notify_user") { if (backgroundNewsNotice(input)) continue; return true; }
     if (name === "supervision_finish") {
-      if (it.tool_input?.visibility === "user" || receiptOf(result ?? it)?.visibility === "user") return true;
+      if (input?.visibility === "user" || receiptOf(result ?? it)?.visibility === "user") return true;
     } else if (name === "task_review") {
-      if (it.tool_input?.verdict === "needs_user") return true;
-      if (it.tool_input?.verdict === "accepted" && (it.tool_input?.user_check === true || receiptOf(result ?? it)?.background !== true)) return true;
+      if (input?.verdict === "needs_user") return true;
+      if (input?.verdict === "accepted" && (input?.user_check === true || receiptOf(result ?? it)?.background !== true)) return true;
     } else if (name === "ask_escalate" && receiptOf(result ?? it)?.background !== true) {
       // The internal custody-chain climb reports {"background":true}: nobody above is the owner.
       return true;
@@ -139,9 +128,9 @@ function hasHistoricalCardAnswer(input: Item): boolean {
 export function ownerVisibleBackgroundRound({ items, source }: BackgroundRound): boolean {
   if (!source) return false;
   if (source.owner_subscribed === true || source.owner_quoted === true) return true;
-  if (source.kind !== "notice" || source.title !== "Persona") return false;
   const input = items.find((it) => it.role === "user" && it.kind === "text");
-  return !!input && hasHistoricalCardAnswer(input);
+  if (source.kind === "conversation") return !!input && hasOwnerRequestContext(input.text ?? "");
+  return source.kind === "notice" && source.title === "Persona" && !!input && hasHistoricalCardAnswer(input);
 }
 
 /** The category this round folds under; undefined (fail-visible) keeps it: an unknown source, an owner signal, an
@@ -151,8 +140,7 @@ export function backgroundFoldCategory(round: BackgroundRound): BackgroundFoldCa
   if (!items.length || ownerVisibleBackgroundRound(round) || ownerSignal(items, results)) return undefined;
   const input = items.find((it) => it.role === "user" && it.kind === "text"), injected = input ? injectedOf(input) : null;
   if (source?.kind === "supervision" || !source && injected?.state === "supervise") return "supervision";
-  // A relay carrying the owner's own quoted request is a directed request, not progress news.
-  if (source?.kind === "conversation") return input && hasOwnerRequestContext(input.text ?? "") ? undefined : "conversation";
+  if (source?.kind === "conversation") return "conversation";
   // Only a run delivered as "asked" (or one that ended quietly) is safe: unmarked may be the owner's reminder.
   if (source?.kind === "patrol" || source?.kind === "followup") return source.push === "asked" || quietScheduledRun(items, results) ? "patrol" : undefined;
   if (source?.kind === "scheduled_task") return "scheduled_task";

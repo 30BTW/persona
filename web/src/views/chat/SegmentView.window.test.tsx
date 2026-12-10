@@ -3,6 +3,8 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../../i18n";
+import * as api from "../../lib/api";
 import { emptyTaskIndex } from "../../lib/tasks";
 import { chatLines, type Segment } from "../../lib/turns";
 import type { Item } from "../../lib/types";
@@ -133,6 +135,7 @@ describe("deferred long-chat exchanges", () => {
     expect(host.querySelector("[data-segment-placeholder]")?.textContent).not.toContain(original);
 
     await act(async () => FakeIntersectionObserver.all[0]!.fire(true));
+    await act(async () => vi.dynamicImportSettled());
     const source = host.querySelector('[data-message-source="conversation"]');
     expect(source?.textContent).not.toContain(original);
     const disclosure = source?.querySelector<HTMLButtonElement>("button[aria-expanded]");
@@ -140,6 +143,60 @@ describe("deferred long-chat exchanges", () => {
     expect(source?.querySelector("[data-markdown]")).toBeNull();
     await act(async () => disclosure!.click());
     expect(source?.querySelector("[data-markdown]")?.textContent).toContain("Synthetic relay transport details");
+  });
+
+  it("uses a localized promoted Inbox source header and discloses its original on request", async () => {
+    await initI18n("zh-Hans");
+    const seg = segment();
+    const original = 'Inbox auto-forward fallback for task "Review" (todo-demo)\nCanonical URL: https://example.com/review';
+    seg.user = { ...seg.user!, id: "legacy-inbox-notice", text: original, source: { kind: "notice", title: "Task Review" }, promotedRelay: true };
+    await act(async () => draw(seg));
+    await act(async () => vi.dynamicImportSettled());
+    const source = host.querySelector('[data-message-source="notice"]');
+    const disclosure = source?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    expect(source?.textContent).toContain("已转交督办");
+    expect(source?.textContent).toContain("Review");
+    expect(source?.textContent).not.toContain("Task Review");
+    expect(source?.textContent).not.toContain("Canonical URL");
+    await act(async () => disclosure!.click());
+    expect(source?.querySelector("[data-markdown]")?.textContent).toContain("Canonical URL");
+    await act(async () => disclosure!.click());
+    expect(source?.textContent).not.toContain("Canonical URL");
+  });
+
+  it("discloses a promoted scheduled prompt and a promoted extension's original event", async () => {
+    const detail = "Fictional original source details.";
+    for (const [kind, injectedKind] of [["patrol", "followup"], ["extension", "extension_event"]]) {
+      const seg = segment();
+      seg.user = {
+        ...seg.user!, id: kind, source: { kind, title: "Release desk" }, promotedRelay: true,
+        injected: { kind: injectedKind, line: "Source summary", detail }, promptHidden: kind === "patrol",
+      };
+      await act(async () => draw(seg));
+      await act(async () => vi.dynamicImportSettled());
+      const source = host.querySelector(`[data-message-source="${kind}"]`);
+      expect(source?.textContent).not.toContain(detail);
+      await act(async () => source?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click());
+      expect(source?.querySelector("[data-markdown]")?.textContent).toContain(detail);
+    }
+  });
+
+  it("loads a shortened promoted source when the reader opens it", async () => {
+    const seg = segment();
+    const preview: Item = { id: "historical-notice", seq: 1, role: "user", kind: "text", text: "Source preview", full_size: 20_000 };
+    const load = vi.spyOn(api, "fullItem").mockResolvedValue({ ...preview, text: "The full historical source" });
+    try {
+      seg.user = { ...seg.user!, id: preview.id, text: preview.text!, source: { kind: "notice" }, rawInput: [preview], promotedRelay: true };
+      await act(async () => draw(seg));
+      await act(async () => vi.dynamicImportSettled());
+      const source = host.querySelector('[data-message-source="notice"]');
+      expect(load).not.toHaveBeenCalled();
+      await act(async () => source?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click());
+      expect(load).toHaveBeenCalledWith("m", "s", preview.id);
+      expect(source?.querySelector("[data-markdown]")?.textContent).toBe("The full historical source");
+    } finally {
+      load.mockRestore();
+    }
   });
 
   it("mounts the exact search target immediately and keeps it after reveal clears", async () => {

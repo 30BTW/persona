@@ -4,7 +4,8 @@ import { isChildSessionStep } from "./child-cards";
 import { fileName } from "./files";
 import { isNestedSubagentStep } from "./tasks";
 import { baseToolName } from "./tool-detail";
-import { canonicalMcpToolName, isPersonaTool, mcpServer } from "./turns";
+import { readPersonaToolCall } from "./persona-tool-call";
+import { isPersonaTool, mcpServer } from "./turns";
 import type { Item } from "./types";
 import type { ToolStep, WorkGroupNode, WorkNode } from "./work-groups";
 
@@ -95,9 +96,8 @@ function sourceKind(name: string, tool: string): Kind | undefined {
 
 /** A real tool's activity; internal prose only helps when short and in the interface language. */
 export function liveToolLabel(use: Item): string {
-  const name = canonicalMcpToolName(use.tool_name) ?? "";
+  const { name = "", input = {} } = readPersonaToolCall(use);
   const tool = baseToolName(name).toLowerCase();
-  const input = (use.tool_input ?? {}) as Input;
   const source = sourceKind(name, tool);
   if (source) return withTarget(source);
   if (READ.has(tool) || EDIT.has(tool) || WRITE.has(tool)) {

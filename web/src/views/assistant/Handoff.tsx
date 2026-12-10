@@ -14,6 +14,7 @@ import { stateName, waitName } from "../../lib/state-labels";
 import { taskSessionLookup, useStore, type State } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
 import type { BackgroundFoldCategory } from "../../lib/main-chat-fold";
+import { inboxForwardFallback } from "../../lib/message-source";
 import type { ChatLine } from "../../lib/turns";
 import type { Session } from "../../lib/types";
 import { cx, useNow } from "../../ui/atoms";
@@ -447,8 +448,23 @@ export function isInboxAutoForward(item: FeedItem): boolean {
   return text.startsWith("Inbox auto-forward (");
 }
 
+/** A promoted source already describes that fallback. Keep receipts without a matching task and Inbox event. */
+function withoutDuplicateInboxForwards(lines: readonly DisplayLine[]): readonly DisplayLine[] {
+  const represented = new Set<string>();
+  for (const row of lines) {
+    const user = row.kind === "chat" && row.line.kind === "segment" ? row.line.seg.user : undefined;
+    if (!user?.promotedRelay || user.source?.kind !== "notice") continue;
+    const fallback = inboxForwardFallback(user.text);
+    if (fallback?.eventId) represented.add(JSON.stringify([fallback.taskId, fallback.eventId]));
+  }
+  return represented.size ? lines.filter((row) => row.kind !== "feed" || !sentByPersona(row.item)
+    || field(row.item, "todo_forward_status") !== "fallback"
+    || !represented.has(JSON.stringify([row.item.ref, field(row.item, "inbox_item")]))) : lines;
+}
+
 /** Coalesces consecutive background fold rounds (bridging empty day dividers), plan/task cards, and inbox auto-forward notices. */
-export function groupAssistantLines(lines: readonly DisplayLine[]): GroupedDisplayLine[] {
+export function groupAssistantLines(input: readonly DisplayLine[]): GroupedDisplayLine[] {
+  const lines = withoutDuplicateInboxForwards(input);
   const out: GroupedDisplayLine[] = [];
   let i = 0;
   while (i < lines.length) {

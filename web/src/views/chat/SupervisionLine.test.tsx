@@ -126,8 +126,8 @@ describe("quiet supervision rendering", () => {
         root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope, collaborationRoles: true }}>
           <ChatLineView line={line} mid="fictional-machine" sid="fictional-chat" launcher="agy" assistant expandFold={async () => {}} />
         </ChatContext.Provider>);
-        await vi.dynamicImportSettled();
       });
+      await act(async () => { await vi.dynamicImportSettled(); });
       const card = host.querySelector("[data-role-activity-card]")!;
       const button = card.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
       expect(card.className).toContain("overflow-hidden rounded-card bg-surface shadow-card");

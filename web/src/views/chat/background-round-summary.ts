@@ -1,8 +1,9 @@
 import { replaceContextBlocks } from "../../lib/compatibility";
 import { receiptOf } from "../../lib/main-chat-fold";
-import { specificSourceTitle } from "../../lib/message-source";
+import { displaySourceTitle, specificSourceTitle } from "../../lib/message-source";
 import { plainMarkdown } from "../../lib/plain-markdown";
-import { supervisionTool, type ChatLine } from "../../lib/turns";
+import { readPersonaToolCall } from "../../lib/persona-tool-call";
+import type { ChatLine } from "../../lib/turns";
 import { parseSupervisionPrompt } from "./supervision-prompt";
 
 type ReviewVerdict = "accepted" | "rework" | "cancelled" | "needs_user" | "parked";
@@ -37,7 +38,7 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
   if (line.kind !== "supervision" || line.live) return undefined;
   const segments = line.lines.flatMap((child) => child.kind === "segment" ? [child.seg] : []).reverse();
   let reviewed: BackgroundSummary | undefined;
-  const sourceTitle = specificSourceTitle(line.source?.title);
+  const sourceTitle = displaySourceTitle(line.source);
   // Receipts for historical task_review calls typically contain an ID only. Resolve it from the round's canonical
   // supervision prompt, without showing the prompt's reasoning or accidentally borrowing a different task's title.
   const reviewTitle = (id: unknown): string | undefined => {
@@ -55,14 +56,13 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
   for (const segment of segments) {
     for (const step of segment.steps.toReversed()) {
       if (step.kind !== "tool" || step.result?.is_error) continue;
-      const name = supervisionTool(step.use.tool_name);
+      const { bareName: name, input: args } = readPersonaToolCall(step.use);
       if (name === "supervision_finish") {
         const receipt = receiptOf(step.result ?? step.use);
-        const text = summaryText(receipt?.summary) || summaryText(step.use.tool_input?.summary);
+        const text = summaryText(receipt?.summary) || summaryText(args?.summary);
         if (text) return { kind: "text", text };
       }
       if (name === "task_review" && step.result && !reviewed) {
-        const args = step.use.tool_input;
         const verdict = args?.verdict;
         if (!reviewVerdict(verdict)) continue;
         const receipt = receiptOf(step.result);

@@ -33,6 +33,13 @@ describe("summarizeBackgroundRound", () => {
     expect(summarizeBackgroundRound(round([segment({ steps })]))).toEqual(words("Earlier release checked"));
   });
 
+  it("uses the decoded arguments for a wrapped finish and accepted review", () => {
+    const finish = tool("persona_call", { name: "supervision_finish", arguments: { summary: "Release checked." } });
+    expect(summarizeBackgroundRound(round([segment({ steps: [finish] })]))).toEqual(words("Release checked."));
+    const review = tool("mcp_persona_persona_tool_call", { name: "task_review", arguments: { verdict: "accepted", task_title: "Release" } }, { text: "Recorded" });
+    expect(summarizeBackgroundRound(round([segment({ steps: [review] })]))).toEqual({ kind: "review", verdict: "accepted", title: "Release" });
+  });
+
   it("uses a successful review verdict and the matching title from the canonical supervision input", () => {
     // i18n-ignore: canonical supervision prompt wire fixture
     const prompt = [

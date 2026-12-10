@@ -10,6 +10,7 @@ import { openPanel, useReadOnlyFile, type Panel } from "../../lib/panel";
 import { getSession, useStore } from "../../lib/store";
 import { interactionAwaitsCall, resultIsApprovalDenied } from "../../lib/approval-wait";
 import { AwaitingMapContext } from "../../lib/awaiting-context";
+import { readPersonaToolCall } from "../../lib/persona-tool-call";
 import { taskBadge, type TaskIndex } from "../../lib/tasks";
 import { ownEntry, personaToolVerb, SUBJECT_KEYS, toolChip, toolDisplayName, toolLabel } from "../../lib/turns";
 import type { Item } from "../../lib/types";
@@ -120,8 +121,7 @@ export interface ActionPresentation {
 
 /** How a call reads in its row (cindy's describeToolUse + extractDisplayParam). */
 export function presentAction(use: Item): ActionPresentation {
-  const name = use.tool_name ?? "";
-  const inp = (use.tool_input ?? {}) as Record<string, unknown>;
+  const { name = "", input: inp = {} } = readPersonaToolCall(use);
   if (COMMAND_TOOLS.has(name)) {
     const cmd = commandOf(inp);
     return cmd
@@ -532,7 +532,7 @@ function ActionRowView({
   const input = open && (!detail || rawSummary)
     ? trace || (rawSummary && !command) ? JSON.stringify(use.tool_input ?? {}, null, 2) : inlineInput(use)
     : "";
-  const output = result && (trace || showsResult(name, result)) ? fullText : "";
+  const output = result && (trace || showsResult(readPersonaToolCall(use).name ?? "", result)) ? fullText : "";
   return (
     <div className="flex min-w-0 flex-col" data-action-row={name} data-tool-use={call} data-items={ids.join(" ")}>
       <button type="button" onClick={inPlace ? onToggle : openFile} onPointerEnter={structured ? preloadStepDetail : undefined} onFocus={structured ? preloadStepDetail : undefined} aria-expanded={inPlace ? open : undefined} aria-label={label || name} title={rowTitle} className={ROW}>

@@ -6,8 +6,8 @@
 
 import { t } from "../i18n";
 import { isChildSessionStep } from "./child-cards";
-import { PERSONA_SERVERS } from "./compatibility";
-import { canonicalMcpToolName, mcpServer, toolLabel, type Step } from "./turns";
+import { readPersonaToolCall } from "./persona-tool-call";
+import { toolLabel, type Step } from "./turns";
 import type { Item } from "./types";
 
 export type ToolStep = Extract<Step, { kind: "tool" }>;
@@ -56,10 +56,7 @@ const AGENT_TOOLS = new Set(["Task", "Agent"]);
 const PLAN_TOOLS = new Set(["TodoWrite"]);
 
 export function collaborationHandle(use: Item): string | undefined {
-  const args = use.tool_input;
-  const name = canonicalMcpToolName(use.tool_name) ?? "";
-  const server = mcpServer(name);
-  const tool = server && PERSONA_SERVERS.has(server) ? name.slice(5 + server.length + 2) : name;
+  const { bareName: tool, input: args } = readPersonaToolCall(use);
   if (tool === "task_spawn") return roleHandle(args?.tier) ?? "";
   if (tool === "agent_start") return roleHandle(args?.tier);
   if (tool === "task_plan" && Array.isArray(args?.tasks) && args.tasks.length === 1) {
@@ -454,7 +451,7 @@ export function actionSummary(g: WorkGroupNode): { text: string; icon: string | 
   for (const child of g.children) {
     if (child.kind !== "step" || child.step.kind !== "tool") continue;
     const use = child.step.use;
-    const name = use.tool_name ?? "";
+    const { name = "", input } = readPersonaToolCall(use);
     const kind = name === "Read" ? "read" : ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(name) ? "edit" : ["Bash", "exec_command", "shell", "PowerShell"].includes(name) ? "run" : ["Grep", "Glob", "WebSearch"].includes(name) ? "search" : name;
     let entry = kinds.get(kind);
     if (!entry) {
@@ -462,7 +459,7 @@ export function actionSummary(g: WorkGroupNode): { text: string; icon: string | 
       entry = { count: 0, paths: new Set(), icon: known ? (kind === "edit" ? "write" : kind === "run" ? "terminal" : kind) : "tool", ...(known ? { key: `lib-work-groups.actions_${kind}` } : { label: toolLabel(name) }) };
       kinds.set(kind, entry);
     }
-    const path = (use.tool_input as Record<string, unknown> | undefined)?.file_path;
+    const path = input?.file_path;
     if ((kind === "read" || kind === "edit") && typeof path === "string" && path) {
       if (entry.paths.has(path)) continue;
       entry.paths.add(path);

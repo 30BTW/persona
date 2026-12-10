@@ -102,9 +102,25 @@ export function specificSourceTitle(value: unknown): string | undefined {
   return title && !/^(persona|supervision|督办巡检|進捗チェック)$/iu.test(title) ? title : undefined; // i18n-ignore: generic persisted titles
 }
 
+export function displaySourceTitle(source: MessageSource | undefined): string | undefined {
+  // Older hubs prefix the task title in notices sent on the task's behalf.
+  const title = source?.title;
+  return specificSourceTitle(source?.kind === "notice" && typeof title === "string" ? title.trimStart().replace(/^Task\s+/, "") : title);
+}
+
+/** The fallback's hub-written header identifies the task. Only the envelope's first fields identify the Inbox event. */
+export function inboxForwardFallback(text: string): { taskId: string; eventId?: string } | undefined {
+  const header = /^Inbox auto-forward fallback for task ".*" \(([^\s()]+)\)(?:\r?\n|$)/.exec(text);
+  if (!header) return undefined;
+  const marker = "\n<persona-untrusted-inbox-event>";
+  const start = text.indexOf(marker, header[0].length - 1);
+  const eventId = start < 0 ? undefined : /^\r?\nsource: [^\r\n]+\r?\ninbox_item_id: (\S+)/.exec(text.slice(start + marker.length, start + marker.length + 512))?.[1];
+  return { taskId: header[1], eventId };
+}
+
 export function sourceLabel(source: MessageSource): string {
-  if (source.kind === "notice") return specificSourceTitle(source.title) ?? t("chat-lines.bg_cat_notice");
-  return specificSourceTitle(source.title) ?? t(`chat-messages.source_${["conversation", "patrol", "followup", "supervision", "scheduled_task", "extension"].includes(source.kind) ? source.kind : "other"}`);
+  return displaySourceTitle(source) ?? (source.kind === "notice" ? t("chat-lines.bg_cat_notice")
+    : t(`chat-messages.source_${["conversation", "patrol", "followup", "supervision", "scheduled_task", "extension"].includes(source.kind) ? source.kind : "other"}`));
 }
 
 /** Equal titles alone must not merge different originating conversations. */

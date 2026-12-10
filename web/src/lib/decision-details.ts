@@ -1,4 +1,5 @@
 import { isCommandPrompt } from "./command-prompt";
+import { readPersonaToolCall } from "./persona-tool-call";
 import type { Interaction, Item } from "./types";
 
 export function blockedDecisionSkip(ix: Interaction): "terminal" | "terminal_chat" | "permission" | "plan" | undefined {
@@ -9,9 +10,6 @@ export function blockedDecisionSkip(ix: Interaction): "terminal" | "terminal_cha
   }
   return undefined;
 }
-
-const isPersonaQuestion = (name: string | undefined): boolean => Boolean(name === "ask_user" || name?.endsWith("__ask_user"));
-const isQuestionTool = (name: string | undefined): boolean => isPersonaQuestion(name) || name === "AskUserQuestion" || name === "request_user_input";
 
 export function isConversationReplyCard(
   ix: Pick<Interaction, "kind" | "tool_name" | "tool_use_id" | "folded_as" | "folded_side" | "questions">,
@@ -66,9 +64,12 @@ export function decisionSource(ix: Interaction, items: readonly Item[], task: bo
     if (item.kind !== "tool_use") continue;
     if (ix.tool_use_id) {
       if (item.tool_use_id === ix.tool_use_id) break;
-    } else if (task) {
-      if (isQuestionTool(item.tool_name)) break;
-    } else if (question && isPersonaQuestion(item.tool_name) && firstQuestion(item.tool_input) === question) break;
+      continue;
+    }
+    const { name, bareName, input } = readPersonaToolCall(item);
+    const asksUser = bareName === "ask_user" || name?.endsWith("__ask_user");
+    if (task ? asksUser || name === "AskUserQuestion" || name === "request_user_input"
+      : question && asksUser && firstQuestion(input) === question) break;
   }
   if (call < Math.max(0, items.length - 400)) return undefined;
   for (let i = call - 1; i >= 0; i--) {
