@@ -133,29 +133,115 @@ func (s SecretRunSudo) GetsPassword() bool { return s.Calls == 1 && !s.WithoutSt
 // SecretRunSudoOf reads how command runs sudo.
 func SecretRunSudoOf(command string) SecretRunSudo {
 	var s SecretRunSudo
+	secretRunSudoScan(command, false, &s, 0)
+	return s
+}
+
+const secretRunMaxSubstDepth = 32
+
+type pipedGroup struct {
+	kind  byte // '(', '{', 'i' (if), 'l' (while/until/for)
+	piped bool
+}
+
+func secretRunSudoScan(command string, inheritedPiped bool, s *SecretRunSudo, depth int) {
+	if depth > secretRunMaxSubstDepth {
+		return
+	}
 	words := secretRunShellWords(command)
-	start, piped := true, false
+	var groups []pipedGroup
+	basePiped := inheritedPiped
+	start, piped := true, basePiped
+	pushGroup := func(kind byte) {
+		groups = append(groups, pipedGroup{kind: kind, piped: piped})
+		basePiped = piped
+	}
+	popGroup := func(kind byte) {
+		for k := len(groups) - 1; k >= 0; k-- {
+			if groups[k].kind == kind {
+				groups = groups[:k]
+				break
+			}
+		}
+		if len(groups) > 0 {
+			basePiped = groups[len(groups)-1].piped
+		} else {
+			basePiped = inheritedPiped
+		}
+		piped = basePiped
+	}
+	scanSubs := func(subs []string) {
+		for _, sub := range subs {
+			secretRunSudoScan(sub, piped, s, depth+1)
+		}
+	}
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		switch {
 		case w.redir:
 			if i+1 < len(words) && !words[i+1].op && !words[i+1].redir {
+				scanSubs(words[i+1].subs)
 				i++ // skip the redirection target without changing command-start or pipe state
 			}
 		case w.op:
-			start, piped = true, w.text == "|"
-		case !start:
-		case path.Base(w.text) == "sudo":
-			s.Calls++
-			s.WithoutStdin = s.WithoutStdin || !sudoReadsStdin(words[i+1:])
-			s.AfterPipe = s.AfterPipe || piped
-			start = false
-		case !w.quoted && secretRunCommandPrefix[w.text] || shellAssignment(w.text):
+			switch w.text {
+			case "(":
+				pushGroup('(')
+				start = true
+			case ")":
+				popGroup('(')
+				start = false
+			case "|":
+				start, piped = true, true
+			default:
+				start, piped = true, basePiped
+			}
 		default:
-			start = false
+			scanSubs(w.subs)
+			if !start {
+				continue
+			}
+			if !w.quoted {
+				switch w.text {
+				case "{":
+					pushGroup('{')
+					continue
+				case "}":
+					popGroup('{')
+					start = false
+					continue
+				case "if":
+					pushGroup('i')
+					continue
+				case "fi":
+					popGroup('i')
+					start = false
+					continue
+				case "while", "until":
+					pushGroup('l')
+					continue
+				case "for":
+					pushGroup('l')
+					start = false
+					continue
+				case "done":
+					popGroup('l')
+					start = false
+					continue
+				}
+			}
+			switch {
+			case path.Base(w.text) == "sudo":
+				s.Calls++
+				s.WithoutStdin = s.WithoutStdin || !sudoReadsStdin(words[i+1:])
+				s.AfterPipe = s.AfterPipe || piped
+				start = false
+			case !w.quoted && secretRunCommandPrefix[w.text] || w.assignable:
+			default:
+				start = false
+			}
 		}
 	}
-	return s
 }
 
 // secretRunCommandPrefix are the words after which a command still starts: reserved words and commands that run the
@@ -190,25 +276,35 @@ func isDigits(s string) bool {
 }
 
 // shellWord is a word of a one-line shell command: quotes removed (quoted when any part of it was quoted or escaped),
-// a command-separating operator (; & | && || ( ) `), or a redirection operator (< > >> >| >& <& <> << <<-).
+// a command-separating operator (; & | && || ( )), or a redirection operator (< > >> >| >& <& <> << <<-).
 type shellWord struct {
-	text   string
-	quoted bool
-	op     bool
-	redir  bool
+	text       string
+	quoted     bool
+	assignable bool
+	op         bool
+	redir      bool
+	subs       []string
 }
 
 // secretRunShellWords splits command into words and operators, well enough to find the sudo it calls.
 func secretRunShellWords(command string) []shellWord {
 	var out []shellWord
 	var cur strings.Builder
-	inWord, quoted := false, false
+	var subs []string
+	inWord, quoted, seenEq, quotedBeforeEq := false, false, false, false
 	flush := func() {
 		if inWord {
-			out = append(out, shellWord{text: cur.String(), quoted: quoted})
+			text := cur.String()
+			out = append(out, shellWord{
+				text:       text,
+				quoted:     quoted,
+				assignable: seenEq && !quotedBeforeEq && shellAssignment(text),
+				subs:       subs,
+			})
 		}
 		cur.Reset()
-		inWord, quoted = false, false
+		subs = nil
+		inWord, quoted, seenEq, quotedBeforeEq = false, false, false, false
 	}
 	for i := 0; i < len(command); i++ {
 		c := command[i]
@@ -216,10 +312,10 @@ func secretRunShellWords(command string) []shellWord {
 		case c == ' ' || c == '\t':
 			flush()
 		case c == '<' || c == '>':
-			if inWord && !quoted && isDigits(cur.String()) {
+			if inWord && !quoted && len(subs) == 0 && isDigits(cur.String()) {
 				// POSIX IO_NUMBER (e.g. 2>/dev/null, 2>&1) attaches to the redirection, not command args.
 				cur.Reset()
-				inWord = false
+				inWord, seenEq, quotedBeforeEq = false, false, false
 			} else {
 				flush()
 			}
@@ -239,13 +335,32 @@ func secretRunShellWords(command string) []shellWord {
 			flush()
 			out = append(out, shellWord{text: command[i : i+2], op: true})
 			i++
-		case strings.IndexByte(";&|()`", c) >= 0:
+		case strings.IndexByte(";&|()", c) >= 0:
 			flush()
 			out = append(out, shellWord{text: string(c), op: true})
+		case c == '$' && i+1 < len(command) && command[i+1] == '(':
+			inner, end := extractParenSubst(command, i+1)
+			subs = append(subs, inner)
+			inWord = true
+			if !seenEq {
+				quotedBeforeEq = true
+			}
+			i = end
+		case c == '`':
+			inner, end := extractBacktickSubst(command, i, false)
+			subs = append(subs, inner)
+			inWord = true
+			if !seenEq {
+				quotedBeforeEq = true
+			}
+			i = end
 		case c == '\\' && i+1 < len(command):
 			i++
 			cur.WriteByte(command[i])
 			inWord, quoted = true, true
+			if !seenEq {
+				quotedBeforeEq = true
+			}
 		case c == '\'':
 			end := strings.IndexByte(command[i+1:], '\'')
 			if end < 0 {
@@ -254,23 +369,128 @@ func secretRunShellWords(command string) []shellWord {
 			cur.WriteString(command[i+1 : i+1+end])
 			i += end + 1
 			inWord, quoted = true, true
+			if !seenEq {
+				quotedBeforeEq = true
+			}
 		case c == '"':
+			if !seenEq {
+				quotedBeforeEq = true
+			}
 			j := i + 1
-			for ; j < len(command) && command[j] != '"'; j++ {
-				if command[j] == '\\' && j+1 < len(command) {
+			for j < len(command) && command[j] != '"' {
+				switch {
+				case command[j] == '\\' && j+1 < len(command):
+					next := command[j+1]
+					if next == '$' || next == '`' || next == '"' || next == '\\' {
+						cur.WriteByte(next)
+					} else {
+						cur.WriteByte('\\')
+						cur.WriteByte(next)
+					}
+					j += 2
+				case command[j] == '$' && j+1 < len(command) && command[j+1] == '(':
+					inner, end := extractParenSubst(command, j+1)
+					subs = append(subs, inner)
+					j = end + 1
+				case command[j] == '`':
+					inner, end := extractBacktickSubst(command, j, true)
+					subs = append(subs, inner)
+					j = end + 1
+				default:
+					cur.WriteByte(command[j])
 					j++
 				}
 			}
-			cur.WriteString(command[i+1 : min(j, len(command))])
 			i = j
 			inWord, quoted = true, true
 		default:
+			if c == '=' && !seenEq {
+				seenEq = true
+			}
 			cur.WriteByte(c)
 			inWord = true
 		}
 	}
 	flush()
 	return out
+}
+
+// extractParenSubst extracts the inner command of $(...) starting at the opening '(' index, returning the inner text
+// and the index of the matching ')' (or the last byte of s if unclosed).
+func extractParenSubst(s string, open int) (string, int) {
+	depth := 1
+	for i := open + 1; i < len(s); {
+		switch s[i] {
+		case '\\':
+			i += 2
+		case '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return s[open+1:], len(s) - 1
+			}
+			i += end + 2
+		case '"':
+			i = scanDoubleQuotedEnd(s, i) + 1
+		case '`':
+			_, end := extractBacktickSubst(s, i, false)
+			i = end + 1
+		case '(':
+			depth++
+			i++
+		case ')':
+			depth--
+			if depth == 0 {
+				return s[open+1 : i], i
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return s[open+1:], len(s) - 1
+}
+
+// scanDoubleQuotedEnd returns the index of the closing '"' matching s[open], respecting backslash escapes and nested
+// command substitutions inside double quotes.
+func scanDoubleQuotedEnd(s string, open int) int {
+	for i := open + 1; i < len(s); {
+		switch {
+		case s[i] == '"':
+			return i
+		case s[i] == '\\':
+			i += 2
+		case s[i] == '$' && i+1 < len(s) && s[i+1] == '(':
+			_, end := extractParenSubst(s, i+1)
+			i = end + 1
+		case s[i] == '`':
+			_, end := extractBacktickSubst(s, i, true)
+			i = end + 1
+		default:
+			i++
+		}
+	}
+	return len(s) - 1
+}
+
+// extractBacktickSubst extracts and unescapes the inner command of `...` starting at the opening '`' index.
+func extractBacktickSubst(s string, open int, inDoubleQuotes bool) (string, int) {
+	var b strings.Builder
+	for i := open + 1; i < len(s); {
+		if s[i] == '`' {
+			return b.String(), i
+		}
+		if s[i] == '\\' && i+1 < len(s) {
+			next := s[i+1]
+			if next == '$' || next == '`' || next == '\\' || (inDoubleQuotes && next == '"') {
+				b.WriteByte(next)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String(), len(s) - 1
 }
 
 // sudoArgShort / sudoArgLong are sudo's options that take an argument: in a cluster of short options the rest of it
@@ -304,7 +524,7 @@ func sudoReadsStdin(words []shellWord) bool {
 		}
 		if strings.HasPrefix(w, "--") {
 			name, _, hasValue := strings.Cut(w, "=")
-			if name == "--stdin" {
+			if name == "--stdin" && !hasValue {
 				return true
 			}
 			if sudoArgLong[name] && !hasValue {
