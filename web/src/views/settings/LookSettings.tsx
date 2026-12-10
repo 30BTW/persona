@@ -1,7 +1,7 @@
 // Settings › Advanced › Appearance's "Theme color", "Font" and "Sidebar icons" (#13398), and General's "Text size"
 // (ui/look.ts; the app's ThemeColorPicker and StyleSettingsPage's "Text size"), plus General's "Recent chats in the
 // sidebar" (lib/sidebar-recent.ts). Moving the rows changed no component and no browser storage key.
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import { t } from "../../i18n";
 import { Button, cx } from "../../ui/atoms";
 import { pageToken } from "../../ui/extension-theme";
@@ -44,7 +44,7 @@ import { usePersona } from "../assistant/Persona";
 import { Segmented } from "../assistant/parts";
 import { SegmentedTrack } from "../../ui/Segmented";
 import { Slider } from "../../ui/Slider";
-import { AgentIconPreview, PhoneNavPreviews, SidebarIconPreviews } from "./AppearanceVisualPreviews";
+import { AgentIconPreview, PhoneNavPreviews, SidebarIconPreviews, TrayHeightPreview, WindowMaterialPreview } from "./AppearanceVisualPreviews";
 import { CompactRowHints, Row, settingsFieldClass, Switch } from "./SettingsParts";
 import { FONT_FALLBACKS, FONT_PRESETS, FONT_SERIF, fontFamily, quoteFont, setBrowserFonts, useFontSettings, validFontFamily, type FontChoice, type FontKind, type FontPreference } from "../../ui/font-preference";
 import { useFontAvailability } from "../../ui/font-availability";
@@ -134,6 +134,7 @@ export function TrayHeightRow() {
       <Row label={label} hint={t("ui-look.tray_height_hint")} wrapHint wrapLabel stackOnNarrow anchor="tray-height">
         <Segmented<TrayHeight> label={label} value={height} options={TRAY_HEIGHTS.map((v) => ({ v, label: `${v}%` }))} onChange={setTrayHeight} />
       </Row>
+      <TrayHeightPreview value={height} />
     </CompactRowHints.Provider>
   );
 }
@@ -397,34 +398,67 @@ function TonePreview({ scheme, tone, accent, selected }: { scheme: Scheme; tone:
   );
 }
 
+function AppearanceSliderRow({ anchor, hint, inactiveHint, label, ...slider }: {
+  anchor: string;
+  hint: string;
+  inactiveHint?: string;
+} & Omit<ComponentProps<typeof Slider>, "className" | "disabled">) {
+  const descriptionId = useId();
+  const description = inactiveHint ? <>{hint} <span className="mt-1 block text-ink-2">{inactiveHint}</span></> : hint;
+  return (
+    <Row
+      anchor={anchor}
+      label={label}
+      hint={description}
+      hintId={descriptionId}
+      indented
+      muted={Boolean(inactiveHint)}
+      wrapHint
+      wrapLabel
+      stackOnNarrow
+    >
+      <div
+        className="flex items-center gap-3"
+        role="group"
+        aria-label={label}
+        aria-describedby={inactiveHint ? descriptionId : undefined}
+        style={inactiveHint ? { "--accent": "var(--ink-3)" } as CSSProperties : undefined}
+      >
+        <Slider {...slider} label={label} className="w-36 sm:w-44 pointer-coarse:min-h-11" />
+        <span aria-hidden="true" className="w-9 text-right text-label font-medium tabular-nums text-ink-2">{slider.value}%</span>
+      </div>
+    </Row>
+  );
+}
+
 /** "Window style" (#16607): Default (opaque surfaces) or Liquid Glass (translucent frosted material + macOS vibrancy). */
 export function SurfaceStyleRow() {
   const style = useSurfaceStyle();
   const translucency = useGlassTranslucency();
-  const label = (v: SurfaceStyle) => (v === "liquid-glass" ? t("ui-look.surface_liquid_glass") : t("ui-look.surface_default"));
+  const label = t("ui-look.surface_style");
+  const options = SURFACE_STYLES.map((v) => ({
+    v,
+    label: t(v === "liquid-glass" ? "ui-look.surface_liquid_glass" : "ui-look.surface_default"),
+  }));
   return (
     <>
-      <Row label={t("ui-look.surface_style")} hint={t("ui-look.surface_style_hint")} wrapHint stackOnNarrow anchor="surface-style">
-        <Segmented<SurfaceStyle> label={t("ui-look.surface_style")} value={style} options={SURFACE_STYLES.map((v) => ({ v, label: label(v) }))} onChange={setSurfaceStyle} />
+      <Row label={label} hint={t("ui-look.surface_style_hint")} wrapHint wrapLabel stackOnNarrow anchor="surface-style">
+        <Segmented<SurfaceStyle> label={label} value={style} options={options} onChange={setSurfaceStyle} />
       </Row>
-      {style === "liquid-glass" && (
-        <Row label={t("ui-look.glass_translucency")} hint={t("ui-look.glass_translucency_hint")} wrapHint stackOnNarrow anchor="glass-translucency">
-          <div className="flex items-center gap-3">
-            <Slider
-              value={translucency}
-              min={0}
-              max={100}
-              step={5}
-              label={t("ui-look.glass_translucency")}
-              valueText={`${translucency}%`}
-              onInput={setGlassTranslucency}
-              onCommit={setGlassTranslucency}
-              className="w-36 sm:w-44"
-            />
-            <span className="w-9 text-right text-label font-medium tabular-nums text-ink-2">{translucency}%</span>
-          </div>
-        </Row>
-      )}
+      <AppearanceSliderRow
+        anchor="glass-translucency"
+        label={t("ui-look.glass_translucency")}
+        hint={t("ui-look.glass_translucency_hint")}
+        inactiveHint={style === "default" ? t("ui-look.glass_translucency_inactive") : undefined}
+        value={translucency}
+        min={0}
+        max={100}
+        step={5}
+        valueText={`${translucency}%`}
+        onInput={setGlassTranslucency}
+        onCommit={setGlassTranslucency}
+      />
+      <WindowMaterialPreview value={style} translucency={translucency} options={options} />
     </>
   );
 }
@@ -438,25 +472,22 @@ export function SidebarUsageRow() {
     v === "off" ? t("ui-look.sidebar_usage_off") : v === "always" ? t("ui-look.sidebar_usage_always") : t("ui-look.sidebar_usage_attention");
   return (
     <>
-      <Row label={t("ui-look.sidebar_usage")} hint={t("ui-look.sidebar_usage_hint")} wrapHint stackOnNarrow anchor="sidebar-usage">
+      <Row label={t("ui-look.sidebar_usage")} hint={t("ui-look.sidebar_usage_hint")} wrapHint wrapLabel stackOnNarrow anchor="sidebar-usage">
         <Segmented<SidebarUsageMode> label={t("ui-look.sidebar_usage")} value={mode} options={SIDEBAR_USAGE_MODES.map((v) => ({ v, label: label(v) }))} onChange={setSidebarUsageMode} />
       </Row>
-      <Row label={t("ui-look.sidebar_usage_alert")} hint={t("ui-look.sidebar_usage_alert_hint")} wrapHint stackOnNarrow anchor="sidebar-usage-alert">
-        <div className="flex items-center gap-3">
-          <Slider
-            value={alertAt}
-            min={USAGE_ALERT_MIN}
-            max={USAGE_ALERT_MAX}
-            step={USAGE_ALERT_STEP}
-            label={t("ui-look.sidebar_usage_alert")}
-            valueText={t("ui-look.sidebar_usage_alert_value", { percent: alertAt })}
-            onInput={setUsageAlertAt}
-            onCommit={() => undefined /* stored as it moves: a late commit would undo another tab's newer choice */}
-            className="w-36 sm:w-44"
-          />
-          <span className="w-9 text-right text-label font-medium tabular-nums text-ink-2">{alertAt}%</span>
-        </div>
-      </Row>
+      <AppearanceSliderRow
+        anchor="sidebar-usage-alert"
+        label={t("ui-look.sidebar_usage_alert")}
+        hint={t("ui-look.sidebar_usage_alert_hint")}
+        inactiveHint={mode === "off" ? t("ui-look.sidebar_usage_alert_inactive") : undefined}
+        value={alertAt}
+        min={USAGE_ALERT_MIN}
+        max={USAGE_ALERT_MAX}
+        step={USAGE_ALERT_STEP}
+        valueText={t("ui-look.sidebar_usage_alert_value", { percent: alertAt })}
+        onInput={setUsageAlertAt}
+        onCommit={() => undefined /* stored as it moves: a late commit would undo another tab's newer choice */}
+      />
     </>
   );
 }

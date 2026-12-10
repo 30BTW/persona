@@ -296,25 +296,26 @@ describe("Window style & glass translucency controls", () => {
     applyLook();
   });
 
-  it("hides the translucency slider under Default and shows + updates it under Liquid Glass", async () => {
-    expect(host.querySelector('input[type="range"]')).toBeNull();
+  it("keeps a saved translucency ready under Default and applies it when Frosted Glass is selected", async () => {
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(slider.value).toBe("75");
+    expect(slider.step).toBe("5");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "90");
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(slider.value).toBe("90");
+    expect(document.documentElement.style.getPropertyValue("--glass-t")).toBe("");
+
     const liquidGlassBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === t("ui-look.surface_liquid_glass"))!;
     await act(async () => liquidGlassBtn.click());
-
-    const slider = host.querySelector<HTMLInputElement>('input[type="range"]');
-    expect(slider).not.toBeNull();
-    expect(slider!.value).toBe("75");
-    expect(slider!.step).toBe("5");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider!, "90");
-      slider!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
     expect(document.documentElement.style.getPropertyValue("--glass-t")).toBe("0.90");
-    expect(host.textContent).toContain("90%");
 
     const defaultBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === t("ui-look.surface_default"))!;
     await act(async () => defaultBtn.click());
-    expect(host.querySelector('input[type="range"]')).toBeNull();
+    expect(host.querySelector('input[type="range"]')).toBe(slider);
+    expect(slider.value).toBe("90");
+    expect(document.documentElement.style.getPropertyValue("--glass-t")).toBe("");
   });
 });
 

@@ -5,7 +5,9 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { PHONE_NAV_KEY, setPhoneNavMode } from "../../lib/phone-nav";
 import { setSidebarIconMode } from "../../lib/sidebar-icons";
+import { SIDEBAR_USAGE_ALERT_KEY } from "../../lib/sidebar-usage";
 import { avatarParts } from "../../ui/CodingAgentAvatar";
+import { GLASS_TRANSLUCENCY_KEY, SURFACE_STYLE_KEY, TRAY_HEIGHT_KEY } from "../../ui/look";
 import { AppearancePage } from "../settings-v2/AppearancePage";
 import { CompactRowHints } from "./SettingsParts";
 
@@ -119,6 +121,81 @@ it.each([
   act(() => second.click());
   act(reset);
   expect(selection()).toEqual([["true", 0], ["false", -1]]);
+});
+
+function moveSlider(input: HTMLInputElement, value: number) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(value));
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it("compares both window materials and updates only the glass sample while adjusting translucency", () => {
+  const samples = preview("surface-style");
+  const windows = () => [...samples.querySelectorAll<HTMLElement>("[data-material-translucency]")].map((sample) => sample.dataset.materialTranslucency);
+  const [classic, glass] = host.querySelectorAll<HTMLButtonElement>(`${row("surface-style")} [role="radio"]`);
+  const slider = find<HTMLInputElement>(`${row("glass-translucency")} input`);
+  const controls = find(`${row("glass-translucency")} [role="group"]`);
+
+  expect(find('[data-selected="true"]', samples).textContent).toBe(t("ui-look.surface_default"));
+  expect(windows()).toEqual(["0", "75"]);
+  expect(slider.disabled).toBe(false);
+  expect(document.getElementById(controls.getAttribute("aria-describedby")!)?.textContent).toContain(t("ui-look.glass_translucency_inactive"));
+
+  act(() => moveSlider(slider, 45));
+  expect(windows()).toEqual(["0", "45"]);
+  expect(localStorage.getItem(GLASS_TRANSLUCENCY_KEY)).toBe("45");
+  expect(localStorage.getItem(SURFACE_STYLE_KEY)).toBeNull();
+
+  act(() => glass.click());
+  expect(find('[data-selected="true"]', samples).textContent).toBe(t("ui-look.surface_liquid_glass"));
+  expect(controls.hasAttribute("aria-describedby")).toBe(false);
+  act(() => moveSlider(slider, 95));
+  expect(windows()).toEqual(["0", "95"]);
+
+  act(() => classic.click());
+  expect(find('[data-selected="true"]', samples).textContent).toBe(t("ui-look.surface_default"));
+  expect(slider.value).toBe("95");
+});
+
+it("draws all five task panel heights and highlights the choice made with the keyboard", () => {
+  const samples = preview("tray-height");
+  const panels = [...samples.querySelectorAll<HTMLElement>("[data-preview-tray-height]")];
+  expect(panels.map((panel) => panel.style.height)).toEqual(["50%", "60%", "70%", "80%", "90%"]);
+  expect(find('[data-selected="true"]', samples).textContent).toBe("70%");
+
+  const active = find<HTMLButtonElement>(`${row("tray-height")} [aria-checked="true"]`);
+  act(() => active.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+
+  expect(document.activeElement?.textContent).toBe("80%");
+  expect(find('[data-selected="true"]', samples).textContent).toBe("80%");
+  expect(localStorage.getItem(TRAY_HEIGHT_KEY)).toBe("80");
+});
+
+it("explains the sidebar quota prerequisite while keeping the alert level editable", () => {
+  const [off, whenLow, always] = host.querySelectorAll<HTMLButtonElement>(`${row("sidebar-usage")} [role="radio"]`);
+  const slider = find<HTMLInputElement>(`${row("sidebar-usage-alert")} input`);
+  const controls = find(`${row("sidebar-usage-alert")} [role="group"]`);
+  expect(controls.hasAttribute("aria-describedby")).toBe(false);
+
+  act(() => off.click());
+  const reason = document.getElementById(controls.getAttribute("aria-describedby")!);
+  expect(reason?.textContent).toContain(t("ui-look.sidebar_usage_alert_inactive"));
+  expect(reason?.closest("[data-row-hint]")?.hasAttribute("data-compact-hint")).toBe(false);
+  expect(controls.style.getPropertyValue("--accent")).toBe("var(--ink-3)");
+  expect(slider.disabled).toBe(false);
+
+  act(() => moveSlider(slider, 35));
+  expect(localStorage.getItem(SIDEBAR_USAGE_ALERT_KEY)).toBe("35");
+  expect(slider.getAttribute("aria-valuetext")).toBe(t("ui-look.sidebar_usage_alert_value", { percent: 35 }));
+
+  act(() => whenLow.click());
+  expect(slider.value).toBe("35");
+  expect(controls.hasAttribute("aria-describedby")).toBe(false);
+  expect(controls.style.getPropertyValue("--accent")).toBe("");
+
+  act(() => off.click());
+  act(() => always.click());
+  expect(slider.value).toBe("35");
+  expect(controls.hasAttribute("aria-describedby")).toBe(false);
 });
 
 it("keeps the appearance hints readable even in the compact Settings shell", () => {
