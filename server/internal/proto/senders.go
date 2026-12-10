@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // MethodSessionsSenders asks a node which of its sessions sent some lines into its Agents (#22324): owner_messages
@@ -18,7 +19,9 @@ const MethodSessionsSenders = "sessions.senders"
 // in the SenderLookback before the line arrived (only before: an Agent often copies the owner's words into a report
 // afterwards) and carries one of the line's runs of SenderWindowRunes runes, whitespace taken out (a shell may have
 // quoted or wrapped them). A line shorter than a run is matched whole, only within SenderShortLookback: sends arrive
-// within seconds, and a short line is in many calls. One under SenderShortMinRunes ("ok") is never matched.
+// within seconds, and a short line is in many calls. One under SenderShortMinRunes ("ok") has no runs: its words are in
+// too many calls to tell a sender by them alone, so it is matched whole only against a call that may have gone to its
+// own session (ShortSenderQueryFor, #28730).
 const (
 	SenderLookback      = 30 * time.Minute
 	SenderShortLookback = 2 * time.Minute
@@ -64,6 +67,33 @@ func SenderQueryFor(key string, at time.Time, session, pane, words string) (Send
 	return SenderQuery{Key: key, At: at, Session: session, Pane: pane, Windows: windows, Lookback: int(lookback / time.Second)}, true
 }
 
+// ShortSenderQueryFor is the query for a line under SenderShortMinRunes, which SenderQueryFor gives none (#28730): an
+// owner's "ok" or one-character approval. Its whole words, without whitespace, within SenderShortLookback, with
+// Delivered set: such words are in many calls, so only a call that may have gone to session counts. False for a line
+// SenderQueryFor has a query for, and for one with no words.
+func ShortSenderQueryFor(key string, at time.Time, session, pane, words string) (SenderQuery, bool) {
+	squashed := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, words)
+	if n := utf8.RuneCountInString(squashed); n == 0 || n >= SenderShortMinRunes {
+		return SenderQuery{}, false
+	}
+	return SenderQuery{Key: key, At: at, Session: session, Pane: pane, Windows: []string{squashed},
+		Lookback: int(SenderShortLookback / time.Second), Delivered: true}, true
+}
+
+// LineSenderQueryFor is the query a typed line's sender is looked for by whatever its length: SenderQueryFor's, or
+// ShortSenderQueryFor's for a line too short for runs. False only for a line with no words.
+func LineSenderQueryFor(key string, at time.Time, session, pane, words string) (SenderQuery, bool) {
+	if q, ok := SenderQueryFor(key, at, session, pane, words); ok {
+		return q, true
+	}
+	return ShortSenderQueryFor(key, at, session, pane, words)
+}
+
 // SendersMaxLines and SendersMaxWindows bound one request.
 const (
 	SendersMaxLines   = 5000
@@ -85,6 +115,11 @@ type SenderQuery struct {
 	Pane     string    `json:"pane,omitempty"`
 	Windows  []string  `json:"windows"`
 	Lookback int       `json:"lookback_s"`
+	// Delivered: a line too short for runs (ShortSenderQueryFor). Only a call that may have gone to Session counts: not
+	// one aimed at another herdr pane than Pane, nor an agent_send naming another session by its id. An older node
+	// ignores it and counts any call carrying the words, so a short line may be taken for an Agent's, never the
+	// other way round.
+	Delivered bool `json:"delivered,omitempty"`
 }
 
 // Valid: within the bounds, each line with a key, a time, a positive lookback and one to SendersMaxWindows runs.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -153,5 +154,51 @@ func TestNodeConfigureCallAsksOnlyANodeThatCan(t *testing.T) {
 	var none ownerwords.Words
 	if _, ok := none.NodeConfigureCall("mac-1", nodes); ok {
 		t.Fatal("a manager with no queue asked for the lines")
+	}
+}
+
+// The owner's short replies (#28730): a node that looked a line under six runes up and found no sender sends it
+// searched through, and the manager keeps it like a longer one. On the assistant's computer it is asked about whole,
+// delivered only, so an "ok" the main chat sent with agent_send is still left out; an older node's short line, never
+// looked up, stays unverified and is not kept.
+func TestNodeLinesKeepTheOwnersShortReplies(t *testing.T) {
+	st := &ownerwordstest.Store{}
+	var asked []proto.SenderQuery
+	host := &callingHost{Host: ownerwordstest.Host{Database: st, Log: t.Logf}, call: func(device, method string, params, out any) error {
+		asked = append(asked, params.(proto.SendersRequest).Lines...)
+		res := out.(*proto.SendersResult)
+		res.Stats.Complete = true
+		res.Senders = []proto.SenderMatch{{Key: "i4", Session: "main", Tool: "mcp__persona__agent_send"}}
+		return nil
+	}}
+	at := time.Date(2026, 12, 10, 8, 20, 9, 0, time.UTC)
+	line := func(item, text string, search assistantwire.OwnerLineSearch) assistantwire.OwnerLine {
+		return assistantwire.OwnerLine{SessionID: "agent-1", Item: assistantwire.TranscriptItemID(item), At: at, Text: text,
+			TypedTurn: true, Search: search}
+	}
+	req, _ := json.Marshal(assistantwire.OwnerLinesRequest{Lines: []assistantwire.OwnerLine{
+		line("i1", "合", assistantwire.OwnerLineSearchComplete),
+		line("i2", "ok", assistantwire.OwnerLineSearchComplete),
+		line("i3", "开始", assistantwire.OwnerLineSearchComplete),
+		line("i4", "ok", assistantwire.OwnerLineSearchComplete), // the main chat sent it (found on the assistant's computer)
+		line("i5", "行", ""), // an older node: not looked up
+	}})
+	if out, err := ownerwords.New(host).NodeLines(context.Background(), "mac-1", "hub", req, nil); err != nil || out.Taken != 5 {
+		t.Fatalf("taken %+v, %v; want all 5", out, err)
+	}
+	var kept []string
+	for _, r := range st.Rows() {
+		kept = append(kept, r.ItemID+" "+r.Text)
+	}
+	if want := []string{"i1 合", "i2 ok", "i3 开始"}; !slices.Equal(kept, want) {
+		t.Fatalf("kept %q, want %q", kept, want)
+	}
+	if len(asked) != 4 {
+		t.Fatalf("asked the assistant's computer about %d lines, want the 4 typed ones", len(asked))
+	}
+	for _, q := range asked {
+		if !q.Delivered || len(q.Windows) != 1 || q.Lookback != int(proto.SenderShortLookback/time.Second) {
+			t.Fatalf("a short line's query %+v, want its whole words, delivered only, within the short lookback", q)
+		}
 	}
 }

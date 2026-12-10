@@ -116,6 +116,7 @@ the node answers from the sending tool calls in the transcripts on its disk (its
 | New manager and older node | The node answers `unknown method`: that computer's lines with no sender are `unverified`, never counted as the owner's; the lines other evidence settles keep their source. |
 | Older manager and new node | The method is never called. |
 | Timeout, a search stopped at its deadline, another error | As an older node for that computer's lines, and the computer is named under `incomplete`. |
+| A line under six runes asked with `delivered` (#28730), and a node before it | The node ignores the field and counts every call in the short lookback carrying the words: a short line may be taken for an Agent's, never the other way round. A node before it does not look its own short lines up either, so the manager judges them `unverified` and keeps none until that node is updated. |
 
 ### Sessions started by Persona
 

@@ -52,7 +52,7 @@ const (
 	sendersWriteKeep = time.Hour           // a write older than this is not kept on disk: sends follow their file within minutes
 	sendersSeekLeast = 1 << 20             // a file smaller than this is read whole
 	sendersProbeMax  = 16 << 20            // bytes one timestamp probe reads at most
-	sendersCacheVer  = 3                   // 2: wrapper scripts count as sends (#25394); 3: and a file passed to one (#28461)
+	sendersCacheVer  = 4                   // 2: wrapper scripts count as sends (#25394); 3: and a file passed to one (#28461); 4: the session an agent_send names (#28730)
 )
 
 // sendersCacheFile is where the sending calls are kept, under the node's directory: a rebuildable cache.
@@ -82,13 +82,15 @@ type senderFile struct {
 	Writes  []senderWrite `json:"writes,omitempty"`
 }
 
-// senderCall is one call that sent words somewhere: when, with which tool, aimed at which pane, and its words (and
-// those of the file it read them from) without whitespace; a second form without shell escapes follows a NUL when it
-// differs. session is its file's, set when a query gathers it.
+// senderCall is one call that sent words somewhere: when, with which tool, aimed at which pane (or, for an agent_send,
+// which session: To, its session_id as written), and its words (and those of the file it read them from) without
+// whitespace; a second form without shell escapes follows a NUL when it differs. session is its file's, set when a
+// query gathers it.
 type senderCall struct {
 	At      time.Time `json:"at"`
 	Tool    string    `json:"tool"`
 	Pane    string    `json:"pane,omitempty"`
+	To      string    `json:"to,omitempty"`
 	Words   string    `json:"words"`
 	session string
 }
@@ -237,14 +239,15 @@ func (x *senderIndex) query(ctx context.Context, req proto.SendersRequest, roots
 }
 
 // senderFor is the latest call of another session in l's lookback carrying one of its runs: one aimed at l's pane
-// when l names it and there is one, else the latest of them.
+// when l names it and there is one, else the latest of them. For a line too short for runs (l.Delivered) a call that
+// went elsewhere (sentElsewhere) does not count.
 func senderFor(calls []senderCall, l proto.SenderQuery) (senderCall, bool) {
 	from := l.At.Add(-time.Duration(l.Lookback) * time.Second)
 	hi := sort.Search(len(calls), func(i int) bool { return calls[i].At.After(l.At) })
 	var latest *senderCall
 	for i := hi - 1; i >= 0 && !calls[i].At.Before(from); i-- {
 		c := &calls[i]
-		if c.session == l.Session || !senderCarries(c.Words, l.Windows) {
+		if c.session == l.Session || !senderCarries(c.Words, l.Windows) || l.Delivered && sentElsewhere(*c, l) {
 			continue
 		}
 		if l.Pane == "" || c.Pane == l.Pane {
@@ -258,6 +261,26 @@ func senderFor(calls []senderCall, l proto.SenderQuery) (senderCall, bool) {
 		return *latest, true
 	}
 	return senderCall{}, false
+}
+
+var (
+	// senderHerdrPaneRe is a herdr pane id (w6:p2, the form a session's PaneID has under herdr); senderSessionIDRe a
+	// session id or its first characters (agent_send takes at least six).
+	senderHerdrPaneRe = lazyre.New(`^w[0-9A-Za-z]+:p[0-9A-Za-z]+$`)
+	senderSessionIDRe = lazyre.New(`^[0-9a-f][0-9a-f-]{5,}$`)
+)
+
+// sentElsewhere: c was aimed at another session than l's, as far as its target can be read (#28730). An owner's "ok"
+// is in many calls, so for such a line only a call that may have gone to its session counts: not an agent_send naming
+// another session by its id, nor a herdr call aimed at another herdr pane than the line's. A target the matcher cannot
+// read (a variable, a wrapper script, a tmux target, an agent's alias, a line whose pane is not known) may be the
+// line's own: that call still counts.
+func sentElsewhere(c senderCall, l proto.SenderQuery) bool {
+	if c.To != "" && senderSessionIDRe.Regexp().MatchString(c.To) {
+		return !strings.HasPrefix(l.Session, c.To)
+	}
+	re := senderHerdrPaneRe.Regexp()
+	return c.Pane != "" && l.Pane != "" && c.Pane != l.Pane && re.MatchString(c.Pane) && re.MatchString(l.Pane)
 }
 
 func senderCarries(words string, windows []string) bool {
@@ -693,7 +716,12 @@ func (f *senderFile) call(at time.Time, tool string, input json.RawMessage) {
 			plain += "\x00" + alt
 		}
 	}
-	f.Calls = append(f.Calls, senderCall{At: at, Tool: tool, Pane: pane, Words: plain})
+	to := ""
+	if m, ok := v.(map[string]any); ok && agentSend {
+		to, _ = m["session_id"].(string)
+		to = strings.TrimSpace(to)
+	}
+	f.Calls = append(f.Calls, senderCall{At: at, Tool: tool, Pane: pane, To: to, Words: plain})
 }
 
 // senderScriptRe finds the shell scripts a command runs: a path ending in .sh, run by a shell or by itself.

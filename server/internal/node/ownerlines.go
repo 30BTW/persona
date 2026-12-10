@@ -44,7 +44,8 @@ import (
 // itself has about its sender (ownerMarks) and, for a line Persona's send route wrote, the client_msg_id the node's
 // echo ties it to. A typed line with none of these is looked up with the node's one sender matcher (findSenders,
 // senders.go, #22324): the session whose tool call carried its words just before it. The query holds only the runs of
-// the line's words the matcher compares (proto.SenderQueryFor, from the text before masking), and only until the line
+// the line's words the matcher compares (proto.LineSenderQueryFor, from the text before masking; a line under six runes,
+// an owner's "ok", whole, against the calls that may have gone to its session, #28730), and only until the line
 // is resolved; a search that could not read everything (Stats.Complete false) is asked again the next round, up to
 // ownerLinesSearchTries rounds, after which the line goes marked incomplete. It judges nothing: the manager decides with
 // the owner_messages rule.
@@ -413,7 +414,7 @@ func (r *ownerLineReport) queueHeld(round *ownerRound, now time.Time) {
 		r.state.Copies[key] = now
 		e := ownerQueued{Line: r.line(h)}
 		if round.senders != nil && ownerNeedsSender(e.Line) {
-			if q, ok := proto.SenderQueryFor(ownerQueryKey(e.Line), h.item.TS, h.row.session, h.row.pane, h.item.Text); ok {
+			if q, ok := proto.LineSenderQueryFor(ownerQueryKey(e.Line), h.item.TS, h.row.session, h.row.pane, h.item.Text); ok {
 				e.Query = &q
 			}
 		}

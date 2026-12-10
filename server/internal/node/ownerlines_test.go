@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -508,5 +509,72 @@ func TestOwnerLinesAskAgainWhileTheSearchIsIncomplete(t *testing.T) {
 	got := f.all()
 	if len(got) != 2 || got[1].Item != "u2#0" || got[1].Search != assistantwire.OwnerLineSearchIncomplete || got[1].Sender != nil {
 		t.Fatalf("taken %+v, want u2 marked incomplete", got)
+	}
+}
+
+// olTyped is a line the owner typed, as Claude Code writes it (the fields of a real typed turn, its ids made up).
+func olTyped(uuid string, at time.Time, text string) string {
+	b, _ := json.Marshal(map[string]any{"parentUuid": "parent-" + uuid, "isSidechain": false, "promptId": "prompt-" + uuid,
+		"type": "user", "message": map[string]any{"role": "user", "content": text}, "uuid": uuid,
+		"timestamp": at.Format(time.RFC3339Nano), "permissionMode": "bypassPermissions", "origin": map[string]any{"kind": "human"},
+		"promptSource": "typed", "turnOrigin": "human", "userType": "external", "entrypoint": "cli", "cwd": "/code/bbbb",
+		"sessionId": olReceiver, "version": "2.1.321"})
+	return string(b)
+}
+
+// The owner's short replies (#28730): "合", "ok" and "开始", typed into an Agent's session, were read and sent with no
+// sender search, so the manager judged every one unverified and kept none. Now each is looked up whole with the
+// node's real matcher, against the calls that may have gone to its session: a lane's message carrying the same words
+// to another pane leaves them the owner's, while an "ok" the assistant's main chat sent this session with agent_send
+// a second before it arrived is that chat's. The manager's rule (source.ReportedLine) keeps the owner's three.
+func TestOwnerLinesLookUpTheOwnersShortReplies(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	projects := filepath.Join(f.dir, "projects")
+	roots := senderRoots{claude: []string{projects}}
+	var x senderIndex
+	var asked []proto.SenderQuery
+	f.senders = func(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult {
+		asked = append(asked, lines...)
+		return x.query(ctx, proto.SendersRequest{Lines: lines}, roots, f.clock)
+	}
+	f.round()
+	t1 := f.clock.Add(time.Second)
+	sendersWrite(t, filepath.Join(projects, "-code-lane", "lane-a.jsonl"),
+		claudeToolLine(t, t1.Add(-20*time.Second), "/code/lane", "Bash", map[string]any{"command": "herdr agent prompt w1:pz '合入后回我一句 ok，再开始下一项'"}))
+	sendersWrite(t, filepath.Join(projects, "-code-main", "main.jsonl"),
+		claudeToolLine(t, t1.Add(39*time.Second), "/code/main", "mcp__persona__agent_send", map[string]any{"session_id": olReceiver, "text": "ok"}))
+	f.append(olReceiver,
+		olTyped("u1", t1, "合"),
+		olTyped("u2", t1.Add(10*time.Second), "ok"),
+		olTyped("u3", t1.Add(20*time.Second), "开始"),
+		olTyped("u4", t1.Add(40*time.Second), "ok"))
+	f.clock = t1.Add(41 * time.Second)
+	f.round() // read and held
+	f.round() // queued and looked up
+	f.clock = f.clock.Add(ownerLinesSettleAfter)
+	f.round()
+	got := map[string]assistantwire.OwnerLine{}
+	for _, l := range f.all() {
+		got[string(l.Item)] = l
+	}
+	if len(got) != 4 {
+		t.Fatalf("taken %+v, want the 4 lines", f.all())
+	}
+	for item, want := range map[string]string{"u1#0": "owner_typed", "u2#0": "owner_typed", "u3#0": "owner_typed", "u4#0": "agent"} {
+		l := got[item]
+		if !l.TypedTurn || l.Search != assistantwire.OwnerLineSearchComplete {
+			t.Errorf("%s (%q): typed %v, search %q; want a typed turn, searched through", item, l.Text, l.TypedTurn, l.Search)
+		}
+		if src, why, skip := source.ReportedLine(l); skip || src != want {
+			t.Errorf("%s (%q): the manager judges it %q (%s), want %q", item, l.Text, src, why, want)
+		}
+	}
+	if s := got["u4#0"].Sender; s == nil || s.Session != "main" || s.Tool != "mcp__persona__agent_send" || s.DelayMS != 1000 {
+		t.Errorf("the agent_send's ok: sender %+v, want the main chat's agent_send a second before", s)
+	}
+	for _, q := range asked {
+		if !q.Delivered || len(q.Windows) != 1 || q.Lookback != int(proto.SenderShortLookback/time.Second) || q.Pane != "w1:pb" {
+			t.Fatalf("a short line's query %+v, want its whole words, delivered only, within the short lookback, with its pane", q)
+		}
 	}
 }

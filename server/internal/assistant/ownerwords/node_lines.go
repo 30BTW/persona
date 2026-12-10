@@ -93,12 +93,13 @@ func (w Words) NodeLines(ctx context.Context, machine, assistantMachine string, 
 }
 
 // sentFrom asks the assistant's computer which of lines one of its sessions sent (by their items), and whether it
-// searched through; a line too short to tell by its words is no one's. Nothing to ask (no line, or the lines arrived on
-// the assistant's own computer, whose node looked already) is searched; a host or node that cannot be asked is not.
+// searched through; a line under six runes is asked about whole, counting only the calls that may have gone to its
+// session (proto.LineSenderQueryFor, #28730). Nothing to ask (no line, or the lines arrived on the assistant's own
+// computer, whose node looked already) is searched; a host or node that cannot be asked is not.
 func (w Words) sentFrom(ctx context.Context, machine, assistantMachine string, lines []assistantwire.OwnerLine) (map[string]bool, bool) {
 	var qs []proto.SenderQuery
 	for _, l := range lines {
-		if q, ok := proto.SenderQueryFor(string(l.Item), l.At, l.SessionID.String(), "", l.Text); ok {
+		if q, ok := proto.LineSenderQueryFor(string(l.Item), l.At, l.SessionID.String(), "", l.Text); ok {
 			qs = append(qs, q)
 		}
 	}
