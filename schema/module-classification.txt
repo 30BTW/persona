@@ -519,6 +519,7 @@ go server/internal/sessionlist core
 go server/internal/sessionorigin core
 go server/internal/sessionsearch core
 go server/internal/settingscatalog core
+go server/internal/settingshape core
 go server/internal/shareproof core
 go server/internal/shareproxy core
 go server/internal/shellcmd core
