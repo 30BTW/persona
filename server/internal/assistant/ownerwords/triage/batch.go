@@ -44,7 +44,8 @@ const (
 	latestMax  = 200
 	exampleMax = 300
 	modelMax   = 200 // owner_utterances' triage_model
-	// maxTokens is the room for one batch's answer (asked again with twice the room once when it is cut off).
+	// maxTokens is the room for one batch's answer (asked again with twice the room and thinking off once when it is
+	// cut off).
 	maxTokens = 4096
 	// The ids a batch gives its lines, lanes and tasks: "m" and the line's id, "s" and a number, "t" and a number. A
 	// task's own id is 20 characters of hex the model miscopied (#24292); a short one it writes back as given.
@@ -375,6 +376,12 @@ func count(r *modapi.OwnerUtteranceTriageReport, rec sortingadapt.Record) {
 // ask asks j's model once (twice when the answer is cut off), its answer held to schema where the model's protocol
 // enforces one (ai.Request.Schema), and is the JSON object it answered ("" for none) and the model's name. Only a
 // failed call is an error: an answer that holds no object is an answer that does not hold.
+//
+// The first ask keeps the connection's effort, as a long-reasoning use does (docs/lessons/assistant.md, #17207). The
+// one ask after an answer cut off has twice the room and thinking off (ai.Request.DisableThinking): a thinking model
+// behind a gateway spent all of 4096 and then 8192 tokens on thinking and wrote no answer in 42 calls out of 42, and
+// with thinking off answered a batch of 20 lines in seconds (#28731). More room alone does not stop a model that
+// thinks until the room runs out.
 func ask(ctx context.Context, j judge, system, user string, schema *ai.Schema) (string, string, error) {
 	req := ai.Request{System: system, Messages: []ai.Message{{Role: ai.RoleUser, Content: user}}, MaxTokens: maxTokens,
 		Schema: schema}
@@ -407,6 +414,7 @@ func ask(ctx context.Context, j judge, system, user string, schema *ai.Schema) (
 			return "", r.Model, nil
 		}
 		req.MaxTokens *= 2
+		req.DisableThinking = true
 		attempt++
 	}
 }

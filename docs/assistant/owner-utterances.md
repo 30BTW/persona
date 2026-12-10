@@ -179,7 +179,11 @@ input, never a rule.
   when its outcome is known, its parts are values (a reason, a one-line title of at most 120 characters, a task id) and
   it names only what the batch offered, a join only a line that opens a task. A line with no row, two rows, a row that
   does not hold, a field the row should not have, or a whole answer that is not that object, is not sure, with the
-  reason in the owner's language (`assistant-owner_words`); never dropped. No second call asks again for those lines. A call that fails as the same call may not (`ai.Transient`: a stream that
+  reason in the owner's language (`assistant-owner_words`); never dropped. No second call asks again for those lines.
+  An answer cut off at its room (4,096 tokens, with the connection's effort) is asked for once more with twice the room
+  and thinking off (`ai.Request.DisableThinking`, #28731): a thinking model behind a gateway spent the whole room on
+  thinking at 4,096 and again at 8,192 tokens in 42 calls out of 42, writing no answer, and with thinking off answered
+  a batch of 20 lines in seconds. A call that fails as the same call may not (`ai.Transient`: a stream that
   stopped partway, a reset connection, an upstream's 5xx) is made again, three times at most, 5 and then 10 seconds
   apart (#24292). A failed call (no answer) leaves the batch pending for the next round.
 - **New work is a suggestion** (#25296): the triage never creates a task. A line the model calls new work keeps
