@@ -1812,8 +1812,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -12472,6 +12472,474 @@ export interface MCPToolDescribeResult {
   summary: string;
 }
 
+/**
+ * error.code of the style calls besides permission_denied (data {scope: "style.read"} or {scope: "style.write"}) and
+ * invalid_params: tone_conflict (two bindings at one level could match one place, or the proposal's base is not the
+ * current revision: read style.current and propose again); tone_invalid (a card or binding broke a rule: an unknown
+ * value, a card a binding names that does not exist, a name used twice, text over its limit, a control or invisible
+ * character, a line or paragraph separator, a character that draws as blank); tone_too_large (the owner's
+ * confirmation card could not show the whole change, more than 30000 characters: propose it in smaller parts);
+ * tone_busy (two proposals of this extension already wait for the owner, all extensions' proposals together reached
+ * their limit, or the owner declined one of its proposals within the last hour: try later); not_found
+ * (style.proposal: no such approval); assistant_offline (the manager is away: try again).
+ */
+export type StyleErrorCode = "tone_conflict" | "tone_invalid" | "tone_too_large" | "tone_busy" | "not_found" | "assistant_offline" | (string & {});
+export const STYLE_ERROR_CODES = ["tone_conflict", "tone_invalid", "tone_too_large", "tone_busy", "not_found", "assistant_offline"] as const;
+
+/**
+ * A card's id; it stays the same across the card's versions.
+ */
+export type StyleCardID = string & { readonly __brand: "StyleCardID" };
+/** A StyleCardID from its raw string. */
+export function styleCardID(raw: string): StyleCardID {
+  return raw as StyleCardID;
+}
+
+/**
+ * The owner's confirmation card for one proposal.
+ */
+export type StyleApprovalID = string & { readonly __brand: "StyleApprovalID" };
+/** A StyleApprovalID from its raw string. */
+export function styleApprovalID(raw: string): StyleApprovalID {
+  return raw as StyleApprovalID;
+}
+
+/**
+ * A speech voice a card prefers where Persona speaks aloud; empty is the default voice.
+ */
+export type StyleVoiceID = string & { readonly __brand: "StyleVoiceID" };
+/** A StyleVoiceID from its raw string. */
+export function styleVoiceID(raw: string): StyleVoiceID {
+  return raw as StyleVoiceID;
+}
+
+/**
+ * The channel a message goes through: app, voice, lark, wechat, mail, imessage, or a connector or extension channel
+ * id.
+ */
+export type StyleChannel = string & { readonly __brand: "StyleChannel" };
+/** A StyleChannel from its raw string. */
+export function styleChannel(raw: string): StyleChannel {
+  return raw as StyleChannel;
+}
+
+/**
+ * One conversation: a Persona session id, or a chat on a channel written channel:chat id. Opaque to the resolver.
+ */
+export type StyleConversation = string & { readonly __brand: "StyleConversation" };
+/** A StyleConversation from its raw string. */
+export function styleConversation(raw: string): StyleConversation {
+  return raw as StyleConversation;
+}
+
+/**
+ * One person, written channel:contact id. Opaque to the resolver.
+ */
+export type StyleContact = string & { readonly __brand: "StyleContact" };
+/** A StyleContact from its raw string. */
+export function styleContact(raw: string): StyleContact {
+  return raw as StyleContact;
+}
+
+/**
+ * Where Persona speaks. main_chat, briefing, voice and push: Persona to the owner; inbox_draft, tone_adapt and
+ * channel_reply: the owner in first person. Supervision traffic, briefs for Agents and Agent-to-Agent messages are no
+ * surface: no card ever reaches them.
+ */
+export type StyleSurface = "main_chat" | "briefing" | "voice" | "push" | "inbox_draft" | "tone_adapt" | "channel_reply";
+export const STYLE_SURFACES: readonly StyleSurface[] = ["main_chat", "briefing", "voice", "push", "inbox_draft", "tone_adapt", "channel_reply"];
+
+/** A StyleSurface this app does not know, kept as it came. */
+export interface UnknownStyleSurface {
+  unknown: string;
+}
+
+/** A raw StyleSurface: one this app knows, or UnknownStyleSurface with the raw value. */
+export function parseStyleSurface(raw: string): StyleSurface | UnknownStyleSurface {
+  const known = STYLE_SURFACES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleSurface = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Who reads the words.
+ */
+export type StyleAudience = "owner" | "contact" | "group" | "agent";
+export const STYLE_AUDIENCES: readonly StyleAudience[] = ["owner", "contact", "group", "agent"];
+
+/** A StyleAudience this app does not know, kept as it came. */
+export interface UnknownStyleAudience {
+  unknown: string;
+}
+
+/** A raw StyleAudience: one this app knows, or UnknownStyleAudience with the raw value. */
+export function parseStyleAudience(raw: string): StyleAudience | UnknownStyleAudience {
+  const known = STYLE_AUDIENCES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleAudience = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The social setting of an outward message: familiar (a direct chat or small group the owner writes in often),
+ * large_group (a bigger group, or one the owner rarely writes in) or public_professional (announcement or broadcast
+ * channels, external or cross-organisation chats, mail outside the owner's organisation).
+ */
+export type StyleSetting = "familiar" | "large_group" | "public_professional";
+export const STYLE_SETTINGS: readonly StyleSetting[] = ["familiar", "large_group", "public_professional"];
+
+/** A StyleSetting this app does not know, kept as it came. */
+export interface UnknownStyleSetting {
+  unknown: string;
+}
+
+/** A raw StyleSetting: one this app knows, or UnknownStyleSetting with the raw value. */
+export function parseStyleSetting(raw: string): StyleSetting | UnknownStyleSetting {
+  const known = STYLE_SETTINGS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleSetting = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Who speaks at a surface; the surface fixes it, a card never changes it.
+ */
+export type StyleSpeaker = "persona_to_owner" | "as_owner";
+export const STYLE_SPEAKERS: readonly StyleSpeaker[] = ["persona_to_owner", "as_owner"];
+
+/** A StyleSpeaker this app does not know, kept as it came. */
+export interface UnknownStyleSpeaker {
+  unknown: string;
+}
+
+/** A raw StyleSpeaker: one this app knows, or UnknownStyleSpeaker with the raw value. */
+export function parseStyleSpeaker(raw: string): StyleSpeaker | UnknownStyleSpeaker {
+  const known = STYLE_SPEAKERS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleSpeaker = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * How specific the binding that decided a resolution is, most specific first; none is no card.
+ */
+export type StyleLevel = "conversation" | "contact" | "setting" | "channel" | "surface" | "audience" | "none";
+export const STYLE_LEVELS: readonly StyleLevel[] = ["conversation", "contact", "setting", "channel", "surface", "audience", "none"];
+
+/** A StyleLevel this app does not know, kept as it came. */
+export interface UnknownStyleLevel {
+  unknown: string;
+}
+
+/** A raw StyleLevel: one this app knows, or UnknownStyleLevel with the raw value. */
+export function parseStyleLevel(raw: string): StyleLevel | UnknownStyleLevel {
+  const known = STYLE_LEVELS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleLevel = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Where a card's text came from; a label only.
+ */
+export type StyleCardSource = "hand_written" | "from_history" | "template" | "import";
+export const STYLE_CARD_SOURCES: readonly StyleCardSource[] = ["hand_written", "from_history", "template", "import"];
+
+/** A StyleCardSource this app does not know, kept as it came. */
+export interface UnknownStyleCardSource {
+  unknown: string;
+}
+
+/** A raw StyleCardSource: one this app knows, or UnknownStyleCardSource with the raw value. */
+export function parseStyleCardSource(raw: string): StyleCardSource | UnknownStyleCardSource {
+  const known = STYLE_CARD_SOURCES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleCardSource = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * What a card is for when the first save makes the default bindings: owner, outward (every outward setting),
+ * outward_casual (familiar) or outward_formal (large_group and public_professional). Absent is no default.
+ */
+export type StyleDefaultUse = "owner" | "outward" | "outward_casual" | "outward_formal";
+export const STYLE_DEFAULT_USES: readonly StyleDefaultUse[] = ["owner", "outward", "outward_casual", "outward_formal"];
+
+/** A StyleDefaultUse this app does not know, kept as it came. */
+export interface UnknownStyleDefaultUse {
+  unknown: string;
+}
+
+/** A raw StyleDefaultUse: one this app knows, or UnknownStyleDefaultUse with the raw value. */
+export function parseStyleDefaultUse(raw: string): StyleDefaultUse | UnknownStyleDefaultUse {
+  const known = STYLE_DEFAULT_USES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleDefaultUse = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A language: en, zh-Hans or ja.
+ */
+export type StyleLang = "en" | "zh-Hans" | "ja";
+export const STYLE_LANGS: readonly StyleLang[] = ["en", "zh-Hans", "ja"];
+
+/** A StyleLang this app does not know, kept as it came. */
+export interface UnknownStyleLang {
+  unknown: string;
+}
+
+/** A raw StyleLang: one this app knows, or UnknownStyleLang with the raw value. */
+export function parseStyleLang(raw: string): StyleLang | UnknownStyleLang {
+  const known = STYLE_LANGS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleLang = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The kind of chat a message goes to, as the channel reports it; absent is unknown.
+ */
+export type StyleChatShape = "direct" | "group" | "topic" | "announcement" | "broadcast" | "mail";
+export const STYLE_CHAT_SHAPES: readonly StyleChatShape[] = ["direct", "group", "topic", "announcement", "broadcast", "mail"];
+
+/** A StyleChatShape this app does not know, kept as it came. */
+export interface UnknownStyleChatShape {
+  unknown: string;
+}
+
+/** A raw StyleChatShape: one this app knows, or UnknownStyleChatShape with the raw value. */
+export function parseStyleChatShape(raw: string): StyleChatShape | UnknownStyleChatShape {
+  const known = STYLE_CHAT_SHAPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleChatShape = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Whether a chat or address stays inside the owner's organisation; absent is unknown.
+ */
+export type StyleReach = "internal" | "external";
+export const STYLE_REACHS: readonly StyleReach[] = ["internal", "external"];
+
+/** A StyleReach this app does not know, kept as it came. */
+export interface UnknownStyleReach {
+  unknown: string;
+}
+
+/** A raw StyleReach: one this app knows, or UnknownStyleReach with the raw value. */
+export function parseStyleReach(raw: string): StyleReach | UnknownStyleReach {
+  const known = STYLE_REACHS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleReach = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Where a proposal stands.
+ */
+export type StyleProposalState = "pending" | "applied" | "declined" | "expired" | "failed";
+export const STYLE_PROPOSAL_STATES: readonly StyleProposalState[] = ["pending", "applied", "declined", "expired", "failed"];
+
+/** A StyleProposalState this app does not know, kept as it came. */
+export interface UnknownStyleProposalState {
+  unknown: string;
+}
+
+/** A raw StyleProposalState: one this app knows, or UnknownStyleProposalState with the raw value. */
+export function parseStyleProposalState(raw: string): StyleProposalState | UnknownStyleProposalState {
+  const known = STYLE_PROPOSAL_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownStyleProposalState = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The facts a setting is derived from when the place names none; each may be unknown, and an unknown one never makes
+ * a setting more casual than any known value of it would. Only a chat whose reach is internal can be familiar or
+ * large_group: an unknown reach is public_professional, as an external one is. Thresholds: more than 10 members (the
+ * owner included) is large_group; familiar needs the owner to have written in the chat on at least 3 of the last 30
+ * days.
+ */
+export interface StyleSignals {
+  chat?: StyleChatShape;
+  /** The chat's members, the owner included. */
+  members?: number;
+  /** Distinct days in the last 30 on which the owner wrote in the chat. */
+  owner_days?: number;
+  reach?: StyleReach;
+}
+
+/**
+ * style.resolve (style.read): a place Persona is about to speak at. A setting, when absent, is derived from signals
+ * for the contact and group audiences; the owner and agent audiences have none.
+ */
+export interface StylePlace {
+  surface: StyleSurface;
+  audience?: StyleAudience;
+  channel?: StyleChannel;
+  setting?: StyleSetting;
+  signals?: StyleSignals;
+  conversation?: StyleConversation;
+  contact?: StyleContact;
+  /** Picks the card's examples and the guardrail's language; absent is the owner's language. */
+  lang?: StyleLang;
+}
+
+export interface StyleExample {
+  lang: StyleLang;
+  text: string;
+}
+
+/**
+ * One version of one card.
+ */
+export interface StyleCard {
+  id: StyleCardID;
+  version: number;
+  name: string;
+  rules: string;
+  examples?: StyleExample[];
+  voice?: StyleVoiceID;
+  source: StyleCardSource;
+  default_use?: StyleDefaultUse;
+}
+
+/**
+ * Puts a card at the places it names. An absent part matches any place; a binding names at least one part and at most
+ * one of conversation and contact; a setting goes only with the contact or group audience or none. An absent card is
+ * an explicit "no card" that stops less specific bindings. Most specific first: conversation, contact, setting,
+ * channel, surface, audience.
+ */
+export interface StyleBinding {
+  surface?: StyleSurface;
+  audience?: StyleAudience;
+  channel?: StyleChannel;
+  setting?: StyleSetting;
+  conversation?: StyleConversation;
+  contact?: StyleContact;
+  card?: StyleCardID;
+}
+
+/**
+ * style.current's answer: one immutable revision, every card's current version and every binding. Revision 0 is the
+ * empty state before any save.
+ */
+export interface StyleSet {
+  revision: number;
+  at?: string;
+  cards: StyleCard[];
+  bindings: StyleBinding[];
+}
+
+/**
+ * style.current (style.read): an earlier revision to read, or none for the current one.
+ */
+export interface StyleCurrentQuery {
+  revision?: number;
+}
+
+/**
+ * style.resolve's answer: the card that speaks at a place, if any, and the guardrail block a prompt carries verbatim.
+ */
+export interface StyleResolution {
+  revision: number;
+  surface: string;
+  /** A StyleSpeaker; empty when the place was invalid. */
+  speaker: string;
+  audience?: StyleAudience;
+  /** The setting the place resolved with, given or derived; absent for the owner and agent audiences. */
+  setting?: StyleSetting;
+  level: StyleLevel;
+  card?: StyleCard;
+  /** The rendered card inside the core guardrail; absent when no card applies. */
+  block?: string;
+  /** The name the owner gave the assistant; absent is the default, Persona. */
+  assistant_name?: string;
+}
+
+/**
+ * A card a proposal adds or changes: no id adds a new card, a known id makes its next version.
+ */
+export interface StyleCardDraft {
+  id?: StyleCardID;
+  /** Unique within the set, ignoring case. */
+  name: string;
+  rules: string;
+  examples?: StyleExample[];
+  voice?: StyleVoiceID;
+  source: StyleCardSource;
+  default_use?: StyleDefaultUse;
+}
+
+/**
+ * Replaces every binding with bindings (at most 200).
+ */
+export interface StyleBindingsChange {
+  bindings: StyleBinding[];
+}
+
+/**
+ * style.propose (style.write): one change to save once the owner allows it. base must be the current revision.
+ * rollback_to makes a new revision equal to that earlier one and comes alone. Absent bindings keep the bindings as
+ * they are; the first save into a set without bindings, with none proposed, binds each card by its default_use (plus
+ * no card for Agents).
+ */
+export interface StyleProposal {
+  base: number;
+  cards?: StyleCardDraft[];
+  retire?: StyleCardID[];
+  bindings?: StyleBindingsChange;
+  rollback_to?: number;
+  /** The one conversation the owner asked about, named on the card. */
+  conversation?: StyleConversation;
+  /** Why, shown on the owner's card. */
+  reason?: string;
+}
+
+/**
+ * style.proposal (style.write): where a proposal stands.
+ */
+export interface StyleProposalQuery {
+  approval_id: StyleApprovalID;
+}
+
+/**
+ * style.propose's and style.proposal's answer. A pending proposal lasts 24 hours, then expires; failed means the
+ * cards changed in between (propose again on the new revision).
+ */
+export interface StyleProposalStatus {
+  approval_id: StyleApprovalID;
+  status: StyleProposalState;
+  /** The revision the proposal made, once applied. */
+  revision?: number;
+  /** Why a proposal failed. */
+  reason?: string;
+}
+
 /** One call or event of an extension point's protocol: who sends it, and the definitions its params and
  * its answer hold to (no result: any JSON; an event has no answer). */
 export interface Call {
@@ -12626,4 +13094,8 @@ export const CALLS: Record<string, Call> = {
   "mcp_tools.call": { from: "hub", params: "MCPToolCallParams", result: "MCPToolCallResult" },
   "mcp_tools.describe": { from: "hub", params: "MCPToolCallParams", result: "MCPToolDescribeResult" },
   "mcp_tools.do": { from: "hub", params: "MCPToolDoParams", result: "MCPToolCallResult" },
+  "style.resolve": { from: "program", params: "StylePlace", result: "StyleResolution" },
+  "style.current": { from: "program", params: "StyleCurrentQuery", result: "StyleSet" },
+  "style.propose": { from: "program", params: "StyleProposal", result: "StyleProposalStatus" },
+  "style.proposal": { from: "program", params: "StyleProposalQuery", result: "StyleProposalStatus" },
 };

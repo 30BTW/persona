@@ -58,7 +58,7 @@ func (c ownerOnlyCard) ownerOnly() bool { return c.reason != "" }
 func ownerOnlyCardOf(ix proto.Interaction) ownerOnlyCard {
 	switch {
 	case ix.ToolName == proto.SecretHandoffTool || proto.SecretRunEnvInteraction(ix) ||
-		strings.HasPrefix(ix.ID, outboundSettingsCardPrefix):
+		ownerSettingsCardID(ix.ID):
 		return ownerOnlyCard{} // their own checks come first and are stricter (see above)
 	case secretOrForm(ix) || ix.Elicitation != nil:
 		return ownerOnlyFormOrSecret()

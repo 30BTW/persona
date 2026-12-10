@@ -90,7 +90,7 @@ func (s *service) narrate(ctx context.Context, l i18n.Lang, pages []assistantwir
 	user, _ := json.Marshal(in) // strings and numbers only: never fails
 	cctx, cancel := context.WithTimeout(ctx, narrativeTimeout)
 	defer cancel()
-	answer, err := s.port.Summarize(cctx, prompts.RenderWeeklyReviewNarrative(prompts.WeeklyReviewPrompt{Language: languageName(l)}), string(user), narrativeTokens)
+	answer, err := s.port.Summarize(cctx, prompts.RenderWeeklyReviewNarrative(prompts.WeeklyReviewPrompt{Language: languageName(l), Assistant: s.port.AssistantName(ctx)}), string(user), narrativeTokens)
 	if err != nil {
 		s.logf("narrative: %v", err)
 		return pages

@@ -956,6 +956,9 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 	if out, ok, err := s.rulebooks().Request(ctx, method, params); ok { // extensions' managed rulebooks (rulebooks/rulebooks_rpc.go)
 		return out, err
 	}
+	if out, ok, err := s.tonecards().Request(ctx, method, params); ok { // extensions' style.* (tonecards/rpc.go)
+		return out, err
+	}
 	if out, ok, err := s.extensionEventRequest(ctx, method, params); ok { // extensions' assistant.event (extension_event.go)
 		return out, err
 	}

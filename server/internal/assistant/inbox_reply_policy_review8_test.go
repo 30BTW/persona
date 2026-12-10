@@ -235,13 +235,21 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorizationLegacySc
 }
 
 func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReloadLegacySchema(t *testing.T) {
+	checkFailedPublicationMarkerSurvivesConcurrentMetadataReload(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReload(t *testing.T) {
+	checkFailedPublicationMarkerSurvivesConcurrentMetadataReload(t, currentReplyPolicySchema)
+}
+
+func checkFailedPublicationMarkerSurvivesConcurrentMetadataReload(t *testing.T, v replyPolicySchema) {
 	c := &recoveryReplier{}
 	h, _, it := handledHub(t)
 	h.in.mu.Lock()
 	h.in.conns[0] = c
 	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItemLegacy(h, it)
-	h.in.model = fakeModel(t, "Synthetic draft whose failed-publication marker must persist")
+	v.ordinary(h, it)
+	v.draft(t, h, "Synthetic draft whose failed-publication marker must persist")
 	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 	st.before = func() {
 		h.Service.inbox.mu.Lock()
@@ -281,13 +289,21 @@ func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReload
 }
 
 func TestInboxReplyPolicyUnversionedWorkbenchRedraftFailsClosedLegacySchema(t *testing.T) {
+	checkUnversionedWorkbenchRedraftFailsClosed(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyUnversionedWorkbenchRedraftFailsClosed(t *testing.T) {
+	checkUnversionedWorkbenchRedraftFailsClosed(t, currentReplyPolicySchema)
+}
+
+func checkUnversionedWorkbenchRedraftFailsClosed(t *testing.T, v replyPolicySchema) {
 	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
 	c := &recoveryReplier{}
 	h, _, it := handledHub(t)
 	h.in.mu.Lock()
 	h.in.conns[0] = c
 	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItemLegacy(h, it)
+	v.ordinary(h, it)
 	updated := replyPolicyEnableWorkbench(h)
 	const oldText = "Old unversioned Workbench draft"
 	finalReviewInstallMirror(h, it, oldText)
@@ -414,17 +430,29 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *test
 }
 
 func TestInboxReplyPolicyWorkbenchPublishedCardSendLegacySchema(t *testing.T) {
+	checkWorkbenchPublishedCardSend(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyWorkbenchPublishedCardSend(t *testing.T) {
+	checkWorkbenchPublishedCardSend(t, currentReplyPolicySchema)
+}
+
+func checkWorkbenchPublishedCardSend(t *testing.T, v replyPolicySchema) {
 	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
 	c := &recoveryReplier{}
 	h, _, it := handledHub(t)
 	h.in.mu.Lock()
 	h.in.conns[0] = c
 	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItemLegacy(h, it)
+	v.ordinary(h, it)
 	updated := replyPolicyEnableWorkbench(h)
 	posts := replyPolicyReview8DraftPosts(h)
 	const generated = "Synthetic draft emitted by the real Workbench publication path"
-	replyPolicyDraftSequenceModel(t, h, nil, generated)
+	replies := []string{`{"category":"ordinary_coordination"}`, generated, `{"category":"ordinary_coordination"}`}
+	if v.legacy {
+		replies = []string{generated}
+	}
+	replyPolicyDraftSequenceModel(t, h, nil, replies...)
 	replyPolicyReview8WorkbenchAction(h, map[string]any{"a": "ib", "op": "draft", "id": it.ID}, nil, "synthetic-published-draft-source")
 	var card string
 	select {
@@ -440,6 +468,7 @@ func TestInboxReplyPolicyWorkbenchPublishedCardSendLegacySchema(t *testing.T) {
 	if rendered != generated {
 		t.Fatalf("published Workbench editable text = %q, want exact generated draft %q", rendered, generated)
 	}
+	v.classify(t, h)
 	replyPolicyReview8WorkbenchAction(h, value, map[string]any{"text": rendered}, "synthetic-published-draft-card")
 	select {
 	case <-updated:
@@ -452,16 +481,25 @@ func TestInboxReplyPolicyWorkbenchPublishedCardSendLegacySchema(t *testing.T) {
 }
 
 func TestInboxReplyPolicyWorkbenchFeishuActionDispatchLegacySchema(t *testing.T) {
+	checkWorkbenchFeishuActionDispatch(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyWorkbenchFeishuActionDispatch(t *testing.T) {
+	checkWorkbenchFeishuActionDispatch(t, currentReplyPolicySchema)
+}
+
+func checkWorkbenchFeishuActionDispatch(t *testing.T, v replyPolicySchema) {
 	needsLarkLayer(t) // the Workbench action arrives through the lark module's real card handler
 	c := &recoveryReplier{}
 	h, _, it := handledHub(t)
 	h.in.mu.Lock()
 	h.in.conns[0] = c
 	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItemLegacy(h, it)
+	v.ordinary(h, it)
 	updated := replyPolicyEnableWorkbench(h)
 	const text = "Synthetic rendered card submitted through FeishuAction"
 	finalReviewInstallMirror(h, it, text)
+	v.classify(t, h)
 	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
 	action := &botcard.CardAction{}
 	action.Action.Value = value
@@ -494,6 +532,47 @@ func replyPolicyReview8OrdinaryItem(h *inboxHub, it *InboxItem) {
 		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
 		replyPolicyTestSetPolicyRevision(it, "test-v1")
 	}
+}
+
+// replyPolicySchema is what a reply-policy test changes between its run on the legacy item fields (the test named
+// ...LegacySchema) and its run on the current policy snapshot; the check both runs share takes it.
+type replyPolicySchema struct {
+	legacy     bool
+	config     func() *assistantwire.InboxReplyPolicyConfig        // the enabled test policy
+	off        func() *assistantwire.InboxReplyPolicyConfig        // the policy switched off
+	ordinary   func(*inboxHub, *InboxItem)                         // the policy on, the item ordinary_coordination
+	restricted func(*InboxItem)                                    // the item approval_permission, owner_only, unreviewed
+	suggest    func(*testing.T, *inboxHub, string) (string, error) // the suggestion the test starts from
+	denied     func(error) bool                                    // the policy's refusal
+	draft      func(*testing.T, *inboxHub, string)                 // the model that writes the draft
+	classify   func(*testing.T, *inboxHub)                         // the classifier the operation under test calls
+}
+
+var legacyReplyPolicySchema = replyPolicySchema{
+	legacy: true, config: legacyReplyPolicyTestConfig, ordinary: replyPolicyReview8OrdinaryItemLegacy, suggest: suggestTool,
+	off: func() *assistantwire.InboxReplyPolicyConfig { return nil },
+	restricted: func(it *InboxItem) {
+		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyReviewed = false
+	},
+	denied:   func(err error) bool { return errors.Is(err, errReplyPolicyDenied) },
+	draft:    func(t *testing.T, h *inboxHub, text string) { h.in.model = fakeModel(t, text) },
+	classify: func(*testing.T, *inboxHub) {},
+}
+
+var currentReplyPolicySchema = replyPolicySchema{
+	config: replyPolicyTestConfig, ordinary: replyPolicyReview8OrdinaryItem, suggest: suggestOrdinaryReplyForFixture,
+	off: func() *assistantwire.InboxReplyPolicyConfig { return &assistantwire.InboxReplyPolicyConfig{} },
+	restricted: func(it *InboxItem) {
+		replyPolicyTestSetCategory(it, "approval_permission")
+		replyPolicyTestSetRoute(it, "owner_only")
+		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+		replyPolicyTestSetPolicyRevision(it, "test-v1")
+		replyPolicyTestSetReviewed(it, false)
+	},
+	denied: replyPolicyDenied, draft: replyPolicyOrdinaryDraftModel,
+	classify: func(t *testing.T, h *inboxHub) { h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`)) },
 }
 
 func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersion(t *testing.T) {
@@ -603,85 +682,6 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorization(t *test
 	}
 	if len(lark.got) != 0 {
 		t.Fatalf("post-eviction replacement reached the physical sender: %+v", lark.got)
-	}
-}
-
-func TestInboxReplyPolicyFailedPublicationMarkerSurvivesConcurrentMetadataReload(t *testing.T) {
-	c := &recoveryReplier{}
-	h, _, it := handledHub(t)
-	h.in.mu.Lock()
-	h.in.conns[0] = c
-	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItem(h, it)
-	replyPolicyOrdinaryDraftModel(t, h, "Synthetic draft whose failed-publication marker must persist")
-	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-	st.before = func() {
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.touched(it.ID)
-		h.Service.inbox.mu.Unlock()
-	}
-	h.Service.setStore(func() Store { return st })
-	h.Service.inbox.onDemandDraftSaveHook = func() {
-		h.Service.inbox.onDemandDraftSaveHook = nil
-		if _, err := suggestTool(t, h, `{"recap":"Concurrent metadata persisted before the failure tombstone"}`); err != nil {
-			t.Errorf("concurrent metadata write failed: %v", err)
-		}
-	}
-	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
-		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
-	}
-	restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
-	if err := restarted.inboxReady(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	restarted.inbox.mu.Lock()
-	loaded := restarted.inbox.items[it.ID]
-	g := mirroredLegacyReply(loaded)
-	restarted.inbox.mu.Unlock()
-	if g == nil {
-		t.Fatal("reload lost the unpublished mirror")
-	}
-	if !g.ReplyPublicationFailed {
-		t.Errorf("failed-publication marker was lost by a concurrent persisted metadata change")
-	}
-	if _, err := restarted.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); err == nil {
-		t.Errorf("lost failed-publication marker authorized an old-client reply after reload")
-	}
-	if got := len(c.calls()); got != 0 {
-		t.Fatalf("lost failed-publication marker caused %d physical sends after reload", got)
-	}
-}
-
-func TestInboxReplyPolicyUnversionedWorkbenchRedraftFailsClosed(t *testing.T) {
-	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
-	c := &recoveryReplier{}
-	h, _, it := handledHub(t)
-	h.in.mu.Lock()
-	h.in.conns[0] = c
-	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItem(h, it)
-	updated := replyPolicyEnableWorkbench(h)
-	const oldText = "Old unversioned Workbench draft"
-	finalReviewInstallMirror(h, it, oldText)
-	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, oldText, nil, "").JSON(), "redraft")
-	delete(value, "version")
-	const current = "Current replacement that an old card must not supersede"
-	finalReviewInstallMirror(h, it, current)
-	calls := replyPolicyDraftSequenceModel(t, h, nil, "Forbidden generation from an unversioned card", `{"category":"ordinary_coordination"}`)
-	replyPolicyReview8WorkbenchAction(h, value, map[string]any{"text": oldText, "instruction": "Synthetic old-card redraft"}, "synthetic-unversioned-redraft")
-	select {
-	case <-updated:
-	case <-time.After(3 * time.Second):
-		t.Fatal("unversioned Workbench redraft did not finish")
-	}
-	if got := len(calls()); got != 0 {
-		t.Fatalf("unversioned Workbench redraft bypassed the current suggestion version: model calls=%d", got)
-	}
-	if g := currentSuggestion(it); g == nil || g.Version != 2 || g.Text != current {
-		t.Fatalf("unversioned Workbench redraft superseded the current suggestion: %+v", g)
-	}
-	if len(c.calls()) != 0 {
-		t.Fatalf("unversioned Workbench redraft reached the physical sender: %+v", c.calls())
 	}
 }
 
@@ -795,77 +795,4 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
 			t.Fatalf("omitted sources allowed a reserved non-Lark physical send after authorization changed: %+v", c.calls())
 		}
 	})
-}
-
-func TestInboxReplyPolicyWorkbenchPublishedCardSend(t *testing.T) {
-	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
-	c := &recoveryReplier{}
-	h, _, it := handledHub(t)
-	h.in.mu.Lock()
-	h.in.conns[0] = c
-	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItem(h, it)
-	updated := replyPolicyEnableWorkbench(h)
-	posts := replyPolicyReview8DraftPosts(h)
-	const generated = "Synthetic draft emitted by the real Workbench publication path"
-	replyPolicyDraftSequenceModel(t, h, nil, `{"category":"ordinary_coordination"}`, generated, `{"category":"ordinary_coordination"}`)
-	replyPolicyReview8WorkbenchAction(h, map[string]any{"a": "ib", "op": "draft", "id": it.ID}, nil, "synthetic-published-draft-source")
-	var card string
-	select {
-	case card = <-posts:
-	case <-time.After(3 * time.Second):
-		t.Fatal("real Workbench draft publication did not emit a card")
-	}
-	value := replyPolicyWorkbenchActionValue(t, card, "send")
-	if version := replyPolicyReview8Version(value["version"]); version == 0 {
-		t.Fatalf("published Workbench card was born stale: version=0 card=%s", card)
-	}
-	rendered := replyPolicyReview8InputDefault(t, card, "text")
-	if rendered != generated {
-		t.Fatalf("published Workbench editable text = %q, want exact generated draft %q", rendered, generated)
-	}
-	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
-	replyPolicyReview8WorkbenchAction(h, value, map[string]any{"text": rendered}, "synthetic-published-draft-card")
-	select {
-	case <-updated:
-	case <-time.After(3 * time.Second):
-		t.Fatal("published Workbench card send did not finish")
-	}
-	if calls := c.calls(); len(calls) != 1 || calls[0].Text != generated {
-		t.Fatalf("published Workbench card did not send through its emitted version: %+v", calls)
-	}
-}
-
-func TestInboxReplyPolicyWorkbenchFeishuActionDispatch(t *testing.T) {
-	needsLarkLayer(t) // the Workbench action arrives through the lark module's real card handler
-	c := &recoveryReplier{}
-	h, _, it := handledHub(t)
-	h.in.mu.Lock()
-	h.in.conns[0] = c
-	h.in.mu.Unlock()
-	replyPolicyReview8OrdinaryItem(h, it)
-	updated := replyPolicyEnableWorkbench(h)
-	const text = "Synthetic rendered card submitted through FeishuAction"
-	finalReviewInstallMirror(h, it, text)
-	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
-	value := replyPolicyWorkbenchActionValue(t, h.Service.draftCard(context.Background(), *it, text, nil, "").JSON(), "send")
-	action := &botcard.CardAction{}
-	action.Action.Value = value
-	action.Action.FormValue = map[string]any{"text": text}
-	action.Context.MessageID = "synthetic-real-feishu-action-card"
-	event, err := json.Marshal(action)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.Service.FeishuAction(t.Context(), FeishuAction{Event: event, Action: "oa_option"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-updated:
-	case <-time.After(3 * time.Second):
-		t.Fatal("real FeishuAction did not dispatch the rendered Inbox send")
-	}
-	if calls := c.calls(); len(calls) != 1 || calls[0].Text != text {
-		t.Fatalf("real FeishuAction did not send the rendered Inbox card: %+v", calls)
-	}
 }

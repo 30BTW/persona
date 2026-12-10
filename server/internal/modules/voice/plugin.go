@@ -36,6 +36,9 @@ type Plugin struct {
 	toolless sync.Map
 	calls    atomic.Int64 // the calls taken since it started: a call's id in the log (calllog.go)
 	speaks   atomic.Int64 // the texts read aloud since it started: a read-aloud's id in the log (speak.go)
+	// heard is what the last good tone read answered (tone.go): whether any card was saved, and the assistant's name
+	// read-aloud speaks as.
+	heard atomic.Pointer[heard]
 	// stop ends with the extension (Run's ctx): archives still being tried give up then (archive.go); archN counts
 	// the archives being written (archMu), which Run waits for a little before it returns; nonce names this run in
 	// the archives' file names; open are the calls under way, ended when the extension stops so they are archived.

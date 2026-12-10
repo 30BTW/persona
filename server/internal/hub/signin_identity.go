@@ -189,7 +189,11 @@ func localizedLookName(fallback string, names map[string]string, lang i18n.Lang)
 // customDefaultManagerName returns the owner's custom display name for the default manager, or "" when the
 // built-in assistant still has its unrenamed seed name or no identity is stored.
 func (h *Hub) customDefaultManagerName(ctx context.Context) string {
-	defID := h.defaultOwner(ctx)
+	return h.customManagerName(ctx, h.defaultOwner(ctx))
+}
+
+// customManagerName is customDefaultManagerName for manager defID, the default one or not.
+func (h *Hub) customManagerName(ctx context.Context, defID string) string {
 	var name string
 	if ms := h.managerStore(); ms != nil {
 		if b, err := ms.BusIdentityByID(ctx, defID); err == nil && b != nil {

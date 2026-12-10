@@ -97,6 +97,8 @@
   "scope_assistant_entries_write": "在你设置的托管规矩集中新增、替换和撤回规矩（不触及其他记忆）",
   "event_assistant_entries_changed": "条目被标为不对（需要读取条目权限）",
   "scope_assistant_memory_read": "读 Persona 记住的关于你的内容（只读，不含健康空间）",
+  "scope_style_read": "读取你的语气卡片以及各处用哪张（只读）",
+  "scope_style_write": "提议修改你的语气卡片及其适用场合（每次修改都要你同意才生效）",
   "scope_todos_read": "看待办",
   "scope_todos_write": "新建和修改待办、把对话挂到待办上（不能删待办）",
   "scope_tasks_schedule": "为待选机任务分配目标电脑（仅限约束与元数据，不含任务提示词或隐藏空间）",

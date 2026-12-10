@@ -557,13 +557,13 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		}
 	}
 	extContext, neverQuote := s.inboxExtensionContext(ctx)
-	// About me as the user last edited it in the app, else the config file's (notes), as the main chat has it.
-	d := prompts.InboxDraft{Owner: hello.Owner, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), Context: extContext}
-	draftIn := prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)}
-	memoryQuery := prompts.RenderInboxDraftInput(draftIn)
-	// Always re-read fresh Visibility config right before extracting style samples / cold-start profile
+	// Always re-read fresh Visibility config right before extracting style samples / cold-start profile / tone card
 	// (avoiding TOCTOU across earlier reply-policy classification LLM calls).
 	style := s.ownerstyle().GuidanceForTarget(ctx, styleTarget, nil, false)
+	// About me as the user last edited it in the app, else the config file's (notes), as the main chat has it.
+	d := prompts.InboxDraft{Owner: hello.Owner, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), Context: extContext, ToneCard: style.Card}
+	draftIn := prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)}
+	memoryQuery := prompts.RenderInboxDraftInput(draftIn)
 	input := memoryQuery
 	if !style.Empty() {
 		if len(style.Samples) > 0 {

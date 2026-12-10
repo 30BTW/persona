@@ -32,8 +32,9 @@ const (
 	maxOutboundToneRunes      = 8000
 	maxOutboundToneOwnerRunes = 80
 	outboundToneMinMaxTokens  = 512
-	outboundToneCapMaxTokens  = 12288 // enough headroom for long CJK drafts (up to ~5,333 CJK chars) under BoundOutput
-	maxOutboundToneInFlight   = 6     // non-blocking cap protecting shared inbox.triage capacity & M4b breaker
+	outboundToneCapMaxTokens  = 12288       // enough headroom for long CJK drafts (up to ~5,333 CJK chars) under BoundOutput
+	maxOutboundToneInFlight   = 6           // non-blocking cap protecting shared inbox.triage capacity & M4b breaker
+	outboundToneCardTag       = "tone-card" // the tag of the tone card's block in the system prompt (prompts/tone/card.md)
 )
 
 var (
@@ -132,10 +133,11 @@ func outboundTonePromptLanguage(l i18n.Lang) string {
 	}
 }
 
-func newOutboundToneDraftTag(draft string, samples []string, profile string) string {
-	combined := make([]string, 0, len(samples)+2)
+func newOutboundToneDraftTag(draft string, samples []string, profile string, extra ...string) string {
+	combined := make([]string, 0, len(samples)+len(extra)+2)
 	combined = append(combined, draft, profile)
 	combined = append(combined, samples...)
+	combined = append(combined, extra...)
 	return newIsolatedStyleNonceTag("draft_", nil, combined)
 }
 
@@ -297,16 +299,21 @@ func (c *Component) Routes() {
 		if direction == "bot_to_user" && convSource != "" && convID != "" {
 			target := NormalizeTarget(convSource, convID)
 			target.TargetLang = outboundvoice.InferTargetLang(req.Text)
+			target.Surface = assistantwire.ToneSurfaceToneAdapt
 			styleGuidance = c.GuidanceForTarget(ctx, target, nil, false)
+		} else if direction == "bot_to_user" {
+			// No conversation (the web sends none): only a card bound to the surface itself can apply.
+			styleGuidance.Card = c.toneCard(ctx, assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceToneAdapt}, false)
 		}
-		draftTag := newOutboundToneDraftTag(req.Text, styleGuidance.Samples, styleGuidance.Profile)
+		toneCard := styleGuidance.Card
+		draftTag := newOutboundToneDraftTag(req.Text, styleGuidance.Samples, styleGuidance.Profile, toneCard)
 		var styleSamplesTag string
 		var styleProfileTag string
 		if len(styleGuidance.Samples) > 0 {
-			styleSamplesTag = newOutboundToneStyleTag(draftTag, req.Text, styleGuidance.Samples, styleGuidance.Profile)
+			styleSamplesTag = newOutboundToneStyleTag(draftTag, req.Text, styleGuidance.Samples, styleGuidance.Profile, toneCard)
 		}
 		if styleGuidance.Profile != "" {
-			styleProfileTag = newOutboundToneStyleProfileTag(draftTag, styleSamplesTag, req.Text, styleGuidance.Samples, styleGuidance.Profile)
+			styleProfileTag = newOutboundToneStyleProfileTag(draftTag, styleSamplesTag, req.Text, styleGuidance.Samples, styleGuidance.Profile, toneCard)
 		}
 		systemPrompt := prompts.RenderAssistantOutboundToneAdapt(prompts.AssistantOutboundToneAdapt{
 			Direction:       direction,
@@ -315,6 +322,7 @@ func (c *Component) Routes() {
 			DraftTag:        draftTag,
 			StyleSamplesTag: styleSamplesTag,
 			StyleProfileTag: styleProfileTag,
+			ToneCard:        toneCard,
 		})
 		userPrompt := formatOutboundToneUserPrompt(draftTag, req.Text, styleSamplesTag, styleGuidance.Samples, styleProfileTag, styleGuidance.Profile)
 
@@ -358,7 +366,7 @@ func (c *Component) Routes() {
 			return
 		}
 
-		cleaned, ok := validateAdaptedOutboundTone(req.Text, reply.Text, ownerName, draftTag, styleSamplesTag, styleProfileTag)
+		cleaned, ok := validateAdaptedOutboundTone(req.Text, reply.Text, ownerName, draftTag, styleSamplesTag, styleProfileTag, toneCard != "")
 		if !ok {
 			apierr.WriteCode(w, http.StatusUnprocessableEntity, assistantwire.CodeToneAdaptInvariantFailed, errOutboundToneInvariantFailed)
 			return
@@ -477,7 +485,7 @@ func stripOuterCodeFence(original, reply string) string {
 // delimiter leakage, or fabrication. Invariants are extracted strictly from
 // original (never from style samples), so any fact/number/URL/mention copied
 // from style samples fails validation.
-func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleSamplesTag, styleProfileTag string) (string, bool) {
+func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleSamplesTag, styleProfileTag string, toneCard bool) (string, bool) {
 	normOrig := normalizeToneNewlines(original)
 	cleaned := stripUnsafeToneControls(normalizeToneNewlines(rawReply))
 	cleaned = stripOuterCodeFence(normOrig, cleaned)
@@ -493,6 +501,10 @@ func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleS
 		return "", false
 	}
 	if styleProfileTag != "" && strings.Contains(lowerCleaned, strings.ToLower(styleProfileTag)) {
+		return "", false
+	}
+	// The system prompt's tone card block: a reply that spells its tag (and a draft that did not) leaked it.
+	if toneCard && strings.Contains(lowerCleaned, outboundToneCardTag) && !strings.Contains(strings.ToLower(normOrig), outboundToneCardTag) {
 		return "", false
 	}
 	origRunes := utf8.RuneCountInString(strings.TrimSpace(normOrig))

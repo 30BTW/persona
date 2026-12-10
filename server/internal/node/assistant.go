@@ -760,6 +760,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if !policyResolved {
 		policy = st.SupervisionInstructions
 	}
+	// The tone card follows its own key: absent keeps the stored card (an A2A delivery, a node-local send), "" clears it.
+	style := executionOption(options).StyleInstructions
+	if !executionOption(options).StyleResolved && style == "" {
+		style = st.StyleInstructions
+	}
 	if !policyRoleResolved {
 		if !policyResolved {
 			policyRole = st.SupervisionRole
@@ -1050,7 +1055,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		ctx = withRuntimeOrchestrator(ctx, execution.Orchestrator)
 		ctx = withRuntimeInterject(ctx, interject)
 		superviseRoundFrom(ctx).set(roundKept, roundWhyUnsupported) // a runtime keeps its own context (assistant_round.go)
-		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, callerModeExplicit, origin, originKnown, selected, previousStopAt, execution.Model, eff, policy)
+		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, callerModeExplicit, origin, originKnown, selected, previousStopAt, execution.Model, eff, policy, style)
 	}
 	if !execution.Orchestrator.Empty() {
 		return "", errors.New("orchestrator settings require an Antigravity runtime")
@@ -1060,7 +1065,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			// What it ran, with this message's claude_interactive: the manager's switch, sent with every message, not a
 			// model pick (assistant_tui.go). Without it a message that picks no model (a supervision message, a relay)
 			// started claude -p, and restarted a conversation that runs interactive Claude Code.
-			execution = modelExecution{Source: execution.Source, CacheKeepalive: execution.CacheKeepalive, Strict: execution.Strict, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, SupervisionInstructions: st.SupervisionInstructions, SupervisionRole: st.SupervisionRole, Origin: origin, OriginKnown: originKnown, Interactive: execution.Interactive, FollowsSetting: execution.FollowsSetting || st.FollowsSetting || (crossEngineResume && requested.FollowsSetting), PersistedModel: st.Model != "" && guest == nil}
+			execution = modelExecution{Source: execution.Source, CacheKeepalive: execution.CacheKeepalive, Strict: execution.Strict, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, SupervisionInstructions: st.SupervisionInstructions, SupervisionRole: st.SupervisionRole, StyleInstructions: st.StyleInstructions, Origin: origin, OriginKnown: originKnown, Interactive: execution.Interactive, FollowsSetting: execution.FollowsSetting || st.FollowsSetting || (crossEngineResume && requested.FollowsSetting), PersistedModel: st.Model != "" && guest == nil}
 		}
 	}
 	if launcher != "" && st.Launcher != "" && launcher != st.Launcher && execution.Fingerprint == "" {
@@ -1134,9 +1139,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	} else if policyRoleResolved {
 		execution.SupervisionRole = policyRole
 	}
+	execution.StyleInstructions = style
 	if guest != nil {
 		execution.SupervisionInstructions = ""
 		execution.SupervisionRole = assistantwire.SupervisionRoleNone
+		execution.StyleInstructions = ""
 	}
 	var existing *assistantProc
 	if proto.IsExternalLauncher(launcher) {
@@ -1449,6 +1456,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			p.model.SupervisionRole != assistantwire.SupervisionRoleNone &&
 			execution.SupervisionRole == p.model.SupervisionRole
 		roleChanged := policyChanged && !sameRoleRevision
+		styleWas := p.model.StyleInstructions
 		// A compaction is work of its own that sets neither p.busy nor a task inventory (the compaction's init is
 		// deliberately not a turn, see the system/init reader below). Count it here so a restart condition that
 		// would replace the process (stale instructions, start-only permission mode, stale tool search, execution
@@ -1486,6 +1494,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		tasksRevision, tasksEmpty := p.tasksRevision, p.tasksEmptyLocked()
 		p.mu.Unlock()
 		alive := p.alive()
+		// Only the tone card changed (style_instructions): wording, never a role, a model or a task's context, so it
+		// never refuses a send. The same execution with the process's card is the process's own fingerprint.
+		restyled := false
+		if executionChanged && styleWas != execution.StyleInstructions && p.launcher == launcher && !n.tuiEffortStale(p, execution) {
+			same := execution
+			same.StyleInstructions = styleWas
+			restyled = p.fingerprint == n.executionFingerprint(launcher, same)
+		}
 		if otherTools && !active && alive && !restartForRecovery && p.agent != "codex" {
 			active = !n.stopSettled(ctx, p) // once it settled: one that began to work meanwhile is not cut
 		}
@@ -1523,7 +1539,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 					short(id), n.categoriesChangeWord(p, cwd), p.workWord())
 				return "", p.busyRefusal(ctx, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks")
 			}
-			if execution.Strict && executionChanged {
+			if execution.Strict && executionChanged && !restyled {
 				return "", errors.New("task execution context differs from this conversation; start a new conversation")
 			}
 			if otherTools && superviseRoundFrom(ctx) == nil && recovery == nil {
@@ -1546,6 +1562,15 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				p.mu.Unlock()
 				n.settleSoon(p)
 				n.logf("assistant %s: supervision policy text revised for the same role (%s) while active: the message goes in, and the process is let go once it settled", short(id), execution.SupervisionRole)
+			} else if restyled && recovery == nil {
+				// Only the tone card changed: as a same-role revision, the message goes in on the card the process
+				// runs, and the process is let go once it settled, so the next message starts on the new card.
+				p.mu.Lock()
+				p.retire = true
+				p.retiring.Store(true)
+				p.mu.Unlock()
+				n.settleSoon(p)
+				n.logf("assistant %s: tone card changed while active: the message goes in, and the process is let go once it settled", short(id))
 			}
 			// Answering, or running background tasks a new process would kill: the message goes to this process on
 			// what it runs, and the switch waits for the first message after it is idle. Refusing it left the user
@@ -2525,7 +2550,8 @@ func (n *Node) persistAssistantSendMetadata(id, launcher, cwd string, execution 
 			st.Origin == execution.Origin && st.OriginKnown == execution.OriginKnown && st.ModelSource == execution.Source &&
 			st.IsMain == execution.IsMain && st.MainCompactWindow == execution.MainCompactWindow &&
 			st.ConfigDir == execution.ConfigDir && st.FollowsSetting == execution.FollowsSetting &&
-			st.SupervisionInstructions == execution.SupervisionInstructions && st.SupervisionRole == execution.SupervisionRole && (!hasInput || st.TaskExecution == execution.Strict) {
+			st.SupervisionInstructions == execution.SupervisionInstructions && st.SupervisionRole == execution.SupervisionRole &&
+			st.StyleInstructions == execution.StyleInstructions && (!hasInput || st.TaskExecution == execution.Strict) {
 			return false
 		}
 		if st.StartedAt.IsZero() {
@@ -2543,6 +2569,7 @@ func (n *Node) persistAssistantSendMetadata(id, launcher, cwd string, execution 
 		st.IsMain, st.MainCompactWindow = execution.IsMain, execution.MainCompactWindow
 		st.SupervisionInstructions = execution.SupervisionInstructions
 		st.SupervisionRole = execution.SupervisionRole
+		st.StyleInstructions = execution.StyleInstructions
 		st.FollowsSetting = execution.FollowsSetting
 		st.ConfigDir = execution.ConfigDir
 		if hasInput {

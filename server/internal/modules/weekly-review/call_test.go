@@ -328,7 +328,7 @@ func TestMeetingBrief(t *testing.T) {
 		}}
 	s, _ := serviceAt(t, time.Date(2026, 12, 5, 10, 0, 0, 0, loc))
 	for _, lang := range []string{"en", "zh-Hans", "ja"} {
-		got := s.brief(i18n.Resolve(lang), loc, r)
+		got := s.brief(i18n.Resolve(lang), "", loc, r)
 		file := filepath.Join("testdata", "brief."+lang+".golden")
 		if os.Getenv("UPDATE_GOLDEN") != "" {
 			if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
@@ -349,7 +349,17 @@ func TestMeetingBrief(t *testing.T) {
 	for range 40 {
 		long.Pages = append(long.Pages, assistantwire.WeeklyReviewPage{Title: "Page", Script: strings.Repeat("x", 1000)})
 	}
-	if got := s.brief(i18n.Resolve("en"), loc, long); len(got) > briefMax+2000 || !strings.Contains(got, "## Page") {
+	if got := s.brief(i18n.Resolve("en"), "", loc, long); len(got) > briefMax+2000 || !strings.Contains(got, "## Page") {
 		t.Fatalf("long brief: %d bytes", len(got))
+	}
+	// The assistant's name, when the owner gave it one, is who walks through the review and who narrates it.
+	if got := s.brief(i18n.Resolve("en"), "Nova", loc, r); !strings.Contains(got, "Nova is on a phone call") || strings.Contains(got, "Persona is") {
+		t.Fatalf("named brief:\n%s", got)
+	}
+	named, port := serviceAt(t, time.Date(2026, 12, 5, 10, 0, 0, 0, loc))
+	port.name = "Nova"
+	named.narrate(context.Background(), i18n.Resolve("en"), r.Pages, nil)
+	if len(port.summarized) != 1 || !strings.Contains(port.summarized[0].system, "You write what Nova says") {
+		t.Fatalf("the narrative's system prompt does not name the assistant: %+v", port.summarized)
 	}
 }

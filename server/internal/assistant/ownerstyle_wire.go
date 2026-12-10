@@ -17,12 +17,12 @@ import (
 
 // ownerstyle is the Service's owner style component (internal/assistant/ownerstyle). A Service gets it at its first
 // use, a Service a test builds as a literal too, with no tone adaptation in flight and the purpose's model, as the
-// Service's fields had before the move.
+// Service's fields had before the move, and the tone cards' resolver for the card bound where a draft goes.
 func (s *Service) ownerstyle() *ownerstyle.Component {
 	if c := s.ownerstyleComponent.Load(); c != nil {
 		return c
 	}
-	s.ownerstyleComponent.CompareAndSwap(nil, ownerstyle.New(ownerstyleHost{s, s, s}))
+	s.ownerstyleComponent.CompareAndSwap(nil, ownerstyle.New(ownerstyleHost{s, s, s}).SetTone(s.tonecards().Resolve))
 	return s.ownerstyleComponent.Load()
 }
 

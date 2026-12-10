@@ -238,7 +238,7 @@ func (s *service) call(ctx context.Context, r assistantwire.WeeklyReview) (modap
 	}
 	week := s.weekOf(r, loc)
 	return s.port.CallMeeting(ctx, modapi.WeeklyReviewCall{Review: r.ID, Title: i18n.T(l, "weekly-review.call_title"),
-		Topic: i18n.T(l, "weekly-review.call_topic", i18n.Args{"week": week}), Brief: s.brief(l, loc, r)})
+		Topic: i18n.T(l, "weekly-review.call_topic", i18n.Args{"week": week}), Brief: s.brief(l, s.port.AssistantName(ctx), loc, r)})
 }
 
 // quietNow says whether the current time in loc falls inside the owner's configured quiet hours.
@@ -348,15 +348,16 @@ func (s *service) callState(ctx context.Context, r assistantwire.WeeklyReview, a
 	return rec.State
 }
 
-// brief is the call conversation's first message: the review as the call walks through it, in the owner's language.
-func (s *service) brief(l i18n.Lang, loc *time.Location, r assistantwire.WeeklyReview) string {
+// brief is the call conversation's first message: the review as the call walks through it, in the owner's language;
+// name is what the owner calls the assistant ("" is Persona).
+func (s *service) brief(l i18n.Lang, name string, loc *time.Location, r assistantwire.WeeklyReview) string {
 	period := ""
 	from, err1 := time.Parse(time.RFC3339, r.From)
 	to, err2 := time.Parse(time.RFC3339, r.To)
 	if err1 == nil && err2 == nil {
 		period = from.In(loc).Format(time.DateOnly) + " – " + to.Add(-time.Nanosecond).In(loc).Format(time.DateOnly)
 	}
-	in := prompts.WeeklyReviewMeetingBrief{Language: languageName(l), Title: r.Title, Period: period}
+	in := prompts.WeeklyReviewMeetingBrief{Language: languageName(l), Assistant: name, Title: r.Title, Period: period}
 	size := 0
 	for _, p := range r.Pages {
 		page := prompts.WeeklyReviewMeetingBriefPage{Title: p.Title, Lead: p.Lead, Script: p.Script}

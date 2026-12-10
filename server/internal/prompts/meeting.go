@@ -9,6 +9,7 @@ package prompts
 // assistant's notes, memory or snapshot.
 type MeetingAnswer struct {
 	Owner, Today, Language string
+	Assistant              string // what the owner calls the assistant; "" is Persona
 	EarlierAvailable       bool
 }
 
@@ -79,6 +80,7 @@ func RenderMeetingAnswerInput(in MeetingAnswerInput) string {
 // and show the lists only now and then, and to read the newest lines before answering about what was just said.
 type MeetingRoomClaudeMD struct {
 	Owner, Language string
+	Assistant       string // what the owner calls the assistant; "" is Persona
 	Lean            bool
 }
 

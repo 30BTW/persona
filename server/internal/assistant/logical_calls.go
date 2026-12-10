@@ -612,6 +612,7 @@ func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (
 	params := maps.Clone(p)
 	delete(params, "supervision_instructions")
 	delete(params, "supervision_role")
+	delete(params, "style_instructions")
 	queued := logicalInput{Method: method, Params: params}
 	if wake, ok := ctx.Value(routedWakeKey{}).(routedWake); ok {
 		queued.Wake = &wake

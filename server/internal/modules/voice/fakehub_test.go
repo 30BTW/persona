@@ -65,6 +65,13 @@ type fakeHub struct {
 	// interrupted conversation is still listed as working (the hub answers once the agent got its Esc).
 	triage  *triageSwitches
 	stopLag time.Duration
+	// style is what GET /api/v1/style/resolve answers (nil: an older hub, 404), styleStatus its failure instead (0:
+	// none), styleReads the queries it was asked.
+	style       *toneStyle
+	styleStatus int
+	styleReads  []string
+	styleHold   chan struct{} // non-nil: a read waits until it is closed
+
 	// rooms are the recordings' rooms GET /api/v1/recordings/{id}/live tells (a recording not in it: 404; nil: a
 	// recording without one); liveStatus answers it instead when set; liveReads are the paths and queries it was asked.
 	rooms      map[string]*liveRoom
@@ -310,6 +317,26 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 			time.AfterFunc(lag, func() { h.status(sid, "idle") })
 		}
 		_, _ = io.WriteString(w, `{}`)
+	})
+	mux.HandleFunc("GET /api/v1/style/resolve", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.styleReads = append(h.styleReads, r.URL.RawQuery)
+		style, status, hold := h.style, h.styleStatus, h.styleHold
+		h.mu.Unlock()
+		if hold != nil {
+			<-hold
+			h.mu.Lock()
+			style = h.style
+			h.mu.Unlock()
+		}
+		switch {
+		case status != 0:
+			http.Error(w, `{"error":"tone cards are unavailable"}`, status)
+		case style == nil:
+			http.NotFound(w, r)
+		default:
+			_ = json.NewEncoder(w).Encode(style)
+		}
 	})
 	mux.HandleFunc("GET /api/v1/agents/triage", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()

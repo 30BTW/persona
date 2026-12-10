@@ -14,6 +14,22 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// The room's CLAUDE.md calls the assistant by the name the owner gave it (Hello.AssistantName).
+func TestMeetingRoomUsesTheAssistantsName(t *testing.T) {
+	r := newRoomFixture(t)
+	r.f.mu.Lock()
+	r.f.hello.AssistantName = "Nova"
+	r.f.mu.Unlock()
+	r.upload(meetingRec, 1, map[string]any{"room": map[string]any{"attendance": "off"}, "attendance": "participant", "title": "Design review"})
+	r.roomUp(meetingRec, "participant")
+	if len(r.prepared) != 1 {
+		t.Fatalf("prepared %v", r.prepared)
+	}
+	if md, _ := r.prepared[0]["claude_md"].(string); !strings.Contains(md, "# Nova in a meeting\n\nYou are Nova, the assistant of") {
+		t.Fatalf("the room's CLAUDE.md does not name the assistant:\n%s", md)
+	}
+}
+
 // The room starts once the role is not off, after the upload answered: in its own directory with the meeting
 // CLAUDE.md, under the session id derived from the recording, as a guest of kind meeting with the meeting tools,
 // its first message the meeting header (message source meeting); it is a guest and an origin meeting, titled

@@ -451,7 +451,7 @@ func (b *inboxBook) ownerStyleTargetLocked(it *InboxItem) ownerstyle.Target {
 		if src == "" {
 			src = "lark"
 		}
-		target := ownerstyle.Target{Source: src, Conversation: strings.TrimSpace(it.Lark.FeedID), KbChat: kbChat, ItemID: itemID, TodoID: todoID}
+		target := ownerstyle.Target{Source: src, Conversation: strings.TrimSpace(it.Lark.FeedID), KbChat: kbChat, ItemID: itemID, TodoID: todoID, Chat: ownerstyle.ChatShape(!it.Lark.IsGroup, it.Lark.IsGroup, it.Lark.IsTopic)}
 		if it.Kind == KindBot {
 			target.IsDirect = true
 			target.IsBot = true
@@ -463,7 +463,7 @@ func (b *inboxBook) ownerStyleTargetLocked(it *InboxItem) ownerstyle.Target {
 	case it.Mail != nil && strings.TrimSpace(it.Mail.AccountID) != "" && strings.TrimSpace(it.Mail.From.Email) != "":
 		email := strings.ToLower(strings.TrimSpace(it.Mail.From.Email))
 		conv := strings.TrimSpace(it.Mail.AccountID) + "-" + email
-		return ownerstyle.Target{Source: "mail", Conversation: conv, KbChat: kbChat, ItemID: itemID, TodoID: todoID, ContactID: email, IsDirect: true}
+		return ownerstyle.Target{Source: "mail", Conversation: conv, KbChat: kbChat, ItemID: itemID, TodoID: todoID, ContactID: email, IsDirect: true, Chat: assistantwire.ToneChatMail, Account: it.AccountName}
 	case it.Connector != nil:
 		src := strings.TrimSpace(it.Source)
 		conv := ""
@@ -485,7 +485,7 @@ func (b *inboxBook) ownerStyleTargetLocked(it *InboxItem) ownerstyle.Target {
 		if conv == "" {
 			conv = strings.TrimSpace(it.Connector.Thread)
 		}
-		target := ownerstyle.Target{Source: src, Conversation: conv, KbChat: kbChat, ItemID: itemID, TodoID: todoID}
+		target := ownerstyle.Target{Source: src, Conversation: conv, KbChat: kbChat, ItemID: itemID, TodoID: todoID, Chat: ownerstyle.ChatShape(it.Kind == KindDM, it.Kind == KindGroup || it.Kind == KindMention, false)}
 		if it.Kind == KindBot {
 			target.IsDirect = true
 			target.IsBot = true

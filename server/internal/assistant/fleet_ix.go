@@ -1577,7 +1577,7 @@ func (s *Service) resolveApproved(ctx context.Context, id string, r proto.Resolu
 }
 
 func (s *Service) resolveApprovedAt(ctx context.Context, id string, r proto.Resolution, approver *assistantwire.HandoffApprover, expected *time.Time) error {
-	if strings.HasPrefix(id, outboundSettingsCardPrefix) {
+	if ownerSettingsCardID(id) {
 		return s.resolveOutboundSettingsCard(ctx, id, r)
 	}
 	if mine, err := s.sessionReviewResolve(ctx, id, r, approver); mine {
@@ -1626,7 +1626,7 @@ func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resoluti
 
 func (s *Service) resolveAnswerAt(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
 	approver *assistantwire.HandoffApprover, expected *interactionExpectation) error {
-	if strings.HasPrefix(id, outboundSettingsCardPrefix) {
+	if ownerSettingsCardID(id) {
 		return errOutboundOwnerAnswer
 	}
 	return s.logicalInteractionAnswer(ctx, id, r, func() error {
@@ -2420,7 +2420,7 @@ var errReservedCard = errors.New("the tool names " + proto.SecretRunTool + ", " 
 func reservedCard(ix proto.Interaction) bool {
 	return ix.ToolName == proto.SecretRunTool || ix.ToolName == proto.SecretHandoffTool || ix.ToolName == proto.CommandInputTool ||
 		strings.HasPrefix(ix.ID, proto.ApprovalMirrorIDPrefix) ||
-		strings.HasPrefix(ix.ID, outboundSettingsCardPrefix)
+		ownerSettingsCardID(ix.ID)
 }
 
 // askHub is fleet.ask: a card one of the hub's own features asks (a mail send, Cua's apps, persona_settings),

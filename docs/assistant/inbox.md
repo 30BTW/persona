@@ -1009,6 +1009,18 @@ confirmable in new Apps. With reply policy absent or disabled, `/reply`, `/done`
 - Local model 1 verification: `PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}'` runs `TestInboxModelsLive`
   in the manager package: `go test -run InboxModelsLive ./internal/assistant`, on the hub machine, with the key file there.
 
+### Wording of drafts: tone cards
+
+Reply drafts and the AI twin write as the owner, so the owner's tone card for the place joins the owner-style chain
+(`server/internal/assistant/ownerstyle`) without replacing it: a binding for this conversation or contact wins
+outright; otherwise the owner's own recent lines and the knowledge base's communication style come first, and a card
+bound by setting, channel, surface or audience fills in only when both are missing, ahead of the built-in English
+skeleton. The setting (familiar, large group, or public and professional) is derived from the item without a model,
+and a missing signal never makes it more casual: an Inbox item carries no member count, and its reach is known only
+for mail (internal when both addresses share the owner's organisation's domain), so everything but internal mail is
+`public_professional`. The draft prompt carries the card in its system prompt and the twin in its system layer; with no
+cards both are byte-identical to before. Details: `docs/assistant/tone-cards.md` ("Outward drafting").
+
 ## Relationships: parents and children (#2128)
 
 A parent is another Inbox item (`inbox`), a to-do (`todo`), a coding Agent's session (`session`, ID `<machine>/<session>`), or a

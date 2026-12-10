@@ -97,6 +97,8 @@
   "scope_assistant_entries_write": "設定した管理ルール集のルールを追加・置き換え・取り下げ（他の記憶には触れない）",
   "event_assistant_entries_changed": "エントリが誤りとマークされた（台帳の読み取り権限が必要）",
   "scope_assistant_memory_read": "Persona があなたについて記憶している内容を読み取り（読み取り専用、ヘルス空間は除く）",
+  "scope_style_read": "トーンカードと、どこでどれを使うかを読み取り（読み取り専用）",
+  "scope_style_write": "トーンカードと適用先の変更を提案（変更はあなたが許可するまで反映されない）",
   "scope_todos_read": "To-do を表示",
   "scope_todos_write": "To-do の作成と編集、会話の関連付け（削除不可）",
   "scope_tasks_schedule": "配置待ちのタスクにコンピューターを割り当て（制約とメタデータのみ。プロンプトや非公開スペースは含みません）",

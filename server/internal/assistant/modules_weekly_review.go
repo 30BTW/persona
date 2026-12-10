@@ -32,8 +32,8 @@ func (s *Service) weeklyReviewHistoryRoutes() {
 }
 
 func (p weeklyReviewPort) Location(ctx context.Context) *time.Location { return p.s.location(ctx) }
-
-func (p weeklyReviewPort) Lang(ctx context.Context) string { return string(p.s.lang(ctx)) }
+func (p weeklyReviewPort) Lang(ctx context.Context) string             { return string(p.s.lang(ctx)) }
+func (p weeklyReviewPort) AssistantName(c context.Context) string      { return p.s.hello(c).AssistantName }
 
 func (p weeklyReviewPort) Setting(ctx context.Context) json.RawMessage {
 	return moduleStored(p.s.settings(ctx), weeklyReviewSettingKey)

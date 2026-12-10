@@ -97,6 +97,8 @@
   "scope_assistant_entries_write": "Add, replace and withdraw rules in the managed rulebooks you set up (never other memory)",
   "event_assistant_entries_changed": "An entry was marked wrong (requires entries read access)",
   "scope_assistant_memory_read": "Read what Persona remembers about you (read-only, never the health space)",
+  "scope_style_read": "Read your tone cards and which one applies where (read-only)",
+  "scope_style_write": "Propose changes to your tone cards and where they apply (each change waits for you to allow it)",
   "scope_todos_read": "View to-dos",
   "scope_todos_write": "Create and edit to-dos and link chats to them (no deletion)",
   "scope_tasks_schedule": "Schedule pending tasks onto computers (constraints and metadata only; no task prompts or hidden spaces)",

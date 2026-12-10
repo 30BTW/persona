@@ -8,8 +8,10 @@ type ChannelMessage struct {
 	Persona bool   // a Persona conversation (not a coding agent): add the note about answering in the chat app
 	Name    string // the channel's name: WeChat
 	Owner   string // optional owner name
-	Plain   bool   // the chat app shows plain text
-	Asks    bool   // what is asked can be answered there
+	// Assistant is what the owner calls the assistant (Hello.AssistantName); "" is Persona.
+	Assistant string
+	Plain     bool // the chat app shows plain text
+	Asks      bool // what is asked can be answered there
 	// ImagesOut: the chat app gets an answer's pictures on lines of their own as pictures (#11986)
 	ImagesOut bool
 	Public    bool   // a mention in someone else's chat: use the localized public-audience prompt
@@ -26,6 +28,12 @@ type ChannelMessage struct {
 	// LocalImages: with ImagesOut, a picture may also be a file in the conversation's working directory, named by its
 	// absolute path (#14462): the conversation runs on the manager's own computer.
 	LocalImages bool
+	// ToneCard is a public mention's tone card block (RenderToneCard, as the owner; docs/assistant/tone-cards.md), shown
+	// after the public caution, which wins over it; "" (no card, or a private message) adds nothing.
+	ToneCard string
+	// OwnerToneCard: the conversation a public mention runs in carries a tone card for what the owner reads (the main
+	// chat's); one line says it does not apply to this reply.
+	OwnerToneCard bool
 }
 
 func RenderChannelMessage(m ChannelMessage) string {

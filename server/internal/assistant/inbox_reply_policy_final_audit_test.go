@@ -228,14 +228,20 @@ func (s *replyPolicyDraftOneShotFailStore) PutInboxItem(ctx context.Context, id 
 }
 
 func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecoveryLegacySchema(t *testing.T) {
+	checkFailedDraftCannotSendAfterStoreRecovery(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecovery(t *testing.T) {
+	checkFailedDraftCannotSendAfterStoreRecovery(t, currentReplyPolicySchema)
+}
+
+func checkFailedDraftCannotSendAfterStoreRecovery(t *testing.T, v replyPolicySchema) {
 	newFailedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 		t.Helper()
 		h, lark, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-		it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		v.ordinary(h, it)
 		const generated = "Draft whose only publication write fails once"
-		h.in.model = fakeModel(t, generated)
+		v.draft(t, h, generated)
 		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
 		st.before = func() {
 			h.Service.inbox.mu.Lock()
@@ -269,7 +275,7 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecoveryLegacySchema(t *
 				t.Fatal("test setup did not retain the unpublished mirror")
 			}
 			if !tc.policy {
-				h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = nil })
+				h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = v.off() })
 			}
 			what, when := "old-client mirror", "after the store recovered"
 			if tc.suggestion {
@@ -581,84 +587,6 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejected(t *testing.T) {
 	}
 	if len(c.calls()) != 0 {
 		t.Fatalf("matching Workbench redraft unexpectedly reached the sender: %+v", c.calls())
-	}
-}
-
-func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecovery(t *testing.T) {
-	newFailedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
-		t.Helper()
-		h, lark, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		{
-			replyPolicyTestSetCategory(it, "ordinary_coordination")
-			replyPolicyTestSetRoute(it, "owner_draft")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
-		const generated = "Draft whose only publication write fails once"
-		replyPolicyOrdinaryDraftModel(t, h, generated)
-		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-		st.before = func() {
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.touched(it.ID)
-			h.Service.inbox.mu.Unlock()
-		}
-		h.Service.setStore(func() Store { return st })
-		text, err := h.Service.draftReply(t.Context(), it.ID, "")
-		if err == nil || text != "" {
-			t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
-		}
-		return h, lark, it
-	}
-	// Each route gets a fresh failed publication. A broken send in one subtest therefore cannot consume the mirror or
-	// create an attempt that hides an independent bypass in another route or after policy exit.
-	for _, tc := range []struct {
-		name       string
-		suggestion bool
-		policy     bool
-		clientID   string
-	}{
-		{name: "reply_with_policy", clientID: recoveryFreshID, policy: true},
-		{name: "suggestion_with_policy", suggestion: true, clientID: "10000000-0000-4000-8000-000000000003", policy: true},
-		{name: "reply_after_policy_exit", clientID: "10000000-0000-4000-8000-000000000004"},
-		{name: "suggestion_after_policy_exit", suggestion: true, clientID: "10000000-0000-4000-8000-000000000005"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, lark, it := newFailedDraft(t)
-			g := mirroredLegacyReply(it)
-			if g == nil {
-				t.Fatal("test setup did not retain the unpublished mirror")
-			}
-			if !tc.policy {
-				h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = &assistantwire.InboxReplyPolicyConfig{} })
-			}
-			what, when := "old-client mirror", "after the store recovered"
-			if tc.suggestion {
-				what = "suggestion"
-			}
-			if !tc.policy {
-				what, when = "mirror", "after policy exit"
-				if tc.suggestion {
-					what = "suggestion"
-				}
-			}
-			if tc.suggestion {
-				code, _ := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm","client_id":"`+tc.clientID+`"}`)
-				if code < 400 {
-					t.Errorf("unpublished %s confirmed %s", what, when)
-				}
-			} else {
-				_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, tc.clientID, false, nil, nil)
-				if err == nil {
-					t.Errorf("unpublished %s confirmed %s", what, when)
-				}
-			}
-			if len(lark.got) != 0 {
-				t.Fatalf("unpublished draft reached the sender through %s %s: %+v", tc.name, when, lark.got)
-			}
-		})
 	}
 }
 

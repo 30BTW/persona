@@ -64,6 +64,10 @@ type conversation struct {
 	resume  []resumeRun
 	resumed bool // the app picked the call up again: its first session is told what was said
 	wake    chan struct{}
+	// toneConv is the conversation a protocol 2 call is bound to, as its tone card is read (tone.go; "" for protocol
+	// 1), and toneLast what its last session read (under mu).
+	toneConv string
+	toneLast toneStyle
 	// meeting: a meeting call (meeting.go), set by negotiate before anything else runs; nil for any other. Its fields
 	// are under mu. dictation is an unbound, text-only session (dictation.go): it keeps protocol 1's internal shape so
 	// no target, run, observation, suspension or hold path can run, while ready still negotiates protocol 2's features.
@@ -440,6 +444,7 @@ func (c *conversation) negotiate(s *startFrame) error {
 	}
 	c.version = 2
 	machine, session, recent := s.Target.MachineID, s.Target.SessionID, appRecent(c.language(), s.Recent)
+	c.toneConv = session
 	recording := ""
 	if meeting {
 		// The snapshot is the room's own turns, read from it: the app's recent may hold lines the room must not know

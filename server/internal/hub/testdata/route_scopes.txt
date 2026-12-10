@@ -615,6 +615,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/screen
 -                    GET /api/v1/settings/web-fonts
 -                    GET /api/v1/sharing/site
 -                    GET /api/v1/skills
+style.read           GET /api/v1/style/resolve
 -                    GET /api/v1/subscriptions
 -                    GET /api/v1/subscriptions/-/graph
 -                    GET /api/v1/subscriptions/catalog

@@ -1,4 +1,4 @@
-package assistant
+package commandgate
 
 import (
 	"bytes"
@@ -55,19 +55,19 @@ type detachedBashBodyLoc struct {
 	spanEnd   int
 }
 
-// detachedEditedToolInput substitutes editedText for the single editable text
+// EditedToolInput substitutes editedText for the single editable text
 // field inside raw when raw matches one of the supported editable tool input
 // shapes (Bash command gate, MCP gate tool args, or direct top-level JSON text)
 // and its existing text strictly equals originalText.
 //
 // It returns:
-//   - displayInput: valid JSON suitable for showing in detachedContinuationText
+//   - displayInput: valid JSON suitable for showing in the detached continuation text
 //     (preserves original key order and omits HTML escaping for readability)
-//   - canonicalInput: canonical JSON suitable for binding EditedFingerprint
+//   - canonicalInput: canonical JSON suitable for binding a grant's EditedFingerprint
 //
 // Any unsupported, ambiguous, dynamic, or mismatched input returns ok=false so
 // callers fail closed without minting an EditedFingerprint.
-func detachedEditedToolInput(raw json.RawMessage, originalText, editedText string) (displayInput, canonicalInput json.RawMessage, ok bool) {
+func EditedToolInput(raw json.RawMessage, originalText, editedText string) (displayInput, canonicalInput json.RawMessage, ok bool) {
 	if len(bytes.TrimSpace(raw)) == 0 || originalText == "" || editedText == "" || strings.TrimSpace(editedText) == "" || !utf8.ValidString(editedText) {
 		return nil, nil, false
 	}
@@ -89,11 +89,11 @@ func detachedEditedToolInput(raw json.RawMessage, originalText, editedText strin
 	}
 }
 
-// canonicalizeDetachedEditedCandidate canonicalizes a retry's ToolInput for
-// matching against detachedGrant.EditedFingerprint. Only the single editable JSON
+// CanonicalEditedCandidate canonicalizes a retry's ToolInput for
+// matching against a detached grant's EditedFingerprint. Only the single editable JSON
 // body (and its shell quoting in Bash commands) is canonicalized; every other
 // field, flag, target, argument, and character of the text remains exact.
-func canonicalizeDetachedEditedCandidate(raw json.RawMessage) (json.RawMessage, bool) {
+func CanonicalEditedCandidate(raw json.RawMessage) (json.RawMessage, bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, false
 	}
@@ -746,9 +746,9 @@ func buildCanonicalOuterInput(order []string, fields map[string]json.RawMessage,
 	return canon, true
 }
 
-// wrapEditedExecutionError appends the owner's approved edited_text notice to a
+// WrapEditedExecutionError appends the owner's approved edited_text notice to a
 // downstream execution error while preserving the underlying error chain (%w).
-func wrapEditedExecutionError(err error, editedText string) error {
+func WrapEditedExecutionError(err error, editedText string) error {
 	if err == nil {
 		return nil
 	}

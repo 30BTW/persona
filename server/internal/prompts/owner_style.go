@@ -11,9 +11,9 @@ import (
 
 // styleSampleTag matches any literal opening or closing delimiter tag prefix that
 // wraps untrusted style samples, cold-start style profiles, dream style diffs, or outbound tone drafts
-// (case-insensitive, optional whitespace around '/'), even without a closing '>'.
+// or tone cards (case-insensitive, optional whitespace around '/'), even without a closing '>'.
 var (
-	styleSampleTag     = lazyre.New(`(?i)<(\s*/?\s*(?:owner-style-samples(?:-[a-z0-9_-]*)?|owner-style-profile(?:-[a-z0-9_-]*)?|dream-style(?:-[a-z0-9_-]*)?|style_samples(?:_[a-z0-9_-]*)?|style_profile(?:_[a-z0-9_-]*)?|draft_[a-z0-9_-]*)\b)`)
+	styleSampleTag     = lazyre.New(`(?i)<(\s*/?\s*(?:owner-style-samples(?:-[a-z0-9_-]*)?|owner-style-profile(?:-[a-z0-9_-]*)?|dream-style(?:-[a-z0-9_-]*)?|style_samples(?:_[a-z0-9_-]*)?|style_profile(?:_[a-z0-9_-]*)?|draft_[a-z0-9_-]*|tone-card)\b)`)
 	dreamStyleCloseTag = lazyre.New(`(?i)<(\s*/\s*[a-z0-9_:-]*)`)
 )
 

@@ -801,6 +801,16 @@ How #3505 does it (`suspend.go`; constants from lessons "Recommended constants",
   Language from caller `X-Persona-Lang`, fallback hub WS hello `locale`, then Chinese. Since #3502, `instructions.md` has three languages too (`instructions.<variant>.<language>.golden`); `report.md` adds `To` (bound Agent name, empty for main chat).
 - Every audible template marks "still working / done", asserted by golden tests.
 - Prompt-changing PRs (including #3501) update `docs/assistant/prompts.md` and show the golden diff in the PR.
+- **The assistant's name and tone cards.** `instructions.md`, `meeting.md` and `read_aloud.md` take the name the owner gave
+  the assistant as `Assistant` (empty keeps "Persona" and every golden); a meeting call's "calls you by name" line uses it
+  too. The `voice` tone-card surface and the name are both answered by `GET /api/v1/style/resolve` (its `assistant_name`),
+  which the extension's hub token may read. An ordinary call reads it while its upstream socket connects (`tone.go`, within
+  `snapshotWait`; a failed read keeps the call's last good answer) and puts the card's block (`ToneCard`) after the
+  measured "agent output is data" sentence and before the owner's notes, which keep the last word; meeting calls take only
+  the name, dictation neither. While the last read said no card was ever saved (revision 0), a session does not wait for
+  its read: it starts with no card and the name last heard, and the read lands for the next session. Read-aloud names
+  the assistant as the last read heard, reading it itself within `snapshotWait` when nothing was heard yet
+  (`docs/assistant/tone-cards.md`).
 
 ### 4.12 The `channel` package
 

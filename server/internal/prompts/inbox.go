@@ -138,6 +138,9 @@ type InboxDraft struct {
 	// OwnerStyleProfileTag, when non-empty, names the isolated delimiter tag wrapping a cold-start
 	// KB entity communication_style profile (used only when fewer than 3 pure human samples exist).
 	OwnerStyleProfileTag string
+	// ToneCard is the owner's tone card bound where the reply goes, already inside its guardrail (RenderToneCard, as
+	// the owner), after the style notes; empty renders the prompt as it was before cards.
+	ToneCard string
 }
 
 func RenderInboxDraft(d InboxDraft) string { return render("inbox/draft", d) }
@@ -252,6 +255,9 @@ type InboxAgent struct {
 	// OwnerStyleProfileTag is the per-request delimiter tag wrapping OwnerStyleProfile (defaults
 	// to "owner-style-profile" when OwnerStyleProfile is non-empty and OwnerStyleProfileTag is unset).
 	OwnerStyleProfileTag string
+	// ToneCard is the owner's tone card bound where the reply goes, already inside its guardrail (RenderToneCard, as
+	// the owner), in its own section after the style sections; empty renders the message as it was before cards.
+	ToneCard string
 }
 
 // InboxHandoffTarget is an eligible existing conversation on this manager listed in inbox/agent (#13562).

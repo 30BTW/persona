@@ -15,9 +15,11 @@ import (
 // WeeklyReviewPort is what the weekly-review module (internal/modules/weekly-review, #19125) reads and keeps through
 // the core. Every method reads or writes the core's own ledgers; nothing here names the module's pages or rules.
 type WeeklyReviewPort interface {
-	// Location is the owner's time zone; Lang is the owner's language as an i18n code (zh-Hans, en, ja).
+	// Location is the owner's time zone; Lang is the owner's language as an i18n code (zh-Hans, en, ja);
+	// AssistantName is what the owner calls the assistant, the review's speaker ("" is Persona).
 	Location(ctx context.Context) *time.Location
 	Lang(ctx context.Context) string
+	AssistantName(ctx context.Context) string
 
 	// Setting is what is stored for the module's setting, assistant.weekly_review (nil: never set). PutSetting
 	// stores the owner's own change from a client, already checked by the module (nil: back to the defaults).

@@ -579,7 +579,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 							promptAgent.OwnerStyleProfileTag = ownerstyle.NewProfileTag(promptAgent.OwnerStyleTag, style.Samples, style.Profile)
 						}
 					}
-					promptAgent.KB = kbc
+					promptAgent.KB, promptAgent.ToneCard = kbc, style.Card
 					promptAgent.HandoffTargets = targets
 					promptAgent.SuggestedTasks = suggested
 					return inboxProcessingPrompt(turn, prompts.RenderInboxAgent(promptAgent))
@@ -929,6 +929,19 @@ func (b *inboxBook) inboxAgentForIn(it *InboxItem, owner string, linked *prompts
 		a.Mail = &prompts.InboxAgentMail{Account: it.Mail.AccountID, Mailbox: it.Mail.Mailbox, UID: it.Mail.UIDs[len(it.Mail.UIDs)-1]}
 	}
 	return a
+}
+
+// twinPlace is the tone-card place the AI twin in conversation sessionID writes at (its item's target) when twin; busy
+// while the book is held (TryLock: a send made under b.mu must not wait for it), known false for an unknown item.
+func (s *Service) twinPlace(sessionID string, twin bool) (p assistantwire.TonePlace, known, busy bool) {
+	if !twin || !s.inbox.mu.TryLock() {
+		return p, false, twin
+	}
+	defer s.inbox.mu.Unlock()
+	if it := s.inbox.itemOfAgent(sessionID); it != nil {
+		return ownerstyle.TonePlace(s.inbox.ownerStyleTargetLocked(it)), true, false
+	}
+	return p, false, false
 }
 
 // itemOfAgent is the item whose agent runs in conversation sessionID. Under b.mu.

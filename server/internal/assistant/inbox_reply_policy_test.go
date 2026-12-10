@@ -1001,6 +1001,14 @@ func TestInboxReplyPolicyDirectOwnerCardStaysLegacyLegacySchema(t *testing.T) {
 }
 
 func TestInboxReplyPolicyMirroredSendUsesDurableAttemptLegacySchema(t *testing.T) {
+	checkMirroredSendUsesDurableAttempt(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyMirroredSendUsesDurableAttempt(t *testing.T) {
+	checkMirroredSendUsesDurableAttempt(t, currentReplyPolicySchema)
+}
+
+func checkMirroredSendUsesDurableAttempt(t *testing.T, v replyPolicySchema) {
 	for _, fromCard := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "workbench"}[fromCard], func(t *testing.T) {
 			c := &recoveryReplier{err: rpc.ErrDropped}
@@ -1008,12 +1016,11 @@ func TestInboxReplyPolicyMirroredSendUsesDurableAttemptLegacySchema(t *testing.T
 			h.in.mu.Lock()
 			h.in.conns[0] = c
 			h.in.mu.Unlock()
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-			if _, err := suggestTool(t, h, `{"kind":"reply","text":"Mirrored send with a lost acknowledgement"}`); err != nil {
+			v.ordinary(h, it)
+			if _, err := v.suggest(t, h, `{"kind":"reply","text":"Mirrored send with a lost acknowledgement"}`); err != nil {
 				t.Fatal(err)
 			}
+			v.classify(t, h)
 			text := currentSuggestion(it).Text
 			firstID := recoveryFirstID
 			var firstErr error
@@ -1340,14 +1347,22 @@ func TestInboxReplyPolicyMergePropagatesTruncationLegacySchema(t *testing.T) {
 }
 
 func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing.T) {
+	checkCrossSourceMergeKeepsMemberScope(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScope(t *testing.T) {
+	checkCrossSourceMergeKeepsMemberScope(t, currentReplyPolicySchema)
+}
+
+func checkCrossSourceMergeKeepsMemberScope(t *testing.T, v replyPolicySchema) {
 	newMerged := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 		h, lark, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) {
-			c.ReplyPolicy = legacyReplyPolicyTestConfig()
+			c.ReplyPolicy = v.config()
 			c.ReplyPolicy.Sources = []string{"mail"}
 		})
 		// The survivor itself is outside the configured source list, so this suggestion has no policy snapshot.
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic cross-source owner draft"}`); err != nil {
+		if _, err := v.suggest(t, h, `{"kind":"reply","text":"Synthetic cross-source owner draft"}`); err != nil {
 			t.Fatal(err)
 		}
 		member := actionItem("mail:restricted-member", it.UpdatedAt.Add(-time.Second))
@@ -1364,7 +1379,7 @@ func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing
 	}
 	t.Run("existing draft cannot be confirmed", func(t *testing.T) {
 		h, lark, it := newMerged(t)
-		if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); !errors.Is(err, errReplyPolicyDenied) {
+		if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); !v.denied(err) {
 			t.Fatalf("cross-source merged draft confirmation error = %v", err)
 		}
 		if len(lark.got) != 0 {
@@ -1373,7 +1388,7 @@ func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing
 	})
 	t.Run("new draft cannot be published without classifying the member", func(t *testing.T) {
 		h, lark, _ := newMerged(t)
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Replacement cross-source owner draft"}`); !errors.Is(err, errReplyPolicyDenied) {
+		if _, err := v.suggest(t, h, `{"kind":"reply","text":"Replacement cross-source owner draft"}`); !v.denied(err) {
 			t.Fatalf("cross-source replacement suggestion error = %v", err)
 		}
 		if len(lark.got) != 0 {
@@ -1388,7 +1403,7 @@ func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing
 		if !strings.Contains(it.Context, "restricted permission change") {
 			t.Fatal("test undo unexpectedly removed the member's retained context")
 		}
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Post-undo cross-source owner draft"}`); !errors.Is(err, errReplyPolicyDenied) {
+		if _, err := v.suggest(t, h, `{"kind":"reply","text":"Post-undo cross-source owner draft"}`); !v.denied(err) {
 			t.Fatalf("post-undo retained member text escaped its source policy: %v", err)
 		}
 		if len(lark.got) != 0 {
@@ -1398,7 +1413,7 @@ func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing
 	t.Run("undo preserves a pre-upgrade member source", func(t *testing.T) {
 		h, lark, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) {
-			c.ReplyPolicy = legacyReplyPolicyTestConfig()
+			c.ReplyPolicy = v.config()
 			c.ReplyPolicy.Sources = []string{"mail"}
 		})
 		member := actionItem("mail:pre-upgrade-member", it.UpdatedAt.Add(-time.Second))
@@ -1412,7 +1427,7 @@ func TestInboxReplyPolicyCrossSourceMergeKeepsMemberScopeLegacySchema(t *testing
 		h.Service.inbox.items[member.ID] = member
 		h.Service.inbox.unmerge(it, time.Now())
 		h.Service.inbox.mu.Unlock()
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Post-upgrade undo owner draft"}`); !errors.Is(err, errReplyPolicyDenied) {
+		if _, err := v.suggest(t, h, `{"kind":"reply","text":"Post-upgrade undo owner draft"}`); !v.denied(err) {
 			t.Fatalf("pre-upgrade member text lost its policy scope on undo: %v", err)
 		}
 		if len(lark.got) != 0 {
@@ -1555,6 +1570,14 @@ func TestInboxReplyPolicyLegacyMirroredDraftGateLegacySchema(t *testing.T) {
 }
 
 func TestInboxReplyPolicyLegacyDraftRejectedWhileSendWaitsLegacySchema(t *testing.T) {
+	checkLegacyDraftRejectedWhileSendWaits(t, legacyReplyPolicySchema)
+}
+
+func TestInboxReplyPolicyLegacyDraftRejectedWhileSendWaits(t *testing.T) {
+	checkLegacyDraftRejectedWhileSendWaits(t, currentReplyPolicySchema)
+}
+
+func checkLegacyDraftRejectedWhileSendWaits(t *testing.T, v replyPolicySchema) {
 	for _, tc := range []struct {
 		name   string
 		policy *assistantwire.InboxReplyPolicyConfig

@@ -8,7 +8,8 @@ package prompts
 // Chinese). It is the prompt-rendering input only; the wire contract is the generated
 // assistantwire.WeeklyReview type in schema/wire/weekly-review.schema.json.
 type WeeklyReviewPrompt struct {
-	Language string
+	Language  string
+	Assistant string // what the owner calls the assistant (the narrative's speaker); "" is Persona
 }
 
 // RenderWeeklyReviewDigest is the system prompt of one day's digest.
@@ -25,10 +26,11 @@ func RenderWeeklyReviewNarrative(data WeeklyReviewPrompt) string {
 // the call walks through it, so the owner's questions during the call are answered from it. Title and Period name the
 // review; each page carries its title, lead, spoken script and items as the review shows them.
 type WeeklyReviewMeetingBrief struct {
-	Language string
-	Title    string
-	Period   string
-	Pages    []WeeklyReviewMeetingBriefPage
+	Language  string
+	Assistant string // what the owner calls the assistant; "" is Persona
+	Title     string
+	Period    string
+	Pages     []WeeklyReviewMeetingBriefPage
 }
 
 // WeeklyReviewMeetingBriefPage is one page of the review in WeeklyReviewMeetingBrief; each item is one line ("text:

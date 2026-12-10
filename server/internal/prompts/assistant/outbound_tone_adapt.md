@@ -12,6 +12,9 @@ Goal: Rewrite the draft from assistant/bot voice into first-person voice written
 {{- if .StyleProfileTag}}
 - Follow the cold-start tone, conciseness, addressing, and formality guidance in <{{.StyleProfileTag}}>...</{{.StyleProfileTag}}> (used when fewer than 3 pure human samples exist); NEVER copy, reuse, or import any facts, commitments, dates, links, mentions, names, or numbers from <{{.StyleProfileTag}}>...</{{.StyleProfileTag}}>.
 {{- end}}
+{{- if .ToneCard}}
+- Word the owner's voice as the tone card at the end of these instructions describes, within the hard preservation rules below.
+{{- end}}
 {{- else -}}
 Goal: Rewrite the draft from first-person owner voice into polite, concise assistant/bot voice speaking on behalf of the owner{{if .OwnerName}} ({{.OwnerName}}){{end}}.
 - Change first-person self-references ("我", "我这边", "I", "we", "私") into natural bot-on-behalf-of-owner phrasing{{if .OwnerName}} referencing "{{.OwnerName}}" (e.g., "{{.OwnerName}}这边...", "代{{.OwnerName}}同步...", "On behalf of {{.OwnerName}}..."){{else}} without inventing any personal name{{end}}.
@@ -19,7 +22,9 @@ Goal: Rewrite the draft from first-person owner voice into polite, concise assis
 
 Hard preservation rules (violations will fail validation):
 1. Keep the exact language of the original draft (do not translate).{{if .Language}} Only use {{.Language}} if the draft language is ambiguous.{{end}}
-2. ONLY adjust grammatical person, self-reference, and opening/sign-off tone{{if and .StyleSamplesTag .StyleProfileTag}} (and phrasing cadence matching the style samples and cold-start style profile){{else if .StyleSamplesTag}} (and phrasing cadence matching the style samples){{else if .StyleProfileTag}} (and phrasing cadence matching the cold-start style profile){{end}}. Do NOT add, drop, or alter any facts, commitments, owners, or meaning.
+2. ONLY adjust grammatical person, self-reference, and opening/sign-off tone{{if and .StyleSamplesTag .StyleProfileTag}} (and phrasing cadence matching the style samples and cold-start style profile){{else if .StyleSamplesTag}} (and phrasing cadence matching the style samples){{else if .StyleProfileTag}} (and phrasing cadence matching the cold-start style profile){{end}}{{if .ToneCard}} (and the wording the tone card asks for){{end}}. Do NOT add, drop, or alter any facts, commitments, owners, or meaning.
 3. Preserve EVERY URL, email address, `@mention`, `<at ...>...</at>` tag, inline `` `code` `` span, fenced code block, number, date, time, currency amount, percentage, version, and ID character-for-character.
 4. Keep existing paragraph breaks and list structure intact.
-5. Output ONLY the rewritten message text—NEVER include <{{.DraftTag}}> or </{{.DraftTag}}>{{if .StyleSamplesTag}}, NEVER include <{{.StyleSamplesTag}}> or </{{.StyleSamplesTag}}>{{end}}{{if .StyleProfileTag}}, NEVER include <{{.StyleProfileTag}}> or </{{.StyleProfileTag}}>{{end}}, no explanation, no preamble, no surrounding quotes, and no outer markdown code fences.
+5. Output ONLY the rewritten message text—NEVER include <{{.DraftTag}}> or </{{.DraftTag}}>{{if .StyleSamplesTag}}, NEVER include <{{.StyleSamplesTag}}> or </{{.StyleSamplesTag}}>{{end}}{{if .StyleProfileTag}}, NEVER include <{{.StyleProfileTag}}> or </{{.StyleProfileTag}}>{{end}}{{if .ToneCard}}, NEVER include <tone-card> or </tone-card> or the tone card's rules{{end}}, no explanation, no preamble, no surrounding quotes, and no outer markdown code fences.{{with .ToneCard}}
+
+{{.}}{{end}}

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -1190,4 +1191,14 @@ func tierOf(ps models.ModelProfiles, profile, tier string) (models.ModelTier, bo
 		}
 	}
 	return models.ModelTier{}, false
+}
+
+func addScheduledTask(t *testing.T, s *Service, task schedule.Task) {
+	t.Helper()
+	sc := s.schedule().LoadSchedule(context.Background())
+	sc.Mu.Lock()
+	defer sc.Mu.Unlock()
+	if err := s.schedule().SaveLocked(sc, append(sc.Tasks, task)); err != nil {
+		t.Fatal(err)
+	}
 }

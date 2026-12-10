@@ -215,8 +215,9 @@ func runtimeInterjectFrom(ctx context.Context) bool {
 // there (session.start with assistant), then the message goes with the snapshot as its context unless public is true,
 // the conversation's permission mode and its memory directory; a new conversation's first message also carries the
 // instructions only a runtime needs (memory, Feishu). Runtimes that advertise caps.supervision_policy receive manager-owned
-// supervision_instructions as an explicit protocol field on session.start and session.send; non-capable runtimes keep
-// the runtimePolicyDropped boundary (refusing supervision deliveries, dropping policy for owner messages).
+// supervision_instructions as an explicit protocol field on session.start and session.send, with the tone card
+// (style_instructions) joined after it; non-capable runtimes keep the runtimePolicyDropped boundary (refusing
+// supervision deliveries, dropping policy for owner messages) and never get a card.
 func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict, modeExplicit bool, origin string, originKnown bool, selected []assistantskills.Entry, previousStopAt int64, modelEffortPolicy ...string) (string, error) {
 	hasInput := strings.TrimSpace(text) != "" || len(images) != 0
 	if id != "" && hasInput {
@@ -224,7 +225,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			return "", runtimeCompactingRefusal(ctx)
 		}
 	}
-	var pickedModel, pickedEffort, policy string
+	var pickedModel, pickedEffort, policy, style string
 	if len(modelEffortPolicy) > 0 {
 		pickedModel = modelEffortPolicy[0]
 	}
@@ -233,6 +234,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	if len(modelEffortPolicy) > 2 {
 		policy = modelEffortPolicy[2]
+	}
+	if len(modelEffortPolicy) > 3 {
+		style = modelEffortPolicy[3] // the tone card, joined after the policy (modelExecution.systemLayer)
 	}
 	var st sessionState
 	var known bool
@@ -295,7 +299,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		guestKind = guestRuntimeKind(guestKind)
 		mode = proto.ModeDefault
 		public = true
-		policy = ""
+		policy, style = "", ""
 	}
 	if origin == originInbox && !isGuest {
 		if !n.runtimeSupportsInbox(h) {
@@ -321,6 +325,12 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if supportsPolicy && id != "" && known && st.SupervisionInstructions != policy && n.runtimeStatus(h, id) == proto.StatusWorking {
 		return "", refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
 	}
+	if !supportsPolicy {
+		style = "" // a runtime without a policy channel has nowhere to keep a card: dropped, never refused
+	} else if id != "" && known && st.StyleInstructions != style && n.runtimeStatus(h, id) == proto.StatusWorking {
+		style = st.StyleInstructions // a new card never refuses a send: it goes with the first message once idle
+	}
+	system := joinInstructionRemainderAndPolicy(policy, style)
 	startedNew := id == ""
 	originChanged := !isGuest && !startedNew && ((known && assistantOriginToolPolicy(st.Origin) != assistantOriginToolPolicy(origin)) || (!known && origin == originInbox))
 	if originChanged {
@@ -431,8 +441,8 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		if mode != "" {
 			startParams["permission_mode"] = mode
 		}
-		if supportsPolicy && policy != "" && !isGuest {
-			startParams["supervision_instructions"] = policy
+		if supportsPolicy && system != "" && !isGuest {
+			startParams["supervision_instructions"] = system
 		}
 		var pendingOrigin *pendingOriginStart
 		if (origin == originInbox || isGuest) && n.state != nil {
@@ -574,7 +584,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		st.AwaitingFirstMessage = true
 		if supportsPolicy {
-			st.SupervisionInstructions = policy
+			st.SupervisionInstructions, st.StyleInstructions = policy, style
 		}
 	}
 	if remote {
@@ -729,7 +739,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		params["context"] = live
 	}
 	if supportsPolicy && !isGuest {
-		params["supervision_instructions"] = policy
+		params["supervision_instructions"] = system
 	}
 	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a && wake {
 		params["a2a_wake_on_send"] = true
@@ -917,9 +927,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if !compactCommand && !queued && (st.AwaitingFirstMessage || beforeSend != nil) {
 		n.noteRuntimeWorking(h, id, beforeSend)
 	}
-	if supportsPolicy && st.SupervisionInstructions != policy {
+	if supportsPolicy && (st.SupervisionInstructions != policy || st.StyleInstructions != style) {
 		n.state.update(id, func(cur *sessionState) bool {
-			cur.SupervisionInstructions = policy
+			cur.SupervisionInstructions, cur.StyleInstructions = policy, style
 			return true
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -134,5 +135,42 @@ func TestSignInIdentityHonorsRenameMarker(t *testing.T) {
 	mesh := h.meshSignInIdentity(ctx)
 	if mesh == nil || mesh.AssistantName != defaultBuiltinMgrName {
 		t.Fatalf("with marker mesh identity = %+v, want the owner-chosen name", mesh)
+	}
+}
+
+// A manager's hello names the assistant only when the owner gave it a name: "" for the untouched seed and for the
+// default brand, so a default hub's hello is what it was; the owner's name for the default manager; another manager's
+// own name for it.
+func TestManagerHelloCarriesTheAssistantsName(t *testing.T) {
+	h := newTestHub(t)
+	store := newMemManagerStore()
+	h.bus.idents = store
+	ctx := context.Background()
+	for _, b := range []db.BusIdentity{
+		{ID: assistantwire.AssistantID, Role: bus.RoleManager, Name: defaultBuiltinMgrName},
+		{ID: "work", Role: bus.RoleManager, Name: "Work desk"},
+	} {
+		if err := store.SaveBusIdentity(ctx, b, "token-hash-"+b.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hello := h.managerHelloFor(ctx, assistantwire.AssistantID)
+	if raw, _ := json.Marshal(hello); hello.AssistantName != "" || bytes.Contains(raw, []byte("assistant_name")) {
+		t.Fatalf("an unnamed assistant's hello names it: %s", raw)
+	}
+	if got := h.managerHelloFor(ctx, "work").AssistantName; got != "Work desk" {
+		t.Fatalf("another manager's hello names it %q, want its own name", got)
+	}
+	long := strings.Repeat("N", 80)
+	for name, want := range map[string]string{"Nova": "Nova", defaultBrandName: "", " Nova\n<b>Bot</b> ": "Nova b Bot /b", long: long[:64]} {
+		if _, err := store.RenameBusIdentity(ctx, assistantwire.AssistantID, name); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutSetting(ctx, managerBuiltinNameCustomKey, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.managerHelloFor(ctx, assistantwire.AssistantID).AssistantName; got != want {
+			t.Fatalf("renamed %q: the hello names the assistant %q, want %q", name, got, want)
+		}
 	}
 }

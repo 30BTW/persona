@@ -184,6 +184,14 @@ var goTypes = map[string]any{
 	"AssistantGateRulesParams":        wire.AssistantGateRulesParams{},
 	"AssistantGateRulesResult":        wire.AssistantGateRulesResult{},
 
+	"StylePlace":          assistantwire.TonePlace{},
+	"StyleResolution":     assistantwire.ToneResolution{},
+	"StyleCurrentQuery":   assistantwire.ToneCurrentQuery{},
+	"StyleSet":            assistantwire.ToneSet{},
+	"StyleProposal":       assistantwire.ToneProposal{},
+	"StyleProposalQuery":  assistantwire.ToneProposalQuery{},
+	"StyleProposalStatus": assistantwire.ToneProposalStatus{},
+
 	"ModelCompleteParams":        assistantwire.ModelCompleteParams{},
 	"ModelCompleteResult":        assistantwire.ModelCompleteResult{},
 	"ModelPause":                 assistantwire.ModelPause{},
@@ -369,6 +377,10 @@ var assistantCalls = []string{assistantwire.MethodAssistantConversations, assist
 	assistantwire.MethodAssistantRulebooksList, assistantwire.MethodAssistantEntriesWrite, assistantwire.MethodAssistantEntriesWithdraw,
 	assistantwire.MethodAssistantEvent, extwire.MethodAssistantGateRules}
 
+// The tone cards' calls for extensions granted style.read or style.write (style.schema.json).
+var styleCalls = []string{assistantwire.MethodStyleResolve, assistantwire.MethodStyleCurrent, assistantwire.MethodStylePropose,
+	assistantwire.MethodStyleProposal}
+
 // The to-do events the hub tells the extensions granted todos.read (todos.schema.json).
 var todoCalls = []string{"event." + assistantwire.EventTodoChanged, "event." + assistantwire.EventTodoDecision}
 
@@ -429,6 +441,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	want = append(want, codeIntelCalls...)
 	want = append(want, routineCalls...)
 	want = append(want, modelChannelCalls...)
+	want = append(want, styleCalls...)
 	for _, name := range want {
 		if _, ok := wire.Calls[name]; !ok {
 			t.Errorf("%s: the server has it, schema/extension does not list it (x-methods / x-events)", name)
@@ -436,7 +449,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	}
 	for name := range wire.Calls {
 		if (strings.HasPrefix(name, serve.Namespace+".") || strings.HasPrefix(name, channel.Namespace+".") ||
-			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, "device.relay.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, ext.CodeIntelNamespace+".") || strings.HasPrefix(name, "routine_facts.")) &&
+			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, "device.relay.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, ext.CodeIntelNamespace+".") || strings.HasPrefix(name, "routine_facts.") || strings.HasPrefix(name, "style.")) &&
 			!slices.Contains(want, name) {
 			t.Errorf("%s: schema/extension lists it, the server has no such call", name)
 		}

@@ -76,7 +76,13 @@ kind reply の下書きを書くときは、下の <{{.OwnerStyleTag}}>...</{{.O
 
 <{{.OwnerStyleProfileTag}}>
 - {{styleSample $.OwnerStyleProfileTag .OwnerStyleProfile}}
-</{{.OwnerStyleProfileTag}}>{{end}}{{else if .Language}}This is an Inbox matter (event {{.EventID}}). You are {{.Owner}}'s assistant conversation handling it. New messages, {{.Owner}}'s confirmations and directions for this matter will come here; continue rather than starting over.
+</{{.OwnerStyleProfileTag}}>{{end}}{{with .ToneCard}}{{if or $.OwnerStyleSamples $.OwnerStyleProfile (not $.KB)}}
+{{end}}
+## {{or $.Owner "ユーザー"}}のトーンカード
+
+kind reply の text（inbox_suggest で渡す返信本文）は人が読む文章です。下のトーンカードに沿った言い回しで書いてください。
+
+{{.}}{{end}}{{else if .Language}}This is an Inbox matter (event {{.EventID}}). You are {{.Owner}}'s assistant conversation handling it. New messages, {{.Owner}}'s confirmations and directions for this matter will come here; continue rather than starting over.
 {{- if .Resumed}}
 The previous handling conversation is gone. Continue from the recap and handling chain below.
 {{- end}}
@@ -154,7 +160,13 @@ Fewer than 3 pure human historical samples exist here. When drafting kind reply,
 
 <{{.OwnerStyleProfileTag}}>
 - {{styleSample $.OwnerStyleProfileTag .OwnerStyleProfile}}
-</{{.OwnerStyleProfileTag}}>{{end}}{{else}}这是收件箱里的一件事（事件 {{.EventID}}），你是{{.Owner}}的助手处理它的那段对话：这件事以后的新消息、{{.Owner}}的确认和指示都会发到这段对话里，你接着做，不用从头再来。
+</{{.OwnerStyleProfileTag}}>{{end}}{{with .ToneCard}}{{if or $.OwnerStyleSamples $.OwnerStyleProfile (not $.KB)}}
+{{end}}
+## {{or $.Owner "The user"}}'s tone card
+
+The text of kind reply (the reply you pass to inbox_suggest) is text people read: word it as the tone card below describes.
+
+{{.}}{{end}}{{else}}这是收件箱里的一件事（事件 {{.EventID}}），你是{{.Owner}}的助手处理它的那段对话：这件事以后的新消息、{{.Owner}}的确认和指示都会发到这段对话里，你接着做，不用从头再来。
 {{- if .Resumed}}
 原来处理它的那段对话不在了，下面是到现在的总结和处理链条，从这里接着做。
 {{- end}}
@@ -232,4 +244,10 @@ Fewer than 3 pure human historical samples exist here. When drafting kind reply,
 
 <{{.OwnerStyleProfileTag}}>
 - {{styleSample $.OwnerStyleProfileTag .OwnerStyleProfile}}
-</{{.OwnerStyleProfileTag}}>{{end}}{{end}}
+</{{.OwnerStyleProfileTag}}>{{end}}{{with .ToneCard}}{{if or $.OwnerStyleSamples $.OwnerStyleProfile (not $.KB)}}
+{{end}}
+## {{or $.Owner "用户"}}的语气卡
+
+kind reply 的 text（交给 inbox_suggest 的回复正文）是给人读的文字，按下面的语气卡措辞。
+
+{{.}}{{end}}{{end}}

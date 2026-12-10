@@ -225,7 +225,7 @@ func (s *Recordings) roomStart(ctx context.Context, e *kb.Engine, id string, now
 func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r recordingwire.Recording) (string, string, error) {
 	lang := cmp.Or(strings.TrimSpace(r.Language), string(s.lang(ctx)))
 	lean := r.Conv != nil && r.Conv.Room != nil && r.Conv.Room.Batching >= recordingwire.RoomBatchingLean // an older room keeps its own
-	md := prompts.RenderMeetingRoomClaudeMD(prompts.MeetingRoomClaudeMD{Owner: s.owner(ctx), Language: lang, Lean: lean})
+	md := prompts.RenderMeetingRoomClaudeMD(prompts.MeetingRoomClaudeMD{Owner: s.owner(ctx), Assistant: s.hello(ctx).AssistantName, Language: lang, Lean: lean})
 	var prep struct {
 		Cwd      string `json:"cwd"`
 		Kind     string `json:"kind"`

@@ -72,6 +72,7 @@ type AssistantClaudeMD struct {
 	ModelLed     bool
 	Autonomous   bool
 	Owner        string // "" is "user"
+	Assistant    string // what the owner calls the assistant (Hello.AssistantName); "" is Persona
 	Machines     []AssistantMachine
 	Notes        string // Settings › Assistant › About me, trimmed
 	ExtraDirs    []string
@@ -143,9 +144,10 @@ func RenderAssistantClaudeMD(d AssistantClaudeMD) string { return render("assist
 
 // AssistantHealthClaudeMD is the health space's CLAUDE.md (docs/assistant/health.md).
 type AssistantHealthClaudeMD struct {
-	Owner    string // "" is "user"
-	Notes    string // Settings › Assistant › About me, trimmed
-	StateDir string
+	Owner     string // "" is "user"
+	Assistant string // what the owner calls the assistant; "" is Persona
+	Notes     string // Settings › Assistant › About me, trimmed
+	StateDir  string
 	// HealthDir is the health space's directory name in StateDir: "" is the built-in manager's "health", another's
 	// "health-<id>" (identity.HealthDirName).
 	HealthDir      string
@@ -162,8 +164,9 @@ func RenderAssistantHealthClaudeMD(d AssistantHealthClaudeMD) string {
 
 // AssistantGuestClaudeMD is a guest conversation's CLAUDE.md (docs/assistant/assistant.md ("Guest conversations")).
 type AssistantGuestClaudeMD struct {
-	Owner    string // An empty name uses the generic user label.
-	Language string
+	Owner     string // An empty name uses the generic user label.
+	Assistant string // what the owner calls the assistant; "" is Persona
+	Language  string
 }
 
 func RenderAssistantGuestClaudeMD(d AssistantGuestClaudeMD) string {
@@ -552,6 +555,12 @@ type AssistantContext struct {
 	// BackgroundStarted: for the main conversation, once: that legacy supervisor's id, when it began following old tasks.
 	Background        bool
 	BackgroundStarted string
+	// ToneCard: the conversation's tone card (RenderToneCard), "" for none. A section of its own under a fixed heading,
+	// so the node's section diff sends it again only when it changes: Claude keeps a resumed conversation's system
+	// prompt until it is compacted, and this makes a saved card apply from the next message. Language is the owner's
+	// (answerLanguage: "" Chinese, "English", "日本語") and names only that heading.
+	ToneCard string
+	Language string
 }
 
 // ContextDirection is one current leader as the main conversation is told of it: its conversation id and name.

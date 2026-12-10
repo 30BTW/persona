@@ -86,6 +86,7 @@ type sessionState struct {
 	IsMain                  bool                          `json:"is_main,omitempty"`
 	SupervisionInstructions string                        `json:"supervision_instructions,omitempty"`
 	SupervisionRole         assistantwire.SupervisionRole `json:"supervision_role,omitempty"`
+	StyleInstructions       string                        `json:"style_instructions,omitempty"` // the tone card it runs with; never a guest's
 	StartedAt               time.Time                     `json:"started_at"`
 	ExternalResume          bool                          `json:"external_resume,omitempty"`
 	LaunchTranscript        string                        `json:"launch_transcript,omitempty"`

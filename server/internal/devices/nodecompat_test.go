@@ -84,6 +84,14 @@ func TestNodeHasReadsOldFlagsForNodesFromBeforeTheHandshake(t *testing.T) {
 	if !nodeHas(info, nodeproto.PaneHomeSpace) {
 		t.Fatal("an announced pane_home_space was not read")
 	}
+	// Tone card text came after the handshake: a node from before it would drop style_instructions unread.
+	if nodeHas(proto.NodeInfo{Version: "b1"}, nodeproto.AssistantStyleInstructions) || nodeHas(info, nodeproto.AssistantStyleInstructions) {
+		t.Fatal("a node that never announced assistant_style_instructions was taken to apply tone card text")
+	}
+	info.Capabilities = append(info.Capabilities, nodeproto.AssistantStyleInstructions)
+	if !nodeHas(info, nodeproto.AssistantStyleInstructions) {
+		t.Fatal("an announced assistant_style_instructions was not read")
+	}
 }
 
 // A node of another build that speaks the protocol is driven: its call goes through (and is refused for want of the

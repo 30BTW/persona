@@ -2584,7 +2584,8 @@ object ExtensionHubCapability {
     const val MEMORY_APPLICABILITY = "memory_applicability"
     const val MEMORY_APPLICABILITY_REINCLUDED = "memory_applicability_reincluded"
     const val ASSISTANT_SESSION_PLACES = "assistant_session_places"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places")
+    const val STYLE_CARDS = "style_cards"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards")
 }
 
 /**

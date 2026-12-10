@@ -21,6 +21,7 @@ type fakePort struct {
 	mu          sync.Mutex
 	loc         *time.Location
 	lang        string
+	name        string // what the owner calls the assistant
 	setting     json.RawMessage
 	rows        map[string]json.RawMessage
 	todos       []modapi.WeeklyReviewTodo
@@ -72,6 +73,7 @@ func newFakePort(t *testing.T) *fakePort {
 
 func (p *fakePort) Location(context.Context) *time.Location { return p.loc }
 func (p *fakePort) Lang(context.Context) string             { return p.lang }
+func (p *fakePort) AssistantName(context.Context) string    { return p.name }
 
 func (p *fakePort) Setting(context.Context) json.RawMessage {
 	p.mu.Lock()

@@ -53,6 +53,7 @@ func (c *conversation) connect(woken bool) error {
 		c.toolless.Store(true) // another session found that its service refuses them (#1420)
 	}
 	bound := c.bind(dctx) // the bound conversation as it is now, read while the socket connects
+	tone := c.tone(dctx)  // the tone card and the assistant's name, read alike (tone.go)
 	up, err := c.dial(dctx, p, w, model)
 	if err != nil {
 		return err
@@ -62,12 +63,13 @@ func (c *conversation) connect(woken bool) error {
 		_ = up.CloseNow()
 		return err
 	}
+	style := tone()
 	c.mu.Lock()
 	snap, waiting, hasTTS := c.snap, c.waiting(), c.tts != nil
 	c.mu.Unlock()
 	in := prompts.VoiceInstructions{
-		Lang: string(c.language()), Owner: c.pl.cfg.Owner, Notes: c.pl.cfg.Notes, History: clipHistory(history),
-		Target: snap, Waiting: waiting, Paused: woken, TTS: hasTTS,
+		Lang: string(c.language()), Owner: c.pl.cfg.Owner, Assistant: style.AssistantName, ToneCard: style.Block,
+		Notes: c.pl.cfg.Notes, History: clipHistory(history), Target: snap, Waiting: waiting, Paused: woken, TTS: hasTTS,
 	}
 	tools := c.toolSet()
 	var rate int

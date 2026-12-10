@@ -535,7 +535,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 	if err != nil {
 		return failed(askModelError)
 	}
-	system := prompts.RenderMeetingAnswer(prompts.MeetingAnswer{Owner: s.owner(ctx),
+	system := prompts.RenderMeetingAnswer(prompts.MeetingAnswer{Owner: s.owner(ctx), Assistant: s.hello(ctx).AssistantName,
 		Today: time.Now().In(s.location(ctx)).Format("2006-01-02 (Monday)"), Language: a.Lang, EarlierAvailable: m.EarlierAvailable})
 	var out meetingReply
 	err = s.meetingAnswerModel().JSONMax(ctx, system, prompts.RenderMeetingAnswerInput(s.answerInput(ctx, m, a, heard)), 1024, &out)

@@ -52,7 +52,7 @@ func (s *Service) spaceCwd(ctx context.Context, d Device, space string) string {
 // healthClaudeMD is the health space's CLAUDE.md for machine here (prompts/assistant/health_claude_md.md).
 func (s *Service) healthClaudeMD(ctx context.Context, here string) string {
 	hello := s.hello(ctx)
-	d := prompts.AssistantHealthClaudeMD{Owner: strings.TrimSpace(hello.Owner), Notes: s.notes(ctx), Language: answerLanguage(hello.Locale)}
+	d := prompts.AssistantHealthClaudeMD{Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale)}
 	if items, present, err := s.healthItems(ctx); err != nil {
 		s.logf("health prompt: items unavailable: %v", err)
 	} else if present {

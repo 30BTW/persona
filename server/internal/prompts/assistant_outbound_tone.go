@@ -10,6 +10,9 @@ type AssistantOutboundToneAdapt struct {
 	DraftTag        string // per-request random nonce XML-like delimiter tag name (e.g. "draft_<hex>")
 	StyleSamplesTag string // optional per-request random nonce tag for untrusted owner style samples (bot_to_user only)
 	StyleProfileTag string // optional per-request random nonce tag for cold-start KB communication_style (bot_to_user only)
+	// ToneCard is the owner's tone card bound where the message goes, already inside its guardrail (RenderToneCard,
+	// as the owner): bot_to_user only; empty renders the prompt as it was before cards.
+	ToneCard string
 }
 
 // RenderAssistantOutboundToneAdapt renders the system prompt for outbound tone adaptation.
@@ -17,6 +20,7 @@ func RenderAssistantOutboundToneAdapt(m AssistantOutboundToneAdapt) string {
 	if m.Direction != "bot_to_user" {
 		m.StyleSamplesTag = ""
 		m.StyleProfileTag = ""
+		m.ToneCard = ""
 	}
 	return render("assistant/outbound_tone_adapt", m)
 }

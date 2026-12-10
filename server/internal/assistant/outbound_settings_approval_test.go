@@ -3,12 +3,17 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/tonecards"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestOutboundOwnerApprovalCardShowsScopeAndDoesNotSelfApprove(t *testing.T) {
@@ -160,4 +165,123 @@ func TestOutboundPrivacySettingsRequireOwnerAndPersist(t *testing.T) {
 		t.Fatalf("stale proposal changed privacy: %d %s", w.Code, w.Body)
 	}
 	read(privacyRules)
+}
+
+// A tone card proposal (style.propose) is the owner's settings card (ix_tone_proposal_): nothing changes until the
+// owner allows it on a device of their own; no extension token, internal answer or node can; a denied one changes
+// nothing; an allowed one commits the next revision; one planned on an older revision fails. Only the proposing
+// extension follows it (style.proposal).
+func TestToneProposalCardCommitsOnlyOnTheOwnersAllow(t *testing.T) {
+	s, _ := newTaskServiceOn(t, taskRecoveryDatabase(t))
+	ctx := assistantwire.WithToneCaller(t.Context(), "example-style")
+	call := func(ctx context.Context, method string, params any) (any, error) {
+		t.Helper()
+		raw, _ := json.Marshal(params)
+		out, ok, err := s.tonecards().Request(ctx, method, raw)
+		if !ok {
+			t.Fatalf("%s is not the tone cards'", method)
+		}
+		return out, err
+	}
+	other := assistantwire.WithToneCaller(t.Context(), "example-other")
+	propose := func(ctx context.Context, name string, use assistantwire.ToneDefaultUse, class proto.DecisionClass) proto.Interaction {
+		t.Helper()
+		out, err := call(ctx, assistantwire.MethodStylePropose, assistantwire.ToneProposal{Cards: []assistantwire.ToneCardDraft{{
+			Name: name, Rules: "Short sentences, no emoji.", Source: assistantwire.ToneCardSourceHandWritten, DefaultUse: use}}})
+		status, _ := out.(assistantwire.ToneProposalStatus)
+		if err != nil || status.State != assistantwire.ToneProposalPending || !strings.HasPrefix(string(status.Approval), toneProposalCardPrefix) {
+			t.Fatalf("propose %s: %+v %v", name, out, err)
+		}
+		card, ok := s.pendingIx(string(status.Approval))
+		if !ok || !outboundSettingsCard(card) || card.DecisionClass != class || card.Summary == "" || card.ExpiresAt.Sub(card.CreatedAt) != outboundSettingsCardTTL {
+			t.Fatalf("missing owner card for %s: %+v", name, card)
+		}
+		t.Cleanup(func() {
+			s.fleet.mu.Lock()
+			defer s.fleet.mu.Unlock()
+			if p := s.fleet.interactions[card.ID]; p != nil && p.orphaned != nil {
+				p.orphaned.Stop()
+			}
+		})
+		return card
+	}
+	state := func(ctx context.Context, card proto.Interaction) assistantwire.ToneProposalStatus {
+		t.Helper()
+		out, err := call(ctx, assistantwire.MethodStyleProposal, assistantwire.ToneProposalQuery{Approval: assistantwire.ToneApprovalID(card.ID)})
+		status, _ := out.(assistantwire.ToneProposalStatus)
+		if err != nil {
+			t.Fatalf("style.proposal %s: %v", card.ID, err)
+		}
+		return status
+	}
+	casual := propose(ctx, "my tone - casual", assistantwire.ToneDefaultUseOutwardCasual, proto.DecisionOutward)
+	owner := propose(ctx, "my tone - owner", assistantwire.ToneDefaultUseOwner, proto.DecisionOwnerKnows)
+	stale := propose(other, "my tone - later", "", proto.DecisionOwnerKnows)
+	var re *rpc.Error // two cards of one extension wait at most
+	if _, err := call(ctx, assistantwire.MethodStylePropose, assistantwire.ToneProposal{Cards: []assistantwire.ToneCardDraft{{
+		Name: "third", Rules: "Short.", Source: assistantwire.ToneCardSourceHandWritten}}}); !errors.As(err, &re) || re.Code != assistantwire.CodeToneBusy {
+		t.Fatalf("a third proposal while two wait: %v, want tone_busy", err)
+	}
+
+	if w := answerOutboundSettingsCard(s, casual.ID, false, `{"allow":true}`); w.Code != http.StatusForbidden {
+		t.Fatalf("a forwarded non-owner answer must be refused: %d %s", w.Code, w.Body)
+	}
+	allow := true
+	if err := s.resolve(casual.ID, proto.Resolution{Allow: &allow}); err == nil {
+		t.Fatal("an internal answer must not allow a tone card proposal")
+	}
+	if _, err := s.nodeInteraction(t.Context(), casual); err == nil {
+		t.Fatal("a node must not use the tone proposal card ID namespace")
+	}
+	if rev := s.tonecards().Revision(ctx); rev != 0 || state(ctx, casual).State != assistantwire.ToneProposalPending {
+		t.Fatalf("changed before the owner allowed it: revision %d", rev)
+	}
+	if _, err := call(other, assistantwire.MethodStyleProposal, assistantwire.ToneProposalQuery{Approval: assistantwire.ToneApprovalID(casual.ID)}); !errors.As(err, &re) || re.Code != proto.CodeNotFound {
+		t.Fatalf("another extension follows the proposal: %v", err)
+	}
+
+	if w := answerOutboundSettingsCard(s, owner.ID, true, `{"allow":false}`); w.Code != http.StatusOK {
+		t.Fatalf("deny: %d %s", w.Code, w.Body)
+	}
+	if got := state(ctx, owner); got.State != assistantwire.ToneProposalDeclined || s.tonecards().Revision(ctx) != 0 {
+		t.Fatalf("a denied proposal: %+v, revision %d", got, s.tonecards().Revision(ctx))
+	}
+	if _, err := call(ctx, assistantwire.MethodStylePropose, assistantwire.ToneProposal{Retire: []assistantwire.ToneCardID{"tc_00000000000000ff"}}); !errors.As(err, &re) || re.Code != assistantwire.CodeToneBusy {
+		t.Fatalf("a proposal right after the owner declined one: %v, want tone_busy", err)
+	}
+	// Its change saved by its own card before the card was finished (an Allow whose finish failed): a Deny now still
+	// ends the card allowed, never declined while the change is in effect.
+	var ask tonecards.Ask
+	if err := json.Unmarshal(casual.ToolInput, &ask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tonecards().Commit(ctx, ask, assistantwire.ToneApprovalID(casual.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if w := answerOutboundSettingsCard(s, casual.ID, true, `{"allow":false}`); w.Code != http.StatusOK {
+		t.Fatalf("deny after its change was saved: %d %s", w.Code, w.Body)
+	}
+	if rec, _ := s.store().(interactionRecorder).InteractionRecord(ctx, casual.ID); rec == nil || rec.Resolution == nil || !rec.Resolution.UserAllowed() {
+		t.Fatalf("a card whose change is in effect finished as %+v", rec)
+	}
+	if got := state(ctx, casual); got.State != assistantwire.ToneProposalApplied || got.Revision != 1 || s.tonecards().Revision(ctx) != 1 {
+		t.Fatalf("an allowed proposal: %+v, revision %d", got, s.tonecards().Revision(ctx))
+	}
+	res := s.tonecards().Resolve(ctx, assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceChannelReply,
+		Audience: assistantwire.ToneAudienceContact, Setting: assistantwire.ToneSettingFamiliar})
+	if res.Card == nil || res.Card.Name != "my tone - casual" || res.Level != assistantwire.ToneLevelSetting {
+		t.Fatalf("the next resolution does not speak with the allowed card: %+v", res)
+	}
+	const resolvePath = "/api/v1/style/resolve?surface=channel_reply&audience=contact&setting=familiar"
+	for role, want := range map[string]int{"": http.StatusOK, roleExtension: http.StatusOK, "answer": http.StatusForbidden} {
+		if w := serveAs(s, role, "GET", resolvePath, ""); w.Code != want || want == http.StatusOK && !strings.Contains(w.Body.String(), `"name":"my tone - casual"`) {
+			t.Fatalf("GET /api/v1/style/resolve as %q: %d %s", role, w.Code, w.Body)
+		}
+	}
+	if w := answerOutboundSettingsCard(s, stale.ID, true, `{"allow":true}`); w.Code != http.StatusConflict {
+		t.Fatalf("a proposal planned on an older revision: %d %s", w.Code, w.Body)
+	}
+	if got := state(other, stale); got.State != assistantwire.ToneProposalFailed || s.tonecards().Revision(ctx) != 1 {
+		t.Fatalf("a stale proposal: %+v, revision %d", got, s.tonecards().Revision(ctx))
+	}
 }

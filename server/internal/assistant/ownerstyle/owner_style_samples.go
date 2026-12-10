@@ -60,6 +60,13 @@ type Target struct {
 	IsBot        bool                `json:"-"` // true for bot items: keeps DirectChats fail-closed while blocking Person fallback
 	TargetLang   proto.VoiceLintLang `json:"-"` // optional inferred target language ("zh" | "en") for language-partitioned retrieval
 	MsgType      string              `json:"-"` // optional outbound brief msg_type for stable sample preference ordering
+	// Surface is where the draft is written, for the tone card bound there (tone.go): "" is the Inbox draft (and the
+	// AI twin); the tone adaptation sets its own.
+	Surface assistantwire.ToneSurface `json:"-"`
+	// Chat is the shape of the item's chat (direct, group, topic, mail; "" unknown) and Account the owner's own
+	// address on a mail item's account: what the tone setting is derived from.
+	Chat    assistantwire.ToneChatShape `json:"-"`
+	Account string                      `json:"-"`
 }
 
 func (t Target) Empty() bool {
@@ -68,13 +75,16 @@ func (t Target) Empty() bool {
 
 // Guidance carries pure human-typed owner style samples and, strictly when fewer
 // than ownerStyleColdStartThreshold (3) samples exist, a cold-start KB entity communication_style.
+// Card is the tone card bound where the draft goes, rendered inside its guardrail for the system prompt (tone.go):
+// alone when it is bound to the conversation or contact, else only where there is no communication style.
 type Guidance struct {
 	Samples []string
 	Profile string
+	Card    string
 }
 
 func (g Guidance) Empty() bool {
-	return len(g.Samples) == 0 && g.Profile == ""
+	return len(g.Samples) == 0 && g.Profile == "" && g.Card == ""
 }
 
 type ownerStyleDayRef struct {
@@ -146,6 +156,9 @@ func (s *Component) GuidanceForTarget(ctx context.Context, target Target, caller
 	if s == nil || target.Empty() || target.IsBot || ctx.Err() != nil {
 		return Guidance{}
 	}
+	// The owner's card for this conversation or person is read before the lookup budget starts, so it never spends it;
+	// it is used only once the privacy checks below pass.
+	personal := s.toneCard(ctx, TonePlace(target), true)
 	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
 	defer cancel()
 
@@ -180,36 +193,57 @@ func (s *Component) GuidanceForTarget(ctx context.Context, target Target, caller
 		return Guidance{}
 	}
 
-	var samples []string
-	// Anti-self-pollution requires provenance verification against sent_as_user.
-	// When archive provenance configuration (manager.json / sent_ledger_days) is invalid or
-	// ledger/archive reads fail, fail closed completely rather than misclassifying a warm
-	// conversation as cold start.
-	if len(chats) > 0 {
-		if ledger, ok := s.host.Store().(ownerStyleSentStore); ok && ledger != nil {
-			windowDays, ledgerKeepDays, okWindow := s.ownerStyleWindowDays()
-			if !okWindow || windowDays <= 0 {
-				return Guidance{}
-			}
-			var failClosed bool
-			samples, failClosed = extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays, target.TargetLang, target.MsgType)
-			if failClosed {
-				return Guidance{}
+	samples := func() ([]string, *int, bool) {
+		// Anti-self-pollution requires provenance verification against sent_as_user.
+		// When archive provenance configuration (manager.json / sent_ledger_days) is invalid or
+		// ledger/archive reads fail, fail closed completely rather than misclassifying a warm
+		// conversation as cold start.
+		if len(chats) > 0 {
+			if ledger, ok := s.host.Store().(ownerStyleSentStore); ok && ledger != nil {
+				windowDays, ledgerKeepDays, okWindow := s.ownerStyleWindowDays()
+				if !okWindow || windowDays <= 0 {
+					return nil, nil, true
+				}
+				return extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays, target.TargetLang, target.MsgType)
 			}
 		}
+		return nil, nil, false
 	}
+	profile := func() (string, bool) {
+		return s.resolveOwnerStyleColdStartProfile(lookupCtx, e, target, chats, visCfg)
+	}
+	return s.styleChain(lookupCtx, target, personal, samples, profile)
+}
 
-	if len(samples) >= ownerStyleColdStartThreshold {
-		return Guidance{Samples: samples}
+// styleChain is the owner style chain once the privacy checks passed (tone.go lists its positions): personal is the card
+// bound to this conversation or person (toneCard with personal set, "" for none), samples reads the owner's recent lines (with the distinct days they were written on, nil when they were not read, and whether a
+// lookup failed, which fails closed), profile the knowledge base's communication style (blocked: a privacy rule
+// refused it, which also refuses the card and the skeleton).
+func (c *Component) styleChain(ctx context.Context, target Target, personal string, samples func() ([]string, *int, bool), profile func() (string, bool)) Guidance {
+	place := TonePlace(target)
+	if personal != "" {
+		return Guidance{Card: personal}
 	}
-	if lookupCtx.Err() != nil {
-		return Guidance{Samples: samples}
+	lines, ownerDays, failClosed := samples()
+	if failClosed {
+		return Guidance{}
 	}
-	profile, blocked := s.resolveOwnerStyleColdStartProfile(lookupCtx, e, target, chats, visCfg)
-	if !blocked && profile == "" && target.TargetLang == proto.VoiceLintLangEn {
-		profile = outboundvoice.ENTechnicalSyncSkeleton(target.MsgType)
+	if len(lines) >= ownerStyleColdStartThreshold {
+		return Guidance{Samples: lines}
 	}
-	return Guidance{Samples: samples, Profile: profile}
+	if ctx.Err() != nil {
+		return Guidance{Samples: lines}
+	}
+	g := Guidance{Samples: lines}
+	var blocked bool
+	if g.Profile, blocked = profile(); blocked || g.Profile != "" {
+		return g
+	}
+	place.Signals.OwnerDays = ownerDays
+	if g.Card = c.toneCard(ctx, place, false); g.Card == "" && target.TargetLang == proto.VoiceLintLangEn {
+		g.Profile = outboundvoice.ENTechnicalSyncSkeleton(target.MsgType)
+	}
+	return g
 }
 
 // ownerStyleWindowDays bounds style-sample lookback to at most ownerStyleMaxDays (30)
@@ -505,7 +539,10 @@ func (s *Component) VisibilityExcluded(ctx context.Context, target Target, chats
 	return s.host.ConversationVisibilityExcluded(ctx, target, chats, targetIDs, visCfg)
 }
 
-func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger ownerStyleSentStore, chats []*kb.Chat, chatTargets map[string]bool, windowDays, ledgerKeepDays int, targetLang proto.VoiceLintLang, msgType string) ([]string, bool) {
+// extractPureOwnerStyleSamples also counts the distinct days the owner typed a line on in the window, a lower bound
+// (the scan stops once it has enough samples or reaches its bounds): the tone setting's owner_days (tone.go); nil
+// when it could not tell.
+func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger ownerStyleSentStore, chats []*kb.Chat, chatTargets map[string]bool, windowDays, ledgerKeepDays int, targetLang proto.VoiceLintLang, msgType string) ([]string, *int, bool) {
 	nowUTC := time.Now().UTC()
 	minDay := nowUTC.AddDate(0, 0, -windowDays).Format("2006-01-02")
 	maxDay := nowUTC.AddDate(0, 0, 2).Format("2006-01-02")
@@ -531,7 +568,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 		}
 	}
 	if len(byDay) == 0 {
-		return nil, false
+		return nil, new(int), false
 	}
 	groups := make([]ownerStyleDayGroup, 0, len(byDay))
 	for d, refs := range byDay {
@@ -546,11 +583,12 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 
 	connectors := ownerStyleLedgerConnectors(chats)
 	if len(connectors) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
 
 	var collected []ownerStyleCandidate
 	seenKeys := map[string]bool{}
+	ownerDays := map[string]bool{}
 	totalRunes := 0
 	totalBytes := 0
 	inspected := 0
@@ -563,20 +601,20 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 			break
 		}
 		if ctx.Err() != nil {
-			return nil, true
+			return nil, nil, true
 		}
 		rows, ok := fetchOwnerStyleLedgerBatch(ctx, ledger, connectors, batch)
 		if !ok {
 			// Ledger query failed or timed out: fail closed (omit both archive samples and
 			// cold-start fallback) so warm conversations never misclassify as cold start.
-			return nil, true
+			return nil, nil, true
 		}
 		for _, dayGroup := range batch {
 			if budgetFull || len(collected) >= ownerStyleTargetSamples || inspected >= ownerStyleMaxMessages || scannedBytes >= ownerStyleMaxScanBytes {
 				break
 			}
 			if ctx.Err() != nil {
-				return nil, true
+				return nil, nil, true
 			}
 
 			var dayCandidates []ownerStyleCandidate
@@ -586,13 +624,13 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					break
 				}
 				if ctx.Err() != nil {
-					return nil, true
+					return nil, nil, true
 				}
 				// Pre-check file sizes without reading into memory so oversized day logs or
 				// receipts cannot bypass ownerStyleMaxScanBytes or the 400ms hot-path budget.
 				dayBytes, receiptsBytes, statErr := e.Store.DayFileSizes(ref.chat.ID, ref.day)
 				if statErr != nil {
-					return nil, true
+					return nil, nil, true
 				}
 				remScan := int64(ownerStyleMaxScanBytes - scannedBytes)
 				if dayBytes > remScan || receiptsBytes > remScan {
@@ -604,7 +642,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					if errors.Is(err, kb.ErrNotFound) {
 						continue
 					}
-					return nil, true
+					return nil, nil, true
 				}
 				zone := identity.Zone
 				if zone == nil {
@@ -658,6 +696,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					if ownerStyleMatchedByLedger(chat, chatTargets, id, at, body, rows) {
 						continue
 					}
+					ownerDays[ref.day] = true
 
 					cleaned, ok := cleanOwnerStyleSample(body)
 					if !ok || !outboundvoice.SampleMatchesTargetLang("", cleaned, targetLang) {
@@ -736,8 +775,9 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 		}
 	}
 
+	days := len(ownerDays)
 	if len(collected) == 0 {
-		return nil, false
+		return nil, &days, false
 	}
 	// Present samples in chronological order (oldest -> newest).
 	sort.SliceStable(collected, func(i, j int) bool {
@@ -756,7 +796,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 	if msgType != "" {
 		out = outboundvoice.RankStyleSamplesForMsgType(out, msgType)
 	}
-	return out, false
+	return out, &days, false
 }
 
 func splitOwnerStyleDayBatches(groups []ownerStyleDayGroup, firstSize int) [][]ownerStyleDayGroup {
@@ -1198,10 +1238,11 @@ func newOutboundToneStyleTag(draftTag, draft string, samples []string, extra ...
 
 // newOutboundToneStyleProfileTag generates a per-request random nonce XML-like delimiter tag
 // ("style_profile_<16hex>") distinct from draftTag and styleSamplesTag and absent from all payloads.
-func newOutboundToneStyleProfileTag(draftTag, styleSamplesTag, draft string, samples []string, profile string) string {
-	combined := make([]string, 0, len(samples)+4)
+func newOutboundToneStyleProfileTag(draftTag, styleSamplesTag, draft string, samples []string, profile string, extra ...string) string {
+	combined := make([]string, 0, len(samples)+len(extra)+4)
 	combined = append(combined, draftTag, styleSamplesTag, draft, profile)
 	combined = append(combined, samples...)
+	combined = append(combined, extra...)
 	return newIsolatedStyleNonceTag("style_profile_", []string{draftTag, styleSamplesTag}, combined)
 }
 
