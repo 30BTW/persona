@@ -3,6 +3,7 @@ package supervisequeue_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -537,6 +538,97 @@ func newBacklogService(st assistant.Store, sessions ...proto.Session) (*assistan
 		Modules: []modapi.Module{},
 	})
 	return svc, hub
+}
+
+type acceptanceUnavailableStore struct{ *backlogStore }
+
+func (s acceptanceUnavailableStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == "assistant.acceptance" {
+		return false, errors.New("acceptance temporarily unavailable")
+	}
+	return s.backlogStore.Setting(ctx, key, out)
+}
+
+func TestServiceBacklogRetryingSiblingDoesNotHoldValidHead(t *testing.T) {
+	now := time.Now().UTC()
+	st := newBacklogStore(false)
+	st.seedSetting("assistant.settings", map[string]any{"machine_id": "server", "main": "main-conv", "auto_supervision_mode": "all"})
+	st.todos = []db.TodoRow{
+		{ID: "todo_ready", Title: "Ready for review", CreatedAt: now, UpdatedAt: now},
+		{ID: "todo_retry", Title: "Needs revalidation", CreatedAt: now, UpdatedAt: now},
+	}
+	st.supervision = []db.TodoSupervisionRow{
+		{TodoID: "todo_ready", Supervisor: "main-conv", State: "pending_review", UpdatedAt: now},
+		{TodoID: "todo_retry", Supervisor: "main-conv", UpdatedAt: now},
+	}
+	queue := []map[string]any{
+		{"tool": "supervise", "text": "valid head", "urgent": true, "at": now, "queued_at": now,
+			"signals": mustMarshalSignals(t, []map[string]any{{"Todo": "todo_ready", "Kind": "review", "Key": "review", "At": now}})},
+		{"tool": "conversation_send", "from": "peer-conv", "from_title": "Peer", "text": "queued peer message", "at": now, "queued_at": now},
+		{"tool": "supervise", "text": "retrying sibling", "at": now, "queued_at": now,
+			"signals": mustMarshalSignals(t, []map[string]any{{"Todo": "todo_retry", "Kind": "all_stopped", "Key": "all-stopped", "At": now}})},
+	}
+	st.seedSetting(relaySettingKey, map[string]any{"queue": map[string][]map[string]any{"main-conv": queue}})
+	main := proto.Session{SessionID: "main-conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	svc, hub := newBacklogService(acceptanceUnavailableStore{st}, main)
+	for _, want := range []int{2, 1} {
+		svc.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: []proto.Session{main}})
+		deadline := time.NewTimer(2 * time.Second)
+		tick := time.NewTicker(10 * time.Millisecond)
+		for queueLenFor(st, "main-conv") > want {
+			select {
+			case <-tick.C:
+			case <-deadline.C:
+				tick.Stop()
+				t.Fatalf("idle queue did not reach %d items, recorded %d sends", want, len(hub.snapshotSends()))
+			}
+		}
+		tick.Stop()
+		deadline.Stop()
+	}
+	sends := hub.snapshotSends()
+	if len(sends) != 2 || sends[0].Source != proto.SourceSupervision || !strings.Contains(sends[0].Text, "Ready for review") ||
+		sends[1].Source != proto.SourceConversation || !strings.Contains(sends[1].Text, "queued peer message") {
+		t.Fatalf("expected the valid supervision head then the peer relay, got %+v", sends)
+	}
+	if queueLenFor(st, "main-conv") != 1 || !strings.Contains(string(st.rawSetting(relaySettingKey)), "retrying sibling") {
+		t.Fatal("the unvalidated sibling must remain in the durable queue")
+	}
+}
+
+func TestAgedSupervisionRecheckDoesNotStarvePeer(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-10 * time.Minute)
+	st := newBacklogStore(false)
+	st.seedSetting("assistant", map[string]any{"machine_id": "server", "main": "main-conv"})
+	st.todos = []db.TodoRow{{ID: "todo_retry", Title: "Needs revalidation", CreatedAt: old, UpdatedAt: old}}
+	st.supervision = []db.TodoSupervisionRow{{TodoID: "todo_retry", Supervisor: "main-conv", UpdatedAt: old}}
+	st.seedSetting(relaySettingKey, map[string]any{"queue": map[string][]map[string]any{"main-conv": {
+		{"tool": "supervise", "text": "retrying aged head", "at": old, "queued_at": old,
+			"signals": mustMarshalSignals(t, []map[string]any{{"Todo": "todo_retry", "Kind": "all_stopped", "Key": "all-stopped", "At": old}})},
+		{"tool": "conversation_send", "from": "peer-conv", "text": "peer behind aged head", "at": now, "queued_at": now},
+	}}})
+	main := proto.Session{SessionID: "main-conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	svc, hub := newBacklogService(acceptanceUnavailableStore{st}, main)
+	svc.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: []proto.Session{main}})
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for queueLenFor(st, "main-conv") != 1 {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("aged recheck blocked an eligible peer relay")
+		}
+	}
+	sends := hub.snapshotSends()
+	if len(sends) != 1 || sends[0].Source != proto.SourceConversation || !strings.Contains(sends[0].Text, "peer behind aged head") {
+		t.Fatalf("expected one peer delivery, got %+v", sends)
+	}
+	if !strings.Contains(string(st.rawSetting(relaySettingKey)), "retrying aged head") {
+		t.Fatal("the unvalidated supervision digest was not preserved")
+	}
 }
 
 func TestServiceBacklogHundredDuplicatesAndNonSupervisionPreserved(t *testing.T) {

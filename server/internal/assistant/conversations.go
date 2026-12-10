@@ -1723,10 +1723,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			}
 			suppressed := false       // it was not sent because automatic supervision messages are off (supervise_switch.go)
 			confirmExhausted := false // an unconfirmed supervision head hit supervisionConfirmRetryLimit and is retired
+			validationDeferred := false
 			if !stale && !keep && !landed && msg.Tool == superviseTool {
 				var checked relayMsg
 				var triedMismatch bool
 				checked, stale, keep, triedMismatch = s.recheckQueuedDigestDetailed(ctx, id, original)
+				validationDeferred = keep && !triedMismatch
 				if !stale && !keep {
 					original, msg = checked, checked
 				} else if triedMismatch {
@@ -1960,7 +1962,13 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					b.stuck[id] = msg // the next drain takes another one first (pickLocked)
 				}
 			}
-			if retry > 0 {
+			if validationDeferred && len(b.st.Queue[id]) > 1 {
+				now := b.clock()
+				b.recordMsgFailedLocked(id, msg, now)
+				// The selected digest waits while the queue considers any eligible siblings.
+				_, wait := b.pickLocked(id, leads[id], now, cfg.UrgentRelay)
+				s.drainAfterLocked(machine, id, wait)
+			} else if retry > 0 {
 				s.drainAfterLocked(machine, id, retry)
 			} else if err != nil && !keep && !leaves && !refused && failure != relayFailedInDoubt && relayRetryGap > 0 {
 				s.drainAfterLocked(machine, id, relayRetryGap)
