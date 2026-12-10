@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -24,44 +25,26 @@ import (
 	"github.com/nwverse/persona/server/internal/shellread"
 )
 
-// Asks go to the supervisor first (docs/assistant/unified-entry.md "Asks go to the supervisor first"). A card a
-// supervised task's agent raises — a question, a tool approval, a parsed terminal dialog, or (with assistant.leaders
-// configured) a plan or owner-only approval — goes to the conversation supervising the task, not to the user: the apps
-// show it marked delegating, nothing rings, and the supervisor gets it as a supervision entry. The supervisor owns its
-// agents' cards (the decision rights of 2026-11-23: the user decides only the goal, what only they know, what goes out
-// in their name, spending, what cannot be undone, and what only they can do). It answers a question itself
-// (interaction_answer; the answer becomes the task's decision), and allows or denies a tool permission or a plan itself
-// too (interaction_answer with allow; answeredApproval): the agent gets it marked as the assistant's answer
-// (AnsweredBy), never as the user's. Allowing what stays the user's — a card with a form or a secret, or an approval
-// that would send, reply or comment in the user's name, spend money or delete (userApproval) — needs ask_escalate:
-// every card of the task still waiting then rings the user once, with the supervisor's reason and recommendation, and a
-// leader's escalation is an escalated entry in the main conversation, so the layers above know. Denying any permission
-// or plan remains the supervisor's: denial executes nothing and returns its reason to the agent. Without leaders
-// configured (assistant.leaders empty), six-class owner cards and plans stay with the user directly while non-six-class
-// agent permissions and questions and parsed terminal dialogs still take the active supervision route on the task's
-// supervisor (#16291).
+// Asks go to the supervisor first (docs/assistant/unified-entry.md "Asks go to the supervisor first"). A supervised
+// agent's question, approval, plan or terminal dialog goes to its supervisor: apps show it delegating, nothing rings,
+// and the supervisor answers or denies as the assistant, never as the user. Only owner-only decisions (secrets/forms,
+// sending as the user, spending, irreversible deletion) need ask_escalate, which rings the owner once with the
+// supervisor's reason. Without leaders, the six owner-only classes and plans stay with the user; other agent cards
+// still take the active route (#16291).
 //
-// Nothing reaches the user on a timeout. A card nobody handles within askHoldFor moves one rung up (leader, then the
-// main conversation; one rung, the background supervisor or the main conversation, for a task no leader supervises),
-// and a permission or plan moves up at once when the conversation holding it itself waits for the user. Past its last
-// rung a card goes back to its task's supervisor and stays there (parked): the supervisor is reminded of it each
-// askHoldFor, at most askRemindMax times, the card stays on the apps marked as the supervisor's, and only ask_escalate
-// hands it to the user. A parsed terminal dialog (supervisedScreen: an ordinary choice, or a command approval Claude
-// Code asks on its own screen) stays with its supervising conversation, which picks its option itself
-// (interaction_answer; answeredScreen) unless it is the user's (userScreen), or escalates it explicitly.
+// Nothing reaches the user on a timeout. A card moves one rung up each askHoldFor, and a permission/plan moves at once
+// when its rung needs the user. Past its last rung it returns to its task's supervisor parked: reminded each
+// askHoldFor up to askRemindMax, still on the supervisor's apps, and only ask_escalate can hand it to the user. A
+// terminal dialog stays with its supervisor unless it is the user's or is explicitly escalated.
 //
-// The route lives on the pending card, not in the store: after a manager restart the card is back on the apps without
-// a push (as every card is), and its route is made again from the task's supervisor (restoreRoute) so that the
-// supervisor can still answer or escalate it.
+// The route lives on the pending card, not in the store: after a restart it is made again from the task's supervisor
+// (restoreRoute), so the supervisor can still answer or escalate it.
 
-// askHoldFor is how long a card stays with one rung of its ladder before it moves up. The time does not count while
-// that rung's conversation is on a turn (askTick): a supervisor working through a long round has not neglected the
-// card, and a longer fixed hold would run out under a longer turn all the same.
+// askHoldFor is how long a card stays with one rung before it moves up. A to-do card's hold pauses while its rung is
+// working; a chain card's pauses only while its relay has not failed, and even then leaves one hold before expiry.
 var askHoldFor = 5 * time.Minute
 
-// askBusyMax bounds that: a rung whose conversation is still on a turn this long after the card came is stuck rather
-// than working through it, and the card's hold runs again (askTick), so a conversation that never comes back cannot
-// keep a card for ever.
+// askBusyMax bounds that pause: a turn still running this long after the card came is stuck, so the hold runs again.
 var askBusyMax = time.Hour
 
 // askRemindMax bounds how often a card parked with its task's supervisor (past its last rung) reminds that supervisor,
@@ -82,11 +65,12 @@ type askRoute struct {
 	held     time.Time // when it reached this rung: askBusyMax counts from here
 	// maybeTold: a question card restored after a restart. Whether the user was told of it is not kept, so should it
 	// reach the user (an escalation) without a supervisor's context, it only goes back on the apps (ringAsks).
-	maybeTold       bool
-	delivered       bool      // this rung has actually received the card, rather than merely queued its signal
-	inTurn          time.Time // held when this rung was shown the card in its turn (cardShownInTurn): heldAsks leaves it out
-	wakeInFlight    bool      // true while an A2A assistant wake carrying this card in-turn is in flight
-	standaloneUntil time.Time // when a permission with no open to-do becomes answerable in the app
+	maybeTold        bool
+	delivered        bool      // this rung has actually received the card, rather than merely queued its signal
+	deliveryFailedAt time.Time // current rung's relay could not be queued; equal to held, so a new rung clears it
+	inTurn           time.Time // held when this rung was shown the card in its turn (cardShownInTurn): heldAsks leaves it out
+	wakeInFlight     bool      // true while an A2A assistant wake carrying this card in-turn is in flight
+	standaloneUntil  time.Time // when a permission with no open to-do becomes answerable in the app
 	// A card that runs past its last rung goes back to its task's supervisor (reminded) and stays there (parked) until
 	// someone answers or escalates it, reminding the supervisor each askHoldFor, reminders times so far, at most
 	// askRemindMax. None of it is kept over a restart: a restored route starts again from the supervisor.
@@ -938,13 +922,15 @@ func (s *Service) askTick(now time.Time) {
 		ownerOnly := p.ix.Kind == proto.IxPermission || p.ix.Kind == proto.IxPlan
 		release := ownerOnly && !r.parked && r.step+1 < len(r.ladder) && r.needsYouLocked(s)
 		if !release {
-			// A rung holds a card from when it was shown there: a chain card's in its turn or after it (chainCardDelivered,
-			// cardShownInTurn); a to-do's card in its turn (cardShownInTurn), or else once its turn ends.
-			if (r.onChain && !r.delivered || !r.onChain && !r.shownInTurn() && r.busyLocked(s)) && now.Sub(r.held) < askBusyMax {
-				r.since = now
-				continue
-			}
-			if now.Sub(r.since) < askHoldFor {
+			// cardpolicy pauses a busy rung's hold, and moves an idle, failed or nearly expired undelivered chain
+			// relay instead of letting its hold run past the card's TTL.
+			shown := r.onChain && r.delivered || !r.onChain && r.shownInTurn()
+			action := cardpolicy.AskCardHold(now, r.held, r.since, p.ix.ExpiresAt, r.onChain, shown,
+				r.busyLocked(s), r.deliveryFailedAt.Equal(r.held), askHoldFor, askBusyMax)
+			if action != cardpolicy.HoldMove {
+				if action == cardpolicy.HoldPause {
+					r.since = now
+				}
 				continue
 			}
 		}

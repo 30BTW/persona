@@ -700,6 +700,11 @@ For the explicit handoff without a supervised to-do (#20059), check the current 
 one operation. Retire the wake for that route generation. A late delivery or retry may still refer to the old route
 after the owner can answer, so recheck it before registering another wake.
 
+An undelivered chain card is not necessarily on a busy rung (#28397). Pausing its hold on `!delivered` alone resets
+`since` until `askBusyMax`, which can outlive the interaction's TTL: require a working rung, let idle or durably
+failed relays run the hold, and bound any remaining pause by `expiresAt - ChainExpirySafety`. Test repeated ticks, not
+just one hold, and keep the chain's never-to-owner boundary.
+
 ## One `todos` event per write, and nothing that copies every finished task on a timer (#5995)
 
 Every `{"type":"todos"}` makes every app read the whole `GET /api/v1/todos` (about 1 MB at ~500 to-dos), and one step of

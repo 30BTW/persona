@@ -41,8 +41,7 @@ func chainState(s *Service, p *pending) (at string, onChain, parked, told bool, 
 	return at, onChain, parked, p.told, reminders
 }
 
-// Step 3's hard boundary (design 3.3.2, G3): a dispatched agent's card climbs from its dispatching conversation through
-// its space's lead to main and stops there; however many holds run out, it waits with main and never reaches the owner.
+// G3: a dispatched agent's card climbs through its space's lead to main and stops there, never reaching the owner.
 func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 	s := custodyWorld(t)
 	ix := chainPermission("ix_chain", "by-research")
@@ -57,10 +56,17 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatalf("chain rungs %v, want %v", ladder, want)
 	}
 	now := time.Now()
+	s.fleet.stateMarks.Set("server", "research", proto.StateWorking, now)
 	if s.askTick(now.Add(askHoldFor + time.Minute)); chainCardAt(s, p) != "research" {
-		t.Fatal("a card not shown to its rung yet climbed: the rung's hold starts when it is shown (G3)")
+		t.Fatal("a busy rung's undelivered card climbed before its turn ended (G3)")
 	}
-	var seen []string
+	s.fleet.stateMarks.Set("server", "research", proto.StateIdle, now)
+	now = now.Add(2 * (askHoldFor + time.Minute))
+	s.askTick(now)
+	if got := chainCardAt(s, p); got != "lead" {
+		t.Fatalf("an idle undelivered card stayed at %q past its hold", got)
+	}
+	seen := []string{"research"}
 	for i := range 3 * (askRemindMax + 3) {
 		at, onChain, _, told, _ := chainState(s, p)
 		if told || !onChain {
@@ -112,8 +118,7 @@ func chainCardAt(s *Service, p *pending) string {
 	return at
 }
 
-// G3 and M3: chain cards reach a rung on a turn at its next tool call, as one block, shown once; a rung's hold starts
-// when it is shown there, not when the card was queued.
+// G3/M3: a busy rung sees chain cards at its next tool call, once; its hold starts when shown, not when queued.
 func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	s := custodyWorld(t)
 	held := time.Now().Add(-10 * time.Minute)
@@ -122,7 +127,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	for _, id := range []string{"ix_a", "ix_b"} {
 		ix := chainPermission(id, "by-research")
 		p := pendingCard(s, ix)
-		p.route = &askRoute{ladder: []string{"research", "lead", "main"}, onChain: true, routedAt: held, since: held, held: held}
+		p.route = &askRoute{machine: "server", ladder: []string{"research", "lead", "main"}, onChain: true, routedAt: held, since: held, held: held}
 		msg := routedCardRelay(ix, cardAgentPermission, held, prompts.RoutedCard{})
 		msg.CardRouted = true
 		cards, queue = append(cards, p), append(queue, msg)
@@ -132,6 +137,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	s.relayLocked(context.Background())
 	s.relays.st.Queue = map[string][]relayMsg{"research": queue}
 	s.relays.mu.Unlock()
+	s.fleet.stateMarks.Set("server", "research", proto.StateWorking, time.Now())
 	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
 		t.Fatal("a card not shown yet climbed")
 	}
@@ -153,8 +159,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	}
 }
 
-// 1c leftover: an agent that started the asker is a rung of its own. The card goes to it on the A2A task it started
-// the asker by (input_required), and its reply on that task answers the card.
+// 1c leftover: the agent that started the asker is a rung on its A2A task, and its reply there answers the card.
 func TestIntermediateAgentAnswersOnItsA2ATask(t *testing.T) {
 	s, h, st, _, _, main := a2aAssistantWakeFixture(t)
 	ctx := t.Context()
@@ -219,8 +224,7 @@ func TestChainRungDeniesButNeverAllowsTheOwnersOwnCard(t *testing.T) {
 	}
 }
 
-// M4: a space's conversation that hands its task's card on without why_owner hands it to its space's supervisor, not
-// the owner, and may tell main how it ends.
+// M4: a space conversation's task-card hand-up without why_owner goes to its space supervisor, not the owner, and may tell main how it ends.
 func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 	s := custodyWorld(t)
 	ix := chainPermission("ix_todo", "by-writing")
@@ -245,9 +249,7 @@ func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 	}
 }
 
-// A task_plan agent's card (its to-do's supervisor is the space conversation that planned it) reaches that
-// conversation in its turn, as a chain card does: at its next tool call, once, out of the supervision entry, and its
-// hold starts when it was shown, though the conversation is still working.
+// A task_plan agent's card reaches its space supervisor in turn like a chain card: once at the next tool call, out of the supervision entry, its hold starting when shown even while the conversation works.
 func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	s := custodyWorld(t)
 	ix := chainPermission("ix_plan", "by-writing")
@@ -294,8 +296,7 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	}
 }
 
-// routedTo answers by custody: the dispatcher covers its agents, a lead its space's, main every agent; no one else. A
-// rung below main that hands the card on goes one rung up.
+// routedTo answers by custody: dispatcher covers its agents, a lead its space, main every agent; other rungs cannot answer.
 func TestRoutedToFollowsTheCustodyChain(t *testing.T) {
 	s := custodyWorld(t)
 	research, loner := chainPermission("ix_research", "by-research"), chainPermission("ix_loner", "by-loner")
@@ -371,8 +372,7 @@ func TestOwnersOwnCardsStayOffTheChain(t *testing.T) {
 	}
 }
 
-// Step 1 (G4): a dispatched workspace agent's report, web read and read-only command need no card; its write and plan go
-// to the route, and an agent no party started has no resolved level.
+// Step 1 (G4): a dispatched workspace agent's report, web read and read-only command need no card; write and plan do, and an agent no party started has no resolved level.
 func TestCapabilityDecidesBeforeACard(t *testing.T) {
 	f := newFakeHub().withMachine()
 	d := newFleetDevs()
