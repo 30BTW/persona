@@ -1,5 +1,7 @@
 /** Pure client behavior shared by the Harmony models. This module has no platform calls. */
 import { collaborationHandle } from './CollaborationTranscript.ts';
+import { supervisionInput, supervisionRun } from './SupervisionActivity.ts';
+import type { SupervisionActivity } from './SupervisionActivity.ts';
 
 export interface ScopeKey {
   readonly groupId: string;
@@ -1155,7 +1157,7 @@ function nextStepProposal(step: ToolInspectionStep): NextStepProposal | undefine
 export type TranscriptDisplayRow =
   | { kind: 'work'; id: string; work: ToolTurnProjection }
   | { kind: 'collaboration'; id: string; step: ToolInspectionStep; handle: string }
-  | { kind: 'input' | 'narration' | 'reply' | 'image' | 'event' | 'next_step'; id: string; item: TranscriptItem; proposal?: NextStepProposal; duration?: TranscriptItem; processIds?: string[]; leadIds?: string[]; partialProcess?: boolean };
+  | { kind: 'input' | 'narration' | 'reply' | 'image' | 'event' | 'next_step'; id: string; item: TranscriptItem; proposal?: NextStepProposal; duration?: TranscriptItem; processIds?: string[]; leadIds?: string[]; partialProcess?: boolean; supervisionActivity?: SupervisionActivity };
 
 /** A viewed image forms its own disclosure when it interrupts a run of file or command activity. */
 export function isImageInspection(step: ToolInspectionStep): boolean {
@@ -1367,7 +1369,11 @@ export function projectTranscriptRows(input: readonly TranscriptItem[], live: bo
           reply = { kind:'reply', id:'visible-' + first.id, item }; rows.push(reply);
         } else rows.push({ kind:'narration', id:item.id, item });
       } else if (inputBlock(item)) {
-        flush(); phaseTitle = ''; rows.push({ kind:item.kind === 'image' ? 'image' : 'input', id:item.id, item });
+        flush();
+        phaseTitle = '';
+        const supervision = supervisionInput(item, collaborationRoles);
+        rows.push({ kind: item.kind === 'image' ? 'image' : 'input', id: item.id, item,
+          ...(supervision ? { supervisionActivity: { ...supervision, ...supervisionRun(items, running) } } : {}) });
       } else if (events.has(item.id) || (step?.kind === 'narration' && !!item.compact)) {
         flush();
         if (item.kind === 'turn_duration' && reply && !reply.duration) reply.duration = item;

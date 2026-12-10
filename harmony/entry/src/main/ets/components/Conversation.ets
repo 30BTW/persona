@@ -4740,9 +4740,10 @@ export struct Conversation {
             .fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption)).fontColor(Colors.secondary)
         } else {
           AgentEventLine({ event: agentEventDisplay(entry.item.message!.event!, tr), sourceMessage: entry.item.message!.event!.kind === 'text',
-            onLink: (address: string): void => this.onLink(address), hold: (change: () => void): void => this.holdWorkReading(change),
+            model: this.model, message: entry.item.message!, active: this.active && this.sendCurrent(),
+            onLink: (address: string): void => entry.item.message!.supervisionActivity ? this.handleChatLink(address) : this.onLink(address), hold: (change: () => void): void => this.holdWorkReading(change),
             identity: this.model.target() + entry.item.message!.id,
-            clock: eventClock(entry.item.message!.event!.ts) })
+            clock: eventClock(entry.item.message!.event!.ts), collaborationRolesEnabled: !!entry.item.message!.supervisionActivity })
         }
       }
       if (entry.item.message!.queued) Text(tr('ev_queued')).fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption)).fontColor(Colors.secondary)

@@ -1,6 +1,9 @@
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { AgentEventDisplay } from '../core/AgentEvents';
 import { conversationDisclosure } from '../design/ConversationMotion';
+import { ClientModel } from '../models/ClientModel';
+import { ChatMessage } from '../models/Wire';
+import { SupervisionRoleActivity } from './SupervisionRoleActivity';
 import { MarkdownText } from './MarkdownText';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
@@ -13,10 +16,37 @@ export struct AgentEventLine {
   @Require @Param identity: string;
   @Param clock: string = '';
   @Param sourceMessage: boolean = false;
+  @Param model?: ClientModel = undefined;
+  @Param message?: ChatMessage = undefined;
+  @Param active: boolean = false;
+  @Param collaborationRolesEnabled: boolean = false;
   @Event onLink: (address: string) => void = (_address: string): void => {};
   @Event hold: (change: () => void) => void = (change: () => void): void => change();
   @Local open: boolean = false;
-  @Monitor('identity') identityChanged(): void { this.open = false; }
+  @Monitor('identity', 'collaborationRolesEnabled') identityChanged(): void { this.open = false; }
+  private currentActivity(): boolean {
+    return this.collaborationRolesEnabled && !!this.message?.supervisionActivity && this.message.ownerTarget === this.model?.target() &&
+      !!this.model?.chatCollaborationRolesEnabled();
+  }
+
+  @Builder supervision() {
+    Column() {
+      SupervisionRoleActivity({
+        activity: this.message!.supervisionActivity!, model: this.model!, row: this.model!.selected, identity: this.identity,
+        open: this.open, clipped: this.message!.userTextClipped,
+        canReadOriginal: this.active && this.model!.connected && !this.message!.historical,
+        onReadOriginal: (): Promise<string> => this.model!.readFullUserText(this.message!),
+        hold: this.hold,
+        onToggle: (): void => {
+          if (this.active && this.currentActivity()) this.hold(() => { this.open = !this.open; });
+        },
+        onLink: (address: string): void => {
+          if (this.active && this.currentActivity()) this.onLink(address);
+        }
+      })
+    }.width('100%').padding({ left: Tokens.page, right: Tokens.page })
+  }
+
   @Computed get longBody(): boolean { return !!this.event.detailOnly || this.event.body.length > 140 || this.event.body.includes('\n'); }
   @Computed get ink(): ResourceColor { return this.event.tone === 'danger' ? Colors.danger : this.event.tone === 'attention' ? Colors.needs : Colors.secondary; }
   @Builder source() {
@@ -49,7 +79,9 @@ export struct AgentEventLine {
     }.width('100%')
   }
   build() {
-    if (this.event.compaction) {
+    if (this.currentActivity()) {
+      this.supervision()
+    } else if (this.event.compaction) {
       Row({ space: Tokens.gap }) {
         Divider().width(14).strokeWidth(Tokens.hairline).color(Colors.divider)
         Text() {

@@ -15,9 +15,12 @@ const ROLE_PATH = '/api/v1/model-roles';
 const MAX_DISPLAY_NAME = 80;
 const MAX_PROMPT = 2000;
 
+export type CollaborationRoleKind = 'worker' | 'system' | 'unknown';
+
 export interface CollaborationRole extends ModelProfileTier {
   readonly id: string;
   readonly displayName: string;
+  readonly kind: CollaborationRoleKind;
   readonly builtIn: boolean;
   readonly inherited: boolean;
   readonly prompt: string;
@@ -78,6 +81,12 @@ export function parseCollaborationRoleCatalog(raw: Record<string, Object>): Coll
     if (!row || !isValidTierName(id)) continue;
     const tier = parseTier(row);
     const resolved = record(row['effective_resolved']);
+    const builtIn = id === SUPERVISE_ROLE || row['built_in'] === true;
+    const rawKind = row['role_kind'];
+    // Older hubs identify the reserved role with built_in or its stable handle.
+    const kind: CollaborationRoleKind = rawKind === undefined || rawKind === null
+      ? (builtIn ? 'system' : 'worker')
+      : rawKind === 'worker' ? 'worker' : rawKind === 'system' ? 'system' : 'unknown';
     roles.push({
       id: id,
       launcher: tier.launcher,
@@ -94,7 +103,8 @@ export function parseCollaborationRoleCatalog(raw: Record<string, Object>): Coll
       channel: tier.channel,
       orchestrator: tier.orchestrator,
       displayName: field(row, 'display_name').trim(),
-      builtIn: id === SUPERVISE_ROLE || row['built_in'] === true,
+      kind: kind,
+      builtIn: builtIn,
       inherited: row['inherited'] === true,
       prompt: field(row, 'prompt'),
       resolvedProviderId: field(resolved, 'provider'),
@@ -126,11 +136,15 @@ export function modelRoleSummary(role: CollaborationRole): string {
 }
 
 export function canAddCollaborationRole(catalog: CollaborationRoleCatalog): boolean {
-  return catalog.roles.filter((role: CollaborationRole): boolean => !role.builtIn).length < MAX_TIERS;
+  return catalog.roles.filter((role: CollaborationRole): boolean => isDispatchRole(role)).length < MAX_TIERS;
+}
+
+export function isDispatchRole(role: CollaborationRole): boolean {
+  return role.kind === 'worker' && role.id !== SUPERVISE_ROLE;
 }
 
 export function canDeleteCollaborationRole(role: CollaborationRole): boolean {
-  return !role.builtIn && role.id !== SUPERVISE_ROLE;
+  return isDispatchRole(role) && !role.builtIn;
 }
 
 export function roleHandle(text: string): string {
@@ -164,7 +178,7 @@ export function collaborationRoleProblem(
   const id = roleHandle(draft.handle);
   if (!isValidTierName(id)) return 'collaboration_role_handle_invalid';
   const previous = catalog.roles.find((role: CollaborationRole): boolean => role.id === previousId);
-  if (id !== previousId && (id === SUPERVISE_ROLE || previous?.builtIn ||
+  if (id !== previousId && (id === SUPERVISE_ROLE || (previous && !canDeleteCollaborationRole(previous)) ||
     catalog.roles.some((role: CollaborationRole): boolean => role.id === id || Boolean(role.aliases?.includes(id))))) {
     return 'collaboration_role_handle_taken';
   }
@@ -227,6 +241,7 @@ export async function saveCollaborationRole(
   body['prompt'] = input.prompt.trim();
   if (input.previousId && input.previousId !== id) body['previous_id'] = input.previousId;
   if (!inherited && input.candidates.length > 1) {
+    body['candidate_policy'] = 'ordered';
     body['candidates'] = input.candidates.map((candidate: ModelProfileTierCandidate): Record<string, Object> =>
       candidateBody(candidate));
   }

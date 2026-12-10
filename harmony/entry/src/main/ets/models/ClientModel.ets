@@ -5121,7 +5121,7 @@ export class ClientModel {
       const historyLegs = this.selected.kind === 'session' ? Wire.rows(this.sessionRow().data(), 'engine_history') : [];
       const activeItems = historyLegs.length ? this.sliceLiveEngineStretch(rawVisible, historyLegs, liveSid) : rawVisible;
       const isMain = this.isMainActivityRow(this.selected);
-      const projection = isMain ? splitBackgroundRounds(activeItems, running) : undefined;
+      const projection = isMain ? splitBackgroundRounds(activeItems, running, collaborationRoles) : undefined;
       this.activityOwner = isMain ? this.target() : '';
       this.activityRounds = projection?.rounds || [];
       this.renderedMessages = this.projectMessages(projection?.timeline || activeItems, running);
@@ -5486,6 +5486,11 @@ export class ClientModel {
           if (itemVer) meta['imageVersion'] = itemVer;
           message.imageMeta[item.id] = meta;
         }
+      } else if (row.supervisionActivity) {
+        message.role = 'event';
+        message.event = item;
+        message.supervisionActivity = row.supervisionActivity;
+        message.userTextClipped = Number(item.full_size) > 0;
       } else if (row.kind === 'event' || (row.kind === 'input' && isAgentInput(item) &&
         !(collaborationRoles && item.text?.includes('handoff_id="') && messageDisplay(item.text, true).engineSwitch?.handoffId))) {
         message.role = 'event'; message.event = item;
@@ -5646,13 +5651,15 @@ export class ClientModel {
     const history = owner?.historyKey || '';
     const partial = this.revisionItems.find(item => item.id === message.itemId);
     const admitted = (): boolean => !!repo && this.repository === repo && !!owner && owner === this.transcript && (owner.historyKey || '') === history &&
-      message.role === 'user' && message.ownerTarget === target && this.target() === target && !!message.itemId &&
+      (message.role === 'user' || (!!message.supervisionActivity && this.chatCollaborationRolesEnabled())) &&
+      message.ownerTarget === target && this.target() === target && !!message.itemId &&
       this.revisionItems.some(item => item.id === message.itemId && item.role === 'user' && item.kind === 'text' && this.itemTime(item) === message.at && item.seq === partial?.seq && item.text === partial?.text);
     if (!repo || !admitted()) throw new Error('request_updated');
     const path = '/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/items/' + segment(message.itemId) + '/full';
     const data = await repo.call(path, 'GET', {}, '', admitted);
     const item = data as Object as TranscriptItem;
     if (!admitted() || item.id !== message.itemId || item.role !== 'user' || item.kind !== 'text' || !item.text) throw new Error('request_updated');
+    if (message.supervisionActivity) return item.text;
     const content = parseMessageContent(messageDisplay(displayQuestionReply(item).text || '').text, false, !message.taskBrief);
     if (partial && (content.images.length || content.files.length)) {
       this.expandedAttachments.set(partial.id, { attachmentOnly:!content.text, history, seq:partial.seq, at:message.at, preview:displayQuestionReply(partial).text || '',

@@ -8,7 +8,7 @@ import {
   resolveMentionBrowseTarget,
   resolveMentionEmptyState,
 } from '../core/MentionMenu';
-import { modelRoleSummary } from '../core/CollaborationRoles.ts';
+import { isDispatchRole, modelRoleSummary } from '../core/CollaborationRoles.ts';
 import type { CollaborationRole } from '../core/CollaborationRoles.ts';
 import type {
   MentionBuildLabels,
@@ -291,7 +291,7 @@ export class MentionMenuModel {
 
     if (row.kind === 'role') {
       if (!this.canMentionRoles(model) || !row.insert ||
-        !model.collaborationRoleCatalog?.roles.some((role: CollaborationRole) => 'role:' + role.id === row.id) ||
+        !model.collaborationRoleCatalog?.roles.some((role: CollaborationRole) => isDispatchRole(role) && 'role:' + role.id === row.id) ||
         currentDraft.slice(token.start, token.end) !== '@' + token.query) return { action: 'none' };
       const replaced = replaceMentionToken(currentDraft, token, row.insert);
       this.close();
@@ -483,7 +483,7 @@ export class MentionMenuModel {
     const selfSid = model.selected.session || model.selected.id;
     const selfKey = this.ownerMachine && selfSid ? this.ownerMachine + '/' + selfSid : '';
     const rolesEnabled = this.canMentionRoles(model);
-    const roles = rolesEnabled ? (model.collaborationRoleCatalog?.roles ?? []).map((role: CollaborationRole): MentionRoleItem => ({
+    const roles = rolesEnabled ? (model.collaborationRoleCatalog?.roles ?? []).filter(isDispatchRole).map((role: CollaborationRole): MentionRoleItem => ({
       handle: role.id, displayName: role.displayName, description: role.description || '', modelSummary: modelRoleSummary(role)
     })) : [];
     const rows = buildMentionRows({

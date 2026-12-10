@@ -1,3 +1,4 @@
+import type { SupervisionActivity } from '../core/SupervisionActivity';
 import type { TurnChangeSet } from '../core/WorkPresentation';
 import type { NextStepProposal, ToolTurnProjection, TranscriptItem } from '../core/Domain';
 import type { CollaborationCall } from '../core/CollaborationTranscript';
@@ -353,6 +354,7 @@ export interface ConversationRecapItem {
 
 export class ChatMessage {
   collaboration?: CollaborationCall;
+  supervisionActivity?: SupervisionActivity;
   turnChanges?: TurnChangeSet;
   botmux?: BotmuxMessage;
   id: string = '';
@@ -411,6 +413,7 @@ export class ChatMessage {
   withoutTurnChanges(): ChatMessage {
     const copy = new ChatMessage(this.id, this.role, this.text);
     copy.collaboration = this.collaboration;
+    copy.supervisionActivity = this.supervisionActivity;
     copy.botmux = this.botmux;
     copy.recaps = this.recaps;
     copy.terminalRecap = this.terminalRecap;

@@ -8,6 +8,7 @@ import {
   collaborationRoleProblem,
   collaborationRoleDispatchSupported,
   deleteCollaborationRole,
+  isDispatchRole,
   modelRoleSummary,
   parseCollaborationRoleCatalog,
   readCollaborationRoles,
@@ -110,7 +111,7 @@ test('role API uses the selected assistant and revision for create, rename, inhe
     ['/api/v1/model-roles/review-new', 'PUT', {
       launcher: 'shared', model: 'portable', effort: 'high', permission_mode: 'plan', revision: 42,
       display_name: 'Review', description: 'Review drafts', prompt: 'Check each claim.',
-      candidates: [
+      candidate_policy: 'ordered', candidates: [
         { launcher: 'shared', model: 'portable', effort: 'high', permission_mode: 'plan' },
         { launcher: 'backup', speed: 'fast', runtime: 'local', channel: 'general' }
       ]
@@ -118,7 +119,7 @@ test('role API uses the selected assistant and revision for create, rename, inhe
     ['/api/v1/model-roles/review-next', 'PUT', {
       launcher: 'shared', model: 'portable', effort: 'high', permission_mode: 'plan', revision: 42,
       display_name: 'Review', description: 'Review drafts', prompt: 'Check each claim.', previous_id: 'review-new',
-      candidates: [
+      candidate_policy: 'ordered', candidates: [
         { launcher: 'shared', model: 'portable', effort: 'high', permission_mode: 'plan' },
         { launcher: 'backup', speed: 'fast', runtime: 'local', channel: 'general' }
       ]
@@ -226,4 +227,31 @@ test('the enabled card stays within the Models destination between daily models 
     assert.deepEqual(locale.map(entry => entry.name), keys);
     assert.ok(locale.every(entry => entry.value.trim()));
   }
+});
+
+test('additive role kinds group settings without losing older Hub catalogs or exposing system roles for dispatch', () => {
+  const legacy = parseCollaborationRoleCatalog({ revision: 1, roles: {
+    supervise: {}, dev: { launcher: 'codex' }, automatic: { built_in: true }
+  } });
+  assert.deepEqual(legacy.roles.filter(isDispatchRole).map(role => role.id), ['dev']);
+  assert.equal(legacy.roles.find(role => role.id === 'supervise').kind, 'system');
+  assert.equal(legacy.roles.find(role => role.id === 'automatic').kind, 'system');
+
+  const current = parseCollaborationRoleCatalog({ revision: 2, effective_default_role: 'dev', roles: {
+    supervise: { role_kind: 'system', inherited: true },
+    dev: { role_kind: 'worker', launcher: 'codex', candidates: [
+      { launcher: 'codex' }, { launcher: 'other' }, { launcher: 'third' }
+    ] },
+    system: { role_kind: 'system', launcher: 'codex' },
+    future: { role_kind: 'future', launcher: 'codex' }
+  } });
+  assert.deepEqual(current.roles.filter(isDispatchRole).map(role => role.id), ['dev']);
+  const automatic = current.roles.find(role => role.id === 'system');
+  assert.equal(automatic.kind, 'system');
+  assert.equal(canDeleteCollaborationRole(automatic), false);
+  assert.equal(collaborationRoleProblem({ ...collaborationRoleDraft(automatic), handle: 'renamed' },
+    current, 'system'), 'collaboration_role_handle_taken');
+  assert.equal(current.roles.find(role => role.id === 'future').kind, 'unknown');
+  assert.deepEqual(collaborationRoleDraft(current.roles.find(role => role.id === 'dev')).candidates
+    .map(candidate => candidate.launcher), ['codex', 'other', 'third']);
 });
