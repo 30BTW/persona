@@ -399,4 +399,166 @@ struct IntegrationsAdapterTests {
         let updatedConfig = ExtensionConfigMerge.setting(configWithEntries, at: ["title"], to: .string("New"))
         #expect(updatedConfig["accounts"] == savedEntries)
     }
+
+    @Test func hubManagerDecodesCapabilitiesCatalogFlagAndDefaultsToNilOnOlderHubs() throws {
+        let modern = try JSON.decoder.decode(
+            HubManager.self,
+            from: Data(#"{"id":"assistant","name":"Personal","online":true,"capabilities_catalog_v1":true}"#.utf8)
+        )
+        #expect(modern.capabilitiesCatalogV1 == true)
+
+        let older = try JSON.decoder.decode(
+            HubManager.self,
+            from: Data(#"{"id":"m-old","name":"Older","online":true}"#.utf8)
+        )
+        #expect(older.capabilitiesCatalogV1 == nil)
+    }
+
+    @Test func capabilitiesPresentationFiltersFoldsHandlesUnknownsAndPreservesAll21Modules() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // PersonaTests
+            .deletingLastPathComponent() // apple
+            .deletingLastPathComponent() // repo root
+        let fixtureURL = repoRoot.appending(path: "spec/fixtures/capabilities-catalog/views.json")
+        struct Doc: Decodable {
+            struct Entry: Decodable {
+                struct Expected: Decodable { let catalog: CapabilityCatalog?; let detail: CapabilityDetail? }
+                let expected: Expected
+            }
+            let cases: [Entry]
+        }
+        let doc = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: fixtureURL))
+        let catalog = try #require(doc.cases.first?.expected.catalog)
+
+        // Zero-count categories are hidden; custom categories with count > 0 are preserved in order.
+        let visible = IntegrationsPresentation.visibleCategories(from: catalog.categories)
+        #expect(visible.map(\.id.rawValue) == ["data", "models_engines", "study-notes"])
+        #expect(IntegrationsPresentation.categorySymbol(for: visible.last?.icon) == Theme.Icon.label)
+        #expect(IntegrationsPresentation.categorySymbol(for: "completely_unknown_icon_token") == Theme.Icon.label)
+        #expect(IntegrationsPresentation.categorySymbol(for: "channels") == Theme.Icon.channels)
+
+        // Default All view folds tier == .advanced built-ins into advancedBuiltins while keeping featured items inline.
+        let defaultResult = IntegrationsPresentation.filteredCapabilities(from: catalog, source: .all, category: nil, query: "")
+        #expect(defaultResult.primary.map(\.ref.id.rawValue) == ["example-notes"])
+        #expect(defaultResult.advancedBuiltins.map(\.ref.id.rawValue) == ["execution-pools"])
+
+        // Switching to Built-in, selecting a specific category, or searching unfolds advanced built-ins directly into primary.
+        let builtinResult = IntegrationsPresentation.filteredCapabilities(from: catalog, source: .builtin, category: nil, query: "")
+        #expect(builtinResult.primary.map(\.ref.id.rawValue) == ["execution-pools"])
+        #expect(builtinResult.advancedBuiltins.isEmpty)
+
+        let categoryResult = IntegrationsPresentation.filteredCapabilities(
+            from: catalog, source: .all, category: IntegrationCategoryID("models_engines"), query: ""
+        )
+        #expect(categoryResult.primary.map(\.ref.id.rawValue) == ["execution-pools"])
+        #expect(categoryResult.advancedBuiltins.isEmpty)
+
+        let searchResult = IntegrationsPresentation.filteredCapabilities(from: catalog, source: .all, category: nil, query: "execution")
+        #expect(searchResult.primary.map(\.ref.id.rawValue) == ["execution-pools"])
+        #expect(searchResult.advancedBuiltins.isEmpty)
+
+        // Official / installed extensions retain their own name, origin badge, and extension owning page (credentials & uninstall).
+        let extItem = try #require(catalog.items.first)
+        #expect(IntegrationsPresentation.displayTitle(for: extItem) == "Example Notes")
+        #expect(IntegrationsPresentation.originLabel(extItem.origin) != nil)
+        #expect(IntegrationsPresentation.owningPage(for: extItem.ref, manager: nil) == .plugin("example-notes", manager: nil))
+
+        // Unknown kind/origin/contribution points degrade cleanly with zero crashes.
+        let unknownItem = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .unknown("future_kind"), id: CapabilityResourceID("x-1")),
+            name: "Future Thing",
+            origin: .unknown("future_origin"),
+            categories: [IntegrationCategoryID("custom-cat")],
+            tier: .unknown("future_tier"),
+            availability: CapabilityAvailability(state: .unknown("future_state")),
+            contributions: [CapabilityContribution(point: CapabilityContributionPointID("future_point"), count: 1)]
+        )
+        #expect(IntegrationsPresentation.originLabel(unknownItem.origin) == nil)
+        #expect(IntegrationsPresentation.symbol(for: unknownItem) == Theme.Icon.integrations)
+        #expect(IntegrationsPresentation.contributionDisplay(for: CapabilityContributionPointID("future_point")).symbol == Theme.Icon.label)
+        #expect(IntegrationsPresentation.contributionDisplay(for: CapabilityContributionPointID("future_point")).label == "Future point")
+
+        // Contributions distinguish active vs inactive built-in state.
+        let offItem = try #require(catalog.items.last)
+        #expect(IntegrationsPresentation.areContributionsInactive(for: offItem) == true)
+        #expect(IntegrationsPresentation.areContributionsInactive(for: extItem) == false)
+
+        // All 21 built-in server modules have localized plain-language title and description.
+        let all21 = [
+            "briefing", "cache-monitor", "engines-extra", "execution-pools", "github",
+            "health", "imessage", "knowledge-history", "lark", "mail", "office",
+            "personal-todos", "phone-extra", "recording", "screen-share", "second-opinion",
+            "task-workspace", "voice", "volc", "web-publishing", "weekly-review",
+        ]
+        for id in all21 {
+            let copy = try #require(IntegrationsPresentation.builtinModuleCopy(for: id), "Missing copy for \(id)")
+            #expect(!copy.title.isEmpty)
+            #expect(!copy.description.isEmpty)
+        }
+    }
+
+    @Test func hostNegotiatesCapabilitiesWithLangAndIsolatesOlderManagerFallback() async throws {
+        actor NegotiatingHub {
+            var requests: [(method: String, path: String, lang: String?, manager: String?)] = []
+
+            func respond(to req: LocalRequest) throws -> Data {
+                requests.append((req.method, req.path, req.query["lang"], req.headers[APIClient.managerHeader]))
+                switch (req.method, req.path) {
+                case ("GET", "/persona/api/v1/managers"):
+                    return Data(#"""
+                    {"default":"assistant","managers":[
+                        {"id":"assistant","name":"Personal","online":true,"capabilities_catalog_v1":true,"integrations_projection_v1":true},
+                        {"id":"m-older","name":"Older","online":true,"integrations_projection_v1":true}
+                    ]}
+                    """#.utf8)
+                case ("GET", "/persona/api/v1/assistant/capabilities"):
+                    guard req.headers[APIClient.managerHeader] == "assistant" else {
+                        throw APIError(status: 403, message: "Wrong manager")
+                    }
+                    return Data(#"{"categories":[],"items":[],"total":0}"#.utf8)
+                case ("GET", "/persona/api/v1/assistant/integrations"):
+                    guard req.headers[APIClient.managerHeader] == "m-older" else {
+                        throw APIError(status: 403, message: "Wrong manager")
+                    }
+                    return Data(#"{"items":[],"counts":{"all":0,"channels":0,"data":0,"tools":0},"availability":[]}"#.utf8)
+                default:
+                    throw APIError(status: 404, message: "Not found")
+                }
+            }
+        }
+
+        let scope = IntegrationsHubScope(
+            group: "",
+            config: ServerConfig(url: Self.hubURL, token: "token-live"),
+            routedBaseURL: Self.hubURL,
+            usesExtensionRoutes: true,
+            isDemo: false
+        )
+        let hub = NegotiatingHub()
+        let host = IntegrationsHost()
+        let store = try #require(await host.sync(
+            scope: scope,
+            manager: IntegrationManagerID("assistant"),
+            localTransport: { try await hub.respond(to: $0) }
+        ))
+
+        guard case .loaded(.capabilities) = store.viewState.catalog else {
+            Issue.record("Expected capabilities catalog on modern manager")
+            return
+        }
+
+        // Switching to an older manager reuses the Store and falls back cleanly to /api/v1/assistant/integrations.
+        _ = await host.sync(scope: scope, manager: IntegrationManagerID("m-older"), localTransport: { try await hub.respond(to: $0) })
+        guard case .loaded(.projection) = store.viewState.catalog else {
+            Issue.record("Expected legacy projection fallback on older manager")
+            return
+        }
+
+        let recorded = await hub.requests
+        let capReq = try #require(recorded.first(where: { $0.path == "/persona/api/v1/assistant/capabilities" }))
+        #expect(capReq.manager == "assistant")
+        #expect(capReq.lang?.isEmpty == false)
+        let projReq = try #require(recorded.first(where: { $0.path == "/persona/api/v1/assistant/integrations" }))
+        #expect(projReq.manager == "m-older")
+    }
 }

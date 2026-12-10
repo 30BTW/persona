@@ -272,6 +272,7 @@ final class IntegrationsHost {
                 let client = IntegrationsClient(
                     baseURL: newScope.routedBaseURL,
                     usesExtensionRoutes: newScope.usesExtensionRoutes,
+                    language: { LanguageStore.shared.launched },
                     transport: transport
                 )
                 built = IntegrationsStore(client: client)

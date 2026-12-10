@@ -4,7 +4,64 @@ import PersonaIntegrations
 import PersonaWire
 import SwiftUI
 
-/// Capability filter chips in the unified Integrations catalog (`docs/design/DESIGN_SYSTEM.md`).
+/// Source/state filter chips in the unified Capabilities catalog (`GET /api/v1/assistant/capabilities`).
+nonisolated enum IntegrationSourceFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case installed
+    case builtin
+    case attention
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: String(localized: "All [Integrations Filter]")
+        case .installed: String(localized: "Installed [Integrations Filter]")
+        case .builtin: String(localized: "Built-in [Integrations Filter]")
+        case .attention: String(localized: "Needs attention [Integrations Filter]")
+        }
+    }
+}
+
+/// Source-tab counts computed for the unified Capabilities catalog.
+nonisolated struct CapabilitySourceCounts: Equatable, Sendable {
+    var all: Int = 0
+    var installed: Int = 0
+    var builtin: Int = 0
+    var attention: Int = 0
+    var hasDangerAttention: Bool = false
+
+    func count(for filter: IntegrationSourceFilter) -> Int {
+        switch filter {
+        case .all: all
+        case .installed: installed
+        case .builtin: builtin
+        case .attention: attention
+        }
+    }
+}
+
+/// Filtered capability rows split into inline primary items and bottom-folded advanced built-ins.
+nonisolated struct CapabilityFilteredResult: Equatable, Sendable {
+    var primary: [CapabilityCatalogItem] = []
+    var advancedBuiltins: [CapabilityCatalogItem] = []
+
+    var isEmpty: Bool { primary.isEmpty && advancedBuiltins.isEmpty }
+}
+
+/// Localized plain-language title and description for a built-in module.
+nonisolated struct BuiltinModuleCopy: Equatable, Sendable {
+    var title: String
+    var description: String
+}
+
+/// Presentation metadata for one declared capability contribution point.
+nonisolated struct CapabilityContributionPresentation: Equatable, Sendable {
+    var symbol: String
+    var label: String
+}
+
+/// Capability filter chips in the legacy projected Integrations catalog (`docs/design/DESIGN_SYSTEM.md`).
 nonisolated enum IntegrationCatalogFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case channels
@@ -76,6 +133,563 @@ nonisolated struct IntegrationStatusPresentation: Equatable, Sendable {
 nonisolated enum IntegrationsPresentation {
     static func isPersonaAppRef(_ ref: IntegrationRef) -> Bool {
         ref.kind == .channel && ref.id.rawValue == "apps"
+    }
+
+    static func isPersonaAppRef(_ ref: CapabilityRef) -> Bool {
+        ref.kind == .channel && ref.id.rawValue == "apps"
+    }
+
+    // MARK: - Unified Capabilities Catalog v1 presentation
+
+    /// Returns server-ordered, deduplicated categories with `count > 0`.
+    static func visibleCategories(from categories: [IntegrationCategoryMeta]) -> [IntegrationCategoryMeta] {
+        var seen: Set<IntegrationCategoryID> = []
+        var out: [IntegrationCategoryMeta] = []
+        for meta in categories.sorted(by: { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.id.rawValue < rhs.id.rawValue
+        }) {
+            guard meta.count > 0, !meta.id.rawValue.isEmpty, seen.insert(meta.id).inserted else { continue }
+            out.append(meta)
+        }
+        return out
+    }
+
+    /// Maps a server-provided category icon token to a semantic `Theme.Icon` symbol,
+    /// degrading any unknown or missing token to a generic SF Symbol without failing.
+    static func categorySymbol(for icon: String?) -> String {
+        guard let raw = icon?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return Theme.Icon.label
+        }
+        switch raw {
+        case "channels", "chat", "messages": return Theme.Icon.channels
+        case "archive", "data", "database": return Theme.Icon.archive
+        case "byApp", "apps", "grid": return Theme.Icon.byApp
+        case "skills", "sparkles", "tools": return Theme.Icon.skills
+        case "recording", "mic", "voice", "media": return Theme.Icon.recording
+        case "model", "models", "sliders", "cpu": return Theme.Icon.model
+        case "lightMode", "sun", "appearance", "theme", "palette": return Theme.Icon.lightMode
+        case "machine", "devices", "computer", "phone": return Theme.Icon.machine
+        case "diagnostics", "activity", "governance", "shield": return Theme.Icon.diagnostics
+        case "mail", "envelope": return Theme.Icon.mail
+        case "calendar": return Theme.Icon.calendarView
+        case "globe", "web": return Theme.Icon.web
+        case "terminal": return Theme.Icon.terminal
+        case "bell", "notifications": return Theme.Icon.unmute
+        case "plug", "extensions": return Theme.Icon.plugins
+        case "folder": return Theme.Icon.folder
+        case "book", "knowledge": return Theme.Icon.knowledge
+        case "heart", "health": return Theme.Icon.health
+        default: return Theme.Icon.label
+        }
+    }
+
+    /// True for marketplace or user-configured extensions (not built-in modules/services/extensions).
+    static func isInstalledExtension(_ item: CapabilityCatalogItem) -> Bool {
+        item.origin == .installedExtension || item.origin == .configuredExtension
+    }
+
+    /// True for built-in modules, services, built-in extensions, compiled built-in connectors, and Persona Apps.
+    static func isBuiltinCapability(_ item: CapabilityCatalogItem) -> Bool {
+        switch item.origin {
+        case .builtinModule, .builtinService, .builtinExtension:
+            return true
+        case .standaloneConnector:
+            return item.moduleLifecycle?.compiled == true
+        case .standaloneChannel:
+            return isPersonaAppRef(item.ref)
+        default:
+            return false
+        }
+    }
+
+    /// Highest alert tone for a capability item; unconfigured (`needs_setup`) and off (`module_off` / `disabled`) items are neutral.
+    static func alertTone(for item: CapabilityCatalogItem) -> IntegrationStatusTone? {
+        let status = status(for: item.availability, ref: item.ref, moduleLifecycle: item.moduleLifecycle)
+        if status.tone == .danger { return .danger }
+        if status.tone == .caution || item.relationshipIssue != nil { return .caution }
+        if item.moduleLifecycle?.compiled == true && item.moduleLifecycle?.restartRequired == true {
+            return .caution
+        }
+        return nil
+    }
+
+    /// Computes source-filter counts across all items in a capability catalog.
+    static func capabilitySourceCounts(in items: [CapabilityCatalogItem]) -> CapabilitySourceCounts {
+        var counts = CapabilitySourceCounts(all: items.count)
+        for item in items {
+            if isInstalledExtension(item) { counts.installed += 1 }
+            if isBuiltinCapability(item) { counts.builtin += 1 }
+            if let tone = alertTone(for: item) {
+                counts.attention += 1
+                if tone == .danger { counts.hasDangerAttention = true }
+            }
+        }
+        return counts
+    }
+
+    /// Human-readable localized title and description for all 21 built-in server modules, aligned with Web.
+    static func builtinModuleCopy(for moduleID: String?) -> BuiltinModuleCopy? {
+        guard let moduleID else { return nil }
+        switch moduleID {
+        case "briefing":
+            return .init(
+                title: String(localized: "Daily Briefing [Integrations Module]"),
+                description: String(localized: "Summarizes your schedule, unread messages, and to-dos into a daily digest. [Integrations Module]")
+            )
+        case "cache-monitor":
+            return .init(
+                title: String(localized: "Cache Diagnostics [Integrations Module]"),
+                description: String(localized: "Inspect cache efficiency and resource usage across assistants to diagnose performance. [Integrations Module]")
+            )
+        case "engines-extra":
+            return .init(
+                title: String(localized: "Extra Terminal Engines [Integrations Module]"),
+                description: String(localized: "Enable additional terminal and command-line collaboration engines on connected computers. [Integrations Module]")
+            )
+        case "execution-pools":
+            return .init(
+                title: String(localized: "Execution Pools [Integrations Module]"),
+                description: String(localized: "Group computers and shared gateways into reusable pools for flexible task placement. [Integrations Module]")
+            )
+        case "github":
+            return .init(
+                title: String(localized: "GitHub [Integrations Module]"),
+                description: String(localized: "Sync repositories, pull requests, and check updates into your Inbox. [Integrations Module]")
+            )
+        case "health":
+            return .init(
+                title: String(localized: "Health Tracking [Integrations Module]"),
+                description: String(localized: "Track water intake, nutrition, and workouts with gentle daily reminders. [Integrations Module]")
+            )
+        case "imessage":
+            return .init(
+                title: String(localized: "Messages (iMessage) [Integrations Module]"),
+                description: String(localized: "Read and sync Messages through a connected Mac to organize important conversations. [Integrations Module]")
+            )
+        case "knowledge-history":
+            return .init(
+                title: String(localized: "Knowledge History Import [Integrations Module]"),
+                description: String(localized: "Import past documents and conversations into your knowledge base for richer context. [Integrations Module]")
+            )
+        case "lark":
+            return .init(
+                title: String(localized: "Feishu Bot [Integrations Module]"),
+                description: String(localized: "Chat with Persona in Feishu or Lark, pair your account, and manage notifications and group topics. [Integrations Module]")
+            )
+        case "mail":
+            return .init(
+                title: String(localized: "Mail [Integrations Module]"),
+                description: String(localized: "Connect email accounts so Persona can read, search, and organize important mail in your Inbox. [Integrations Module]")
+            )
+        case "office":
+            return .init(
+                title: String(localized: "Office Documents [Integrations Module]"),
+                description: String(localized: "Preview and work with Word, Excel, and PowerPoint files directly in Persona. [Integrations Module]")
+            )
+        case "personal-todos":
+            return .init(
+                title: String(localized: "Personal To-dos [Integrations Module]"),
+                description: String(localized: "Capture personal tasks and reminders to stay on top of priorities and follow-ups. [Integrations Module]")
+            )
+        case "phone-extra":
+            return .init(
+                title: String(localized: "iPhone Integration [Integrations Module]"),
+                description: String(localized: "Connect with your paired iPhone after approval to use reminders, calendars, and device actions. [Integrations Module]")
+            )
+        case "recording":
+            return .init(
+                title: String(localized: "Meeting Recording & Notes [Integrations Module]"),
+                description: String(localized: "Record meetings, transcribe speech in real time, and summarize notes and action items. [Integrations Module]")
+            )
+        case "screen-share":
+            return .init(
+                title: String(localized: "Screen Sharing [Integrations Module]"),
+                description: String(localized: "Share a computer screen so your assistant can view context and help in real time. [Integrations Module]")
+            )
+        case "second-opinion":
+            return .init(
+                title: String(localized: "Second Opinion [Integrations Module]"),
+                description: String(localized: "Get a second perspective on important plans and decisions before moving forward. [Integrations Module]")
+            )
+        case "task-workspace":
+            return .init(
+                title: String(localized: "Task Workspace [Integrations Module]"),
+                description: String(localized: "Organize multi-step tasks, goals, and parallel progress in one unified workspace. [Integrations Module]")
+            )
+        case "voice":
+            return .init(
+                title: String(localized: "Live Voice [Integrations Module]"),
+                description: String(localized: "Have natural, real-time voice conversations with Persona and live captions. [Integrations Module]")
+            )
+        case "volc":
+            return .init(
+                title: String(localized: "Volcengine Speech [Integrations Module]"),
+                description: String(localized: "Provides speech recognition and synthesis powered by Volcengine for voice and transcription. [Integrations Module]")
+            )
+        case "web-publishing":
+            return .init(
+                title: String(localized: "Web Publishing [Integrations Module]"),
+                description: String(localized: "Publish notes and reports as shareable web pages with one step. [Integrations Module]")
+            )
+        case "weekly-review":
+            return .init(
+                title: String(localized: "Weekly Review [Integrations Module]"),
+                description: String(localized: "Automatically recaps your weekly highlights, completed work, and takeaways page by page. [Integrations Module]")
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// Resolves display title for a capability item, applying plain-language built-in copy only to built-in items
+    /// while preserving official/installed extension names.
+    static func displayTitle(for item: CapabilityCatalogItem) -> String {
+        if isBuiltinCapability(item) {
+            let moduleID = item.moduleLifecycle?.moduleId.rawValue ?? (item.ref.kind == .builtinModule ? item.ref.id.rawValue : nil)
+            if let copy = builtinModuleCopy(for: moduleID) {
+                return copy.title
+            }
+        }
+        let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? item.ref.id.rawValue : trimmed
+    }
+
+    /// Resolves display description for a capability item.
+    static func displayDescription(for item: CapabilityCatalogItem) -> String? {
+        if isBuiltinCapability(item) {
+            let moduleID = item.moduleLifecycle?.moduleId.rawValue ?? (item.ref.kind == .builtinModule ? item.ref.id.rawValue : nil)
+            if let copy = builtinModuleCopy(for: moduleID) {
+                return copy.description
+            }
+        }
+        let trimmed = item.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Concise row subtitle for a capability item.
+    static func subtitle(
+        for item: CapabilityCatalogItem,
+        categoryLabels: [IntegrationCategoryID: String] = [:]
+    ) -> String {
+        if let lifecycle = item.moduleLifecycle, lifecycle.compiled, lifecycle.restartRequired {
+            return String(localized: "Changes take effect after restarting this assistant. [Integrations]")
+        }
+        if let reason = item.moduleLifecycle?.reason?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            return reason
+        }
+        if let description = displayDescription(for: item) {
+            return description
+        }
+        if isPersonaAppRef(item.ref) {
+            return String(localized: "Works automatically across your Persona apps. [Integrations]")
+        }
+        let labels = item.categories.compactMap { categoryLabels[$0] }
+        return labels.joined(separator: " · ")
+    }
+
+    /// Matches a capability item against multi-token search across localized title, raw name, IDs, description, and category labels.
+    static func matchesSearch(
+        _ item: CapabilityCatalogItem,
+        query rawQuery: String,
+        categoryLabels: [IntegrationCategoryID: String]
+    ) -> Bool {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return true }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return true }
+        var parts: [String] = [
+            displayTitle(for: item),
+            item.name,
+            item.ref.id.rawValue,
+            item.moduleLifecycle?.moduleId.rawValue ?? "",
+            displayDescription(for: item) ?? "",
+            item.description ?? "",
+        ]
+        for catID in item.categories {
+            parts.append(catID.rawValue)
+            if let label = categoryLabels[catID] {
+                parts.append(label)
+            }
+        }
+        let haystack = parts.joined(separator: " ").lowercased()
+        return tokens.allSatisfy { haystack.contains($0) }
+    }
+
+    /// Filters capability items by source tab, open server category, and search query,
+    /// folding `tier == .advanced` built-in items into `advancedBuiltins` only in the unfiltered default All view.
+    static func filteredCapabilities(
+        from catalog: CapabilityCatalog,
+        source: IntegrationSourceFilter,
+        category: IntegrationCategoryID?,
+        query: String
+    ) -> CapabilityFilteredResult {
+        let categoryLabels = Dictionary(
+            catalog.categories.map { ($0.id, $0.label) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = catalog.items.filter { item in
+            switch source {
+            case .all: break
+            case .installed: guard isInstalledExtension(item) else { return false }
+            case .builtin: guard isBuiltinCapability(item) else { return false }
+            case .attention: guard alertTone(for: item) != nil else { return false }
+            }
+            if let category, !item.categories.contains(category) {
+                return false
+            }
+            if !trimmedQuery.isEmpty && !matchesSearch(item, query: trimmedQuery, categoryLabels: categoryLabels) {
+                return false
+            }
+            return true
+        }
+        let shouldFoldAdvanced = source == .all && category == nil && trimmedQuery.isEmpty
+        guard shouldFoldAdvanced else {
+            return CapabilityFilteredResult(primary: matching, advancedBuiltins: [])
+        }
+        var primary: [CapabilityCatalogItem] = []
+        var advanced: [CapabilityCatalogItem] = []
+        for item in matching {
+            if item.tier == .advanced && isBuiltinCapability(item) && alertTone(for: item) == nil {
+                advanced.append(item)
+            } else {
+                primary.append(item)
+            }
+        }
+        return CapabilityFilteredResult(primary: primary, advancedBuiltins: advanced)
+    }
+
+    static func status(
+        for availability: CapabilityAvailability,
+        ref: CapabilityRef? = nil,
+        moduleLifecycle: CapabilityModuleLifecycle? = nil
+    ) -> IntegrationStatusPresentation {
+        if let ref, isPersonaAppRef(ref), availability.state == .readOnly || availability.state == .available {
+            return .init(text: String(localized: "Included by default [Integrations]"), tone: .positive)
+        }
+        switch availability.state {
+        case .available:
+            return .init(text: String(localized: "Available [Integrations]"), tone: .positive)
+        case .needsSetup:
+            return .init(text: String(localized: "Needs setup [Integrations]"), tone: .caution)
+        case .disabled:
+            return .init(text: String(localized: "Off [Integrations]"), tone: .neutral)
+        case .moduleOff:
+            if let lifecycle = moduleLifecycle, !lifecycle.compiled {
+                return .init(text: String(localized: "Not in build [Integrations]"), tone: .neutral)
+            }
+            return .init(text: String(localized: "Turned off [Integrations]"), tone: .neutral)
+        case .readOnly:
+            return .init(text: String(localized: "Read-only [Integrations]"), tone: .neutral)
+        case .unavailable:
+            switch availability.reason {
+            case .rateLimited:
+                return .init(text: String(localized: "Rate limited [Integrations]"), tone: .caution)
+            case .notConnected:
+                return .init(text: String(localized: "Not connected [Integrations]"), tone: .caution)
+            case .runtimeError:
+                return .init(text: String(localized: "Error [Integrations]"), tone: .danger)
+            case .incompatible:
+                return .init(text: String(localized: "Incompatible [Integrations]"), tone: .danger)
+            case .noPermission:
+                return .init(text: String(localized: "No permission [Integrations]"), tone: .danger)
+            case .signedOut:
+                return .init(text: String(localized: "Signed out [Integrations]"), tone: .caution)
+            default:
+                return .init(text: String(localized: "Unavailable [Integrations]"), tone: .danger)
+            }
+        case .unknown:
+            return .init(text: String(localized: "Unavailable [Integrations]"), tone: .neutral)
+        }
+    }
+
+    static func originLabel(_ origin: CapabilityOrigin) -> String? {
+        switch origin {
+        case .builtinModule, .builtinService, .builtinExtension: String(localized: "Built-in [Integrations]")
+        case .installedExtension: String(localized: "Extension [Integrations]")
+        case .configuredExtension: String(localized: "Configured [Integrations]")
+        case .standaloneChannel: String(localized: "Channel [Integrations]")
+        case .standaloneConnector: String(localized: "Connector [Integrations]")
+        case .standalonePushSource: String(localized: "Push source [Integrations]")
+        case .standaloneSubscription: String(localized: "Subscription [Integrations]")
+        case .unknown: nil
+        }
+    }
+
+    static func brand(for ref: CapabilityRef) -> String? {
+        switch ref.id.rawValue {
+        case "feishu", "feishu-bot", "lark", "lark_agent": Theme.Brand.lark
+        case "telegram": Theme.Brand.telegram
+        case "github": Theme.Brand.github
+        default: nil
+        }
+    }
+
+    static func symbol(
+        for item: CapabilityCatalogItem,
+        categoryIcons: [IntegrationCategoryID: String] = [:]
+    ) -> String {
+        let moduleID = item.moduleLifecycle?.moduleId.rawValue ?? item.ref.id.rawValue
+        switch moduleID {
+        case "briefing": return Theme.Icon.today
+        case "cache-monitor": return Theme.Icon.pluginGauge
+        case "engines-extra": return Theme.Icon.terminal
+        case "execution-pools": return Theme.Icon.hubGroup
+        case "health": return Theme.Icon.health
+        case "imessage": return Theme.Icon.messagesApp
+        case "knowledge-history": return Theme.Icon.knowledge
+        case "lark", "feishu-bot": return Theme.Icon.chatBot
+        case "mail": return Theme.Icon.mail
+        case "office": return Theme.Icon.document
+        case "personal-todos": return Theme.Icon.todo
+        case "phone-extra", "iphone": return Theme.Icon.phone
+        case "recording": return Theme.Icon.recording
+        case "screen-share": return Theme.Icon.screen
+        case "second-opinion": return Theme.Icon.ai
+        case "task-workspace": return Theme.Icon.space
+        case "voice": return Theme.Icon.voiceChannel
+        case "volc": return Theme.Icon.answersAloud
+        case "web-publishing": return Theme.Icon.web
+        case "weekly-review": return Theme.Icon.calendarView
+        default: break
+        }
+        switch item.ref.kind {
+        case .channel: return Theme.Icon.channels
+        case .connector: return Theme.Icon.connectors
+        case .extension: return Theme.Icon.plugins
+        case .pushSource, .subscription: return Theme.Icon.subscriptions
+        case .service: return Theme.Icon.integrations
+        case .builtinModule, .unknown:
+            if let first = item.categories.first, let icon = categoryIcons[first] {
+                return categorySymbol(for: icon)
+            }
+            return Theme.Icon.integrations
+        }
+    }
+
+    static func relationshipIssueText(_ issue: CapabilityRelationshipIssue) -> String? {
+        switch issue {
+        case .ambiguousOwner: String(localized: "Owned by more than one integration. Review its sections carefully. [Integrations]")
+        case .ownerMissing: String(localized: "Its owning integration is missing on this assistant. [Integrations]")
+        case .ownerUnavailable: String(localized: "Its owning integration is currently unavailable. [Integrations]")
+        case .ownerConflict: String(localized: "Conflicts with another integration on this assistant. [Integrations]")
+        case .unknown: nil
+        }
+    }
+
+    static func isSectionReadable(_ section: CapabilitySection) -> Bool {
+        if case .unknown = section.availability.state { return false }
+        return section.availability.state != .moduleOff && section.availability.reason != .readFailed
+    }
+
+    static func isSectionEditable(_ section: CapabilitySection) -> Bool {
+        isSectionReadable(section) && section.edit == .settings && section.availability.state != .readOnly
+    }
+
+    static func sectionTitle(_ kind: CapabilitySectionKind) -> String? {
+        switch kind {
+        case .connection: String(localized: "Account & connection [Integrations Section]")
+        case .routing: String(localized: "Chat & delivery [Integrations Section]")
+        case .configuration: String(localized: "Extension settings [Integrations Section]")
+        case .unknown: nil
+        }
+    }
+
+    static func sectionSymbol(_ kind: CapabilitySectionKind) -> String {
+        switch kind {
+        case .connection: Theme.Icon.connectors
+        case .routing: Theme.Icon.channels
+        case .configuration: Theme.Icon.options
+        case .unknown: Theme.Icon.integrations
+        }
+    }
+
+    static func owningPage(
+        for ref: CapabilityRef,
+        sectionKind: CapabilitySectionKind? = nil,
+        manager: String?
+    ) -> SettingsPage? {
+        switch ref.kind {
+        case .extension:
+            return .plugin(ref.id.rawValue, manager: manager)
+        case .channel:
+            return .channel(ref.id.rawValue, manager: manager)
+        case .connector:
+            if ref.id.rawValue == "feishu" || ref.id.rawValue == "lark" {
+                return .feishu(manager: manager)
+            }
+            return .connector(ref.id.rawValue, manager: manager)
+        case .service:
+            switch ref.id.rawValue {
+            case "mail": return .mail
+            case "feishu-bot": return .feishuBot
+            case "lark": return .feishu(manager: manager)
+            default: return nil
+            }
+        case .pushSource, .subscription:
+            return .subscriptions(state: nil, manager: manager)
+        case .builtinModule:
+            switch ref.id.rawValue {
+            case "health": return .health
+            case "recording": return .meetings
+            case "web-publishing": return .publishedPages
+            default: return nil
+            }
+        case .unknown:
+            return nil
+        }
+    }
+
+    /// Maps a declared contribution point ID to a semantic icon and localized label, with graceful unknown fallback.
+    static func contributionDisplay(for point: CapabilityContributionPointID) -> CapabilityContributionPresentation {
+        switch point.rawValue {
+        case "mcp_tools": return .init(symbol: Theme.Icon.ai, label: String(localized: "Assistant tools (MCP) [Integrations Contrib]"))
+        case "tools": return .init(symbol: Theme.Icon.ai, label: String(localized: "Tools [Integrations Contrib]"))
+        case "hub_routes": return .init(symbol: Theme.Icon.link, label: String(localized: "API routes [Integrations Contrib]"))
+        case "api": return .init(symbol: Theme.Icon.link, label: String(localized: "API endpoints [Integrations Contrib]"))
+        case "shell_places": return .init(symbol: Theme.Icon.allMachines, label: String(localized: "Navigation & pages [Integrations Contrib]"))
+        case "ui": return .init(symbol: Theme.Icon.space, label: String(localized: "Interface pages [Integrations Contrib]"))
+        case "background_jobs": return .init(symbol: Theme.Icon.recurring, label: String(localized: "Background tasks [Integrations Contrib]"))
+        case "schedules": return .init(symbol: Theme.Icon.time, label: String(localized: "Scheduled runs [Integrations Contrib]"))
+        case "skills": return .init(symbol: Theme.Icon.speed, label: String(localized: "Skills [Integrations Contrib]"))
+        case "settings": return .init(symbol: Theme.Icon.settings, label: String(localized: "Settings [Integrations Contrib]"))
+        case "prompt_sections": return .init(symbol: Theme.Icon.knowledge, label: String(localized: "Assistant instructions [Integrations Contrib]"))
+        case "chat_card_kinds": return .init(symbol: Theme.Icon.space, label: String(localized: "Chat cards [Integrations Contrib]"))
+        case "composer_actions": return .init(symbol: Theme.Icon.add, label: String(localized: "Composer actions [Integrations Contrib]"))
+        case "chat_accessories": return .init(symbol: Theme.Icon.conversation, label: String(localized: "Chat controls [Integrations Contrib]"))
+        case "channel", "channel_kinds": return .init(symbol: Theme.Icon.channels, label: String(localized: "Channels [Integrations Contrib]"))
+        case "connectors": return .init(symbol: Theme.Icon.connectors, label: String(localized: "Connectors [Integrations Contrib]"))
+        case "node_programs": return .init(symbol: Theme.Icon.machine, label: String(localized: "Computer tools [Integrations Contrib]"))
+        case "push_categories", "notification_categories": return .init(symbol: Theme.Icon.unmute, label: String(localized: "Notifications [Integrations Contrib]"))
+        case "db_migrations": return .init(symbol: Theme.Icon.archive, label: String(localized: "Data storage [Integrations Contrib]"))
+        case "i18n_namespaces": return .init(symbol: Theme.Icon.web, label: String(localized: "Language resources [Integrations Contrib]"))
+        case "frame_handlers": return .init(symbol: Theme.Icon.monitor, label: String(localized: "Realtime handlers [Integrations Contrib]"))
+        case "transcription": return .init(symbol: Theme.Icon.dictate, label: String(localized: "Speech transcription [Integrations Contrib]"))
+        case "tts": return .init(symbol: Theme.Icon.answersAloud, label: String(localized: "Speech synthesis [Integrations Contrib]"))
+        case "voice": return .init(symbol: Theme.Icon.voiceChannel, label: String(localized: "Voice [Integrations Contrib]"))
+        case "theme", "themes": return .init(symbol: Theme.Icon.lightMode, label: String(localized: "Themes [Integrations Contrib]"))
+        default:
+            let readable = point.rawValue
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: "-", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let label: String
+            if let first = readable.first {
+                label = first.uppercased() + readable.dropFirst()
+            } else {
+                label = point.rawValue
+            }
+            return .init(symbol: Theme.Icon.label, label: label)
+        }
+    }
+
+    /// True when a capability's declared contributions are currently inactive on this assistant.
+    static func areContributionsInactive(for item: CapabilityCatalogItem) -> Bool {
+        if let lifecycle = item.moduleLifecycle {
+            return !lifecycle.loaded
+        }
+        return item.availability.state == .moduleOff || item.availability.state == .disabled
     }
 
     enum ExtensionArrayControlKind: Equatable, Sendable {

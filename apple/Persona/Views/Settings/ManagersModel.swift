@@ -38,6 +38,8 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// Whether this manager advertises `tasks_inbox_v1` task-link governance (`GET /api/v1/managers`).
     var tasksInbox: Bool?
     var tasksContracts: Bool?
+    /// Whether this manager advertises `capabilities_catalog_v1` (`GET /api/v1/assistant/capabilities`).
+    var capabilitiesCatalogV1: Bool?
     var moduleFeatures: [String]?
     var countsRosterEntry: CountsRosterEntry {
         .init(id: id, online: online, countsView: countsView, installing: installing?.ISO8601Format())
@@ -57,6 +59,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         case countsView = "counts_view"
         case tasksInbox = "tasks_inbox_v1"
         case tasksContracts = "tasks_contracts_v1"
+        case capabilitiesCatalogV1 = "capabilities_catalog_v1"
         case moduleFeatures = "module_features"
     }
 
@@ -90,6 +93,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         countsView = try c.decodeIfPresent(Bool.self, forKey: .countsView)
         tasksInbox = try c.decodeIfPresent(Bool.self, forKey: .tasksInbox)
         tasksContracts = try c.decodeIfPresent(Bool.self, forKey: .tasksContracts)
+        capabilitiesCatalogV1 = try c.decodeIfPresent(Bool.self, forKey: .capabilitiesCatalogV1)
         moduleFeatures = try c.decodeIfPresent([String].self, forKey: .moduleFeatures)
         // Both are left out while false.
         hide = try c.decodeIfPresent(Bool.self, forKey: .hide) ?? false

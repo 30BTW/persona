@@ -14,15 +14,87 @@ public struct IntegrationManager: Decodable, Equatable, Sendable {
     public let name: String
     public let online: Bool
     public let integrationsProjectionV1: Bool?
+    public let capabilitiesCatalogV1: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, online, integrationsProjectionV1 = "integrations_projection_v1"
+        case id, name, online
+        case integrationsProjectionV1 = "integrations_projection_v1"
+        case capabilitiesCatalogV1 = "capabilities_catalog_v1"
     }
 }
 
 public enum IntegrationCatalogSource: Equatable, Sendable {
+    case capabilities(CapabilityCatalog)
     case projection(IntegrationCatalog)
     case legacy(LegacyIntegrationsCatalog)
+}
+
+public extension CapabilityRef {
+    /// Converts a canonical capability reference into a legacy domain reference for settings editors.
+    var integrationRef: IntegrationRef {
+        IntegrationRef(
+            manager: IntegrationManagerID(manager.rawValue),
+            kind: IntegrationKind(rawValue: kind.rawValue),
+            id: IntegrationResourceID(id.rawValue)
+        )
+    }
+}
+
+/// Requested state for `PUT /api/v1/assistant/modules`.
+public enum ModuleSwitchState: String, Codable, Equatable, Sendable {
+    case enabled
+    case disabled
+}
+
+/// Response from `GET` / `PUT /api/v1/assistant/modules`, scoped to one manager.
+public struct ModuleSwitchView: Decodable, Equatable, Sendable {
+    public let enabled: [String]
+    public let disabled: [String]
+    public let optIn: [String]
+    public let loaded: [String]
+    public let restartRequired: Bool
+
+    public init(
+        enabled: [String] = [],
+        disabled: [String] = [],
+        optIn: [String] = [],
+        loaded: [String] = [],
+        restartRequired: Bool = false
+    ) {
+        self.enabled = enabled
+        self.disabled = disabled
+        self.optIn = optIn
+        self.loaded = loaded
+        self.restartRequired = restartRequired
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, disabled, loaded
+        case optIn = "opt_in"
+        case restartRequired = "restart_required"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent([String].self, forKey: .enabled) ?? []
+        disabled = try c.decodeIfPresent([String].self, forKey: .disabled) ?? []
+        optIn = try c.decodeIfPresent([String].self, forKey: .optIn) ?? []
+        loaded = try c.decodeIfPresent([String].self, forKey: .loaded) ?? []
+        restartRequired = try c.decodeIfPresent(Bool.self, forKey: .restartRequired) ?? false
+    }
+}
+
+/// Response from `POST /api/v1/managers/{id}/restart`.
+public struct ManagerRestartReceipt: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let manager: String?
+    public let mode: String?
+
+    public init(ok: Bool, manager: String? = nil, mode: String? = nil) {
+        self.ok = ok
+        self.manager = manager
+        self.mode = mode
+    }
 }
 
 /// Older assistants expose their domain collections independently.

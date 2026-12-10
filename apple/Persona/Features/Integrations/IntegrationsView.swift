@@ -3,20 +3,24 @@ import PersonaIntegrations
 import PersonaWire
 import SwiftUI
 
-/// Unified GA Settings › Integrations page (#18024, #23381).
+/// Unified GA Settings › Integrations page (#18024, #23381, #28870).
 ///
 /// Consumes `PersonaIntegrations.IntegrationsStore` through the Settings-owned `IntegrationsHost` adapter:
-/// - Renders the server-authoritative catalog and capability filter counts when `integrations_projection_v1` is advertised.
-/// - Seamlessly falls back to independent legacy domain collections and existing Settings domain pages on older assistants.
+/// - Negotiates `capabilities_catalog_v1` to render `/api/v1/assistant/capabilities` with server-driven open categories,
+///   source filters, search, collapsible advanced built-in capabilities, and unified built-in module lifecycle controls.
+/// - Seamlessly falls back to `/api/v1/assistant/integrations` (v1 projection) or legacy domain collections on older assistants.
 struct IntegrationsView: View {
     @Environment(AppModel.self) private var model
     @State private var host = IntegrationsHost()
+    @State private var selectedSource: IntegrationSourceFilter = .all
+    @State private var selectedCategory: IntegrationCategoryID?
     @State private var selectedFilter: IntegrationCatalogFilter = .all
+    @State private var searchQuery = ""
     @State private var selectedDetail: SelectedDetail?
 
-    private struct SelectedDetail: Hashable {
-        var ref: IntegrationRef
-        var title: String
+    private enum SelectedDetail: Hashable {
+        case capability(ref: CapabilityRef, title: String)
+        case projection(ref: IntegrationRef, title: String)
     }
 
     private struct SyncKey: Equatable {
@@ -41,9 +45,18 @@ struct IntegrationsView: View {
             if let store = host.store {
                 IntegrationsCatalogContent(
                     store: store,
+                    selectedSource: $selectedSource,
+                    selectedCategory: $selectedCategory,
                     selectedFilter: $selectedFilter,
-                    onSelectItem: { item in
-                        selectedDetail = SelectedDetail(ref: item.ref, title: item.name)
+                    searchQuery: $searchQuery,
+                    onSelectCapability: { item in
+                        selectedDetail = .capability(
+                            ref: item.ref,
+                            title: IntegrationsPresentation.displayTitle(for: item)
+                        )
+                    },
+                    onSelectProjectedItem: { item in
+                        selectedDetail = .projection(ref: item.ref, title: item.name)
                     }
                 )
             } else if model.hub == nil {
@@ -62,14 +75,29 @@ struct IntegrationsView: View {
         .task(id: syncKey) {
             await host.sync(model: model)
         }
+        .onChange(of: syncKey.manager) { _, _ in
+            selectedCategory = nil
+            selectedSource = .all
+            searchQuery = ""
+        }
         .navigationDestination(item: $selectedDetail) { target in
             if let store = host.store {
-                IntegrationDetailView(store: store, ref: target.ref, fallbackTitle: target.title)
+                switch target {
+                case let .capability(ref, title):
+                    IntegrationDetailView(store: store, target: .capability(ref), fallbackTitle: title)
+                case let .projection(ref, title):
+                    IntegrationDetailView(store: store, target: .projection(ref), fallbackTitle: title)
+                }
             }
         }
         .onChange(of: selectedDetail) { old, new in
             if let old, new != old, let store = host.store {
-                Task { await store.send(.closeDetail(old.ref)) }
+                switch old {
+                case let .capability(ref, _):
+                    Task { await store.send(.closeCapabilityDetail(ref)) }
+                case let .projection(ref, _):
+                    Task { await store.send(.closeDetail(ref)) }
+                }
             }
         }
         .sheet(isPresented: editorSheetPresented) {
@@ -78,7 +106,9 @@ struct IntegrationsView: View {
                     if let manager = store.viewState.manager {
                         await store.send(.refreshCatalog(manager))
                     }
-                    if let detailRef = store.viewState.detail?.ref {
+                    if let capRef = store.viewState.capabilityDetail?.ref {
+                        await store.send(.openCapabilityDetail(capRef))
+                    } else if let detailRef = store.viewState.detail?.ref {
                         await store.send(.openDetail(detailRef))
                     }
                 }
@@ -98,17 +128,33 @@ struct IntegrationsView: View {
     }
 }
 
-/// Observes `IntegrationsStore.viewState` narrowly for the catalog list.
+/// Observes `IntegrationsStore.viewState` narrowly for the catalog list and caches derived filter projections (P4).
 private struct IntegrationsCatalogContent: View {
     let store: IntegrationsStore
+    @Binding var selectedSource: IntegrationSourceFilter
+    @Binding var selectedCategory: IntegrationCategoryID?
     @Binding var selectedFilter: IntegrationCatalogFilter
-    let onSelectItem: (IntegrationCatalogItem) -> Void
+    @Binding var searchQuery: String
+    let onSelectCapability: (CapabilityCatalogItem) -> Void
+    let onSelectProjectedItem: (IntegrationCatalogItem) -> Void
+
+    @State private var capabilityResult = CapabilityFilteredResult()
+    @State private var visibleCategories: [IntegrationCategoryMeta] = []
+    @State private var categoryLabels: [IntegrationCategoryID: String] = [:]
+    @State private var categoryIcons: [IntegrationCategoryID: String] = [:]
+    @State private var sourceCounts = CapabilitySourceCounts()
+    @State private var advancedExpanded = false
     @State private var filteredRows: [IntegrationCatalogItem] = []
 
     private var viewState: IntegrationsViewState { store.viewState }
 
+    private var supportsSearch: Bool {
+        if case .loaded(.capabilities) = viewState.catalog { return true }
+        return false
+    }
+
     var body: some View {
-        SettingsForm {
+        let form = SettingsForm {
             switch viewState.catalog {
             case .idle, .loading:
                 Section {
@@ -132,6 +178,19 @@ private struct IntegrationsCatalogContent: View {
                         }
                     }
                 }
+            case .loaded(.capabilities):
+                CapabilitiesCatalogSections(
+                    result: capabilityResult,
+                    visibleCategories: visibleCategories,
+                    categoryLabels: categoryLabels,
+                    categoryIcons: categoryIcons,
+                    sourceCounts: sourceCounts,
+                    selectedSource: $selectedSource,
+                    selectedCategory: $selectedCategory,
+                    searchQuery: $searchQuery,
+                    advancedExpanded: $advancedExpanded,
+                    onSelectCapability: onSelectCapability
+                )
             case .loaded(.projection(let catalog)):
                 IntegrationsProjectionSections(
                     catalog: catalog,
@@ -142,7 +201,7 @@ private struct IntegrationsCatalogContent: View {
                             Task { await store.send(.refreshCatalog(manager)) }
                         }
                     },
-                    onSelectItem: onSelectItem
+                    onSelectItem: onSelectProjectedItem
                 )
             case .loaded(.legacy(let legacy)):
                 IntegrationsLegacySections(
@@ -164,21 +223,363 @@ private struct IntegrationsCatalogContent: View {
                 await store.send(.refreshCatalog(manager))
             }
         }
-        .onAppear(perform: updateFilteredRows)
-        .onChange(of: viewState.catalog) { updateFilteredRows() }
-        .onChange(of: selectedFilter) { updateFilteredRows() }
+        .onAppear(perform: updateDerivedRows)
+        .onChange(of: viewState.catalog) { updateDerivedRows() }
+        .onChange(of: selectedSource) { updateDerivedRows() }
+        .onChange(of: selectedCategory) { updateDerivedRows() }
+        .onChange(of: searchQuery) { updateDerivedRows() }
+        .onChange(of: selectedFilter) { updateDerivedRows() }
+
+        if supportsSearch {
+            form.pageSearchable(
+                text: $searchQuery,
+                prompt: String(localized: "Search integrations, capabilities, or categories [Integrations]")
+            )
+        } else {
+            form
+        }
     }
 
-    private func updateFilteredRows() {
-        if case .loaded(.projection(let catalog)) = viewState.catalog {
-            filteredRows = IntegrationsPresentation.filteredItems(from: catalog, filter: selectedFilter)
-        } else {
+    private func updateDerivedRows() {
+        switch viewState.catalog {
+        case .loaded(.capabilities(let catalog)):
+            let categories = IntegrationsPresentation.visibleCategories(from: catalog.categories)
+            visibleCategories = categories
+            categoryLabels = Dictionary(
+                catalog.categories.map { ($0.id, $0.label) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            categoryIcons = Dictionary(
+                catalog.categories.compactMap { meta in meta.icon.map { (meta.id, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            sourceCounts = IntegrationsPresentation.capabilitySourceCounts(in: catalog.items)
+            if let active = selectedCategory, !categories.contains(where: { $0.id == active }) {
+                selectedCategory = nil
+            }
+            capabilityResult = IntegrationsPresentation.filteredCapabilities(
+                from: catalog,
+                source: selectedSource,
+                category: selectedCategory,
+                query: searchQuery
+            )
             filteredRows = []
+        case .loaded(.projection(let catalog)):
+            filteredRows = IntegrationsPresentation.filteredItems(from: catalog, filter: selectedFilter)
+            capabilityResult = CapabilityFilteredResult()
+            visibleCategories = []
+            categoryLabels = [:]
+            categoryIcons = [:]
+            sourceCounts = CapabilitySourceCounts()
+        default:
+            filteredRows = []
+            capabilityResult = CapabilityFilteredResult()
+            visibleCategories = []
+            categoryLabels = [:]
+            categoryIcons = [:]
+            sourceCounts = CapabilitySourceCounts()
         }
     }
 }
 
-/// Projected catalog list: server-counted capability filter chips, partial-source warnings, and unified rows.
+/// Unified `/api/v1/assistant/capabilities` catalog: source filter chips, server-driven open categories,
+/// primary items, and bottom collapsible advanced built-in capabilities section.
+private struct CapabilitiesCatalogSections: View {
+    @Environment(AppModel.self) private var model
+    let result: CapabilityFilteredResult
+    let visibleCategories: [IntegrationCategoryMeta]
+    let categoryLabels: [IntegrationCategoryID: String]
+    let categoryIcons: [IntegrationCategoryID: String]
+    let sourceCounts: CapabilitySourceCounts
+    @Binding var selectedSource: IntegrationSourceFilter
+    @Binding var selectedCategory: IntegrationCategoryID?
+    @Binding var searchQuery: String
+    @Binding var advancedExpanded: Bool
+    let onSelectCapability: (CapabilityCatalogItem) -> Void
+
+    private var hasActiveFilters: Bool {
+        selectedSource != .all
+            || selectedCategory != nil
+            || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var sectionHeading: String {
+        if let active = selectedCategory, let label = categoryLabels[active] {
+            return label
+        }
+        return selectedSource.title
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                CapabilitySourceFilterBar(counts: sourceCounts, selected: $selectedSource)
+                if !visibleCategories.isEmpty {
+                    CapabilityCategoryFilterBar(categories: visibleCategories, selected: $selectedCategory)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: Theme.Space.s, leading: Theme.Space.l, bottom: Theme.Space.s, trailing: Theme.Space.l))
+        }
+
+        if result.isEmpty {
+            Section {
+                if hasActiveFilters {
+                    EmptyStateView(
+                        symbol: Theme.Icon.search,
+                        title: String(localized: "No matching capabilities [Integrations]"),
+                        message: String(localized: "Try a different search term or reset your active filters. [Integrations]"),
+                        action: (
+                            title: String(localized: "Reset filters [Integrations]"),
+                            run: {
+                                selectedSource = .all
+                                selectedCategory = nil
+                                searchQuery = ""
+                            }
+                        )
+                    )
+                    .listRowBackground(Color.clear)
+                } else {
+                    EmptyStateView(
+                        symbol: Theme.Icon.integrations,
+                        title: String(localized: "No integrations yet [Integrations]"),
+                        message: String(localized: "Browse the extension marketplace to connect chat channels, data sources, tools, or themes. [Integrations]")
+                    )
+                    .listRowBackground(Color.clear)
+                }
+            }
+        } else {
+            if !result.primary.isEmpty {
+                Section {
+                    ForEach(result.primary, id: \.ref) { item in
+                        Button { onSelectCapability(item) } label: {
+                            CapabilityCatalogRow(
+                                item: item,
+                                categoryLabels: categoryLabels,
+                                categoryIcons: categoryIcons
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("integration-row-\(item.ref.kind.rawValue)-\(item.ref.id.rawValue)")
+                    }
+                } header: {
+                    SettingsHeading(sectionHeading)
+                }
+            }
+
+            if !result.advancedBuiltins.isEmpty {
+                Section {
+                    DisclosureSection(isExpanded: $advancedExpanded) {
+                        ForEach(result.advancedBuiltins, id: \.ref) { item in
+                            Button { onSelectCapability(item) } label: {
+                                CapabilityCatalogRow(
+                                    item: item,
+                                    categoryLabels: categoryLabels,
+                                    categoryIcons: categoryIcons
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("integration-row-\(item.ref.kind.rawValue)-\(item.ref.id.rawValue)")
+                        }
+                    } label: {
+                        HStack(spacing: Theme.Space.m) {
+                            IconTile(Theme.Icon.options, tint: Theme.accent)
+                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                Text(String(localized: "Built-in system capabilities (\(result.advancedBuiltins.count)) [Integrations]"))
+                                    .font(Theme.Font.bodyStrong)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("Diagnostics, speech providers, extra engines, and advanced built-in modules [Integrations]")
+                                    .font(Theme.Font.label)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, Theme.Space.xxs)
+                        .accessibilityIdentifier("integrations-advanced-toggle")
+                    }
+                }
+            }
+        }
+
+        IntegrationsShortcutsSection(model: model)
+    }
+}
+
+/// Source/state filter strip (`All`, `Installed`, `Built-in`, and `Needs attention` when applicable).
+private struct CapabilitySourceFilterBar: View {
+    let counts: CapabilitySourceCounts
+    @Binding var selected: IntegrationSourceFilter
+
+    private var visibleFilters: [IntegrationSourceFilter] {
+        var filters: [IntegrationSourceFilter] = [.all, .installed, .builtin]
+        if counts.attention > 0 || selected == .attention {
+            filters.append(.attention)
+        }
+        return filters
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Space.s) {
+                ForEach(visibleFilters) { filter in
+                    let isSelected = selected == filter
+                    let count = counts.count(for: filter)
+                    Button { selected = filter } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            if filter == .attention {
+                                Circle()
+                                    .fill(counts.hasDangerAttention ? Theme.danger : Theme.caution)
+                                    .scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
+                            }
+                            Text(filter.title).font(Theme.Font.labelStrong).lineLimit(1)
+                            Text(verbatim: "\(count)")
+                                .font(Theme.Font.label.monospacedDigit())
+                                .foregroundStyle(isSelected ? Theme.onSolid : .secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.vertical, Theme.Space.sm)
+                        .foregroundStyle(isSelected ? Theme.onSolid : Color.primary)
+                        .background(
+                            Capsule().fill(isSelected ? Theme.accent : Theme.Fill.chip)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("integrations-source-\(filter.id)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityValue("\(count)")
+                }
+            }
+        }
+    }
+}
+
+/// Server-driven open category chips (zero-count categories hidden; unknown icons degrade to a generic SF Symbol).
+private struct CapabilityCategoryFilterBar: View {
+    let categories: [IntegrationCategoryMeta]
+    @Binding var selected: IntegrationCategoryID?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Space.s) {
+                if selected != nil {
+                    Button { selected = nil } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.clear)
+                                .font(Theme.Font.label)
+                            Text("All categories [Integrations Filter]")
+                                .font(Theme.Font.labelStrong)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.vertical, Theme.Space.sm)
+                        .foregroundStyle(.secondary)
+                        .background(Capsule().fill(Theme.Fill.chip))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("integrations-category-clear")
+                }
+
+                ForEach(categories, id: \.id) { category in
+                    let isSelected = selected == category.id
+                    Button {
+                        selected = isSelected ? nil : category.id
+                    } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(IntegrationsPresentation.categorySymbol(for: category.icon))
+                                .font(Theme.Font.label)
+                            Text(category.label)
+                                .font(Theme.Font.labelStrong)
+                                .lineLimit(1)
+                            Text(verbatim: "\(category.count)")
+                                .font(Theme.Font.label.monospacedDigit())
+                                .foregroundStyle(isSelected ? Theme.onSolid : .secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.vertical, Theme.Space.sm)
+                        .foregroundStyle(isSelected ? Theme.onSolid : Color.primary)
+                        .background(
+                            Capsule().fill(isSelected ? Theme.accent : Theme.Fill.chip)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("integrations-category-\(category.id.rawValue)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityValue("\(category.count)")
+                }
+            }
+        }
+    }
+}
+
+/// One unified capability row; `Equatable` so unrelated updates skip redraws (P6).
+private struct CapabilityCatalogRow: View, Equatable {
+    let item: CapabilityCatalogItem
+    let categoryLabels: [IntegrationCategoryID: String]
+    let categoryIcons: [IntegrationCategoryID: String]
+
+    var body: some View {
+        let title = IntegrationsPresentation.displayTitle(for: item)
+        let status = IntegrationsPresentation.status(for: item.availability, ref: item.ref, moduleLifecycle: item.moduleLifecycle)
+        let subtitle = IntegrationsPresentation.subtitle(for: item, categoryLabels: categoryLabels)
+        let pendingRestart = item.moduleLifecycle?.compiled == true && item.moduleLifecycle?.restartRequired == true
+        HStack(spacing: Theme.Space.m) {
+            CapabilityMark(item: item, categoryIcons: categoryIcons)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                HStack(spacing: Theme.Space.xs) {
+                    Text(title).font(Theme.Font.body).foregroundStyle(.primary).lineLimit(1)
+                    if let origin = IntegrationsPresentation.originLabel(item.origin) {
+                        Chip(text: origin, look: .neutral)
+                    }
+                    if pendingRestart {
+                        Chip(
+                            text: String(localized: "Restart pending [Integrations]"),
+                            look: .tint(Theme.caution, text: Theme.cautionText)
+                        )
+                    }
+                }
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(Theme.Font.label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: Theme.Space.s)
+            HStack(spacing: Theme.Space.xs) {
+                Circle()
+                    .fill(status.tone.color)
+                    .scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
+                Text(status.text)
+                    .font(Theme.Font.label)
+                    .foregroundStyle(status.tone.textColor)
+                    .lineLimit(1)
+            }
+            ThemedIcon(Theme.Icon.disclosure)
+                .font(Theme.Font.label)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, Theme.Space.xs)
+        .contentShape(.rect)
+    }
+}
+
+/// Brand mark or semantic icon tile for a unified capability item.
+struct CapabilityMark: View, Equatable {
+    let item: CapabilityCatalogItem
+    let categoryIcons: [IntegrationCategoryID: String]
+
+    var body: some View {
+        if let brand = IntegrationsPresentation.brand(for: item.ref) {
+            BrandMark(brand, side: Theme.Size.wellM)
+        } else {
+            IconTile(IntegrationsPresentation.symbol(for: item, categoryIcons: categoryIcons), tint: Theme.accent)
+        }
+    }
+}
+
+/// Legacy v1 projected catalog list (older Managers advertising `integrations_projection_v1` without `capabilities_catalog_v1`).
 private struct IntegrationsProjectionSections: View {
     @Environment(AppModel.self) private var model
     let catalog: IntegrationCatalog
@@ -225,7 +626,7 @@ private struct IntegrationsProjectionSections: View {
     }
 }
 
-/// Capability filter strip driven by authoritative server counts (`IntegrationCounts`).
+/// Legacy 3-bucket filter strip driven by authoritative server counts (`IntegrationCounts`).
 private struct IntegrationsFilterBar: View {
     let counts: IntegrationCounts
     @Binding var selected: IntegrationCatalogFilter
@@ -334,7 +735,7 @@ struct IntegrationMark: View, Equatable {
     }
 }
 
-/// Seamless fallback when the selected assistant does not advertise `integrations_projection_v1`.
+/// Seamless fallback when the selected assistant does not advertise `capabilities_catalog_v1` or `integrations_projection_v1`.
 /// Preserves per-domain independent failures and opens existing domain pages or revision-checked editors.
 private struct IntegrationsLegacySections: View {
     @Environment(AppModel.self) private var model

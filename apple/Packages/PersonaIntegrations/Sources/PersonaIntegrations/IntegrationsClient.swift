@@ -9,12 +9,19 @@ public actor IntegrationsClient {
     private static let builtInManager = IntegrationManagerID("assistant")
     private let baseURL: URL
     private let extensionRoot: String
+    private let language: @Sendable () -> String?
     private let transport: Transport
 
     /// Pass false when the hub hello does not advertise the renamed extension routes.
-    public init(baseURL: URL, usesExtensionRoutes: Bool, transport: @escaping Transport) {
+    public init(
+        baseURL: URL,
+        usesExtensionRoutes: Bool,
+        language: @escaping @Sendable () -> String? = { nil },
+        transport: @escaping Transport
+    ) {
         self.baseURL = baseURL
         self.extensionRoot = usesExtensionRoutes ? "extensions" : "plugins"
+        self.language = language
         self.transport = transport
     }
 
@@ -36,6 +43,11 @@ public actor IntegrationsClient {
         if let roster = try await roster() {
             guard let entry = roster.managers.first(where: { $0.id == manager }) else { throw .unknownManager }
             guard entry.online else { throw .offline }
+            if entry.capabilitiesCatalogV1 == true {
+                let catalog: CapabilityCatalog = try await get(["assistant", "capabilities"], query: langQuery(), manager: manager)
+                try validate(catalog, manager: manager)
+                return .capabilities(catalog)
+            }
             if entry.integrationsProjectionV1 == true {
                 let catalog: IntegrationCatalog = try await get(["assistant", "integrations"], manager: manager)
                 try validate(catalog.availability, manager: manager)
@@ -48,6 +60,50 @@ public actor IntegrationsClient {
             throw .unknownManager
         }
         return .legacy(await legacyCatalog(for: manager))
+    }
+
+    /// Reads one canonical capability detail from `GET /api/v1/assistant/capabilities/{kind}/{id}`.
+    /// Accepts any non-empty `kind` (including `builtin_module` and `.unknown(raw)`) for forward compatibility.
+    public func capabilityDetail(for ref: CapabilityRef) async throws(IntegrationFailure) -> CapabilityDetail {
+        let manager = IntegrationManagerID(ref.manager.rawValue)
+        guard Self.validManager(manager) else { throw .unknownManager }
+        guard !ref.id.rawValue.isEmpty, !ref.kind.rawValue.isEmpty else { throw .unsupportedResource }
+        let detail: CapabilityDetail = try await get(
+            ["assistant", "capabilities", ref.kind.rawValue, ref.id.rawValue],
+            query: langQuery(),
+            manager: manager
+        )
+        try validate(detail.item, manager: manager)
+        for section in detail.sections { try validate(section.ref, manager: manager) }
+        guard detail.item.ref == ref || detail.sections.contains(where: { $0.ref == ref }) else { throw .scopeMismatch }
+        return detail
+    }
+
+    /// Persists one built-in module switch on the target manager via `PUT /api/v1/assistant/modules`.
+    public func setModuleEnabled(
+        _ moduleID: CapabilityModuleID,
+        enabled: Bool,
+        for manager: IntegrationManagerID
+    ) async throws(IntegrationFailure) -> ModuleSwitchView {
+        guard Self.validManager(manager) else { throw .unknownManager }
+        guard !moduleID.rawValue.isEmpty else { throw .unsupportedResource }
+        let body: Data
+        do {
+            body = try JSONEncoder().encode(ModuleSwitchUpdate(module: moduleID.rawValue, state: enabled ? .enabled : .disabled))
+        } catch {
+            throw .invalidDraft
+        }
+        return try await request(["assistant", "modules"], method: "PUT", query: [], manager: manager, body: body)
+    }
+
+    /// Requests a hub-managed restart for the target manager via `POST /api/v1/managers/{id}/restart`.
+    public func restartManager(_ manager: IntegrationManagerID) async throws(IntegrationFailure) -> ManagerRestartReceipt {
+        guard Self.validManager(manager) else { throw .unknownManager }
+        let receipt: ManagerRestartReceipt = try await request(["managers", manager.rawValue, "restart"], method: "POST", query: [], manager: nil, body: nil)
+        if let owner = receipt.manager, !owner.isEmpty, owner != manager.rawValue {
+            throw .scopeMismatch
+        }
+        return receipt
     }
 
     public func detail(for ref: IntegrationRef) async throws(IntegrationFailure) -> IntegrationDetail {
@@ -77,7 +133,7 @@ public actor IntegrationsClient {
         } catch {
             throw .invalidDraft
         }
-        let fields: [String: JSONValue] = try await request(route.path, query: route.query, manager: ref.manager, body: body)
+        let fields: [String: JSONValue] = try await request(route.path, method: "PUT", query: route.query, manager: ref.manager, body: body)
         let saved = try settings(fields, for: ref)
         guard base.revision == nil || saved.revision != nil else { throw .invalidResponse }
         return saved
@@ -165,6 +221,30 @@ public actor IntegrationsClient {
         guard id == manager.rawValue else { throw .scopeMismatch }
     }
 
+    private func validate(_ catalog: CapabilityCatalog, manager: IntegrationManagerID) throws(IntegrationFailure) {
+        guard catalog.total >= 0 else { throw .invalidResponse }
+        for category in catalog.categories {
+            guard !category.id.rawValue.isEmpty, category.count >= 0 else { throw .invalidResponse }
+        }
+        for item in catalog.items {
+            try validate(item, manager: manager)
+        }
+    }
+
+    private func validate(_ item: CapabilityCatalogItem, manager: IntegrationManagerID) throws(IntegrationFailure) {
+        try validate(item.ref, manager: manager)
+    }
+
+    private func validate(_ ref: CapabilityRef, manager: IntegrationManagerID) throws(IntegrationFailure) {
+        guard !ref.id.rawValue.isEmpty, !ref.kind.rawValue.isEmpty else { throw .invalidResponse }
+        guard ref.manager.rawValue == manager.rawValue else { throw .scopeMismatch }
+    }
+
+    private func langQuery() -> [URLQueryItem] {
+        guard let raw = language()?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return [] }
+        return [URLQueryItem(name: "lang", value: raw)]
+    }
+
     private func validate(_ availability: [IntegrationSourceAvailability], manager: IntegrationManagerID) throws(IntegrationFailure) {
         for source in availability {
             if let ref = source.ref { try validate(ref, manager: manager) }
@@ -202,11 +282,11 @@ public actor IntegrationsClient {
     private func get<T: Decodable>(
         _ path: [String], query: [URLQueryItem] = [], manager: IntegrationManagerID?
     ) async throws(IntegrationFailure) -> T {
-        try await request(path, query: query, manager: manager, body: nil)
+        try await request(path, method: "GET", query: query, manager: manager, body: nil)
     }
 
     private func request<T: Decodable>(
-        _ path: [String], query: [URLQueryItem], manager: IntegrationManagerID?, body: Data?
+        _ path: [String], method: String, query: [URLQueryItem], manager: IntegrationManagerID?, body: Data?
     ) async throws(IntegrationFailure) -> T {
         if let manager, !Self.validManager(manager) { throw .unknownManager }
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
@@ -223,7 +303,7 @@ public actor IntegrationsClient {
         components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw .invalidHubURL }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.httpMethod = body == nil ? "GET" : "PUT"
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let manager { request.setValue(manager.rawValue, forHTTPHeaderField: Self.managerHeader) }
         if let body {
@@ -253,6 +333,11 @@ public actor IntegrationsClient {
         } catch {
             throw .invalidResponse
         }
+    }
+
+    private struct ModuleSwitchUpdate: Encodable {
+        let module: String
+        let state: ModuleSwitchState
     }
 
     private struct Problem: Decodable {

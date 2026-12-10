@@ -5,12 +5,49 @@ public struct IntegrationsViewState: Equatable, Sendable {
     public let manager: IntegrationManagerID?
     public let catalog: IntegrationLoad<IntegrationCatalogSource>
     public let detail: IntegrationDetailState?
+    public let capabilityDetail: CapabilityDetailState?
+    public let moduleAction: ModuleLifecycleActionState?
     public let editor: IntegrationEditorState?
 }
 
 public struct IntegrationDetailState: Equatable, Sendable {
     public let ref: IntegrationRef
     public let content: IntegrationLoad<IntegrationDetail>
+}
+
+public struct CapabilityDetailState: Equatable, Sendable {
+    public let ref: CapabilityRef
+    public let content: IntegrationLoad<CapabilityDetail>
+}
+
+public struct ModuleLifecycleActionState: Equatable, Sendable {
+    public let manager: IntegrationManagerID
+    public let moduleID: CapabilityModuleID
+    public let phase: Phase
+    public let lastReceipt: ModuleSwitchView?
+    public let failure: IntegrationFailure?
+
+    public enum Phase: Equatable, Sendable {
+        case idle
+        case saving
+        case savedLive(enabled: Bool)
+        case restarting
+        case restarted
+    }
+
+    public init(
+        manager: IntegrationManagerID,
+        moduleID: CapabilityModuleID,
+        phase: Phase,
+        lastReceipt: ModuleSwitchView? = nil,
+        failure: IntegrationFailure? = nil
+    ) {
+        self.manager = manager
+        self.moduleID = moduleID
+        self.phase = phase
+        self.lastReceipt = lastReceipt
+        self.failure = failure
+    }
 }
 
 public struct IntegrationEditorState: Equatable, Sendable {
@@ -45,6 +82,11 @@ public enum IntegrationsAction: Sendable {
     case refreshCatalog(IntegrationManagerID)
     case openDetail(IntegrationRef)
     case closeDetail(IntegrationRef)
+    case openCapabilityDetail(CapabilityRef)
+    case closeCapabilityDetail(CapabilityRef)
+    case toggleBuiltInModule(moduleID: CapabilityModuleID, enabled: Bool, targetRef: CapabilityRef?)
+    case restartSelectedManager(moduleID: CapabilityModuleID, targetRef: CapabilityRef?)
+    case clearModuleAction
     case showEditor(IntegrationRef)
     case closeEditor(IntegrationRef)
     case edit(IntegrationRef, IntegrationDraft)
@@ -58,24 +100,45 @@ public enum IntegrationsAction: Sendable {
 @MainActor @Observable
 public final class IntegrationsStore {
     private let client: IntegrationsClient
+    private let restartPollInterval: Duration
+    private let restartTimeout: Duration
     private var manager: IntegrationManagerID?
     private var catalog: IntegrationLoad<IntegrationCatalogSource> = .idle
     private var detail: IntegrationDetailState?
+    private var capabilityDetail: CapabilityDetailState?
+    private var moduleAction: ModuleLifecycleActionState?
     private var editor: IntegrationRef?
     // Only the visible editor and user drafts are retained. A clean editor is released on close.
     private var editors: [IntegrationRef: EditorSession] = [:]
     @ObservationIgnored private var catalogRequest = UUID()
     @ObservationIgnored private var detailRequest = UUID()
+    @ObservationIgnored private var capabilityDetailRequest = UUID()
+    @ObservationIgnored private var moduleActionRequest = UUID()
 
     private struct EditorSession {
         let id = UUID()
         var state: IntegrationEditorState
     }
 
-    public init(client: IntegrationsClient) { self.client = client }
+    public init(
+        client: IntegrationsClient,
+        restartPollInterval: Duration = .milliseconds(1500),
+        restartTimeout: Duration = .seconds(60)
+    ) {
+        self.client = client
+        self.restartPollInterval = restartPollInterval
+        self.restartTimeout = restartTimeout
+    }
 
     public var viewState: IntegrationsViewState {
-        IntegrationsViewState(manager: manager, catalog: catalog, detail: detail, editor: editor.flatMap { editors[$0]?.state })
+        IntegrationsViewState(
+            manager: manager,
+            catalog: catalog,
+            detail: detail,
+            capabilityDetail: capabilityDetail,
+            moduleAction: moduleAction,
+            editor: editor.flatMap { editors[$0]?.state }
+        )
     }
 
     public func send(_ action: IntegrationsAction) async {
@@ -85,6 +148,10 @@ public final class IntegrationsStore {
             closeEditor()
             detailRequest = UUID()
             detail = nil
+            capabilityDetailRequest = UUID()
+            capabilityDetail = nil
+            moduleActionRequest = UUID()
+            moduleAction = nil
             manager = selected
             catalog = .idle
             await loadCatalog(selected)
@@ -100,6 +167,33 @@ public final class IntegrationsStore {
             closeEditor()
             detailRequest = UUID()
             detail = nil
+        case .openCapabilityDetail(let ref):
+            guard let activeManager = manager, ref.manager.rawValue == activeManager.rawValue,
+                  case .loaded(.capabilities) = catalog else { return }
+            if capabilityDetail?.ref != ref {
+                closeEditor()
+                if moduleAction?.manager != activeManager {
+                    moduleActionRequest = UUID()
+                    moduleAction = nil
+                }
+            }
+            await loadCapabilityDetail(ref)
+        case .closeCapabilityDetail(let ref):
+            guard capabilityDetail?.ref == ref else { return }
+            closeEditor()
+            capabilityDetailRequest = UUID()
+            capabilityDetail = nil
+            if moduleAction?.phase != .restarting {
+                moduleAction = nil
+            }
+        case let .toggleBuiltInModule(moduleID, enabled, targetRef):
+            await toggleBuiltInModule(moduleID: moduleID, enabled: enabled, targetRef: targetRef)
+        case let .restartSelectedManager(moduleID, targetRef):
+            await restartSelectedManager(moduleID: moduleID, targetRef: targetRef)
+        case .clearModuleAction:
+            if moduleAction?.phase != .saving && moduleAction?.phase != .restarting {
+                moduleAction = nil
+            }
         case .showEditor(let ref):
             guard ref.manager == manager, case .loaded = catalog, [.channel, .extension].contains(ref.kind) else { return }
             if editor != ref { closeEditor() }
@@ -133,17 +227,39 @@ public final class IntegrationsStore {
         }
     }
 
-    private func loadCatalog(_ selected: IntegrationManagerID) async {
+    private func loadCatalog(_ selected: IntegrationManagerID, silent: Bool = false) async {
         let request = UUID()
         catalogRequest = request
         let previous = catalog
-        catalog = .loading
+        if !silent {
+            catalog = .loading
+        }
         let content = await load { () async throws(IntegrationFailure) in
             try await client.catalog(for: selected)
         }
-        guard catalogRequest == request else { return }
-        catalog = Task.isCancelled ? (previous == .loading ? .idle : previous) : content
-        if case .loaded(.legacy) = catalog, detail != nil {
+        guard catalogRequest == request, manager == selected else { return }
+        if Task.isCancelled {
+            catalog = previous == .loading ? .idle : previous
+            return
+        }
+        if silent, case .failed = content, case .loaded = previous {
+            catalog = previous
+            return
+        }
+        catalog = content
+        if case .loaded(.legacy) = catalog, detail != nil || capabilityDetail != nil {
+            closeEditor()
+            detailRequest = UUID()
+            detail = nil
+            capabilityDetailRequest = UUID()
+            capabilityDetail = nil
+        }
+        if case .loaded(.projection) = catalog, capabilityDetail != nil {
+            closeEditor()
+            capabilityDetailRequest = UUID()
+            capabilityDetail = nil
+        }
+        if case .loaded(.capabilities) = catalog, detail != nil {
             closeEditor()
             detailRequest = UUID()
             detail = nil
@@ -158,9 +274,174 @@ public final class IntegrationsStore {
         let content = await load { () async throws(IntegrationFailure) in
             try await client.detail(for: ref)
         }
-        guard detailRequest == request else { return }
+        guard detailRequest == request, manager == ref.manager else { return }
         let restored = previous == .loading ? .idle : previous ?? .idle
         detail = IntegrationDetailState(ref: ref, content: Task.isCancelled ? restored : content)
+    }
+
+    private func loadCapabilityDetail(_ ref: CapabilityRef, silent: Bool = false) async {
+        let request = UUID()
+        capabilityDetailRequest = request
+        let previous = capabilityDetail?.ref == ref ? capabilityDetail?.content : nil
+        if !silent {
+            capabilityDetail = CapabilityDetailState(ref: ref, content: .loading)
+        }
+        let content = await load { () async throws(IntegrationFailure) in
+            try await client.capabilityDetail(for: ref)
+        }
+        guard capabilityDetailRequest == request, manager?.rawValue == ref.manager.rawValue else { return }
+        if Task.isCancelled {
+            let restored = previous == .loading ? .idle : previous ?? .idle
+            capabilityDetail = CapabilityDetailState(ref: ref, content: restored)
+            return
+        }
+        if silent, case .failed = content, case .loaded = previous {
+            return
+        }
+        capabilityDetail = CapabilityDetailState(ref: ref, content: content)
+    }
+
+    private func toggleBuiltInModule(
+        moduleID: CapabilityModuleID,
+        enabled: Bool,
+        targetRef: CapabilityRef?
+    ) async {
+        guard let activeManager = manager else { return }
+        if let targetRef, targetRef.manager.rawValue != activeManager.rawValue { return }
+        if let current = moduleAction, current.phase == .saving || current.phase == .restarting { return }
+        let request = UUID()
+        moduleActionRequest = request
+        moduleAction = ModuleLifecycleActionState(
+            manager: activeManager,
+            moduleID: moduleID,
+            phase: .saving
+        )
+        do throws(IntegrationFailure) {
+            let receipt = try await client.setModuleEnabled(moduleID, enabled: enabled, for: activeManager)
+            guard moduleActionRequest == request, manager == activeManager else { return }
+            let loadedNow = receipt.loaded.contains(moduleID.rawValue)
+            let phase: ModuleLifecycleActionState.Phase = loadedNow == enabled ? .savedLive(enabled: enabled) : .idle
+            moduleAction = ModuleLifecycleActionState(
+                manager: activeManager,
+                moduleID: moduleID,
+                phase: phase,
+                lastReceipt: receipt
+            )
+            await loadCatalog(activeManager, silent: true)
+            if let targetRef, capabilityDetail?.ref == targetRef, manager == activeManager {
+                await loadCapabilityDetail(targetRef, silent: true)
+            }
+        } catch {
+            guard moduleActionRequest == request, manager == activeManager else { return }
+            moduleAction = ModuleLifecycleActionState(
+                manager: activeManager,
+                moduleID: moduleID,
+                phase: .idle,
+                failure: error
+            )
+            if case .http(status: 409, code: _, message: _) = error {
+                await loadCatalog(activeManager, silent: true)
+                if let targetRef, capabilityDetail?.ref == targetRef, manager == activeManager {
+                    await loadCapabilityDetail(targetRef, silent: true)
+                }
+            }
+        }
+    }
+
+    private func restartSelectedManager(
+        moduleID: CapabilityModuleID,
+        targetRef: CapabilityRef?
+    ) async {
+        guard let activeManager = manager else { return }
+        if let targetRef, targetRef.manager.rawValue != activeManager.rawValue { return }
+        if let current = moduleAction, current.phase == .saving || current.phase == .restarting { return }
+        let request = UUID()
+        moduleActionRequest = request
+        let previousReceipt = moduleAction?.lastReceipt
+        moduleAction = ModuleLifecycleActionState(
+            manager: activeManager,
+            moduleID: moduleID,
+            phase: .restarting,
+            lastReceipt: previousReceipt
+        )
+        do throws(IntegrationFailure) {
+            let receipt = try await client.restartManager(activeManager)
+            guard moduleActionRequest == request, manager == activeManager else { return }
+            guard receipt.ok else {
+                moduleAction = ModuleLifecycleActionState(
+                    manager: activeManager,
+                    moduleID: moduleID,
+                    phase: .idle,
+                    lastReceipt: previousReceipt,
+                    failure: .http(status: 409, code: "restart_unsupported", message: nil)
+                )
+                return
+            }
+        } catch {
+            guard moduleActionRequest == request, manager == activeManager else { return }
+            moduleAction = ModuleLifecycleActionState(
+                manager: activeManager,
+                moduleID: moduleID,
+                phase: .idle,
+                lastReceipt: previousReceipt,
+                failure: error
+            )
+            return
+        }
+
+        let deadline = ContinuousClock.now + restartTimeout
+        var sawOffline = false
+        var onlineChecks = 0
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: restartPollInterval)
+            guard !Task.isCancelled, moduleActionRequest == request, manager == activeManager else { return }
+            do throws(IntegrationFailure) {
+                let refreshedCatalog = try await client.catalog(for: activeManager)
+                guard moduleActionRequest == request, manager == activeManager else { return }
+                var refreshedDetail: CapabilityDetail?
+                if let targetRef, capabilityDetail?.ref == targetRef, case .capabilities = refreshedCatalog {
+                    refreshedDetail = try await client.capabilityDetail(for: targetRef)
+                    guard moduleActionRequest == request, manager == activeManager else { return }
+                }
+                onlineChecks += 1
+                let settled = refreshedDetail?.item.moduleLifecycle?.restartRequired == false
+                if settled || sawOffline || onlineChecks >= 2 {
+                    catalog = .loaded(refreshedCatalog)
+                    if let targetRef, let refreshedDetail, capabilityDetail?.ref == targetRef {
+                        capabilityDetail = CapabilityDetailState(ref: targetRef, content: .loaded(refreshedDetail))
+                    }
+                    moduleAction = ModuleLifecycleActionState(
+                        manager: activeManager,
+                        moduleID: moduleID,
+                        phase: .restarted,
+                        lastReceipt: previousReceipt
+                    )
+                    return
+                }
+            } catch .offline, .transport {
+                sawOffline = true
+            } catch .http(status: 503, code: _, message: _) {
+                sawOffline = true
+            } catch {
+                guard moduleActionRequest == request, manager == activeManager else { return }
+                moduleAction = ModuleLifecycleActionState(
+                    manager: activeManager,
+                    moduleID: moduleID,
+                    phase: .idle,
+                    lastReceipt: previousReceipt,
+                    failure: error
+                )
+                return
+            }
+        }
+        guard moduleActionRequest == request, manager == activeManager else { return }
+        moduleAction = ModuleLifecycleActionState(
+            manager: activeManager,
+            moduleID: moduleID,
+            phase: .idle,
+            lastReceipt: previousReceipt,
+            failure: .offline
+        )
     }
 
     private func closeEditor() {
