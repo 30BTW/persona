@@ -3716,9 +3716,10 @@ classifier and queue behavior.
 #### Automatic idle fresh-segment rotation
 
 Administrators can opt into automatic idle `fresh_segment` rotation for long-lived main and active direction lead
-conversations via `assistant.auto_fresh_segment` in `manager.json` (`server/internal/assistant/auto_fresh_segment.go`,
-`docs/operations/config.md`). It defaults to off (`enabled: false`), preserving existing behavior when omitted or
-disabled. Unlike `assistant.idle_auto_rotate` (which archives the main chat into a new logical conversation ID), this
+conversations via `assistant.auto_fresh_segment` in `manager.json`
+(`server/internal/assistant/autofresh/auto_fresh_segment.go`, `docs/operations/config.md`). It defaults to off
+(`enabled: false`), preserving existing behavior when omitted or disabled. Unlike `assistant.idle_auto_rotate`
+(which archives the main chat into a new logical conversation ID), this
 maintenance reuses `conversations_switch` and `logical_switch` to activate a clean empty physical segment while keeping
 the exact original logical `(machine_id, session_id)`, supervision ownership, deep links, and unified logical history.
 Every candidate must pass strict fail-closed fences (enabled segments switch, non-standby manager, continuous idle time

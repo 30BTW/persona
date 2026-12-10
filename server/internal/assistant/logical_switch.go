@@ -184,7 +184,7 @@ func (s *Service) logicalSwitchRoutes() {
 			"supervision_required": role, "blocked_input": s.logicalBlockedInput(ctx, st, c),
 			"direction_clear": enabled && s.directionClearEligible(ctx, id) && s.supportsDirectionClear(physicalMachine)}
 		if enabled && c != nil {
-			if ordinal := s.lastAutoFreshSegment(ctx, c); ordinal > 0 {
+			if ordinal := s.autoFresh().LastSegment(ctx, c); ordinal > 0 {
 				view["last_auto_fresh_segment"] = ordinal
 			}
 		}

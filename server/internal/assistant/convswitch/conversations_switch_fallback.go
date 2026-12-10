@@ -2,10 +2,10 @@ package convswitch
 
 import "time"
 
-// What the conversation switch book keeps of the automatic batches the root's fallbacks open: the mark each batch
-// carries (the usage-limit fallback's, limit_fallback.go; the cross-machine failover's, machine_fallback.go; the idle
-// fresh_segment rotation's, auto_fresh_segment.go), and what the book reads of a usage-limit fallback's mark itself: when
-// it is due again, whether its continuation is still to hand over and which epoch its forward switch left.
+// What the conversation switch book keeps of the automatic batches the fallbacks open: the mark each batch carries
+// (the usage-limit fallback's, limit_fallback.go; the cross-machine failover's, machine_fallback.go; the idle
+// fresh_segment rotation's, internal/assistant/autofresh), and what the book reads of a usage-limit fallback's mark
+// itself: when it is due again, whether its continuation is still to hand over and which epoch its forward switch left.
 
 // LimitFallbackRecheck: how long a restore waits again while its original launcher still shows a failure with no later
 // reset known, or its plan could not be read.

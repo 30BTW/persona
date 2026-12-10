@@ -93,7 +93,7 @@ type ConversationSwitchBatch struct {
 	Fallback *ConversationSwitchFallback `json:"fallback,omitempty"`
 	// MachineFallback marks a batch automatic cross-machine failover opened (machine_fallback.go).
 	MachineFallback *ConversationSwitchMachineFallback `json:"machine_fallback,omitempty"`
-	// AutoFresh marks a batch automatic idle fresh_segment rotation opened (auto_fresh_segment.go).
+	// AutoFresh marks a batch automatic idle fresh_segment rotation opened (internal/assistant/autofresh).
 	AutoFresh *ConversationSwitchAutoFresh `json:"auto_fresh,omitempty"`
 }
 
@@ -128,10 +128,10 @@ func (b *conversationSwitchBook) settle(state ConversationSwitchState) {
 	b.due = limitFallbackDue(state)
 }
 
-// The book's own steps for the root's automatic batches outside it (the usage-limit fallback, limit_fallback.go; the
-// cross-machine failover, machine_fallback.go; the idle fresh_segment rotation, auto_fresh_segment.go; an existing Lark
-// /agent conversation's runtime change, models_lark_agent_existing.go): each holds the book while it reads the state,
-// adds a batch of its own and saves it, as executeConversationSwitches does.
+// The book's own steps for the automatic batches outside it (the usage-limit fallback, limit_fallback.go; the
+// cross-machine failover, machine_fallback.go; the idle fresh_segment rotation, internal/assistant/autofresh; an
+// existing Lark /agent conversation's runtime change, models_lark_agent_existing.go): each holds the book while it
+// reads the state, adds a batch of its own and saves it, as executeConversationSwitches does.
 
 // Lock holds the book (Unlock lets it go).
 func (c *Component) Lock() { c.conversationSwitches.mu.Lock() }

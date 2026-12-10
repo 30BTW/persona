@@ -117,8 +117,8 @@ var movedClusters = []struct {
 	// The conversation switch book (#7891): the conversations_switch tool and routes, the durable batches of logical
 	// switches, restore and cancel, the wake, and the marks the automatic batches carry. convswitch_wire.go is the
 	// root's side of that boundary, and the automatic batches that stay in the root (limit_fallback.go,
-	// machine_fallback.go, auto_fresh_segment.go, models_lark_agent_existing.go) match no prefix; the root's
-	// conversations_switch_*_test.go integration tests are tests, which this check does not read.
+	// machine_fallback.go, models_lark_agent_existing.go; the idle rotation is assistant/autofresh's) match no prefix;
+	// the root's conversations_switch_*_test.go integration tests are tests, which this check does not read.
 	{"assistant", "assistant/convswitch", []string{"conversations_switch"}, nil},
 	// The chat search index (#7891): the index, its sweep and reads, the dropped conversations' rows and the search
 	// route. The root keeps search_reindex.go (emptying the index from the command line) and
@@ -197,6 +197,12 @@ var movedClusters = []struct {
 	// accessor and the scan's page bound under the name supervise_owner_result.go reads) and conversation_fanout.go stay
 	// in the root and match no prefix here; the root's integration tests keep their files' names.
 	{"assistant", "assistant/convattention", []string{"conversation_attention"}, nil},
+	// The idle fresh_segment rotation (#7891): the minute loop and its sweep, the fences, the segment probe, the
+	// automatic switch batch, what a settled batch leaves and the last rotation's receipt. autofresh_wire.go (the Host,
+	// the policy read from the settings and the manager's config, and the loop's forwarder) and
+	// auto_fresh_segment_settings.go stay in the root and match no prefix; the root's integration tests keep their
+	// files' names.
+	{"assistant", "assistant/autofresh", []string{"auto_fresh_segment.go"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

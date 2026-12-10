@@ -16,9 +16,9 @@ import (
 )
 
 // The conversation switch book's side of the root package (internal/assistant/convswitch): the component on first
-// use and its Host. The root's automatic batches stay here and reach the book through its exported steps: the
-// usage-limit fallback (limit_fallback.go), the cross-machine failover (machine_fallback.go), the idle fresh_segment
-// rotation (auto_fresh_segment.go) and an existing Lark /agent conversation's runtime change
+// use and its Host. The automatic batches reach the book through its exported steps: the usage-limit fallback
+// (limit_fallback.go), the cross-machine failover (machine_fallback.go), the idle fresh_segment rotation
+// (internal/assistant/autofresh) and an existing Lark /agent conversation's runtime change
 // (models_lark_agent_existing.go). The logical switch every item runs stays in logical_switch.go.
 
 // convswitch is the Service's conversation switch book (internal/assistant/convswitch). A Service gets it at its
@@ -81,14 +81,14 @@ func (h convswitchHost) FailoverEligibleOffline(ctx context.Context, machine str
 	return h.s.isFailoverEligibleOffline(ctx, machine, sid)
 }
 
-// FallbacksLocked moves the root's automatic batches on, each in turn: the usage-limit fallbacks, the cross-machine
-// failovers and the idle fresh_segment rotations.
+// FallbacksLocked moves the automatic batches on, each in turn: the usage-limit fallbacks, the cross-machine
+// failovers and the idle fresh_segment rotations (autofresh's SettleLocked).
 func (h convswitchHost) FallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	changed := h.s.limitFallbacksLocked(ctx, state, now)
 	if h.s.machineFallbacksLocked(ctx, state, now) {
 		changed = true
 	}
-	if h.s.autoFreshSegmentsLocked(state, now) {
+	if h.s.autoFresh().SettleLocked(state, now) {
 		changed = true
 	}
 	return changed

@@ -4,8 +4,9 @@
 // conversation's turn ends. It moved out of the root package as one component (docs/server/architecture.md "The
 // assistant root package"): it reaches the rest of the assistant only through its Host, and the root reaches it only
 // through its exported methods. The logical switch each item runs, and the root's own automatic batches (the
-// usage-limit fallback, the cross-machine failover, the idle fresh_segment rotation), stay in the root; a file or
-// function a comment here names without a package is the root's unless this package declares it.
+// usage-limit fallback, the cross-machine failover), stay in the root, and the idle fresh_segment rotation is
+// internal/assistant/autofresh; a file or function a comment here names without a package is the root's unless this
+// package declares it.
 //
 //persona:layer application
 package convswitch
@@ -55,7 +56,7 @@ type Host interface {
 	// FailoverEligibleOffline is Service.isFailoverEligibleOffline: an offline machine's conversation a failover may
 	// still move (1 uses).
 	FailoverEligibleOffline(ctx context.Context, machine string, sid string) bool
-	// FallbacksLocked moves the root's automatic batches on after the book ran their items, with the book held: the
+	// FallbacksLocked moves the automatic batches on after the book ran their items, with the book held: the
 	// usage-limit fallbacks, the cross-machine failovers and the idle fresh_segment rotations. It says whether state
 	// changed (1 uses).
 	FallbacksLocked(ctx context.Context, state *ConversationSwitchState, now time.Time) bool

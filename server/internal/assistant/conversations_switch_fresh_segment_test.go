@@ -378,10 +378,10 @@ func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 	}
 	s.repositoryConfig = file
 	p := s.autoFreshSegmentPolicy()
-	if targets := (autoFreshHost{s: s}).Targets(ctx, p); !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems || len(targets) != 1 || targets[0].Session() != "lead-a" {
+	if targets := s.autoFresh().Targets(ctx, p); !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems || len(targets) != 1 || targets[0].Session() != "lead-a" {
 		t.Fatalf("unexpected auto_fresh_segment policy/targets: %+v %+v", p, targets)
 	}
-	if st := (convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{{CreatedAt: now.Add(-10 * time.Minute), Items: []convswitch.ConversationSwitchItem{{Machine: "server", ConversationID: "lead-a", Outcome: convswitch.Switched}}, AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: true}}}}); !autoFreshPersistedCoolingDown(st, "server", "lead-a", now, p) || autoFreshPersistedCoolingDown(st, "server", "lead-a", now.Add(2*time.Hour), p) {
+	if st := (convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{{CreatedAt: now.Add(-10 * time.Minute), Items: []convswitch.ConversationSwitchItem{{Machine: "server", ConversationID: "lead-a", Outcome: convswitch.Switched}}, AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: true}}}}); !s.autoFresh().PersistedCoolingDown(st, "server", "lead-a", now, p) || s.autoFresh().PersistedCoolingDown(st, "server", "lead-a", now.Add(2*time.Hour), p) {
 		t.Fatal("persisted AutoFresh cooldown check mismatch")
 	}
 	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600); err != nil {
