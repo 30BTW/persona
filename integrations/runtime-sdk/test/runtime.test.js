@@ -655,9 +655,33 @@ test("a card up longer than the resume wait still waits for the hub that went aw
   n.setHub(false)
   const lostAt = Date.now()
   drop()
-  assert.deepEqual(await again, { dismiss: true })
+  const ended = await again
+  assert.equal(ended.dismiss, true)
+  assert.equal(ended.unavailable, true, 'an exhausted hub resume is unavailable, not a person handing the card back')
+  assert.equal(ended.error_code, 'node_gone')
   const waited = Date.now() - lostAt
   assert.ok(waited >= 350 && waited < 1500, `dismissed ${waited} ms after the hub went`)
+})
+
+test('an update-only or unavailable node is reported as unavailable, while a real dismissal stays a plain dismiss', async (t) => {
+  const n = await startFakeNode(t)
+  const rt = createRuntime(minimal(), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  await until('listed', () => n.last('runtime.sessions'))
+
+  for (const code of ['runtime_conflict', 'runtime_unavailable', 'hub_away', 'unavailable']) {
+    n.resolve = () => { throw new RpcError(`temporary ${code}`, code) }
+    const res = await rt.ask({ id: `toy-${code}`, kind: 'permission', session_id: 's1', tool_name: 'Bash' })
+    assert.equal(res.dismiss, true)
+    assert.equal(res.unavailable, true, `${code} must not look like an ordinary dismissal`)
+    assert.equal(res.error_code, code)
+  }
+  assert.equal(n.asked.length, 4, 'these errors settle at once instead of retrying a non-resumable rejection')
+
+  n.resolve = () => ({ dismiss: true }) // the person handed the card back, or it expired on the hub
+  assert.deepEqual(await rt.ask({ id: 'toy-dismiss', kind: 'permission', session_id: 's1', tool_name: 'Bash' }), { dismiss: true })
 })
 
 test('rewrites held while a watch catches up go out in order: to another history and back', async (t) => {

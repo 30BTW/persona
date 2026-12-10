@@ -35,6 +35,7 @@ type runtimeHub struct {
 	asked        []proto.Interaction
 	askedOrigins []string
 	resolve      func(proto.Interaction) proto.Resolution
+	resolveErr   func(proto.Interaction) error
 	nodePeer     *rpc.Peer
 	cancel       context.CancelFunc
 	// drop ends the link from the hub's side: the node's connection closes, as when the hub goes away.
@@ -146,7 +147,11 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 			end.asked = append(end.asked, p.Interaction)
 			end.askedOrigins = append(end.askedOrigins, p.Origin)
 			resolve := end.resolve
+			resolveErr := end.resolveErr
 			end.mu.Unlock()
+			if resolveErr != nil {
+				return nil, resolveErr(p.Interaction)
+			}
 			return resolve(p.Interaction), nil
 		}
 		end.mu.Lock()

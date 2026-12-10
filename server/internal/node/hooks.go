@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -678,6 +680,28 @@ type hookInput struct {
 
 // errNodeGone: the hub connection ended while a hook waited (the node is going away).
 var errNodeGone = errors.New("node going away")
+
+// hubAskUnavailable reports whether interaction.create failed while the node's manager or hub link was temporarily
+// unavailable. Those errors must not become an ordinary dismiss for a card that can be asked again with the same id:
+// the runtime would otherwise turn it into a permission cancellation, which agents read as a user denial. A caller
+// deadline or cancellation is not included: that is the ask ending or being withdrawn, not a hub restart.
+func hubAskUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rpcErr *rpc.Error
+	if errors.As(err, &rpcErr) {
+		switch rpcErr.Code {
+		case nodeproto.ErrHubAway, "hub_stopping", "state_loading", "unavailable":
+			return true
+		}
+	}
+	return errors.Is(err, rpc.ErrClosed) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, net.ErrClosed)
+}
 
 // interactionID is the same for every attempt of one hook call, so a hook that reconnects after a restart finds
 // its interaction again: the tool call it is about, else the hook process's own id.
@@ -1347,6 +1371,12 @@ func (n *Node) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution,
 
 func (n *Node) askOnce(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
 	if n.peer == nil { // no hub: nobody to ask
+		if d, _ := ctx.Value(terminalDecidedKey{}).(*terminalDecided); d != nil && d.Load() {
+			return proto.Resolution{}, false, nil // answered in the terminal while the hub was away
+		}
+		if ix.Resumable {
+			return proto.Resolution{}, false, errNodeGone // ask the next manager/node with the same id
+		}
 		return proto.Resolution{}, false, nil
 	}
 	if ix.SessionID != "" {
@@ -1383,6 +1413,9 @@ func (n *Node) askOnce(ctx context.Context, ix proto.Interaction) (proto.Resolut
 		if d, _ := ctx.Value(terminalDecidedKey{}).(*terminalDecided); d != nil && d.Load() {
 			_ = n.peer.Notify("interaction.dismiss", map[string]any{"id": ix.ID, "created_at": ix.CreatedAt}) // answered in the terminal (planthen.go)
 			return res, false, nil
+		}
+		if ix.Resumable && ctx.Err() == nil && hubAskUnavailable(err) {
+			return res, false, errNodeGone // keep the card and ask again with the same id
 		}
 		_ = n.peer.Notify("interaction.cancel", map[string]any{"id": ix.ID, "created_at": ix.CreatedAt})
 		return res, false, nil

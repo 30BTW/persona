@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
+import { RpcError } from '../../runtime-sdk/index.js'
 import { MCP_SERVER_NAMES } from '../../runtime-sdk/lib/compat.js'
 import { AgyAcpClient } from '../lib/acp.js'
 import { toPersonaId } from '../lib/map.js'
@@ -673,6 +674,32 @@ test('permission cards forward always_label, honor always responses, and never s
       const pid = await start(`ask-options ${JSON.stringify(rejectAlwaysOptions)}`)
       await until('dismissed permission answered', () => permissionAnswers(record).length === 1, SLOW)
       assert.deepEqual(permissionAnswers(record)[0].result, cancelled)
+      await n.peer.call('session.interrupt', { session_id: pid })
+    }
+  })
+
+  await t.test('a restart/update interruption is an ACP transport error, and a real denial still selects reject_once', async (t) => {
+    {
+      const { n, record, start } = await agyRuntime(t)
+      n.resolve = () => {
+        throw new RpcError('outdated external agy companion; update-only connection', 'runtime_conflict')
+      }
+      const pid = await start('ask')
+      const answer = await until('unavailable permission answered', () => permissionAnswers(record)[0], SLOW)
+      assert.equal(answer.result, undefined, 'a transport failure must not produce cancelled or a selected option')
+      assert.equal(answer.error?.code, -32000)
+      assert.match(answer.error?.message || '', /updating the Antigravity runtime/i)
+      assert.doesNotMatch(answer.error?.message || '', /denied/i)
+      assert.equal(n.asked.length, 1)
+      await n.peer.call('session.interrupt', { session_id: pid })
+    }
+    {
+      const { n, record, start } = await agyRuntime(t)
+      n.resolve = () => ({ allow: false })
+      const pid = await start('ask')
+      await until('real denial answered', () => permissionAnswers(record).length === 1, SLOW)
+      assert.deepEqual(permissionAnswers(record)[0].result, { outcome: { outcome: 'selected', optionId: 'reject' } })
+      assert.equal(permissionAnswers(record)[0].error, undefined)
       await n.peer.call('session.interrupt', { session_id: pid })
     }
   })
