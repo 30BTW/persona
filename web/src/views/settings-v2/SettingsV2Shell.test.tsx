@@ -124,7 +124,10 @@ describe("Settings v2 information architecture", () => {
     for (const cat of V2_CATEGORIES) {
       const label = categoryLabel(cat);
       const hint = categoryHint(cat);
-      expect(label).not.toMatch(/[&与]/);
+      // Issue #28440: Capabilities › Skills was explicitly consolidated into "Skills & Tools" / "技能与工具".
+      if (cat.id !== "skills") {
+        expect(label).not.toMatch(/[&与]/);
+      }
       expect(hint.length).toBeGreaterThan(0);
       expect(hint).not.toBe(label);
       expect(groupNames.has(label), `collision with group name: ${label}`).toBe(false);

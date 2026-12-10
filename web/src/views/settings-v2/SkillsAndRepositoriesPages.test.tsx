@@ -85,13 +85,43 @@ function deferred<T>() {
 
 function installHubFetch(opts?: {
   failCodex?: boolean;
+  legacy404?: boolean;
   onAssistant?: (count: number, manager: string | null) => Promise<Response> | Response | undefined;
   onLaunchers?: (count: number, machineId: string) => Promise<Response> | Response | undefined;
   onSkills?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
+  onUsage?: (window: string | null, scene: string | null) => Promise<Response> | Response | undefined;
+  onPinningPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
+  onVisibilityPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
+  onMcpPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
+  onCliCapabilities?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
 }) {
-  const requests: { method: string; path: string; manager: string | null }[] = [];
+  const requests: { method: string; path: string; manager: string | null; body?: Record<string, unknown> }[] = [];
   let assistantCalls = 0;
   let launcherCalls = 0;
+
+  let mcpServers = [
+    {
+      name: "figma-mcp",
+      source: "custom",
+      transport: "stdio",
+      command: "npx",
+      enabled: true,
+      pin_mode: "default",
+      env_keys: ["FIGMA_TOKEN", "LEGACY_KEY"],
+      has_secrets: true,
+    },
+    {
+      name: "ext-search",
+      source: "extension",
+      extension_id: "search-pack",
+      transport: "stdio",
+      command: "search-mcp",
+      enabled: true,
+      pin_mode: "default",
+      env_keys: [],
+      has_secrets: false,
+    },
+  ];
 
   vi.stubGlobal(
     "fetch",
@@ -99,7 +129,279 @@ function installHubFetch(opts?: {
       const url = new URL(String(input), "http://localhost");
       const method = (init?.method ?? "GET").toUpperCase();
       const manager = new Headers(init?.headers).get(MANAGER_HEADER);
-      requests.push({ method, path: url.pathname + url.search, manager });
+      const parsedBody =
+        typeof init?.body === "string" && init.body.trim().startsWith("{")
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      requests.push({ method, path: url.pathname + url.search, manager, body: parsedBody });
+
+      if (url.pathname.endsWith("/assistant/capabilities/usage")) {
+        if (opts?.legacy404) return json({ error: "not found" }, 404);
+        const custom = await opts?.onUsage?.(url.searchParams.get("window"), url.searchParams.get("scene"));
+        if (custom) return custom;
+        const sc = url.searchParams.get("scene") || "all";
+        return json({
+          window: url.searchParams.get("window") || "7d",
+          start_day: "2026-12-04",
+          end_day: "2026-12-10",
+          scene: sc,
+          loading_scene: sc === "all" ? "main" : sc,
+          eager_context_bytes: 12288,
+          recommended_budget_bytes: 16384,
+          totals: {
+            calls_total: 42,
+            calls_direct: 30,
+            calls_folded: 12,
+            calls_error: 2,
+            fold_rate: 12 / 42,
+            error_rate: 2 / 42,
+            avg_duration_ms: 185,
+          },
+          items: [
+            {
+              name: "inbox_list",
+              kind: "tool",
+              source: "persona",
+              calls_total: 20,
+              calls_direct: 20,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 110,
+              last_used_at: "2026-12-10T10:00:00Z",
+              schema_bytes: 2048,
+              effective_state: "eager",
+              default_state: "eager",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "none",
+              description: "List inbox threads for the assistant.",
+              visibility_disabled: false,
+            },
+            {
+              name: "calendar_search",
+              kind: "tool",
+              source: "extension",
+              calls_total: 14,
+              calls_direct: 2,
+              calls_folded: 12,
+              calls_error: 1,
+              fold_rate: 12 / 14,
+              error_rate: 1 / 14,
+              avg_duration_ms: 260,
+              last_used_at: "2026-12-10T09:30:00Z",
+              schema_bytes: 1536,
+              effective_state: "folded",
+              default_state: "folded",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "pin",
+              description: "Search upcoming calendar events.",
+              visibility_disabled: false,
+            },
+            {
+              name: "mail_delete_all",
+              kind: "tool",
+              source: "persona",
+              calls_total: 1,
+              calls_direct: 0,
+              calls_folded: 1,
+              calls_error: 0,
+              fold_rate: 1,
+              error_rate: 0,
+              avg_duration_ms: 90,
+              schema_bytes: 1024,
+              effective_state: "folded",
+              default_state: "folded",
+              pin_override: "default",
+              sensitive_locked: true,
+              recommendation: "none",
+              description: "High-sensitivity destructive mail action.",
+              visibility_disabled: false,
+            },
+            {
+              name: "space_only_tool",
+              kind: "tool",
+              source: "persona",
+              calls_total: 0,
+              calls_direct: 0,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 0,
+              schema_bytes: 512,
+              effective_state: "excluded",
+              default_state: "excluded",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "none",
+              visibility_disabled: false,
+            },
+            {
+              name: "manual_pinned_tool",
+              kind: "tool",
+              source: "persona",
+              calls_total: 7,
+              calls_direct: 7,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 80,
+              schema_bytes: 768,
+              effective_state: "eager",
+              default_state: "folded",
+              pin_override: "pinned",
+              sensitive_locked: false,
+              recommendation: "none",
+              description: "Manually pinned tool that defaults to on demand.",
+              visibility_disabled: false,
+            },
+            {
+              name: "figma-mcp",
+              kind: "mcp_server",
+              source: "external_mcp",
+              calls_total: 9,
+              calls_direct: 9,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 320,
+              schema_bytes: 0,
+              effective_state: "excluded",
+              default_state: "excluded",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "none",
+            },
+            {
+              name: "persona-builtin",
+              kind: "skill",
+              source: "skill",
+              calls_total: 6,
+              calls_direct: 6,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 0,
+              schema_bytes: 0,
+              effective_state: "excluded",
+              default_state: "excluded",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "none",
+            },
+            {
+              name: "Bash",
+              kind: "cli_tool",
+              source: "cli",
+              calls_total: 18,
+              calls_direct: 18,
+              calls_folded: 0,
+              calls_error: 0,
+              fold_rate: 0,
+              error_rate: 0,
+              avg_duration_ms: 0,
+              schema_bytes: 0,
+              effective_state: "excluded",
+              default_state: "excluded",
+              pin_override: "default",
+              sensitive_locked: false,
+              recommendation: "none",
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/assistant/capabilities/pinning")) {
+        if (opts?.legacy404) return json({ error: "not found" }, 404);
+        if (method === "PUT") {
+          const custom = await opts?.onPinningPut?.(parsedBody ?? {});
+          if (custom) return custom;
+          if (parsedBody?.reset_all) return json({ overrides: [] });
+          return json({
+            overrides: [{ kind: "tool", name: "manual_pinned_tool", scene: "*", mode: "pinned" }],
+          });
+        }
+        return json({
+          overrides: [{ kind: "tool", name: "manual_pinned_tool", scene: "*", mode: "pinned" }],
+        });
+      }
+      if (url.pathname.endsWith("/assistant/tool-visibility")) {
+        if (method === "PUT") {
+          const custom = await opts?.onVisibilityPut?.(parsedBody ?? {});
+          if (custom) return custom;
+          return json(parsedBody ?? { tool_visibility: {} });
+        }
+        return json({ tool_visibility: { roles: {} } });
+      }
+      if (url.pathname.endsWith("/assistant/capabilities/mcp-servers")) {
+        if (opts?.legacy404) return json({ error: "not found" }, 404);
+        if (method === "PUT") {
+          const custom = await opts?.onMcpPut?.(parsedBody ?? {});
+          if (custom) return custom;
+          if (parsedBody?.delete) {
+            mcpServers = mcpServers.filter((s) => s.name !== parsedBody.name);
+          } else {
+            mcpServers = mcpServers.map((s) =>
+              s.name === parsedBody?.name
+                ? {
+                    ...s,
+                    enabled:
+                      parsedBody.enabled === "enabled"
+                        ? true
+                        : parsedBody.enabled === "disabled"
+                          ? false
+                          : s.enabled,
+                    pin_mode: (parsedBody.pin_mode as string | undefined) || s.pin_mode,
+                  }
+                : s,
+            );
+          }
+          return json({ mcp_servers: mcpServers, extensions_available: true });
+        }
+        return json({ mcp_servers: mcpServers, extensions_available: true });
+      }
+      if (url.pathname.endsWith("/assistant/cli-capabilities")) {
+        if (opts?.legacy404) return json({ error: "not found" }, 404);
+        const launcher = url.searchParams.get("launcher");
+        const machineId = url.searchParams.get("machine_id");
+        const custom = await opts?.onCliCapabilities?.(launcher, machineId);
+        if (custom) return custom;
+        return json({
+          launcher: launcher || "agy",
+          engine: launcher || "agy",
+          status: launcher === "codex" ? "partial" : "ready",
+          status_text: launcher === "codex" ? "Some local config files could not be parsed." : undefined,
+          tools: [
+            { name: "Bash", category: "execution", description: "Run shell commands." },
+            { name: "Read", category: "files", description: "Read local files." },
+          ],
+          mcp_servers: [
+            {
+              name: "local-postgres",
+              transport: "stdio",
+              command: "postgres-mcp",
+              source_path: "~/.claude.json",
+              env_keys: ["PG_URL"],
+              enabled: true,
+            },
+          ],
+          config_files: [
+            { path: "~/.claude.json", status: "read" },
+            { path: ".mcp.json", status: "missing" },
+          ],
+          pinned_skill_summaries: {
+            bytes: 3072,
+            limit_bytes: 8192,
+            item_limit_bytes: 2048,
+            items: [{ name: "persona-builtin", bytes: 2048, status: "truncated" }],
+          },
+        });
+      }
 
       if (url.pathname.endsWith("/assistant")) {
         assistantCalls++;
@@ -298,7 +600,7 @@ describe("Settings v2 RepositoriesPage", () => {
 });
 
 describe("Settings v2 SkillsPage", () => {
-  it("renders 3 cohesive cards with 1:1 TOC, switches CLI engines against /assistant/skills, and expands skill details", async () => {
+  it("renders 5 attention-ordered cards with 1:1 TOC, switches CLI engines against /assistant/skills, and expands skill details", async () => {
     const { requests } = installHubFetch();
     history.replaceState(null, "", "/settings?tab=skills");
 
@@ -311,14 +613,26 @@ describe("Settings v2 SkillsPage", () => {
     });
     await flush();
 
-    expect(host.querySelector("[data-settings-page-title]")?.textContent).toBe("Skills");
+    expect(host.querySelector("[data-settings-page-title]")?.textContent).toBe("Skills & Tools");
     expect(host.querySelector("[data-sv2-skills-page]")).not.toBeNull();
 
-    // 3 cards with 1:1 right-rail TOC
+    // 5 attention-ordered cards with 1:1 right-rail TOC
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
-    expect(tocItems).toEqual(["Active CLI Skills", "Persona Shared Skills", "Saved Prompts"]);
+    expect(tocItems).toEqual([
+      "Context Budget",
+      "Tools & MCP",
+      "Persona Shared Skills",
+      "Saved Prompts",
+      "Active CLI Capabilities",
+    ]);
+
+    // DOM section order matches attention priority (budget -> tools/mcp -> shared skills -> saved prompts -> cli)
+    const anchors = [...host.querySelectorAll<HTMLElement>("[data-settings-group]")].map(
+      (el) => el.dataset.settingsGroup,
+    );
+    expect(anchors).toEqual(["context-budget", "tools-mcp", "skills", "saved-prompts", "cli-skills"]);
 
     // Default launcher (agy) selected and fetched via /assistant/skills?machine_id=mac-studio&launcher=agy
     const tabs = [...host.querySelectorAll<HTMLButtonElement>("[data-testid^=\"skills-cli-tab-\"]")];
@@ -400,7 +714,7 @@ describe("Settings v2 SkillsPage", () => {
 
     const panel = host.querySelector('[data-skills-cli-panel="codex"]')!;
     expect(panel.textContent).toContain("codex runtime offline");
-    expect(panel.querySelector("button")?.textContent).toContain("Try again");
+    expect(panel.querySelector('[data-cli-subpanel="skills"] button')?.textContent).toContain("Try again");
   });
 
   it("clears stale skill count and partial footer from the previous engine while switching tabs", async () => {
@@ -592,5 +906,226 @@ describe("Settings v2 SkillsPage", () => {
       "claude",
       "codex",
     ]);
+  });
+
+  it("distinguishes default_state labels, enforces S2 sensitive lock, sends tri-state pin overrides and space->ordinary tool visibility", async () => {
+    const { requests } = installHubFetch();
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    // Default states are clearly distinguished
+    expect(host.querySelector('[data-cap-state-badge="inbox_list"]')?.textContent).toBe("Default · Always loaded");
+    expect(host.querySelector('[data-cap-state-badge="calendar_search"]')?.textContent).toBe("Default · On demand");
+    expect(host.querySelector('[data-cap-state-badge="space_only_tool"]')?.textContent).toBe("Default · Scene excluded");
+
+    // Manual override keeps system default reference visible
+    expect(host.querySelector('[data-cap-state-badge="manual_pinned_tool"]')?.textContent).toBe("Manual · Always loaded");
+    expect(host.querySelector('[data-cap-default-ref="manual_pinned_tool"]')?.textContent).toContain("On demand");
+
+    // S2 sensitive_locked tool disables the Always button and displays lock explanation
+    const sensitivePinBtn = host.querySelector<HTMLButtonElement>('[data-cap-pin-opt="mail_delete_all:pinned"]')!;
+    expect(sensitivePinBtn.disabled).toBe(true);
+    expect(host.querySelector('[data-cap-sensitive-note="mail_delete_all"]')?.textContent).toContain(
+      "High-sensitivity tool",
+    );
+
+    // Expanding a tool shows description & last used metadata
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-cap-tool-expand="calendar_search"]')!;
+    await act(async () => expandBtn.click());
+    await flush();
+    expect(host.querySelector('[data-cap-tool-detail="calendar_search"]')?.textContent).toContain(
+      "Search upcoming calendar events.",
+    );
+
+    // Clicking Always on calendar_search sends PUT /assistant/capabilities/pinning
+    const pinCalendarBtn = host.querySelector<HTMLButtonElement>('[data-cap-pin-opt="calendar_search:pinned"]')!;
+    await act(async () => pinCalendarBtn.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/pinning",
+        body: { kind: "tool", name: "calendar_search", mode: "pinned" },
+      }),
+    );
+
+    // Switching scene to "space" and toggling inbox_list updates role "ordinary" via /assistant/tool-visibility
+    const sceneSelect = host.querySelector<HTMLSelectElement>("[data-cap-scene-select]")!;
+    await act(async () => {
+      sceneSelect.value = "space";
+      sceneSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/capabilities/usage?window=7d&scene=space",
+      }),
+    );
+
+    const inboxRow = host.querySelector('[data-cap-tool-row="inbox_list"]')!;
+    const visSwitch = inboxRow.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    await act(async () => visSwitch.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/tool-visibility",
+        body: { tool_visibility: { roles: { ordinary: { denylist: ["inbox_list"] } } } },
+      }),
+    );
+
+    // Reset defaults requires inline confirmation and sends { reset_all: true }
+    const resetTrigger = host.querySelector<HTMLButtonElement>('[data-testid="cap-reset-defaults"]')!;
+    await act(async () => resetTrigger.click());
+    await flush();
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Reset all",
+    )!;
+    await act(async () => confirmBtn.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/pinning",
+        body: { reset_all: true },
+      }),
+    );
+  });
+
+  it("manages external MCP with closed enabled/disabled enum, null secret deletion, and extension pin-only updates", async () => {
+    const { requests } = installHubFetch();
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    // Switch to External MCP tab
+    const mcpTab = host.querySelector<HTMLButtonElement>('[data-testid="cap-tab-mcp"]')!;
+    await act(async () => mcpTab.click());
+    await flush();
+
+    expect(host.querySelector('[data-cap-mcp-row="figma-mcp"]')).not.toBeNull();
+    expect(host.querySelector('[data-mcp-has-secrets="figma-mcp"]')?.textContent).toContain("Secrets saved");
+    expect(host.querySelector('[data-cap-mcp-row="ext-search"]')).not.toBeNull();
+
+    // Custom MCP enable/disable switch sends closed string enum "disabled" (never boolean)
+    const figmaRow = host.querySelector('[data-cap-mcp-row="figma-mcp"]')!;
+    const figmaSwitch = figmaRow.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    await act(async () => figmaSwitch.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/mcp-servers",
+        body: { name: "figma-mcp", source: "custom", enabled: "disabled" },
+      }),
+    );
+
+    // Extension MCP only exposes pin mode (no switch/edit/delete) and carries extension_id
+    const extRow = host.querySelector('[data-cap-mcp-row="ext-search"]')!;
+    expect(extRow.querySelector('button[role="switch"]')).toBeNull();
+    const extPinBtn = extRow.querySelector<HTMLButtonElement>('[data-cap-pin-opt="ext-search:folded"]')!;
+    await act(async () => extPinBtn.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/mcp-servers",
+        body: { name: "ext-search", source: "extension", extension_id: "search-pack", pin_mode: "folded" },
+      }),
+    );
+
+    // Edit custom MCP: delete one existing env key -> sends null for that key without echoing other secret
+    const editBtn = host.querySelector<HTMLButtonElement>('[data-testid="cap-mcp-edit-figma-mcp"]')!;
+    await act(async () => editBtn.click());
+    await flush();
+    const removeKeyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="cap-mcp-env-remove-LEGACY_KEY"]')!;
+    await act(async () => removeKeyBtn.click());
+    const saveBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="cap-mcp-dialog-save"]')!;
+    await act(async () => saveBtn.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/mcp-servers",
+        body: expect.objectContaining({
+          name: "figma-mcp",
+          source: "custom",
+          env: { LEGACY_KEY: null },
+        }),
+      }),
+    );
+  });
+
+  it("renders shared skill pinned summaries and CLI 3 sub-views (Skills / Built-in Tools / Local MCP) with search", async () => {
+    installHubFetch();
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    // Persona Shared Skills shows pinned skill summaries budget + truncated badge
+    expect(host.querySelector("[data-pinned-skill-bytes]")?.textContent).toContain("3.0 KB");
+    expect(host.querySelector("[data-pinned-skill-bytes]")?.textContent).toContain("8.0 KB");
+    expect(host.querySelector('[data-shared-skill-summary-status="persona-builtin"]')?.textContent).toBe("Truncated");
+    expect(host.querySelector('[data-shared-skill-state="persona-builtin"]')?.textContent).toBe("Default · On demand");
+
+    // CLI Built-in Tools sub-view shows tool description and cli_tool call count
+    const cliToolsTab = host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-tools"]')!;
+    await act(async () => cliToolsTab.click());
+    await flush();
+    expect(host.querySelector('[data-cli-builtin-tool="Bash"]')?.textContent).toContain("Run shell commands.");
+    expect(host.querySelector('[data-cli-tool-calls="Bash"]')?.textContent).toContain("18");
+
+    // CLI Local MCP sub-view shows read-only local MCP server and redacted config files
+    const cliMcpTab = host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-mcp"]')!;
+    await act(async () => cliMcpTab.click());
+    await flush();
+    expect(host.querySelector('[data-cli-local-mcp="local-postgres"]')?.textContent).toContain("postgres-mcp");
+    expect(host.querySelector('[data-cli-config-file="~/.claude.json"]')?.textContent).toContain("Read");
+    expect(host.querySelector('[data-cli-config-file=".mcp.json"]')?.textContent).toContain("Missing");
+  });
+
+  it("gracefully degrades on older hubs returning 404 for new capability endpoints without blocking shared skills or CLI skills", async () => {
+    installHubFetch({ legacy404: true });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[data-settings-group="context-budget"]')?.textContent).toContain(
+      "does not support capability usage analytics",
+    );
+    // Shared skills, Saved prompts, and CLI skills still work seamlessly
+    expect(host.querySelector('[data-settings-group="skills"]')?.textContent).toContain("persona-builtin");
+    expect(host.querySelector('[data-settings-group="saved-prompts"]')?.textContent).toContain("/review");
+    expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
   });
 });

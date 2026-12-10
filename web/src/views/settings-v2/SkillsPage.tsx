@@ -1,10 +1,11 @@
-// Settings v2 Skills page (#24153):
-// Unified 3-card view with 1:1 <Group title> right-rail TOC registration:
-// 1. Active CLI Skills (anchor="cli-skills"): live per-CLI observer backed by GET /api/v1/assistant/skills
-//    (exact same source of truth as chat @skill) with dynamic CLI launcher switcher & inline detail inspection.
-// 2. Persona Shared Skills (anchor="skills"): cross-CLI builtin/extension/ZIP-imported skills via SkillsGroup.
-// 3. Saved / Prompts (anchor="saved-prompts"): cross-CLI, cross-device / prompt templates via SavedPrompts.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+// Settings v2 Skills & Tools page (#24153, #28440):
+// Attention-ordered 5-section single page with 1:1 <Group title> right-rail TOC registration:
+// 1. Always-loaded Context Budget (anchor="context-budget"): eager bytes/budget bar, 7d/30d, scene, reset defaults.
+// 2. Persona Tools & External MCP (anchor="tools-mcp"): call analytics, tri-state pinning, tool-visibility, custom/extension MCP CRUD.
+// 3. Persona Shared Skills (anchor="skills"): cross-CLI skills + ZIP upload/undo + call count + always-loaded summary toggle + bounded scroll.
+// 4. Saved / Prompts (anchor="saved-prompts"): cross-CLI, cross-device / prompt templates.
+// 5. Active CLI Capabilities (anchor="cli-skills"): per-CLI engine tabs with Skills / Built-in Tools / Local MCP sub-views & bounded scroll.
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { runsAssistant } from "../../lib/assistant-chat";
@@ -15,13 +16,43 @@ import { providerTitle } from "../../lib/provider-names";
 import type { MentionSkill, SkillCatalog } from "../../lib/skill-mentions";
 import { useStore } from "../../lib/store";
 import type { Launcher } from "../../lib/types";
-import { Button, Loading } from "../../ui/atoms";
-import { Tabs } from "../../ui/Tabs";
+import { Button, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SearchField } from "../../ui/SearchField";
+import { TabPanel, Tabs } from "../../ui/Tabs";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { SavedPrompts } from "../settings/SavedPrompts";
 import { Group, Pill, RowFailed, SettingsHint } from "../settings/SettingsParts";
 import { SkillsGroup } from "../settings/Skills";
+import { CapabilitiesBudgetBar } from "./CapabilitiesBudgetBar";
+import {
+  applyToolVisibilityToggle,
+  buildPinUpdatePayload,
+  getCapabilityPinning,
+  getCapabilityUsage,
+  getCLICapabilities,
+  getManagedMCPServers,
+  getToolVisibility,
+  isSensitiveLockedError,
+  isUnsupportedCapabilityError,
+  putCapabilityPinning,
+  putManagedMCPServer,
+  putToolVisibility,
+  sceneToVisibilityRole,
+  type CapabilityPin,
+  type CapabilityPinMode,
+  type CapabilityScene,
+  type CapabilityUsage,
+  type CapabilityUsageEntry,
+  type CapabilityWindow,
+  type CLICapabilities,
+  type CLIConfigStatus,
+  type CLIToolCategory,
+  type ManagedMCPServers,
+  type MCPServerUpdate,
+  type PinnedSkillSummaries,
+} from "./capabilities-api";
+import { PersonaToolsMcpSection } from "./PersonaToolsMcpSection";
 
 interface SkillsAssistantInfo {
   manager?: string;
@@ -46,6 +77,7 @@ interface LauncherOption {
 }
 
 type SourceBucket = "workspace" | "user" | "builtin" | "other";
+type CliSubView = "skills" | "tools" | "mcp";
 
 const SOURCE_ORDER: readonly SourceBucket[] = ["workspace", "user", "builtin", "other"];
 
@@ -85,6 +117,52 @@ function sourceBucketLabel(bucket: SourceBucket): string {
   }
 }
 
+function cliCategoryLabel(category: CLIToolCategory): string {
+  switch (category) {
+    case "execution":
+      return t("settings-v2.cli_tool_cat_execution");
+    case "files":
+      return t("settings-v2.cli_tool_cat_files");
+    case "search":
+      return t("settings-v2.cli_tool_cat_search");
+    case "web":
+      return t("settings-v2.cli_tool_cat_web");
+    case "coordination":
+      return t("settings-v2.cli_tool_cat_coordination");
+    default:
+      return category;
+  }
+}
+
+function configStatusTone(status: CLIConfigStatus): "green" | "orange" | "red" | undefined {
+  switch (status) {
+    case "read":
+      return "green";
+    case "invalid":
+      return "orange";
+    case "unreadable":
+      return "red";
+    case "missing":
+    default:
+      return undefined;
+  }
+}
+
+function configStatusLabel(status: CLIConfigStatus): string {
+  switch (status) {
+    case "read":
+      return t("settings-v2.cli_config_read");
+    case "missing":
+      return t("settings-v2.cli_config_missing");
+    case "invalid":
+      return t("settings-v2.cli_config_invalid");
+    case "unreadable":
+      return t("settings-v2.cli_config_unreadable");
+    default:
+      return status;
+  }
+}
+
 export interface SkillsPageProps {
   manager?: string;
 }
@@ -99,16 +177,307 @@ export function SkillsPage({ manager }: SkillsPageProps) {
 }
 
 function SkillsPageInner({ manager }: { manager: string }) {
+  const [windowRange, setWindowRange] = useState<CapabilityWindow>("7d");
+  const [scene, setScene] = useState<CapabilityScene>("all");
+
+  const [usage, setUsage] = useState<CapabilityUsage | null>(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [usageError, setUsageError] = useState("");
+  const [usageUnsupported, setUsageUnsupported] = useState(false);
+
+  const [overrides, setOverrides] = useState<CapabilityPin[]>([]);
+  const [mcpState, setMcpState] = useState<ManagedMCPServers | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(true);
+  const [mcpError, setMcpError] = useState("");
+  const [mcpUnsupported, setMcpUnsupported] = useState(false);
+
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [usageTick, setUsageTick] = useState(0);
+  const [mcpTick, setMcpTick] = useState(0);
+  const [cliCapsTick, setCliCapsTick] = useState(0);
+  const [pinnedSummaries, setPinnedSummaries] = useState<PinnedSkillSummaries | null>(null);
+
+  const usageAbort = useRef<AbortController | null>(null);
+  const mcpAbort = useRef<AbortController | null>(null);
+
+  // Load usage report + pinning overrides
+  useEffect(() => {
+    usageAbort.current?.abort();
+    const ac = new AbortController();
+    usageAbort.current = ac;
+    setUsageLoading(true);
+    setUsageError("");
+
+    Promise.all([
+      getCapabilityUsage(manager, { window: windowRange, scene }, ac.signal),
+      getCapabilityPinning(manager, ac.signal).catch((e) => {
+        if (isUnsupportedCapabilityError(e) || isAbort(e)) return { overrides: [] };
+        return { overrides: [] };
+      }),
+    ]).then(
+      ([report, pinDoc]) => {
+        if (ac.signal.aborted) return;
+        setUsage(report);
+        setOverrides(pinDoc.overrides);
+        setUsageUnsupported(false);
+        setUsageLoading(false);
+      },
+      (e) => {
+        if (ac.signal.aborted || isAbort(e)) return;
+        if (isUnsupportedCapabilityError(e)) {
+          setUsageUnsupported(true);
+          setUsage(null);
+          setOverrides([]);
+        } else {
+          setUsageError(errorText(e));
+        }
+        setUsageLoading(false);
+      },
+    );
+
+    return () => ac.abort();
+  }, [manager, windowRange, scene, usageTick]);
+
+  // Load external MCP servers
+  useEffect(() => {
+    mcpAbort.current?.abort();
+    const ac = new AbortController();
+    mcpAbort.current = ac;
+    setMcpLoading(true);
+    setMcpError("");
+
+    getManagedMCPServers(manager, ac.signal).then(
+      (res) => {
+        if (ac.signal.aborted) return;
+        setMcpState(res);
+        setMcpUnsupported(false);
+        setMcpLoading(false);
+      },
+      (e) => {
+        if (ac.signal.aborted || isAbort(e)) return;
+        if (isUnsupportedCapabilityError(e)) {
+          setMcpUnsupported(true);
+          setMcpState(null);
+        } else {
+          setMcpError(errorText(e));
+        }
+        setMcpLoading(false);
+      },
+    );
+
+    return () => ac.abort();
+  }, [manager, mcpTick]);
+
+  const toolEntries = useMemo(
+    () => (usage?.items ?? []).filter((it) => it.kind === "tool"),
+    [usage],
+  );
+
+  const mcpUsageByName = useMemo(() => {
+    const map = new Map<string, CapabilityUsageEntry>();
+    for (const it of usage?.items ?? []) {
+      if (it.kind === "mcp_server") map.set(it.name, it);
+    }
+    return map;
+  }, [usage]);
+
+  const skillUsageByName = useMemo(() => {
+    const map = new Map<string, CapabilityUsageEntry>();
+    for (const it of usage?.items ?? []) {
+      if (it.kind === "skill") map.set(it.name, it);
+    }
+    return map;
+  }, [usage]);
+
+  const cliToolUsageByName = useMemo(() => {
+    const map = new Map<string, CapabilityUsageEntry>();
+    for (const it of usage?.items ?? []) {
+      if (it.kind === "cli_tool") map.set(it.name, it);
+    }
+    return map;
+  }, [usage]);
+
+  const pinnedSkillNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const ov of overrides) {
+      if (ov.kind === "skill" && ov.mode === "pinned" && (!ov.scene || ov.scene === "*" || ov.scene === scene)) {
+        set.add(ov.name);
+      }
+    }
+    for (const it of usage?.items ?? []) {
+      if (it.kind === "skill" && it.pin_override === "pinned") {
+        set.add(it.name);
+      }
+    }
+    return set;
+  }, [overrides, scene, usage]);
+
+  const overrideCount = useMemo(() => {
+    if (overrides.length > 0) return overrides.length;
+    return (usage?.items ?? []).filter((it) => it.pin_override && it.pin_override !== "default").length;
+  }, [overrides, usage]);
+
+  const handleResetAll = useCallback(async () => {
+    setResetting(true);
+    try {
+      const updated = await putCapabilityPinning(manager, { reset_all: true });
+      setOverrides(updated.overrides);
+      setUsageTick((n) => n + 1);
+      setMcpTick((n) => n + 1);
+      setCliCapsTick((n) => n + 1);
+      toast(t("settings-v2.cap_reset_done"));
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setResetting(false);
+    }
+  }, [manager]);
+
+  const handleSetToolPin = useCallback(
+    async (toolName: string, mode: CapabilityPinMode) => {
+      const key = `pin:tool:${toolName}`;
+      setBusyKey(key);
+      try {
+        const payload = buildPinUpdatePayload("tool", toolName, scene, mode, overrides);
+        const updated = await putCapabilityPinning(manager, payload);
+        setOverrides(updated.overrides);
+        setUsageTick((n) => n + 1);
+      } catch (e) {
+        if (isSensitiveLockedError(e)) {
+          toast(t("settings-v2.cap_sensitive_locked_hint"), "error");
+        } else {
+          toast(errorText(e), "error");
+        }
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [manager, overrides, scene],
+  );
+
+  const handleToggleToolVisibility = useCallback(
+    async (toolName: string, enabled: boolean) => {
+      const key = `vis:${toolName}`;
+      setBusyKey(key);
+      try {
+        const role = sceneToVisibilityRole(scene, usage?.loading_scene);
+        const current = await getToolVisibility(manager);
+        const next = applyToolVisibilityToggle(current, role, toolName, enabled);
+        await putToolVisibility(manager, next);
+        setUsageTick((n) => n + 1);
+      } catch (e) {
+        toast(errorText(e), "error");
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [manager, scene, usage?.loading_scene],
+  );
+
+  const handleSaveMCPServer = useCallback(
+    async (update: MCPServerUpdate, clearOverride?: boolean) => {
+      const key = `mcp:${update.source}:${update.name}`;
+      setBusyKey(key);
+      try {
+        const nextState = await putManagedMCPServer(manager, update);
+        setMcpState(nextState);
+        if (clearOverride) {
+          await putCapabilityPinning(manager, { kind: "mcp_server", name: update.name, mode: "default" }).catch(() => {});
+        }
+        setUsageTick((n) => n + 1);
+      } catch (e) {
+        toast(errorText(e), "error");
+        throw e;
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [manager],
+  );
+
+  const handleToggleSkillPin = useCallback(
+    async (skillName: string, nextPinned: boolean) => {
+      const key = `pin:skill:${skillName}`;
+      setBusyKey(key);
+      try {
+        const payload = nextPinned
+          ? { kind: "skill" as const, name: skillName, mode: "pinned" as const }
+          : buildPinUpdatePayload("skill", skillName, "all", "default", overrides);
+        const updated = await putCapabilityPinning(manager, payload);
+        setOverrides(updated.overrides);
+        setUsageTick((n) => n + 1);
+        setCliCapsTick((n) => n + 1);
+      } catch (e) {
+        toast(errorText(e), "error");
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [manager, overrides],
+  );
+
+  const pinBusySkill = busyKey?.startsWith("pin:skill:") ? busyKey.slice("pin:skill:".length) : null;
+
   return (
     <div className="sv2-skills-page" data-sv2-skills-page="">
-      <CliSkillsCard manager={manager} />
+      <CapabilitiesBudgetBar
+        usage={usage}
+        loading={usageLoading}
+        error={usageError}
+        unsupported={usageUnsupported}
+        windowRange={windowRange}
+        scene={scene}
+        overrideCount={overrideCount}
+        resetting={resetting}
+        onWindowChange={setWindowRange}
+        onSceneChange={setScene}
+        onResetAll={handleResetAll}
+        onRetry={() => setUsageTick((n) => n + 1)}
+      />
+
+      <PersonaToolsMcpSection
+        scene={scene}
+        loadingScene={usage?.loading_scene || "main"}
+        usageLoading={usageLoading}
+        usageError={usageError}
+        usageUnsupported={usageUnsupported}
+        toolEntries={toolEntries}
+        mcpUsageByName={mcpUsageByName}
+        mcpState={mcpState}
+        mcpLoading={mcpLoading}
+        mcpError={mcpError}
+        mcpUnsupported={mcpUnsupported}
+        busyKey={busyKey}
+        onSetToolPin={handleSetToolPin}
+        onToggleToolVisibility={handleToggleToolVisibility}
+        onSaveMCPServer={handleSaveMCPServer}
+        onRetryUsage={() => setUsageTick((n) => n + 1)}
+        onRetryMcp={() => setMcpTick((n) => n + 1)}
+      />
+
       <SkillsGroup
         manager={manager}
         title={t("settings-v2.skills_shared_title")}
         tocTitle={t("settings-v2.skills_shared_title")}
         intro={t("settings-v2.skills_shared_intro")}
+        skillUsageByName={skillUsageByName}
+        pinnedSkillNames={pinnedSkillNames}
+        onToggleSkillPin={usageUnsupported ? undefined : handleToggleSkillPin}
+        pinBusySkill={pinBusySkill}
+        pinnedSummaries={pinnedSummaries}
+        scrollable
       />
+
       <SavedPrompts />
+
+      <CliCapabilitiesCard
+        manager={manager}
+        skillUsageByName={skillUsageByName}
+        cliToolUsageByName={cliToolUsageByName}
+        externalReloadTick={cliCapsTick}
+        onPinnedSummariesChange={setPinnedSummaries}
+      />
     </div>
   );
 }
@@ -116,7 +485,20 @@ function SkillsPageInner({ manager }: { manager: string }) {
 // The launchers' tabs and the panel keep the ids the page has always used.
 const SKILLS_IDS = { tab: (name: string) => `skills-cli-tab-${name}`, panel: (name: string) => `skills-cli-panel-${name}` };
 
-function CliSkillsCard({ manager }: { manager: string }) {
+function CliCapabilitiesCard({
+  manager,
+  skillUsageByName,
+  cliToolUsageByName,
+  externalReloadTick,
+  onPinnedSummariesChange,
+}: {
+  manager: string;
+  skillUsageByName: ReadonlyMap<string, CapabilityUsageEntry>;
+  cliToolUsageByName: ReadonlyMap<string, CapabilityUsageEntry>;
+  externalReloadTick: number;
+  onPinnedSummariesChange: (summaries: PinnedSkillSummaries | null) => void;
+}) {
+  const subTabBase = useId();
   const machines = useStore((s) => s.machines);
   const [info, setInfo] = useState<SkillsAssistantInfo | null>(null);
   const [infoLoaded, setInfoLoaded] = useState(false);
@@ -126,15 +508,27 @@ function CliSkillsCard({ manager }: { manager: string }) {
   const [launchersLoading, setLaunchersLoading] = useState(false);
   const [defaultLauncher, setDefaultLauncher] = useState("");
   const [activeLauncher, setActiveLauncher] = useState("");
+
+  const [subView, setSubView] = useState<CliSubView>("skills");
+  const [cliSearch, setCliSearch] = useState("");
+
   const [catalog, setCatalog] = useState<CliSkillCatalog | null>(null);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
+
+  const [cliCaps, setCliCaps] = useState<CLICapabilities | null>(null);
+  const [cliCapsLoading, setCliCapsLoading] = useState(false);
+  const [cliCapsError, setCliCapsError] = useState("");
+  const [cliCapsUnsupported, setCliCapsUnsupported] = useState(false);
+
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [launcherReloadTick, setLauncherReloadTick] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
+
   const infoAbort = useRef<AbortController | null>(null);
   const launchersAbort = useRef<AbortController | null>(null);
   const skillsAbort = useRef<AbortController | null>(null);
+  const cliCapsAbort = useRef<AbortController | null>(null);
 
   const scopedApi: typeof api = useCallback(
     (path, init) =>
@@ -188,6 +582,8 @@ function CliSkillsCard({ manager }: { manager: string }) {
       setDefaultLauncher("");
       setActiveLauncher("");
       setCatalog(null);
+      setCliCaps(null);
+      onPinnedSummariesChange(null);
       setLaunchersLoading(false);
       return;
     }
@@ -231,7 +627,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
     );
 
     return () => ac.abort();
-  }, [infoLoaded, infoLoading, infoDefaultLauncher, launcherReloadTick, machineId, machineOffline, manager]);
+  }, [infoLoaded, infoLoading, infoDefaultLauncher, launcherReloadTick, machineId, machineOffline, manager, onPinnedSummariesChange]);
 
   // 3. Query GET /api/v1/assistant/skills?machine_id=<machine>&launcher=<launcher>.
   useEffect(() => {
@@ -276,6 +672,51 @@ function CliSkillsCard({ manager }: { manager: string }) {
     return () => ac.abort();
   }, [activeLauncher, infoLoaded, infoLoading, machineId, machineOffline, reloadTick, scopedApi]);
 
+  // 4. Query GET /api/v1/assistant/cli-capabilities?machine_id=<machine>&launcher=<launcher>.
+  useEffect(() => {
+    if (!infoLoaded || infoLoading) return;
+    if (!machineId || machineOffline || !activeLauncher) {
+      cliCapsAbort.current?.abort();
+      setCliCaps(null);
+      setCliCapsLoading(false);
+      setCliCapsError("");
+      setCliCapsUnsupported(false);
+      onPinnedSummariesChange(null);
+      return;
+    }
+
+    cliCapsAbort.current?.abort();
+    const ac = new AbortController();
+    cliCapsAbort.current = ac;
+    setCliCaps(null);
+    setCliCapsLoading(true);
+    setCliCapsError("");
+    setCliCapsUnsupported(false);
+
+    getCLICapabilities(manager, { machineId, launcher: activeLauncher }, ac.signal).then(
+      (res) => {
+        if (ac.signal.aborted) return;
+        setCliCaps(res);
+        onPinnedSummariesChange(res.pinned_skill_summaries ?? null);
+        setCliCapsLoading(false);
+      },
+      (e) => {
+        if (ac.signal.aborted || isAbort(e)) return;
+        if (isUnsupportedCapabilityError(e)) {
+          setCliCapsUnsupported(true);
+          setCliCaps(null);
+          onPinnedSummariesChange(null);
+        } else {
+          setCliCapsError(errorText(e));
+          setCliCaps(null);
+        }
+        setCliCapsLoading(false);
+      },
+    );
+
+    return () => ac.abort();
+  }, [activeLauncher, externalReloadTick, infoLoaded, infoLoading, machineId, machineOffline, manager, onPinnedSummariesChange, reloadTick]);
+
   const refreshAll = useCallback(() => {
     setLauncherReloadTick((n) => n + 1);
     setReloadTick((n) => n + 1);
@@ -285,6 +726,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
     (next: string) => {
       if (next !== activeLauncher) {
         setCatalog(null);
+        setCliCaps(null);
         setActiveLauncher(next);
       }
     },
@@ -297,8 +739,14 @@ function CliSkillsCard({ manager }: { manager: string }) {
   );
   const activeLabel = activeOption ? providerTitle(activeOption) : activeLauncher;
 
+  const q = cliSearch.trim().toLowerCase();
+
   const groupedSkills = useMemo(() => {
-    const skills = catalog?.skills ?? [];
+    const skills = (catalog?.skills ?? []).filter((skill) => {
+      if (!q) return true;
+      const hay = `${skill.name} ${skill.description ?? ""} ${skill.source ?? ""} ${skill.path ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
     const byBucket = new Map<SourceBucket, { skill: CliSkillEntry; location?: string }[]>();
     for (const skill of skills) {
       const { bucket, location } = classifySkillSource(skill.source || "");
@@ -311,9 +759,29 @@ function CliSkillsCard({ manager }: { manager: string }) {
       label: sourceBucketLabel(bucket),
       items: byBucket.get(bucket)!,
     }));
-  }, [catalog]);
+  }, [catalog, q]);
 
-  const totalCount = catalog?.skills.length ?? 0;
+  const filteredBuiltinTools = useMemo(() => {
+    const tools = cliCaps?.tools ?? [];
+    if (!q) return tools;
+    return tools.filter((tool) => {
+      const hay = `${tool.name} ${tool.category} ${tool.description ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [cliCaps, q]);
+
+  const filteredLocalMcp = useMemo(() => {
+    const servers = cliCaps?.mcp_servers ?? [];
+    if (!q) return servers;
+    return servers.filter((srv) => {
+      const hay = `${srv.name} ${srv.transport} ${srv.command ?? ""} ${srv.url_host ?? ""} ${srv.source_path}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [cliCaps, q]);
+
+  const totalSkillsCount = catalog?.skills.length ?? 0;
+  const totalToolsCount = cliCaps?.tools.length ?? 0;
+  const totalLocalMcpCount = cliCaps?.mcp_servers.length ?? 0;
 
   return (
     <Group
@@ -322,8 +790,8 @@ function CliSkillsCard({ manager }: { manager: string }) {
       title={
         <span className="flex items-center gap-2">
           {t("settings-v2.skills_cli_title")}
-          {catalog && totalCount > 0 && (
-            <span className="font-normal tabular-nums">{t("settings-skills.count", { count: totalCount })}</span>
+          {catalog && totalSkillsCount > 0 && (
+            <span className="font-normal tabular-nums">{t("settings-skills.count", { count: totalSkillsCount })}</span>
           )}
         </span>
       }
@@ -333,7 +801,7 @@ function CliSkillsCard({ manager }: { manager: string }) {
             tone="quiet"
             icon="retry"
             size="sm"
-            disabled={launchersLoading || skillsLoading}
+            disabled={launchersLoading || skillsLoading || cliCapsLoading}
             onClick={refreshAll}
           >
             {t("settings-v2.skills_cli_refresh")}
@@ -390,96 +858,293 @@ function CliSkillsCard({ manager }: { manager: string }) {
             retry={t("settings-skills.retry")}
             onRetry={loadInfo}
           />
-        ) : launchersLoading || skillsLoading || !activeLauncher ? (
+        ) : launchersLoading || !activeLauncher ? (
           <div className="px-4 py-4">
             <Loading />
           </div>
-        ) : skillsError ? (
-          <RowFailed
-            text={t("settings-v2.skills_cli_failed", { engine: activeLabel, error: skillsError })}
-            retry={t("settings-skills.retry")}
-            onRetry={() => setReloadTick((n) => n + 1)}
-          />
-        ) : groupedSkills.length === 0 ? (
-          <SettingsHint>{t("settings-v2.skills_cli_empty", { engine: activeLabel })}</SettingsHint>
         ) : (
-          groupedSkills.map((group) => (
-            <div key={group.bucket} data-skills-source-group={group.bucket}>
-              <div className="sv2-skill-source-head">
-                <span>{group.label}</span>
-                <span className="tabular-nums">{group.items.length}</span>
-              </div>
-              <div className="divide-y divide-line">
-                {group.items.map(({ skill, location }) => {
-                  const key = skill.id || `${skill.source}:${skill.name}`;
-                  const expanded = expandedId === key;
-                  const resolvedLocation =
-                    skill.path ||
-                    (location && location !== "." ? location : undefined) ||
-                    (group.bucket === "workspace" && info?.cwd ? info.cwd : location);
-                  return (
-                    <div key={key} className="sv2-skill-item">
-                      <button
-                        type="button"
-                        aria-expanded={expanded}
-                        data-cli-skill={skill.name}
-                        onClick={() => setExpandedId((cur) => (cur === key ? null : key))}
-                        className="sv2-skill-row"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="sv2-skill-name truncate">{skill.name}</div>
-                          {skill.description && (
-                            <div className="sv2-skill-desc truncate" title={skill.description}>
-                              {skill.description}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Pill tone={group.bucket === "builtin" ? undefined : "accent"}>{group.label}</Pill>
-                          <Icon
-                            name="chevron"
-                            size={12}
-                            stroke={2.2}
-                            className="sv2-skill-chevron"
-                            style={{ transform: expanded ? "rotate(180deg)" : "none" }}
-                          />
-                        </div>
-                      </button>
-
-                      {expanded && (
-                        <div data-cli-skill-detail={skill.name} className="sv2-skill-detail">
-                          {skill.description ? (
-                            <p className="sv2-skill-detail-desc">{skill.description}</p>
-                          ) : (
-                            <p className="sv2-skill-detail-empty">{t("settings-v2.skills_cli_no_description")}</p>
-                          )}
-                          <dl className="sv2-skill-meta">
-                            <dt>{t("settings-v2.skills_detail_source")}</dt>
-                            <dd>{skill.source || group.label}</dd>
-                            <dt>{t("settings-v2.skills_detail_engine")}</dt>
-                            <dd>
-                              {activeLabel}
-                              {activeOption && activeLabel.toLowerCase() !== activeOption.name.toLowerCase() && (
-                                <span className="ml-1.5 font-mono text-ink-3">({activeOption.name})</span>
-                              )}
-                            </dd>
-                            {resolvedLocation && (
-                              <>
-                                <dt>{t("settings-v2.skills_detail_path")}</dt>
-                                <dd className="font-mono break-all">{resolvedLocation}</dd>
-                              </>
-                            )}
-                            <dt>{t("settings-v2.skills_detail_usage")}</dt>
-                            <dd className="font-mono">@{skill.name}</dd>
-                          </dl>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+          <div className="sv2-cap-scroll-box sv2-cap-scroll-cli" data-cli-capabilities-scroll="">
+            <div className="sv2-cap-sticky-toolbar">
+              <div className="sv2-cap-cli-subbar">
+                <Tabs
+                  idBase={subTabBase}
+                  label={t("settings-v2.cli_subview_tablist")}
+                  value={subView}
+                  onChange={setSubView}
+                  items={[
+                    {
+                      id: "skills",
+                      label: t("settings-v2.cli_subtab_skills"),
+                      count: catalog ? totalSkillsCount : undefined,
+                      testId: "cli-subtab-skills",
+                    },
+                    {
+                      id: "tools",
+                      label: t("settings-v2.cli_subtab_tools"),
+                      count: cliCaps ? totalToolsCount : undefined,
+                      testId: "cli-subtab-tools",
+                    },
+                    {
+                      id: "mcp",
+                      label: t("settings-v2.cli_subtab_mcp"),
+                      count: cliCaps ? totalLocalMcpCount : undefined,
+                      testId: "cli-subtab-mcp",
+                    },
+                  ]}
+                />
+                <SearchField
+                  value={cliSearch}
+                  onChange={setCliSearch}
+                  placeholder={t("settings-v2.cli_search_placeholder")}
+                  tone="inset"
+                  className="mt-2 w-full"
+                />
               </div>
             </div>
-          ))
+
+            {subView === "skills" && (
+              <TabPanel idBase={subTabBase} id="skills" data-cli-subpanel="skills">
+                {skillsLoading ? (
+                  <div className="px-4 py-4">
+                    <Loading />
+                  </div>
+                ) : skillsError ? (
+                  <RowFailed
+                    text={t("settings-v2.skills_cli_failed", { engine: activeLabel, error: skillsError })}
+                    retry={t("settings-skills.retry")}
+                    onRetry={() => setReloadTick((n) => n + 1)}
+                  />
+                ) : groupedSkills.length === 0 ? (
+                  <SettingsHint>
+                    {q
+                      ? t("settings-v2.cli_search_empty")
+                      : t("settings-v2.skills_cli_empty", { engine: activeLabel })}
+                  </SettingsHint>
+                ) : (
+                  groupedSkills.map((group) => (
+                    <div key={group.bucket} data-skills-source-group={group.bucket}>
+                      <div className="sv2-skill-source-head">
+                        <span>{group.label}</span>
+                        <span className="tabular-nums">{group.items.length}</span>
+                      </div>
+                      <div className="divide-y divide-line">
+                        {group.items.map(({ skill, location }) => {
+                          const key = skill.id || `${skill.source}:${skill.name}`;
+                          const expanded = expandedId === key;
+                          const usage = skillUsageByName.get(skill.name);
+                          const resolvedLocation =
+                            skill.path ||
+                            (location && location !== "." ? location : undefined) ||
+                            (group.bucket === "workspace" && info?.cwd ? info.cwd : location);
+                          return (
+                            <div key={key} className="sv2-skill-item">
+                              <button
+                                type="button"
+                                aria-expanded={expanded}
+                                data-cli-skill={skill.name}
+                                onClick={() => setExpandedId((cur) => (cur === key ? null : key))}
+                                className="sv2-skill-row"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="sv2-skill-name truncate">{skill.name}</div>
+                                  {skill.description && (
+                                    <div className="sv2-skill-desc truncate" title={skill.description}>
+                                      {skill.description}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {usage && usage.calls_total > 0 && (
+                                    <Pill>{t("settings-v2.cap_metric_calls_short", { total: usage.calls_total })}</Pill>
+                                  )}
+                                  <Pill tone={group.bucket === "builtin" ? undefined : "accent"}>{group.label}</Pill>
+                                  <Icon
+                                    name="chevron"
+                                    size={12}
+                                    stroke={2.2}
+                                    className="sv2-skill-chevron"
+                                    style={{ transform: expanded ? "rotate(180deg)" : "none" }}
+                                  />
+                                </div>
+                              </button>
+
+                              {expanded && (
+                                <div data-cli-skill-detail={skill.name} className="sv2-skill-detail">
+                                  {skill.description ? (
+                                    <p className="sv2-skill-detail-desc">{skill.description}</p>
+                                  ) : (
+                                    <p className="sv2-skill-detail-empty">{t("settings-v2.skills_cli_no_description")}</p>
+                                  )}
+                                  <dl className="sv2-skill-meta">
+                                    <dt>{t("settings-v2.skills_detail_source")}</dt>
+                                    <dd>{skill.source || group.label}</dd>
+                                    <dt>{t("settings-v2.skills_detail_engine")}</dt>
+                                    <dd>
+                                      {activeLabel}
+                                      {activeOption && activeLabel.toLowerCase() !== activeOption.name.toLowerCase() && (
+                                        <span className="ml-1.5 font-mono text-ink-3">({activeOption.name})</span>
+                                      )}
+                                    </dd>
+                                    {resolvedLocation && (
+                                      <>
+                                        <dt>{t("settings-v2.skills_detail_path")}</dt>
+                                        <dd className="font-mono break-all">{resolvedLocation}</dd>
+                                      </>
+                                    )}
+                                    <dt>{t("settings-v2.skills_detail_usage")}</dt>
+                                    <dd className="font-mono">@{skill.name}</dd>
+                                  </dl>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </TabPanel>
+            )}
+
+            {subView === "tools" && (
+              <TabPanel idBase={subTabBase} id="tools" data-cli-subpanel="tools">
+                {cliCapsLoading ? (
+                  <div className="px-4 py-4">
+                    <Loading />
+                  </div>
+                ) : cliCapsUnsupported ? (
+                  <SettingsHint>{t("settings-v2.cli_caps_unsupported")}</SettingsHint>
+                ) : cliCapsError ? (
+                  <RowFailed
+                    text={t("settings-v2.cli_caps_failed", { engine: activeLabel, error: cliCapsError })}
+                    retry={t("settings-skills.retry")}
+                    onRetry={() => setReloadTick((n) => n + 1)}
+                  />
+                ) : filteredBuiltinTools.length === 0 ? (
+                  <SettingsHint>
+                    {q
+                      ? t("settings-v2.cli_search_empty")
+                      : cliCaps?.status_text || t("settings-v2.cli_tools_empty", { engine: activeLabel })}
+                  </SettingsHint>
+                ) : (
+                  <div className="divide-y divide-line">
+                    {filteredBuiltinTools.map((tool) => {
+                      const usage = cliToolUsageByName.get(tool.name);
+                      return (
+                        <div key={tool.name} className="sv2-cap-cli-row" data-cli-builtin-tool={tool.name}>
+                          <div className="min-w-0 flex-1">
+                            <div className="sv2-cap-title-line">
+                              <span className="sv2-cap-name font-mono truncate">{tool.name}</span>
+                              <Pill>{cliCategoryLabel(tool.category)}</Pill>
+                            </div>
+                            {tool.description && (
+                              <p className="sv2-skill-desc">{tool.description}</p>
+                            )}
+                          </div>
+                          {usage && usage.calls_total > 0 && (
+                            <Pill tone="accent" data-cli-tool-calls={tool.name}>
+                              {t("settings-v2.cap_metric_calls_short", { total: usage.calls_total })}
+                            </Pill>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </TabPanel>
+            )}
+
+            {subView === "mcp" && (
+              <TabPanel idBase={subTabBase} id="mcp" data-cli-subpanel="mcp">
+                {cliCapsLoading ? (
+                  <div className="px-4 py-4">
+                    <Loading />
+                  </div>
+                ) : cliCapsUnsupported ? (
+                  <SettingsHint>{t("settings-v2.cli_caps_unsupported")}</SettingsHint>
+                ) : cliCapsError ? (
+                  <RowFailed
+                    text={t("settings-v2.cli_caps_failed", { engine: activeLabel, error: cliCapsError })}
+                    retry={t("settings-skills.retry")}
+                    onRetry={() => setReloadTick((n) => n + 1)}
+                  />
+                ) : (
+                  <>
+                    {cliCaps && cliCaps.status !== "ready" && cliCaps.status_text && (
+                      <div className="sv2-cap-status-banner" data-cli-caps-status={cliCaps.status}>
+                        <Pill tone={cliCaps.status === "partial" ? "orange" : undefined}>
+                          {cliCaps.status}
+                        </Pill>
+                        <span className="text-submeta text-ink-2">{cliCaps.status_text}</span>
+                      </div>
+                    )}
+
+                    {filteredLocalMcp.length === 0 ? (
+                      <SettingsHint>
+                        {q
+                          ? t("settings-v2.cli_search_empty")
+                          : cliCaps?.status_text || t("settings-v2.cli_local_mcp_empty", { engine: activeLabel })}
+                      </SettingsHint>
+                    ) : (
+                      <div className="divide-y divide-line">
+                        {filteredLocalMcp.map((srv) => {
+                          const endpoint = srv.transport === "http" ? srv.url_host : srv.command;
+                          return (
+                            <div key={`${srv.source_path}:${srv.name}`} className="sv2-cap-cli-row" data-cli-local-mcp={srv.name}>
+                              <div className="min-w-0 flex-1">
+                                <div className="sv2-cap-title-line">
+                                  <span className="sv2-cap-name font-mono truncate">{srv.name}</span>
+                                  <Pill tone="outline">{srv.transport}</Pill>
+                                  <Pill tone={srv.enabled ? "green" : undefined}>
+                                    {srv.enabled ? t("settings-v2.cli_mcp_enabled") : t("settings-v2.cli_mcp_disabled")}
+                                  </Pill>
+                                </div>
+                                <div className="sv2-cap-metrics">
+                                  {endpoint && <span className="font-mono truncate">{endpoint}</span>}
+                                  {srv.source_path && (
+                                    <span className="font-mono truncate" title={srv.source_path}>
+                                      {srv.source_path}
+                                    </span>
+                                  )}
+                                </div>
+                                {srv.env_keys.length > 0 && (
+                                  <div className="sv2-cap-env-pills">
+                                    {srv.env_keys.map((k) => (
+                                      <span key={k} className="sv2-cap-env-chip font-mono">
+                                        {k}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {cliCaps && cliCaps.config_files.length > 0 && (
+                      <div className="sv2-cap-config-files" data-cli-config-files="">
+                        <div className="sv2-cap-config-files-title">
+                          {t("settings-v2.cli_config_files_title")}
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          {cliCaps.config_files.map((cf) => (
+                            <div key={cf.path} className="sv2-cap-config-file-row" data-cli-config-file={cf.path}>
+                              <span className="min-w-0 flex-1 truncate font-mono text-submeta text-ink-2" title={cf.path}>
+                                {cf.path}
+                              </span>
+                              <Pill tone={configStatusTone(cf.status)}>{configStatusLabel(cf.status)}</Pill>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </TabPanel>
+            )}
+          </div>
         )}
       </div>
     </Group>

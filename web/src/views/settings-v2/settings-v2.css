@@ -1121,3 +1121,427 @@
     transition: none;
   }
 }
+
+/* Settings v2 Capabilities › Skills & Tools (#28440):
+ * Token-only styles (zero hex literals, zero px font sizes) for compact context budget bar,
+ * Persona Tools & External MCP list, bounded scroll containers, and CLI 3-subview inspector. */
+.sv2-cap-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+}
+
+.sv2-cap-budget-top {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sv2-cap-budget-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.sv2-cap-budget-used {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sv2-cap-budget-sep {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-budget-limit {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.sv2-cap-budget-caption {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-meter {
+  margin-top: 0.5rem;
+  height: 0.375rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-meter-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent);
+  transition: width 200ms ease, background-color 200ms ease;
+}
+
+.sv2-cap-meter-fill[data-tone="warn"],
+.sv2-cap-meter-fill[data-tone="over"] {
+  background: var(--orange);
+}
+
+.sv2-cap-budget-meta {
+  margin-top: 0.375rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-budget-scene-note {
+  color: var(--ink-3);
+}
+
+.sv2-cap-budget-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  padding-top: 0.625rem;
+}
+
+.sv2-cap-control-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.sv2-cap-reset-wrap {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.sv2-cap-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  border-radius: var(--radius-control);
+  padding: 0.125rem;
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-seg-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.sv2-cap-seg-thumb {
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-seg-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: var(--radius-chip);
+  padding: 0.25rem 0.625rem;
+  font-size: var(--text-submeta);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: color 150ms ease;
+}
+
+.sv2-cap-seg-btn:hover {
+  color: var(--ink);
+}
+
+.sv2-cap-seg-btn[aria-checked="true"] {
+  color: var(--ink);
+}
+
+.sv2-cap-select {
+  height: 2rem;
+  max-width: 100%;
+  border-radius: var(--radius-control);
+  background: var(--field);
+  padding: 0 0.625rem;
+  font-size: var(--text-label);
+  color: var(--ink);
+  box-shadow: var(--shadow-inset-field);
+  outline: none;
+}
+
+.sv2-cap-select:focus {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sv2-cap-tabs-bar {
+  padding: 0.375rem 1rem 0;
+  background: color-mix(in srgb, var(--inset) 40%, transparent);
+}
+
+.sv2-cap-scroll-box {
+  max-height: 28rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sv2-cap-scroll-shared {
+  max-height: 22rem;
+}
+
+.sv2-cap-scroll-cli {
+  max-height: 24rem;
+}
+
+.sv2-cap-sticky-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(6px);
+  padding: 0.625rem 1rem;
+}
+
+.sv2-cap-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sv2-cap-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.sv2-cap-count-label {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.sv2-cap-item[data-disabled="true"] .sv2-cap-name {
+  color: var(--ink-3);
+}
+
+.sv2-cap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+}
+
+.sv2-cap-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  text-align: left;
+}
+
+.sv2-cap-row-static {
+  cursor: default;
+}
+
+.sv2-cap-title-line {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sv2-cap-name {
+  max-width: 100%;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.sv2-cap-default-ref {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-metrics {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-sensitive-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-cap-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.sv2-cap-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sv2-cap-pin-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  padding: 0.125rem;
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-pin-btn {
+  display: inline-flex;
+  min-height: 1.625rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  border-radius: var(--radius-chip);
+  padding: 0.1875rem 0.5rem;
+  font-size: var(--text-submeta);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.sv2-cap-pin-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.sv2-cap-pin-btn[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-pin-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.sv2-cap-env-pills {
+  margin-top: 0.125rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.sv2-cap-env-chip {
+  border-radius: var(--radius-chip);
+  background: var(--inset);
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.6875rem;
+  color: var(--ink-2);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-cap-pinned-summary {
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--inset) 50%, transparent);
+  padding: 0.625rem 1rem;
+}
+
+.sv2-cap-cli-subbar {
+  display: flex;
+  flex-direction: column;
+}
+
+.sv2-cap-cli-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+}
+
+.sv2-cap-status-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--inset) 55%, transparent);
+  padding: 0.5rem 1rem;
+}
+
+.sv2-cap-config-files {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--inset) 35%, transparent);
+  padding: 0.625rem 1rem;
+}
+
+.sv2-cap-config-files-title {
+  margin-bottom: 0.375rem;
+  font-size: var(--text-submeta);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.sv2-cap-config-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+@media (width < 40rem) {
+  .sv2-cap-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sv2-cap-row-actions {
+    justify-content: flex-start;
+  }
+
+  .sv2-cap-reset-wrap {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv2-cap-meter-fill,
+  .sv2-cap-seg-btn,
+  .sv2-cap-pin-btn {
+    transition: none;
+  }
+}

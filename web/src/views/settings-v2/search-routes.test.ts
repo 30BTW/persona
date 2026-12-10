@@ -123,7 +123,7 @@ describe("Settings v2 search destinations", () => {
       // AppearanceCustomization + AppearancePage
       "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance",
       // MemoryPage, RepositoriesPage, SkillsPage, AutomationPage (Admission subpage)
-      knows: "memory", repositories: "repositories", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
+      knows: "memory", repositories: "repositories", "tools-mcp": "skills", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
     };
     expect(new Set(V2_EXTRA_SEARCH.map(({ anchor }) => anchor))).toEqual(new Set(Object.keys(extraOwners)));
     for (const { anchor, labelKey } of V2_EXTRA_SEARCH) {

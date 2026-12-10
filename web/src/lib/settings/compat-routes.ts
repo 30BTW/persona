@@ -87,7 +87,7 @@ const ANCHORED_CATEGORIES = {
   ],
   agents: ["settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok", "agent-preferences", "agent-open", "agent-details"],
   repositories: ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"],
-  skills: ["skills", "cli-skills", "saved-prompts"],
+  skills: ["skills", "cli-skills", "saved-prompts", "context-budget", "tools-mcp"],
   integrations: ["integrations"],
   modules: ["optional-features", "manager-modules"],
   devices: ["devices", "this-browser", "hub-address", "computers", "install-app", "disconnect"],
