@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -396,13 +396,17 @@ func canonicalPort(scheme, port string) string {
 	}
 }
 
-// version is X.Y.Z with an optional pre-release (1.3.0-rc1).
+// version is X.Y.Z with an optional pre-release (1.3.0-rc1, 0.14.0-beta.10).
+// Core segments stay raw ASCII digit strings so comparison never overflows int.
 type version struct {
-	n   [3]int
+	n   [3]string
 	pre string
 }
 
-var versionPattern = lazyre.New(`^v?(\d+)\.(\d+)\.(\d+)(?:-((?:alpha|beta|rc)[0-9.]*))?$`)
+var (
+	versionPattern    = lazyre.New(`^v?(\d+)\.(\d+)\.(\d+)(?:-((?:alpha|beta|rc)[^-]*))?$`)
+	preReleasePattern = lazyre.New(`^(?:alpha|beta|rc)(?:\.?\d+(?:\.\d+)*)?$`)
+)
 
 // parseVersion reads a release version or tag. A build from a branch (git describe: 0.3.0-12-gabc1234-…) is not
 // one: it is newer than the tag it starts with, so it cannot be compared.
@@ -410,7 +414,7 @@ func parseVersion(s string) (version, bool) { return matchVersion(versionPattern
 
 // releasePrefix is the release a version starts with: the release itself (0.5.3), or the vX.Y.Z tag git describe
 // names a build after, the newest one its code contains (v0.5.3-150-gc0908bfa8-202611141806, deploy.sh).
-var releasePrefix = lazyre.New(`^v?(\d+)\.(\d+)\.(\d+)(?:-((?:alpha|beta|rc)[0-9.]*))?(?:-|$)`)
+var releasePrefix = lazyre.New(`^v?(\d+)\.(\d+)\.(\d+)(?:-((?:alpha|beta|rc)[^-]*))?(?:-|$)`)
 
 // releaseIn reads the release a version starts with (releasePrefix); false for one that names none (dev-…,
 // master-<commit>-…).
@@ -421,24 +425,61 @@ func matchVersion(pattern *lazyre.Regexp, s string) (version, bool) {
 	if m == nil {
 		return version{}, false
 	}
-	var v version
-	for i := range 3 {
-		v.n[i], _ = strconv.Atoi(m[i+1])
+	if m[4] != "" && !preReleasePattern.MatchString(m[4]) {
+		return version{}, false
 	}
-	v.pre = m[4]
-	return v, true
+	return version{n: [3]string{m[1], m[2], m[3]}, pre: m[4]}, true
 }
 
 func (a version) less(b version) bool {
 	for i := range 3 {
-		if a.n[i] != b.n[i] {
-			return a.n[i] < b.n[i]
+		if c := compareDecimal(a.n[i], b.n[i]); c != 0 {
+			return c < 0
 		}
 	}
 	if a.pre == b.pre || a.pre == "" { // a release comes after its pre-releases
 		return false
 	}
-	return b.pre == "" || a.pre < b.pre
+	if b.pre == "" {
+		return true
+	}
+	return comparePreRelease(a.pre, b.pre) < 0
+}
+
+func compareDecimal(a, b string) int {
+	a = strings.TrimLeft(a, "0")
+	b = strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		return cmp.Compare(len(a), len(b))
+	}
+	return strings.Compare(a, b)
+}
+
+func comparePreRelease(a, b string) int {
+	stageA, numsA := splitPreRelease(a)
+	stageB, numsB := splitPreRelease(b)
+	if c := strings.Compare(stageA, stageB); c != 0 {
+		return c
+	}
+	for i := 0; i < len(numsA) && i < len(numsB); i++ {
+		if c := compareDecimal(numsA[i], numsB[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(numsA), len(numsB))
+}
+
+func splitPreRelease(pre string) (stage string, nums []string) {
+	i := 0
+	for i < len(pre) && pre[i] >= 'a' && pre[i] <= 'z' {
+		i++
+	}
+	stage = pre[:i]
+	rest := strings.TrimPrefix(pre[i:], ".")
+	if rest == "" {
+		return stage, nil
+	}
+	return stage, strings.Split(rest, ".")
 }
 
 // NewerVersion says whether release latest is newer than the running version; false when either is not a release
