@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -120,6 +121,30 @@ func SavedReceipt(status string, unknown []string) string {
 		out += "\n" + note
 	}
 	return out
+}
+
+// ReceiptMarkdownLink gives the assistant a safely formatted link it can use in a reply.
+func ReceiptMarkdownLink(title, url string) string {
+	if target, ok := botcard.NormalizeVisualURL(url); ok {
+		return "[" + botcard.EscapeMarkdownSafe(title) + "](" + target + ")"
+	}
+	return ""
+}
+
+// AppendReceiptLink adds a link after the existing creation receipt.
+func AppendReceiptLink(receipt, title, url string) string {
+	if link := ReceiptMarkdownLink(title, url); link != "" {
+		return receipt + "\nLink: " + link
+	}
+	return receipt
+}
+
+// PlanReceiptLinks adds a separate list so the plan's existing task rows can still be parsed.
+func PlanReceiptLinks(links []string) string {
+	if len(links) == 0 {
+		return ""
+	}
+	return "\nTo-do links:\n- " + strings.Join(links, "\n- ")
 }
 
 // TaskReply is a task tool's reply: the task as written and the status the owner now sees for it (SavedReceipt's).

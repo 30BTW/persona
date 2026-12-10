@@ -139,7 +139,11 @@ func TestSupervisionPolicyVersionHeaderAndLanguageBoundary(t *testing.T) {
 			if !ok || ver != SupervisionPolicyVersion {
 				t.Fatalf("ParseSupervisionPolicyVersion = (%q, %v), want (%q, true)", ver, ok, SupervisionPolicyVersion)
 			}
-			for _, want := range []string{"Language boundary:", "internal protocol fields", "owner's configured language"} {
+			for _, want := range []string{
+				"Language boundary:", "internal protocol fields", "owner's configured language",
+				"Use task or conversation titles in replies, cards, and progress updates.", "`[title](link)`",
+				"`plan_`, `todo_`, `ix_`, session IDs", "List IDs only on explicit request or to verify an external reference",
+			} {
 				if !strings.Contains(got, want) {
 					t.Errorf("%s policy missing language boundary clause %q", tc.name, want)
 				}

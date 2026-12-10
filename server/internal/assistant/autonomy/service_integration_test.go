@@ -37,6 +37,7 @@ type autonomyTestHub struct {
 	seenCard map[string]bool
 	appCalls []assistant.AppCall
 	resolved map[string]int // machines the devices were asked for by id (Summary), by id
+	webURL   string
 }
 
 func newAutonomyTestHub(devices ...assistant.Device) *autonomyTestHub {
@@ -84,9 +85,13 @@ func (*autonomyTestHub) CredentialRevoked(context.Context, string) (bool, error)
 func (h *autonomyTestHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	h.mu.Lock()
 	h.appCalls = append(h.appCalls, call)
+	webURL := h.webURL
 	h.mu.Unlock()
 	if call.AppID == assistantwire.AppPhone && call.Method == assistantwire.PhoneCall {
 		return json.Marshal(proto.TextResult("phone ok", false))
+	}
+	if call.AppID == assistantwire.AppFeishu && call.Method == assistantwire.FeishuStatusGet && webURL != "" {
+		return json.Marshal(assistantwire.FeishuStatus{PublicURL: webURL})
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -849,6 +854,45 @@ func toolResultText(res proto.ToolResult) string {
 	return b.String()
 }
 
+func TestTodoCreateReceiptLinksToSavedTask(t *testing.T) {
+	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	create := func() string {
+		t.Helper()
+		res := svc.Tool(t.Context(), assistant.ToolCall{
+			Name: "todo_create", MachineID: "server", SessionID: "main-sess",
+			Arguments: json.RawMessage(`{"title":"Review [example]"}`),
+		})
+		if res.IsError {
+			t.Fatalf("todo_create: %s", toolResultText(res))
+		}
+		return toolResultText(res)
+	}
+	const web = "https://hub.example.com"
+	hub.mu.Lock()
+	hub.webURL = web + "/"
+	hub.mu.Unlock()
+	created := create()
+	legacy, hasPrefix := strings.CutPrefix(created, "Created: ")
+	id, _, _ := strings.Cut(legacy, " ")
+	if !hasPrefix || !strings.HasPrefix(id, "todo_") {
+		t.Fatalf("new to-do receipt lost its original prefix: %q", created)
+	}
+	wantLink := "\nLink: [Review &#91;example&#93;](" + web + "/todos/" + id + ")"
+	if !strings.HasSuffix(created, wantLink) {
+		t.Errorf("new to-do receipt = %q, want %q", created, wantLink)
+	}
+	repeated := create()
+	if !strings.HasPrefix(repeated, "Already there, not created again: "+id+" ") || !strings.HasSuffix(repeated, wantLink) {
+		t.Errorf("repeated to-do receipt = %q, want original format and %q", repeated, wantLink)
+	}
+	hub.mu.Lock()
+	hub.webURL = ""
+	hub.mu.Unlock()
+	if withoutWeb := create(); withoutWeb+wantLink != repeated {
+		t.Errorf("without a web address, the receipt should omit only the link: %q", withoutWeb)
+	}
+}
+
 func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 	ctx := context.Background()
 	planArgs := json.RawMessage(`{"tasks":[{
@@ -861,11 +905,15 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 		"cwd":"/tmp/arbitrary-untrusted-dir",
 		"permission":"bypassPermissions"
 	}]}`)
+	const web = "https://hub.example.com"
 
 	// Guided and model_led keep waiting on the Start card when main's workspace ceiling does not cover bypassPermissions in an untrusted dir.
 	for _, tier := range []string{settings.OrchestrationGuided, settings.OrchestrationModelLed} {
 		t.Run("card_waits_in_"+tier, func(t *testing.T) {
-			svc, _, _ := seedTrustedService(t, tier)
+			svc, hub, _ := seedTrustedService(t, tier)
+			hub.mu.Lock()
+			hub.webURL = web
+			hub.mu.Unlock()
 			res := svc.Tool(ctx, assistant.ToolCall{
 				Name:      "task_plan",
 				MachineID: "server",
@@ -879,11 +927,17 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 			if !strings.Contains(txt, "needs the user's Start on its card") {
 				t.Fatalf("expected Start card in %s, got: %s", tier, txt)
 			}
+			if strings.Contains(txt, web+"/todos/") {
+				t.Fatalf("a task awaiting Start has no to-do yet: %s", txt)
+			}
 		})
 	}
 
 	// Autonomous: trusted main launches directly in arbitrary untrusted directory with audit entry.
-	svc, _, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	hub.mu.Lock()
+	hub.webURL = web
+	hub.mu.Unlock()
 	autoRes := svc.Tool(ctx, assistant.ToolCall{
 		Name:      "task_plan",
 		MachineID: "server",
@@ -896,6 +950,11 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 	autoTxt := toolResultText(autoRes)
 	if !strings.Contains(autoTxt, "Queued 1 task(s) for dispatch without asking") || !strings.Contains(autoTxt, "autonomous policy") {
 		t.Fatalf("expected direct autonomous launch without card, got: %s", autoTxt)
+	}
+	_, todoRow, found := strings.Cut(autoTxt, "→ todo ")
+	id, _, _ := strings.Cut(todoRow, " ")
+	if want := "[Run fix in arbitrary dir](" + web + "/todos/" + id + ")"; !found || !strings.HasPrefix(id, "todo_") || !strings.HasSuffix(autoTxt, want) {
+		t.Errorf("queued receipt = %q, want existing to-do row and %q", autoTxt, want)
 	}
 	auditRec := doHTTP(t, svc, http.MethodGet, "/api/v1/assistant/autonomy/audit?action_kind=task_plan", "full", "")
 	if auditRec.Code != http.StatusOK {

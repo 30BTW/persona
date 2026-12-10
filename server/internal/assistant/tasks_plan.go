@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -699,13 +700,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		}
 		b.WriteString("This is not confirmation that any agent started: you are told when one fails to start. A worker that has " +
 			"report_to_supervisor reports to you in a message, and they cannot hand work on.")
-		b.WriteString(dups)
-		b.WriteString(s.inboxPlanNotes(ctx, started.Tasks))
-		b.WriteString(conflictHints)
-		b.WriteString(taskPlanEstimateNotes(started.Tasks))
-		b.WriteString(taskPlanDueNotes(started.Tasks, s.location(ctx)))
-		b.WriteString(taskPlanRoutingNotes(started.Tasks) + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews))
-		return b.String(), nil
+		b.WriteString(s.planReceiptNotes(ctx, started.Tasks, dups, conflictHints))
+		b.WriteString(quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews))
+		return b.String() + s.planReceiptLinks(ctx, started.Tasks), nil
 	}
 	var shareTurn *sharedelegation.VerifiedTurn
 	if scope == nil && !inRound {
@@ -730,20 +727,13 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			}
 		}
 		b.WriteString("After the user taps Start, check the task cards or context snapshot for the outcome.")
-		b.WriteString(reuse)
-		b.WriteString(dups)
-		b.WriteString(s.inboxPlanNotes(ctx, p.Tasks))
-		b.WriteString(conflictHints)
-		b.WriteString(taskPlanEstimateNotes(p.Tasks))
-		b.WriteString(taskPlanDueNotes(p.Tasks, s.location(ctx)))
-		b.WriteString(taskPlanRoutingNotes(p.Tasks) + quotaPreviewNotes(s.lang(ctx), p.Tasks, quotaPreviews))
+		b.WriteString(s.planReceiptNotes(ctx, p.Tasks, reuse+dups, conflictHints))
+		b.WriteString(quotaPreviewNotes(s.lang(ctx), p.Tasks, quotaPreviews))
 		if _, talking := s.ownersPresent(time.Now())[sessionID]; talking {
 			// The owner is talking in this very conversation: the card is in front of them, a push would only repeat it.
 			return b.String(), nil
 		}
-		// A blocked plan stays in the conversation/feed. Missing dispatch authority, prerequisites or a
-		// private-boundary confirmation is not itself one of the owner's six decision categories. Do not
-		// turn that internal wait into a category-zero phone notification or an owner decision report.
+		// Blocked plans stay in the feed. Only an actual owner decision warrants a phone notification.
 		if step == "" {
 			return b.String(), nil
 		}
@@ -836,16 +826,11 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	default:
 		fmt.Fprintf(&b, " Leader conversation %s supervises them: their supervision messages go there, and it reviews them with task_review.", supervisor)
 	}
-	b.WriteString(reuse)
-	b.WriteString(dups)
-	b.WriteString(s.inboxPlanNotes(ctx, started.Tasks))
-	b.WriteString(conflictHints)
-	b.WriteString(taskPlanEstimateNotes(started.Tasks))
-	b.WriteString(taskPlanDueNotes(started.Tasks, s.location(ctx)))
-	b.WriteString(taskPlanRoutingNotes(started.Tasks))
+	b.WriteString(s.planReceiptNotes(ctx, started.Tasks, reuse+dups, conflictHints))
+	links := s.planReceiptLinks(ctx, started.Tasks)
 	if wait > 0 && len(started.Tasks) == 1 && scope == nil && started.Tasks[0].Error == "" {
 		t := started.Tasks[0]
-		receipt := s.waitAgentReply(ctx, b.String(), t.WaitInputID, wait, func(ctx context.Context) (string, string, error) {
+		receipt := s.waitAgentReply(ctx, b.String()+links, t.WaitInputID, wait, func(ctx context.Context) (string, string, error) {
 			todo, ok, err := s.todo(ctx, t.TodoID)
 			if !ok || err != nil {
 				return "", "", nil
@@ -864,7 +849,28 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		}
 		return receipt + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews), nil
 	}
-	return b.String() + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews), nil
+	return b.String() + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews) + links, nil
+}
+
+func (s *Service) planReceiptNotes(ctx context.Context, tasks []PlanTask, startHints, conflicts string) string {
+	return startHints + s.inboxPlanNotes(ctx, tasks) + conflicts + taskPlanEstimateNotes(tasks) +
+		taskPlanDueNotes(tasks, s.location(ctx)) + taskPlanRoutingNotes(tasks)
+}
+
+func (s *Service) planReceiptLinks(ctx context.Context, tasks []PlanTask) string {
+	web := s.webBase(ctx)
+	if web == "" {
+		return ""
+	}
+	var links []string
+	for _, task := range tasks {
+		if todo, ok := s.todoNow(task.TodoID); ok {
+			if link := tododir.ReceiptMarkdownLink(todo.Title, todoLink(web, todo.ID)); link != "" {
+				links = append(links, link)
+			}
+		}
+	}
+	return tododir.PlanReceiptLinks(links)
 }
 
 // A supervisor can release a revised brief for the same work that was waiting for the owner or failed automatic
@@ -1294,19 +1300,7 @@ func quotaPreviewNotes(lang i18n.Lang, tasks []PlanTask, notes []string) string 
 func taskPlanRoutingNotes(tasks []PlanTask) string {
 	var b strings.Builder
 	for _, task := range tasks {
-		if task.Dispatch == nil {
-			continue
-		}
-		if note := task.Dispatch.QuotaNote; note != "" {
-			b.WriteString("\n" + task.Title + ": " + note)
-		}
-		// Plans read back from storage decode argument arrays as []any.
-		raw, _ := json.Marshal(task.Dispatch.Args["passed_over_reasons"])
-		var reasons []string
-		_ = json.Unmarshal(raw, &reasons)
-		for _, reason := range reasons {
-			b.WriteString("\n" + task.Title + ": " + reason)
-		}
+		task.Dispatch.WriteReceiptNotes(&b, task.Title)
 	}
 	return b.String()
 }

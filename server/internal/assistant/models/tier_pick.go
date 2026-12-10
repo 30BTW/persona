@@ -411,6 +411,23 @@ type TaskDispatch struct {
 	Failed int `json:"failed,omitempty"`
 }
 
+// WriteReceiptNotes includes the recorded quota note and skipped launchers in the tool receipt.
+func (d *TaskDispatch) WriteReceiptNotes(out *strings.Builder, title string) {
+	if d == nil {
+		return
+	}
+	if d.QuotaNote != "" {
+		out.WriteString("\n" + title + ": " + d.QuotaNote)
+	}
+	// Plans read back from storage decode argument arrays as []any.
+	raw, _ := json.Marshal(d.Args["passed_over_reasons"])
+	var reasons []string
+	_ = json.Unmarshal(raw, &reasons)
+	for _, reason := range reasons {
+		out.WriteString("\n" + title + ": " + reason)
+	}
+}
+
 // TaskDispatch applies the start-defaults marker and preserves consecutive failures on the same candidate.
 func (p *TierPick) TaskDispatch(keep *TierKeep, startPreset bool) *TaskDispatch {
 	if p == nil || (p.Bypass && p.Reason != TierReasonOverride) {
