@@ -100,8 +100,13 @@ class CheckFastGoGuardListTests(unittest.TestCase):
                       "TestPersonaNodeDoesNotLinkTheHubOrTheManager", "TestGolden.*", "TestNoWholeListMCPToolGoldens",
                       "TestWireSamples", "TestRouteScopes", "TestEveryExtensionRouteIsBounded", "TestPromptSizeRatchet",
                       "TestSupervisionPolicySizeBudget", "TestModelPurposesDescribeThemselves",
-                      "TestRepositoryRetrievalGuidanceContract", "TestEveryStartPathIsSupervisedOrOptedOut"):
+                      "TestRepositoryRetrievalGuidanceContract"):
             self.assertIn(entry, entries)
+        # The start paths contract moved from the assistant root to archguard in #28601: it runs as a test of a
+        # package GO_GUARD_PKGS runs whole, not as an entry of GO_GUARD_TESTS.
+        whole = {name for package in packages for path in (ROOT / "server" / package).glob("*_test.go")
+                 for name in GO_TEST_FUNC.findall(path.read_text(encoding="utf-8"))}
+        self.assertIn("TestEveryStartPathIsSupervisedOrOptedOut", whole)
 
     def test_a_name_that_is_not_a_func_is_reported(self):
         # The check above on a planted server/: a renamed test, a prefix nothing has, a method and a helper that only
