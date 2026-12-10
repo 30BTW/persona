@@ -418,10 +418,9 @@ type fleetMem struct {
 	res    map[string]*proto.Resolution
 	recs   []db.InteractionRecord
 	// endedBy is who or what ended each interaction, as the history's ended_by keeps it (db.WithEndedBy).
-	endedBy  map[string]string
-	always   map[string]map[string]bool // session → keys
-	families map[string]bool            // global command-family keys
-	seen     map[[2]string]time.Time
+	endedBy map[string]string
+	always  map[string]map[string]bool // session → keys
+	seen    map[[2]string]time.Time
 	// insertGate, when set before the cards come, holds each interaction write until it is closed (a slow database).
 	insertGate chan struct{}
 	// resolvedInsert* controls the one-statement reversible-setting decision history write in failure and race tests.
@@ -448,7 +447,7 @@ type memPreparedApproval struct {
 
 func newFleetMem() *fleetMem {
 	return &fleetMem{status: map[string]string{}, res: map[string]*proto.Resolution{}, always: map[string]map[string]bool{},
-		families: map[string]bool{}, seen: map[[2]string]time.Time{}}
+		seen: map[[2]string]time.Time{}}
 }
 
 func (m *fleetMem) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
@@ -797,32 +796,6 @@ func (m *fleetMem) AlwaysAllowed(_ context.Context, session string, keys []strin
 		}
 	}
 	return len(keys) > 0, nil
-}
-
-func (m *fleetMem) AllowCommandFamilies(_ context.Context, _ string, families []string) error {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	if m.families == nil {
-		m.families = map[string]bool{}
-	}
-	for _, f := range families {
-		m.families[f] = true
-	}
-	return nil
-}
-
-func (m *fleetMem) CommandFamiliesAllowed(_ context.Context, families []string) (bool, error) {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	if len(families) == 0 {
-		return false, nil
-	}
-	for _, f := range families {
-		if !m.families[f] {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 func (m *fleetMem) CopyAlways(_ context.Context, fromSession, toSession string) (int, error) {

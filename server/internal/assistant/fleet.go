@@ -356,36 +356,6 @@ func (g guardedStore) AlwaysAllowed(ctx context.Context, session string, keys []
 	return g.st.AlwaysAllowed(ctx, session, keys)
 }
 
-// commandFamilyStore is the optional global command-family grant store (db.DB keeps it; an in-memory
-// or partial test store may not).
-type commandFamilyStore interface {
-	AllowCommandFamilies(ctx context.Context, tool string, families []string) error
-	CommandFamiliesAllowed(ctx context.Context, families []string) (bool, error)
-}
-
-// commandFamilies returns the family store when the backing store keeps it, else nil.
-func (s *Service) commandFamilies() commandFamilyStore {
-	st, ok := s.store().(commandFamilyStore)
-	if !ok {
-		return nil
-	}
-	return guardedFamilyStore{st}
-}
-
-// guardedFamilyStore mirrors guardedStore: a test store that embeds a partial interface may panic on the
-// missing family methods; a panic here is reported as the store being unavailable.
-type guardedFamilyStore struct{ st commandFamilyStore }
-
-func (g guardedFamilyStore) AllowCommandFamilies(ctx context.Context, tool string, families []string) (err error) {
-	defer guard(&err)
-	return g.st.AllowCommandFamilies(ctx, tool, families)
-}
-
-func (g guardedFamilyStore) CommandFamiliesAllowed(ctx context.Context, families []string) (ok bool, err error) {
-	defer guard(&err)
-	return g.st.CommandFamiliesAllowed(ctx, families)
-}
-
 func (g guardedStore) MarkSeen(ctx context.Context, machine, session string, at time.Time) (err error) {
 	defer guard(&err)
 	return g.st.MarkSeen(ctx, machine, session, at)

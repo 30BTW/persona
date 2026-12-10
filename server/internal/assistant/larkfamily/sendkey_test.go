@@ -1,8 +1,8 @@
-package assistant
+package larkfamily
 
 import "testing"
 
-func TestLarkSendAlwaysKeyBackstop(t *testing.T) {
+func TestIsSendKeyBackstop(t *testing.T) {
 	send := []string{
 		"lark:POST /conversations/*/messages",
 		"lark:POST /conversations/oc_1/messages",
@@ -15,7 +15,7 @@ func TestLarkSendAlwaysKeyBackstop(t *testing.T) {
 		"lark:CLI /im/messages/send",
 		"lark:CLI /mail/user_mailboxes/messages/send",
 		"lark:CLI /drive/files/comments/create",
-		// Real lark-cli 1.0.100 comment/reply/share surfaces the node net now closes too.
+		// Real lark-cli 1.0.100 comment/reply/share surfaces the node net closes too.
 		"lark:CLI /drive/+add-comment",
 		"lark:CLI /drive/+add-reply",
 		"lark:CLI /drive/+update-reply",
@@ -35,21 +35,21 @@ func TestLarkSendAlwaysKeyBackstop(t *testing.T) {
 		"lark:CLI /apps/+chat",
 		"lark:CLI /im/messages/create",
 		"lark:CLI /im/+messages-edit",
-		// R1: typed message edit verbs the node taxonomy already treats as outbound.
+		// Typed message edit verbs the node taxonomy already treats as outbound.
 		"lark:CLI /im/messages/patch",
 		"lark:CLI /im/messages/update",
-		// R2: domain-agnostic OpenAPI comment routes outside the IM/drive/docs whitelist.
+		// Domain-agnostic OpenAPI comment routes outside the IM/drive/docs whitelist.
 		"lark:POST /open-apis/task/v2/comments",
 		"lark:POST /open-apis/okr/v1/comments",
 		"lark:POST /open-apis/task/v2/tasks/t1/comments",
 		"lark:POST /open-apis/base/v1/apps/a/comments",
-		// R4: a literal query/fragment suffix must not hide the emit or erase its noun.
+		// A literal query/fragment suffix must not hide the emit or erase its noun.
 		"lark:CLI /drive/+add-comment?x=1",
 		"lark:CLI /im/messages/create?x=1",
 		"lark:CLI /im/messages/patch#section",
 	}
 	for _, k := range send {
-		if !larkSendAlwaysKey(k) {
+		if !IsSendKey(k) {
 			t.Errorf("expected send key %q to be blocked", k)
 		}
 	}
@@ -84,25 +84,25 @@ func TestLarkSendAlwaysKeyBackstop(t *testing.T) {
 		"lark:GET /open-apis/task/v2/comments", // reads stay outside the write-only comment rule
 	}
 	for _, k := range nonSend {
-		if larkSendAlwaysKey(k) {
+		if IsSendKey(k) {
 			t.Errorf("non-send key %q must not be blocked", k)
 		}
 	}
 }
 
-func TestWithoutLarkSendAlwaysKeys(t *testing.T) {
+func TestWithoutSendKeys(t *testing.T) {
 	in := []string{"lark:POST /base/*/tables/*/records", "lark:POST /conversations/*/messages"}
-	got := withoutLarkSendAlwaysKeys(in)
+	got := WithoutSendKeys(in)
 	if len(got) != 1 || got[0] != in[0] {
 		t.Fatalf("filtered = %v, want only the base key", got)
 	}
 	if len(in) != 2 {
 		t.Fatal("input slice must not be mutated")
 	}
-	if !cardHasLarkSendAlwaysKey(in) {
+	if !CardHasSendKey(in) {
 		t.Fatal("mixed card must report a send key")
 	}
-	if cardHasLarkSendAlwaysKey([]string{"lark:POST /base/x"}) {
+	if CardHasSendKey([]string{"lark:POST /base/x"}) {
 		t.Fatal("non-send card must not report a send key")
 	}
 }
