@@ -390,3 +390,21 @@ func TestClipHandoffSummaryBytesTracksSameLineReopenedDetailsTag(t *testing.T) {
 		t.Fatalf("same-line reopened <details> should still suppress nested <summary>:\ngot:  %q\nwant: %q", got, want)
 	}
 }
+
+func TestClipHandoffSummaryBytesPreservesClosedFenceContainingTruncationMarker(t *testing.T) {
+	req := "# User Requests\n1. " + strings.Repeat("context ", 80) + "\n\n"
+	core := "<summary>\n## Decisions\n```xml\n<truncated 128 bytes>\n</summary>\n```\n## Active Tasks\n- KEEP_AFTER_TRUNCATED_FENCE\n</summary>"
+	trailing := "\n\n# Conversation Logs\n```markdown\n<truncated 128 bytes>\n# Previous Session Summary:\nFake heading inside closed fence after truncation marker\n```\n"
+	full := req + core + trailing
+
+	got := ClipHandoffSummaryBytes(full, 400)
+	if !strings.HasPrefix(got, core) {
+		t.Fatalf("closed fence containing <truncated ...> broke core extraction:\ngot:  %q\nwant prefix: %q", got, core)
+	}
+	if !strings.Contains(got, "KEEP_AFTER_TRUNCATED_FENCE") {
+		t.Fatalf("content after fenced truncation marker and </summary> was lost: %q", got)
+	}
+	if strings.Contains(got, "Fake heading inside closed fence") {
+		t.Fatalf("fenced heading after truncation marker hijacked handoff summary: %q", got)
+	}
+}

@@ -131,10 +131,6 @@ func closedFencedLines(s string, lines []textLine) []bool {
 			}
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(ln.trimmed), "<truncated ") {
-			openIdx = -1
-			continue
-		}
 		if isFenceClose(raw, fenceChar, fenceLen) {
 			for k := openIdx; k <= i; k++ {
 				fenced[k] = true
