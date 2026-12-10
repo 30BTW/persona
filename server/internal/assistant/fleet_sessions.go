@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
@@ -173,7 +174,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	cfg := s.settings(context.Background())
 	mainSession, mainMachine := cfg.Main, cfg.mainRouteMachine()
 	for _, sess := range list {
-		s.refreshMainConversationAttention(sess, mainSession, mainMachine)
+		s.conversationAttention().Refresh(sess, mainSession, mainMachine)
 	}
 	if len(list) > 0 && (len(before) == 0 || reconnected) {
 		go s.recheckMissingReplies(context.Background(), machine, list)
@@ -627,7 +628,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	if profile != nil {
 		mainSession, mainMachine = profile.Main, cmp.Or(profile.MainMachineID, profile.MachineID)
 	} else {
-		mainSession, mainMachine = s.mainConversationRoute()
+		mainSession, mainMachine = s.conversationAttention().MainRoute()
 	}
 	s.fleet.mu.Lock()
 	counts := map[string]int{}
@@ -766,8 +767,8 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		decorateAwaits(&list[i], asks)
 		archiveread.Settle(&list[i])
 		if list[i].SessionID == mainSession && list[i].MachineID == mainMachine &&
-			(list[i].UnseenResult || mainConversationAttentionCandidate(list[i].Assistant, list[i].Status, list[i].State, list[i].Starting, list[i].PendingInteractions)) {
-			s.applyMainConversationAttention(&list[i], mainSession, mainMachine)
+			(list[i].UnseenResult || convattention.Candidate(list[i].Assistant, list[i].Status, list[i].State, list[i].Starting, list[i].PendingInteractions)) {
+			s.conversationAttention().Apply(&list[i], mainSession, mainMachine)
 		}
 		decorateSuggestion(&list[i], suggested)
 	}

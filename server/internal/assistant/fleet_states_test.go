@@ -224,30 +224,6 @@ func TestPendingCardUnseenResult(t *testing.T) {
 	}
 }
 
-func TestMainCardAfterSilentRound(t *testing.T) {
-	s := newFleetTestNoStore(t).s
-	at := time.Now().UTC()
-	row := proto.Session{MachineID: "mac", SessionID: "main", State: proto.StateNeedsYou, Rev: 2,
-		PendingInteractions: 1, SeenAt: at, UnseenResult: true}
-	s.applyMainConversationAttention(&row, "main", "mac")
-	if row.UnseenResult || row.State != proto.StateNeedsYou {
-		t.Fatal("a pending visibility check exposed the main conversation's silent work")
-	}
-	row.UnseenResult = true
-	s.putConversationAttention(t.Context(), "mac", "main", conversationAttentionEntry{
-		Rev: 2, Silent: true, HasVisible: true, VisibleAt: at.Add(-time.Minute),
-	})
-	s.applyMainConversationAttention(&row, "main", "mac")
-	if row.UnseenResult || row.State != proto.StateNeedsYou || row.PendingInteractions != 1 {
-		t.Fatal("a silent round revived an already read reply or cleared its pending card")
-	}
-	row.UnseenResult, row.SeenAt = true, at.Add(-time.Hour)
-	s.applyMainConversationAttention(&row, "main", "mac")
-	if !row.UnseenResult || row.State != proto.StateNeedsYou {
-		t.Fatal("a silent round hid a previous unread reply behind its pending card")
-	}
-}
-
 func TestPublishedStateMarksIgnoreReads(t *testing.T) {
 	const machine = "mac"
 	reads := []struct {

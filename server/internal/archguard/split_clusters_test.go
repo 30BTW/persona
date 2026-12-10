@@ -192,6 +192,11 @@ var movedClusters = []struct {
 		"isDreamStyleNoisePayload", "cleanDreamStyleDiffSide", "cleanDreamStyleDiffPair", "resolveDreamStyleEntity",
 		"expandDreamStylePeopleSiblingsStrict", "verifyDreamStyleProposalRecord", "listMemoryDreamProposals",
 		"approveMemoryDreamProposal", "rejectMemoryDreamProposal", "dreamStyleCheckpointKey", "dreamStyleMaxEntities"}},
+	// The main conversation's silent-round unread cache (#7891): the cache, the bounded scan of the conversation's tail
+	// off the node's read loop, and the main row's decoration from a verdict. convattention_wire.go (the Host, the
+	// accessor and the scan's page bound under the name supervise_owner_result.go reads) and conversation_fanout.go stay
+	// in the root and match no prefix here; the root's integration tests keep their files' names.
+	{"assistant", "assistant/convattention", []string{"conversation_attention"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

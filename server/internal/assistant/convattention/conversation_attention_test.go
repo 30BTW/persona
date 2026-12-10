@@ -1,18 +1,92 @@
-//go:build !assistant_shard || assistant_conversation
-
-package assistant
+package convattention
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+
+// attentionHost is the conversation attention's Host on the platform's fake base, as the root's quiet Service was to
+// it: the owner's main conversation is conv1 on the machine server, whose node answers session.items with the items
+// set (or with page), counting the reads and failing the first fail of them. It has no device layer of its own
+// (NodeLayer), so a verdict is not checked against a listed row.
+type attentionHost struct {
+	*platformtest.FakeBase
+	mu        sync.Mutex
+	items     []proto.Item
+	page      func(params map[string]any) (any, error)
+	reads     int
+	fail      int
+	published []string
+}
+
+// newAttention is the conversation attention on an attentionHost with no store.
+func newAttention(t *testing.T) (*Component, *attentionHost) {
+	t.Helper()
+	return newAttentionOn(t, nil)
+}
+
+// newAttentionOn is newAttention with st as its store (nil: none).
+func newAttentionOn(t *testing.T, st platform.Store) (*Component, *attentionHost) {
+	t.Helper()
+	h := &attentionHost{FakeBase: platformtest.NewBase(t)}
+	h.SetStore(st)
+	h.HandleCalls(func(_ context.Context, _, method string, params any) (any, error) {
+		if method != assistantwire.DeviceSessionItems {
+			return nil, errors.New("the node does not answer " + method)
+		}
+		h.mu.Lock()
+		h.reads++
+		fail := h.fail > 0
+		if fail {
+			h.fail--
+		}
+		items, page := h.items, h.page
+		h.mu.Unlock()
+		if fail {
+			return nil, errors.New("the node did not answer")
+		}
+		if page != nil {
+			p, _ := params.(map[string]any)
+			return page(p)
+		}
+		return map[string]any{"items": items}, nil
+	})
+	return New(h), h
+}
+
+func (h *attentionHost) setItems(items ...proto.Item) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.items = items
+}
+
+func (h *attentionHost) NodeLayer() bool { return false }
+
+func (h *attentionHost) PublishSessions(machine string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.published = append(h.published, machine)
+}
+
+func (h *attentionHost) SettingsMainRoute(context.Context) (session, machine string) {
+	return "conv1", "server"
+}
 
 func attentionTranscript(t0 time.Time, promoted, laterInput bool) []proto.Item {
 	items := []proto.Item{
@@ -37,53 +111,48 @@ func attentionTranscript(t0 time.Time, promoted, laterInput bool) []proto.Item {
 	return items
 }
 
-func attentionReads(f *fakeHub) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.itemReads
+func attentionReads(h *attentionHost) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reads
 }
 
 func TestMainConversationSilentRoundUnreadAndCache(t *testing.T) {
-	ctx := context.Background()
-	st := newFleetMem()
-	s, f := newQuietServiceOn(t, st)
+	c, h := newAttentionOn(t, &platformtest.MemStore{})
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
-	f.setItems(attentionTranscript(t0, false, false)...)
+	h.setItems(attentionTranscript(t0, false, false)...)
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9, UpdatedAt: t0.Add(5 * time.Minute), SeenAt: t0.Add(2 * time.Minute)}
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
+	c.decorateMainConversationAttention(&row)
 	if row.State != proto.StateIdle {
 		t.Fatalf("read earlier visible round + latest silent = %s, want idle", row.State)
 	}
-	if got := attentionReads(f); got != 1 {
+	if got := attentionReads(h); got != 1 {
 		t.Fatalf("first classification used %d transcript reads, want 1", got)
 	}
 	row.State = proto.StateUnread
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f) != 1 {
-		t.Fatalf("same revision was not cached: state=%s reads=%d", row.State, attentionReads(f))
+	c.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h) != 1 {
+		t.Fatalf("same revision was not cached: state=%s reads=%d", row.State, attentionReads(h))
 	}
 
 	// A manager restarted on the same store uses the persisted session+Rev entry.
-	again := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-	withSettings(t, f, again)
-	setSettings(t, again, func(v *Settings) { v.Main = "conv1" })
+	again := New(h)
 	row.State = proto.StateUnread
-	again.decorateMainConversationAttention(&row, again.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f) != 1 {
-		t.Fatalf("restart reread the transcript: state=%s reads=%d", row.State, attentionReads(f))
+	again.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h) != 1 {
+		t.Fatalf("restart reread the transcript: state=%s reads=%d", row.State, attentionReads(h))
 	}
 
 	// seen_at before the earlier visible answer preserves that answer's unread mark.
 	row.SeenAt = t0.Add(-time.Minute)
 	row.State = proto.StateUnread
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
+	c.decorateMainConversationAttention(&row)
 	if row.State != proto.StateUnread {
 		t.Fatalf("earlier visible unread was hidden by the later silent round: %s", row.State)
 	}
 }
 
 func TestMainConversationAttentionPromotionsInputAndFailuresStayVisible(t *testing.T) {
-	ctx := context.Background()
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name       string
@@ -103,10 +172,10 @@ func TestMainConversationAttentionPromotionsInputAndFailuresStayVisible(t *testi
 		{name: "needs you wins", pending: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, f := newQuietService(t)
-			f.setItems(attentionTranscript(t0, tc.promoted, tc.laterInput)...)
+			c, h := newAttention(t)
+			h.setItems(attentionTranscript(t0, tc.promoted, tc.laterInput)...)
 			if tc.fail {
-				f.itemsFail = 1
+				h.fail = 1
 			}
 			row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9, UpdatedAt: t0.Add(8 * time.Minute)}
 			if tc.zeroRev {
@@ -116,7 +185,7 @@ func TestMainConversationAttentionPromotionsInputAndFailuresStayVisible(t *testi
 				row.Status, row.State = proto.StatusWorking, proto.StateWorking
 			}
 			row.PendingInteractions = tc.pending
-			s.decorateMainConversationAttention(&row, s.settings(ctx))
+			c.decorateMainConversationAttention(&row)
 			want := proto.StateUnread
 			if tc.working {
 				want = proto.StateWorking
@@ -124,7 +193,7 @@ func TestMainConversationAttentionPromotionsInputAndFailuresStayVisible(t *testi
 			if row.State != want {
 				t.Fatalf("state=%s, want %s", row.State, want)
 			}
-			if got := attentionReads(f); got != tc.wantReads {
+			if got := attentionReads(h); got != tc.wantReads {
 				t.Fatalf("transcript reads=%d, want %d", got, tc.wantReads)
 			}
 		})
@@ -132,12 +201,12 @@ func TestMainConversationAttentionPromotionsInputAndFailuresStayVisible(t *testi
 }
 
 func TestMainConversationSilentRoundWithoutEarlierWork(t *testing.T) {
-	s, f := newQuietService(t)
+	c, h := newAttention(t)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	items := attentionTranscript(t0, false, false)
-	f.setItems(items[2:]...) // a complete synthetic history containing only the silent supervision round
+	h.setItems(items[2:]...) // a complete synthetic history containing only the silent supervision round
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9}
-	s.decorateMainConversationAttention(&row, s.settings(context.Background()))
+	c.decorateMainConversationAttention(&row)
 	if row.State != proto.StateIdle {
 		t.Fatalf("silent-only complete history remained unread: %s", row.State)
 	}
@@ -151,21 +220,21 @@ func TestMainConversationInternalAcceptedRoundUnread(t *testing.T) {
 		receipt string
 		want    string
 	}{
-		{name: "internal accepted", verdict: reviewAccepted, receipt: `{"background":true,"message":"accepted"}`, want: proto.StateIdle},
-		{name: "user requested accepted", verdict: reviewAccepted, receipt: `{"background":false,"message":"accepted"}`, want: proto.StateUnread},
-		{name: "needs user", verdict: reviewNeedsUser, receipt: `{"background":true,"message":"card sent"}`, want: proto.StateUnread},
+		{name: "internal accepted", verdict: "accepted", receipt: `{"background":true,"message":"accepted"}`, want: proto.StateIdle},
+		{name: "user requested accepted", verdict: "accepted", receipt: `{"background":false,"message":"accepted"}`, want: proto.StateUnread},
+		{name: "needs user", verdict: "needs_user", receipt: `{"background":true,"message":"card sent"}`, want: proto.StateUnread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, f := newQuietService(t)
+			c, h := newAttention(t)
 			round := attentionTranscript(t0, false, false)[2:]
 			items := append([]proto.Item{
 				round[0],
 				{Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "review", ToolName: "mcp__persona__task_review", ToolInput: json.RawMessage(`{"verdict":"` + tc.verdict + `"}`), TS: t0.Add(3 * time.Minute)},
 				{Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "review", Text: tc.receipt, TS: t0.Add(3 * time.Minute)},
 			}, round[1:]...)
-			f.setItems(items...)
+			h.setItems(items...)
 			row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9, UpdatedAt: t0.Add(5 * time.Minute)}
-			s.decorateMainConversationAttention(&row, s.settings(context.Background()))
+			c.decorateMainConversationAttention(&row)
 			if row.State != tc.want {
 				t.Fatalf("state=%s, want %s", row.State, tc.want)
 			}
@@ -175,8 +244,8 @@ func TestMainConversationInternalAcceptedRoundUnread(t *testing.T) {
 
 func TestMainConversationInternalAcceptedInvalidatesV1Cache(t *testing.T) {
 	ctx := context.Background()
-	st := newFleetMem()
-	s, f := newQuietServiceOn(t, st)
+	st := &platformtest.MemStore{}
+	c, h := newAttentionOn(t, st)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	round := attentionTranscript(t0, false, false)[2:]
 	items := append([]proto.Item{
@@ -184,59 +253,56 @@ func TestMainConversationInternalAcceptedInvalidatesV1Cache(t *testing.T) {
 		{Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "review", ToolName: "mcp__persona__task_review", ToolInput: json.RawMessage(`{"verdict":"accepted"}`), TS: t0.Add(3 * time.Minute)},
 		{Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "review", Text: `{"background":true,"message":"accepted"}`, TS: t0.Add(3 * time.Minute)},
 	}, round[1:]...)
-	f.setItems(items...)
+	h.setItems(items...)
 	if err := st.PutSetting(ctx, "assistant.conversation_attention.v1", map[string]conversationAttentionEntry{
 		conversationAttentionCacheKey("server", "conv1"): {Rev: 9, HasVisible: true, VisibleAt: t0.Add(3 * time.Minute)},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9, UpdatedAt: t0.Add(5 * time.Minute)}
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f) != 1 {
-		t.Fatalf("old visible cache survived the policy change: state=%s reads=%d", row.State, attentionReads(f))
+	c.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h) != 1 {
+		t.Fatalf("old visible cache survived the policy change: state=%s reads=%d", row.State, attentionReads(h))
 	}
 }
 
 func TestMainConversationAttentionPagesForEarlierVisible(t *testing.T) {
-	s, f := newQuietService(t)
+	c, h := newAttention(t)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	items := attentionTranscript(t0, false, false)
-	f.nodes = map[string]nodeAnswer{DeviceSessionItems: func(_ string, raw json.RawMessage) (any, error) {
-		var p struct {
-			Before int `json:"before_seq"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		if p.Before == 0 {
+	h.page = func(params map[string]any) (any, error) {
+		before, _ := params["before_seq"].(int)
+		if before == 0 {
 			return map[string]any{"items": items[2:], "more_before": true}, nil
 		}
-		if p.Before == 3 {
+		if before == 3 {
 			return map[string]any{"items": items[:2]}, nil
 		}
 		return map[string]any{"items": []proto.Item{}}, nil
-	}}
+	}
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9, SeenAt: t0.Add(2 * time.Minute)}
-	s.decorateMainConversationAttention(&row, s.settings(context.Background()))
-	if row.State != proto.StateIdle || attentionReads(f) != 2 {
-		t.Fatalf("older visible page: state=%s reads=%d, want idle after two reads", row.State, attentionReads(f))
+	c.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h) != 2 {
+		t.Fatalf("older visible page: state=%s reads=%d, want idle after two reads", row.State, attentionReads(h))
 	}
 }
 
 func TestMainConversationAttentionPageCapFailsOpen(t *testing.T) {
-	s, f := newQuietService(t)
+	c, h := newAttention(t)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	base := attentionTranscript(t0, false, false)[2:]
 	calls := 0
-	f.nodes = map[string]nodeAnswer{DeviceSessionItems: func(_ string, raw json.RawMessage) (any, error) {
+	h.page = func(map[string]any) (any, error) {
 		calls++
 		page := append([]proto.Item(nil), base...)
 		for i := range page {
 			page[i].Seq += 97 - 10*(calls-1)
 		}
 		return map[string]any{"items": page, "more_before": true}, nil
-	}}
+	}
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 9}
-	s.decorateMainConversationAttention(&row, s.settings(context.Background()))
-	if row.State != proto.StateUnread || calls != conversationAttentionScan {
+	c.decorateMainConversationAttention(&row)
+	if row.State != proto.StateUnread || calls != ScanPages {
 		t.Fatalf("unbounded or fail-closed scan: state=%s calls=%d", row.State, calls)
 	}
 }
@@ -269,9 +335,10 @@ func jsonContainsPostgresJSONBNUL(raw []byte) bool {
 	return false
 }
 
-// jsonbSafeAttentionStore wraps fleetMem and enforces Postgres jsonb's SQLSTATE 22P05 NUL rejection on PutSetting.
+// jsonbSafeAttentionStore wraps the platform's MemStore and enforces Postgres jsonb's SQLSTATE 22P05 NUL rejection on
+// PutSetting.
 type jsonbSafeAttentionStore struct {
-	*fleetMem
+	*platformtest.MemStore
 	lastRaw map[string][]byte
 }
 
@@ -287,7 +354,7 @@ func (s *jsonbSafeAttentionStore) PutSetting(ctx context.Context, key string, v 
 		s.lastRaw = map[string][]byte{}
 	}
 	s.lastRaw[key] = raw
-	return s.fleetMem.PutSetting(ctx, key, v)
+	return s.MemStore.PutSetting(ctx, key, v)
 }
 
 func TestConversationAttentionCacheKeyJSONBSafeAndCollisionFree(t *testing.T) {
@@ -329,23 +396,23 @@ func TestConversationAttentionCacheKeyJSONBSafeAndCollisionFree(t *testing.T) {
 
 func TestConversationAttentionPersistenceJSONBSafeAndRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	st := &jsonbSafeAttentionStore{fleetMem: newFleetMem()}
-	s, f := newQuietServiceOn(t, st)
+	st := &jsonbSafeAttentionStore{MemStore: &platformtest.MemStore{}}
+	c, h := newAttentionOn(t, st)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
-	f.setItems(attentionTranscript(t0, false, false)...)
+	h.setItems(attentionTranscript(t0, false, false)...)
 
 	row := proto.Session{
 		MachineID: "server", SessionID: "conv1", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateUnread, Rev: 9,
 		UpdatedAt: t0.Add(5 * time.Minute), SeenAt: t0.Add(2 * time.Minute),
 	}
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
+	c.decorateMainConversationAttention(&row)
 	if row.State != proto.StateIdle {
 		t.Fatalf("state = %s, want idle", row.State)
 	}
 	// Also persist an entry whose machine ID contains '|' to verify collision-safe escaping in JSONB.
 	pipeEntry := conversationAttentionEntry{Rev: 4, Silent: true, HasVisible: true, VisibleAt: t0.Add(time.Minute)}
-	s.putConversationAttention(ctx, "box|1", "conv-pipe", pipeEntry)
+	c.putConversationAttention(ctx, "box|1", "conv-pipe", pipeEntry)
 
 	raw := st.lastRaw[conversationAttentionKey]
 	if len(raw) == 0 {
@@ -367,12 +434,12 @@ func TestConversationAttentionPersistenceJSONBSafeAndRoundTrip(t *testing.T) {
 	}
 
 	// Restart on the same store and verify full round-trip without re-reading the transcript.
-	again, f2 := newQuietServiceOn(t, st)
-	f2.setItems(attentionTranscript(t0, false, false)...)
+	again, h2 := newAttentionOn(t, st)
+	h2.setItems(attentionTranscript(t0, false, false)...)
 	row.State = proto.StateUnread
-	again.decorateMainConversationAttention(&row, again.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f2) != 0 {
-		t.Fatalf("restart round-trip failed: state=%s reads=%d", row.State, attentionReads(f2))
+	again.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h2) != 0 {
+		t.Fatalf("restart round-trip failed: state=%s reads=%d", row.State, attentionReads(h2))
 	}
 	gotPipe, ok := again.conversationAttentionCached("box|1", "conv-pipe", 4)
 	if !ok || gotPipe != pipeEntry {
@@ -382,7 +449,7 @@ func TestConversationAttentionPersistenceJSONBSafeAndRoundTrip(t *testing.T) {
 
 func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 	ctx := context.Background()
-	base := newFleetMem()
+	base := &platformtest.MemStore{}
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	// Seed a legacy store value with NUL-delimited keys, including a newer canonical conflict and a newer legacy conflict.
 	legacyEntries := map[string]conversationAttentionEntry{
@@ -397,9 +464,9 @@ func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := &jsonbSafeAttentionStore{fleetMem: base}
-	s, f := newQuietServiceOn(t, st)
-	f.setItems(attentionTranscript(t0, false, false)...)
+	st := &jsonbSafeAttentionStore{MemStore: base}
+	c, h := newAttentionOn(t, st)
+	h.setItems(attentionTranscript(t0, false, false)...)
 
 	// Reading must find migrated legacy entries without hitting the transcript RPC.
 	row := proto.Session{
@@ -407,30 +474,30 @@ func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 		Status: proto.StatusDone, State: proto.StateUnread, Rev: 9,
 		UpdatedAt: t0.Add(5 * time.Minute), SeenAt: t0.Add(2 * time.Minute),
 	}
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f) != 0 {
-		t.Fatalf("legacy NUL cache was not read on load: state=%s reads=%d", row.State, attentionReads(f))
+	c.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h) != 0 {
+		t.Fatalf("legacy NUL cache was not read on load: state=%s reads=%d", row.State, attentionReads(h))
 	}
-	if e, ok := s.conversationAttentionCached("box|1", "conv2", 3); !ok || !e.Silent {
+	if e, ok := c.conversationAttentionCached("box|1", "conv2", 3); !ok || !e.Silent {
 		t.Fatalf("legacy NUL key with '|' machine failed to migrate: %+v, %v", e, ok)
 	}
-	if e, ok := s.conversationAttentionCached("server", "conv-canonical", 12); !ok || !e.Silent {
+	if e, ok := c.conversationAttentionCached("server", "conv-canonical", 12); !ok || !e.Silent {
 		t.Fatalf("canonical higher-rev entry lost to stale legacy key: %+v, %v", e, ok)
 	}
-	if e, ok := s.conversationAttentionCached("server", "conv-older", 8); !ok || !e.Silent {
+	if e, ok := c.conversationAttentionCached("server", "conv-older", 8); !ok || !e.Silent {
 		t.Fatalf("legacy higher-rev entry did not supersede stale canonical key: %+v, %v", e, ok)
 	}
 
 	// Inject a direct in-memory legacy NUL key as well; reads must still accept it and the next save must scrub it.
-	s.convAttention.mu.Lock()
-	s.convAttention.entries["mem\x00legacy"] = conversationAttentionEntry{Rev: 6, Silent: true}
-	s.convAttention.mu.Unlock()
-	if e, ok := s.conversationAttentionCached("mem", "legacy", 6); !ok || !e.Silent {
+	c.convAttention.mu.Lock()
+	c.convAttention.entries["mem\x00legacy"] = conversationAttentionEntry{Rev: 6, Silent: true}
+	c.convAttention.mu.Unlock()
+	if e, ok := c.conversationAttentionCached("mem", "legacy", 6); !ok || !e.Silent {
 		t.Fatalf("in-memory legacy NUL key lookup failed: %+v, %v", e, ok)
 	}
 
 	// Saving another entry must succeed under strict JSONB NUL validation and emit zero NUL keys.
-	s.putConversationAttention(ctx, "server", "conv-new", conversationAttentionEntry{Rev: 2, Silent: true})
+	c.putConversationAttention(ctx, "server", "conv-new", conversationAttentionEntry{Rev: 2, Silent: true})
 	raw := st.lastRaw[conversationAttentionKey]
 	if len(raw) == 0 || jsonContainsPostgresJSONBNUL(raw) {
 		t.Fatalf("persisted JSON after migration invalid or contains NUL: %s", raw)
@@ -460,22 +527,22 @@ func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 }
 
 func TestConversationAttentionPersistencePostgres(t *testing.T) {
-	database := todoTestDB(t)
+	database := attentionTestDB(t)
 	ctx := t.Context()
-	s, f := newQuietServiceOn(t, database)
+	c, h := newAttentionOn(t, database)
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
-	f.setItems(attentionTranscript(t0, false, false)...)
+	h.setItems(attentionTranscript(t0, false, false)...)
 
 	row := proto.Session{
 		MachineID: "server", SessionID: "conv1", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateUnread, Rev: 9,
 		UpdatedAt: t0.Add(5 * time.Minute), SeenAt: t0.Add(2 * time.Minute),
 	}
-	s.decorateMainConversationAttention(&row, s.settings(ctx))
+	c.decorateMainConversationAttention(&row)
 	if row.State != proto.StateIdle {
 		t.Fatalf("state = %s, want idle", row.State)
 	}
-	s.putConversationAttention(ctx, "box|1", "conv-pipe", conversationAttentionEntry{Rev: 4, Silent: true})
+	c.putConversationAttention(ctx, "box|1", "conv-pipe", conversationAttentionEntry{Rev: 4, Silent: true})
 
 	var stored map[string]conversationAttentionEntry
 	if ok, err := database.Setting(ctx, conversationAttentionKey, &stored); err != nil || !ok {
@@ -488,11 +555,83 @@ func TestConversationAttentionPersistencePostgres(t *testing.T) {
 		t.Fatalf("Postgres stored pipe-machine entry = %+v", got)
 	}
 
-	again, f2 := newQuietServiceOn(t, database)
-	f2.setItems(attentionTranscript(t0, false, false)...)
+	again, h2 := newAttentionOn(t, database)
+	h2.setItems(attentionTranscript(t0, false, false)...)
 	row.State = proto.StateUnread
-	again.decorateMainConversationAttention(&row, again.settings(ctx))
-	if row.State != proto.StateIdle || attentionReads(f2) != 0 {
-		t.Fatalf("Postgres restart round-trip failed: state=%s reads=%d", row.State, attentionReads(f2))
+	again.decorateMainConversationAttention(&row)
+	if row.State != proto.StateIdle || attentionReads(h2) != 0 {
+		t.Fatalf("Postgres restart round-trip failed: state=%s reads=%d", row.State, attentionReads(h2))
 	}
+}
+
+// attentionTestDB is a Postgres database of the run's own (dbtest.Main), emptied, as the root's todoTestDB gave
+// TestConversationAttentionPersistencePostgres; the test skips without one.
+func attentionTestDB(t *testing.T) *db.DB {
+	t.Helper()
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip(dbtest.Env + " not set (scripts/test/test-server.sh runs this on the hub machine)")
+	}
+	database, err := db.Open(t.Context(), dsn, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if err := database.TruncateForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return database
+}
+
+// The row decoration below classified the main conversation's row on the inventory's path until #16214 moved the scan
+// off the node's read loop: the inventory now reads only the cached verdict (Apply). No production code calls it, so
+// it lives here, as these tests' read of a verdict through the scan.
+
+// decorateMainConversationAttention preserves working and needs-you first. A
+// silent round clears only its own unread mark; an earlier visible round remains
+// unread until seen_at reaches that round's end.
+func (c *Component) decorateMainConversationAttention(row *proto.Session) {
+	mainSession, mainMachine := c.host.SettingsMainRoute(context.Background())
+	c.decorateMainConversationAttentionForRoute(row, mainSession, mainMachine)
+}
+
+func (c *Component) decorateMainConversationAttentionForRoute(row *proto.Session, mainSession, mainMachine string) {
+	if row.Compaction.Running() || !Candidate(row.Assistant, row.Status, row.State, row.Starting, row.PendingInteractions) || row.SessionID != mainSession || row.MachineID != mainMachine {
+		return
+	}
+	row.State = c.mainConversationAttentionState(row.MachineID, row.SessionID, row.State, row.Rev, row.SeenAt)
+}
+
+// mainConversationAttentionState takes only the fields the classification
+// needs. In particular, the fleet inventory's row storage must not escape into
+// the scanner's RPC calls: those calls retain their session argument.
+func (c *Component) mainConversationAttentionState(machine, session, state string, rev int64, seenAt time.Time) string {
+	if rev == 0 {
+		// A revision-less row has no durable disposition to classify. Keep its
+		// current state; in particular, never resurrect an already-seen row.
+		return state
+	}
+	if state == proto.StateIdle {
+		// Only a previously silent verdict needs reclassification while idle:
+		// its revision may now carry a promotion. An already-seen ordinary row
+		// (or one with no verdict yet) is not reopened by a history read.
+		cached, ok := c.conversationAttentionCached(machine, session, rev)
+		if !ok || !cached.Silent {
+			return state
+		}
+	}
+	entry, ok := c.mainConversationAttention(context.Background(), machine, session, rev)
+	if !ok {
+		return state // an unread row fails open; an already-seen row is not resurrected on a read error
+	}
+	// A non-silent entry is the latest visible round. For a silent entry it is
+	// the nearest earlier visible round; without one, only the silent round is
+	// retired and there is no unread work to preserve.
+	if !entry.HasVisible {
+		return proto.StateIdle
+	}
+	if seenAt.IsZero() || entry.VisibleAt.IsZero() || seenAt.Before(entry.VisibleAt.Add(-2*time.Second)) {
+		return proto.StateUnread
+	}
+	return proto.StateIdle
 }

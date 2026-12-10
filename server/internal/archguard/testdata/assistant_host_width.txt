@@ -49,6 +49,7 @@ launcherlist          4    # embeds nothing
 ownerwords/source     4    # embeds platform.Base
 ownerwords/triage     4    # embeds platform.Base
 closedtasks           3    # embeds platform.Base
+convattention         3    # embeds platform.Base, platform.SessionLookup
 ownerwords            2    # embeds nothing
 platform.SessionLookup 2   # one session as its machine lists it, raw or decorated (internal/assistant/platform)
 agentdays             1    # embeds platform.Base
