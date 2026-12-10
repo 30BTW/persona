@@ -578,3 +578,57 @@ func TestOwnerLinesLookUpTheOwnersShortReplies(t *testing.T) {
 		}
 	}
 }
+
+// What the manager sends a task's Agent on the task's own route (#28883): a rework round reaches a terminal Agent as
+// a paste, and Claude Code writes it with the same fields as the owner's typing (those and the paste wrapping of the
+// real line, its words made up). With the sending conversation's source in front, the line carries the envelope mark
+// and the manager keeps it out of the owner's words. The owner's lines beside it, short replies, a sentence and a
+// paste of their own, are still looked up and stay owner_typed.
+func TestOwnerLinesTellAReworkFromTheOwnersTyping(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	projects := filepath.Join(f.dir, "projects")
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	roots := senderRoots{claude: []string{projects}}
+	var x senderIndex
+	f.senders = func(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult {
+		return x.query(ctx, proto.SendersRequest{Lines: lines}, roots, f.clock)
+	}
+	f.round()
+	pasted := func(id, text string) string {
+		return "\n\n<pasted_content id=\"" + id + "\">\n" + text + "\n</pasted_content id=\"" + id + "\">\n"
+	}
+	rework := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: 1, Max: 10,
+		Note: "MR !12: the review found two blocking problems. Fix both in the same worktree, push, and say which commit fixes which."})
+	t1 := f.clock.Add(time.Second)
+	f.append(olReceiver,
+		olTyped("r1", t1, pasted("2daf", prompts.MessageSourceText(rework, prompts.TaskInputSource("conv-1", rework)))),
+		olTyped("u1", t1.Add(10*time.Second), "合"),
+		olTyped("u2", t1.Add(20*time.Second), "ok"),
+		olTyped("u3", t1.Add(30*time.Second), "开始"),
+		olTyped("u4", t1.Add(40*time.Second), "Why is the load test still set for this afternoon when the package was ready this morning?"),
+		olTyped("u5", t1.Add(50*time.Second), pasted("3c1e", "A ---> B ---> C\n|             |\n+---> D ------+")))
+	f.clock = t1.Add(51 * time.Second)
+	f.round() // read and held
+	f.round() // queued and looked up
+	f.clock = f.clock.Add(ownerLinesSettleAfter)
+	f.round()
+	got := map[string]assistantwire.OwnerLine{}
+	for _, l := range f.all() {
+		got[string(l.Item)] = l
+	}
+	if len(got) != 6 {
+		t.Fatalf("taken %+v, want the 6 lines", f.all())
+	}
+	if r := got["r1#0"]; !slices.Equal(r.Marks, []assistantwire.OwnerLineMark{assistantwire.OwnerLineMarkEnvelope}) || r.Search != "" {
+		t.Errorf("the rework: marks %v, search %q; want it marked envelope, not looked up", r.Marks, r.Search)
+	}
+	for item, want := range map[string]string{"r1#0": "relay", "u1#0": "owner_typed", "u2#0": "owner_typed", "u3#0": "owner_typed",
+		"u4#0": "owner_typed", "u5#0": "owner_typed"} {
+		l := got[item]
+		if src, why, skip := source.ReportedLine(l); skip || src != want {
+			t.Errorf("%s (%q): the manager judges it %q (%s), want %q", item, l.Text, src, why, want)
+		}
+	}
+}

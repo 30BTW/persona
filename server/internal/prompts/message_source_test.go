@@ -273,3 +273,26 @@ func TestSentSourceIsReadBackOffTheText(t *testing.T) {
 		t.Errorf("a command sent by a conversation = %q, want it as it is", got)
 	}
 }
+
+// What the manager sends a task's Agent on the task's own route carries the sending conversation's source (#28883),
+// as agent_send's does: a rework round reads back as conv-1's, never the owner typing at the computer. A text that
+// already says who it is from keeps its own source, and a command stays bare.
+func TestTaskInputSourceMarksOnlyWhatSaysNothingOfItself(t *testing.T) {
+	rework := RenderSuperviseRework(SuperviseRework{Round: 1, Max: 10, Note: "Fix the two findings of the review, then push."})
+	src := TaskInputSource("conv-1", rework)
+	got := ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: MessageSourceText(rework, src)})
+	if got == nil || got.Kind != proto.SourceConversation || got.ConversationID != "conv-1" {
+		t.Fatalf("a rework sent on the task's route reads back as %+v, want conv-1's conversation source", got)
+	}
+	notice := MessageSourceText("New mail from the bank.", &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"})
+	event := RenderExtensionEvent(ExtensionEvent{ID: "example-monitor", Severity: "warning", Name: "Example Monitor", Key: "disk", Title: "Disk full"})
+	inbox := RenderInboxHandoffNote(InboxHandoffNote{ID: "lark:f1:100", Title: "Quote", Note: "The reviewer turned the suggestion down."})
+	for name, text := range map[string]string{"its own source block": notice, "an extension's event": event, "a Persona injection": inbox, "a command": "/compact"} {
+		if src := TaskInputSource("conv-1", text); src != nil {
+			t.Errorf("%s got another source in front: %+v", name, src)
+		}
+		if MessageSourceText(text, TaskInputSource("conv-1", text)) != text {
+			t.Errorf("%s was changed on the way to the Agent", name)
+		}
+	}
+}
