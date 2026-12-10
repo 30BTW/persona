@@ -1,11 +1,11 @@
-# `task_plan` fields and edge cases
+# Advanced task planning
 
-`task_plan(tasks, supervisor?, wait_seconds?)` takes `title`, `prompt`, `role`, `readonly`, `user_requested` and `why` per task. Writable tasks need `done_when` and read-only tasks need `goal`.
+Use `task_plan(tasks, supervisor?, wait_seconds?)` within Persona's approval and supervision flow. If planning is unavailable or refused, report the blocker and keep the request pending.
 
 ## Before planning
 
 - Check machines, existing Agents and the owner's preferences. Use the owner's repository URL or path when given, and resolve `machine` and `cwd` separately from bindings.
-- Main or lead plans, read-only, explicitly requested and preapproved tasks can start immediately. Plans with `owner_step` need Start, unless the `autonomous` orchestration tier starts them with an audit entry. Confirm actual start from the task record.
+- Main or lead plans, read-only, explicitly requested and preapproved tasks can start immediately. Plans with `owner_step` need Start, unless the `autonomous` orchestration tier starts them with an audit entry. Use the task record to distinguish waiting for Start, queued, running and awaiting review.
 
 ## Placement
 
@@ -16,6 +16,7 @@
 - With collaboration roles off, `tier` is a profile preset shortcut. Omitting `tier` and a launcher, runtime, or channel uses the Coding default. Explicit fields still take precedence over preset values.
 - `runtime` selects an Agent runtime (such as `claude`, `codex`, `agy`); `channel` selects a runtime channel; `capability` sets the unified privilege level (`readonly`, `plan`, `workspace`, `full`). `launcher` is a legacy alias. `host` is `agy` (companion) or an enabled engine.
 - `model` is a model id or alias (empty uses the selected role's model or the launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort` defaults to the role or purpose. `speed` applies to a new start: `standard` is the launcher default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
+- Pass a requested model verbatim in `model`. If the target cannot run it, fix the binding using the options in the error and retry with the same model and scope.
 - `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
 
 ## Leads and supervision
@@ -38,7 +39,7 @@
 
 ## Brief and completion
 
-- `prompt` holds the goal, bounds and new facts; the manager adds project context, criteria and rules. `context` holds extra facts, no project background. `skip_project_memory: true` leaves project and direction memory out of the prompt.
+- `title` names the deliverable. `prompt` holds the goal, bounds and new facts, and the manager adds project context, criteria and rules. `context` holds extra facts outside project background. `skip_project_memory: true` leaves project and direction memory out of the prompt.
 - Writable tasks need `done_when` (up to 6 checkable results, shared with the Agent; ignored with `continues`). Read-only tasks need `goal`; a writable task's goal defaults to its title.
 - `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
 - `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
@@ -50,11 +51,14 @@
 
 ## Overlap, continuations and pieces
 
-- For overlap with live work use `task_scope`, then `agent_send` (this restarts `user_check`).
+{{if .TasksKernel}}Find tasks with `task_list(query?)` and check the matching ID with `task_get`. {{end}}For legacy to-dos, use `todo_get(id)` or `todo_list(query?)`, omitting `with_agents` when looking for unassigned items.
+
+- Use separate tasks for independent deliverables. For overlap or scope changes with a live Agent, use `task_scope`, then `agent_send` (this restarts `user_check`).
 - `distinct_from` (new tasks only) explains each conflicting open to-do (`todo_id` plus a nonblank `reason`, kept in the brief). It needs separate scope or independent validation; "not deployed yet" or new requirements do not count.
 - `continues` takes the original to-do id and needs `continues_why` (one-line replacement reason). It reuses the to-do and brief, stops prior Agents and reopens a closed to-do. After a scope change pass the exact `task_scope` `scope_revision`. Use `task_retry` for failed starts.
-- `todo_id` is the caller's open or failed-start to-do with no live Agent (use it for unassigned tasks); it must equal `continues` when both are set. Pass `todo_id` with a saved backend or container `operation_id`.
-- `part_of` names the parent request. `after` lists prerequisite pieces of that request.
+- Use `todo_id` for an open or failed-start task this conversation opened or supervises and that has no live Agent. It must equal `continues` when both are set. Pass `todo_id` with a saved backend or container `operation_id`. Preserve the existing task relationship after a scope or ownership refusal.
+{{if .PersonalTodos}}- For an owner-requested handoff from the personal checklist, call `personal_todo_delegate(id)` and check the returned `task_id` before planning on it. The checklist item keeps its own completion status.
+{{end}}- `part_of` names the parent request. For a legacy personal item, set it to the original to-do ID and leave that item open for owner review. `after` lists prerequisite pieces of the request.
 - `inbox_item`: an Inbox id, or `none` to skip. Omitted, a strong match is inferred outside continuations. It never files or replies.
 
 ## Workspaces

@@ -42,10 +42,19 @@ func TestWorkGuideStaticInstructions(t *testing.T) {
 				}
 				return
 			}
-			for _, want := range []string{
-				"Skip `persona-work` for these reads", "before delegation (`task_plan`), recording a review (`task_review`)",
-				"repository bindings or issue/PR links", "organizing conversations", "multi-step to-do edits", "granted scheduled round",
-			} {
+			triggers := []string{"Skip `persona-work` for these reads", "issue/PR links"}
+			if tc.space {
+				triggers = append(triggers, "before delegation (`task_plan`), recording a review (`task_review`)",
+					"repository bindings", "organizing conversations", "multi-step to-do edits", "granted scheduled round")
+			} else {
+				triggers = append(triggers, "Call exposed `task_plan` directly from its schema for routine single tasks",
+					"Use `persona-work` as needed", "multi-step work, splits, continuations", "cross-repo work, containers",
+					"repo bindings", "reviews or chat/Agent organization", "Granted rounds use inline plans")
+				if strings.Contains(tc.md, "Read `persona-work` before delegation") {
+					t.Error("routine delegation still requires a skill read")
+				}
+			}
+			for _, want := range triggers {
 				if !strings.Contains(tc.md, want) {
 					t.Errorf("skill trigger lacks %q", want)
 				}
