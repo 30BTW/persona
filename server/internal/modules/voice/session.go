@@ -162,6 +162,10 @@ type conversation struct {
 	stopAt time.Time
 
 	barge barge // the user's voice over the model's speech (gate.go, protocol 2)
+	// With TTS (gate.go "Barging in"): bargeFrom is when barge's stretch began; bargeHeld is when voice last came in a
+	// stretch held back from cutting the speech in its first ttsEchoSettle (zero: none); ttsRunAt is when the app began
+	// to play TTS speech with nothing of it left to play before.
+	bargeFrom, bargeHeld, ttsRunAt time.Time
 	// own is the user's own voice, clear of the model's speech, for the user-speech gate (gate.go).
 	own ownVoice
 	// cutAt: the energy rule cut the model off then (dropAudio); its reply to the user comes once they are quiet.

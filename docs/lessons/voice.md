@@ -254,7 +254,7 @@ The merged server work (#3501–#3505) driven as the App would, on one Mac, with
 - Found and fixed: a wait on the user listed `working` said "still working" (#5500), two-option questions read the last option twice (#5501), the voice context out of order and without the triggering request (#5506, fixed in #5560), captions without words (#5587).
   Filed: a message swallowed by Claude Code's one-off auto-mode dialog while the hub said 200 (#5504); `PERSONA_HOME` not applied to the assistant's directory, so this isolated hub's main chat ran in the machine's default `~/.persona/assistant` (#5505);
   a voice answer refused as `unprompted` when the model only called the tool and the user's caption came 4.2 s after they stopped, past `gateWait` (#5672); a late user caption splitting the model's line in two in the App (#5673, fixed: "A late caption in the middle of an answer").
-- Still needs a real phone: echo cancellation, the 0.5 s barge-in threshold against real room noise, audio routes, the iOS call bar.
+- Still needs a real phone: echo cancellation, the 0.5 s barge-in threshold against real room noise, audio routes, the iOS call bar. With external TTS the phone showed the threshold too low at the start of the speech: see "TTS speech cut off by its own echo".
 
 ## Late captions on replies that only call a tool (#5672, 2026-11-06)
 
@@ -640,3 +640,24 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
 - **A caller of a feature checks it.** A host feature that needs something newer of an extension reads the extension's
   `features` (here `ready`'s `meeting_duplex`) and says what is missing, instead of trusting the frame it sent to be
   understood: an older extension ignores fields it does not know, and the call looks healthy.
+
+## TTS speech cut off by its own echo (#28961, 2026-12-10)
+
+- **What happened.** On iPhone calls with external TTS on the loudspeaker (echo cancellation reported on), the hub logged
+  `the user cut in on the model (500ms of voice): TTS speech is dropped` while the user was listening. Neither a caption
+  of the user's nor a reply of the model's followed until the user spoke again, seconds later: the service had heard no
+  one. The clearest cuts hit the call's first TTS audio, within its first seconds; cuts later in a reply were followed by
+  the user's line, as a real interruption is (or a reaction to being cut off: the hub log alone cannot tell).
+- **Why.** With TTS the energy rule is the only fast cut (a text-only reply is over on the service long before its speech),
+  and it counted any 500 ms over `voiceRMS` and twice the noise floor. The floor did not help: it is the quietest frame
+  of each of the last six seconds, the room's level between words, which echo peaks clear easily (and it is 0, leaving
+  only the -40 dBFS bar, until six seconds of audio have come). The echo canceller had not settled on a voice it
+  had not heard yet, and the TTS audio came in bursts (a short first piece, the rest 2–3 s later) that the app gathers
+  before playing, so the speech, and its echo, started up to a few seconds after the hub sent it.
+- **What holds it now.** Voice beginning in the first `ttsEchoSettle` of the speech playing is held until the service
+  hears the user too (caption, next reply, its own interruption) or it lasts `bargeSettling`; `docs/assistant/voice.md` 4.5
+  rule 7 has the rule and its latency.
+- **Reading the log.** Each cut line now says how far into the speech it came (`6.2s into its speech`, `before its
+  audio`) and what confirmed it; a held stretch logs one line. A held line with no cut after it is echo or noise. Before
+  this the per-reply `tts audio` lines were the only clue: the reply's first audio reached the app at the line's time
+  minus its span, and a cut with no `cut off` line came after the bridge had finished (or before any audio).

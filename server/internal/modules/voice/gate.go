@@ -368,11 +368,29 @@ func meanSquare(pcm []byte) float64 {
 // stop (its reply begins 0.9 s after), before the 1.5 s pause that ends a drop otherwise and often before their
 // caption (lessons "Timeline"). Audio once they have been quiet replyAfterVoice, after a pause of cutGap in what came (the
 // rest of the dropped answer comes in one burst, 9–10 times faster than it plays), is that reply.
+//
+// With streaming TTS the rule stays armed while the speech plays (session_app.go cutIn), and the speech's own echo is
+// in the app's audio when the phone's echo canceller lets it through: it has not settled when playing starts, and the
+// voice comes in bursts (a short first piece, the rest seconds later) that the app gathers before playing, so it starts
+// up to a few seconds after the extension sent it (#28961). A stretch that begins in the first ttsEchoSettle after the
+// app began to play TTS speech (with nothing of it left to play before) therefore does not cut at bargeMin by itself:
+// it cuts once the service heard the user too (their caption, or the model's next reply, within bargeConfirm after
+// their voice; its own interruption, speech_started or response.incomplete, cuts at once as ever), or once it has gone
+// on for bargeSettling. A stretch that began before the speech played (the user still talking) or after
+// ttsEchoSettle cuts at bargeMin, as before.
 var (
 	bargeMin        = 500 * time.Millisecond
 	bargeGap        = 120 * time.Millisecond
 	replyAfterVoice = 700 * time.Millisecond
 	cutGap          = 400 * time.Millisecond
+	// ttsEchoSettle: the app's gathering (up to 3.5 s on iOS once a voice ran dry) and about 2 s for the echo canceller
+	// to settle on the voice, from when the extension sent the first of it.
+	ttsEchoSettle = 4 * time.Second
+	// bargeSettling: voice that long is the user talking, echo cancelled or not.
+	bargeSettling = 1500 * time.Millisecond
+	// bargeConfirm: the measured service begins its reply 0.9 s and captions the user 1.2–1.4 s after they stop
+	// (docs/lessons/voice.md "Timeline").
+	bargeConfirm = 2 * time.Second
 )
 
 // barge is the user's voice in the app's audio as the energy rule counts it: a stretch of it, by the audio's own
