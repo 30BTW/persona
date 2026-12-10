@@ -377,6 +377,7 @@ struct InboxTaskLinksTests {
             from: Data(#"{"machine_id":"mac-1","session_id":"leader-sess-9","title":"Leader","assistant":true,"manager":"mgr-work"}"#.utf8)
         )
         model.handle(.sessions(machineID: "mac-1", [loaded]), group: inHubKey.group)
+        model.landPendingSessions()
         #expect(model.session(inHubKey) != nil)
         InboxEventOpen.session(key, manager: true, owner: "mgr-work", model: model, push: nil)
         #expect(model.selectedTab == .assistant)
