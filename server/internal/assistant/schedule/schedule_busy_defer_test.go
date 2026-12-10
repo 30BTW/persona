@@ -35,6 +35,7 @@ type busyScheduleHost struct {
 	t      *testing.T
 	base   *platformtest.FakeBase
 	models *models.Component
+	store  platform.Store
 
 	mu     sync.Mutex
 	calls  []busyCallRecord
@@ -84,7 +85,12 @@ func newBusyScheduleHarness(t *testing.T, taskID string, sessions ...proto.Sessi
 func (h *busyScheduleHost) RunCtx() context.Context { return h.base.RunCtx() }
 
 // The host methods the schedule component calls on the platform base or the root seams.
-func (h *busyScheduleHost) Store() platform.Store              { return h.base.Store() }
+func (h *busyScheduleHost) Store() platform.Store {
+	if h.store != nil {
+		return h.store
+	}
+	return h.base.Store()
+}
 func (h *busyScheduleHost) Lang(ctx context.Context) i18n.Lang { return h.base.Lang(ctx) }
 func (h *busyScheduleHost) Location(ctx context.Context) *time.Location {
 	return h.base.Location(ctx)
@@ -859,4 +865,276 @@ func TestRunDuePrunesStaleBusyHoldsWhenDisabled(t *testing.T) {
 	if afterHeld != 0 || afterSince {
 		t.Fatalf("stale busy hold not pruned after disable: held=%d since=%v", afterHeld, afterSince)
 	}
+}
+
+// busyFaultStore wraps platform.Store to inject a one-shot write failure on DelayedWaitsKey.
+type busyFaultStore struct {
+	platform.Store
+	failNextWrite atomic.Bool
+	failedWrites  atomic.Int32
+}
+
+func (s *busyFaultStore) PutSetting(ctx context.Context, key string, val any) error {
+	if key == DelayedWaitsKey && s.failNextWrite.CompareAndSwap(true, false) {
+		s.failedWrites.Add(1)
+		return errors.New("injected delayed waits store failure")
+	}
+	return s.Store.PutSetting(ctx, key, val)
+}
+
+func (s *busyFaultStore) CompareSetting(ctx context.Context, key string, expected int64, val any) (bool, error) {
+	if key == DelayedWaitsKey && s.failNextWrite.CompareAndSwap(true, false) {
+		s.failedWrites.Add(1)
+		return false, errors.New("injected delayed waits CAS failure")
+	}
+	if cas, ok := s.Store.(scheduledrun.CASStore); ok {
+		return cas.CompareSetting(ctx, key, expected, val)
+	}
+	if err := s.Store.PutSetting(ctx, key, val); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Busy-deferred retries must revalidate live schedule state via scheduledDispatchDecision before dispatching,
+// so disabling, deleting, re-arming, or expiring a task while waiting drops or skips the stale occurrence (#29065).
+func TestBusyDeferredRetryRevalidatesLiveScheduleState(t *testing.T) {
+	idle := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle, State: proto.StateIdle}
+
+	t.Run("disabled_recurring_dropped", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "rt-busy-disable", Title: "Disabled while busy", Prompt: "ping", Repeat: RepeatInterval, EveryMinutes: 10,
+			Enabled: true, At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1",
+		}
+		c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
+		c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "busy dispatch released", func() bool {
+			w, ok := busyDispatchDoc(t, c, task.ID)
+			return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+		})
+
+		c.sched.Mu.Lock()
+		c.sched.Tasks[0].Enabled = false
+		c.sched.Mu.Unlock()
+		c.SessionsUpdated("mac", []proto.Session{idle})
+
+		waitForBusyCondition(t, 5*time.Second, "disabled busy wait removed", func() bool {
+			_, ok := busyDispatchDoc(t, c, task.ID)
+			return !ok
+		})
+		if got := h.sendCount(); got != 1 {
+			t.Fatalf("disabled recurring task dispatched on busy retry: got %d sends, want 1", got)
+		}
+		if runs := busyTaskRuns(c, task.ID); len(runs) != 0 {
+			t.Fatalf("disabled recurring task recorded unexpected runs: %+v", runs)
+		}
+	})
+
+	t.Run("deleted_task_dropped_without_alert", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "fu-busy-delete", Title: "Deleted while busy", Prompt: "ping", Repeat: RepeatOnce, Enabled: true,
+			At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
+		c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "busy dispatch released", func() bool {
+			w, ok := busyDispatchDoc(t, c, task.ID)
+			return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+		})
+
+		c.sched.Mu.Lock()
+		c.sched.Tasks = nil
+		c.sched.Mu.Unlock()
+		c.SessionsUpdated("mac", []proto.Session{idle})
+
+		waitForBusyCondition(t, 5*time.Second, "deleted task wait removed", func() bool {
+			_, ok := busyDispatchDoc(t, c, task.ID)
+			return !ok
+		})
+		if got := h.sendCount(); got != 1 {
+			t.Fatalf("deleted task dispatched on busy retry: got %d sends, want 1", got)
+		}
+		if got := h.pushCount(); got != 0 {
+			t.Fatalf("deleted task sent failure alert: got %d pushes, want 0", got)
+		}
+		if runs := busyTaskRuns(c, task.ID); len(runs) != 0 {
+			t.Fatalf("deleted task recorded unexpected runs: %+v", runs)
+		}
+	})
+
+	t.Run("rearmed_oneoff_dropped", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "fu-busy-rearm", Title: "Re-armed while busy", Prompt: "ping", Repeat: RepeatOnce, Enabled: true,
+			At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
+		c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "busy dispatch released", func() bool {
+			w, ok := busyDispatchDoc(t, c, task.ID)
+			return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+		})
+
+		c.sched.Mu.Lock()
+		c.sched.Tasks[0].Enabled = true
+		c.sched.Tasks[0].At = now.Add(2 * time.Hour)
+		c.sched.Mu.Unlock()
+		c.SessionsUpdated("mac", []proto.Session{idle})
+
+		waitForBusyCondition(t, 5*time.Second, "re-armed one-off wait removed", func() bool {
+			_, ok := busyDispatchDoc(t, c, task.ID)
+			return !ok
+		})
+		if got := h.sendCount(); got != 1 {
+			t.Fatalf("re-armed one-off dispatched stale occurrence: got %d sends, want 1", got)
+		}
+	})
+
+	t.Run("expired_until_records_skip", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "rt-busy-until", Title: "Expired while busy", Prompt: "ping", Repeat: RepeatInterval, EveryMinutes: 10,
+			Enabled: true, At: now.Add(-time.Minute), Until: now.Add(time.Hour), MachineID: "mac", SessionID: "chat-1",
+		}
+		c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
+		c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "busy dispatch released", func() bool {
+			w, ok := busyDispatchDoc(t, c, task.ID)
+			return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+		})
+
+		c.sched.Mu.Lock()
+		c.sched.Tasks[0].Until = now.Add(-time.Second)
+		c.sched.Mu.Unlock()
+		c.SessionsUpdated("mac", []proto.Session{idle})
+
+		waitForBusyCondition(t, 5*time.Second, "until-expired busy wait removed", func() bool {
+			_, ok := busyDispatchDoc(t, c, task.ID)
+			return !ok
+		})
+		if got := h.sendCount(); got != 1 {
+			t.Fatalf("expired recurring task dispatched on busy retry: got %d sends, want 1", got)
+		}
+		var skipped int
+		for _, r := range busyTaskRuns(c, task.ID) {
+			if r.Status == RunSkipped {
+				skipped++
+			}
+		}
+		if skipped != 1 {
+			t.Fatalf("expired recurring task recorded %d RunSkipped runs, want 1", skipped)
+		}
+	})
+}
+
+// Transient store write errors during busy release or busy-retry claim must recover via rearm/retry instead of
+// stranding the persisted wait (#29065).
+func TestBusyDeferredRetryRecoversFromTransientStoreErrors(t *testing.T) {
+	idle := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle, State: proto.StateIdle}
+
+	t.Run("transient_release_error_retries_and_delivers", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "fu-busy-rel-err", Title: "Release error", Prompt: "ping", Repeat: RepeatOnce, Enabled: true,
+			At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, base := newBusyScheduleHarness(t, task.ID, idle)
+		fs := &busyFaultStore{Store: base.Store()}
+		h.store = fs
+		c.sched.RecoveryWait = 15 * time.Millisecond
+		c.sched.RetryWait = 15 * time.Millisecond
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				// Fail the next DelayedWaitsKey write (the busy release) once.
+				fs.failNextWrite.Store(true)
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "redelivery after transient release failure", func() bool {
+			return fs.failedWrites.Load() == 1 && h.sendCount() == 2
+		})
+	})
+
+	t.Run("transient_claim_error_rearms_and_delivers", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		task := Task{
+			ID: "fu-busy-claim-err", Title: "Claim error", Prompt: "ping", Repeat: RepeatOnce, Enabled: true,
+			At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, base := newBusyScheduleHarness(t, task.ID, idle)
+		fs := &busyFaultStore{Store: base.Store()}
+		h.store = fs
+		c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+		c.sched.RecoveryWait = 15 * time.Millisecond
+		c.sched.RetryWait = 15 * time.Millisecond
+		c.sched.Tasks = []Task{task}
+		var attempts atomic.Int32
+		h.sendFn = func(busyCallRecord) error {
+			if attempts.Add(1) == 1 {
+				return busyRPCError("runner_still_running")
+			}
+			return nil
+		}
+
+		c.RunDue(t.Context(), now)
+		waitForBusyCondition(t, 5*time.Second, "busy dispatch released", func() bool {
+			w, ok := busyDispatchDoc(t, c, task.ID)
+			return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+		})
+
+		// Fail the next DelayedWaitsKey write (ClaimDelayedWait inside runBusyDeferredRetry) once, then wake.
+		fs.failNextWrite.Store(true)
+		c.SessionsUpdated("mac", []proto.Session{idle})
+
+		waitForBusyCondition(t, 5*time.Second, "redelivery after transient claim failure", func() bool {
+			return fs.failedWrites.Load() == 1 && h.sendCount() == 2
+		})
+	})
 }

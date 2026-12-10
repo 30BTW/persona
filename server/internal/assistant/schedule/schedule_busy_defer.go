@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -262,6 +263,20 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 	updated, ok, err := c.releaseBusyDispatchForRetry(ctx, w.ID, token, nextAt, busySince, attempts)
 	if err != nil {
 		c.host.Logf("release busy scheduled dispatch %s: %v", w.ID, err)
+		if !c.host.IsStopping() && c.host.RunCtx().Err() == nil {
+			retryWait := w
+			retryDispatch := *d
+			retryDispatch.BusySince = busySince
+			retryWait.Dispatch = &retryDispatch
+			time.AfterFunc(c.RecoveryDelay(), func() {
+				if c.host.IsStopping() || c.host.RunCtx().Err() != nil {
+					return
+				}
+				c.sched.startInflight()
+				defer c.sched.endInflight()
+				c.deferBusyScheduledDispatch(db.Background(c.host.RunCtx()), cur, retryWait, token, cause, machine, session)
+			})
+		}
 		return
 	}
 	if !ok {
@@ -272,7 +287,7 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 	c.sched.startInflight()
 	go func() {
 		defer c.sched.endInflight()
-		c.runBusyDeferredRetry(c.host.RunCtx(), updated, cur, key, wake)
+		c.runBusyDeferredRetry(c.host.RunCtx(), updated, key, wake)
 	}()
 }
 
@@ -302,10 +317,10 @@ func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token s
 	return updated, released, err
 }
 
-// runBusyDeferredRetry waits for the backoff deadline or the target's idle edge, claims the released wait, and runs
-// the same claimed-dispatch path again. A manager restart instead recovers the persisted unclaimed wait through
-// RestoreDelayedWaits.
-func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, cur Task, key [2]string, wake *busyWake) {
+// runBusyDeferredRetry waits for the backoff deadline or the target's idle edge, claims the released wait,
+// revalidates live schedule state via scheduledDispatchDecision, and runs, skips, or drops the occurrence.
+// A manager restart instead recovers the persisted unclaimed wait through RestoreDelayedWaits.
+func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, key [2]string, wake *busyWake) {
 	defer c.unregisterBusyWaiter(key, wake)
 	timer := time.NewTimer(time.Until(w.At))
 	defer timer.Stop()
@@ -327,13 +342,36 @@ func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, cur
 	}
 	claimed, ok, err := c.ClaimDelayedWait(ctx, w.ID, token, claimNow)
 	if err != nil {
-		c.host.Logf("claim busy retry %s: %v", w.ID, err)
+		if ctx.Err() != nil || c.host.IsStopping() {
+			return
+		}
+		c.rearmScheduledDispatch(ctx, w, err)
 		return
 	}
 	if !ok {
 		return
 	}
-	c.dispatchClaimedScheduledRun(cur, claimed, token, false)
+	plan, err := c.scheduledDispatchDecision(ctx, claimed, c.scheduleNow())
+	if err != nil {
+		c.releaseScheduledDispatch(ctx, claimed, token)
+		return
+	}
+	switch {
+	case plan.run:
+		c.dispatchClaimedScheduledRun(plan.task, claimed, token, true)
+	case plan.skip:
+		if err := c.recordScheduledDispatchSkip(ctx, plan.task, claimed, plan.skipReason, plan.skipEnded); err != nil {
+			c.releaseScheduledDispatch(ctx, claimed, token)
+			return
+		}
+		if err := c.CompleteDelayedWait(context.Background(), claimed.ID, token); err != nil {
+			c.host.Logf("finish skipped busy scheduled dispatch %s: %v", claimed.ID, err)
+		}
+	default:
+		if err := c.CompleteDelayedWait(context.Background(), claimed.ID, token); err != nil {
+			c.host.Logf("drop busy scheduled dispatch %s: %v", claimed.ID, err)
+		}
+	}
 }
 
 // settleBusyBudgetExhausted writes the terminal outcome for an occurrence that stayed busy beyond its budget and

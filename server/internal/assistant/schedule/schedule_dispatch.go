@@ -374,14 +374,14 @@ func (s *Component) dispatchClaimedScheduledRun(cur Task, w DelayedWait, token s
 }
 
 func (s *Component) releaseScheduledDispatch(ctx context.Context, w DelayedWait, token string) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.host.IsStopping() {
 		return
 	}
-	nextAt := DelayedWaitRetryAt()
+	nextAt := s.delayedWaitRetryAt()
 	released, err := s.releaseDelayedWait(ctx, w.ID, token, nextAt)
 	if err != nil {
 		s.logf("retain scheduled dispatch %s: %v", w.ID, err)
-		time.AfterFunc(DelayedWaitRecoveryDelay, func() { s.releaseScheduledDispatch(db.Background(s.host.RunCtx()), w, token) })
+		time.AfterFunc(s.RecoveryDelay(), func() { s.releaseScheduledDispatch(db.Background(s.host.RunCtx()), w, token) })
 		return
 	}
 	if released {
@@ -391,15 +391,15 @@ func (s *Component) releaseScheduledDispatch(ctx context.Context, w DelayedWait,
 }
 
 func (s *Component) rearmScheduledDispatch(ctx context.Context, w DelayedWait, why error) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.host.IsStopping() {
 		return
 	}
 	s.logf("scheduled dispatch %s: %v", w.ID, why)
-	nextAt := DelayedWaitRetryAt()
+	nextAt := s.delayedWaitRetryAt()
 	rescheduled, err := s.RescheduleDelayedWait(ctx, w, nextAt, false)
 	if err != nil {
 		s.logf("rearm scheduled dispatch %s: %v", w.ID, err)
-		time.AfterFunc(DelayedWaitRecoveryDelay, func() { s.rearmScheduledDispatch(db.Background(s.host.RunCtx()), w, why) })
+		time.AfterFunc(s.RecoveryDelay(), func() { s.rearmScheduledDispatch(db.Background(s.host.RunCtx()), w, why) })
 		return
 	}
 	if !rescheduled {
