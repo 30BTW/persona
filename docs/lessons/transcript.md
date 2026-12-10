@@ -398,7 +398,7 @@ A view that fetches once per id cannot recover when the store puts the same id b
 ## A whole-file read behind a request must not hold the file's lock, nor start over (2026-12-10, #28382)
 
 - The user input index (`items?user_inputs=1&meta_only=1`) needs every line before the parsed window
-  (`ensureColdInputStructure`). It ran under `File.mu` with the request's context. On a 1.75 GB, 158k-line live
+  (`ensureColdInputStructure`). It ran under `File.mu` with the request's context. On a 1.83 GB, 158k-line live
   transcript it took 2 min 39 s, and the hub cancels a node call at 29.5 s. Each cancelled request threw away what it had
   read, so the next one started from line 1 and the index never finished. Meanwhile every other read of the session
   (pages, catch-up, watch, info, the send path) queued behind the lock for up to 29.5 s. The page showed only its last few
