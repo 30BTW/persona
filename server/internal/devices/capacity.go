@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,10 +43,11 @@ func buildCapacitySnapshot(inv proto.GatewayAccounts, usage []proto.UsageAccount
 	for _, g := range inv.Accounts {
 		a := capacityAccount{stale: g.Stale}
 		cooling := g.CooldownUntil != nil && g.CooldownUntil.After(now)
+		disabled := strings.EqualFold(strings.TrimSpace(g.Status), "disabled")
 		// Schedulable is the gateway's own verdict; a disabled account is switched off on purpose and never takes
 		// work, and a cooldown still in the future is not over.
-		a.available = g.Schedulable && g.Status != "disabled" && !cooling
-		if !a.available {
+		a.available = g.Schedulable && !disabled && !cooling
+		if !a.available && !disabled {
 			switch {
 			case cooling:
 				t := *g.CooldownUntil

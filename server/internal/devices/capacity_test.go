@@ -216,3 +216,41 @@ func TestBuildCapacityIgnoresBalanceRows(t *testing.T) {
 		t.Fatalf("a balance-only provider is not scheduler capacity: %+v", bare.Providers)
 	}
 }
+
+// A disabled gateway account is switched off on purpose and never becomes schedulable on its own, so neither its
+// cached summary windows nor any cooldown timestamp may affect ProviderCapacity.EarliestRecovery (#29033).
+func TestBuildCapacityDisabledAccountsDoNotContributeRecovery(t *testing.T) {
+	now := time.Now().UTC()
+	disabledCool := now.Add(5 * time.Minute)
+	disabledReset := now.Add(10 * time.Minute)
+	exhaustedReset := now.Add(4 * time.Hour)
+
+	inv := proto.GatewayAccounts{Accounts: []proto.GatewayAccount{
+		gwAccount("codex", "exhausted", false, nil, false, gwWindow("five_hour", fp(1), exhaustedReset)),
+		gwAccount("codex", "disabled", false, nil, true, gwWindow("five_hour", fp(0.5), disabledReset)),
+		gwAccount("codex", " Disabled ", true, tp(disabledCool), false, gwWindow("five_hour", fp(0.2), disabledReset)),
+		gwAccount("claude", "disabled", false, tp(disabledCool), false, gwWindow("five_hour", fp(1), disabledReset)),
+		gwAccount("claude", "DISABLED", true, nil, false, gwWindow("five_hour", fp(0.8), disabledReset)),
+	}}
+	got := buildCapacitySnapshot(inv, nil, now)
+	byID := map[string]proto.ProviderCapacity{}
+	for _, p := range got.Providers {
+		byID[p.Provider] = p
+	}
+
+	codex := byID["codex"]
+	if codex.Accounts != 3 || codex.Available != 0 || !codex.Saturated() {
+		t.Fatalf("codex: %+v", codex)
+	}
+	if codex.EarliestRecovery == nil || !codex.EarliestRecovery.Equal(exhaustedReset) {
+		t.Fatalf("codex EarliestRecovery = %v, want exhausted reset %s (disabled accounts must not leak recovery)", codex.EarliestRecovery, exhaustedReset)
+	}
+
+	claude := byID["claude"]
+	if claude.Accounts != 2 || claude.Available != 0 || !claude.Saturated() {
+		t.Fatalf("claude: %+v", claude)
+	}
+	if claude.EarliestRecovery != nil {
+		t.Fatalf("disabled-only provider EarliestRecovery = %v, want nil", claude.EarliestRecovery)
+	}
+}
