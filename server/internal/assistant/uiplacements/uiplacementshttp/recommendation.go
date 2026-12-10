@@ -1,10 +1,12 @@
 package uiplacementshttp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -49,10 +51,21 @@ func publicRecommendation() assistantwire.UIPlacementRecommendation {
 	})
 }
 
-func privateRecommendation() assistantwire.UIPlacementRecommendation {
-	// The private region admits a per-assistant limit. Saved Prompt entry registration and draft actions arrive with
-	// the private Composer host. The layout record never contains a prompt's body or display name.
-	return recommendation([]assistantwire.UIPlacementBucket{{Scope: "global", RegionID: privateComposer}})
+func privateRecommendation(ctx context.Context, store Store) (assistantwire.UIPlacementRecommendation, error) {
+	ids, err := saved.PromptIDs(ctx, store)
+	if err != nil {
+		return assistantwire.UIPlacementRecommendation{}, err
+	}
+	entries := make([]assistantwire.UIPlacementEntry, len(ids))
+	for i, id := range ids {
+		// The namespace gives the composer one fixed action for the referenced prompt.
+		entries[i] = assistantwire.UIPlacementEntry{
+			ID:         assistantwire.UIPlacementID("saved-prompt/fill_draft/" + id),
+			Binding:    &assistantwire.UIPlacementBinding{Hosts: []string{"web"}},
+			Visibility: assistantwire.UIPlacementVisibilityMore,
+		}
+	}
+	return recommendation([]assistantwire.UIPlacementBucket{{Scope: "global", RegionID: privateComposer, Entries: entries}}), nil
 }
 
 func recommendation(baseline []assistantwire.UIPlacementBucket) assistantwire.UIPlacementRecommendation {

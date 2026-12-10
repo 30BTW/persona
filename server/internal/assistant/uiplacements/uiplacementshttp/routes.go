@@ -41,13 +41,12 @@ type handler struct {
 	publish       func(context.Context, assistantwire.UIPlacementInvalidation)
 	initialPublic func() []assistantwire.UIPlacementBucket
 	public        assistantwire.UIPlacementRecommendation
-	private       assistantwire.UIPlacementRecommendation
 }
 
 // Routes binds each exact resource to this Manager and its independently stored owner records.
 func Routes(bind func(string, http.HandlerFunc), manager string, store func() Store, publish func(context.Context, assistantwire.UIPlacementInvalidation), initialPublic func() []assistantwire.UIPlacementBucket) {
 	h := handler{manager: assistantwire.UIPlacementManagerID(manager), store: store, publish: publish,
-		initialPublic: initialPublic, public: publicRecommendation(), private: privateRecommendation()}
+		initialPublic: initialPublic, public: publicRecommendation()}
 	bind(assistantwire.RouteUIPlacementsGet, h.serve)
 	bind(assistantwire.RouteUIPlacementsPatch, h.serve)
 	bind(assistantwire.RoutePrivatePlacementsGet, h.serve)
@@ -64,18 +63,26 @@ func (h handler) serve(w http.ResponseWriter, r *http.Request) {
 		HubScope: r.Header.Get(assistantwire.UIPlacementHubHeader), ManagerID: h.manager,
 		Kind: assistantwire.UIPlacementOwnerKindHubPublic,
 	}
-	rec := h.public
 	if id := r.PathValue("id"); id != "" {
 		if id != h.manager.String() {
 			reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeOwnerMismatch})
 			return
 		}
-		owner.Kind, rec = assistantwire.UIPlacementOwnerKindAssistantPrivate, h.private
+		owner.Kind = assistantwire.UIPlacementOwnerKindAssistantPrivate
 	}
 	st := h.store()
 	if owner.HubScope == "" || st == nil {
 		unavailable(w)
 		return
+	}
+	rec := h.public
+	if owner.Kind == assistantwire.UIPlacementOwnerKindAssistantPrivate {
+		var err error
+		rec, err = privateRecommendation(r.Context(), st)
+		if err != nil {
+			unavailable(w)
+			return
+		}
 	}
 	if r.Method == http.MethodPatch {
 		h.patch(w, r, st, owner, rec)

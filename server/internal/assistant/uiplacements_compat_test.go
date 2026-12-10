@@ -184,9 +184,9 @@ func TestUIPlacementsLegacyFeedsFilterAtExport(t *testing.T) {
 		Dir: t.TempDir(), Pages: legacyPlaceSource{}, LegacyUIPlaces: legacyUIPlacementFeed,
 		Config: &extmgr.Config{}, Logf: testLogf(t),
 	})
-	ctx, cancel := context.WithCancel(t.Context())
+	runCtx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan error, 1)
-	go func() { stopped <- ext.Run(ctx) }()
+	go func() { stopped <- ext.Run(runCtx) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -195,7 +195,7 @@ func TestUIPlacementsLegacyFeedsFilterAtExport(t *testing.T) {
 			t.Error("extensions Manager did not stop")
 		}
 	})
-	ctx, timeout := context.WithTimeout(ctx, 5*time.Second)
+	ctx, timeout := context.WithTimeout(runCtx, 5*time.Second)
 	defer timeout()
 	for _, path := range []string{"/api/v1/extensions/-/ui", "/api/v1/plugins/-/ui"} {
 		r := httptest.NewRequest(http.MethodGet, path+"?pages_overview=1", nil).WithContext(ctx)
