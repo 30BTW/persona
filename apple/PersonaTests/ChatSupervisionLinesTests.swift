@@ -13,10 +13,11 @@ import Testing
         value.injected = Injected(kind: "system", state: "supervise", line: "Synthetic supervision", level: level)
         return value
     }
-    private func build(_ items: [Item], open: Set<String> = [], active: Bool = false, streaming: Bool = false) -> [ChatLine] {
+    private func build(_ items: [Item], open: Set<String> = [], active: Bool = false, streaming: Bool = false,
+                       collaborationRoles: Bool = false) -> [ChatLine] {
         let blocks = ChatStore.rebuild(items, settled: nil).blocks
         let live = active ? blocks.last.flatMap { if case .turn(let t) = $0 { t.id } else { nil } } : nil
-        return ChatLines(openWork: [], foldSupervision: true, openSupervision: open, active: active)
+        return ChatLines(openWork: [], collaborationRoles: collaborationRoles, foldSupervision: true, openSupervision: open, active: active)
             .build(blocks, live: live, streaming: streaming)
     }
     private func quiet(_ lines: [ChatLine]) -> ChatLine? {
@@ -27,6 +28,68 @@ import Testing
         var value = item(seq, text: "Checking synthetic evidence")
         value.narration = true
         return value
+    }
+
+    // Synthetic projection of the Phase 1 supervision prompt envelope.
+    private let review = """
+    📋 督办：你派出去的任务有 1 个要你处理
+    （这是 Persona 的督办消息，不是用户发的。请检查。）
+    <persona-supervision level="user" />
+    1. 任务「Review the garden guide」（todo_garden，signal=review+report，链接 https://example.com/todos/todo_garden，来源对话：「Garden notes」（garden-chat））：The draft is ready；在 Sample Mac session_id=sample-session
+       它说：The examples are checked.
+       它在问：Can we share it?
+       它给的证据：https://example.com/garden
+    """ // i18n-ignore: synthetic hub envelope
+
+    @Test func promotedSupervisionKeepsReplyAndLinksWithLabsOnAndOff() throws {
+        var trigger = input(level: "user")
+        trigger.text = review
+        var answer = item(2, text: "Would you like me to share the garden guide?")
+        answer.model = "claude-sonnet-4-6"
+        let legacy = build([trigger, answer])
+        let enabled = build([trigger, answer], collaborationRoles: true)
+        #expect(enabled.map(\.id) == legacy.map(\.id))
+        #expect(legacy.allSatisfy { $0.supervisionActivity == nil })
+        #expect(enabled.last?.holds(answer.id) == true)
+        let card = try #require(enabled.first?.supervisionActivity)
+        let task = try #require(card.tasks?.first)
+        #expect(card.status == .handled)
+        #expect(card.modelName == answer.model.map(replyModelName))
+        #expect(task.id == "todo_garden")
+        #expect(task.url?.absoluteString == "https://example.com/todos/todo_garden")
+        #expect(task.session == "sample-session" && task.machine == "Sample Mac")
+        #expect(task.originID == "garden-chat" && task.originTitle == "Garden notes")
+        #expect(task.sections.map(\.kind) == [.report, .question, .evidence])
+        #expect(task.sections.map(\.text).prefix(2) == ["The examples are checked.", "Can we share it?"])
+    }
+
+    @Test func quietOlderPromptFallsBackAndContinuesToRequireManualToolExpansion() throws {
+        var trigger = input()
+        trigger.text = "Older notification with https://example.com/detail"
+        var call = item(2, kind: .toolUse)
+        call.toolName = "Bash"
+        call.toolUseID = "synthetic-audit"
+        let items = [trigger, call]
+        let collapsed = build(items, active: true, collaborationRoles: true)
+        let header = try #require(quiet(collapsed))
+        #expect(header.supervisionActivity?.status == .processing)
+        #expect(header.supervisionActivity?.tasks == nil)
+        #expect(collapsed.count == 1)
+        let expanded = build(items, open: [header.id], active: true, collaborationRoles: true)
+        #expect(!expanded.contains { if case .supervisionInput = $0.content { true } else { false } })
+        #expect(expanded.contains { if case .work = $0.content { true } else { false } })
+        #expect(!expanded.contains { if case .workStep = $0.content { true } else { false } })
+    }
+
+    @Test func rejectsIncompleteOrExplicitlyUserAuthoredSupervisionFrames() {
+        let userSource = #"""
+        <persona-context kind="message-source" url="">
+        {"author":"user"}
+        </persona-context>
+        """#
+        #expect(SupervisionActivity.parse(userSource + "\n" + review) == nil)
+        let incomplete = review.replacingOccurrences(of: "1.", with: "2.")
+        #expect(SupervisionActivity.parse(incomplete) == nil)
     }
 
     @Test func quietRoundIsOneLineAndExpansionRestoresOriginalInputAndAnswer() {

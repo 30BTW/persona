@@ -109,6 +109,12 @@ nonisolated struct MessageSource: Hashable, Sendable {
         return result.found && result.source == nil
     }
 
+    /// The frame may predate persisted source metadata. When present, only supervision metadata permits parsing it.
+    static func permitsSupervisionFrame(_ text: String) -> Bool {
+        let result = metadata(text)
+        return !result.found || result.source?.isCollaborationRole == true
+    }
+
     static func strippingMetadata(_ text: String) -> String {
         strippedMemo(text) { raw in
             let blocks = HubNaming.findContextBlocks(raw)

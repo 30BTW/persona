@@ -59,10 +59,11 @@ import Observation
     func save(id: String, input: ModelRoleUpdate) async -> Bool {
         guard let catalog, Self.validID(id) else { return false }
         if input.makeDefault != nil {
-            guard catalog.supportsRoleDispatch, id != ModelRole.supervise else { return false }
+            guard catalog.supportsRoleDispatch, id != ModelRole.supervise,
+                  catalog.roles[id]?.isSystem(id: id) != true else { return false }
         }
         if let previousID = input.previousID, previousID != id {
-            guard let previous = catalog.roles[previousID], !previous.isBuiltIn(id: previousID),
+            guard let previous = catalog.roles[previousID], !previous.isBuiltIn(id: previousID), !previous.isSystem(id: previousID),
                   id != ModelRole.supervise, catalog.roles[id] == nil else { return false }
         } else if catalog.roles[id] == nil {
             guard id != ModelRole.supervise, catalog.canAdd else { return false }
@@ -71,7 +72,7 @@ import Observation
     }
 
     func delete(id: String, revision: Int64) async -> Bool {
-        guard Self.validID(id), let role = catalog?.roles[id], !role.isBuiltIn(id: id) else { return false }
+        guard Self.validID(id), let role = catalog?.roles[id], !role.isBuiltIn(id: id), !role.isSystem(id: id) else { return false }
         return await write(revision: revision) { try await $0.deleteModelRole(id, revision: revision) }
     }
 

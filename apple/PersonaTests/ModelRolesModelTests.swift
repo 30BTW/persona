@@ -64,6 +64,34 @@ struct ModelRolesModelTests {
         #expect(deletion.query["revision"] == "8")
     }
 
+    @Test func additiveRoleKindsUseTheWireValueAndKeepLegacySupervision() async throws {
+        let hub = FakeHub()
+        let model = ModelRolesModel { hub.client }
+        hub.on("GET", Self.path, json: #"""
+        {"revision":7,"effective_default_role":"review","roles":{
+          "review":{"role_kind":"worker","candidates":[{"launcher":"primary"},{"launcher":"backup"},{"launcher":"last"}]},
+          "automatic":{"role_kind":"system"},
+          "supervise":{"inherited":true},
+          "reserved":{"built_in":true},
+          "future":{"role_kind":"future_kind"},
+          "legacy":{"launcher":"older"}
+        }}
+        """#)
+        await model.load()
+        let catalog = try #require(model.catalog)
+        let systems = catalog.roles.filter { $0.value.isSystem(id: $0.key) }.keys.sorted()
+        #expect(systems == ["automatic", "reserved", "supervise"])
+        #expect(catalog.roles["future"]?.roleKind == .unknown)
+        #expect(catalog.roles["legacy"]?.roleKind == nil)
+        #expect(catalog.roles["review"]?.fallbacks.map(\.launcher) == ["backup", "last"])
+        var input = Self.update(7)
+        input.makeDefault = true
+        #expect(!(await model.save(id: "automatic", input: input)))
+        #expect(!(await model.delete(id: "automatic", revision: 7)))
+        #expect(!(await model.save(id: "renamed", input: Self.update(7, previousID: "automatic"))))
+        #expect(hub.requests.count == 1)
+    }
+
     @Test func roleWriteKeepsThePrimaryAndOrderedFallbacksAndUsesCatalogRevision() async throws {
         let hub = FakeHub()
         let model = ModelRolesModel { hub.client }

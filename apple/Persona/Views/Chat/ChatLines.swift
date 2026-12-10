@@ -306,6 +306,16 @@ struct ChatLines {
             } else {
                 var line = ChatLine.supervision(id: "sv-" + first.id, lines: trace, live: running, source: source)
                 if !running { line.backgroundSummary = Self.backgroundSummary(evidence, results: results, source: source) }
+                if collaborationRoles, source == nil, let input = trace.lazy.compactMap(\.supervisionActivity).first {
+                    let stopped = evidence.last(where: { $0.role == "assistant" || isTurnInterrupt($0) }).map {
+                        isTurnInterrupt($0) || APIErrorInfo.parse($0.text) != nil
+                    } ?? false
+                    line.supervisionActivity = SupervisionActivity(
+                        round: input, status: running ? .processing : stopped ? .stopped : .handled,
+                        modelName: Fmt.model(evidence.last(where: { $0.model != nil })?.model).map(replyModelName),
+                        summary: line.backgroundSummary
+                    )
+                }
                 out.append(line)
             }
         }
@@ -317,7 +327,9 @@ struct ChatLines {
             if case .turn(let turn) = block { isLive = turn.id == liveID }
             if case .turn(let turn) = block, turn.ordered.contains(where: \.isUserInput) {
                 flush()
-                if items.contains(where: { Injected.of($0)?.isSupervision == true }) {
+                if items.contains(where: {
+                    Injected.of($0)?.isSupervision == true || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
+                }) {
                     round = []
                 } else if foldBackground {
                     // A turn can hold several inputs (a message queued while it ran joins it): each input decides
@@ -459,7 +471,7 @@ struct ChatLines {
             case .row(let r):
                 if botmuxSession, botmuxMode == .decoded, case .assistant(let item) = r,
                    BotmuxDisplay.hidesSentinel(item.text, role: item.role, mode: botmuxMode) { continue }
-                if !SubagentDelivery.isWake(r) { out.append(.row(r)) }
+                if !SubagentDelivery.isWake(r) { out.append(inputActivity(r, live: false)) }
             case .turn(var t):
                 // Work a background task woke the agent for opens with that notice, where a message would be (a
                 // subagent's report that woke it is drawn under its call, so that one opens with the work).
@@ -498,7 +510,11 @@ struct ChatLines {
                         line.startsExchange = seg.user == nil
                         out.append(line)
                     }
-                    if let u = seg.user { out.append(.row(u)) }
+                    if let u = seg.user {
+                        out.append(inputActivity(u, live: live, replies: seg.rows,
+                                                 trailing: k == segments.count - 1 ? t.trailing : [],
+                                                 following: blocks.dropFirst(blockIndex + 1).first ?? following))
+                    }
                     let anchor = seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id
                     let needsAttention = latestReplyNeedsAttention && k == segments.count - 1
                         && blockIndex == blocks.count - 1 && following == nil
@@ -682,6 +698,19 @@ struct ChatLines {
         return out
     }
 
+    private func inputActivity(_ row: ChatRow, live: Bool, replies: [ChatRow] = [], trailing: [ChatRow] = [],
+                               following: ChatBlock? = nil) -> ChatLine {
+        var line = ChatLine.row(row)
+        guard collaborationRoles, case .user(let item) = row,
+              let source = MessageSource.of(item), source.isCollaborationRole else { return line }
+        let stopped = !live && (Self.interrupted(replies, trailing: trailing, following: following)
+            || APIErrorInfo.parse(replies.last(where: { $0.errorCandidate != nil })?.errorCandidate?.text) != nil)
+        let model = replies.reversed().lazy.flatMap(Self.transcriptItems).first { $0.model != nil }?.model
+        line.supervisionActivity = SupervisionActivity(item: item, status: live ? .processing : stopped ? .stopped : .handled,
+                                                       modelName: Fmt.model(model).map(replyModelName), sourceConversation: source.conversationID)
+        return line
+    }
+
     static func isRetry(_ line: ChatLine) -> Bool {
         guard case .row(.user(let i)) = line.content else { return false }
         let t = (i.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -699,7 +728,8 @@ struct ChatLines {
             if case .supervision(let id, let trace, _, let source) = line.content {
                 if openSupervision.contains(id) != openAllSupervision {
                     // A supervision round shows its raw input; a background round its source block (`hidesPrompt`).
-                    let raw = trace.map { child -> ChatLine in
+                    let raw = trace.compactMap { child -> ChatLine? in
+                        if let input = line.supervisionActivity, child.id == input.item.id { return nil }
                         if source == nil, case .row(.user(let item)) = child.content {
                             return .supervisionInput(item)
                         }

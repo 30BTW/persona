@@ -21511,6 +21511,226 @@
         }
       }
     },
+    "Agent asked a question [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent asked a question"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent からの質問"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 提出了问题"
+          }
+        }
+      }
+    },
+    "Agent couldn’t start [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent couldn’t start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent を起動できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 未能启动"
+          }
+        }
+      }
+    },
+    "Agent needs help [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent needs help"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent にサポートが必要"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 需要帮助"
+          }
+        }
+      }
+    },
+    "Agent report [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent report"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent からの報告"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 汇报"
+          }
+        }
+      }
+    },
+    "Agent sent an update [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent sent an update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent から進捗報告"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到 Agent 汇报"
+          }
+        }
+      }
+    },
+    "Agent started after a retry [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent started after a retry"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試行で Agent が起動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已在重试后启动"
+          }
+        }
+      }
+    },
+    "Agent stopped after a timeout [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent stopped after a timeout"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "時間切れで Agent が停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已因超时停止"
+          }
+        }
+      }
+    },
+    "Agent stopped before finishing [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent stopped before finishing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent が作業の途中で停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 停止时任务未完成"
+          }
+        }
+      }
+    },
+    "Agent stopped, result unconfirmed [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent stopped, result unconfirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent が停止、結果は未確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已停止，结果待确认"
+          }
+        }
+      }
+    },
+    "Agent was interrupted [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent was interrupted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent の作業が中断"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 工作被中断"
+          }
+        }
+      }
+    },
     "All Your Pages [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -21530,6 +21750,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "你的所有网页"
+          }
+        }
+      }
+    },
+    "All agents stopped [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All agents stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべての Agent が停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 Agent 都已停止"
           }
         }
       }
@@ -44249,6 +44491,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "你在 Persona 中修改"
+          }
+        }
+      }
+    },
+    "Check %lld tasks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check %lld tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件の進捗を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "督办 · %lld 个任务"
+          }
+        }
+      }
+    },
+    "Check progress [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查任务进度"
           }
         }
       }
@@ -76150,6 +76436,28 @@
       },
       "extractionState": "manual"
     },
+    "Decision received while on hold [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decision received while on hold"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留中に決定を受信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停期间收到决定"
+          }
+        }
+      }
+    },
     "Delete [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -83888,6 +84196,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "関連候補を除外しました"
+          }
+        }
+      }
+    },
+    "Dispatch roles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatch roles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "派遣ロール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "派发角色"
           }
         }
       }
@@ -92341,6 +92671,50 @@
       },
       "extractionState": "manual"
     },
+    "Estimated check-in reached (%lld min)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated check-in reached (%lld min)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗確認の目安に到達（%lld 分）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到达预计检查时间（%lld 分钟）"
+          }
+        }
+      }
+    },
+    "Estimated check-in reached [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated check-in reached"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗確認の目安に到達"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到达预计检查时间"
+          }
+        }
+      }
+    },
     "Evening": {
       "extractionState": "manual",
       "localizations": {
@@ -93499,6 +93873,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部，包括聊天记录"
+          }
+        }
+      }
+    },
+    "Evidence [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evidence"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認資料"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "证据"
           }
         }
       }
@@ -95715,6 +96111,50 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Fallback choices (%lld)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fallback choices (%lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予備の設定（%lld）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备选方案（%lld）"
+          }
+        }
+      }
+    },
+    "Fallbacks: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fallbacks: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代替候補：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备选：%@"
+          }
+        }
+      }
     },
     "Fetch commit": {
       "localizations": {
@@ -104605,6 +105045,28 @@
         }
       }
     },
+    "Handled [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已处理"
+          }
+        }
+      }
+    },
     "Health is switched off.": {
       "comment": "Shown on the Health place when the Health module is off",
       "localizations": {
@@ -112367,6 +112829,28 @@
         }
       }
     },
+    "Inherit main chat settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inherit main chat settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインチャットの設定を継承"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继承主对话设置"
+          }
+        }
+      }
+    },
     "Inherited": {
       "localizations": {
         "en": {
@@ -112412,6 +112896,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Inherits main chat settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inherits main chat settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインチャットを継承"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继承主对话"
+          }
+        }
+      }
     },
     "Ink": {
       "comment": "Terminal color theme name",
@@ -120634,6 +121140,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "最終一致：%@"
+          }
+        }
+      }
+    },
+    "Last message from the Agent [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last message from the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent の最後のメッセージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 最后一条消息"
           }
         }
       }
@@ -134813,6 +135341,50 @@
         }
       }
     },
+    "New message about this task [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New message about this task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクに関する新着メッセージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到与任务有关的新消息"
+          }
+        }
+      }
+    },
+    "No Agent is working on this [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Agent is working on this"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中の Agent がいません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前没有 Agent 在处理"
+          }
+        }
+      }
+    },
     "No open task matches [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -134832,6 +135404,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有匹配的进行中任务"
+          }
+        }
+      }
+    },
+    "No progress [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗なし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务无进展"
+          }
+        }
+      }
+    },
+    "No recent progress [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しばらく進捗なし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期没有进展"
           }
         }
       }
@@ -134900,6 +135516,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "待开始"
+          }
+        }
+      }
+    },
+    "Open session [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open session"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看会话"
           }
         }
       }
@@ -134974,6 +135612,28 @@
         }
       }
     },
+    "Past the agreed time [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Past the agreed time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予定時刻を超過"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已超过约定时间"
+          }
+        }
+      }
+    },
     "Paste HTML [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135016,6 +135676,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "粘贴或输入网页的 HTML"
+          }
+        }
+      }
+    },
+    "Persona starts these roles automatically in the conversation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona starts these roles automatically in the conversation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムイベントに応じて会話内で自動的に実行されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统事件会在对话中自动触发这些角色。"
+          }
+        }
+      }
+    },
+    "Persona starts this role automatically when it needs to check work in this conversation. To assign a task, choose a dispatch role.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona starts this role automatically when it needs to check work in this conversation. To assign a task, choose a dispatch role."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話で作業の確認が必要になると、Persona がこのロールを自動で実行します。作業の依頼には派遣ロールを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 会在对话中自动触发此角色进行督办。派发任务时请选择派发角色。"
+          }
+        }
+      }
+    },
+    "Persona tries the fallbacks in order if the primary setup is unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona tries the fallbacks in order if the primary setup is unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインの設定が使えない場合、Persona は代替の設定を上から順に試します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主配置不可用时，Persona 会按顺序尝试备选配置。"
+          }
+        }
+      }
+    },
+    "Persona uses the default role when you send work without choosing a role.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona uses the default role when you send work without choosing a role."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "役割を選ばずに作業を依頼すると、Persona は既定の役割を使います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "派发任务时如果未选择角色，Persona 会使用默认角色。"
+          }
+        }
+      }
+    },
+    "Primary setup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primary setup"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主配置"
+          }
+        }
+      }
+    },
+    "Processing [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理中"
           }
         }
       }
@@ -135089,6 +135881,72 @@
         }
       }
     },
+    "Pull request has a merge conflict [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull request has a merge conflict"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プルリクエストにマージの競合あり"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取请求存在合并冲突"
+          }
+        }
+      }
+    },
+    "Pull request merged [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull request merged"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プルリクエストがマージされました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取请求已合并"
+          }
+        }
+      }
+    },
+    "Pull request updated [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull request updated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プルリクエストが更新されました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取请求有更新"
+          }
+        }
+      }
+    },
     "Questions, decisions, and approvals still need individual attention.": {
       "extractionState": "manual",
       "localizations": {
@@ -135108,6 +135966,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "问题、决策和审批仍需逐项处理。"
+          }
+        }
+      }
+    },
+    "Ready for review [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready for review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レビュー待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待验收"
+          }
+        }
+      }
+    },
+    "Ready to start [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始できます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以开始"
           }
         }
       }
@@ -135250,6 +136152,50 @@
         }
       }
     },
+    "Review “%@” [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review “%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复核「%@」"
+          }
+        }
+      }
+    },
+    "Scheduled check [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled check"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期チェック"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时检查"
+          }
+        }
+      }
+    },
     "Search Tasks by Title [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -135316,6 +136262,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他事项"
+          }
+        }
+      }
+    },
+    "Source conversation [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source conversation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の会話"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源对话"
           }
         }
       }
@@ -135388,6 +136356,50 @@
         }
       }
     },
+    "Still waiting for review [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still waiting for review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引き続きレビュー待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍在等待验收"
+          }
+        }
+      }
+    },
+    "Stopped [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理を停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理已停止"
+          }
+        }
+      }
+    },
     "Summary [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135411,6 +136423,50 @@
         }
       }
     },
+    "Supervision [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supervision"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗チェック"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "督办巡检"
+          }
+        }
+      }
+    },
+    "System roles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System roles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムロール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统角色"
+          }
+        }
+      }
+    },
     "Task [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -135430,6 +136486,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务"
+          }
+        }
+      }
+    },
+    "Task update [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクの更新"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务动态"
+          }
+        }
+      }
+    },
+    "Tasks still on hold [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks still on hold"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引き続き保留中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务仍在暂停"
           }
         }
       }
@@ -135590,6 +136690,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "你选的任务完成后，这个任务才会开始。"
+          }
+        }
+      }
+    },
+    "Time to check a task on hold [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time to check a task on hold"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留中のタスクを確認する時期"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到了检查暂停任务的时间"
           }
         }
       }
@@ -135766,6 +136888,50 @@
         }
       }
     },
+    "Waiting for an answer [Supervision Activity]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for an answer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待答复"
+          }
+        }
+      }
+    },
+    "Waiting for an answer [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for an answer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待答复"
+          }
+        }
+      }
+    },
     "Waiting on a prerequisite [Task Handoff]": {
       "extractionState": "manual",
       "localizations": {
@@ -135877,6 +137043,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "由你标为完成"
+          }
+        }
+      }
+    },
+    "You replied to the Agent [Supervision Trigger]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You replied to the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent に返信済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已回复 Agent"
           }
         }
       }

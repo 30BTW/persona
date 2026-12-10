@@ -121,7 +121,8 @@ struct MentionMenuTests {
           "audit":{"description":"Review a document"},
           "review":{"description":"Check changes before sharing"},
           "review-quick":{"description":" ","model":"suggested-model","effective_resolved":{"model_name":"Configured model"}},
-          "supervise":{"built_in":true,"description":"Watch for progress"}
+          "supervise":{"built_in":true,"description":"Watch for progress"},
+          "system-review":{"role_kind":"system","description":"Review in the background"}
         }}
         """#.utf8))
 
@@ -129,7 +130,7 @@ struct MentionMenuTests {
                                     sessions: [], except: nil, roles: catalog.roles)
         #expect(rows.map(\.name) == ["@review", "@review-quick", "@audit", "review.txt"])
         #expect(rows.map(\.detail).prefix(3) == ["Check changes before sharing", "Configured model", "Review a document"])
-        #expect(MentionRows.roles(catalog.roles, query: "").contains { $0.kind == .role(handle: "supervise") })
+        #expect(MentionRows.roles(catalog.roles, query: "").map(\.name) == ["@audit", "@review", "@review-quick"])
         #expect(MentionRows.roles(catalog.roles, query: "configured").isEmpty)
 
         let token = try #require(MentionToken.at("see @rev now", caret: 8))

@@ -288,8 +288,9 @@ private struct CompactHandoffActions: View {
         if mode == .engine { return engines.map { Choice(id: $0.name, title: $0.title) } }
         guard allowsRoles else { return [] }
         let roles = model.modelRoles.catalog?.roles ?? [:]
-        return roles.keys.sorted().map { id in
-            let name = roles[id]?.displayName.nonEmpty
+        return roles.sorted { $0.key < $1.key }.compactMap { id, role in
+            guard !role.isSystem(id: id) else { return nil }
+            let name = role.displayName.nonEmpty
             let title = name.map { "@\(id) · \($0)" } ?? "@\(id)"
             return Choice(id: id, title: title)
         }

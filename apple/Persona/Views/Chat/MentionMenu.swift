@@ -96,7 +96,7 @@ nonisolated enum MentionRows {
         var prefixes: [MentionRow] = []
         var handles: [MentionRow] = []
         var descriptions: [MentionRow] = []
-        for (handle, role) in roles.sorted(by: { $0.key < $1.key }) {
+        for (handle, role) in roles.sorted(by: { $0.key < $1.key }) where !role.isSystem(id: handle) {
             let purpose = role.description.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolved = role.effectiveResolved
             let detail = [purpose, resolved?.modelName, resolved?.model, role.model, resolved?.providerName]

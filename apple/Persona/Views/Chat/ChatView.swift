@@ -1832,20 +1832,28 @@ struct ChatView: View {
     @ViewBuilder private func lineView(_ line: ChatLine) -> some View {
         switch line.content {
         case .supervision(let id, _, let live, let source):
-            SupervisionRecordLine(live: live, open: openSupervision.contains(id) != Self.debugOpenSupervision,
-                                  source: source, summary: line.backgroundSummary) {
-                Haptics.tap()
-                toggleInPlace(pin, id, animation: Theme.Motion.state, closing: openSupervision.contains(id) != Self.debugOpenSupervision) {
-                    if openSupervision.contains(id) { openSupervision.remove(id) } else { openSupervision.insert(id) }
+            if let activity = line.supervisionActivity {
+                SupervisionActivityCard(activity: activity, parent: shownKey, pinKey: id,
+                                        expanded: isSupervisionOpen(id)) {
+                    toggleInPlace(pin, id, animation: Theme.Motion.state, closing: isSupervisionOpen(id)) { flipSupervision(id) }
                 }
+            } else {
+                SupervisionRecordLine(live: live, open: isSupervisionOpen(id), source: source, summary: line.backgroundSummary) {
+                    Haptics.tap()
+                    toggleInPlace(pin, id, animation: Theme.Motion.state, closing: isSupervisionOpen(id)) { flipSupervision(id) }
+                }
+                .chatPinned(id)
             }
-            .chatPinned(id)
         case .supervisionInput(let item):
             SupervisionInputLine(item: item)
         case .collaboration(let collaboration):
             CollaborationRoleLine(collaboration: collaboration, parent: shownKey, pinKey: line.id)
         case .row(let r):
-            if r.errorCandidate != nil, let card = turnErrorCard(line, raw: r.errorCandidate?.text) {
+            if let activity = line.supervisionActivity {
+                SupervisionActivityCard(activity: activity, parent: shownKey, pinKey: "source-" + line.id)
+                    .messageActionBar(id: activity.item.id, text: activity.rawText, isUser: false, date: activity.item.ts,
+                                      from: MessageSource(kind: "supervision").displayLabel, starItem: activity.item)
+            } else if r.errorCandidate != nil, let card = turnErrorCard(line, raw: r.errorCandidate?.text) {
                 card
             } else if minimalReplies, case .assistant = r {
                 rowView(r, isLatest: false, live: true)
@@ -8891,6 +8899,7 @@ struct ChatLine: Identifiable {
     /// block shows the one-line notice, never the prompt (`ChatLines.hidesPrompt`).
     var hidesPrompt = false
     var backgroundSummary: String?
+    var supervisionActivity: SupervisionActivity?
     /// Friendly names computed by the model-change factory, never by a row's body.
     var modelNames: (from: String, to: String)?
     /// An upstream refusal's reason on a model-change divider whose switch the refusal's fallback names (#24333).

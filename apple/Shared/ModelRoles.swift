@@ -44,6 +44,10 @@ nonisolated struct ModelExecutionCandidate: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ModelRole: Decodable, Hashable, Sendable {
+    enum Kind: String, Hashable, Sendable {
+        case worker, system, unknown
+    }
+
     static let supervise = "supervise"
     static let customLimit = 12
 
@@ -54,6 +58,7 @@ nonisolated struct ModelRole: Decodable, Hashable, Sendable {
     var fallbacks: [ModelExecutionCandidate]
     var aliases: [String]
     var builtIn: Bool
+    var roleKind: Kind?
     var inherited: Bool
     var effectiveResolved: ResolvedBinding?
 
@@ -66,6 +71,7 @@ nonisolated struct ModelRole: Decodable, Hashable, Sendable {
         case description, prompt, candidates, aliases, inherited
         case displayName = "display_name"
         case builtIn = "built_in"
+        case roleKind = "role_kind"
         case effectiveResolved = "effective_resolved"
     }
 
@@ -79,11 +85,21 @@ nonisolated struct ModelRole: Decodable, Hashable, Sendable {
         fallbacks = Array(candidates.dropFirst())
         aliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
         builtIn = try c.decodeIfPresent(Bool.self, forKey: .builtIn) ?? false
+        roleKind = try c.decodeIfPresent(String.self, forKey: .roleKind).map { Kind(rawValue: $0) ?? .unknown }
         inherited = try c.decodeIfPresent(Bool.self, forKey: .inherited) ?? false
         effectiveResolved = try c.decodeIfPresent(ResolvedBinding.self, forKey: .effectiveResolved)
     }
 
     func isBuiltIn(id: String) -> Bool { builtIn || id == Self.supervise }
+
+    /// Older hubs identify system roles through the built-in bit or the reserved supervision handle.
+    func isSystem(id: String) -> Bool {
+        switch roleKind {
+        case .system: true
+        case .worker: false
+        case .unknown, nil: isBuiltIn(id: id)
+        }
+    }
 }
 
 nonisolated struct ModelRoles: Decodable, Hashable, Sendable {
@@ -102,7 +118,7 @@ nonisolated struct ModelRoles: Decodable, Hashable, Sendable {
     var supportsRoleDispatch: Bool { effectiveDefaultRole != nil }
 
     var canAdd: Bool {
-        roles.filter { !$0.value.isBuiltIn(id: $0.key) }.count < ModelRole.customLimit
+        roles.filter { !$0.value.isSystem(id: $0.key) }.count < ModelRole.customLimit
     }
 }
 
