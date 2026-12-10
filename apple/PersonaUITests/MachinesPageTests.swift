@@ -178,7 +178,7 @@ final class MachinesPageTests: XCTestCase {
         app.swipeUp()
         sleep(1)
         XCTAssertTrue(app.staticTexts["AMD EPYC 9354 32-Core Processor"].waitForExistence(timeout: 5), "no system facts")
-        XCTAssertTrue(anything(app, "ssh").exists || anything(app, "hub 所在机器").exists, "how the hub reaches it")
+        XCTAssertTrue(anything(app, "ssh").exists || anything(app, "运行 Persona 服务器的电脑").exists, "how the hub reaches it")
         shot("detail-system")
 
         // Back up: the agent opens its chat on top.
