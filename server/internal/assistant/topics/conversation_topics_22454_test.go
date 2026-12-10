@@ -1,6 +1,6 @@
 //go:build !assistant_shard || assistant_conversation
 
-package assistant
+package topics
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/topics"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,7 +20,7 @@ import (
 // conversationTopics22454Store is an in-memory conversationTopicStore that records every write and the context it
 // was called with, so the #22454 regressions can run without Postgres.
 type conversationTopics22454Store struct {
-	logicalConversationStore
+	ports.LogicalConversationStore
 
 	mu            sync.Mutex
 	logical       *db.LogicalConversation
@@ -133,9 +133,9 @@ func (f *conversationTopics22454Store) MarkAssistantConversationTopicsStale(ctx 
 }
 
 type conversationTopics22454Harness struct {
-	s             *Service
+	s             *Component
 	store         *conversationTopics22454Store
-	model         *conversationTopicIntegrationModel
+	model         *conversationTopicIntegrationModelTP1
 	key           db.AssistantConversationTopicKey
 	logical       *db.LogicalConversation
 	capturedDelay time.Duration
@@ -143,21 +143,21 @@ type conversationTopics22454Harness struct {
 
 func newConversationTopics22454Harness(t *testing.T) *conversationTopics22454Harness {
 	t.Helper()
-	hub := newFakeHub().withMachine()
-	runtime := &historyRuntime{
+	hub := newTP1Host(t).withMachine()
+	runtime := &historyRuntimeTP1{
 		history: "h1",
 		items: []proto.Item{
 			{ID: "item-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Choose the release date"},
 			{ID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Confirm the release owner"},
 		},
 	}
-	hub.answerNode(DeviceSessionItems, runtime.page)
-	s := newStorelessService(t, hub)
+	hub.answerNode(assistantwire.DeviceSessionItems, runtime.page)
+	s := newStorelessServiceTP1(t, hub)
 
 	fixedNow := conversationTopicTestAt
-	s.topics().WorkersState().Now = func() time.Time { return fixedNow }
-	model := &conversationTopicIntegrationModel{}
-	s.topics().SetJSONModel(model)
+	s.conversationTopicWorkers.Now = func() time.Time { return fixedNow }
+	model := &conversationTopicIntegrationModelTP1{}
+	s.conversationTopicJSON = model
 	// Build the logical conversation from wire JSON (the same seam the existing topic model-wire tests use) so the
 	// test does not construct the strict conversationlog.Segment value by literal.
 	var logical db.LogicalConversation
@@ -168,19 +168,19 @@ func newConversationTopics22454Harness(t *testing.T) *conversationTopics22454Har
 	key := db.AssistantConversationTopicKey{MachineID: "server", Space: "", LogicalConversationID: "side-chat"}
 	h := &conversationTopics22454Harness{s: s, store: store, model: model, key: key, logical: &logical}
 	// Capture the scheduled delay without running a real timer or enqueuing another job.
-	s.topics().WorkersState().After = func(d time.Duration, _ func()) *time.Timer {
+	s.conversationTopicWorkers.After = func(d time.Duration, _ func()) *time.Timer {
 		h.capturedDelay = d
 		return nil
 	}
 	return h
 }
 
-func (h *conversationTopics22454Harness) resolved() topics.ConversationTopicResolved {
-	return topics.ConversationTopicResolved{Key: h.key, Logical: h.logical, Store: h.store}
+func (h *conversationTopics22454Harness) resolved() ConversationTopicResolved {
+	return ConversationTopicResolved{Key: h.key, Logical: h.logical, Store: h.store}
 }
 
-func (h *conversationTopics22454Harness) book() *topics.ConversationTopicWorkerBook {
-	return h.s.topics().WorkersState()
+func (h *conversationTopics22454Harness) book() *ConversationTopicWorkerBook {
+	return &h.s.conversationTopicWorkers
 }
 
 // TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard covers Fix A: a gate PausedError is a
@@ -192,7 +192,7 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 		pauseUntil := conversationTopicTestAt.Add(2 * time.Minute)
 		h.model.errs = []error{&ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonBusy, Until: pauseUntil}}}
 
-		continued, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false)
+		continued, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false)
 		if err != nil {
 			t.Fatalf("paused deferral returned an error: %v", err)
 		}
@@ -209,7 +209,7 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 			t.Fatalf("retry delay = %s, want %s", h.capturedDelay, 2*time.Minute)
 		}
 		h.book().Mu.Lock()
-		entry := h.book().Backoff[topics.JobKey(h.key)]
+		entry := h.book().Backoff[conversationTopicJobKey(h.key)]
 		h.book().Mu.Unlock()
 		if !entry.Transient || entry.Failures != 1 || !entry.Until.Equal(pauseUntil) {
 			t.Fatalf("transient backoff entry = %+v, want transient failures=1 until=%v", entry, pauseUntil)
@@ -229,7 +229,7 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 		quotaUntil := conversationTopicTestAt.Add(30 * time.Minute)
 		h.model.errs = []error{&ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonQuota, Until: quotaUntil}}}
 
-		if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false); err != nil {
+		if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false); err != nil {
 			t.Fatalf("paused deferral returned an error: %v", err)
 		}
 		if h.store.applyCalls != 0 {
@@ -246,7 +246,7 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 			t.Fatalf("quota pause delay = %s, want full %s", h.capturedDelay, 30*time.Minute)
 		}
 		h.book().Mu.Lock()
-		entry := h.book().Backoff[topics.JobKey(h.key)]
+		entry := h.book().Backoff[conversationTopicJobKey(h.key)]
 		h.book().Mu.Unlock()
 		if !entry.Until.Equal(quotaUntil) {
 			t.Fatalf("quota backoff until = %v, want %v", entry.Until, quotaUntil)
@@ -255,26 +255,26 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 
 	t.Run("pause after exhausted history-not-ready retries gets its own fresh retry budget", func(t *testing.T) {
 		h := newConversationTopics22454Harness(t)
-		sig := topics.FailureSignature(h.resolved(), nil)
-		for i := 0; i < topics.NotReadyMaxRetries; i++ {
-			h.s.topics().RecordTransient(h.key, sig)
+		sig := conversationTopicFailureSignature(h.resolved(), nil)
+		for i := 0; i < conversationTopicNotReadyMaxRetries; i++ {
+			h.s.conversationTopicsRecordTransient(h.key, sig)
 		}
 		// Simulate the fifth scheduled retry firing (timer clears entry.until while keeping failures=5).
 		h.book().Mu.Lock()
-		entryBefore := h.book().Backoff[topics.JobKey(h.key)]
+		entryBefore := h.book().Backoff[conversationTopicJobKey(h.key)]
 		entryBefore.Until = time.Time{}
-		h.book().Backoff[topics.JobKey(h.key)] = entryBefore
+		h.book().Backoff[conversationTopicJobKey(h.key)] = entryBefore
 		h.book().Mu.Unlock()
 		quotaUntil := conversationTopicTestAt.Add(30 * time.Minute)
 		h.model.errs = []error{&ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonQuota, Until: quotaUntil}}}
-		if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false); err != nil {
+		if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false); err != nil {
 			t.Fatalf("paused deferral after history-not-ready returned error: %v", err)
 		}
 		if h.capturedDelay != 30*time.Minute {
 			t.Fatalf("retry delay after history-not-ready = %s, want %s", h.capturedDelay, 30*time.Minute)
 		}
 		h.book().Mu.Lock()
-		entry := h.book().Backoff[topics.JobKey(h.key)]
+		entry := h.book().Backoff[conversationTopicJobKey(h.key)]
 		h.book().Mu.Unlock()
 		if !entry.Transient || !entry.Paused || entry.Failures != 1 || !entry.Until.Equal(quotaUntil) {
 			t.Fatalf("paused backoff entry = %+v, want transient=true paused=true failures=1 until=%v", entry, quotaUntil)
@@ -284,11 +284,11 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 	t.Run("extreme pause Until is capped at conversationTopicPausedBackoffMax", func(t *testing.T) {
 		h := newConversationTopics22454Harness(t)
 		h.model.errs = []error{&ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonQuota, Until: conversationTopicTestAt.Add(48 * time.Hour)}}}
-		if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false); err != nil {
+		if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false); err != nil {
 			t.Fatalf("paused deferral returned an error: %v", err)
 		}
-		if h.capturedDelay != topics.PausedBackoffMax {
-			t.Fatalf("extreme pause delay = %s, want capped %s", h.capturedDelay, topics.PausedBackoffMax)
+		if h.capturedDelay != conversationTopicPausedBackoffMax {
+			t.Fatalf("extreme pause delay = %s, want capped %s", h.capturedDelay, conversationTopicPausedBackoffMax)
 		}
 	})
 
@@ -297,14 +297,14 @@ func TestConversationTopics22454PausedErrorDefersRetryAndNeverWritesBoard(t *tes
 		// limit.go's notSent() returns a busy PausedError with Until=now when a request gave up waiting for a slot.
 		h.model.errs = []error{&ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonBusy, Until: conversationTopicTestAt}}}
 
-		if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false); err != nil {
+		if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false); err != nil {
 			t.Fatalf("gate pause deferral returned an error: %v", err)
 		}
 		if h.store.applyCalls != 0 {
 			t.Fatalf("gate admit timeout committed a failure board: %d apply calls", h.store.applyCalls)
 		}
-		if h.capturedDelay != topics.NotReadyBackoffBase {
-			t.Fatalf("gate pause delay = %s, want base %s", h.capturedDelay, topics.NotReadyBackoffBase)
+		if h.capturedDelay != conversationTopicNotReadyBackoffBase {
+			t.Fatalf("gate pause delay = %s, want base %s", h.capturedDelay, conversationTopicNotReadyBackoffBase)
 		}
 	})
 }
@@ -316,12 +316,12 @@ func TestConversationTopics22454ExpiredFailureContextPersistsErrorBoard(t *testi
 	h := newConversationTopics22454Harness(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	h.model.fn = func(ai.Request) (topics.ConversationTopicModelResult, error) {
+	h.model.fn = func(ai.Request) (ConversationTopicModelResult, error) {
 		<-ctx.Done()
-		return topics.ConversationTopicModelResult{}, context.DeadlineExceeded
+		return ConversationTopicModelResult{}, context.DeadlineExceeded
 	}
 
-	continued, err := h.s.topics().OrganizeWithOptions(ctx, h.resolved(), false)
+	continued, err := h.s.organizeConversationTopicsWithOptions(ctx, h.resolved(), false)
 	if err != nil {
 		t.Fatalf("failure commit through the detached context returned an error: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestConversationTopics22454ExpiredFailureContextPersistsErrorBoard(t *testi
 		t.Fatal("detached write context has no deadline at call time")
 	}
 	if d := time.Until(h.store.applyDeadline[0]); d > 6*time.Second || d < time.Second {
-		t.Fatalf("detached write deadline remaining = %s, want about %s", d, topics.FailureWriteTimeout)
+		t.Fatalf("detached write deadline remaining = %s, want about %s", d, conversationTopicFailureWriteTimeout)
 	}
 	board := h.store.snap.Board
 	if board.Freshness != "error" || board.LastError != string(assistantwire.ConversationTopicModelError) {
@@ -361,17 +361,17 @@ func TestConversationTopics22454ItemsEmptyFailedBoardKeepsErrorAndRetries(t *tes
 			CoveredThroughSeq: 0, Goal: "", Version: 1, UpdatedAt: conversationTopicTestAt,
 			History: "h1", Epoch: 1, ProjectionVersion: 1,
 		}}
-		jobKey := topics.JobKey(key)
+		jobKey := conversationTopicJobKey(key)
 		b := h.book()
 		b.Mu.Lock()
 		b.Running = map[string]bool{jobKey: true}
 		b.Dirty = map[string]bool{}
-		b.Backoff = map[string]topics.ConversationTopicBackoff{jobKey: {
+		b.Backoff = map[string]ConversationTopicBackoff{jobKey: {
 			Signature: "old-signature", Failures: 3, Until: time.Now().Add(time.Hour), Transient: false,
 		}}
 		b.Mu.Unlock()
 
-		h.s.topics().ApplyItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
+		h.s.applyConversationTopicsItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
 
 		if h.store.markCalls != 0 {
 			t.Fatalf("MarkAssistantConversationTopicsStale called %d times for the empty failed board, want 0", h.store.markCalls)
@@ -409,13 +409,13 @@ func TestConversationTopics22454ItemsEmptyFailedBoardKeepsErrorAndRetries(t *tes
 			},
 			Topics: []db.AssistantConversationTopicRow{conversationTopicRow("topic-a", "Existing topic", "needs_action")},
 		}
-		jobKey := topics.JobKey(key)
+		jobKey := conversationTopicJobKey(key)
 		b := h.book()
 		b.Mu.Lock()
-		b.Backoff = map[string]topics.ConversationTopicBackoff{jobKey: {Signature: "old", Failures: 1, Until: time.Now().Add(time.Hour)}}
+		b.Backoff = map[string]ConversationTopicBackoff{jobKey: {Signature: "old", Failures: 1, Until: time.Now().Add(time.Hour)}}
 		b.Mu.Unlock()
 
-		h.s.topics().ApplyItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
+		h.s.applyConversationTopicsItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
 
 		if h.store.markCalls != 1 {
 			t.Fatalf("MarkStale calls = %d, want 1 for a content-bearing board", h.store.markCalls)
@@ -445,7 +445,7 @@ func TestConversationTopics22454ItemsEmptyFailedBoardKeepsErrorAndRetries(t *tes
 			History: "h1", Epoch: 1, ProjectionVersion: 1,
 		}}
 
-		h.s.topics().ApplyItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
+		h.s.applyConversationTopicsItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
 		if h.store.markCalls != 1 {
 			t.Fatalf("MarkStale calls = %d, want 1 to clear residual last_error", h.store.markCalls)
 		}
@@ -454,7 +454,7 @@ func TestConversationTopics22454ItemsEmptyFailedBoardKeepsErrorAndRetries(t *tes
 		}
 
 		// Subsequent item arrives on the now-clean stale board: no redundant write.
-		h.s.topics().ApplyItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
+		h.s.applyConversationTopicsItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
 		if h.store.markCalls != 1 {
 			t.Fatalf("MarkStale calls after cleanup = %d, want still 1", h.store.markCalls)
 		}
@@ -473,7 +473,7 @@ func TestConversationTopics22454InFlightFailureStillRunsDirtyFollowUpOnEmptyErro
 		CoveredThroughSeq: 0, Goal: "", Version: 1, UpdatedAt: conversationTopicTestAt,
 		History: "h1", Epoch: 1, ProjectionVersion: 1,
 	}}
-	jobKey := topics.JobKey(key)
+	jobKey := conversationTopicJobKey(key)
 	b := h.book()
 	b.Mu.Lock()
 	b.Running = map[string]bool{jobKey: true}
@@ -482,11 +482,11 @@ func TestConversationTopics22454InFlightFailureStillRunsDirtyFollowUpOnEmptyErro
 	b.Mu.Unlock()
 
 	// Simulate an item arriving while pass 1 is in flight on the empty error board.
-	h.s.topics().ApplyItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
+	h.s.applyConversationTopicsItemsSnapshot(t.Context(), h.resolved(), h.store.snap)
 
 	// Pass 1 fails and commits a new error + backoff on version 1 -> 2.
 	h.model.errs = []error{errors.New("transient model failure")}
-	if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), false); err != nil {
+	if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), false); err != nil {
 		t.Fatalf("pass 1 failure commit returned error: %v", err)
 	}
 	if h.store.snap.Board.Version != 2 || h.store.snap.Board.Freshness != "error" {
@@ -505,15 +505,15 @@ func TestConversationTopics22454InFlightFailureStillRunsDirtyFollowUpOnEmptyErro
 	}
 
 	h.model.errs = nil
-	h.model.fn = func(ai.Request) (topics.ConversationTopicModelResult, error) {
-		return topics.ConversationTopicModelResult{
+	h.model.fn = func(ai.Request) (ConversationTopicModelResult, error) {
+		return ConversationTopicModelResult{
 			Goal: "Ship the release",
-			Topics: []topics.ModelTopic{{
+			Topics: []ModelTopic{{
 				Title: "Confirm the release owner", Status: "needs_action", SourceItemID: "m2",
 			}},
 		}, nil
 	}
-	if _, err := h.s.topics().OrganizeWithOptions(t.Context(), h.resolved(), force); err != nil {
+	if _, err := h.s.organizeConversationTopicsWithOptions(t.Context(), h.resolved(), force); err != nil {
 		t.Fatalf("pass 2 failed: %v", err)
 	}
 	if h.store.snap.Board.Freshness != "fresh" || h.store.snap.Board.Goal != "Ship the release" || len(h.store.snap.Topics) != 1 {

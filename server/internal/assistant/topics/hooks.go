@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -13,7 +12,7 @@ import (
 // component, because they still organize a board through the whole Service. Each goes when the last root test that
 // uses it moves into this package (docs/server/architecture.md "The assistant root package"). The component's own
 // code uses the unexported names these wrap. A hook carries a name of its own where production code selects the plain
-// one for something else (Resolve, FromRequest, Schedule, BackoffActive, Materials, MaxTokens): the guard that keeps
+// one for something else (Resolve, FromRequest, Schedule, BackoffActive, Materials): the guard that keeps
 // production code off the hooks matches names.
 
 // WorkersState is the organization's book of jobs, follow-ups and backoffs, whose clock and timer a test sets and
@@ -56,29 +55,10 @@ func (c *Component) ReadHistory(ctx context.Context, resolved ConversationTopicR
 	return c.readConversationTopicHistory(ctx, resolved, snapshot)
 }
 
-// SanitizeProposals bounds and checks a model's proposed topics against the source index and the history.
-func (c *Component) SanitizeProposals(ctx context.Context, resolved ConversationTopicResolved,
-	sourceIdx conversationTopicSourceIndex, history ConversationTopicHistory, rawTopics []ModelTopic, now time.Time) (
-	[]db.AssistantConversationTopicRow, assistantwire.ConversationTopicFailure, error) {
-	return c.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawTopics, now)
-}
-
 // ProofFromItems is the handoff proof items give topic, against the current board.
 func (c *Component) ProofFromItems(ctx context.Context, resolved ConversationTopicResolved,
 	current *db.AssistantConversationTopicSnapshot, topic db.AssistantConversationTopicRow, items []proto.Item) string {
 	return c.conversationTopicProofFromItems(ctx, resolved, current, topic, items)
-}
-
-// ApplyItemsSnapshot reacts to a new runtime item for the resolved conversation, as a change of its items does.
-func (c *Component) ApplyItemsSnapshot(ctx context.Context, resolved ConversationTopicResolved,
-	snapshot *db.AssistantConversationTopicSnapshot) {
-	c.applyConversationTopicsItemsSnapshot(ctx, resolved, snapshot)
-}
-
-// CommitFailure records the failure in the board's backoff and writes code on the board, as a failed pass does.
-func (c *Component) CommitFailure(ctx context.Context, resolved ConversationTopicResolved,
-	snapshot *db.AssistantConversationTopicSnapshot, code assistantwire.ConversationTopicFailure, cause error) error {
-	return c.commitConversationTopicFailure(ctx, resolved, snapshot, code, cause)
 }
 
 // TopicsBackoffActive reports whether the board's backoff holds off a pass now; force clears it instead.
@@ -93,26 +73,9 @@ func (c *Component) RecordError(key db.AssistantConversationTopicKey, signature 
 	return c.conversationTopicsRecordError(key, signature, minDelay, pinnedLimit)
 }
 
-// RecordTransient records a pass put off by a history not ready yet, and returns the failures so far and the delay.
-func (c *Component) RecordTransient(key db.AssistantConversationTopicKey, signature string) (int, time.Duration) {
-	return c.conversationTopicsRecordTransient(key, signature)
-}
-
 // ClearBackoff forgets the board's backoff.
 func (c *Component) ClearBackoff(key db.AssistantConversationTopicKey) {
 	c.conversationTopicsClearBackoff(key)
-}
-
-// JobKey is the board's key in the worker book.
-func JobKey(key db.AssistantConversationTopicKey) string { return conversationTopicJobKey(key) }
-
-// BackoffDelay is the delay after failures failed passes, doubling from ErrorBackoffBase up to ErrorBackoffMax.
-func BackoffDelay(failures int) time.Duration { return conversationTopicBackoffDelay(failures) }
-
-// FailureSignature is what makes two failures of the board the same: its history, epoch and projection, and how
-// far the board covers it.
-func FailureSignature(resolved ConversationTopicResolved, snapshot *db.AssistantConversationTopicSnapshot) string {
-	return conversationTopicFailureSignature(resolved, snapshot)
 }
 
 // AllUserOverridesAtLimit reports whether the owner's own topics are as many as a board may hold.
@@ -126,31 +89,11 @@ func TopicMaterials(items []proto.Item) ([]ConversationTopicMaterial, bool, int)
 	return conversationTopicMaterials(items)
 }
 
-// NewSourceIndex indexes the board's current topics and the history's items for SanitizeProposals.
-func NewSourceIndex(current []db.AssistantConversationTopicRow,
-	history ConversationTopicHistory) conversationTopicSourceIndex {
-	return newConversationTopicSourceIndex(current, history)
-}
-
-// ReconcileWithRemovals merges a proposal and the removals the model asked for into the current board.
-func ReconcileWithRemovals(current, proposed []db.AssistantConversationTopicRow, removed []string,
-	evidence map[string]string) (conversationTopicReconcileResult, error) {
-	return reconcileConversationTopicsWithRemovals(current, proposed, removed, evidence)
-}
-
 // The organization's limits the root's tests assert.
 const (
-	InitialWindowSeqs   = conversationTopicInitialWindowSeqs
-	ItemRunes           = conversationTopicItemRunes
-	IDMaxRunes          = conversationTopicIDMaxRunes
-	TitleMaxRunes       = conversationTopicTitleMaxRunes
-	ResolutionMaxRunes  = conversationTopicResolutionMaxRunes
-	RefMaxRunes         = conversationTopicRefMaxRunes
-	TopicsMaxTokens     = conversationTopicMaxTokens
-	ErrorBackoffBase    = conversationTopicErrorBackoffBase
-	ErrorBackoffMax     = conversationTopicErrorBackoffMax
-	NotReadyBackoffBase = conversationTopicNotReadyBackoffBase
-	PausedBackoffMax    = conversationTopicPausedBackoffMax
-	NotReadyMaxRetries  = conversationTopicNotReadyMaxRetries
-	FailureWriteTimeout = conversationTopicFailureWriteTimeout
+	InitialWindowSeqs  = conversationTopicInitialWindowSeqs
+	ItemRunes          = conversationTopicItemRunes
+	ErrorBackoffBase   = conversationTopicErrorBackoffBase
+	ErrorBackoffMax    = conversationTopicErrorBackoffMax
+	NotReadyMaxRetries = conversationTopicNotReadyMaxRetries
 )
