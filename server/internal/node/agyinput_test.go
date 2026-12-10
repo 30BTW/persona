@@ -712,35 +712,165 @@ func TestReadAgyMessage(t *testing.T) {
 		return p
 	}
 	ended := write("e.json", `{"id":"e", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-52", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-52\" finished with result:\nCommand exited with code 0.`+strings.Repeat("x", 8<<10)+`"}`)
-	if m := readAgyMessage(ended, agyTestID); m.task != "task-52" || !m.restart.IsZero() {
-		t.Fatalf("end: %+v", m)
+	if m, ok := readAgyMessage(ended, agyTestID); !ok || m.task != "task-52" || !m.restart.IsZero() {
+		t.Fatalf("end: %+v ok=%v", m, ok)
 	}
 	canceled := write("c1.json", `{"id":"c1", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-53", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-53\" was canceled with result:\nTool execution was canceled\n"}`)
-	if m := readAgyMessage(canceled, agyTestID); m.task != "task-53" || !m.restart.IsZero() {
-		t.Fatalf("canceled: %+v", m)
+	if m, ok := readAgyMessage(canceled, agyTestID); !ok || m.task != "task-53" || !m.restart.IsZero() {
+		t.Fatalf("canceled: %+v ok=%v", m, ok)
 	}
 	cancelled := write("c2.json", `{"id":"c2", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-54", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-54\" was cancelled with result:\nTool execution was cancelled\n"}`)
-	if m := readAgyMessage(cancelled, agyTestID); m.task != "task-54" || !m.restart.IsZero() {
-		t.Fatalf("cancelled: %+v", m)
+	if m, ok := readAgyMessage(cancelled, agyTestID); !ok || m.task != "task-54" || !m.restart.IsZero() {
+		t.Fatalf("cancelled: %+v ok=%v", m, ok)
 	}
 	for i, how := range []string{"failed", "was killed", "was stopped"} {
 		task := fmt.Sprintf("task-%d", 60+i)
 		p := write(task+".json", `{"id":"x", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/`+task+`", "content":"Task id \"`+agyTestID+`/`+task+`\" `+how+` with result:\nCommand exited with code 1."}`)
-		if m := readAgyMessage(p, agyTestID); m.task != task {
-			t.Fatalf("%s: %+v", how, m)
+		if m, ok := readAgyMessage(p, agyTestID); !ok || m.task != task {
+			t.Fatalf("%s: %+v ok=%v", how, m, ok)
 		}
 	}
 	restart := write("r.json", `{"id":"r", "recipient":"`+agyTestID+`", "sender":"system", "timestamp":"2026-11-24T06:15:30.537038Z", "content":"[Notice] All your subagents and background tasks have been stopped due to server restart."}`)
-	if m := readAgyMessage(restart, agyTestID); m.task != "" || !m.restart.Equal(time.Date(2026, 11, 24, 6, 15, 30, 537038000, time.UTC)) {
-		t.Fatalf("restart: %+v", m)
+	if m, ok := readAgyMessage(restart, agyTestID); !ok || m.task != "" || !m.restart.Equal(time.Date(2026, 11, 24, 6, 15, 30, 537038000, time.UTC)) {
+		t.Fatalf("restart: %+v ok=%v", m, ok)
 	}
 	user := write("u.json", `{"id":"u", "recipient":"`+agyTestID+`", "sender":"user", "content":"Task id is what?"}`)
 	other := write("o.json", `{"id":"o", "recipient":"`+agyTestID+`", "sender":"`+agyOtherTestID+`/task-1", "content":"Task id \"x\" finished"}`)
 	otherCanceled := write("oc.json", `{"id":"oc", "recipient":"`+agyTestID+`", "sender":"`+agyOtherTestID+`/task-2", "content":"Task id \"x\" was canceled with result:\nTool execution was canceled"}`)
 	stillRunning := write("s.json", `{"id":"s", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-55", "content":"Task id \"`+agyTestID+`/task-55\" is still running:\nprevious step was canceled"}`)
 	for _, p := range []string{user, other, otherCanceled, stillRunning} {
-		if m := readAgyMessage(p, agyTestID); m.task != "" || !m.restart.IsZero() {
-			t.Fatalf("%s: %+v", p, m)
+		if m, ok := readAgyMessage(p, agyTestID); !ok || m.task != "" || !m.restart.IsZero() {
+			t.Fatalf("%s: %+v ok=%v", p, m, ok)
 		}
+	}
+	empty := write("empty.json", "")
+	truncated := write("trunc.json", `{"id":"t","sender":"user"`)
+	for _, p := range []string{empty, truncated, filepath.Join(dir, "missing.json")} {
+		if _, ok := readAgyMessage(p, agyTestID); ok {
+			t.Fatalf("%s: expected ok=false", p)
+		}
+	}
+}
+
+func TestAgyInputMessagesRetriesIncompleteAndUnreadableFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var inputs agyInputs
+
+	// 1. Empty file observed before writer flushes must not be negatively cached.
+	emptyPath := filepath.Join(dir, "empty.json")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen := inputs.messages(agyTestID, dir, now)
+	if seen.ended["task-1"] {
+		t.Fatalf("empty file unexpectedly marked task-1 ended")
+	}
+	endBody := `{"id":"e1","recipient":"` + agyTestID + `","sender":"` + agyTestID + `/task-1","content":"Task id \"` + agyTestID + `/task-1\" finished with result:\nCommand exited with code 0."}`
+	if err := os.WriteFile(emptyPath, []byte(endBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen = inputs.messages(agyTestID, dir, now.Add(time.Second))
+	if !seen.ended["task-1"] {
+		t.Fatalf("empty.json was negatively cached and never re-read after content was written")
+	}
+
+	// 2. Half-written (truncated) JSON file observed mid-write must be retried once complete.
+	partialPath := filepath.Join(dir, "partial.json")
+	if err := os.WriteFile(partialPath, []byte(`{"id":"r1","recipient":"`+agyTestID+`","sender":"system"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen = inputs.messages(agyTestID, dir, now.Add(2*time.Second))
+	if !seen.restart.IsZero() {
+		t.Fatalf("partial file unexpectedly set restart = %v", seen.restart)
+	}
+	restartTS := time.Date(2026, 12, 10, 11, 59, 0, 0, time.UTC)
+	restartBody := `{"id":"r1","recipient":"` + agyTestID + `","sender":"system","timestamp":"2026-12-10T11:59:00Z","content":"[Notice] All tasks stopped due to server restart."}`
+	if err := os.WriteFile(partialPath, []byte(restartBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen = inputs.messages(agyTestID, dir, now.Add(3*time.Second))
+	if !seen.restart.Equal(restartTS) {
+		t.Fatalf("partial.json restart = %v, want %v (file was negatively cached)", seen.restart, restartTS)
+	}
+
+	// 3. Temporarily unreadable file must be retried once readable again.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		unreadablePath := filepath.Join(dir, "unreadable.json")
+		body := `{"id":"e2","recipient":"` + agyTestID + `","sender":"` + agyTestID + `/task-2","content":"Task id \"` + agyTestID + `/task-2\" finished with result:\nCommand exited with code 0."}`
+		if err := os.WriteFile(unreadablePath, []byte(body), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(unreadablePath, 0o600) })
+		seen = inputs.messages(agyTestID, dir, now.Add(4*time.Second))
+		if seen.ended["task-2"] {
+			t.Fatalf("unreadable file unexpectedly read task-2")
+		}
+		if err := os.Chmod(unreadablePath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		seen = inputs.messages(agyTestID, dir, now.Add(5*time.Second))
+		if !seen.ended["task-2"] {
+			t.Fatalf("unreadable.json was negatively cached and never re-read after becoming readable")
+		}
+	}
+
+	// 4. Complete unrelated JSON file IS cached so subsequent polls do not re-read it.
+	settledPath := filepath.Join(dir, "settled.json")
+	if err := os.WriteFile(settledPath, []byte(`{"id":"u1","sender":"user","content":"hello"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = inputs.messages(agyTestID, dir, now.Add(6*time.Second))
+	inputs.mu.Lock()
+	cached := inputs.convs[agyTestID].read["settled.json"]
+	inputs.mu.Unlock()
+	if !cached {
+		t.Fatalf("settled.json should be cached in read map after complete read")
+	}
+}
+
+func TestAgyLinuxProcessStartAvoidsInt64Overflow(t *testing.T) {
+	boot := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	if _, ok := agyLinuxProcessStart(boot, -1); ok {
+		t.Fatalf("negative ticks should fail")
+	}
+
+	for _, tc := range []struct {
+		name  string
+		ticks int64
+		want  time.Time
+	}{
+		{
+			name:  "zero_ticks",
+			ticks: 0,
+			want:  boot,
+		},
+		{
+			name:  "fractional_seconds",
+			ticks: 12345, // 123.45s
+			want:  boot.Add(123*time.Second + 450*time.Millisecond),
+		},
+		{
+			// Exceeds math.MaxInt64 / time.Second (9,223,372,036), which previously overflowed int64 nanoseconds.
+			name:  "over_1067_days_uptime",
+			ticks: 10_000_000_057, // 100,000,000.57s (~1,157.4 days)
+			want:  time.Unix(boot.Unix()+100_000_000, 570_000_000).UTC(),
+		},
+		{
+			name:  "ten_years_uptime",
+			ticks: 31_536_000_099, // 315,360,000.99s
+			want:  time.Unix(boot.Unix()+315_360_000, 990_000_000).UTC(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := agyLinuxProcessStart(boot, tc.ticks)
+			if !ok {
+				t.Fatalf("agyLinuxProcessStart(%d) returned ok=false", tc.ticks)
+			}
+			if !got.Equal(tc.want) {
+				t.Fatalf("agyLinuxProcessStart(%d) = %v, want %v", tc.ticks, got, tc.want)
+			}
+		})
 	}
 }
