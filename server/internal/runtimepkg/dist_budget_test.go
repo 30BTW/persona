@@ -462,7 +462,10 @@ func TestDistBudget(t *testing.T) {
 	// Settling an Antigravity /compact turn's compaction at its exported checkpoint, and steering queued and new
 	// messages into a /compact turn agy keeps working in afterwards (`integrations/antigravity/lib/runtime.js`,
 	// #28400), adds 705 B packed (498,025 B -> 498,730 B, measured at 2f23e692a9).
-	const budget = 498_730
+	// Writing that code in the file's compact style, with its explanation moved to docs/integrations/runtimes.md, and
+	// removing two functions nothing calls (`extractPermissionPaths` in `lib/inbox-policy.js`, `stepsPrefixMatches` in
+	// `lib/map.js`) take 391 B back (498,730 B -> 498,339 B, measured at 7428bff835).
+	const budget = 498_339
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

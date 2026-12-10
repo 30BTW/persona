@@ -585,39 +585,9 @@ function inputKey(rawId,transcript=exportedTranscriptOf(rawId)){const input=tran
     }
     return false;
   }
-  // A /compact turn's compaction is over once agy exports the checkpoint it wrote for it (#28400). agy can keep working in
-  // the same prompt afterwards (a restart notice wakes the model, which may leave a background command running), and the
-  // prompt then stays open: settle the compaction here, not only when the prompt answers.
-  function settleCompactionTurn(rawId, pid, turn, steps) {
-    if (turn.compaction && Number.isInteger(turn.exportedBaseMax)) {
-      const checkpoint = steps.find((step) => step.type === "CHECKPOINT" && step.step_index > turn.exportedBaseMax);
-      if (!checkpoint) return;
-      turn.compaction = undefined;
-      turn.compactionCheckpoint = checkpoint.step_index;
-      rt.compactionSettled(pid);
-      rt.sessionsChanged(0);
-    }
-    if (!Number.isInteger(turn.compactionCheckpoint)) return;
-    // Work after the checkpoint is agy's own, not something the owner asked this turn for: messages queued behind the
-    // turn go into it as steers, and later ones are steered too (send). A /compact that answers at its checkpoint
-    // leaves its queue to run as turns of their own.
-    turn.compactionContinued ||= steps.some((step) => step.step_index > turn.compactionCheckpoint && step.type !== "CHECKPOINT" && exportedWork(step));
-    if (turn.compactionContinued) steerQueuedIntoTurn(rawId, pid, turn);
-  }
-  function steerQueuedIntoTurn(rawId, pid, turn) {
-    const runner = activeTurns.get(pid), queue = queuedTurns.get(pid);
-    if (!queue?.length || runner?.turn !== turn || typeof runner.steer !== "function" || turn.cancelled || cancelling.has(rawId) || permissionAsks.get(rawId)?.size) return;
-    let moved = false;
-    while (queue.length > 0) {
-      const head = queue[0];
-      if (isCompactCommand(cleanUserText(head.params?.text || "")) || !optionsMatchActiveTurn(rawId, runner, head)) break;
-      queue.shift();
-      runner.steer(head);
-      moved = true;
-    }
-    if (queue.length === 0) queuedTurns.delete(pid);
-    if (moved) rt.sessionsChanged(0);
-  }
+  // #28400: settle /compact at its exported checkpoint; once agy works on after it, steer the queue in (docs/integrations/runtimes.md).
+  function settleCompactionTurn(rawId,pid,turn,steps){if(turn.compaction&&Number.isInteger(turn.exportedBaseMax)){const cp=steps.find(s=>s.type==="CHECKPOINT"&&s.step_index>turn.exportedBaseMax);if(!cp)return;turn.compaction=void 0,turn.compactionCheckpoint=cp.step_index,rt.compactionSettled(pid),rt.sessionsChanged(0)}const at=turn.compactionCheckpoint;Number.isInteger(at)&&(turn.compactionContinued||=steps.some(s=>s.step_index>at&&s.type!=="CHECKPOINT"&&exportedWork(s)))&&steerQueuedIntoTurn(rawId,pid,turn)}
+  function steerQueuedIntoTurn(rawId,pid,turn){const runner=activeTurns.get(pid),queue=queuedTurns.get(pid);if(!queue?.length||runner?.turn!==turn||typeof runner.steer!="function"||turn.cancelled||cancelling.has(rawId)||permissionAsks.get(rawId)?.size)return;let moved=0;for(;queue.length&&!isCompactCommand(cleanUserText(queue[0].params?.text||""))&&optionsMatchActiveTurn(rawId,runner,queue[0]);moved=1)runner.steer(queue.shift());queue.length||queuedTurns.delete(pid),moved&&rt.sessionsChanged(0)}
   function maybePollBackgroundWait(rawId, turn, acp, snapshot) {
     try {
       syncTranscriptAppend(rawId, undefined, snapshot);

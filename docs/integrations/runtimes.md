@@ -1228,6 +1228,14 @@ Antigravity Agent and Assistant sessions publish waiting messages in `Session.qu
 photo-only message. Send Now cancels only the active prompt and starts the next queued message when it settles.
 Interrupt cancels the active prompt and clears the queue.
 
+A `/compact` turn settles its compaction (`session.compaction.settled`) as soon as the export shows the `CHECKPOINT`
+agy wrote after the turn's base, not only when agy answers the prompt (#28400). agy can keep working in that prompt
+after the checkpoint, for example when a restart notice wakes the model and it leaves a background command running,
+and then not answer for a long time. Once exported work follows the checkpoint, the queued messages are steered into
+that prompt in order, under the same conditions as Send Now, and later messages are steered instead of queued. A
+`/compact` that answers at its checkpoint leaves its queue to run as turns of their own, and other turns keep the
+queue as described above.
+
 Antigravity declares `caps.rewind` for idle Agent conversations. The selected message, duplicate occurrence from the
 end, and following user-input count are checked against `GetCascadeTrajectory`. The owned ACP process's private log
 identifies its loopback native service. `RevertToCascadeStep` receives `conversationOnly: true` and the preceding step
