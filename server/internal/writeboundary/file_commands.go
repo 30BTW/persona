@@ -22,7 +22,7 @@ func (c *shellCheck) fileCommand(command string, args []shellWord, state *shellS
 	}
 	switch command {
 	case "mv", "cp":
-		c.transfer(command, paths, state)
+		c.transfer(command, args, paths, state)
 	default:
 		for _, path := range paths {
 			c.writeTarget(state, path, command == "mkdir", command == "tee")
@@ -43,7 +43,7 @@ func fileCommandOptions(command string) (short string, long []string) {
 	case "rmdir":
 		return "v", []string{"--verbose", "--ignore-fail-on-non-empty"}
 	case "cp":
-		return "finv", []string{"--force", "--interactive", "--no-clobber", "--verbose"}
+		return "aPfinprRv", []string{"--archive", "--force", "--interactive", "--no-clobber", "--recursive", "--verbose"}
 	case "mv":
 		return "finv", []string{"--force", "--interactive", "--no-clobber", "--verbose"}
 	default:
@@ -99,11 +99,59 @@ func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long
 	return paths, true
 }
 
-func (c *shellCheck) transfer(command string, paths []shellWord, state *shellState) {
+func cpRecursive(args []shellWord) bool {
+	for _, arg := range args {
+		if arg.text == "--" {
+			break
+		}
+		if arg.text == "--recursive" || arg.text == "--archive" {
+			return true
+		}
+		if strings.HasPrefix(arg.text, "-") && !strings.HasPrefix(arg.text, "--") && strings.ContainsAny(arg.text[1:], "rRa") {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *shellCheck) existingTreeSafe(root string) bool {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if !info.IsDir() {
+		return true
+	}
+	const maxEntries = 1024
+	count := 0
+	safe := true
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			safe = false
+			return filepath.SkipAll
+		}
+		count++
+		if count > maxEntries {
+			safe = false
+			return filepath.SkipAll
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if _, ok := c.writablePath(filepath.Dir(p), p, false); !ok {
+				safe = false
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return err == nil && safe
+}
+
+func (c *shellCheck) transfer(command string, args, paths []shellWord, state *shellState) {
 	if len(paths) < 2 {
 		c.refuse("unverified shell file command", command)
 		return
 	}
+	recursive := command == "cp" && cpRecursive(args)
 	target := paths[len(paths)-1]
 	for _, cwd := range state.cwds {
 		dir, ok := c.writablePath(cwd, target.text, true)
@@ -118,14 +166,22 @@ func (c *shellCheck) transfer(command string, paths []shellWord, state *shellSta
 				c.writeTarget(state, source, false, false)
 			}
 			if isDir {
+				if recursive && len(source.text) > 0 && os.IsPathSeparator(source.text[len(source.text)-1]) && !c.existingTreeSafe(dir) {
+					c.refuse("shell write outside writable roots", target.text)
+					return
+				}
 				dest := dir + string(filepath.Separator) + filepath.Base(source.text)
-				if _, ok := c.writablePath(cwd, dest, false); !ok {
+				resolved, ok := c.writablePath(cwd, dest, false)
+				if !ok || (recursive && !c.existingTreeSafe(resolved)) {
 					c.refuse("shell write outside writable roots", dest)
 					return
 				}
-			} else if _, ok := c.writablePath(cwd, target.text, false); !ok {
-				c.refuse("shell write outside writable roots", target.text)
-				return
+			} else {
+				resolved, ok := c.writablePath(cwd, target.text, false)
+				if !ok || (recursive && !c.existingTreeSafe(resolved)) {
+					c.refuse("shell write outside writable roots", target.text)
+					return
+				}
 			}
 		}
 	}

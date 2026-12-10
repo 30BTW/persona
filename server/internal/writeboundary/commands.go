@@ -110,7 +110,19 @@ func operation(executable string, words []shellWord) string {
 }
 
 func (c *shellCheck) environment(args []shellWord, state *shellState, depth int) {
-	for i, arg := range args {
+	unsetVar := func(name string) bool {
+		if !shellName.MatchString(name) {
+			c.refuse("unverified environment wrapper", "env")
+			return false
+		}
+		if name == "HOME" {
+			state = state.fork()
+			delete(state.vars, "HOME")
+		}
+		return true
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg.dynamic {
 			c.refuse("unverified environment wrapper", "env")
 			return
@@ -122,6 +134,29 @@ func (c *shellCheck) environment(args []shellWord, state *shellState, depth int)
 		if arg.text == "-i" || arg.text == "--ignore-environment" {
 			state = state.fork()
 			delete(state.vars, "HOME")
+			continue
+		}
+		if arg.text == "-u" || arg.text == "--unset" {
+			if i+1 >= len(args) || args[i+1].dynamic {
+				c.refuse("unverified environment wrapper", "env")
+				return
+			}
+			i++
+			if !unsetVar(args[i].text) {
+				return
+			}
+			continue
+		}
+		if varName, ok := strings.CutPrefix(arg.text, "--unset="); ok {
+			if !unsetVar(varName) {
+				return
+			}
+			continue
+		}
+		if strings.HasPrefix(arg.text, "-u") && len(arg.text) > 2 {
+			if !unsetVar(arg.text[2:]) {
+				return
+			}
 			continue
 		}
 		name, _, assignment := strings.Cut(arg.text, "=")
@@ -256,8 +291,9 @@ func readOnlyGH(words []shellWord) bool {
 func readOnlyUtility(command string, args []shellWord) bool {
 	switch command {
 	case "cat", "head", "tail", "ls", "pwd", "wc", "nl", "cut", "tr", "basename", "dirname", "realpath",
-		"stat", "file", "uname", "whoami", "id", "which", "type", "readlink", "diff", "cmp",
-		"sha256sum", "shasum", "md5sum", "uptime", "free", "df", "du", "ps", "pgrep":
+		"stat", "file", "uname", "whoami", "id", "which", "whereis", "type", "readlink", "diff", "cmp",
+		"sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum", "md5", "cksum",
+		"paste", "hexdump", "od", "nproc", "uptime", "free", "df", "du", "ps", "pgrep":
 		return true
 	case "date":
 		return safeDate(args)
@@ -273,7 +309,7 @@ func readOnlyUtility(command string, args []shellWord) bool {
 		_, ok := fileOperandsWithShortArgs(args, "bcdfghiMmnRrsuVz", "kt", []string{"--reverse", "--unique", "--numeric-sort"})
 		return ok
 	case "uniq":
-		paths, ok := fileOperands(args, "cdiuz", []string{"--count", "--repeated", "--ignore-case", "--unique", "--zero-terminated"})
+		paths, ok := uniqReadOnlyOperands(args)
 		return ok && len(paths) <= 1
 	case "find":
 		return lacksOptionPrefix(values, "-delete", "-exec", "-ok", "-fprint", "-fprintf", "-fls")
@@ -286,6 +322,69 @@ func readOnlyUtility(command string, args []shellWord) bool {
 		return true
 	}
 	return false
+}
+
+func uniqReadOnlyOperands(args []shellWord) ([]shellWord, bool) {
+	var paths []shellWord
+	options := true
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		if word.dynamic {
+			return nil, false
+		}
+		if options && strings.HasPrefix(word.text, "-") && word.text != "-" {
+			switch {
+			case word.text == "--":
+				options = false
+			case strings.HasPrefix(word.text, "--"):
+				flag, val, inline := strings.Cut(word.text, "=")
+				switch flag {
+				case "--count", "--repeated", "--ignore-case", "--unique", "--zero-terminated":
+					if inline {
+						return nil, false
+					}
+				case "--all-repeated":
+					if inline && val != "none" && val != "prepend" && val != "separate" {
+						return nil, false
+					}
+				case "--skip-fields", "--skip-chars", "--check-chars":
+					if inline {
+						if val == "" {
+							return nil, false
+						}
+					} else {
+						if i+1 >= len(args) || args[i+1].dynamic {
+							return nil, false
+						}
+						i++
+					}
+				default:
+					return nil, false
+				}
+			default:
+				flags := word.text[1:]
+				for j := 0; j < len(flags); j++ {
+					ch := flags[j]
+					if strings.IndexByte("cdDiuz", ch) >= 0 {
+						continue
+					}
+					if strings.IndexByte("fsw", ch) >= 0 {
+						if j+1 == len(flags) {
+							if i+1 >= len(args) || args[i+1].dynamic {
+								return nil, false
+							}
+							i++
+						}
+						break
+					}
+					return nil, false
+				}
+			}
+		} else {
+			paths = append(paths, word)
+		}
+	}
+	return paths, true
 }
 
 func readOnlyGrepArgs(args []string) bool {
@@ -307,16 +406,58 @@ func readOnlyGrepArgs(args []string) bool {
 }
 
 func safeDate(args []shellWord) bool {
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg.dynamic || arg.text == "" {
 			return false
 		}
-		if arg.text == "-u" || arg.text == "--utc" || arg.text == "-R" || arg.text == "--rfc-email" || strings.HasPrefix(arg.text, "+") {
+		switch {
+		case arg.text == "-u", arg.text == "--utc", arg.text == "--universal",
+			arg.text == "-R", arg.text == "--rfc-email",
+			strings.HasPrefix(arg.text, "+"):
 			continue
+		case strings.HasPrefix(arg.text, "-I"):
+			if validDateISOFormat(strings.TrimPrefix(arg.text, "-I")) {
+				continue
+			}
+			return false
+		case arg.text == "--iso-8601":
+			continue
+		case strings.HasPrefix(arg.text, "--iso-8601="):
+			if validDateISOFormat(strings.TrimPrefix(arg.text, "--iso-8601=")) {
+				continue
+			}
+			return false
+		case strings.HasPrefix(arg.text, "--rfc-3339="):
+			switch strings.TrimPrefix(arg.text, "--rfc-3339=") {
+			case "date", "seconds", "ns":
+				continue
+			}
+			return false
+		case arg.text == "--rfc-3339":
+			if i+1 >= len(args) || args[i+1].dynamic {
+				return false
+			}
+			i++
+			switch args[i].text {
+			case "date", "seconds", "ns":
+				continue
+			}
+			return false
+		default:
+			return false
 		}
-		return false
 	}
 	return true
+}
+
+func validDateISOFormat(format string) bool {
+	switch format {
+	case "", "d", "date", "h", "hours", "m", "minutes", "s", "seconds", "n", "ns":
+		return true
+	default:
+		return false
+	}
 }
 
 func lacksOptionPrefix(args []string, prefixes ...string) bool {
