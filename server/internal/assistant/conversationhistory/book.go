@@ -37,8 +37,9 @@ type Book[T any] struct {
 
 // Sessions are live, then a row for each conversation of the origin book live lacks: its computer and id, the title
 // and origin the manager keeps, its latest message the index holds as UpdatedAt (none until it is read: a reader
-// filtering by activity reads it), offline, not deleted (deleted, the manager's ledger) and never noted in a space of
-// its own (the health space's stays out, as from the live list). st nil, or a book that cannot be read, adds nothing.
+// filtering by activity reads it), offline, not deleted (deleted, the manager's ledger) and noted in no space: every
+// space's conversations stay out, the health space's among them, since a row past the live list has no directory to
+// tell its space by. st nil, or a book that cannot be read, adds nothing.
 func (b *Book[T]) Sessions(ctx context.Context, st BookStore, live []proto.Session, deleted func(ctx context.Context, machine, id string) (T, bool, error)) []proto.Session {
 	rows := b.read(ctx, st, deleted)
 	listed := make(map[string]bool, len(live))

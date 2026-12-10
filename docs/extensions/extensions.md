@@ -1053,6 +1053,12 @@ The schema is `schema/extension/assistant.schema.json`; the Go SDK has them as `
   runtime (Antigravity CLI/Desktop, dsh-files, pi, …; no runtime whitelist) — and merges them with the live rows by
   machine and id, with the decorated live row winning. The same `since`/`until`/`limit`/`offset` contract applies; a
   machine whose history cannot be read is skipped for that call and the live list still answers.
+- **Reach**: Claude Code deletes a transcript left unchanged for `cleanupPeriodDays` (30 days by default). These reads
+  reach what is still on the assistant's computers plus the manager's durable copy (docs/assistant/assistant.md
+  "Durable assistant history"): everything stored since that copy began on 2026-11-20, and every assistant
+  conversation still on a computer's disk when its sweep reaches it (#28304). A conversation the manager started, in
+  no space, whose transcript is gone is still listed (with a `since` past the live window) and read from the copy; one
+  deleted from disk before the copy reached it cannot be read.
 - **Only words**: `assistant.messages` gives the user's messages (`role: user`) and the assistant's replies (`role: assistant`) in time
   order. Tool calls and results, thinking, notices and images are left out; so are the messages Persona typed into the conversation for
   the model (task notices, scheduled runs, wake-ups, follow-ups: `prompts.ParseInjected`), messages from other sessions and messages that

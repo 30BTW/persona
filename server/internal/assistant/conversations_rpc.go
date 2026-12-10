@@ -205,7 +205,7 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 			_, ok, err := s.deletedConversation(ctx, machine, id)
 			return err == nil && ok
 		},
-	).Logical(logical, s.physicalSameMachine).Book(
+	).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
 		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
 		func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
 	).Places(func(ctx context.Context, ids []string) (map[string]string, map[string]string) {
@@ -257,7 +257,7 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	if err != nil {
 		return out, err
 	}
-	// Find covers live plus history rows, including old and archived conversations.
+	// Find covers live and history rows, old and archived conversations included, and the durable copy (#28304).
 	c, err := conversationhistory.Find(ctx, s.conversationHistoryOptions(ctx, true), list, p.ID)
 	if err != nil {
 		return out, &rpc.Error{Code: assistantwire.CodeConversationNotFound, Message: m + ": no conversation " + p.ID + " in the assistant's own space"}

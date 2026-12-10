@@ -68,7 +68,6 @@ const (
 
 var (
 	errHistoryGenerationUnavailable = durablehistory.ErrGenerationUnavailable
-	finalizeHistoryItems            = durablehistory.FinalizeItems
 	isConversationDeletedErr        = durablehistory.IsConversationDeleted
 )
 
@@ -117,9 +116,6 @@ type logicalHistoryOnlyKey = histguard.LogicalHistoryOnlyKey
 
 // withLiveHistoryRead and withFrozenSegmentRead delegate to histguard so internal/assistant stays thin.
 func withLiveHistoryRead(ctx context.Context) context.Context { return histguard.WithLiveRead(ctx) }
-func withoutLiveHistoryRead(ctx context.Context) context.Context {
-	return histguard.WithoutLiveRead(ctx)
-}
 func withFrozenSegmentRead(ctx context.Context, history string, end int) context.Context {
 	return histguard.WithFrozenSegment(ctx, history, end)
 }
@@ -158,7 +154,7 @@ func (s *Service) historySession(ctx context.Context, machine, sid string) (prot
 	return s.session(ctx, machine, sid)
 }
 
-// historyEligible never enrolls a coding Agent merely because its launcher also runs assistants.
+// historyEligible never enrolls a coding Agent merely because its launcher runs assistants, listed or quiet (#28304).
 func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool {
 	if sid == "" || s.conversationAvailable(ctx, machine, sid) != nil {
 		return false
@@ -169,6 +165,10 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 	}
 	if c, ok := s.historySession(ctx, machine, sid); ok {
 		return c.Assistant && c.PaneID == ""
+	}
+	if c, ok := s.durableHistory().Quiet(machine, sid); ok { // its machine lists it no more: judged as a listed one
+		m, known := s.fleetMachine(machine)
+		return c.PaneID == "" && (known && m.isAssistant(c) || !known && c.Assistant)
 	}
 	return sid == cfg.Main && machine == cfg.mainRouteMachine()
 }

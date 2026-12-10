@@ -72,6 +72,8 @@ type conversationHistoryBook struct {
 	// looks is, by listed conversation (the machine the sweep found it on), what the sweep's last authoritative look
 	// found: while it still holds, the sweep reads nothing for the conversation, not even the logical lookup (#22290).
 	looks map[searchKey]historyLook
+	// quiet is what the sweep knows of the conversations a machine lists no more (quiet.go, #28304).
+	quiet quietBook
 	// reads shares identical source pages, pressure holds background stores while durable reads time out, and
 	// persisting deduplicates per-conversation page stores and bounds concurrency across reads and sweeps (histguard).
 	// archiveSync coalesces repairs of the same unlisted physical transcript.
@@ -1065,12 +1067,14 @@ func (c *Component) Signal(machine, event string, raw json.RawMessage) {
 	c.Wake()
 }
 
-// Sweep stores what changed of every listed assistant conversation on the machines that are online or reachable.
+// Sweep stores what changed of every listed assistant conversation on the machines that are online or reachable, and
+// copies a few of the quiet ones a machine lists no more (sweepQuiet).
 func (s *Component) Sweep(ctx context.Context, st PageStore) {
 	if s.history.pressure.Holding(s.historyNow()) {
 		return // durable reads keep timing out: the sweep's reads and writes wait (histguard.Pressure)
 	}
 	shadowed := s.host.Shadows(ctx)
+	quiet := quietBudget{reads: quietReadsPerSweep, checks: quietChecksPerSweep}
 	for _, machine := range s.host.DeviceList(ctx) {
 		if !machine.Online && !machine.Reachable {
 			continue
@@ -1087,74 +1091,83 @@ func (s *Component) Sweep(ctx context.Context, st PageStore) {
 			if !c.Assistant || c.PaneID != "" || c.IsDeleted() || shadowed(machine.ID, c.SessionID) {
 				continue
 			}
-			listed := searchKey{machine.ID, c.SessionID}
-			// Nothing to read or write since the last authoritative look: no logical lookup either (#22290).
-			if s.historyLookHolds(listed, aliases, c) {
-				continue
+			s.sweepConversation(ctx, st, machine.ID, aliases, c)
+		}
+		s.sweepQuiet(ctx, st, machine.ID, aliases, list, &quiet)
+	}
+}
+
+// sweepConversation is the sweep's look at machine's assistant conversation c (aliases: the machine's physical
+// aliases, joined): it stores what changed of it unless the last authoritative look still holds. It says the machine
+// the history is kept under when it asked the source ("" when it read nothing) and how that store ended.
+func (s *Component) sweepConversation(ctx context.Context, st PageStore, machine, aliases string, c proto.Session) (string, error) {
+	listed := searchKey{machine, c.SessionID}
+	// Nothing to read or write since the last authoritative look: no logical lookup either (#22290).
+	if s.historyLookHolds(listed, aliases, c) {
+		return "", nil
+	}
+	source := machine
+	root, lookupErr := s.host.LogicalConversation(ctx, source, c.SessionID)
+	if errors.Is(lookupErr, db.ErrConversationDeleted) {
+		s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
+		return "", nil
+	}
+	skip := lookupErr != nil || ctx.Value(histguard.LogicalHistoryOnlyKey{}) != nil && root == nil
+	if !skip && root != nil {
+		// Retired sources remain readable for frozen history, but their tails do
+		// not revise the logical generation. Keep their original durable keys.
+		matches := 0
+		var matched conversationlog.Segment
+		for _, seg := range root.Segments {
+			if seg.SessionID == c.SessionID && s.host.SameMachine(seg.MachineID, source) {
+				source = seg.MachineID
+				matched = seg
+				matches++
 			}
-			source := machine.ID
-			root, lookupErr := s.host.LogicalConversation(ctx, source, c.SessionID)
-			if errors.Is(lookupErr, db.ErrConversationDeleted) {
-				s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
-				continue
-			}
-			skip := lookupErr != nil || ctx.Value(histguard.LogicalHistoryOnlyKey{}) != nil && root == nil
-			if !skip && root != nil {
-				// Retired sources remain readable for frozen history, but their tails do
-				// not revise the logical generation. Keep their original durable keys.
-				matches := 0
-				var matched conversationlog.Segment
-				for _, seg := range root.Segments {
-					if seg.SessionID == c.SessionID && s.host.SameMachine(seg.MachineID, source) {
-						source = seg.MachineID
-						matched = seg
-						matches++
-					}
-				}
-				skip = matches != 1
-				if !skip && matched.State == "retired" && matched.FrozenEnd != nil && matched.SourceHistory != "" {
-					if h, err := st.ConversationHistory(ctx, source, c.SessionID); err == nil && h != nil &&
-						h.History == matched.SourceHistory && h.SummaryKnown &&
-						conversationlog.Covers(h.Coverage, 0, *matched.FrozenEnd) {
-						continue
-					}
-				}
-			}
-			if skip {
-				// Nothing this look found can be kept (a failed read, no logical conversation where only those are
-				// synchronized, a segment it cannot place): the next sweep looks again, as it always has.
-				s.historyForgetLook(listed)
-				continue
-			}
-			s.historyNoteLook(listed, historyLook{aliases: aliases, source: source}, c)
-			err := s.Sync(ctx, st, source, c)
-			if IsConversationDeleted(err) {
-				// Deleted for good (the ledger is never undone): the sweep looks again only when told of it, at a new
-				// revision or when a probe falls due, and still finds it deleted before anything is written.
-				s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
-				continue
-			}
-			// A concurrent switch can hold the logical row briefly. Observation keeps
-			// its NOWAIT fence; contention is not a durable-history failure and needs
-			// neither an error log nor a one-minute backoff before the normal sweep.
-			if errors.Is(err, db.ErrConversationSwitchBusy) {
-				continue
-			}
-			if err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
-				k := searchKey{source, c.SessionID}
-				now := s.historyNow()
-				s.history.mu.Lock()
-				if s.history.retry == nil {
-					s.history.retry = map[searchKey]historyRetry{}
-				}
-				s.history.retry[k] = historyRetry{now.Add(time.Minute), c.Rev, s.history.changes[k]}
-				s.history.mu.Unlock()
-				if !errors.Is(err, ErrGenerationUnavailable) {
-					s.host.Logf("assistant: synchronize durable conversation: %v", err)
-				}
+		}
+		skip = matches != 1
+		if !skip && matched.State == "retired" && matched.FrozenEnd != nil && matched.SourceHistory != "" {
+			if h, err := st.ConversationHistory(ctx, source, c.SessionID); err == nil && h != nil &&
+				h.History == matched.SourceHistory && h.SummaryKnown &&
+				conversationlog.Covers(h.Coverage, 0, *matched.FrozenEnd) {
+				return "", nil
 			}
 		}
 	}
+	if skip {
+		// Nothing this look found can be kept (a failed read, no logical conversation where only those are
+		// synchronized, a segment it cannot place): the next sweep looks again, as it always has.
+		s.historyForgetLook(listed)
+		return "", nil
+	}
+	s.historyNoteLook(listed, historyLook{aliases: aliases, source: source}, c)
+	err := s.Sync(ctx, st, source, c)
+	if IsConversationDeleted(err) {
+		// Deleted for good (the ledger is never undone): the sweep looks again only when told of it, at a new
+		// revision or when a probe falls due, and still finds it deleted before anything is written.
+		s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
+		return source, err
+	}
+	// A concurrent switch can hold the logical row briefly. Observation keeps
+	// its NOWAIT fence; contention is not a durable-history failure and needs
+	// neither an error log nor a one-minute backoff before the normal sweep.
+	if errors.Is(err, db.ErrConversationSwitchBusy) {
+		return source, err
+	}
+	if err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
+		k := searchKey{source, c.SessionID}
+		now := s.historyNow()
+		s.history.mu.Lock()
+		if s.history.retry == nil {
+			s.history.retry = map[searchKey]historyRetry{}
+		}
+		s.history.retry[k] = historyRetry{now.Add(time.Minute), c.Rev, s.history.changes[k]}
+		s.history.mu.Unlock()
+		if !errors.Is(err, ErrGenerationUnavailable) {
+			s.host.Logf("assistant: synchronize durable conversation: %v", err)
+		}
+	}
+	return source, err
 }
 
 // IsConversationDeleted says whether err is a deleted conversation's refusal, the database's or a node's.

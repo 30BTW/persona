@@ -328,3 +328,25 @@ func containsString(xs []string, want string) bool {
 	}
 	return false
 }
+
+// The sweep copies a conversation its machine lists no more from the history scan, never a coding Agent's there, and
+// assistant.messages reads the copy after the node answers not_found for it (#28304).
+func TestDurableHistoryCopiesQuietConversations(t *testing.T) {
+	s, f, database, _ := historyFixture(t)
+	scan := map[string]any{"rows": []proto.Session{{SessionID: "quiet-chat", Assistant: true, Rev: 100}, {SessionID: "old-agent", Rev: 100}}}
+	f.answerNode("sessions.history", func(string, json.RawMessage) (any, error) { return scan, nil })
+	s.historySweep(t.Context(), database)
+	for sid, want := range map[string]bool{"quiet-chat": true, "old-agent": false} {
+		if h, err := database.ConversationHistory(t.Context(), "server", sid); err != nil || (h != nil) != want {
+			t.Fatalf("%s stored %+v, %v; want %v", sid, h, err, want)
+		}
+	}
+	// Claude Code deleted the transcript: no scan lists it, and the node answers not_found for it.
+	f.answerNode("sessions.history", func(string, json.RawMessage) (any, error) { return map[string]any{"rows": []proto.Session{}}, nil })
+	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) { return nil, &rpc.Error{Code: "not_found"} })
+	s.originSet(t.Context(), "server", "quiet-chat", OriginUser, "", "")
+	var res assistantwire.AssistantMessagesResult
+	if err := askConversations(t, s, assistantwire.MethodAssistantMessages, `{"id":"quiet-chat"}`, &res); err != nil || len(res.Messages) != 6 {
+		t.Fatalf("messages of the copy %+v, %v", res, err)
+	}
+}

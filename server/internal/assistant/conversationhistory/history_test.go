@@ -444,3 +444,69 @@ func TestRunExcludesAssistantSubagents(t *testing.T) {
 		t.Fatalf("Run leaked subagents from history scan: %+v", res.Items)
 	}
 }
+
+// keeper is a durable copy of the conversations of book, holding those in stored (their latest message), and noting
+// which it was asked for.
+type keeper struct {
+	book   []proto.Session
+	stored map[string]time.Time
+	asked  []string
+}
+
+func (k *keeper) Booked(context.Context) []proto.Session { return k.book }
+func (k *keeper) Stored(_ context.Context, rows []proto.Session) []proto.Session {
+	var out []proto.Session
+	for _, c := range rows {
+		k.asked = append(k.asked, c.SessionID)
+		if at, ok := k.stored[c.SessionID]; ok {
+			if c.UpdatedAt.IsZero() {
+				c.UpdatedAt = at
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// A conversation whose transcript is gone from every computer answers from the durable copy (#28304).
+func TestRunAndFindAnswerFromTheDurableCopy(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	days := func(n int) time.Time { return now.Add(-time.Duration(n) * 24 * time.Hour) }
+	k := &keeper{book: []proto.Session{
+		{MachineID: "m1", SessionID: "gone-chat", Assistant: true, Title: "Gone"},
+		{MachineID: "m1", SessionID: "on-disk", Assistant: true},
+		{MachineID: "m1", SessionID: "never-copied", Assistant: true},
+		{MachineID: "m1", SessionID: "deleted-chat", Assistant: true},
+		{MachineID: "m1", SessionID: "too-old", Assistant: true, UpdatedAt: days(90)},
+	}, stored: map[string]time.Time{"gone-chat": days(40), "on-disk": days(20), "deleted-chat": days(40), "too-old": days(90)}}
+	call := func(_ context.Context, _, _ string, _, out any) error {
+		out.(*sessionhistory.Answer).Rows = []sessionhistory.Row{testRow("on-disk", days(20), nil)}
+		return nil
+	}
+	opts := NewOptions(false, []string{"m1"}, nil, call, func() time.Time { return now }).Ledgers(nil, nil, nil,
+		func(_ context.Context, _, id string) bool { return id == "deleted-chat" }).Kept(k).Read(days(60), time.Time{}, 50, 0, "")
+	var ids []string
+	for _, it := range Run(ctx, opts, nil).Items {
+		ids = append(ids, it.ID)
+	}
+	if len(ids) != 2 || ids[0] != "on-disk" || ids[1] != "gone-chat" {
+		t.Fatalf("Run = %v, want the scan's on-disk and the copy's gone-chat", ids)
+	}
+	if containsID(k.asked, "on-disk") || containsID(k.asked, "too-old") {
+		t.Fatalf("the copy was asked for %v: never for what the scan found or what was last active before the window", k.asked)
+	}
+	c, err := Find(ctx, opts, nil, "gone-chat")
+	if err != nil || c.MachineID != "m1" || c.SessionID != "gone-chat" || !c.UpdatedAt.Equal(days(40)) {
+		t.Fatalf("Find(gone-chat) = %+v, %v", c, err)
+	}
+	for _, id := range []string{"never-copied", "deleted-chat", "unknown"} {
+		if _, err := Find(ctx, opts, nil, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Find(%s) = %v, want ErrNotFound", id, err)
+		}
+	}
+	opts.kept = nil
+	if _, err := Find(ctx, opts, nil, "gone-chat"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("without the copy Find(gone-chat) = %v, want ErrNotFound", err)
+	}
+}

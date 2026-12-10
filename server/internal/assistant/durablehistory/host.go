@@ -1,9 +1,10 @@
 // Package durablehistory is the manager's durable copy of assistant conversations (docs/assistant/assistant.md
 // "Durable assistant history"): the reads it answers from the database instead of the node (pages, single items and
 // images, user-input indexes, the handoff), the background stores of what readers fetched from the source, the
-// revision-driven sweep that keeps listed conversations stored, the repair of an archived Antigravity generation, and
-// its two routes. It moved out of the assistant root package (conversation_history*.go, #7891); the root keeps the
-// loop that runs the sweep, since that loop also runs the logical, conversation-switch and machine-fallback sweeps.
+// revision-driven sweep that keeps listed conversations stored and copies the quiet ones a computer lists no more
+// (quiet.go), the repair of an archived Antigravity generation, and its two routes. It moved out of the assistant root
+// package (conversation_history*.go, #7891); the root keeps the loop that runs the sweep, since that loop also runs the
+// logical, conversation-switch and machine-fallback sweeps.
 //
 //persona:layer application
 package durablehistory
@@ -11,6 +12,7 @@ package durablehistory
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,6 +28,7 @@ type Host interface {
 	ConversationAvailable(ctx context.Context, machine string, id string) error
 	// Eligible says whether durable history keeps machine's conversation sid, which it has stored nothing of yet: an
 	// assistant conversation that is not shadowed, never a coding Agent's merely because its launcher runs assistants.
+	// One the machine lists no more is judged by its history scan's row (Quiet).
 	Eligible(ctx context.Context, machine string, sid string) bool
 	// ListedSession is machine's session sid as it lists it, marked an assistant's by its machine; false when the
 	// machine lists none (a read of a logical conversation's physical segment never falls back to the logical row).
@@ -47,10 +50,11 @@ type Host interface {
 }
 
 // Component is durable conversation history, with its book: what changed, what was read, the probes, the retries and
-// the stores in flight.
+// the stores in flight; and the manager's origin book as Booked reads it.
 type Component struct {
 	host    Host
 	history conversationHistoryBook
+	booked  conversationhistory.Book[struct{}]
 }
 
 // New is durable history on h, with an empty book.

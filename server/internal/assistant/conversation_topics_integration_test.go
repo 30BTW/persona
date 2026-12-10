@@ -1248,6 +1248,30 @@ func TestConversationTopicsTransientHistoryNotReadyPreservesHealthyBoardAndRetri
 	})
 }
 
+// seedFullTopicBoard puts a full board of automatic topics from item-1 on resolved's conversation, the first resolvedN
+// resolved and the rest needing action, and returns its snapshot.
+func seedFullTopicBoard(t *testing.T, d *db.DB, resolved topics.ConversationTopicResolved, resolvedN int) *db.AssistantConversationTopicSnapshot {
+	t.Helper()
+	now := conversationTopicTestAt
+	seed := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
+	for i := range seed {
+		seed[i] = db.AssistantConversationTopicRow{LogicalConversationID: resolved.Key.LogicalConversationID, ID: fmt.Sprintf("seed-%02d", i),
+			Title: fmt.Sprintf("Seed topic %02d", i), Status: "needs_action", SourceItemID: "item-1", UpdatedAt: now.Add(time.Duration(i) * time.Second)}
+		if i < resolvedN {
+			seed[i].Status, seed[i].Resolution = "resolved", fmt.Sprintf("Resolved #%d.", i)
+		}
+	}
+	snap, err := d.ApplyAssistantConversationTopicsAutomatic(t.Context(), resolved.Key, 0, db.AssistantConversationTopicBoardRow{
+		LogicalConversationID: resolved.Key.LogicalConversationID, MachineID: resolved.Key.MachineID, Space: resolved.Key.Space,
+		Goal: "Track long conversation", CoveredThroughItemID: "item-1", CoveredThroughSeq: 1, History: resolved.Logical.History,
+		Epoch: resolved.Logical.Epoch, ProjectionVersion: resolved.Logical.ProjectionVersion, Freshness: "fresh", UpdatedAt: now,
+	}, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
 func TestConversationTopicsFullBoardAdvancesCompactsAndProtectsOverrides(t *testing.T) {
 	s, f, d, runtime, model := conversationTopicIntegrationFixture(t)
 	ctx := t.Context()
@@ -1262,39 +1286,7 @@ func TestConversationTopicsFullBoardAdvancesCompactsAndProtectsOverrides(t *test
 	}
 
 	// Seed a full 30-topic board: 10 automatic resolved + 20 automatic needs_action.
-	seedTopics := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
-	for i := range seedTopics {
-		row := db.AssistantConversationTopicRow{
-			LogicalConversationID: resolved.Key.LogicalConversationID,
-			ID:                    fmt.Sprintf("seed-%02d", i),
-			Title:                 fmt.Sprintf("Seed topic %02d", i),
-			Status:                "needs_action",
-			SourceItemID:          "item-1",
-			UpdatedAt:             now.Add(time.Duration(i) * time.Second),
-		}
-		if i < 10 {
-			row.Status = "resolved"
-			row.Resolution = fmt.Sprintf("Resolved #%d.", i)
-		}
-		seedTopics[i] = row
-	}
-	seedBoard := db.AssistantConversationTopicBoardRow{
-		LogicalConversationID: resolved.Key.LogicalConversationID,
-		MachineID:             resolved.Key.MachineID,
-		Space:                 resolved.Key.Space,
-		Goal:                  "Track long conversation",
-		CoveredThroughItemID:  "item-1",
-		CoveredThroughSeq:     1,
-		History:               resolved.Logical.History,
-		Epoch:                 resolved.Logical.Epoch,
-		ProjectionVersion:     resolved.Logical.ProjectionVersion,
-		Freshness:             "fresh",
-		UpdatedAt:             now,
-	}
-	snap, err := d.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.Key, 0, seedBoard, seedTopics)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := seedFullTopicBoard(t, d, resolved, 10)
 
 	// Owner overrides seed-00 (oldest resolved — must survive eviction) and deletes seed-01 (tombstone).
 	if w := conversationTopicHTTP(t, s, http.MethodPatch, "/api/v1/assistant/conversations/side-chat/topics/items/seed-00",
@@ -1491,7 +1483,6 @@ func TestConversationTopicsLongConversationColdStartUsesRecentWindow(t *testing.
 func TestConversationTopicsRestoreAtCapIsRejected(t *testing.T) {
 	s, _, d, _, _ := conversationTopicIntegrationFixture(t)
 	ctx := t.Context()
-	now := conversationTopicTestAt
 
 	resolved, err := s.topics().ResolveTopics(ctx, "server", "side-chat")
 	if err != nil {
@@ -1499,34 +1490,7 @@ func TestConversationTopicsRestoreAtCapIsRejected(t *testing.T) {
 	}
 
 	// Seed a full 30-live board of automatic topics.
-	seedTopics := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
-	for i := range seedTopics {
-		seedTopics[i] = db.AssistantConversationTopicRow{
-			LogicalConversationID: resolved.Key.LogicalConversationID,
-			ID:                    fmt.Sprintf("seed-%02d", i),
-			Title:                 fmt.Sprintf("Seed topic %02d", i),
-			Status:                "needs_action",
-			SourceItemID:          "item-1",
-			UpdatedAt:             now.Add(time.Duration(i) * time.Second),
-		}
-	}
-	seedBoard := db.AssistantConversationTopicBoardRow{
-		LogicalConversationID: resolved.Key.LogicalConversationID,
-		MachineID:             resolved.Key.MachineID,
-		Space:                 resolved.Key.Space,
-		Goal:                  "Track long conversation",
-		CoveredThroughItemID:  "item-1",
-		CoveredThroughSeq:     1,
-		History:               resolved.Logical.History,
-		Epoch:                 resolved.Logical.Epoch,
-		ProjectionVersion:     resolved.Logical.ProjectionVersion,
-		Freshness:             "fresh",
-		UpdatedAt:             now,
-	}
-	snap, err := d.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.Key, 0, seedBoard, seedTopics)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := seedFullTopicBoard(t, d, resolved, 0)
 	versionAtSeed := snap.Board.Version
 
 	// Owner deletes seed-01: 29 live plus one tombstone; the delete PATCH is the normal owner path.
@@ -1631,39 +1595,7 @@ func TestConversationTopicsFullBoardEchoedOverCapAdvancesInPostgres(t *testing.T
 	}
 
 	// Seed 30 live topics (8 automatic resolved + 22 automatic needs_action).
-	seedTopics := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
-	for i := range seedTopics {
-		row := db.AssistantConversationTopicRow{
-			LogicalConversationID: resolved.Key.LogicalConversationID,
-			ID:                    fmt.Sprintf("seed-%02d", i),
-			Title:                 fmt.Sprintf("Seed topic %02d", i),
-			Status:                "needs_action",
-			SourceItemID:          "item-1",
-			UpdatedAt:             now.Add(time.Duration(i) * time.Second),
-		}
-		if i < 8 {
-			row.Status = "resolved"
-			row.Resolution = fmt.Sprintf("Resolved #%d.", i)
-		}
-		seedTopics[i] = row
-	}
-	seedBoard := db.AssistantConversationTopicBoardRow{
-		LogicalConversationID: resolved.Key.LogicalConversationID,
-		MachineID:             resolved.Key.MachineID,
-		Space:                 resolved.Key.Space,
-		Goal:                  "Track long conversation",
-		CoveredThroughItemID:  "item-1",
-		CoveredThroughSeq:     1,
-		History:               resolved.Logical.History,
-		Epoch:                 resolved.Logical.Epoch,
-		ProjectionVersion:     resolved.Logical.ProjectionVersion,
-		Freshness:             "fresh",
-		UpdatedAt:             now,
-	}
-	snap, err := d.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.Key, 0, seedBoard, seedTopics)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := seedFullTopicBoard(t, d, resolved, 8)
 
 	// Owner overrides seed-00 (oldest resolved — must never be evicted), deletes seed-01 (tombstone), and adds one owner refill so live count is 30 again plus 1 tombstone.
 	if w := conversationTopicHTTP(t, s, http.MethodPatch, "/api/v1/assistant/conversations/side-chat/topics/items/seed-00",

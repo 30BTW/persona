@@ -7,7 +7,8 @@
 // assistant-classified rows of history-capable runtimes), merges those rows with the decorated live inventory
 // by canonical machine + session id (live rows win, they carry the manager's titles and archive/origin marks),
 // applies the manager's archive/deletion ledgers and the include_archived contract, and provides Find for the
-// assistant.messages lookup.
+// assistant.messages lookup. A conversation whose transcript is gone from every computer still answers from the
+// manager's durable copy (Keeper, #28304).
 //
 // The package is pure orchestration over injected callbacks so the root package's line ratchet stays closed: no
 // new state or Service field lives here.
@@ -116,6 +117,25 @@ type Options struct {
 	// the logical root's machine. A nil lookup means logical conversations are not configured.
 	logical     LogicalLookup
 	sameMachine func(a, b string) bool
+	// kept is the manager's durable copy, for the conversations no computer has a transcript of any more (Kept).
+	kept Keeper
+}
+
+// Keeper is the manager's durable copy of its conversations (durablehistory.Component, #28304): Claude Code deletes a
+// transcript left unchanged for cleanupPeriodDays (30 by default), and the conversation is then only in the copy.
+type Keeper interface {
+	// Booked are the conversations of the manager's origin book (Book.Sessions with no live list).
+	Booked(ctx context.Context) []proto.Session
+	// Stored are those of rows, booked conversations, the durable copy holds, each with its UpdatedAt the copy's latest
+	// message when it has none; none while the copy is switched off.
+	Stored(ctx context.Context, rows []proto.Session) []proto.Session
+}
+
+// Kept is o with the manager's durable copy: Run and Find also answer with a booked conversation it holds and neither
+// the live list nor any computer's history scan has.
+func (o Options) Kept(k Keeper) Options {
+	o.kept = k
+	return o
 }
 
 // NewOptions are a read of machines (canonical gives their dedup ids) through call, with archived conversations or
@@ -496,8 +516,42 @@ func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.Ass
 	for key := range at {
 		seen[key] = true
 	}
-	if o.call != nil && NeedsScan(o.since, o.includeArchived, nowOr(o.now)) {
+	// add merges one row a computer's history scan or the durable copy has of machine's conversation c.
+	add := func(machine string, c proto.Session) {
+		logical, kind := o.classifyLogical(machine, c.SessionID)
+		if kind == logicalUnavailable {
+			return
+		}
+		allowed, ok := historyRowAllowed(ctx, o, machine, c)
+		if !ok {
+			return
+		}
+		if logical != nil {
+			rootKey := canonicalKey(o.canonical, logical.MachineID, logical.SessionID)
+			if kind == logicalPrivate {
+				recordActivity(rootKey, logical, allowed)
+				return // activity only; never emit the private physical id
+			}
+			if i, exists := at[rootKey]; exists {
+				foldLogicalActivity(&merged[i], logical, allowed)
+			}
+			allowed.MachineID, allowed.SessionID = logical.MachineID, logical.SessionID
+			foldLogicalActivity(&allowed, logical, allowed)
+			applyPending(rootKey, &allowed)
+		}
+		key := canonicalKey(o.canonical, allowed.MachineID, allowed.SessionID)
+		if seen[key] {
+			return // the decorated live row wins (titles, archive and origin marks)
+		}
+		seen[key] = true
+		at[key] = len(merged)
+		merged = append(merged, allowed)
+	}
+	if NeedsScan(o.since, o.includeArchived, nowOr(o.now)) {
 		for _, machine := range o.machines {
+			if o.call == nil {
+				break
+			}
 			rows, err := FetchMachine(ctx, o.call, machine, o.since, o.until)
 			if err != nil {
 				// A machine's history failure must not fail the whole conversations read: the decorated live
@@ -508,35 +562,12 @@ func Run(ctx context.Context, o Options, live []proto.Session) assistantwire.Ass
 			for _, r := range rows {
 				c := r.Session
 				c.MachineID = machine
-				logical, kind := o.classifyLogical(machine, c.SessionID)
-				if kind == logicalUnavailable {
-					continue
-				}
-				allowed, ok := historyRowAllowed(ctx, o, machine, c)
-				if !ok {
-					continue
-				}
-				if logical != nil {
-					rootKey := canonicalKey(o.canonical, logical.MachineID, logical.SessionID)
-					if kind == logicalPrivate {
-						recordActivity(rootKey, logical, allowed)
-						continue // activity only; never emit the private physical id
-					}
-					if i, exists := at[rootKey]; exists {
-						foldLogicalActivity(&merged[i], logical, allowed)
-					}
-					allowed.MachineID, allowed.SessionID = logical.MachineID, logical.SessionID
-					foldLogicalActivity(&allowed, logical, allowed)
-					applyPending(rootKey, &allowed)
-				}
-				key := canonicalKey(o.canonical, allowed.MachineID, allowed.SessionID)
-				if seen[key] {
-					continue // the decorated live row wins (titles, archive and origin marks)
-				}
-				seen[key] = true
-				at[key] = len(merged)
-				merged = append(merged, allowed)
+				add(machine, c)
 			}
+		}
+		// What no computer has a transcript of any more, from the durable copy (#28304).
+		for _, c := range o.storedOnly(ctx, seen) {
+			add(c.MachineID, c)
 		}
 	}
 	res := Page(o, merged)
@@ -595,7 +626,57 @@ func Find(ctx context.Context, o Options, live []proto.Session, id string) (*pro
 			return &allowed, nil
 		}
 	}
+	return o.findStored(ctx, id)
+}
+
+// findStored is Find's last look: a booked conversation no computer has a transcript of any more, which the durable
+// copy holds (#28304). The checks are Find's; reads of it then answer from the copy (durablehistory's Answer).
+func (o Options) findStored(ctx context.Context, id string) (*proto.Session, error) {
+	if o.kept == nil {
+		return nil, ErrNotFound
+	}
+	for _, c := range o.kept.Booked(ctx) {
+		if c.SessionID != id {
+			continue
+		}
+		logical, kind := o.classifyLogical(c.MachineID, id)
+		if kind == logicalPrivate || kind == logicalUnavailable {
+			return nil, ErrNotFound
+		}
+		allowed, ok := historyRowAllowed(ctx, o, c.MachineID, c)
+		if !ok {
+			return nil, ErrNotFound
+		}
+		stored := o.kept.Stored(ctx, []proto.Session{allowed})
+		if len(stored) != 1 {
+			return nil, ErrNotFound
+		}
+		allowed = stored[0]
+		if kind == logicalRoot {
+			allowed.MachineID, allowed.SessionID = logical.MachineID, logical.SessionID
+			foldLogicalActivity(&allowed, logical, allowed)
+		}
+		return &allowed, nil
+	}
 	return nil, ErrNotFound
+}
+
+// storedOnly are the booked conversations Run has not seen (seen: canonicalKey) that the durable copy holds; one known
+// to have been last active before the window is left out unread.
+func (o Options) storedOnly(ctx context.Context, seen map[string]bool) []proto.Session {
+	if o.kept == nil {
+		return nil
+	}
+	var unseen []proto.Session
+	for _, c := range o.kept.Booked(ctx) {
+		if !seen[canonicalKey(o.canonical, c.MachineID, c.SessionID)] && (c.UpdatedAt.IsZero() || !c.UpdatedAt.Before(o.since)) {
+			unseen = append(unseen, c)
+		}
+	}
+	if len(unseen) == 0 {
+		return nil
+	}
+	return o.kept.Stored(ctx, unseen)
 }
 
 // FetchMachine pages one machine's assistant history (sessions.history with assistant:true) until the cursor is

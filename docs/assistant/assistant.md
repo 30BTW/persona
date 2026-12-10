@@ -3556,10 +3556,23 @@ offline page says `partial` when coverage or freshness is uncertain. Durable fal
 is offline or after a source read fails also carry `fallback`, which the web client uses to show **Not live**. A fresh
 page can carry `partial` alone because of truncated content, lazy images, or missing older ranges. Source failures
 never manufacture complete empty history. The disposable text-search index can be rebuilt without deleting durable messages.
-Legacy conversations on current nodes are imported lazily using the same source IDs. A node/runtime that omits
-the protocol's history-generation token keeps the runtime read path; the manager does not invent durable coverage
-that could mix a rewritten transcript with an older one. It can be indexed once its normalized source contract is
-available. This is a source-data compatibility fallback, not an engine-kind restriction.
+A node/runtime that omits the protocol's history-generation token keeps the runtime read path; the manager does not
+invent durable coverage that could mix a rewritten transcript with an older one. It can be indexed once its
+normalized source contract is available. This is a source-data compatibility fallback, not an engine-kind restriction.
+
+**What the copy reaches (#28304).** The sweep copies a conversation while its computer lists it, and a read of one
+with no copy yet imports it, under the same source IDs. A computer lists a quiet conversation for only a week (at most
+100 of them), and Claude Code deletes a transcript left unchanged for `cleanupPeriodDays` (30 days by default) when
+it starts. So the sweep also reads each computer's assistant history scan (`sessions.history` with `assistant: true`,
+every transcript in the assistant's own directories) at most once an hour and copies the conversations found there
+that the computer no longer lists: the longest quiet first, four a sweep, each through the same bounded pages, and
+none while durable reads are held back. The manager judges each as it judges a listed conversation, so a coding
+Agent's session is never copied; the health space's conversations are copied only while listed
+(`server/internal/assistant/durablehistory/quiet.go`). Readers therefore reach what is still on the assistant's
+computers plus the durable copy: everything stored since durable history began on 2026-11-20 and every assistant
+conversation still on a computer's disk when the sweep reaches it. A transcript deleted before that is lost.
+`assistant.conversations` and `assistant.messages` also find a conversation of the manager's origin book, in no
+space, whose only remaining source is the copy, and read it from there (`conversationhistory.Keeper`).
 
 Historical reads and main handoffs prefer covered database content. Handoffs retain the source engine's stored
 compaction summary and bounded recent complete messages; no model is called to populate this store. An incomplete
