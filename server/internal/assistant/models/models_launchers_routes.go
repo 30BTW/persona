@@ -45,6 +45,9 @@ func (c *Component) LauncherRoutes() {
 			apierr.WriteJSON(w, map[string]any{"launchers": launchersForExtension(views)})
 			return
 		}
+		if views == nil {
+			views = []LauncherView{} // No launchers is an empty list, never null (#28600).
+		}
 		apierr.WriteJSON(w, map[string]any{"launchers": views, "sync": launcherSyncList(zshrc)})
 	})
 	c.host.Handle("GET /api/v1/launchers/{name}", func(w http.ResponseWriter, r *http.Request) {

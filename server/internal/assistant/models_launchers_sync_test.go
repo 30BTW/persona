@@ -49,3 +49,23 @@ func TestRestoredLauncherListKeepsOfflineStale(t *testing.T) {
 		t.Fatalf("the restored sync lost its offline state: %+v", res.Sync)
 	}
 }
+
+// With nothing to list, the launchers field is an empty array, never null (#28600).
+func TestEmptyLauncherListIsArray(t *testing.T) {
+	s, f, _ := modelService(t)
+	freezeDeviceListCache(s)
+	f.mu.Lock()
+	f.devices = []Device{{ID: "bare", Name: "Bare", Online: true, Reachable: true}}
+	f.zshrc = map[string][]proto.Launcher{"bare": {}}
+	f.sessions["bare"] = nil
+	f.mu.Unlock()
+
+	code, raw := launcherCall(t, s, "GET", "/api/v1/launchers", "")
+	var res map[string]json.RawMessage
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &res) != nil {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if got := string(res["launchers"]); got != "[]" {
+		t.Fatalf("launchers = %s, want []: %s", got, raw)
+	}
+}
