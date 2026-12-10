@@ -42,6 +42,7 @@ afterEach(() => {
 const mount = (props: Partial<ComponentProps<typeof Composer>> = {}) =>
   act(() => root.render(<Composer draftKey="keyboard" placeholder="" onSend={async () => true} {...props} />));
 const box = () => host.querySelector<HTMLTextAreaElement>("textarea")!;
+const sendButton = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!;
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
 const setValue = (el: HTMLTextAreaElement, value: string) => {
   valueSetter.call(el, value);
@@ -77,6 +78,37 @@ const plainEnter = async () => {
 };
 const rowReady = async (selector: string) => act(async () => {
   await vi.waitFor(() => expect(host.querySelector(selector)).not.toBeNull());
+});
+
+describe("composer Send button", () => {
+  it("prevents clicks on empty and disabled drafts", async () => {
+    const onSend = vi.fn(async (_message: Outgoing) => true);
+    mount({ onSend });
+    expect(sendButton().disabled).toBe(true);
+    act(() => sendButton().click());
+
+    await type("Keep this draft");
+    expect(sendButton().disabled).toBe(false);
+    mount({ disabled: true, onSend });
+    expect(sendButton().disabled).toBe(true);
+    act(() => sendButton().click());
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box().value).toBe("Keep this draft");
+  });
+
+  it.each(["click", "Ctrl+Enter"])("submits the draft once with %s", async (activation) => {
+    const onSend = vi.fn(async (_message: Outgoing) => true);
+    mount({ onSend });
+    await type("Send this draft");
+    expect(sendButton().disabled).toBe(false);
+
+    if (activation === "click") await act(async () => sendButton().click());
+    else expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+
+    expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "Send this draft", images: [] });
+    expect(box().value).toBe("");
+    expect(sendButton().disabled).toBe(true);
+  });
 });
 
 describe.sequential("composer keyboard sending without a reliable pointer query", () => {

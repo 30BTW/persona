@@ -405,6 +405,16 @@ body {
 @property --busy-cycles { syntax: "<number>"; inherits: false; initial-value: 1; }
 @keyframes indeterminate{0%{transform:translateX(-100%)}to{transform:translateX(300%)}}
 @keyframes pixel-on{0%,to{opacity:.15}18%,42%{opacity:1}62%{opacity:.15}}
+@layer components {
+  .button-press {
+    /* Tailwind v4 sets scale independently of transform. */
+    transition: scale var(--press, 220ms var(--ease-spring)),
+      background-color 150ms var(--default-transition-timing-function), color 150ms var(--default-transition-timing-function),
+      opacity 150ms var(--default-transition-timing-function), filter 150ms var(--default-transition-timing-function),
+      transform 150ms var(--default-transition-timing-function);
+  }
+}
+.button-press:active { --press: 80ms var(--ease-out-strong); }
 .card-interactive { transition: box-shadow .15s, background-color .15s, transform .15s var(--ease-out-strong); }
 @media (hover: hover) {
   .card-interactive:hover:not(:focus-visible,:has(:focus-visible),:has(a:focus-visible)) { box-shadow: var(--shadow-btn); }
@@ -757,6 +767,9 @@ button:disabled { cursor: default; }
   .busy-motion, .busy-motion::before, .busy-motion::after { animation-duration: calc(2.4s * var(--busy-cycles, 1)) !important; animation-iteration-count: infinite !important; }
   /* the breathing dot pulses without shrinking */
   @keyframes breathe { 0%, to { opacity: 1; } 50% { opacity: .45; } }
+  .button-press { scale: none; transition-property: none; }
+  .seg-thumb { transition: none !important; }
+  .button-press:active:not(:disabled) { filter: brightness(.85); }
   .card-interactive:active { transform: none; }
 }
 
@@ -1088,7 +1101,6 @@ select:not([multiple], [size], .appearance-none) {
 /* The segmented control's thumb (ui/Segmented.tsx): one element that slides under the chosen segment. */
 .seg-thumb { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--surface); box-shadow: var(--shadow-btn); transition: transform var(--seg-dur) var(--ease-spring), width var(--seg-dur) var(--ease-spring), height var(--seg-dur) var(--ease-spring); }
 .seg-thumb[data-ready="false"] { transition: none; }
-@media (prefers-reduced-motion: reduce) { .seg-thumb { transition: none !important; } }
 
 /* ── Slider (ui/Slider.tsx) ─────────────────────────────── */
 /* A native range input in the design system: a 4px track the accent fills up to the thumb (--fill), a white thumb. */

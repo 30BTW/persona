@@ -1633,7 +1633,7 @@ export const Composer = memo(function Composer({
 
 // The toolbar uses bare tools and a solid primary action (#5324).
 const TOOL = "touch-hit flex size-[30px] shrink-0 items-center justify-center rounded-full border border-transparent transition-colors duration-150 hover:border-line-strong hover:bg-hover aria-expanded:border-line-strong aria-expanded:bg-hover";
-const ROUND = "touch-hit flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-surface transition-[opacity,transform] duration-150 enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40";
+const ROUND = "button-press touch-hit flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-surface enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40";
 
 /** A quiet interrupt control that keeps Send visually primary. */
 function StopButton({ stopping, onStop }: { stopping?: boolean; onStop: () => void }) {

@@ -172,6 +172,16 @@ describe("busy states for screen readers", () => {
   });
 });
 
+it("renders linked buttons as links only while they can be activated", () => {
+  const html = renderToStaticMarkup(<Button href="/example" tone="primary">Open</Button>);
+  expect(html).toMatch(/^<a href="\/example" target="_blank" rel="noopener noreferrer"/);
+  for (const state of [{ disabled: true }, { busy: true }]) {
+    const inactive = renderToStaticMarkup(<Button href="/example" tone="primary" {...state}>Open</Button>);
+    expect(inactive).toMatch(/^<button\b[^>]*\bdisabled=""/);
+    expect(inactive).not.toContain('href=');
+  }
+});
+
 describe("icon button", () => {
   it("has a 44pt hit area on touch screens (touch-hit), whatever its size", () => {
     const html = renderToStaticMarkup(<IconButton icon="x" label="关闭" size={20} />);
