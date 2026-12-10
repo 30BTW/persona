@@ -589,6 +589,10 @@ func clonePlan(p *TaskPlan) *TaskPlan {
 }
 
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
+	for i := range p.Tasks {
+		t := p.Tasks[i]
+		s.todos.confirmedPlacements.InvalidateIfPending(t.TodoID, t.Placement != nil && t.Placement.isPending())
+	}
 	st := s.store()
 	if st == nil {
 		s.tasks.mu.Lock()
@@ -746,6 +750,7 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 			task.run = task.Run
 			task.startAttempt = task.StartAttempt
 			change(&task.PlanTask)
+			s.todos.confirmedPlacements.InvalidateIfPending(task.TodoID, task.Placement != nil && task.Placement.isPending())
 			task.Run = task.run
 			task.StartAttempt = task.startAttempt
 			return json.Marshal(task)
@@ -766,6 +771,7 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 		return nil
 	}
 	change(&p.Tasks[i])
+	s.todos.confirmedPlacements.InvalidateIfPending(p.Tasks[i].TodoID, p.Tasks[i].Placement != nil && p.Tasks[i].Placement.isPending())
 	if ok, err := s.movePlan(ctx, p, planStarted); err != nil || !ok {
 		return err
 	}
