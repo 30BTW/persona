@@ -49,7 +49,7 @@ func (p *Pusher) routeOf(d Device) pushRoute {
 	switch {
 	case d.APNSToken == "":
 		return pushRoute{Route: pushNone, Reason: pushNoToken}
-	case p.direct != nil:
+	case p.directFor(d):
 		r.Route = pushDirect
 	case p.relayed(d):
 		r.Route = pushRelay

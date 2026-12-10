@@ -58,6 +58,56 @@ func TestNotifyRequestValidate(t *testing.T) {
 	}
 }
 
+func TestNotifyRouteValidation(t *testing.T) {
+	for _, route := range []string{"", "/", "/reports/build?tab=all#latest", "/caf%C3%A9", "/" + strings.Repeat("a", 255)} {
+		if err := (&notifyRequest{Title: "Alert", Route: route}).validate(); err != nil {
+			t.Errorf("rejects %q: %v", route, err)
+		}
+	}
+	for _, route := range []string{
+		"reports", "//example.com", "https://example.com", "http://example.com", "javascript:alert(1)",
+		"/a//b", "/a..b", "/a/../b", "/a b", "/a\tb", "/a\u00a0b", "/a\x7fb", `/\example.com`,
+		"/%2fexample.com", "/%5cexample.com", "/%2e%2e/b", "/a%09b", "/a%20b", "/a%zz", "/" + strings.Repeat("a", 256),
+	} {
+		if err := (&notifyRequest{Title: "Alert", Route: route}).validate(); err == nil {
+			t.Errorf("accepts %q", route)
+		}
+	}
+}
+
+func TestNotifyRoutePayloadAndBudget(t *testing.T) {
+	h := newTestHub(t)
+	api := http.NewServeMux()
+	h.notifyRoutes(api)
+	disablePushGradingForTest(t, h.push)
+	c := &client{role: roleFull, out: make(chan []byte, 4), meta: clientMeta{features: map[string]bool{"ws_notify": true}}}
+	addTestClient(h, c)
+	defer removeTestClient(h, c)
+	post := func(p principal, in notifyRequest) int {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		requireNoError(t, err)
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/notify", strings.NewReader(string(raw)))
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+		return w.Code
+	}
+	const route = "/reports/today"
+	for _, p := range []principal{{Role: roleFull}, {Role: roleExtension, Extension: "reports"}} {
+		in := notifyRequest{Title: "Report ready", Route: route}
+		requireEqual(t, notifyPayload(in, "", extensionOf(p))["route"], route, "APNs route")
+		requireEqual(t, post(p, in), http.StatusOK, "accepted notification route")
+		var event map[string]any
+		requireNoError(t, json.Unmarshal(receiveWithin(t, c.out, time.Second, "no route event"), &event))
+		requireEqual(t, event["route"], route, "WebSocket route")
+	}
+	p := principal{Role: roleExtension, Extension: "reports"}
+	in := notifyRequest{Title: "Report ready", Body: strings.Repeat("x", 970) + strings.Repeat("&", 30), State: strings.Repeat("x", 2000)}
+	requireEqual(t, post(p, in), http.StatusOK, "payload without route fits")
+	in.Route = "/" + strings.Repeat("a", 255)
+	requireEqual(t, post(p, in), http.StatusBadRequest, "route counts toward payload budget")
+}
+
 func TestNotifyPayload(t *testing.T) {
 	p := notifyPayload(notifyRequest{Title: "卡住了", Body: "API 错误 30 分钟", MachineID: "m1", SessionID: "s1", Level: levelTimeSensitive}, "笔记本", "")
 	aps := p["aps"].(map[string]any)
@@ -231,10 +281,10 @@ func TestNotifyAPI(t *testing.T) {
 		t.Fatalf("ws notify: %v", m)
 	}
 	// Without a session the ids are empty strings, never null.
-	if code, _ := post(h.cfg.Token, `{"title":"只是告诉你"}`); code != 200 {
+	if code, _ := post(h.cfg.Token, `{"title":"只是告诉你","route":"/reports"}`); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
-	if m := next(); m == nil || m["machine_id"] != "" || m["session_id"] != "" {
+	if m := next(); m == nil || m["machine_id"] != "" || m["session_id"] != "" || m["route"] != "/reports" {
 		t.Fatalf("ws notify without a session: %v", m)
 	}
 	// The caller's id rides along, so Android replaces the earlier alert as APNs does (#5614); none without one.
@@ -247,7 +297,7 @@ func TestNotifyAPI(t *testing.T) {
 	if code, _ := post(h.cfg.Token, `{"title":"t"}`); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
-	if m := next(); m == nil || m["id"] != nil {
+	if m := next(); m == nil || m["id"] != nil || m["route"] != nil {
 		t.Fatalf("ws notify id without one: %v", m)
 	}
 	// Too big for APNs once encoded (escapes count): refused instead of reported as sent.
@@ -260,12 +310,12 @@ func TestNotifyAPI(t *testing.T) {
 
 	// Extension with notify scope calling notify with actions / ui / state:
 	extTok := extTokensOf(t, h).issue("example-gateway", "Example Gateway", []string{extension.ScopeNotify})
-	code, out = post(extTok, `{"title":"Example 网关面板","body":"今天的预算用了 90%","ui":"usage","state":"range=1d","actions":[{"id":"raise","title":"预算加 ¥10"},{"id":"note","title":"回复","input":{"placeholder":"说点什么"}},{"id":"stop","title":"停用这个 Key","role":"destructive","foreground":true}]}`)
+	code, out = post(extTok, `{"title":"Example 网关面板","body":"今天的预算用了 90%","ui":"usage","state":"range=1d","route":"/usage?range=1d","actions":[{"id":"raise","title":"预算加 ¥10"},{"id":"note","title":"回复","input":{"placeholder":"说点什么"}},{"id":"stop","title":"停用这个 Key","role":"destructive","foreground":true}]}`)
 	if code != 200 || out["sent"] != true {
 		t.Fatalf("extension send: %d %v", code, out)
 	}
 	m = next()
-	if m == nil || m["type"] != "notify" || m["title"] != "Example 网关面板" {
+	if m == nil || m["type"] != "notify" || m["title"] != "Example 网关面板" || m["route"] != "/usage?range=1d" {
 		t.Fatalf("ws notify from extension: %v", m)
 	}
 	en, ok := m["extension_notification"].(map[string]any)
@@ -336,13 +386,13 @@ func TestNotifyAPNs(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	post(h.cfg.Token, `{"title":"卡住了","body":"b","machine_id":"m1","session_id":"s1","level":"time-sensitive","id":"alert-1"}`)
+	post(h.cfg.Token, `{"title":"卡住了","body":"b","machine_id":"m1","session_id":"s1","level":"time-sensitive","id":"alert-1","route":"/reports"}`)
 	calls := f.calls(t, 2) // the phone and the Mac
 	for _, c := range calls {
 		var body map[string]any
 		_ = json.Unmarshal(c.Body, &body)
 		aps := body["aps"].(map[string]any)
-		if c.Type != "alert" || aps["interruption-level"] != levelTimeSensitive || aps["thread-id"] != "s1" {
+		if c.Type != "alert" || aps["interruption-level"] != levelTimeSensitive || aps["thread-id"] != "s1" || body["route"] != "/reports" {
 			t.Fatalf("push %s: %s", c.Token, c.Body)
 		}
 		if _, ok := aps["mutable-content"]; ok {
@@ -358,14 +408,14 @@ func TestNotifyAPNs(t *testing.T) {
 	// Extension notification carries aps.category, thread-id, and extension_notification:
 	extTok := extTokensOf(t, h).issue("example-gateway", "Example Gateway", []string{extension.ScopeNotify})
 	beforeExt := len(f.calls(t, 2))
-	post(extTok, `{"title":"预算超了","body":"90%","ui":"usage","state":"range=1d","actions":[{"id":"raise","title":"加预算"},{"id":"stop","title":"停用","role":"destructive"}]}`)
+	post(extTok, `{"title":"预算超了","body":"90%","ui":"usage","state":"range=1d","route":"/usage","actions":[{"id":"raise","title":"加预算"},{"id":"stop","title":"停用","role":"destructive"}]}`)
 	callsExt := f.calls(t, beforeExt+2)[beforeExt:]
 	for _, c := range callsExt {
 		var body map[string]any
 		_ = json.Unmarshal(c.Body, &body)
 		aps := body["aps"].(map[string]any)
-		if aps["thread-id"] != "extension.example-gateway" {
-			t.Fatalf("apns thread-id: %v", aps["thread-id"])
+		if aps["thread-id"] != "extension.example-gateway" || body["route"] != "/usage" {
+			t.Fatalf("apns extension payload: %s", c.Body)
 		}
 		cat, ok := aps["category"].(string)
 		if !ok || !strings.HasPrefix(cat, "ext.example-gateway.") || len(cat) != len("ext.example-gateway.")+8 {

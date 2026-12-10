@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -542,7 +543,17 @@ func (h *Hub) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Handler 
 				break
 			}
 		}
-		if api == nil || (!slices.Contains(migratablePrefixes, seg) && hubOwns(mux, seg)) {
+		if api == nil {
+			if id := h.componentOwner(seg); id != "" && !hubOwns(mux, seg) {
+				if _, pattern := mux.Handler(r); pattern == "" {
+					h.relayTo(w, r, false, id)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !slices.Contains(migratablePrefixes, seg) && hubOwns(mux, seg) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -579,17 +590,21 @@ func hubOwns(mux *http.ServeMux, prefix string) bool {
 	if v, ok := ownedPrefixes.Load(prefix); ok {
 		return v.(bool)
 	}
-	owned := false
+	owned := muxOwnsPrefix(mux, prefix)
+	ownedPrefixes.Store(prefix, owned)
+	return owned
+}
+
+func muxOwnsPrefix(mux *http.ServeMux, prefix string) bool {
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
 		for _, p := range []string{"/api/v1/" + prefix, "/api/v1/" + prefix + "/", "/api/v1/" + prefix + "/x", "/api/v1/" + prefix + "/x/y"} {
 			req, _ := http.NewRequest(method, p, nil)
 			if _, pattern := mux.Handler(req); pattern != "" {
-				owned = true
+				return true
 			}
 		}
 	}
-	ownedPrefixes.Store(prefix, owned)
-	return owned
+	return false
 }
 
 var ownedPrefixes sync.Map
@@ -617,7 +632,8 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 	keep := r.Method == http.MethodGet && slices.Contains(extwire.KeptRoutes, r.URL.Path)
 	platform := relayedUIPlatform(r)
 	key := keptAnswerKey(r, id, platform)
-	if h.busConnOf(id) == nil && (id != devicesOwner || !h.awaitManager(r.Context(), linkManagerWait)) {
+	conn := h.busConnOf(id)
+	if conn == nil && (id != assistantwire.AssistantID || !h.awaitManagerFor(r.Context(), id, linkManagerWait)) {
 		if keep && h.writeKept(w, key) {
 			return
 		}
@@ -628,6 +644,10 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 		writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
 		return
 	}
+	if conn == nil {
+		conn = h.busConnOf(id)
+	}
+	isComponent := conn != nil && conn.ident.Role == bus.RoleComponent
 	// Who asked, as the hub's auth found it. Set on the outgoing request in Rewrite, after the proxy has dropped the
 	// hop-by-hop headers: set on r, a client's "Connection: X-Persona-…" would make the proxy drop them again.
 	p := principalOf(r.Context())
@@ -724,6 +744,9 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 			if changes {
 				h.inboxAnswers.changed(id)
 			}
+			if isComponent {
+				sanitizeComponentResponse(res)
+			}
 			if apps, _ := computerAppsRoute(r); apps {
 				res.Header.Del(computerAppsOwnerHeader)
 				if guardedApps && res.StatusCode >= 200 && res.StatusCode < 300 {
@@ -765,7 +788,7 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 
 func keptAnswerKey(r *http.Request, manager, platform string) string {
 	key := r.URL.Path + "?" + r.URL.RawQuery
-	if manager != devicesOwner {
+	if manager != assistantwire.AssistantID {
 		key = manager + " " + key
 	}
 	if platform != "" {

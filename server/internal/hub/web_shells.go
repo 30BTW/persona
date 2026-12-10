@@ -26,7 +26,7 @@ const (
 	// webShellHostCookie is the HTTPS host-only Web Shell cookie (__Host- requires Secure, Path=/, no Domain),
 	// preventing a sibling subdomain under the same registrable domain from switching the shell via a parent-domain cookie.
 	webShellHostCookie = "__Host-persona_web_shell"
-	// webShellCookie is the plain-HTTP (LAN / localhost) Web Shell cookie name and pre-hardening legacy name.
+	// webShellCookie keeps this browser's chosen Web Shell ("<extension>/<shell-id>" or "local/<id>") on plain HTTP (LAN / localhost).
 	// Custom shells are only activated from the Hub origin (Settings / same-origin cookie), never via GET query parameters.
 	webShellCookie = "persona_web_shell"
 	// webShellQuery is the guaranteed server-side escape hatch: "?shell=builtin" clears webShellCookie and HTTP/SW caches.
@@ -42,8 +42,9 @@ const (
 type cachedWebShell struct {
 	key      string
 	selector string // "<extension>/<shell-id>"
-	fs       fstest.MapFS
+	fs       fs.FS
 	tags     *rootTags
+	close    func() error // a local shell's disk root is open for the request
 }
 
 var extWebShells = struct {
@@ -103,6 +104,9 @@ func webWithShells(builtin http.Handler, lookup func(ctx context.Context, ext, i
 		if chosen == nil {
 			builtin.ServeHTTP(w, r)
 			return
+		}
+		if chosen.close != nil {
+			defer chosen.close()
 		}
 		// A custom Web Shell may never register a Hub-origin Service Worker (which could intercept future navigations and
 		// break the ?shell=builtin escape hatch). Returning 404 to Service-Worker: script fetches also instructs browsers
@@ -181,7 +185,11 @@ func readWebShellCookie(r *http.Request) (ext, id string, ok bool) {
 	if unescaped, err := url.PathUnescape(raw); err == nil {
 		raw = unescaped
 	}
-	return extension.ParseWebShellKey(raw)
+	if id, local := strings.CutPrefix(raw, "local/"); local {
+		return "local", id, localWebShellID.MatchString(id)
+	}
+	ext, id, ok = extension.ParseWebShellKey(raw)
+	return ext, id, ok && ext != "local"
 }
 
 func webShellCookiePath(r *http.Request) string {
@@ -247,7 +255,7 @@ func serveWebShell(w http.ResponseWriter, r *http.Request, shell *cachedWebShell
 
 	file := name
 	asset := strings.HasPrefix(name, "assets/")
-	hidden := strings.HasPrefix(path.Base(name), ".")
+	hidden := slices.ContainsFunc(strings.Split(name, "/"), func(seg string) bool { return strings.HasPrefix(seg, ".") })
 	if name == "" || hidden || !isFile(site, name) {
 		if asset {
 			http.NotFound(w, r)
@@ -278,7 +286,7 @@ func serveWebShell(w http.ResponseWriter, r *http.Request, shell *cachedWebShell
 	defer f.Close()
 	st, err := f.Stat()
 	rs, ok := f.(io.ReadSeeker)
-	if err != nil || !ok {
+	if err != nil || !ok || !st.Mode().IsRegular() || st.Size() > 16<<20 {
 		http.NotFound(w, r)
 		return
 	}
@@ -358,6 +366,15 @@ func webShellCacheKey(managerID string, ref extwire.WebShellRef, shellID string)
 }
 
 func (h *Hub) findWebShell(ctx context.Context, ext, id string) (*cachedWebShell, bool) {
+	if ext == "local" {
+		if shell := h.openLocalWebShell(id); shell != nil {
+			return shell, true
+		}
+		// An existing extension called "local" can still serve its shells.
+		if _, _, ok := extension.ParseWebShellKey(ext + "/" + id); !ok {
+			return nil, false
+		}
+	}
 	return h.findWebShellWithFetch(ctx, ext, id, func(callCtx context.Context, mgrID string) (extwire.WebShellBundle, error) {
 		var bundle extwire.WebShellBundle
 		err := h.extCallTo(callCtx, mgrID, extwire.HubWebShellBundle, map[string]string{"extension": ext, "id": id}, &bundle)

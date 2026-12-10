@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -78,9 +79,9 @@ func (h *Hub) dispatchLoopbackAuthCallback(ctx context.Context, params extwire.L
 		return extwire.LoopbackOutcomeFailed
 	}
 	anyOffline := false
-	for _, id := range candidates {
+	for _, c := range candidates {
 		var res extwire.LoopbackAuthCallbackResult
-		if err := h.extCallTo(ctx, id, extwire.HubExtensionAuthLoopbackCallback, params, &res); err != nil {
+		if err := callExtensionManager(ctx, busConnCaller{c: c}, extwire.HubExtensionAuthLoopbackCallback, params, &res); err != nil {
 			anyOffline = true
 			continue
 		}
@@ -98,18 +99,34 @@ func (h *Hub) dispatchLoopbackAuthCallback(ctx context.Context, params extwire.L
 	return extwire.LoopbackOutcomeInvalidOrExpired
 }
 
-func (h *Hub) loopbackCallbackManagers(ctx context.Context) []string {
+type busConnCaller struct {
+	c *busConn
+}
+
+func (b busConnCaller) Call(ctx context.Context, method string, params, out any) error {
+	if b.c == nil || b.c.ident.Role != bus.RoleManager {
+		return errBusOffline
+	}
+	return b.c.peer.Call(ctx, method, params, out)
+}
+
+func (h *Hub) loopbackCallbackManagers(ctx context.Context) []*busConn {
 	seen := map[string]bool{}
-	var out []string
+	var out []*busConn
 	add := func(id string) {
-		if id != "" && !seen[id] && h.busConnOf(id) != nil {
+		if id == "" || seen[id] {
+			return
+		}
+		if c := h.busConnOf(id); c != nil && c.ident.Role == bus.RoleManager {
 			seen[id] = true
-			out = append(out, id)
+			out = append(out, c)
 		}
 	}
 	add(h.defaultOwner(ctx))
 	for _, p := range h.busRoster() {
-		add(p.ID)
+		if p.Role == bus.RoleManager {
+			add(p.ID)
+		}
 	}
 	return out
 }

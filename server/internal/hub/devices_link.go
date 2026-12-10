@@ -8,21 +8,17 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// The computers are the manager's (docs/server/machines.md "Who connects to computers", devicewire): the manager that carries them — the
-// chief, the assistant's process, during the migration to managers — connects every one and holds what is known of it.
+// The computers are the manager's (docs/server/machines.md "Who connects to computers", devicewire). The carrier
+// configured by devices_owner, or the Assistant by default, connects the computers without an explicit manager.
 // The hub hands it hub.json's machines as defaults (the hello's devices section, devices.config when they change),
 // relays the apps' calls and streams to it (busNode: devices.call, devices.notify), and keeps what it reports
 // (devices.state, devices.event) to show the apps and drive its own features. It never dials or accepts a computer;
 // a Persona Link that dials the hub's address is relayed to the manager as it is (devices_relay.go).
-
-// devicesOwner is the manager that carries the machines.
-const devicesOwner = assistantwire.AssistantID
 
 // errManagerOffline: the manager that carries the machine is not connected; an app's call is answered 503
 // assistant_offline. It counts as offline (apierr.ErrOffline) for the code that only asks that.

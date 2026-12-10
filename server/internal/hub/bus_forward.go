@@ -524,7 +524,7 @@ func (h *Hub) busBroadcast(c *busConn, params json.RawMessage) {
 	err := json.Unmarshal(params, &p)
 	if err == nil {
 		var event managerBroadcast
-		event.typ, event.data, err = h.rewriteManagerMessage(c.managerID(), p.Message)
+		event.typ, event.data, err = h.rewriteBusMessage(c, p.Message)
 		if err == nil {
 			// A single oversized projection occupies the entire byte budget.
 			event.weight = min(int64(len(event.data)), int64(h.busMaxMessage()))

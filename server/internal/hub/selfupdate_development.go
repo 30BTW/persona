@@ -438,7 +438,7 @@ func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, er
 func (u *updater) developmentPlatforms() []string {
 	platforms := u.developmentComputerPlatforms(true)
 	for _, peer := range u.h.busRoster() {
-		if peer.Role == bus.RoleManager && peer.ID != devicesOwner && peer.OS != "" && peer.Arch != "" {
+		if peer.Role == bus.RoleManager && peer.ID != assistantwire.AssistantID && peer.OS != "" && peer.Arch != "" {
 			platforms = append(platforms, peer.OS+"-"+peer.Arch)
 		}
 	}
@@ -449,7 +449,7 @@ func (u *updater) developmentPlatforms() []string {
 func (u *updater) developmentComputerPlatforms(allOwners bool) []string {
 	platforms := []string{runtime.GOOS + "-" + runtime.GOARCH}
 	for _, mc := range u.h.knownEntries() {
-		if !allOwners && u.h.entryOwner(mc.ID) != devicesOwner {
+		if !allOwners && u.h.entryOwner(mc.ID) != u.h.devicesOwner() {
 			continue
 		}
 		if m := u.h.machineByID(mc.ID); m != nil {

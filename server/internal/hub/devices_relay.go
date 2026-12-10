@@ -187,7 +187,7 @@ func (h *Hub) relayLinkConn(w http.ResponseWriter, r *http.Request, a devicewire
 	// that manager a little, within what Persona Link gives a handshake. A connected non-carrier manager takes it as
 	// before; the carrier keeps its existing wait for its first report.
 	owner := h.machineOwner(a.MachineID)
-	if (owner == devicesOwner || h.busConnOf(owner) == nil) && !h.awaitManagerFor(r.Context(), owner, linkManagerWait) {
+	if (owner == h.devicesOwner() || h.busConnOf(owner) == nil) && !h.awaitManagerFor(r.Context(), owner, linkManagerWait) {
 		writeErrCode(w, http.StatusServiceUnavailable, "assistant_offline", errAssistantOffline)
 		return
 	}
@@ -356,11 +356,15 @@ func (h *Hub) serveRelay(w http.ResponseWriter, r *http.Request) {
 	rs.mu.Lock()
 	beforeAuth := rs.cutSeq
 	rs.mu.Unlock()
-	ident, ok := h.busCaller(w, r)
+	ident, ok := h.busCaller(w, r, bus.RoleManager, bus.RoleComponent)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
+	if ident.Role == bus.RoleComponent && q.Get("hub") != "" {
+		writeErr(w, http.StatusForbidden, errors.New("a component can only accept its own HTTP relays"))
+		return
+	}
 	if ident.ID != h.relayOwner(q) {
 		writeErr(w, http.StatusForbidden, errors.New("only the manager it is for relays it"))
 		return
@@ -382,7 +386,7 @@ func (h *Hub) serveRelay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("no such relay"))
 		return
 	}
-	if f.machine != "" && h.machineOwner(f.machine) != ident.ID {
+	if f.machine != "" && (ident.Role == bus.RoleComponent || h.machineOwner(f.machine) != ident.ID) {
 		writeErr(w, http.StatusForbidden, errors.New("the machine is another manager's now"))
 		return
 	}
@@ -429,7 +433,7 @@ func (h *Hub) relayOwner(q url.Values) string {
 	if o, ok := rs.owner[q.Get("id")]; ok {
 		return o.manager
 	}
-	return devicesOwner
+	return h.devicesOwner()
 }
 
 // relayThroughHub opens a node stream through hub of the mesh for the manager and copies it to the relay.

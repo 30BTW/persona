@@ -246,6 +246,14 @@ func (h *Hub) builtinHide(ctx context.Context) bool {
 	return err == nil && ok && hide
 }
 
+// devicesOwner is the manager that carries the unassigned machines.
+func (h *Hub) devicesOwner() string {
+	if h != nil && h.cfg != nil && h.cfg.DevicesOwner != "" {
+		return h.cfg.DevicesOwner
+	}
+	return assistantwire.AssistantID
+}
+
 // managerOwnsMachine: a machine of hub.json's, or one the apps see (a member hub's), is manager id's (machineOwner).
 func (h *Hub) managerOwnsMachine(id string) bool {
 	for _, mc := range h.cfgEntries() {

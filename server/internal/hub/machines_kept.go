@@ -331,7 +331,7 @@ func (h *Hub) dropReservation(ctx context.Context, mid string) {
 	if !reserved || h.cfgEntry(mid) != nil {
 		return
 	}
-	if err := h.assignOwner(ctx, mid, devicesOwner); err != nil {
+	if err := h.assignOwner(ctx, mid, h.devicesOwner()); err != nil {
 		h.logf("machines: [%s] removed, but its owner record: %v", mid, err)
 	}
 }
@@ -675,7 +675,7 @@ func (h *Hub) moveKept(ctx context.Context, mid, from, to string) error {
 		return err
 	}
 	var full MachineConfig
-	if json.Unmarshal(entry, &full) == nil && full.OwnerRequired && to == devicesOwner { // its keeper's entry decides
+	if json.Unmarshal(entry, &full) == nil && full.OwnerRequired && to == h.devicesOwner() { // its keeper's entry decides
 		return errors.New("a dedicated local machine requires an explicit non-carrier manager")
 	}
 	if h.keepsList(to) {
@@ -720,7 +720,7 @@ func (h *Hub) moveKept(ctx context.Context, mid, from, to string) error {
 		for k, v := range d.assign {
 			next[k] = v
 		}
-		if to == devicesOwner {
+		if to == h.devicesOwner() {
 			delete(next, mid)
 		} else {
 			next[mid] = to
@@ -757,7 +757,7 @@ func (h *Hub) assignOwner(ctx context.Context, mid, to string) error {
 		next[k] = v
 	}
 	d.mu.Unlock()
-	if to == devicesOwner {
+	if to == h.devicesOwner() {
 		delete(next, mid)
 	} else {
 		next[mid] = to

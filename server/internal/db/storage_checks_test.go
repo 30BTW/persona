@@ -59,7 +59,7 @@ func assertCheck(t *testing.T, set, name string, want ...string) {
 // and the Go constants they list together, for the constants this package can see; the assistant's own are in
 // assistant.TestStorageChecksMatchTheCode.
 func TestStorageChecksMatchTheCode(t *testing.T) {
-	assertCheck(t, "hub", "bus_identities_role_check", bus.RoleManager)
+	assertCheck(t, "hub", "bus_identities_roles_check", bus.RoleManager, bus.RoleComponent)
 	for _, set := range []string{"hub", "manager"} {
 		assertCheck(t, set, "sent_messages_state_check", SendStateSending, SendStateDelivered, SendStateUnknown, SendStateLater)
 	}

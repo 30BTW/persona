@@ -34,6 +34,8 @@ const (
 
 	// RoleManager identifies a manager token.
 	RoleManager = "manager"
+	// RoleComponent identifies a peer that declares its own API prefixes and WebSocket events.
+	RoleComponent = "component"
 
 	// MaxMessage is the largest RPC line either side takes.
 	MaxMessage = 64 << 20

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -311,8 +312,12 @@ func TestWebShellMultiManagerPrecedenceAndDedup(t *testing.T) {
 			Files:     map[string][]byte{"index.html": []byte("<html>ALPHA_FALLBACK</html>")},
 		}, nil
 	})
-	if !ok || !strings.Contains(string(shell.fs["index.html"].Data), "ALPHA_FALLBACK") {
+	if !ok {
 		t.Fatalf("expected offline default manager to fall through to online m-alpha, got ok=%v", ok)
+	}
+	index, err := fs.ReadFile(shell.fs, "index.html")
+	if err != nil || !strings.Contains(string(index), "ALPHA_FALLBACK") {
+		t.Fatalf("expected m-alpha's index, got %q (%v)", index, err)
 	}
 
 	// 4. Merged extReport deduplicates by (extension, shell id), not extension alone: distinct shell IDs reported for the

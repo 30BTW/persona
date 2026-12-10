@@ -330,6 +330,7 @@ bots.feishu.identity GET /api/v1/bots/feishu/identity
 -                    GET /api/v1/channels/{id}
 -                    GET /api/v1/collab/groups
 -                    GET /api/v1/collab/groups/{id}
+-                    GET /api/v1/components
 -                    GET /api/v1/connectors
 -                    GET /api/v1/connectors/github/auth
 -                    GET /api/v1/connectors/sent

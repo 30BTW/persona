@@ -358,8 +358,9 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 	tracker = p.newDeliveryTracker(meta, len(devices))
 	retryWaits, retryBudget := p.retryScheduleFor(meta.level)
 	type built struct {
-		payload map[string]any
-		body    []byte
+		payload    map[string]any
+		body       []byte
+		directBody []byte
 		// unfit: the direct body is over APNs' limit even shortened, so it is not sent (APNs would refuse it with 413).
 		unfit error
 	}
@@ -393,16 +394,6 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 				b.payload["hub_id"] = p.hubID()
 			}
 			b.body, _ = json.Marshal(b.payload)
-			if p.direct != nil && len(b.body) > apnsMaxAlert {
-				// A long card summary or answer would be refused whole (413): sent shortened, as the relay's are (#3809).
-				fitted := maps.Clone(b.payload)
-				if body, err := fitAlert(fitted, apnsMaxAlert); err == nil {
-					b.body = body
-				} else {
-					b.unfit = fmt.Errorf("push of %d bytes is over APNs' %d-byte limit", len(b.body), apnsMaxAlert)
-					p.logf("apns: %s push of %d bytes does not fit even shortened, not sent: %v", pushType, len(b.body), err)
-				}
-			}
 			byLang[key] = b
 		}
 		payload, body := b.payload, b.body

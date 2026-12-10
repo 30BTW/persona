@@ -190,6 +190,8 @@ type Config struct {
 	// its manager.json now (docs/operations/config.md "manager.json"): the hub reads none of them, and an older hub.json's copies
 	// stay as they were.
 	Machines []MachineConfig `json:"machines"`
+	// DevicesOwner carries machines that have no explicit manager. Empty uses the built-in Assistant identity.
+	DevicesOwner string `json:"devices_owner,omitempty"`
 	// Assistant personalizes the chat tab's assistant (its CLAUDE.md): whose assistant it is and anything it should
 	// know about them and their setup (where code lives, which skills reach work data, machines to stay out of).
 	Assistant AssistantProfile `json:"assistant"`

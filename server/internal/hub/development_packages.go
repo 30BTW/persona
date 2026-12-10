@@ -118,7 +118,7 @@ func (u *updater) publishedBuild() *devicewire.DevelopmentTarget {
 }
 
 func (h *Hub) serveDevelopmentPackage(w http.ResponseWriter, r *http.Request) {
-	ident, ok := h.busCaller(w, r)
+	ident, ok := h.busCaller(w, r, bus.RoleManager)
 	if !ok {
 		return
 	}

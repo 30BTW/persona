@@ -24,6 +24,21 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+const devicesOwner = assistantwire.AssistantID
+
+func TestConfiguredDevicesOwner(t *testing.T) {
+	h := newTestHub(t)
+	requireEqual(t, h.devicesOwner(), assistantwire.AssistantID, "legacy machine carrier")
+	const owner = "devices-peer"
+	requireNoError(t, json.Unmarshal([]byte(`{"devices_owner":"devices-peer","machines":[{"id":"computer","kind":"local"}]}`), h.cfg))
+	requireEqual(t, h.machineOwner("computer"), owner, "unassigned machine ownership")
+	requireEqual(t, newMachine(h, MachineConfig{ID: "computer"}).ownerOrCarrier(), owner, "unreported machine carrier")
+	requireEqual(t, h.relayOwner(nil), owner, "unassigned relay carrier")
+	requireEqual(t, h.defaultManager(context.Background()), assistantwire.AssistantID, "default assistant manager")
+	requireEqual(t, len(h.devicesHello(owner).Machines), 1, "selected carrier handover")
+	requireEqual(t, len(h.devicesHello(assistantwire.AssistantID).Machines), 0, "assistant machine handover")
+}
+
 func TestDeviceBusInvalidParams(t *testing.T) {
 	for _, tc := range []struct {
 		method, params, message string

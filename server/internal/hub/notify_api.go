@@ -8,7 +8,9 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -34,6 +36,7 @@ type notifyRequest struct {
 	Body      string `json:"body"`
 	MachineID string `json:"machine_id,omitempty"` // with session_id: a tap opens that session; muted sessions get nothing
 	SessionID string `json:"session_id,omitempty"`
+	Route     string `json:"route,omitempty"`
 	Level     string `json:"level,omitempty"` // active (default) | time-sensitive
 	// ID: the same id again replaces the earlier alert on the phone (apns-collapse-id) instead of stacking.
 	ID string `json:"id,omitempty"`
@@ -103,6 +106,8 @@ func (r *notifyRequest) validate() error {
 		return errors.New("machine_id or session_id is too long")
 	case (r.MachineID == "") != (r.SessionID == ""):
 		return errors.New("machine_id and session_id go together")
+	case r.Route != "" && !validNotifyRoute(r.Route):
+		return errors.New("route must be a same-origin path of at most 256 bytes")
 	}
 	switch r.Level {
 	case "":
@@ -165,6 +170,18 @@ func (r *notifyRequest) validate() error {
 	return nil
 }
 
+func validNotifyRoute(route string) bool {
+	valid := func(s string) bool {
+		return strings.HasPrefix(s, "/") && !strings.Contains(s, "//") && !strings.Contains(s, "..") &&
+			!strings.ContainsFunc(s, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) })
+	}
+	if len(route) > 256 || !valid(route) {
+		return false
+	}
+	decoded, err := url.PathUnescape(route)
+	return err == nil && utf8.ValidString(decoded) && valid(decoded)
+}
+
 // actionIDsHash computes an 8-hex hash of the action IDs for the category identifier (ext.<extension>.<hash>).
 func actionIDsHash(actions []wire.NotifyAction) string {
 	ids := make([]string, len(actions))
@@ -200,6 +217,9 @@ func notifyPayload(r notifyRequest, machine, extID string) map[string]any {
 	payload := map[string]any{"aps": aps, "machine_id": r.MachineID, "session_id": r.SessionID}
 	if r.link != "" {
 		payload["link"] = r.link
+	}
+	if r.Route != "" {
+		payload["route"] = r.Route
 	}
 	if extID != "" {
 		extNotif := map[string]any{"extension": extID}

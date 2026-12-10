@@ -118,22 +118,18 @@ func (h *Hub) byAdminExtension(r *http.Request) (string, error) {
 // knownManager: id is a manager of the roster (connected or not). Without a database, the ones connected and the
 // assistant the hub starts.
 func (h *Hub) knownManager(ctx context.Context, id string) bool {
-	if id == assistantwire.AssistantID || h.busConnOf(id) != nil {
-		return true
-	}
-	s := h.managerStore()
-	if s == nil {
-		return false
-	}
-	b, err := s.BusIdentityByID(ctx, id)
-	return err == nil && b != nil && b.Role == bus.RoleManager
+	has, _ := h.rosterHas(ctx, id)
+	return has
 }
 
 // rosterHas: id is a manager of the roster (has), and whether the roster could tell (sure: a failed lookup is not
 // "no").
 func (h *Hub) rosterHas(ctx context.Context, id string) (has, sure bool) {
-	if id == assistantwire.AssistantID || h.busConnOf(id) != nil {
+	if id == assistantwire.AssistantID {
 		return true, true
+	}
+	if c := h.busConnOf(id); c != nil {
+		return c.ident.Role != bus.RoleComponent, true
 	}
 	s := h.managerStore()
 	if s == nil {
@@ -267,7 +263,7 @@ func (h *Hub) entryOwner(mid string) string {
 		if owner := d.transportOwners[mid]; owner != "" {
 			return owner
 		}
-		return devicesOwner
+		return h.devicesOwner()
 	}
 	required := false
 	for _, mc := range entries {
@@ -285,7 +281,7 @@ func (h *Hub) entryOwner(mid string) string {
 	if required {
 		return unknownMachineOwner
 	}
-	return devicesOwner
+	return h.devicesOwner()
 }
 
 // sessionOwner is the manager session sid on machine mid belongs to: its machine's (a manager's own conversation runs

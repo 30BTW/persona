@@ -104,7 +104,7 @@ func (h *Hub) addMachineMoving(mc *MachineConfig, by string) error {
 	}
 	d := &h.devices
 	d.mu.Lock()
-	target := cmp.Or(d.assign[mc.ID], devicesOwner) // a dedicated machine's reserved owner (machines_owned_local.go)
+	target := cmp.Or(d.assign[mc.ID], h.devicesOwner()) // a dedicated machine's reserved owner (machines_owned_local.go)
 	d.mu.Unlock()
 	if !exists && h.keepsList(target) {
 		entry, err := marshalNoEscape(*mc)
@@ -184,7 +184,7 @@ type machineAddRequest struct {
 // there. One the roster lacks is 404 no_manager, one still being installed 409 installing; an offline one is fine,
 // as for a move (POST /api/v1/managers/{id}/machines): the computer waits in hub.json until it connects.
 func (h *Hub) addTarget(ctx context.Context, id string) error {
-	if id == "" || id == devicesOwner {
+	if id == "" || id == h.devicesOwner() {
 		return nil
 	}
 	m, err := h.managerByID(ctx, id)
@@ -421,7 +421,7 @@ func (h *Hub) computerForScoped(ctx context.Context, machine string, add *machin
 // addComputer adds mc for the carrier (owner "" or the carrier: addMachine, as before add.manager), else as owner's
 // from the start (addMachineTo).
 func (h *Hub) addComputer(ctx context.Context, mc *MachineConfig, owner, by string) error {
-	if owner == "" || owner == devicesOwner {
+	if owner == "" || owner == h.devicesOwner() {
 		return h.addMachine(mc, by)
 	}
 	return toManagerErr(h.addMachineTo(ctx, mc, owner, by))

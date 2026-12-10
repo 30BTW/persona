@@ -36,7 +36,7 @@ func (h *Hub) hubMachinesPairLink(ctx context.Context, from, extID string, raw j
 	name := strings.TrimSpace(p.Name)
 	caller := from
 	if caller == "" {
-		caller = devicesOwner
+		caller = h.devicesOwner()
 	}
 	if err := h.addTarget(ctx, from); err != nil {
 		return wire.MachinesPairLinkResult{}, mapAddMachineRPCError(err)
@@ -105,7 +105,7 @@ func (h *Hub) hubMachinesStatus(from string, raw json.RawMessage) (wire.Machines
 	}
 	caller := from
 	if caller == "" {
-		caller = devicesOwner
+		caller = h.devicesOwner()
 	}
 	if h.knownEntry(id) != nil && h.entryOwner(id) != caller {
 		return wire.MachinesStatusResult{}, &rpc.Error{Code: codeOtherManager, Message: errOtherManager.Error()}

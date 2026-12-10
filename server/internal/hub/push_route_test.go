@@ -83,7 +83,7 @@ func TestDeviceRegistrationSaysWhichWay(t *testing.T) {
 	}
 }
 
-// With the hub's own APNs key every phone with a token goes direct, whatever its relay said.
+// A legacy registration without a topic or a relay still uses the hub's own APNs key.
 func TestDirectHubRoutesDirect(t *testing.T) {
 	h := newTestHub(t)
 	h.push.direct = &apns.Client{}
@@ -94,6 +94,36 @@ func TestDirectHubRoutesDirect(t *testing.T) {
 	h.push.register(Device{DeviceID: "mac"})
 	if r, _ := h.push.routeOfID("mac"); r.Route != "none" || r.Reason != "no_token" {
 		t.Fatalf("no token %+v", r)
+	}
+}
+
+func TestPushRoutesByTopic(t *testing.T) {
+	direct := &apns.Client{Cfg: apns.Config{Topic: "custom.example"}}
+	for _, tc := range []struct {
+		name          string
+		key           *apns.Client
+		private, host bool
+		topic, want   string
+	}{
+		{name: "direct only", key: direct, topic: "custom.example", want: pushDirect},
+		{name: "relay only", host: true, topic: "official.example", want: pushRelay},
+		{name: "direct preferred", key: direct, host: true, topic: "custom.example", want: pushDirect},
+		{name: "mixed topics", key: direct, host: true, topic: "official.example", want: pushRelay},
+		{name: "legacy direct", key: direct, want: pushDirect},
+		{name: "topicless relay", key: direct, host: true, want: pushRelay},
+		{name: "unmatched direct key", key: direct, topic: "official.example", want: pushNone},
+		{name: "private rejects relay", key: direct, private: true, host: true, topic: "official.example", want: pushNone},
+		{name: "private direct", key: direct, private: true, host: true, topic: "custom.example", want: pushDirect},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Pusher{direct: tc.key, privateOnly: tc.private}
+			d := Device{APNSToken: "aa", Topic: tc.topic}
+			if tc.host {
+				d.RelayURL, d.RelayGrant, d.PushKey = refusedRelayURL, "grant", "key"
+			}
+			requireEqual(t, p.routeOf(d).Route, tc.want, "device push route")
+			requireEqual(t, p.reachable(d), tc.want != pushNone, "push reachability")
+		})
 	}
 }
 

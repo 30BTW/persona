@@ -163,7 +163,7 @@ func markedUnknown(list []proto.Session) []proto.Session {
 
 // devicesUp: the carrier is connected and has reported its machines (devicesUpFor): hub.json's machines nobody moved,
 // and what names no machine.
-func (h *Hub) devicesUp() bool { return h.devicesUpFor(devicesOwner) }
+func (h *Hub) devicesUp() bool { return h.devicesUpFor(h.devicesOwner()) }
 
 // devicesUpFor: manager owner is connected and has reported its machines.
 func (h *Hub) devicesUpFor(owner string) bool {
@@ -222,7 +222,7 @@ func (h *Hub) waitDevicesFor(ctx context.Context, owner string) error {
 
 // awaitManager is awaitManagerFor the carrier.
 func (h *Hub) awaitManager(ctx context.Context, limit time.Duration) bool {
-	return h.awaitManagerFor(ctx, devicesOwner, limit)
+	return h.awaitManagerFor(ctx, h.devicesOwner(), limit)
 }
 
 // awaitManagerFor is waitDevicesFor what cannot wait long (a WebSocket handshake, a peer's request): at most limit.
@@ -292,7 +292,7 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 		// Only its manager reports a machine (ownership.go): hub.json's or one a manager keeps, its owner's, derived or
 		// not (another one is letting it go, or claims what is not its own); any other (a mesh member's), the
 		// carrier's only.
-		if known := h.knownEntry(id) != nil; known && h.entryOwner(id) != owner || !known && owner != devicesOwner && !validAliases[id] {
+		if known := h.knownEntry(id) != nil; known && h.entryOwner(id) != owner || !known && owner != h.devicesOwner() && !validAliases[id] {
 			continue
 		}
 		// What it is called and how it is reached: hub.json's entry says for one of this hub's own in hub.json (the
@@ -370,12 +370,12 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 	}
 	owners := make([]string, 0, len(groups))
 	for o := range groups {
-		if o != devicesOwner {
+		if o != h.devicesOwner() {
 			owners = append(owners, o)
 		}
 	}
 	sort.Strings(owners)
-	all := slices.Clone(groups[devicesOwner])
+	all := slices.Clone(groups[h.devicesOwner()])
 	for _, o := range owners {
 		all = append(all, groups[o]...)
 	}
@@ -392,7 +392,7 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 		d.recEntries = map[string][]devicewire.RecMachine{}
 	}
 	d.recEntries[owner] = st.Entries
-	if owner == devicesOwner { // hub.json's entries another one absorbed: the carrier's to say
+	if owner == h.devicesOwner() { // hub.json's entries another one absorbed: the carrier's to say
 		d.absorbed = st.Absorbed
 	}
 	// Its machines are reachable and the calls waiting for it go (waitDevicesFor); not on a report sent after it was
@@ -500,7 +500,7 @@ func (h *Hub) devicesConnected(owner string) {
 	for _, m := range h.machinesNow() {
 		m.mu.Lock()
 		mux := m.streams
-		if !m.managed || mux == nil || cmp.Or(m.owner, devicesOwner) != owner {
+		if !m.managed || mux == nil || cmp.Or(m.owner, h.devicesOwner()) != owner {
 			m.mu.Unlock()
 			continue
 		}
@@ -590,7 +590,7 @@ func (h *Hub) devicesGone(owner string) {
 	var off []*Machine
 	for _, m := range h.machinesNow() {
 		m.mu.Lock()
-		if !m.managed || cmp.Or(m.owner, devicesOwner) != owner {
+		if !m.managed || cmp.Or(m.owner, h.devicesOwner()) != owner {
 			m.mu.Unlock()
 			continue
 		}
