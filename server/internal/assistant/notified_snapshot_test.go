@@ -599,11 +599,6 @@ func TestContextRevisionsOnlyGrow(t *testing.T) {
 // The recently notified line is the first thing left out over the budget, and nothing waiting for the owner goes
 // before it.
 func TestFitSnapshotLeavesRecentlyNotifiedOutFirst(t *testing.T) {
-	var first prompts.SnapshotOmit
-	snapshotOmits[0](&first)
-	if !first.Notified || first != (prompts.SnapshotOmit{Notified: true}) {
-		t.Fatalf("the first omission = %+v, want Notified alone", first)
-	}
 	notified := []prompts.SnapshotNotified{{At: notifiedNow, Level: "P1", Title: strings.Repeat("a", 60)}, {At: notifiedNow, Level: "P0", Title: strings.Repeat("b", 60)}}
 	s := prompts.Snapshot{Now: notifiedNow, Zone: "UTC",
 		Needs: []prompts.SnapshotAgent{{Label: "等你批准发布", Machine: "build-1", Session: "need-1", Line: "可以合并吗"}},
@@ -648,7 +643,7 @@ func TestRecentlyNotifiedOmissionAtTheBudgetEdge(t *testing.T) {
 	full := withKB(0)
 	full.Notified, full.NotifiedTotal = oneChar, 1
 	omitted := full
-	snapshotOmits[0](&omitted.Omit)
+	omitted.Omit.Notified = true
 	if f, o := runes(prompts.RenderSnapshot(full)), runes(prompts.RenderSnapshot(omitted)); o >= f {
 		t.Fatalf("the omitted form (%d characters) is not shorter than the line it stands for (%d)", o, f)
 	}
@@ -656,7 +651,7 @@ func TestRecentlyNotifiedOmissionAtTheBudgetEdge(t *testing.T) {
 		l := full
 		l.Notified, l.NotifiedTotal = []prompts.SnapshotNotified{n}, 1
 		o := l
-		snapshotOmits[0](&o.Omit)
+		o.Omit.Notified = true
 		if runes(prompts.RenderSnapshot(o)) >= runes(prompts.RenderSnapshot(l)) {
 			t.Errorf("the omitted form is not shorter for %+v", n)
 		}

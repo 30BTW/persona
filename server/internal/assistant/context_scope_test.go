@@ -4,14 +4,18 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // scopeFixture is a hub whose main conversation is "main", with leader "lead" and background supervisor "bg":
@@ -88,7 +92,7 @@ func TestSnapshotOwnTaskIsNotCrowdedOutByOtherConversations(t *testing.T) {
 	s, _ := scopeFixture(t)
 	snap := scopeSnapshot(prompts.Snapshot{Tasks: s.snapshotTasks(context.Background(), "")}, "")
 	for _, task := range snap.Tasks {
-		if strings.HasPrefix(task.ID, "todo_side_") {
+		if task.ID == "todo_side_watch" {
 			t.Fatalf("the fixture does not crowd side's tasks out of the whole list: %s is in it", task.ID)
 		}
 	}
@@ -97,16 +101,17 @@ func TestSnapshotOwnTaskIsNotCrowdedOutByOtherConversations(t *testing.T) {
 	for _, task := range scoped.Tasks {
 		ids = append(ids, task.ID)
 	}
-	if got := strings.Join(ids, ","); got != "todo_side_watch,todo_side_open,todo_side_done" {
-		t.Fatalf("side conversation's tasks = %s, want its two open ones (newest first) then the one that ended", got)
+	if len(ids) != 3 || ids[2] != "todo_side_done" || !slices.Contains(ids[:2], "todo_side_open") ||
+		!slices.Contains(ids[:2], "todo_side_watch") {
+		t.Fatalf("side conversation's tasks = %v, want both open tasks followed by the one that ended", ids)
 	}
 }
 
-// The main conversation still gets every task, in the words it always had (the golden snapshots pin them).
-func TestSnapshotMainConversationStillSeesEveryTask(t *testing.T) {
+// The main conversation sees a global overview, including when more unstarted work is available on demand.
+func TestSnapshotMainConversationKeepsTheGlobalTaskOverview(t *testing.T) {
 	s, _ := scopeFixture(t)
 	got := scopedContext(t, s, "main")
-	for _, want := range []string{"- 优先显示的开放任务详情（", "- 开放待办索引（", "todo_personal", "todo_side_open",
+	for _, want := range []string{"- 优先显示的开放任务详情（", "todo_other_00", "todo_side_done", "未开始任务，使用 task_list 查看",
 		"- 等用户验收的（", "changed todo_other_00", "changed todo_side_open", "changed todo_other_01"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("main conversation's snapshot lacks %q:\n%s", want, got)
@@ -114,10 +119,6 @@ func TestSnapshotMainConversationStillSeesEveryTask(t *testing.T) {
 	}
 	if strings.Contains(got, "这个对话") {
 		t.Errorf("main conversation's snapshot got a side conversation's words:\n%s", got)
-	}
-	snap := scopeSnapshot(prompts.Snapshot{Tasks: s.snapshotTasks(context.Background(), "")}, "")
-	if len(snap.Tasks) != snapshotTaskLimit {
-		t.Fatalf("main conversation's task details = %d, want %d", len(snap.Tasks), snapshotTaskLimit)
 	}
 }
 
@@ -171,31 +172,6 @@ func TestSnapshotScopeKeepsTheWholeListForTheMainConversationsStandIns(t *testin
 	f.settings = &Settings{Leaders: []string{"lead"}}
 	if got := newStorelessService(t, f).snapshotScope(ctx, "side"); got != "" {
 		t.Errorf("with no main conversation the scope of side is %q, want every task", got)
-	}
-}
-
-// Scoping leaves the cached lists as they were (other messages render them at the same time), filters the tasks
-// waiting for the user's nod too, and lists in a scoped index only the open tasks its details do not show.
-func TestScopeSnapshotFiltersEveryTaskListAndCopies(t *testing.T) {
-	mine, theirs := prompts.SnapshotOwner{Origin: "side"}, prompts.SnapshotOwner{Origin: "other"}
-	snap := prompts.Snapshot{
-		Tasks:          []prompts.SnapshotTask{{ID: "a", Owner: theirs}, {ID: "b", Owner: mine}},
-		OpenTodos:      []prompts.SnapshotOpenTodo{{ID: "a", Owner: theirs}, {ID: "b", Owner: mine}, {ID: "c", Owner: mine}, {ID: "p"}},
-		OpenTodosTotal: 4,
-		Approvals:      []prompts.SnapshotApproval{{ID: "a", Owner: theirs}, {ID: "b", Owner: mine}},
-		Unaccepted:     []prompts.SnapshotAccept{{Title: "a", Owner: theirs}, {Title: "b", Owner: mine}}, UnacceptedTotal: 2,
-	}
-	got := scopeSnapshot(snap, "side")
-	if !got.Scoped || len(got.Tasks) != 1 || got.Tasks[0].ID != "b" || len(got.Approvals) != 1 || got.Approvals[0].ID != "b" ||
-		len(got.Unaccepted) != 1 || got.UnacceptedTotal != 1 || len(got.OpenTodos) != 1 || got.OpenTodos[0].ID != "c" ||
-		got.OpenTodosTotal != 4 {
-		t.Fatalf("scoped snapshot = %+v", got)
-	}
-	if snap.Tasks[0].ID != "a" || snap.OpenTodos[0].ID != "a" || snap.Approvals[0].ID != "a" || snap.Unaccepted[0].Title != "a" {
-		t.Fatalf("scoping changed the cached lists: %+v", snap)
-	}
-	if all := scopeSnapshot(snap, ""); all.Scoped || len(all.Tasks) != 2 || len(all.OpenTodos) != 4 || all.UnacceptedTotal != 2 {
-		t.Fatalf("unscoped snapshot = %+v", all)
 	}
 }
 
@@ -257,5 +233,113 @@ func TestScopeSnapshotLeavesOutPersonalTodos(t *testing.T) {
 	}
 	if main := scopedContext(t, s, "main"); !strings.Contains(main, "todo_personal") {
 		t.Errorf("main conversation's snapshot lost the personal to-do:\n%s", main)
+	}
+}
+
+func TestLiveSnapshotBacklogKeepsKnowledgeAndRoutines(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.settings = &Settings{Main: "main", Leaders: []string{"lead"}, Timezone: "UTC"}
+	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+		return FeishuStatus{PublicURL: "https://assistant-snapshot-fixtures.example.com"}, nil
+	})
+	s := newKBService(t, f)
+	if _, err := kbEng(t, s).Apply(kb.KindProject, "Reference notes", kb.Update{Summary: "Project reference notes"}); err != nil {
+		t.Fatal(err)
+	}
+	setTasks(s, schedule.Task{ID: "daily", Title: "Daily check", Enabled: true, Repeat: schedule.RepeatDaily, Time: "09:00"})
+
+	check := func(t *testing.T, text string) {
+		t.Helper()
+		for _, want := range []string{"Reference notes", "Daily check"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("snapshot omitted %q (%d characters)", want, runes(text))
+			}
+		}
+	}
+	check(t, scopedContext(t, s, "main"))
+	now := time.Now()
+	due := now.Add(time.Hour)
+	overdue := now.Add(-time.Hour)
+	for i := range 34 {
+		created := fitNow.Add(time.Duration(i) * time.Minute)
+		todo := Todo{ID: fmt.Sprintf("todo_backlog_%08d", i), Origin: "side", CreatedAt: created, UpdatedAt: created,
+			Title: fmt.Sprintf("Unstarted example %02d with a detailed title about future work", i)}
+		if i < 6 {
+			todo.Supervision = &Supervision{Supervisor: "lead"}
+		}
+		switch i {
+		case 0:
+			todo.DueAt = &overdue
+		case 1:
+			todo.DueAt = &due
+		case 2:
+			todo.Priority = db.PriorityHigh
+		}
+		putTodo(s, todo)
+	}
+	active := []proto.Session{
+		{SessionID: "needs", MachineID: "server", State: proto.StateNeedsYou, UpdatedAt: now},
+		{SessionID: "working", MachineID: "server", State: proto.StateWorking, UpdatedAt: now},
+		{SessionID: "waiting", MachineID: "server", State: proto.StateWorking, BackgroundWorking: true, UpdatedAt: now},
+	}
+	f.setSessions("server", active...)
+	for _, agent := range active {
+		putTodo(s, Todo{ID: "todo_" + agent.SessionID, Title: "Active " + agent.SessionID, CreatedAt: fitNow.Add(-time.Hour),
+			UpdatedAt: now, Origin: "side", Supervision: &Supervision{Supervisor: "lead"},
+			Agents: []TodoAgent{{MachineID: "server", SessionID: agent.SessionID, LinkedAt: now}}})
+	}
+	for _, state := range []string{reviewNeedsUser, reviewPending} {
+		putTodo(s, Todo{ID: "todo_" + state, Title: "Review example " + state, Origin: "side", CreatedAt: fitNow.Add(-time.Hour),
+			UpdatedAt: now, Supervision: &Supervision{Supervisor: "lead", State: state, UpdatedAt: now}})
+	}
+
+	s.snapshotStale()
+	for _, tc := range []struct {
+		id, hint string
+	}{
+		{"main", "还有 31 件未开始任务，使用 task_list 查看"},
+		{"lead", "本对话还有 3 件未开始任务，使用 task_list 查看"},
+		{"side", "本对话还有 31 件未开始任务，使用 task_list 查看"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			text := scopedContext(t, s, tc.id)
+			check(t, text)
+			for _, want := range []string{tc.hint, "开放任务：共 39 件", "（todo_needs，", "（todo_working，", "（todo_waiting，",
+				"（todo_" + reviewNeedsUser + "，", "（todo_" + reviewPending + "，"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("snapshot lacks %q:\n%s", want, text)
+				}
+			}
+			for i := range 34 {
+				id := fmt.Sprintf("todo_backlog_%08d", i)
+				if strings.Contains(text, "（"+id+"，") != (i < 3) || strings.Contains(text, id+"「") {
+					t.Errorf("unexpected details or index entry for %s:\n%s", id, text)
+				}
+			}
+			if strings.Count(text, "件未开始任务") != 1 {
+				t.Errorf("expected one unstarted count line:\n%s", text)
+			}
+			t.Logf("%s context: %d characters with knowledge, routines, and the task preview", tc.id, runes(text))
+		})
+	}
+}
+
+func TestGoldenSnapshotBacklogLocale(t *testing.T) {
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		t.Run(locale, func(t *testing.T) {
+			f := newFakeHub()
+			f.hello.Locale = locale
+			s := newStorelessService(t, f)
+			for i := range 4 {
+				putTodo(s, Todo{ID: fmt.Sprintf("todo_example_%d", i), Title: "Future work", Origin: "side", CreatedAt: fitNow})
+			}
+			text := s.contextSnapshot(t.Context(), "side", false, nil)
+			_, following, found := strings.Cut(text, "- 开放任务：共 4 件（完整列表用 task_list）\n")
+			line, _, _ := strings.Cut(following, "\n")
+			if !found || !strings.HasPrefix(line, "  - ") || !strings.Contains(line, "task_list") {
+				t.Fatalf("missing unstarted task count:\n%s", text)
+			}
+			golden(t, "assistant_snapshot.backlog."+locale, line+"\n")
+		})
 	}
 }

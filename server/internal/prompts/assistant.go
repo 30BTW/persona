@@ -295,6 +295,7 @@ type SnapshotMiss struct {
 // SnapshotTask is a task opened from an assistant conversation: a todo and its agents (docs/assistant/unified-entry.md).
 type SnapshotTask struct {
 	ID, Title, State string
+	Unstarted        bool   // the projected state is not_started
 	Machine, Session string // its latest agent, when it has one
 	Last             string // what that agent said last, in a line
 	PlacementWait    string // additional placement detail when another state takes precedence
@@ -333,7 +334,7 @@ type SnapshotTask struct {
 
 // SnapshotOwner is whose a task in the snapshot is, never rendered: the conversation that handed it out (its todo's
 // origin, "" for the user's own to-do) and the one that supervises it, so a conversation other than the main one gets
-// only its own tasks (assistant/context.go scopeSnapshot).
+// only its own tasks (assistant/livesnapshot.Scope).
 type SnapshotOwner struct {
 	Origin, Supervisor string
 }
@@ -433,6 +434,7 @@ type Snapshot struct {
 	OpenTodos       []SnapshotOpenTodo // compact index of open todos, including personal todos
 	OpenTodosTotal  int                // all open todos; OpenTodos is bounded for very large lists
 	OpenTodosLoaded bool               // false when the store could not be read; do not report that as zero
+	UnstartedHidden int                // unstarted tasks in this scope without a displayed row
 	Plans           []SnapshotPlan     // plan cards in the main conversation waiting for "Start", newest first (at most five)
 	PlansTotal      int
 
@@ -459,9 +461,9 @@ type Snapshot struct {
 	// Scoped: the snapshot of a conversation other than the main one and its stand-ins: Tasks, Unaccepted and Approvals
 	// hold only the tasks it handed out or supervises, and OpenTodos only its open ones Tasks does not show; other
 	// conversations' tasks and the user's own to-dos are left to todo_list (OpenTodosTotal still counts every open
-	// to-do; assistant/context.go scopeSnapshot).
+	// to-do; assistant/livesnapshot.Scope).
 	Scoped bool
-	// Omit: the sections left out to keep the block within its budget (assistant/context.go fitSnapshot).
+	// Omit: the sections left out to keep the block within its budget (assistant/livesnapshot.Fit).
 	Omit SnapshotOmit
 }
 

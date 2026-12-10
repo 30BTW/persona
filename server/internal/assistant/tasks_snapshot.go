@@ -17,17 +17,8 @@ import (
 
 // ---- what the assistant sees ----
 
-// snapshotOpenTodoLimit, snapshotTaskLimit: how many rows of the open to-do index and of the task details one
-// conversation's snapshot shows. The cached snapshot keeps them all, so a conversation's own come first whatever the
-// others have (scopeSnapshot).
-const (
-	snapshotOpenTodoLimit = 100
-	snapshotTaskLimit     = 12
-)
-
-// snapshotOpenTodos is the compact index that keeps every ordinary-sized open todo discoverable: all of them, newest
-// first, and how many (scopeSnapshot shows a conversation the first snapshotOpenTodoLimit of its own). A failed start
-// is open as long as the app counts it open, and marked as one.
+// snapshotOpenTodos reads the index and its full count. The cached snapshot keeps every candidate for
+// livesnapshot.Scope to select afterward. A failed start is open as long as the app counts it open.
 func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.SnapshotOpenTodo, int) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return nil, 0
@@ -119,7 +110,7 @@ func (s *Service) askedInSnapshot(ctx context.Context) map[string]bool {
 }
 
 // snapshotTasks are the open todos plus recent conversation tasks that have ended, the highest-priority first: all of
-// them (scopeSnapshot shows a conversation the first snapshotTaskLimit of its own).
+// them (livesnapshot.Scope selects the rows for each conversation).
 func (s *Service) snapshotTasks(ctx context.Context, web string) []prompts.SnapshotTask {
 	return s.snapshotTasksIncludingRecent(ctx, web, true)
 }
@@ -141,11 +132,18 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		}
 	}
 	s.todos.mu.RUnlock()
-	sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.After(list[j].CreatedAt) })
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].ID < list[j].ID
+		}
+		return list[i].CreatedAt.After(list[j].CreatedAt)
+	})
 	type ranked struct {
-		task prompts.SnapshotTask
-		rank int
-		open bool
+		task         prompts.SnapshotTask
+		rank         int
+		open         bool
+		due          time.Time // overdue or due within the next day
+		highPriority bool
 	}
 	var all []ranked
 	now := time.Now()
@@ -289,6 +287,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			}
 			if task.PlacementWait != "" && (st == "not_started" || st == "followup") {
 				task.State = task.PlacementWait
+				task.Unstarted = false
 				task.PlacementWait = "" // the wait is already the task's status line
 			}
 		}
@@ -357,16 +356,29 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 				}
 			}
 		}
-		all = append(all, ranked{task: task, rank: rank, open: t.DoneAt == nil})
+		r := ranked{task: task, rank: rank, open: t.DoneAt == nil}
+		if task.Unstarted {
+			if due, ok := t.dueBy(loc); ok && !due.After(now.Add(24*time.Hour)) {
+				r.due = due
+			}
+			r.highPriority = t.Priority == db.PriorityHigh
+		}
+		all = append(all, r)
 	}
 	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].open != all[j].open {
-			return all[i].open
+		a, b := all[i], all[j]
+		switch {
+		case a.open != b.open:
+			return a.open
+		case a.task.Unstarted != b.task.Unstarted:
+			return !a.task.Unstarted
+		case !a.due.Equal(b.due):
+			return !a.due.IsZero() && (b.due.IsZero() || a.due.Before(b.due))
+		case a.highPriority != b.highPriority:
+			return a.highPriority
+		default:
+			return a.rank < b.rank // ties keep the newest-first order
 		}
-		if all[i].rank != all[j].rank {
-			return all[i].rank < all[j].rank
-		}
-		return false // list was newest first, so ties keep that order
 	})
 	var out []prompts.SnapshotTask
 	for _, r := range all {
@@ -388,7 +400,8 @@ func todoOwner(t Todo) prompts.SnapshotOwner {
 // while it works (or has said nothing yet: an agent that only runs tools, #1583) and its running subagents, as the
 // task cards show them (docs/assistant/unified-entry.md "Task cards").
 func snapshotTask(t Todo, st string, agents []proto.Session, now time.Time) prompts.SnapshotTask {
-	task := prompts.SnapshotTask{ID: t.ID, Title: clip(oneLine(t.Title), 60), State: taskStateLabel(st), Owner: todoOwner(t)}
+	task := prompts.SnapshotTask{ID: t.ID, Title: clip(oneLine(t.Title), 60), State: taskStateLabel(st), Owner: todoOwner(t),
+		Unstarted: st == "not_started"}
 	last := taskLead(st, agents)
 	if last.SessionID == "" {
 		return task

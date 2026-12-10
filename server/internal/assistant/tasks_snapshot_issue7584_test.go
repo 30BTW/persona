@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -150,6 +151,7 @@ func TestSnapshotTaskDetailsPrioritizeOpenTodosAndKeepTwelveDetailLimit(t *testi
 			t.Fatal(err)
 		}
 		s.todos.mu.Lock()
+		s.todos.todos[id].Kind = db.KindConcern // a tracked task uses a detail slot beyond the unstarted preview
 		s.todos.todos[id].CreatedAt = now.Add(-time.Duration(i) * time.Hour)
 		s.todos.todos[id].UpdatedAt = now.Add(-30 * 24 * time.Hour)
 		s.todos.mu.Unlock()

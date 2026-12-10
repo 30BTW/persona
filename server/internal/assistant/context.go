@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Context is the <persona-context> block a message to conversation p.SessionID starts with (the node asks on every
@@ -117,14 +116,15 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 	web := s.webBase(ctx)
 	open, total := s.snapshotOpenTodos(ctx, web)
 	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true,
-		Tasks: s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
+		Language: answerLanguage(s.hello(ctx).Locale),
+		Tasks:    s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
 	if cfg.collaborationRolesOn() {
 		s.addSnapshotRoles(ctx, &snapshot)
 	}
 	if s.isMain(ctx, session) {
 		s.addSourceSyncToSnapshot(ctx, &snapshot)
 	}
-	text := fitSnapshotWithin(scopeSnapshot(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
+	text := livesnapshot.Fit(livesnapshot.Scope(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
 	text = appendSnapshotSection(text, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
 	return appendSnapshotSection(text, s.leaderDecisionsSection(ctx, machine, session))
@@ -220,6 +220,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	cfg := s.settings(ctx)
 	out := *snap
 	out.Now = time.Now().In(zoneOf(cfg.Timezone))
+	out.Language = answerLanguage(s.hello(ctx).Locale)
 	if main && !background {
 		s.addSourceSyncToSnapshot(ctx, &out)
 	}
@@ -245,11 +246,11 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	} else {
 		rev = cs.rev.readLive(func() {})
 	}
-	out = scopeSnapshot(out, scope)
+	out = livesnapshot.Scope(out, scope)
 	if background {
 		out = backgroundSnapshot(out)
 	}
-	return fitSnapshotWithin(out, autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev
+	return livesnapshot.Fit(out, autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev
 }
 
 func (s *Service) addSnapshotRoles(ctx context.Context, out *prompts.Snapshot) {
@@ -257,7 +258,6 @@ func (s *Service) addSnapshotRoles(ctx context.Context, out *prompts.Snapshot) {
 	if err != nil || profile == nil {
 		return
 	}
-	out.Language = answerLanguage(s.hello(ctx).Locale)
 	out.SetRoleCatalog(*profile, models.EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole)))
 }
 
@@ -323,57 +323,6 @@ func (s *Service) runsScheduledTask(ctx context.Context, session string) bool {
 	return false
 }
 
-// scopeSnapshot is snap for a conversation (scope "" for all, snapshotScope): its task lists cut to what one message
-// shows, after leaving out, for a scoped one, the tasks that are neither handed out nor supervised by it, so another
-// conversation's tasks never crowd its own out. The lists are new: snap shares its own with the cached snapshot.
-func scopeSnapshot(snap prompts.Snapshot, scope string) prompts.Snapshot {
-	// A personal to-do has neither an origin nor a supervisor, so only an unscoped snapshot lists it.
-	mine := func(o prompts.SnapshotOwner) bool { return scope == "" || o.Origin == scope || o.Supervisor == scope }
-	snap.Scoped = scope != ""
-	snap.Tasks, _ = firstOf(snap.Tasks, snapshotTaskLimit, func(t prompts.SnapshotTask) bool { return mine(t.Owner) })
-	if snap.Scoped {
-		for i := range snap.Tasks {
-			if snap.Tasks[i].Owner.Supervisor == scope || snap.Tasks[i].Owner.Origin == scope {
-				snap.Tasks[i].OriginID, snap.Tasks[i].OriginTitle, snap.Tasks[i].OriginLink = "", "", ""
-				snap.Tasks[i].SupervisedElsewhere = false
-			}
-		}
-	}
-	snap.Approvals, _ = firstOf(snap.Approvals, snapshotApprovalLimit, func(a prompts.SnapshotApproval) bool { return mine(a.Owner) })
-	var accepts int
-	snap.Unaccepted, accepts = firstOf(snap.Unaccepted, snapshotAcceptLimit, func(a prompts.SnapshotAccept) bool { return mine(a.Owner) })
-	if snap.Scoped {
-		snap.UnacceptedTotal = accepts
-	}
-	shown := map[string]bool{} // a scoped index lists only the open ones its details do not
-	for _, t := range snap.Tasks {
-		shown[t.ID] = snap.Scoped
-	}
-	snap.OpenTodos, _ = firstOf(snap.OpenTodos, snapshotOpenTodoLimit, func(t prompts.SnapshotOpenTodo) bool { return mine(t.Owner) && !shown[t.ID] })
-	return snap
-}
-
-// snapshotApprovalLimit, snapshotAcceptLimit: how many tasks waiting for the user's nod, and for the user to verify,
-// one conversation's snapshot lists (the oldest; the count says how many more wait to be verified).
-const (
-	snapshotApprovalLimit = 10
-	snapshotAcceptLimit   = 8
-)
-
-// firstOf is a new list of the first limit items of list that keep takes, and how many it takes in all.
-func firstOf[T any](list []T, limit int, keep func(T) bool) ([]T, int) {
-	var out []T
-	n := 0
-	for _, x := range list {
-		if keep(x) {
-			if n++; len(out) < limit {
-				out = append(out, x)
-			}
-		}
-	}
-	return out, n
-}
-
 const (
 	snapshotFresh   = 45 * time.Second
 	snapshotWait    = 1500 * time.Millisecond
@@ -385,60 +334,6 @@ const (
 	// only the sections that changed, but after a compaction or a restart it sends all of them again.
 	snapshotBudget = 6000
 )
-
-// snapshotOmits are the sections fitSnapshot leaves out, the least needed first (the recently notified list, a hint
-// against repeating oneself, goes before everything else: first as a count alone, then not at all). Never left out: the agents waiting
-// for the user (needs you, awaiting a reply, unread ones stopped on the user's decision), the plan cards waiting for
-// "Start" and the failed scheduled runs (no tool lists them), the calendar and the chats that @ the user. Finished
-// agents and the other unread chats are counts with their lookup in every snapshot (#16606), so there is nothing of
-// theirs to leave out.
-var snapshotOmits = []func(*prompts.SnapshotOmit){
-	func(o *prompts.SnapshotOmit) { o.Notified = true },    // only a reminder not to repeat: the first to go, as a short count
-	func(o *prompts.SnapshotOmit) { o.NotifiedAll = true }, // not even the count: it may not push out what waits for the owner
-	func(o *prompts.SnapshotOmit) { o.Waiting = true },
-	func(o *prompts.SnapshotOmit) { o.Routines = true },
-	func(o *prompts.SnapshotOmit) { o.Following = true },
-	func(o *prompts.SnapshotOmit) { o.Followups = true },
-	func(o *prompts.SnapshotOmit) { o.KB = true },
-	func(o *prompts.SnapshotOmit) { o.Asked = true },
-	func(o *prompts.SnapshotOmit) { o.Unaccepted = true },
-	func(o *prompts.SnapshotOmit) { o.OpenTodos = true },
-	func(o *prompts.SnapshotOmit) { o.Tasks = true },
-	func(o *prompts.SnapshotOmit) { o.Approvals = true },
-}
-
-func fitSnapshot(s prompts.Snapshot) string { return fitSnapshotWithin(s, snapshotBudget) }
-
-// fitSnapshotWithin is s rendered within budget (snapshotBudget; autonomy.SnapshotBudget): as it is
-// when it fits, else with sections left out in snapshotOmits' order until it does (each keeps its heading and count:
-// prompts.SnapshotOmit), else cut short. It changes nothing but s.Omit: s shares its lists with the cached snapshot
-// other messages render at the same time, and the free text in them was clipped where the snapshot was taken.
-func fitSnapshotWithin(s prompts.Snapshot, budget int) string {
-	text := prompts.RenderSnapshot(s)
-	for _, omit := range snapshotOmits {
-		if utf8.RuneCountInString(text) <= budget {
-			return text
-		}
-		omit(&s.Omit)
-		text = prompts.RenderSnapshot(s)
-	}
-	if utf8.RuneCountInString(text) <= budget {
-		return text
-	}
-	return cutSnapshot(text, budget)
-}
-
-// cutSnapshot is text cut short, with the line saying so, within budget: for what no section can be left out
-// of. The agents waiting for the user come first in the template, so they are what stays; the cut is at a line break
-// unless that would lose more than half the block (one agent list is one line).
-func cutSnapshot(text string, budget int) string {
-	tail := "\n" + prompts.SnapshotCut()
-	head := textfmt.Cut(text, budget-utf8.RuneCountInString(tail))
-	if i := strings.LastIndexByte(head, '\n'); i > len(head)/2 {
-		head = head[:i]
-	}
-	return head + tail
-}
 
 // takeSnapshot reads the sources and keeps the result for contextSnapshot; done is closed when it is in.
 func (s *Service) takeSnapshot(done chan struct{}) {

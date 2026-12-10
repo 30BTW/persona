@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -65,6 +66,15 @@ func replyJSON(t *testing.T, v any) json.RawMessage {
 	}
 	return b
 }
+
+const (
+	snapshotTaskLimit     = livesnapshot.TaskLimit
+	snapshotOpenTodoLimit = livesnapshot.OpenTodoLimit
+)
+
+var scopeSnapshot = livesnapshot.Scope
+
+func fitSnapshot(s prompts.Snapshot) string { return livesnapshot.Fit(s, snapshotBudget) }
 
 // bigSnapshot fills every section the snapshot can carry, in Chinese as the real one is (a character is three bytes,
 // the budget counts characters), with lines as long as the sources let them be (#3203).
