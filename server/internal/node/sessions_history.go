@@ -80,11 +80,11 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 		}
 	}
 	ownedOnly := n.personaStartedSessionsOnly.Load()
-	if ownedOnly {
-		if err := n.state.loaded(ctx); err != nil {
-			var empty sessionhistory.Answer
-			return empty, err
-		}
+	// History is one-shot, unlike the live list which publishes again when the launch state arrives. Wait for the
+	// initial copy even without the Persona-only filter: the rows assembled below restore their origin from it.
+	if err := n.state.loaded(ctx); err != nil {
+		var empty sessionhistory.Answer
+		return empty, err
 	}
 	exclude := func(s *proto.Session) bool {
 		return (ownedOnly && !n.startedByPersona(s)) || n.listBlocked(s.SessionID, s.Cwd)
@@ -108,7 +108,7 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 			if p.Runtime != "" && p.Runtime != id {
 				continue
 			}
-			part, state := runtimeHistory(ctx, h, q, after, exclude, nil)
+			part, state := n.runtimeHistory(ctx, h, q, after, exclude, nil)
 			parts = append(parts, part)
 			ans.Sources = append(ans.Sources, state)
 		}
@@ -151,9 +151,6 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 	}
 	page, next := sessionhistory.Merge(parts, q.Limit)
 	for _, it := range page {
-		if ownedOnly {
-			it.V.Session.StartedByPersona = true
-		}
 		if it.V.Session.Agent == "" {
 			// Every history row names its runtime: the built-in sources set Agent explicitly and runtime rows are
 			// normalized from the hello agent; this keeps the wire invariant for any future source.
@@ -172,16 +169,26 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 	return ans, nil
 }
 
-// historyItem is a row of this node's with its key in the node's order.
-func historyItem(r sessionhistory.Row) sessionhistory.Item[sessionhistory.Row] {
+// historyItem is the shared assembly point for the node's own history rows. It restores launch provenance before the
+// row enters a page, so ended and archived sessions use the live Persona-only filter's ownership decision instead
+// of defaulting to false.
+func (n *Node) historyItem(r sessionhistory.Row) sessionhistory.Item[sessionhistory.Row] {
+	n.restoreHistoryOrigin(&r.Session)
 	return sessionhistory.Item[sessionhistory.Row]{Key: sessionhistory.KeyOf(r.At(), r.NodeKey()), V: r}
+}
+
+// restoreHistoryOrigin applies the live Persona-only filter's launch-origin decision without recomputing a history
+// row's ordering key. Normalizing a runtime row can fill UpdatedAt with the current time, which must not move a row
+// that only had started_at out of its requested window.
+func (n *Node) restoreHistoryOrigin(s *proto.Session) {
+	s.StartedByPersona = n.startedByPersona(s)
 }
 
 // runtimeHistory asks one runtime for the page: not at all when it does not declare caps.history. A session the live
 // list would exclude is dropped before paging, so a page stays full. keep, when non-nil, further filters the
 // normalized rows (the assistant history window keeps only assistant conversations); the raw row's assistant mark
 // is restored before keep runs.
-func runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query, after *sessionhistory.Key, exclude func(*proto.Session) bool, keep func(*proto.Session) bool) (sessionhistory.Part[sessionhistory.Row], sessionhistory.SourceState) {
+func (n *Node) runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query, after *sessionhistory.Key, exclude func(*proto.Session) bool, keep func(*proto.Session) bool) (sessionhistory.Part[sessionhistory.Row], sessionhistory.SourceState) {
 	h.mu.Lock()
 	id, supported := h.hello.Runtime, h.hello.Caps.History
 	h.mu.Unlock()
@@ -238,6 +245,7 @@ func runtimeHistory(ctx context.Context, h *runtimeConn, q sessionhistory.Query,
 				}
 			}
 			r.Session = s
+			n.restoreHistoryOrigin(&r.Session)
 			page.Items = append(page.Items, sessionhistory.Item[sessionhistory.Row]{Key: key, V: r})
 		}
 		return page, nil
@@ -311,7 +319,7 @@ func (n *Node) claudeHistory(q sessionhistory.Query, ownedOnly bool) []sessionhi
 			Capabilities: &proto.SessionCapabilities{Read: true},
 		}
 		untitled(&s, m)
-		out = append(out, historyItem(sessionhistory.Row{Session: s, Source: sessionhistory.SourceClaude, ActiveAt: updated}))
+		out = append(out, n.historyItem(sessionhistory.Row{Session: s, Source: sessionhistory.SourceClaude, ActiveAt: updated}))
 	}
 	return sessionhistory.Sorted(out)
 }
@@ -376,7 +384,7 @@ func (n *Node) codexHistory(q sessionhistory.Query, ownedOnly bool) []sessionhis
 			Archived: c.archived, Capabilities: &proto.SessionCapabilities{Read: true},
 		}
 		untitled(&s, m)
-		out = append(out, historyItem(sessionhistory.Row{Session: s, Source: sessionhistory.SourceCodex, ActiveAt: updated}))
+		out = append(out, n.historyItem(sessionhistory.Row{Session: s, Source: sessionhistory.SourceCodex, ActiveAt: updated}))
 	}
 	return sessionhistory.Sorted(out)
 }
