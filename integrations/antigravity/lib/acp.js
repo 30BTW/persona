@@ -131,7 +131,7 @@ async _start(startupSignal) {
     writeFileSync(nativeLog, "", { mode: 0o600 });
     writeOwnerFile(launchDirectory, process.pid);
     const [bin, ...args] = [...this.sandbox ?? [], this.bin, ...this.args, "--log-file", nativeLog];
-    const launch = this.proxy ? this.proxy.command(bin, args, childEnv) : { bin, args, env: childEnv };
+    const launch = this.proxy ? mergeSandboxLaunch(this.proxy.command(bin, args, childEnv)) : { bin, args, env: childEnv };
     paths.workspace = reserveAssistantCwd(launchDirectory, this.assistantCwd);
     startedAt = Date.now();
     child = spawn(launch.bin, launch.args, {
@@ -658,4 +658,16 @@ function reserveAssistantCwd(logDirectory, name) {
     // A concurrent launch, an orphan, or an unusable temp directory keeps the private per-launch cwd.
   }
 }
-export{AgyAcpClient,OWNER_FILE,isPidDead,sweepOrphanLaunchDirs};
+const SEATBELT_HEAD = /^\s*\(version\s+1\)\s*\(allow\s+default\)/;
+function mergeSandboxLaunch(launch) {
+  if (launch?.bin !== "/usr/bin/sandbox-exec" || launch.args?.[0] !== "-p" || typeof launch.args[1] !== "string") return launch;
+  const outer = launch.args[1].replace(SEATBELT_HEAD, "");
+  if (outer === launch.args[1] || !outer.trim()) return launch;
+  const rest = launch.args.slice(2);
+  const i = rest[0] === "/usr/bin/env" && typeof rest[1] === "string" && rest[1].startsWith("TMPDIR=") ? 2 : 0;
+  if (rest[i] !== "/usr/bin/sandbox-exec" || rest[i + 1] !== "-p" || typeof rest[i + 2] !== "string" || !SEATBELT_HEAD.test(rest[i + 2])) return launch;
+  const merged = [...rest];
+  merged[i + 2] = `${rest[i + 2]}\n${outer}`;
+  return { bin: merged[0], args: merged.slice(1), env: launch.env };
+}
+export{AgyAcpClient,OWNER_FILE,isPidDead,mergeSandboxLaunch,sweepOrphanLaunchDirs};
