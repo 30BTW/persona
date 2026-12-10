@@ -68,6 +68,19 @@ describe("更多 in the sidebar", () => {
     expect(moreButton()).toBeUndefined();
   });
 
+  it.each([["expanded", Sidebar], ["rail", SidebarRail]] as const)("keeps a Settings shortcut outside direct navigation (%s)", async (_layout, SidebarView) => {
+    act(() => root.render(<SidebarView route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
+    await flush();
+    expect(await headMenuRows()).toContain("设置");
+    act(() => setPageShown("settings", true));
+    await flush();
+    expect(host.querySelector('a[href="/settings"]:not([tabindex="-1"])')?.closest("[inert]")).toBeNull();
+    expect(await headMenuRows()).not.toContain("设置");
+    act(() => setPageShown("settings", false));
+    await flush();
+    expect(await headMenuRows()).toContain("设置");
+  });
+
   it("holds the daily pages put away in a fold at the list's end, folded until opened, and opens to them", async () => {
     setPageShown("inbox", false);
     setPageShown("todos", false);

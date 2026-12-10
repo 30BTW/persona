@@ -273,12 +273,11 @@ describe("what waits at each assistant", () => {
 });
 
 describe("an assistant in the switcher", () => {
-  it("has the AI purple when it is the default, else the hue its id's bytes add up to, of five", () => {
-    expect(avatarColor("anything", true)).toBe("var(--ai)");
+  it("gives a monogram the hue its ID's bytes add up to, of five", () => {
     // "a" is 97, 97 % 5 = 2: orange; "b" 98 % 5 = 3: pink; "c" 4: indigo; "d" 0: blue; "e" 1: green
-    expect(["a", "b", "c", "d", "e"].map((id) => avatarColor(id, false))).toEqual(["var(--hue-orange)", "var(--hue-pink)", "var(--hue-indigo)", "var(--hue-blue)", "var(--hue-green)"]);
+    expect(["a", "b", "c", "d", "e"].map((id) => avatarColor(id))).toEqual(["var(--hue-orange)", "var(--hue-pink)", "var(--hue-indigo)", "var(--hue-blue)", "var(--hue-green)"]);
     // UTF-8 bytes, not UTF-16 units: "é" is 0xC3 0xA9 = 364, 364 % 5 = 4
-    expect(avatarColor("é", false)).toBe("var(--hue-indigo)");
+    expect(avatarColor("é")).toBe("var(--hue-indigo)");
   });
 
   it("shows its name's first character, whole and upper case", () => {

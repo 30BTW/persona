@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, errorText } from "./api";
 import { deleteBlocked, deployText, hostedManagerAttention, hostedManagersForMachine, listManagers, managerError, managerVersionLag, minutesLeft, rosterMain, statusLine, unsupported, validName, whereText, type Manager, type ManagerList } from "./managers";
+import type { Machine } from "./types";
 import { extensionInfoAccessMode } from "./scoped-extension-trust";
 
 const NOW = Date.parse("2026-11-05T12:00:00Z");
@@ -74,6 +75,17 @@ describe("助手", () => {
     expect(deployText({ deploy: "external" })).toBe("单独运行");
     expect(deployText({ deploy: "launchd" })).toBe("服务");
     expect(deployText({ deploy: "container" })).toBe("容器");
+  });
+
+  it("prefers a paired computer's UID over a legacy hostname match and falls back safely", () => {
+    const manager = m({ host: "workstation", machine_uid: "work-node" });
+    const legacy: Machine = { id: "legacy", name: "Legacy computer", hostname: "WORKSTATION", online: true };
+    const conflicting = { ...legacy, machine_uid: "other-node" };
+    const paired = { ...legacy, id: "work", machine_uid: "work-node", name: "  Studio computer  ", hostname: "renamed" };
+    expect(whereText(manager, [legacy, paired])).toBe("Studio computer");
+    expect(whereText(manager, [legacy])).toBe("Legacy computer");
+    expect(whereText(manager, [conflicting, { ...paired, trust: "pending" }])).toBe("workstation");
+    expect(whereText(manager, [{ ...paired, name: " " }])).toBe("workstation");
   });
 
   it("状态：在线、离线多久前同步、安装中码还剩几分钟", () => {

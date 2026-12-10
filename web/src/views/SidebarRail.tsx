@@ -78,7 +78,8 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
   const { phase, online, total, main, more: allMore, sections } = useNavPages();
   // the open sidebar's order, standing up: the assistant, search, the main chat and a new chat, then the pages in the
   // open sidebar's groups, a line between groups (P-D4); a folded group's pages and More wait behind the rail's More
-  const { runs, tucked: more } = railPageRuns(arrangePageList(sections, allMore));
+  const list = arrangePageList(sections, allMore);
+  const { runs, tucked: more } = railPageRuns(list);
   const hasAssistant = useStore((s) => Boolean(s.assistant));
   const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
   const bindings = useBindings();
@@ -115,7 +116,7 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
         </div>
       )}
       <div className="mt-1 flex flex-col items-center gap-0.5">
-        <AssistantSwitcher compact phase={phase} online={online} total={total} route={route} />
+        <AssistantSwitcher compact phase={phase} online={online} total={total} route={route} settingsInSidebar={list.top.some((p) => p.k === "settings")} />
         {!hideCollapse && (
           <button type="button" onClick={onSearch} aria-label={t("sidebar.search_sessions")} title={`${t("sidebar.search_sessions")} (${jumpHint(bindings)})`} className={cx(RAIL_ITEM, "mt-1 text-ink-3 hover:bg-hover hover:text-ink")}>
             <Icon name="search" size={15} stroke={1.8} />

@@ -8,6 +8,7 @@ import { api, ApiError, enc, errorText } from "./api";
 import { ago } from "./format";
 import { BUILTIN_MANAGER, chooseManager, chosenManager, clearConfirmedDefault, notePickedName, noteShownIdentity, onManagerChoice, setRosterDefault, settleRosterDefault, shownManager } from "./manager-choice";
 import { onHubEvent, syncCountsRoster } from "./store";
+import type { Machine } from "./types";
 
 export interface Manager {
   id: string;
@@ -150,9 +151,9 @@ export function deployText(m: Pick<Manager, "builtin" | "deploy">): string {
 }
 
 /** Where it runs: host · OS · how. Empty for one not installed yet. */
-export function whereText(m: Manager): string {
+export function whereText(m: Manager, machines?: readonly Machine[]): string {
   const os = m.os ? (OS[m.os] ?? m.os) : "";
-  return [m.host, os, deployText(m)].filter(Boolean).join(" · ");
+  return [managerHostName(m, machines), os, deployText(m)].filter(Boolean).join(" · ");
 }
 
 /** Minutes the install code has left (to the nearest, at least 1 while it lasts: a fresh code says 10), 0 once it ran out. */
@@ -397,28 +398,24 @@ export function ownerIn(list: ManagerList, id: string | undefined): string {
 
 // ── the switcher (the sidebar's head): each assistant's avatar, line and count ──
 
-/** An assistant's avatar color (the same rule on every client): the default one is the AI purple, any other the hue
- *  its id's UTF-8 bytes add up to, of five. A CSS color: a token of the stylesheet, light and dark. */
+/** A non-default assistant's avatar color, assigned from its ID the same way on every client. */
 export const AVATAR_HUES = ["blue", "green", "orange", "pink", "indigo"] as const;
 
-export function avatarColor(id: string, isDefault: boolean): string {
-  if (isDefault) return "var(--ai)";
-  let sum = 0;
-  for (const b of new TextEncoder().encode(id)) sum += b;
+export function avatarColor(id: string): string {
+  const sum = new TextEncoder().encode(id).reduce((total, byte) => total + byte, 0);
   return `var(--hue-${AVATAR_HUES[sum % AVATAR_HUES.length]})`;
 }
 
 /** The letter on an assistant's avatar: its name's first character (a whole emoji or accented letter), upper case. */
 export function avatarInitial(name: string): string {
-  const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name.trim())][0]?.segment ?? "";
-  return first.toLocaleUpperCase();
+  return new Intl.Segmenter().segment(name.trim()).containing(0)?.segment.toLocaleUpperCase() ?? "";
 }
 
 /** The line under an assistant's name in the switcher: "Online · <computer>", "Offline · last synced …", or
  *  "Installing · code expires in n minutes". */
-export function switcherLine(m: Manager, now = Date.now()): string {
+export function switcherLine(m: Manager, now = Date.now(), hostName = m.host): string {
   const status = statusLine(m, now).text;
-  return m.online && !m.installing && m.host ? `${status} · ${m.host}` : status;
+  return m.online && !m.installing && hostName ? `${status} · ${hostName}` : status;
 }
 
 /** The current assistant's record: the one picked, else the default's; null without a roster. */
@@ -438,6 +435,22 @@ export function managerHostMatch(manager: Manager, machine: HostMachine): "uid" 
   const managerHost = normHost(manager.host);
   const machineHost = normHost(machine.hostname) || normHost(machine.host) || normHost(machine.id);
   return managerHost && managerHost === machineHost ? "host" : undefined;
+}
+
+/** Prefer the stable UID even when a legacy host-name match appears earlier in the list. */
+export function managerHostMachine(m: Manager, machines: readonly Machine[] = []): Machine | undefined {
+  let legacyHost: Machine | undefined;
+  for (const machine of machines) {
+    if (machine.trust === "pending") continue;
+    const match = managerHostMatch(m, machine);
+    if (match === "uid") return machine;
+    if (match === "host") legacyHost ??= machine;
+  }
+  return legacyHost;
+}
+
+export function managerHostName(m: Manager, machines?: readonly Machine[]): string | undefined {
+  return managerHostMachine(m, machines)?.name?.trim() || m.host;
 }
 
 /** Installed managers hosted on `machine`, in display order (default first). Matches by `machine_uid` when both carry

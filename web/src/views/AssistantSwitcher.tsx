@@ -10,14 +10,14 @@ import { useAssistantIdentity } from "../lib/assistant-identity";
 import { BREATHING, connStatus, phaseTone, type ConnPhase } from "../lib/connection";
 import { chooseManager, useShownManager } from "../lib/manager-choice";
 import { useManagerBadges } from "../lib/manager-attention";
-import { loadRoster, managerError, managerOf, renewCode, statusLine, switcherLine, switcherShowsSeveral, useRoster, type InstallCode, type Manager, type Tone } from "../lib/managers";
+import { loadRoster, managerError, managerHostName, managerOf, renewCode, statusLine, switcherLine, switcherShowsSeveral, useRoster, type InstallCode, type Manager } from "../lib/managers";
 import { refreshReadiness } from "../lib/readiness";
 import { navigate, type Route } from "../lib/router";
 import { routeAfterSwitch } from "../lib/persona-nav";
 import { sameValue } from "../lib/stable-lines";
+import { useStore } from "../lib/store";
 import { AppMark } from "../ui/AppMark";
 import { AssistantAvatar } from "../ui/AssistantAvatar";
-import { PersonaAvatar } from "./assistant/Persona";
 import { cx, Spinner, toast, useNow } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { useDeferredMenu } from "../ui/useDeferredMenu";
@@ -58,37 +58,9 @@ export function switchAssistant(m: Manager, route: Route) {
 }
 
 /** `pages`: pages the menu holds as rows (none now: every page is in the sidebar's list), `activeKey` the open one's key. */
-type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string; /** The folded sidebar's rail: the face alone opens the same menu. */ compact?: boolean };
+type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string; settingsInSidebar?: boolean; /** The folded sidebar's rail: the face alone opens the same menu. */ compact?: boolean };
 const NO_BADGES: Record<string, number> = {};
 const NO_PAGES: NavPage[] = [];
-
-// The status dot's colours, matching AssistantAvatar's (its disc is replaced by the look's face for the default
-// assistant, but the corner marks read the same).
-const FACE_STATUS: Record<Tone, string> = { green: "bg-green", grey: "bg-line-strong", accent: "bg-orange" };
-
-/** The default assistant's head: the chosen look's face with the same presence and waiting marks as a monogram. */
-const DefaultAssistantFace = memo(function DefaultAssistantFace({ tone, waiting }: { tone?: Tone; waiting: boolean }) {
-  const mark = 9;
-  return (
-    <span aria-hidden className="relative inline-flex shrink-0" style={{ width: 32, height: 32 }}>
-      <PersonaAvatar size={32} className="shadow-hairline" />
-      {tone && (
-        <span
-          data-avatar-status={tone}
-          className={cx("absolute -right-px -bottom-px rounded-full ring-2 ring-canvas", FACE_STATUS[tone])}
-          style={{ width: mark, height: mark }}
-        />
-      )}
-      {waiting && (
-        <span
-          data-avatar-waiting
-          className="absolute -top-px -right-px rounded-full bg-status-needs ring-2 ring-canvas"
-          style={{ width: mark, height: mark }}
-        />
-      )}
-    </span>
-  );
-});
 
 // The collector subscribes to sessions and cards when the switcher lists several assistants.
 // SwitcherRow stays mounted across roster arrival so the avatar and menu keep their state.
@@ -167,7 +139,7 @@ function useAssistantList(open: boolean) {
   return { dialogs, asking, now, showCode, newAssistant: () => setCreating(true) };
 }
 
-const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges, pages = NO_PAGES, activeKey, compact }: SwitcherProps & { badges: Record<string, number> }) {
+const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges, pages = NO_PAGES, activeKey, settingsInSidebar, compact }: SwitcherProps & { badges: Record<string, number> }) {
   const menu = useDeferredMenu(SwitcherMenu.ready);
   const roster = useRoster();
   const current = useShownManager();
@@ -184,25 +156,17 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const linked = phase === "online";
   const othersWaiting = Object.entries(badges).some(([id, n]) => id !== current && n > 0);
 
-
   const name = me?.name ?? "Persona";
   const tone = known ? statusLine(known, now).tone : me?.tone;
-  const assistantLine = known ? switcherLine(known, now) : me?.line;
-  // The default assistant is the Persona of the main conversation: show its chosen look's face (so changing the look
-  // changes this face too), not the first-letter disc every other assistant keeps (#6401). While the roster loads, keep
-  // the remembered default flag so the head does not flash a green first-letter circle before the roster arrives.
-  const isDefaultAssistant = !!me && (roster ? me.id === roster.default : Boolean(me.isDefault));
+  const hostName = useStore((s) => known ? managerHostName(known, s.machines) : undefined);
+  const assistantLine = known ? switcherLine(known, now, hostName) : me?.line;
   const quiet = linked && !!assistantLine && tone === "green";
   // a page the menu holds is open (Settings, Machines…): the head is lit as the open row is, and its line names the page,
   // so the sidebar still says where you are; what is not as usual (offline, connecting) still takes the line first
   const openPage = pages.find((p) => p.k === activeKey);
   const headClass = "flex max-w-full items-center gap-2.5 rounded-control p-1.5 text-left";
   const face = me ? (
-    isDefaultAssistant ? (
-      <DefaultAssistantFace tone={linked ? tone : undefined} waiting={othersWaiting} />
-    ) : (
-      <AssistantAvatar id={me.id} name={me.name} isDefault={false} size={32} status={linked ? tone : undefined} waiting={othersWaiting} />
-    )
+    <AssistantAvatar id={me.id} name={me.name} isDefault={Boolean(me.isDefault)} size={32} status={linked ? tone : undefined} waiting={othersWaiting} />
   ) : (
     <AppMark size={32} radius={8} className="shadow-hairline" />
   );
@@ -217,8 +181,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
             <span className="truncate">{openPage.label}</span>
           </span>
         )}
-        {/* only what is not as usual (offline, connecting, an assistant away): online says nothing, its green mark says it */}
-        <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && "sr-only")}>
+        {/* The online dot is enough when there is no computer name to show. */}
+        <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && (openPage || !hostName) && "sr-only")}>
           {/* the hub out of reach matters more than the assistant's own state: its line and dot take the place */}
           {assistantLine && linked ? (
             <span className="truncate">{assistantLine}</span>
@@ -246,7 +210,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
         aria-describedby={me ? statusId : undefined}
         data-assistant-switcher={me?.id ?? ""}
         aria-current={openPage ? "page" : undefined}
-        title={compact ? [name, openPage?.label, quiet ? "" : assistantLine || connStatus(phase, online, total)].filter(Boolean).join(" · ") : undefined}
+        title={compact ? [name, openPage?.label, quiet && !hostName ? "" : assistantLine || connStatus(phase, online, total)].filter(Boolean).join(" · ") : undefined}
         className={cx(compact ? "flex rounded-control p-0.5" : headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", openPage ? "bg-hover-2" : menu.anchor && "bg-hover")}
       >
         {compact ? face : headBody}
@@ -270,6 +234,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
           otherHubs={otherHubs}
           pages={pages}
           activeKey={activeKey}
+          settingsInSidebar={settingsInSidebar}
           onDisconnect={disconnect.start}
         />
       )}
