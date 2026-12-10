@@ -203,9 +203,19 @@ func (n *Node) worktreeStatusOn(ctx context.Context, kind, cwd string, rt *runti
 			st.MainBranch = strings.TrimSpace(b)
 		}
 	}
-	if st.Branch != "" && st.MainBranch != "" && st.Branch != st.MainBranch {
-		if out, err := git(ctx, st.Path, "rev-list", "--count", st.MainBranch+".."+st.Branch); err == nil {
-			st.Unmerged, _ = strconv.Atoi(strings.TrimSpace(out))
+	if st.Branch != "" {
+		if st.MainBranch != "" {
+			if st.Branch != st.MainBranch {
+				if out, err := git(ctx, st.Path, "rev-list", "--count", "refs/heads/"+st.MainBranch+"..refs/heads/"+st.Branch, "--"); err == nil {
+					st.Unmerged, _ = strconv.Atoi(strings.TrimSpace(out))
+				}
+			}
+		} else if st.Root != "" {
+			// When the main checkout has a detached HEAD, git branch -d checks reachability against st.Root's HEAD;
+			// count unmerged commits against that HEAD so worktreeRemove refuses before deleting the worktree folder.
+			if out, err := git(ctx, st.Root, "rev-list", "--count", "HEAD..refs/heads/"+st.Branch, "--"); err == nil {
+				st.Unmerged, _ = strconv.Atoi(strings.TrimSpace(out))
+			}
 		}
 	}
 	return st, nil
