@@ -4884,6 +4884,226 @@
           }
         }
       }
+    },
+    {
+      "name": "running_task_supervised_by_another_conversation_shows_in_its_tray",
+      "description": "#28499: the main conversation hands a running task to a leader (direction) conversation; the task's origin stays main-chat but its current supervisor is leader-chat. The leader's In progress must list it while it runs, not only once it reaches user_check or a decision ask. A task supervised by a different leader stays out of this tray.",
+      "source": [
+        "server/internal/assistant/tray/cards.go inConversation",
+        "web/src/lib/task-cards.ts taskInConversation",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split",
+        "issue #28499"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "leader-chat",
+        "main": "main-chat",
+        "now": "2026-12-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-supervised",
+            "title": "Ship the tray fix",
+            "origin": "main-chat",
+            "created_at": "2026-12-10T08:00:00Z",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-supervised",
+                "linked_at": "2026-12-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "leader-chat",
+              "state": ""
+            }
+          },
+          {
+            "id": "t-other-leader",
+            "title": "Owned by another direction",
+            "origin": "main-chat",
+            "created_at": "2026-12-10T08:05:00Z",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-other",
+                "linked_at": "2026-12-10T08:05:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "other-leader",
+              "state": ""
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-supervised",
+            "title": "w-supervised",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "state_since": "2026-12-10T08:40:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-other",
+            "title": "w-other",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "state_since": "2026-12-10T08:40:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-supervised"
+        ],
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-supervised"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "main_conversation_still_lists_every_running_supervised_task",
+      "description": "#28499: the main conversation keeps its every-task behaviour for the same handed-over tasks, regardless of their current supervisor.",
+      "source": [
+        "server/internal/assistant/tray/cards.go inConversation",
+        "web/src/lib/task-cards.ts taskInConversation",
+        "issue #28499"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-supervised",
+            "title": "Ship the tray fix",
+            "origin": "main-chat",
+            "created_at": "2026-12-10T08:00:00Z",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-supervised",
+                "linked_at": "2026-12-10T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "leader-chat",
+              "state": ""
+            }
+          },
+          {
+            "id": "t-other-leader",
+            "title": "Owned by another direction",
+            "origin": "main-chat",
+            "created_at": "2026-12-10T08:05:00Z",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-other",
+                "linked_at": "2026-12-10T08:05:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "other-leader",
+              "state": ""
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-supervised",
+            "title": "w-supervised",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "state_since": "2026-12-10T08:40:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-other",
+            "title": "w-other",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-10T08:50:00Z",
+            "state_since": "2026-12-10T08:40:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [],
+        "running": [
+          "task:t-other-leader",
+          "task:t-supervised"
+        ],
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-other-leader"
+              },
+              {
+                "key": "task:t-supervised"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
     }
   ]
 }

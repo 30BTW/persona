@@ -323,7 +323,9 @@ nonisolated enum AssistantEntries {
         for item in feed where [.task, .receipt, .review, .report].contains(item.kind) {
             if let id = item.ref, at[id] == nil { at[id] = byID[id]?.createdAt ?? item.at }
         }
-        for todo in todos where (isMain || todo.origin == conversation) && at[todo.id] == nil {
+        // #28499: a task handed to this conversation for supervision belongs to its tray in every state, not only once
+        // it waits for the owner; the origin keeps it too, as does the main conversation for every task.
+        for todo in todos where (isMain || todo.origin == conversation || todo.supervision?.supervisor == conversation) && at[todo.id] == nil {
             at[todo.id] = todo.createdAt ?? .distantPast
         }
 
