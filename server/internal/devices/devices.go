@@ -192,9 +192,11 @@ type Devices struct {
 	byID      map[string]*Machine
 	warm      *savedWarm // taken at start, for the machines when they come
 
-	fleet   fleet
-	tailcat tailcatDialer
-	engines engineChoices
+	fleet fleet
+	// fleetUpdates: the automatic node updates waiting for their turn, one machine at a time (fleet_updates.go).
+	fleetUpdates fleetUpdates
+	tailcat      tailcatDialer
+	engines      engineChoices
 	// clipboard: the machines the user turned clipboard sharing on for (clipboard.go).
 	clipboard clipboardSwitches
 	// fileTransfer: the machines the user turned file transfer on for (transfer_settings.go).

@@ -913,7 +913,25 @@ func (m *Machine) confirmSessionHostDeployment(
 
 // Confirm a healthy replacement even if the hub restarted during transfer. An
 // unconfirmed target must never remain installed just because a worker vanished.
+//
+// A queued update that has not been sent yet goes in its turn in the fleet's queue (fleet_updates.go, #28256), as
+// updateOnConnect's does; confirming or resuming one already installed does not wait.
 func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info proto.NodeInfo) {
+	m.nodeUpdateConnectedAt(ctx, peer, info, false)
+}
+
+// nodeUpdateConnectedAt is nodeUpdateConnected; turn: the fleet's queue has given this machine its turn, so a queued
+// update that has not been sent yet starts now instead of being queued. At its turn, the connection it was queued on
+// is looked at only while it is still the machine's: a newer one looked again itself.
+func (m *Machine) nodeUpdateConnectedAt(ctx context.Context, peer *rpc.Peer, info proto.NodeInfo, turn bool) {
+	if turn {
+		m.mu.Lock()
+		gone := !m.online || peer != nil && m.peer != peer
+		m.mu.Unlock()
+		if gone {
+			return
+		}
+	}
 	cfg := m.d.config()
 	m.mu.Lock()
 	active, linked := m.deploying, m.rpcDeploymentLocked()
@@ -1071,6 +1089,10 @@ func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info 
 		default:
 			pkg := nodePackage{Version: record.Target} // running it already: only confirmed
 			if !replacementProcessReady(info, &record, nil, peer, "") {
+				if !turn {
+					m.d.queueFleetUpdate(m, func(ctx context.Context) { m.nodeUpdateConnectedAt(ctx, peer, info, true) })
+					return
+				}
 				pkg, err = m.d.nodePackageForInfo(ctx, info)
 				if err == nil && (pkg.Version != record.Target || pkg.Fallback && !record.Fallback) {
 					// The build found now is another one than the record's, or the same version now as a fallback (the

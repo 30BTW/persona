@@ -1,5 +1,15 @@
 # Lessons: hub / node and networking
 
+## "One at a time" held by one loop does not hold for the other paths that start the same thing (2026-12-10, #28256)
+
+The fleet update after the hub's own updated computers one by one: it started an update and waited while that machine
+was updating. Two other paths started node updates too, each at once: a computer back on another build
+(`updateOnConnect`) and a pending update continued on the next connection. After a hub restart every computer reconnects
+together, so they were all restarted at the same time, and a test of the loop failed whenever a connect handler ran
+beside it. A limit on how many run at once goes where every path that starts one passes (`devices/fleet_updates.go`:
+one queue, one worker, each update looking again at its turn whether it is still due). A path that lets the others go
+on meanwhile (an update waiting for its busy node) takes its turn again before it goes on.
+
 ## Content from another service reaches jsonb with U+0000 in it (2026-12-09, #27789)
 
 A Lark message or document can carry U+0000. encoding/json writes it as `\u0000`, which jsonb refuses with `22P05`;
