@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/settingshape"
 )
 
 // A rule after the same answer three times (#4929, docs/assistant/unified-entry.md "A rule after the same answer
@@ -449,14 +450,14 @@ func (s *Service) ruleCandidates(ctx context.Context, fresh bool) (map[string]*r
 	if err != nil {
 		return nil, err
 	}
-	var book ruleSuggestBook
+	var book settingshape.Preserving[ruleSuggestBook]
 	if st := s.store(); st != nil && len(out) > 0 {
 		if _, err := st.Setting(ctx, ruleSuggestKey, &book); err != nil {
 			return nil, err
 		}
 	}
 	for id, c := range out {
-		if at, ok := book.NotNow[id]; ok && now.Sub(at) < ruleQuietFor {
+		if at, ok := book.Value().NotNow[id]; ok && now.Sub(at) < ruleQuietFor {
 			c.quiet = true
 		}
 	}
@@ -862,18 +863,19 @@ func (s *Service) ruleQuiet(ctx context.Context, id string) error {
 	}
 	s.rules.mu.Lock()
 	defer s.rules.mu.Unlock()
-	var book ruleSuggestBook
+	var book settingshape.Preserving[ruleSuggestBook]
 	if _, err := st.Setting(ctx, ruleSuggestKey, &book); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
 	kept := map[string]time.Time{id: now}
-	for k, at := range book.NotNow {
+	for k, at := range book.Value().NotNow {
 		if k != id && now.Sub(at) < ruleQuietFor {
 			kept[k] = at
 		}
 	}
-	if err := st.PutSetting(ctx, ruleSuggestKey, ruleSuggestBook{NotNow: kept}); err != nil {
+	// book.With keeps the members a newer build wrote beside not_now (settingshape.Preserving).
+	if err := st.PutSetting(ctx, ruleSuggestKey, book.With(ruleSuggestBook{NotNow: kept})); err != nil {
 		return err
 	}
 	s.rules.at, s.rules.cands = time.Time{}, nil
