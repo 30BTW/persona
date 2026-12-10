@@ -742,6 +742,9 @@ func (h *Hub) serveMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, 
 				fallbackNeeded = true
 			},
 		}
+		// Go's HTTP/1 server would close the body as the answer starts, while the proxy may still read it:
+		// docs/lessons/server.md, "A reverse proxy behind an HTTP/1 server enables full duplex".
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		proxy.ServeHTTP(w, r2)
 	}
 

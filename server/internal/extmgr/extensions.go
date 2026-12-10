@@ -1155,6 +1155,10 @@ func (hp *hubExtension) closeIdle() {
 // serveExtensionHTTP hands one request to the plugin's HTTP side, counted by route (extension_metrics_relay.go).
 func (hp *hubExtension) serveExtensionHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Del("Cache-Control") // set by the hub's auth for its own answers: the plugin's own goes instead
+	// The relay stream's HTTP/1 server (relayServer) would close the request's body as the plugin's answer starts, while
+	// the proxy's transport may still read it once more to see it end: the answer was then cut off. HTTP/2 is always
+	// full duplex. docs/lessons/server.md, "A reverse proxy behind an HTTP/1 server enables full duplex".
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	if hp.stats == nil {
 		hp.proxy.ServeHTTP(w, r)
 		return

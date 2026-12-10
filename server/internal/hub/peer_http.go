@@ -327,6 +327,9 @@ func (h *Hub) meshForwardTo(w http.ResponseWriter, r *http.Request, to string) b
 		h.meshLoopError(w, r)
 		return true
 	}
+	// Go's HTTP/1 server would close the body as the answer starts, while the proxy may still read it:
+	// docs/lessons/server.md, "A reverse proxy behind an HTTP/1 server enables full duplex".
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	l.proxy.ServeHTTP(w, r)
 	return true
 }

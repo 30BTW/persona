@@ -1,5 +1,27 @@
 # Lessons: hub / node and networking
 
+## A reverse proxy behind an HTTP/1 server enables full duplex (2026-12-10, #28352)
+
+`httputil.ReverseProxy` over an HTTP/1 `http.Transport` reads a request body twice: up to its `Content-Length`, then
+once more to see it end (`net/http` `transferWriter.writeBody`). The upstream may answer in between, and Go's HTTP/1
+server closes a request's unread body as the answer's first bytes go out. The second read then fails with
+`http: invalid Read on closed Body`, the transport drops the upstream connection, and the answer being copied stops
+partway (an HTTP/2 hop in front reports `INTERNAL_ERROR`). The window between the two reads is short, so it only shows
+on a busy machine: a voice extension's streamed `/speak` was cut off this way behind the manager's relay server
+(`relayServer`).
+
+- A handler that proxies a body it has not read into memory calls `http.NewResponseController(w).EnableFullDuplex()`
+  first; every wrapper between it and the server needs `Unwrap() http.ResponseWriter`, or the call silently does nothing.
+  It changes nothing for requests without a body (GET, WebSocket upgrades, event streams) or on HTTP/2, which is always
+  full duplex.
+- A body already read into memory (`bytes.Reader`) is safe: the second read is the reader's own EOF. The hub's relay to a
+  manager keeps bodies up to 1 MiB this way, but a larger one, or one with an idempotency key, streams.
+- To test it, serve the handler the server really serves (the whole chain of wrappers) with `testkit.HoldBodyEnd`: it
+  holds any read after the body's last byte until the answer has started on the connection, so the order a busy machine
+  may hit becomes certain, and a wrapper that hides full duplex turns the test red.
+- An answer kept in a buffer until the proxy is done (`extmgr`'s `bufferedAnswer`, the hub's `bufferedWriter`) needs no
+  full duplex: nothing reaches the connection while the proxy still reads the body.
+
 ## Count an MCP execution after operation deduplication (2026-12-10, #28440)
 
 The local fold router already marked validated dispatches with `via: "fold"`, but the node rebuilt `mcp.call`
