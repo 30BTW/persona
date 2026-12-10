@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -19,7 +20,7 @@ func notifyWorkEvents(s *Service) []db.WorkEvent {
 	defer s.work.mu.Unlock()
 	var out []db.WorkEvent
 	for _, ev := range s.work.testEvents {
-		if ev.Kind == notifyEvent {
+		if ev.Kind == northstar.NotifyEventKind {
 			out = append(out, ev)
 		}
 	}

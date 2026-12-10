@@ -67,7 +67,7 @@ func (h urgentcallHost) MainConversation(ctx context.Context) (machine, conversa
 	return set.MachineID, set.Main
 }
 
-func (h urgentcallHost) NorthStarNoted() { h.s.northStarNoted() }
+func (h urgentcallHost) NorthStarNoted() { h.s.northStar().RecordingNoted() }
 
 func (h urgentcallHost) PendingIx(id string) (proto.Interaction, bool) { return h.s.pendingIx(id) }
 
@@ -76,7 +76,7 @@ func (h urgentcallHost) PushResult(ctx context.Context, n Notification) (NotifyR
 }
 
 func (h urgentcallHost) RecordNotify(ctx context.Context, machine string, session string, missed string) {
-	h.s.recordNotify(ctx, machine, session, missed)
+	h.s.northStar().RecordNotify(ctx, machine, session, missed)
 }
 
 func (h urgentcallHost) RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string) {

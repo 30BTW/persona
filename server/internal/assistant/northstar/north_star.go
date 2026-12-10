@@ -1,4 +1,4 @@
-package assistant
+package northstar
 
 import (
 	"cmp"
@@ -14,15 +14,18 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -50,22 +53,22 @@ const (
 
 	// Where an interruption came from.
 	nsFromDot     = "dot" // the main conversation or a leader conversation
-	nsFromTask    = "task"
+	FromTask      = "task"
 	nsFromSession = "session"
 
 	// The roles of the conversations whose availability is read.
-	roleMain = "main"
-	roleDot  = "dot"
+	RoleMain = "main"
+	RoleDot  = "dot"
 
 	// Where an attempt was recorded.
 	originManager      = "manager"       // the manager's own send (relays, supervision, scheduled runs, new chats)
-	originApp          = "app"           // an app's message the hub sent (ConversationSent)
+	OriginApp          = "app"           // an app's message the hub sent (ConversationSent)
 	originScheduledRun = "scheduled_run" // assistant.runs, before recording began
 	originAppOps       = "app_ops"       // the hub's client_ops, before recording began (the command only)
 
-	outcomeOK      = "ok"
-	outcomeFailed  = "failed"
-	outcomeUnknown = "unknown"
+	OutcomeOK      = "ok"
+	OutcomeFailed  = "failed"
+	OutcomeUnknown = "unknown"
 )
 
 var nsCategories = []string{nsAskUser, nsActionCard, nsNotifyUser, nsAuthorization, nsUrgentCall}
@@ -76,37 +79,37 @@ type northStarSince struct {
 	Build string    `json:"build,omitempty"`
 }
 
-// northStarStarted notes, once for the database, when this build began recording (northStarSinceKey). A read or write
-// that fails at start is tried again before each record (northStarNoted), so RecordingSince never stays empty while
+// RecordingStarted notes, once for the database, when this build began recording (northStarSinceKey). A read or write
+// that fails at start is tried again before each record (RecordingNoted), so RecordingSince never stays empty while
 // records are being kept.
-func (s *Service) northStarStarted(ctx context.Context) {
-	st := s.store()
+func (c *Component) RecordingStarted(ctx context.Context) {
+	st := c.host.Store()
 	if st == nil {
 		return
 	}
 	var v northStarSince
 	ok, err := st.Setting(ctx, northStarSinceKey, &v)
 	if err != nil {
-		s.logf("north star: read %s: %v", northStarSinceKey, err)
+		c.host.Logf("north star: read %s: %v", northStarSinceKey, err)
 		return
 	}
 	if !ok {
-		if err := st.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Now().UTC(), Build: s.build}); err != nil {
-			s.logf("north star: save %s: %v", northStarSinceKey, err)
+		if err := st.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Now().UTC(), Build: c.host.Build()}); err != nil {
+			c.host.Logf("north star: save %s: %v", northStarSinceKey, err)
 			return
 		}
 	}
-	s.northStarOn.Store(true)
+	c.northStarOn.Store(true)
 }
 
-// northStarNoted makes sure recording's start is saved before a record is kept.
-func (s *Service) northStarNoted() {
-	if s.northStarOn.Load() {
+// RecordingNoted makes sure recording's start is saved before a record is kept.
+func (c *Component) RecordingNoted() {
+	if c.northStarOn.Load() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), c.host.HistoryTimeout())
 	defer cancel()
-	s.northStarStarted(ctx)
+	c.RecordingStarted(ctx)
 }
 
 // ---- recording ----
@@ -122,9 +125,9 @@ func (r convRoles) of(session string) string {
 	case session == "":
 		return ""
 	case session == r.Main:
-		return roleMain
+		return RoleMain
 	case slices.Contains(r.Leaders, session):
-		return roleDot
+		return RoleDot
 	}
 	return ""
 }
@@ -140,18 +143,18 @@ func rolesNow(ctx context.Context, st interface {
 
 // recordSendEvent keeps one start or resume of a main or leader conversation (sendEvent). main says the manager sent it
 // with is_main (a new main conversation has no id yet when its start fails).
-func (s *Service) recordSendEvent(ctx context.Context, machine, session, op, origin string, main bool, outcome, code, msg string) {
-	st := s.store()
+func (c *Component) recordSendEvent(ctx context.Context, machine, session, op, origin string, main bool, outcome, code, msg string) {
+	st := c.host.Store()
 	role := ""
 	if main {
-		role = roleMain
+		role = RoleMain
 	}
 	if st != nil && role == "" {
-		readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+		readCtx, cancel := context.WithTimeout(ctx, c.host.HistoryTimeout())
 		r, err := rolesNow(readCtx, st)
 		cancel()
 		if err != nil {
-			s.logf("north star: roles: %v", err)
+			c.host.Logf("north star: roles: %v", err)
 			return
 		}
 		role = r.of(session)
@@ -159,23 +162,23 @@ func (s *Service) recordSendEvent(ctx context.Context, machine, session, op, ori
 	if role == "" {
 		return
 	}
-	s.northStarNoted()
-	detail := map[string]any{"op": op, "origin": origin, "role": role, "outcome": outcome, "build": s.build}
-	if outcome == outcomeFailed {
+	c.RecordingNoted()
+	detail := map[string]any{"op": op, "origin": origin, "role": role, "outcome": outcome, "build": c.host.Build()}
+	if outcome == OutcomeFailed {
 		detail["reason"] = sendReason(code, msg)
-		detail["error"] = clip(oneLine(msg), 200)
+		detail["error"] = textfmt.Clip(textfmt.OneLine(msg), 200)
 	}
-	s.workEventNow(ctx, machine, session, sendEvent, detail)
+	c.host.WorkEventNow(ctx, machine, session, sendEvent, detail)
 }
 
-// recordSend is the synchronous write for a hub report on its caller's stack.
-func (s *Service) recordSend(ctx context.Context, r ConversationSent, outcome string) {
-	s.recordSendEvent(ctx, r.MachineID, r.SessionID, "resume", originApp, false, outcome, r.Code, r.Error)
+// RecordSend is the synchronous write for a hub report on its caller's stack.
+func (c *Component) RecordSend(ctx context.Context, r assistantwire.ConversationSent, outcome string) {
+	c.recordSendEvent(ctx, r.MachineID, r.SessionID, "resume", OriginApp, false, outcome, r.Code, r.Error)
 }
 
-// recordManagerSend is call's: the manager's own assistant.send to machine, with params p and the node's answer (or
+// RecordManagerSend is call's: the manager's own assistant.send to machine, with params p and the node's answer (or
 // the manager's own refusal before it was sent, such as a launcher out of the computer's scope).
-func (s *Service) recordManagerSend(machine string, p map[string]any, res []byte, err error) {
+func (c *Component) RecordManagerSend(machine string, p map[string]any, res []byte, err error) {
 	id, _ := p["session_id"].(string)
 	op := "resume"
 	if id == "" {
@@ -190,28 +193,24 @@ func (s *Service) recordManagerSend(machine string, p map[string]any, res []byte
 		}
 	}
 	main, _ := p["is_main"].(bool)
-	outcome, code, msg := outcomeOK, "", ""
+	outcome, code, msg := OutcomeOK, "", ""
 	if err != nil {
-		outcome, code, msg = outcomeFailed, errCode(err), err.Error()
+		outcome, code, msg = OutcomeFailed, ErrCode(err), err.Error()
 	}
-	s.recordSendAsync(machine, id, op, originManager, main, outcome, code, msg)
+	c.RecordSendAsync(machine, id, op, originManager, main, outcome, code, msg)
 }
 
-// appSendRefused: the manager refused an app's message to one of its conversations before the hub sent it
-// (SendParams), so the hub never tells ConversationSent; it is a failed resume all the same.
-func (s *Service) appSendRefused(machine, session string, err error) {
-	s.availability().AvailOwnerFailed(machine, session) // availability/availability.go
-	s.recordSendAsync(machine, session, "resume", originApp, false, outcomeFailed, errCode(err), err.Error())
-}
-
-func (s *Service) recordSendAsync(machine, session, op, origin string, main bool, outcome, code, msg string) {
-	s.startEventWrite(func() {
+// RecordSendAsync keeps a start or resume in the background (StartEventWrite), so the send it follows does not wait
+// for the record.
+func (c *Component) RecordSendAsync(machine, session, op, origin string, main bool, outcome, code, msg string) {
+	c.host.StartEventWrite(func() {
 		// Role lookup and the final write are one accepted unit: teardown must not cut it in half at a second scheduling gate.
-		s.recordSendEvent(context.Background(), machine, session, op, origin, main, outcome, code, msg)
+		c.recordSendEvent(context.Background(), machine, session, op, origin, main, outcome, code, msg)
 	})
 }
 
-func errCode(err error) string {
+// ErrCode is the code a failed send's record keeps: the manager's RPC error code, else the node's (apierr.NodeCode).
+func ErrCode(err error) string {
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code != "" {
 		return re.Code
@@ -219,42 +218,21 @@ func errCode(err error) string {
 	return apierr.NodeCode(err)
 }
 
-// ConversationSent: how an app's message to one of the assistant's conversations went, as the hub sent it.
-func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
-	outcome := outcomeFailed
-	switch r.Outcome {
-	case assistantwire.ConversationDelivered:
-		outcome = outcomeOK
-	case assistantwire.ConversationUnknown:
-		outcome = outcomeUnknown
-	}
-	if outcome == outcomeFailed {
-		s.availability().AvailOwnerFailed(r.MachineID, r.SessionID) // nothing was sent: no reply to wait for (availability/availability.go)
-	}
-	// A direction's notes block counts as given only once the node took the send (direction_notes.go).
-	s.notesOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome != outcomeFailed)
-	// Quiet messages kept for this conversation leave only once the node accepted the send (relay_later.go).
-	s.relayLaterOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome == outcomeOK)
-	// An exact decision choice typed in a supervisor conversation settles only once delivered (#13041).
-	s.supervisorSettleOutcome(ctx, r)
-	s.recordSend(ctx, r, outcome)
-}
-
-// recordNotify keeps a notify_user call (notifyEvent): its task, whether it came from a test probe's directory, and
+// RecordNotify keeps a notify_user call (notifyEvent): its task, whether it came from a test probe's directory, and
 // why no device took it when none did (missed, notifyMissed; "" when one did or the hub did not say).
-func (s *Service) recordNotify(ctx context.Context, machine, session, missed string) {
+func (c *Component) RecordNotify(ctx context.Context, machine, session, missed string) {
 	detail := map[string]any{}
 	if missed != "" {
 		detail["missed"] = missed
 	}
-	if t, ok := s.todoOfSession(ctx, machine, session); ok {
-		detail["todo"] = t.ID
+	if id, ok := c.host.SessionTodo(ctx, machine, session); ok {
+		detail["todo"] = id
 	}
-	if c, ok := s.session(ctx, machine, session); ok && probeDir(c.Cwd) {
+	if conv, ok := c.host.Session(ctx, machine, session); ok && ProbeDir(conv.Cwd) {
 		detail["probe"] = true
 	}
-	s.northStarNoted()
-	s.workEvent(machine, session, notifyEvent, detail)
+	c.RecordingNoted()
+	c.host.WorkEvent(machine, session, notifyEvent, detail)
 }
 
 // sendReason groups a failed start or resume by why it failed.
@@ -276,8 +254,8 @@ func sendReason(code, msg string) string {
 	return "internal"
 }
 
-// probeDir: a card or notification from a session in a temporary directory, where local tests and live probes run.
-func probeDir(cwd string) bool {
+// ProbeDir: a card or notification from a session in a temporary directory, where local tests and live probes run.
+func ProbeDir(cwd string) bool {
 	if cwd == "" {
 		return false
 	}
@@ -292,15 +270,15 @@ func probeDir(cwd string) bool {
 
 // ---- reading ----
 
-// northStarStore is what the readout reads.
-type northStarStore interface {
+// ReadoutStore is what the readout reads.
+type ReadoutStore interface {
 	Setting(context.Context, string, any) (bool, error)
 	NorthStarCards(context.Context, time.Time, time.Time) ([]db.NorthStarCard, error)
 	WorkEventsBetween(context.Context, time.Time, time.Time, []string) ([]db.WorkEvent, error)
 }
 
-// NorthStar is GET /api/v1/assistant/north-star's answer (docs/assistant/north-star.md "HTTP contract").
-type NorthStar struct {
+// Readout is GET /api/v1/assistant/north-star's answer (docs/assistant/north-star.md "HTTP contract").
+type Readout struct {
 	Date     string    `json:"date"`
 	TimeZone string    `json:"time_zone"`
 	Since    time.Time `json:"since"`
@@ -384,9 +362,9 @@ type Tally struct {
 func (t *Tally) add(outcome string) {
 	t.Attempts++
 	switch outcome {
-	case outcomeOK:
+	case OutcomeOK:
 		t.OK++
-	case outcomeFailed:
+	case OutcomeFailed:
 		t.Failed++
 	default:
 		t.Unknown++
@@ -448,9 +426,9 @@ type nsAttempt struct {
 	Build, Outcome, Reason      string
 }
 
-// readNorthStar is the readout (northStarAt without a Service: the command's too).
-func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (NorthStar, error) {
-	ns := NorthStar{Date: q.Since.In(q.Loc).Format(time.DateOnly), TimeZone: q.Loc.String(), Since: q.Since, Until: q.Until}
+// readNorthStar is the readout (northStarAt without a Component: the command's too).
+func readNorthStar(ctx context.Context, st ReadoutStore, q northStarQuery) (Readout, error) {
+	ns := Readout{Date: q.Since.In(q.Loc).Format(time.DateOnly), TimeZone: q.Loc.String(), Since: q.Since, Until: q.Until}
 	var since northStarSince
 	ok, err := st.Setting(ctx, northStarSinceKey, &since)
 	if err != nil {
@@ -493,9 +471,9 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 		if role == "" || r.At.Before(q.Since) || r.At.After(q.Until) || recorded(r.At) || (r.Status != schedule.RunOK && r.Status != schedule.RunFailed) {
 			continue
 		}
-		a := nsAttempt{At: r.At, SessionID: r.SessionID, Role: role, Op: "resume", Origin: originScheduledRun, Outcome: outcomeOK}
+		a := nsAttempt{At: r.At, SessionID: r.SessionID, Role: role, Op: "resume", Origin: originScheduledRun, Outcome: OutcomeOK}
 		if r.Status == schedule.RunFailed {
-			a.Outcome, a.Reason = outcomeFailed, sendReason("", r.Error)
+			a.Outcome, a.Reason = OutcomeFailed, sendReason("", r.Error)
 		}
 		attempts = append(attempts, a)
 	}
@@ -531,9 +509,9 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 }
 
 // readProactiveSync loads the latest direction state and stuck reports and derives the as-of coverage gauge.
-func readProactiveSync(ctx context.Context, st northStarStore, roles convRoles, asOf time.Time) (*assistantwire.ProactiveSync, error) {
+func readProactiveSync(ctx context.Context, st ReadoutStore, roles convRoles, asOf time.Time) (*assistantwire.ProactiveSync, error) {
 	var dirs map[string]*direction
-	found, err := st.Setting(ctx, directionsKey, &dirs)
+	found, err := st.Setting(ctx, settings.DirectionsKey, &dirs)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +614,7 @@ func interruptions(q northStarQuery, roles convRoles, cards []db.NorthStarCard, 
 		case roles.of(session) != "":
 			return nsFromDot
 		case todo != "":
-			return nsFromTask
+			return FromTask
 		}
 		return nsFromSession
 	}
@@ -677,7 +655,7 @@ func interruptions(q northStarQuery, roles convRoles, cards []db.NorthStarCard, 
 		switch {
 		case inWindow(c.AutoAuthorizedAt):
 			in.Excluded.AutoAuthorized++
-		case inWindow(c.UserNotifiedAt) && probeDir(c.Cwd):
+		case inWindow(c.UserNotifiedAt) && ProbeDir(c.Cwd):
 			in.Excluded.Probe++
 		case inWindow(c.UserNotifiedAt):
 			count(category, kind, c.MachineID, c.SessionID, c.TodoID, c.SessionTitle)
@@ -687,7 +665,7 @@ func interruptions(q northStarQuery, roles convRoles, cards []db.NorthStarCard, 
 					in.PendingAuthorization.OldestWaitSeconds = wait
 				}
 			}
-		case c.UserNotifiedAt == nil && c.AutoAuthorizedAt == nil && !c.CreatedAt.Before(q.Since) && !recorded(c.CreatedAt) && !probeDir(c.Cwd):
+		case c.UserNotifiedAt == nil && c.AutoAuthorizedAt == nil && !c.CreatedAt.Before(q.Since) && !recorded(c.CreatedAt) && !ProbeDir(c.Cwd):
 			in.Categories[category].Unknown++ // raised before its dispatch was marked: whether it reached the owner is not known
 			in.Partial = true
 		}
@@ -745,10 +723,10 @@ func northStarAvailability(q northStarQuery, roles convRoles, attempts []nsAttem
 	av := Availability{Conversations: []AvailabilityConversation{}, ByOp: map[string]*Tally{}, ByRole: map[string]*Tally{},
 		ByOrigin: map[string]*Tally{}, ByBuild: map[string]*Tally{}, Failures: []FailureReason{}, FailuresByRole: map[string]map[string]int{}, Gaps: []string{}}
 	if roles.Main != "" {
-		av.Conversations = append(av.Conversations, AvailabilityConversation{SessionID: roles.Main, Role: roleMain})
+		av.Conversations = append(av.Conversations, AvailabilityConversation{SessionID: roles.Main, Role: RoleMain})
 	}
 	for _, l := range roles.Leaders {
-		av.Conversations = append(av.Conversations, AvailabilityConversation{SessionID: l, Role: roleDot})
+		av.Conversations = append(av.Conversations, AvailabilityConversation{SessionID: l, Role: RoleDot})
 	}
 	if !q.Split.IsZero() {
 		av.Split = &AvailabilitySplit{At: q.Split}
@@ -767,7 +745,7 @@ func northStarAvailability(q northStarQuery, roles convRoles, attempts []nsAttem
 		tally(av.ByRole, a.Role).add(a.Outcome)
 		tally(av.ByOrigin, cmp.Or(a.Origin, "unknown")).add(a.Outcome)
 		tally(av.ByBuild, cmp.Or(a.Build, "before_recording")).add(a.Outcome)
-		if a.Outcome == outcomeFailed {
+		if a.Outcome == OutcomeFailed {
 			reason := cmp.Or(a.Reason, "internal")
 			reasons[reason]++
 			if av.FailuresByRole[a.Role] == nil {
@@ -802,25 +780,25 @@ func northStarAvailability(q northStarQuery, roles convRoles, attempts []nsAttem
 
 // northStarAt reads the day of now in loc up to now, split at split (zero: none). syncAt non-zero fills the
 // current-state proactive-sync gauge; callers pass the reading moment only for a current-day read.
-func (s *Service) northStarAt(ctx context.Context, since, until, split time.Time, loc *time.Location, syncAt time.Time) (NorthStar, error) {
-	st, ok := s.store().(northStarStore)
+func (c *Component) northStarAt(ctx context.Context, since, until, split time.Time, loc *time.Location, syncAt time.Time) (Readout, error) {
+	st, ok := c.host.Store().(ReadoutStore)
 	if !ok {
-		return NorthStar{}, errNoNorthStar
+		return Readout{}, errNoNorthStar
 	}
 	return readNorthStar(ctx, st, northStarQuery{Since: since, Until: until, Split: split, Loc: loc, SyncAt: syncAt})
 }
 
 var errNoNorthStar = errors.New("no database to read the north star from")
 
-// northStarRoutes: GET /api/v1/assistant/north-star[?date=YYYY-MM-DD][&split=RFC3339][&tz=Area/City] (full access).
+// Routes: GET /api/v1/assistant/north-star[?date=YYYY-MM-DD][&split=RFC3339][&tz=Area/City] (full access).
 // date is a day in the owner's time zone (default today, up to now); split cuts availability before and from a time.
-func (s *Service) northStarRoutes() {
-	s.handle("GET /api/v1/assistant/north-star", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+func (c *Component) Routes() {
+	c.host.Handle("GET /api/v1/assistant/north-star", func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}
-		loc := s.location(r.Context())
+		loc := c.host.Location(r.Context())
 		if tz := r.URL.Query().Get("tz"); tz != "" {
 			l, err := time.LoadLocation(tz)
 			if err != nil {
@@ -841,9 +819,9 @@ func (s *Service) northStarRoutes() {
 		if dateParam == "" || dateParam == now.In(loc).Format(time.DateOnly) {
 			syncAt = now
 		}
-		ns, err := s.northStarAt(r.Context(), since, until, split, loc, syncAt)
+		ns, err := c.northStarAt(r.Context(), since, until, split, loc, syncAt)
 		if err != nil {
-			s.logf("north star: %v", err)
+			c.host.Logf("north star: %v", err)
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			return
 		}
@@ -853,15 +831,15 @@ func (s *Service) northStarRoutes() {
 
 // northStarWindow is the day date ("" today) in loc, up to now when it is today, and the split time ("" none).
 func northStarWindow(date, split string, now time.Time, loc *time.Location) (time.Time, time.Time, time.Time, error) {
-	since := dayStart(now.In(loc))
+	since := feedwindow.DayStart(now.In(loc))
 	if date != "" {
 		d, err := time.ParseInLocation(time.DateOnly, date, loc)
 		if err != nil {
 			return time.Time{}, time.Time{}, time.Time{}, err
 		}
-		since = dayStart(d)
+		since = feedwindow.DayStart(d)
 	}
-	until := dayStart(since.Add(36 * time.Hour)).Add(-time.Nanosecond)
+	until := feedwindow.DayStart(since.Add(36 * time.Hour)).Add(-time.Nanosecond)
 	if now.Before(until) {
 		until = now
 	}
@@ -878,31 +856,32 @@ func northStarWindow(date, split string, now time.Time, loc *time.Location) (tim
 	return since, until, at, nil
 }
 
-// briefNorthStar is what a briefing opens with: today until now, and yesterday until the same time (the comparable
+// Brief is what a briefing opens with: today until now, and yesterday until the same time (the comparable
 // period).
-type briefNorthStar struct {
-	Unknown     bool      `json:"unknown,omitempty"`
-	Today       NorthStar `json:"today"`
-	Yesterday   NorthStar `json:"yesterday"`
+type Brief struct {
+	Unknown     bool    `json:"unknown,omitempty"`
+	Today       Readout `json:"today"`
+	Yesterday   Readout `json:"yesterday"`
 	todayOK     bool
-	yesterdayOK bool
+	YesterdayOK bool `json:"-"`
 }
 
-func (s *Service) briefNorthStarAt(ctx context.Context, now time.Time, loc *time.Location) briefNorthStar {
-	var b briefNorthStar
-	since := dayStart(now.In(loc))
+// BriefAt is the briefing's opening at now in loc: today until now, and yesterday until the same time.
+func (c *Component) BriefAt(ctx context.Context, now time.Time, loc *time.Location) Brief {
+	var b Brief
+	since := feedwindow.DayStart(now.In(loc))
 	var err error
-	if b.Today, err = s.northStarAt(ctx, since, now, time.Time{}, loc, now); err != nil {
-		s.logf("brief north star: %v", err)
+	if b.Today, err = c.northStarAt(ctx, since, now, time.Time{}, loc, now); err != nil {
+		c.host.Logf("brief north star: %v", err)
 		b.Unknown = true
 		return b
 	}
 	b.todayOK = true
 	prev, prevUntil := yesterdayUntilNow(now, loc)
-	if b.Yesterday, err = s.northStarAt(ctx, prev, prevUntil, time.Time{}, loc, time.Time{}); err != nil {
-		s.logf("brief north star (yesterday): %v", err)
+	if b.Yesterday, err = c.northStarAt(ctx, prev, prevUntil, time.Time{}, loc, time.Time{}); err != nil {
+		c.host.Logf("brief north star (yesterday): %v", err)
 	} else {
-		b.yesterdayOK = true
+		b.YesterdayOK = true
 	}
 	return b
 }
@@ -912,10 +891,10 @@ func (s *Service) briefNorthStarAt(ctx context.Context, now time.Time, loc *time
 // day yesterday never had (skipped by the clocks) is the first instant after it; the window stays inside yesterday.
 func yesterdayUntilNow(now time.Time, loc *time.Location) (time.Time, time.Time) {
 	n := now.In(loc)
-	prev := dayStart(dayStart(n).Add(-12 * time.Hour))
+	prev := feedwindow.DayStart(feedwindow.DayStart(n).Add(-12 * time.Hour))
 	y, m, d := prev.Date()
 	until := time.Date(y, m, d, n.Hour(), n.Minute(), n.Second(), n.Nanosecond(), loc)
-	if end := dayStart(prev.Add(36 * time.Hour)).Add(-time.Nanosecond); until.After(end) {
+	if end := feedwindow.DayStart(prev.Add(36 * time.Hour)).Add(-time.Nanosecond); until.After(end) {
 		until = end
 	}
 	if until.Before(prev) {
@@ -927,7 +906,7 @@ func yesterdayUntilNow(now time.Time, loc *time.Location) (time.Time, time.Time)
 // comparable: ns was recorded the whole window, the same way every day since recording began. A window recording
 // began in the middle of (partial), or one that has to lean on what was kept before it (the gaps *_before_recording),
 // counts differently from a recorded one: its change against another day is not a number.
-func (ns NorthStar) comparable() bool {
+func (ns Readout) comparable() bool {
 	if ns.RecordingSince == nil || ns.RecordingSince.After(ns.Since) || ns.Interruptions.Partial {
 		return false
 	}
@@ -939,14 +918,14 @@ func (ns NorthStar) comparable() bool {
 	return true
 }
 
-// lines are the briefing's opening: the two values today, their change against yesterday until the same time, and
+// Lines are the briefing's opening: the two values today, their change against yesterday until the same time, and
 // where they come from.
-func (b briefNorthStar) lines(l i18n.Lang) []string {
+func (b Brief) Lines(l i18n.Lang) []string {
 	if b.Unknown {
 		return []string{i18n.T(l, "assistant-north_star.unknown")}
 	}
 	t, y := b.Today, b.Yesterday
-	interrupt := func(ns NorthStar) string {
+	interrupt := func(ns Readout) string {
 		if ns.RecordingSince == nil || ns.RecordingSince.After(ns.Until) {
 			return i18n.T(l, "assistant-north_star.not_recorded")
 		}
@@ -963,14 +942,14 @@ func (b briefNorthStar) lines(l i18n.Lang) []string {
 		}
 		return v
 	}
-	rate := func(ns NorthStar) string {
+	rate := func(ns Readout) string {
 		a := ns.Availability
 		if a.Rate == nil {
 			return i18n.T(l, "assistant-north_star.no_attempts")
 		}
-		return i18n.T(l, "assistant-north_star.rate", i18n.Args{"rate": percent(*a.Rate), "ok": a.OK, "n": a.Attempts})
+		return i18n.T(l, "assistant-north_star.rate", i18n.Args{"rate": Percent(*a.Rate), "ok": a.OK, "n": a.Attempts})
 	}
-	both := b.yesterdayOK && t.comparable() && y.comparable()
+	both := b.YesterdayOK && t.comparable() && y.comparable()
 	interruptChange := i18n.T(l, "assistant-north_star.change_unknown")
 	if both {
 		interruptChange = i18n.T(l, "assistant-north_star.change_count", i18n.Args{"was": y.Interruptions.Total,
@@ -978,7 +957,7 @@ func (b briefNorthStar) lines(l i18n.Lang) []string {
 	}
 	rateChange := i18n.T(l, "assistant-north_star.change_unknown")
 	if both && t.Availability.Rate != nil && y.Availability.Rate != nil {
-		rateChange = i18n.T(l, "assistant-north_star.change_rate", i18n.Args{"was": percent(*y.Availability.Rate),
+		rateChange = i18n.T(l, "assistant-north_star.change_rate", i18n.Args{"was": Percent(*y.Availability.Rate),
 			"delta": signedPoints(*t.Availability.Rate - *y.Availability.Rate)})
 	}
 	var failures []string
@@ -1032,7 +1011,8 @@ func reasonText(l i18n.Lang, reason string) string {
 	return i18n.T(l, "assistant-north_star.reason_other", i18n.Args{"code": reason})
 }
 
-func percent(r float64) string {
+// Percent is a rate as the briefing and the self-check say it: 0.957 is "95.7%", 1 is "100%".
+func Percent(r float64) string {
 	return strings.TrimSuffix(strings.TrimSuffix(strconv.FormatFloat(r*100, 'f', 1, 64), "0"), ".") + "%"
 }
 
@@ -1054,8 +1034,8 @@ func signedPoints(d float64) string {
 	return v + " pp"
 }
 
-// body is the north star as a `brief` item says it.
-func (b briefNorthStar) body(lines []string) modapi.BriefBodyNorthStar {
+// Body is the north star as a `brief` item says it.
+func (b Brief) Body(lines []string) modapi.BriefBodyNorthStar {
 	out := modapi.BriefBodyNorthStar{Lines: lines}
 	if out.Lines == nil {
 		out.Lines = []string{}
@@ -1063,13 +1043,13 @@ func (b briefNorthStar) body(lines []string) modapi.BriefBodyNorthStar {
 	if !b.todayOK {
 		return out
 	}
-	recorded := func(ns NorthStar) bool { return ns.RecordingSince != nil && !ns.RecordingSince.After(ns.Until) }
+	recorded := func(ns Readout) bool { return ns.RecordingSince != nil && !ns.RecordingSince.After(ns.Until) }
 	if recorded(b.Today) {
 		n := b.Today.Interruptions.Total
 		out.Interruptions, out.Partial = &n, b.Today.Interruptions.Partial
 	}
 	out.Availability, out.Attempts, out.OK = b.Today.Availability.Rate, b.Today.Availability.Attempts, b.Today.Availability.OK
-	if b.yesterdayOK {
+	if b.YesterdayOK {
 		if recorded(b.Yesterday) {
 			n := b.Yesterday.Interruptions.Total
 			out.InterruptionsYesterday = &n
@@ -1077,31 +1057,4 @@ func (b briefNorthStar) body(lines []string) modapi.BriefBodyNorthStar {
 		out.AvailabilityYesterday = b.Yesterday.Availability.Rate
 	}
 	return out
-}
-
-// runFacts are the facts a task's run opens with: a routine with facts on has the briefing's (briefing.go), which open
-// with the north star; a daily report (Task.Report, such as a dot's) has the north star's lines alone; any other task
-// none. Without the briefing module (modules.go) a routine with facts on opens with none, and a daily report with the
-// north star's lines alone, keeping no snapshot for a fallback.
-func (s *Service) runFacts(ctx context.Context, t schedule.Task, now time.Time) string {
-	switch {
-	case !s.briefingOn():
-		if t.Report {
-			return s.northStarRunFacts(ctx, now)
-		}
-		return ""
-	case t.Facts:
-		return s.briefStart(ctx, t, now)
-	case t.Report:
-		return s.briefReportStart(ctx, t, now)
-	}
-	return ""
-}
-
-// northStarRunFacts is the north star's lines as a daily report's run is given them; "" without a database.
-func (s *Service) northStarRunFacts(ctx context.Context, now time.Time) string {
-	if _, ok := s.store().(northStarStore); !ok {
-		return ""
-	}
-	return prompts.RenderNorthStarFacts(s.briefNorthStarAt(ctx, now, s.location(ctx)).lines(s.botLang(ctx)))
 }

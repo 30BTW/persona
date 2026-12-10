@@ -43,6 +43,7 @@ var componentHooks = []struct {
 	{"internal/assistant/convswitch/hooks.go", 6},     // the root's switch tests that run a batch or an item and seed or read the saved state (#7891)
 	{"internal/assistant/searchindex/hooks.go", 18},   // the root's search tests: the index's fakes, its sweep, reads and answers, its cursors (made and read), retries and lock (#7891)
 	{"internal/assistant/readiness/hooks.go", 13},     // the root's readiness tests: the record's key and the steps' words, the probe's waits, a launcher's lookup, a probe and its target, a reply's evidence (#7891)
+	{"internal/assistant/northstar/hooks.go", 20},     // the root's north-star tests: the records' words, the readout's query and reads, the command's day, and the two flags (#7891)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

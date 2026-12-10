@@ -43,7 +43,7 @@ type Host interface {
 	// MainConversation is the assistant's machine and main conversation (Service.settings), which a test call rings
 	// for (1 uses).
 	MainConversation(ctx context.Context) (machine, conversation string)
-	// NorthStarNoted is Service.northStarNoted (2 uses).
+	// NorthStarNoted is the north star's RecordingNoted (northstar.Component) (2 uses).
 	NorthStarNoted()
 	// PendingIx is Service.pendingIx: the card that is still waiting for an answer (3 uses).
 	PendingIx(id string) (proto.Interaction, bool)

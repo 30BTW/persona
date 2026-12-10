@@ -9,7 +9,7 @@ import (
 
 // Where a notify_user notice went, from the hub's answer (assistantwire.NotifyResult): the tool tells the model so it
 // never assumes the user was alerted when nobody was (#8138), and the north star counts the notice as an interruption
-// only when a device took it (north_star.go).
+// only when a device took it (northstar/north_star.go).
 
 // Delivery-drop reasons shared with the hub. They are not Held: no grading intercept or briefing entry was created.
 const (

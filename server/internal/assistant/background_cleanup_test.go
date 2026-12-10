@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -57,7 +58,7 @@ func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 		}
 	}
 	s.fleet.mu.Unlock()
-	// workEvent and recordSendAsync use work.mu for the same runCtx + Add scheduling gate.
+	// workEvent and startEventWrite (RecordSendAsync) use work.mu for the same runCtx + Add scheduling gate.
 	s.work.mu.Lock()
 	s.work.mu.Unlock()
 
@@ -321,8 +322,8 @@ func TestFleetDatabaseFixtureDrainsBackgroundWork(t *testing.T) {
 		}
 		st := &acceptedSendStore{DB: database, rolesStarted: make(chan struct{}), releaseRoles: make(chan struct{})}
 		ft := newFleetTestOn(t, overrideDB(st.DB, st))
-		ft.s.northStarOn.Store(true)
-		ft.s.recordSendAsync("mac", "s1", "resume", originManager, false, outcomeOK, "", "")
+		ft.s.northStar().RecordingStartSaved()
+		ft.s.northStar().RecordSendAsync("mac", "s1", "resume", northstar.OriginManager, false, northstar.OutcomeOK, "", "")
 		select {
 		case <-st.rolesStarted:
 		case <-time.After(5 * time.Second):
@@ -331,7 +332,7 @@ func TestFleetDatabaseFixtureDrainsBackgroundWork(t *testing.T) {
 		ft.cancel()
 		close(st.releaseRoles)
 		waitFleetBackground(t, "accepted send", &ft.s.work.eventWrites)
-		events, err := database.WorkEventsBetween(ctx, time.Now().Add(-time.Minute), time.Now().Add(time.Minute), []string{sendEvent})
+		events, err := database.WorkEventsBetween(ctx, time.Now().Add(-time.Minute), time.Now().Add(time.Minute), []string{northstar.SendEventKind})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +349,7 @@ func TestFleetDatabaseFixtureDrainsBackgroundWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		ft := newFleetTestOn(t, st)
-		ft.s.northStarOn.Store(true)
+		ft.s.northStar().RecordingStartSaved()
 		ft.cancel()
 		if ft.s.runCtx().Err() == nil {
 			t.Fatal("the service context is not canceled")
@@ -356,7 +357,7 @@ func TestFleetDatabaseFixtureDrainsBackgroundWork(t *testing.T) {
 		// The hub's synchronous delivery report is already on its caller's stack, not a new background operation.
 		ft.s.ConversationSent(ctx, ConversationSent{MachineID: "mac", SessionID: session, Outcome: assistantwire.ConversationDelivered})
 		// A new asynchronous manager send remains stopped.
-		ft.s.recordSendAsync("mac", session, "resume", originManager, false, outcomeOK, "", "")
+		ft.s.northStar().RecordSendAsync("mac", session, "resume", northstar.OriginManager, false, northstar.OutcomeOK, "", "")
 		waitFleetBackground(t, "post-stop async send", &ft.s.work.eventWrites)
 		st.wmu.Lock()
 		got := len(st.events)

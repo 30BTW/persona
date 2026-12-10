@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
@@ -422,7 +423,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			copies = s.channelsCopiedFor(notifID, machine, self, a.Title, a.Body)
 		}
 		copied := copies.answer()
-		s.recordNotify(ctx, machine, self, pushgrade.Missed(res)) // an interruption when a device took it (north_star.go)
+		s.northStar().RecordNotify(ctx, machine, self, pushgrade.Missed(res)) // an interruption when a device took it (northstar/north_star.go)
 		s.recordNotification(ctx, notificationEntry{
 			id:                   notifID,
 			pushLevel:            a.PushLevel,
@@ -973,7 +974,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				s.progressMade(am.ID, c.SessionID, time.Now()) // the supervisor told it something: a new stretch (supervise_progress.go)
 			}
 			if err != nil {
-				if errCode(err) == proto.CodeCompactFailed && !sendUnknown(err) {
+				if northstar.ErrCode(err) == proto.CodeCompactFailed && !sendUnknown(err) {
 					return "", task.sendFailed(ctx, s, compactFailed(c, am, err, false))
 				}
 				return "", task.sendFailed(ctx, s, err)

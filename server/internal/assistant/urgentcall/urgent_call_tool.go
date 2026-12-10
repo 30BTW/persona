@@ -56,7 +56,7 @@ const (
 	urgentRingTTL       = 30               // seconds APNs keeps a ring
 	urgentRemindFirst   = 10 * time.Minute // after two missed rings
 	urgentRemindSecond  = 20 * time.Minute // after the first reminder: 30 minutes in all
-	CallEvent           = "urgent_call"    // work event: a call rang (north_star.go)
+	CallEvent           = "urgent_call"    // work event: a call rang (northstar/north_star.go)
 	SkippedEvent        = "urgent_call_skipped"
 	urgentReminderLimit = 2
 )
@@ -260,8 +260,8 @@ func ownerWrote(items []proto.Item, quote string, now time.Time) bool {
 	return false
 }
 
-// urgentFallback sends a matter that did not ring as a P0 push, notes why it did not (north_star.go excludes it) and
-// tells the model.
+// urgentFallback sends a matter that did not ring as a P0 push, notes why it did not (northstar/north_star.go excludes
+// it) and tells the model.
 func (c *Component) urgentFallback(ctx context.Context, machine, self string, a urgentAsk, reason, rule string) (string, error) {
 	c.host.NorthStarNoted()
 	c.host.WorkEvent(machine, self, SkippedEvent, map[string]any{"reason": reason, "rule": rule})

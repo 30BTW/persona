@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -30,7 +31,7 @@ func TestNorthStarWeeklyIndependentReview(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	mustDo(t, err)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, loc)
-	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Date(2026, 10, 1, 0, 0, 0, 0, loc), Build: "fixture"}))
+	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: time.Date(2026, 10, 1, 0, 0, 0, 0, loc), Build: "fixture"}))
 	started := time.Date(2026, 11, 1, 12, 0, 0, 0, loc)
 	ended := started.Add(30 * time.Minute)
 	for _, fixture := range []struct {
@@ -90,7 +91,7 @@ func TestNorthStarWeeklyIndependentReviewCountsRunOnceAcrossWeeks(t *testing.T) 
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	started := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 	linked := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
+	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
 	for _, todo := range []string{"todo-stored", "todo-link-only"} {
 		mustDo(t, database.CreateTodo(ctx, db.TodoRow{ID: todo, Title: "synthetic", CreatedAt: started.Add(-time.Hour), UpdatedAt: started}))
 	}
@@ -145,10 +146,10 @@ func TestNorthStarWeeklyUsesRequestedZoneForDailyReads(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	mustDo(t, err)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, loc)
-	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
+	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
 	at := time.Date(2026, 10, 27, 23, 30, 0, 0, loc) // 2026-10-28 03:30 UTC: the previous week in the requested zone.
-	mustDo(t, database.AddWorkEvent(ctx, db.WorkEvent{At: at, MachineID: "machine", SessionID: "main-chat", Kind: sendEvent, Detail: map[string]any{
-		"op": "resume", "origin": originManager, "role": roleMain, "outcome": outcomeFailed, "reason": "conversation_not_found",
+	mustDo(t, database.AddWorkEvent(ctx, db.WorkEvent{At: at, MachineID: "machine", SessionID: "main-chat", Kind: northstar.SendEventKind, Detail: map[string]any{
+		"op": "resume", "origin": northstar.OriginManager, "role": northstar.RoleMain, "outcome": northstar.OutcomeFailed, "reason": "conversation_not_found",
 	}}))
 	weekly, err := northStarWeeklyCommand(ctx, database, hub, "2026-11-04", loc.String(), now)
 	mustDo(t, err)
@@ -171,7 +172,7 @@ func TestNorthStarWeeklyDispatchCoveredAfterMidnight(t *testing.T) {
 	_, database, hub, _ := northStarWeeklyDB(t)
 	setNorthStarWeeklyOwnConfig(t, `{"agents":{"dispatch":{"enabled":true}}}`)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
-	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
+	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
 	mustDo(t, database.PutSetting(ctx, dispatchSettingKey, []dispatchTask{
 		{At: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)},
 		{At: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)},
@@ -208,7 +209,7 @@ func TestNorthStarWeeklyDispatchCoveredAfterMidnight(t *testing.T) {
 func TestNorthStarWeeklyRetentionCutoffInsideWeek(t *testing.T) {
 	ctx := context.Background()
 	_, database, hub, _ := northStarWeeklyDB(t)
-	mustDo(t, database.PutSetting(ctx, northStarSinceKey, northStarSince{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
+	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Build: "fixture"}))
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC) // The retention cutoff is inside the first week.
 	weekly, err := northStarWeeklyCommand(ctx, database, hub, "2026-11-04", "UTC", now)
 	mustDo(t, err)

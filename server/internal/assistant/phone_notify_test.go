@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -93,11 +94,11 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 		t.Fatalf("delay_seconds not forwarded unchanged: %+v", gotArgs)
 	}
 
-	ns, err := s.northStarAt(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
+	ns, err := s.northStar().ReadWindow(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
 	if err != nil {
-		t.Fatalf("northStarAt: %v", err)
+		t.Fatalf("ReadWindow: %v", err)
 	}
-	if got := ns.Interruptions.Categories[nsNotifyUser]; got.Count != 1 || got.BySource[nsFromDot] != 1 {
+	if got := ns.Interruptions.Categories[northstar.CategoryNotifyUser]; got.Count != 1 || got.BySource[northstar.FromDot] != 1 {
 		t.Fatalf("after assistant phone_notify, north star notify_user = %+v, want count=1 by_source[dot]=1", got)
 	}
 	items := getTestNotifications(t, s)
@@ -119,11 +120,11 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 	}
 	s.waitWorkEvents()
 
-	ns, err = s.northStarAt(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
+	ns, err = s.northStar().ReadWindow(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
 	if err != nil {
-		t.Fatalf("northStarAt after agent call: %v", err)
+		t.Fatalf("ReadWindow after agent call: %v", err)
 	}
-	if got := ns.Interruptions.Categories[nsNotifyUser]; got.Count != 2 || got.BySource[nsFromDot] != 1 || got.BySource[nsFromSession] != 1 {
+	if got := ns.Interruptions.Categories[northstar.CategoryNotifyUser]; got.Count != 2 || got.BySource[northstar.FromDot] != 1 || got.BySource[northstar.FromOtherSession] != 1 {
 		t.Fatalf("after agent phone_notify, north star notify_user = %+v, want count=2 dot=1 session=1", got)
 	}
 	items = getTestNotifications(t, s)
@@ -178,11 +179,11 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 	if got := len(getTestNotifications(t, s)); got != 3 {
 		t.Fatalf("phone_device_info added a notification record: got %d, want 3", got)
 	}
-	ns, err = s.northStarAt(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
+	ns, err = s.northStar().ReadWindow(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
 	if err != nil {
-		t.Fatalf("northStarAt after phone_device_info: %v", err)
+		t.Fatalf("ReadWindow after phone_device_info: %v", err)
 	}
-	if got := ns.Interruptions.Categories[nsNotifyUser].Count; got != 3 {
+	if got := ns.Interruptions.Categories[northstar.CategoryNotifyUser].Count; got != 3 {
 		t.Fatalf("phone_device_info incremented notify_user count: got %d, want 3", got)
 	}
 }
@@ -242,7 +243,7 @@ func TestPhoneNotifyDoesNotRecordFailures(t *testing.T) {
 				t.Fatalf("WorkEvents: %v", err)
 			}
 			for _, e := range events {
-				if e.Kind == notifyEvent {
+				if e.Kind == northstar.NotifyEventKind {
 					t.Fatalf("failed phone_notify recorded north-star event: %+v", e)
 				}
 			}
@@ -323,7 +324,7 @@ func TestPhoneNotifyRefusedInPageRoutineConversation(t *testing.T) {
 		t.Fatalf("WorkEvents: %v", err)
 	}
 	for _, e := range events {
-		if e.Kind == notifyEvent {
+		if e.Kind == northstar.NotifyEventKind {
 			t.Fatalf("refused page routine phone_notify recorded north-star event: %+v", e)
 		}
 	}

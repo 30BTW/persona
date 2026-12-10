@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
@@ -125,12 +126,12 @@ func (p briefTaskPort) TodayFailures(ctx context.Context, since time.Time, loc *
 }
 
 func (p briefTaskPort) NorthStar(ctx context.Context, now time.Time, loc *time.Location, lang string) modapi.BriefNorthStar {
-	ns := p.s.briefNorthStarAt(ctx, now, loc)
-	lines := ns.lines(i18n.Lang(lang))
-	b := ns.body(lines)
-	_, hasStore := p.s.store().(northStarStore)
+	ns := p.s.northStar().BriefAt(ctx, now, loc)
+	lines := ns.Lines(i18n.Lang(lang))
+	b := ns.Body(lines)
+	_, hasStore := p.s.store().(northstar.ReadoutStore)
 	today := ns.Today
-	attention := ns.Unknown || !ns.yesterdayOK || today.Interruptions.Total != 0 || ns.Yesterday.Interruptions.Total != 0 ||
+	attention := ns.Unknown || !ns.YesterdayOK || today.Interruptions.Total != 0 || ns.Yesterday.Interruptions.Total != 0 ||
 		today.Interruptions.RepeatedItems != 0 || today.Interruptions.PendingAuthorization.Count != 0 ||
 		len(today.Availability.Failures) != 0 || today.ProactiveSync != nil && today.ProactiveSync.Directions > 0
 	return modapi.BriefNorthStar{

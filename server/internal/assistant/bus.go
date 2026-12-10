@@ -825,7 +825,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		params, err := s.SendParams(ctx, p)
 		if err != nil {
 			s.notesOwnerRefused(ctx, carry)
-			s.appSendRefused(p.MachineID, p.SessionID, err) // the hub sends nothing: no ConversationSent (north_star.go)
+			s.appSendRefused(p.MachineID, p.SessionID, err) // the hub sends nothing: no ConversationSent (northstar/north_star.go)
 			return nil, err
 		}
 		if target, _ := params[ownerApprovalHandledParam].(string); target != "" {

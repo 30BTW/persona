@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -72,7 +73,7 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 		y, m, d := day.Date()
 		return dayStart(time.Date(y, m, d, 12, 0, 0, 0, loc))
 	}
-	days := make([][]NorthStar, len(out.Weeks))
+	days := make([][]northstar.Readout, len(out.Weeks))
 	for i := range out.Weeks {
 		since := first.AddDate(0, 0, i*7)
 		until := since.AddDate(0, 0, 7)
@@ -82,11 +83,11 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 			since: localStart(since),
 			until: localStart(until),
 		}
-		days[i] = make([]NorthStar, 7)
+		days[i] = make([]northstar.Readout, 7)
 		for day := range days[i] {
 			start := localStart(since.AddDate(0, 0, day))
 			end := localStart(since.AddDate(0, 0, day+1)).Add(-time.Nanosecond)
-			ns, err := northStarCommandWindow(ctx, manager, hub, start, end, time.Time{}, loc, time.Time{})
+			ns, err := northstar.CommandWindow(ctx, manager, hub, start, end, time.Time{}, loc, time.Time{})
 			if err != nil {
 				return weeklyNorthStar{}, err
 			}
@@ -413,7 +414,7 @@ func weeklyWorkspacesOfClosed(finished [][]string, rawPlans []db.TaskPlanRow, re
 	return row
 }
 
-func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks []northStarWeek, days [][]NorthStar, finished [][]string, ready bool, now time.Time) northStarRowOut {
+func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks []northStarWeek, days [][]northstar.Readout, finished [][]string, ready bool, now time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "interruptions_per_finished_todo", Cells: make([]any, len(days))}
 	for i, week := range days {
 		if !ready || weeklyNorthStarWindowUnknown(week, now) {
@@ -424,7 +425,7 @@ func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks [
 		for _, day := range week {
 			total += day.Interruptions.Total
 			for _, category := range day.Interruptions.Categories {
-				fromTasks += category.BySource[nsFromTask]
+				fromTasks += category.BySource[northstar.FromTask]
 			}
 		}
 		events, err := manager.WorkEventsBetween(ctx, weeks[i].since, weeks[i].until.Add(-time.Nanosecond), []string{todoReopenedEvent})
@@ -467,7 +468,7 @@ func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks [
 	return row
 }
 
-func weeklyNorthStarWindowUnknown(week []NorthStar, now time.Time) bool {
+func weeklyNorthStarWindowUnknown(week []northstar.Readout, now time.Time) bool {
 	if len(week) == 0 {
 		return true
 	}
@@ -478,24 +479,24 @@ func weeklyNorthStarWindowUnknown(week []NorthStar, now time.Time) bool {
 	return first.Since.Before(now.Add(-30 * 24 * time.Hour))
 }
 
-func weeklyConversationNotFound(days [][]NorthStar, now time.Time) northStarRowOut {
+func weeklyConversationNotFound(days [][]northstar.Readout, now time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "conversation_not_found", Cells: make([]any, len(days))}
 	for i, week := range days {
 		if weeklyNorthStarWindowUnknown(week, now) {
 			row.Cells[i] = "unknown"
 			continue
 		}
-		counts := map[string]int{roleMain: 0, roleDot: 0}
+		counts := map[string]int{northstar.RoleMain: 0, northstar.RoleDot: 0}
 		for _, day := range week {
 			for role, failures := range day.Availability.FailuresByRole {
-				if role == roleMain || role == roleDot {
+				if role == northstar.RoleMain || role == northstar.RoleDot {
 					counts[role] += failures["conversation_not_found"]
 				}
 			}
 		}
 		row.Cells[i] = map[string]any{
-			"main":        counts[roleMain],
-			"leaders":     counts[roleDot],
+			"main":        counts[northstar.RoleMain],
+			"leaders":     counts[northstar.RoleDot],
 			"lower_bound": true,
 		}
 	}

@@ -1478,7 +1478,7 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   to-dos, the readiness and the round overlap, and a run's facts (`routine_contributions.go`, the briefing's). The
   root's one device-call path (`callDevice`) stays there too; the component only waits out a task execution's
   compatibility refusals (`WaitTaskExecution`). The briefing (`briefing.go`, `briefing_waits.go`, `later.go`,
-  `today.go`), the north-star readout (`north_star.go`) and the health files (`health.go`, `health_tell.go`,
+  `today.go`), the north-star readout (`north_star.go`, now moved) and the health files (`health.go`, `health_tell.go`,
   `workouts.go`) stay in the root for moves of their own: each is a cluster of its own that reads the schedule or
   answers its `Host`, and moving it with the schedule would widen the `Host` (`schedule.map` lists them with the
   numbers); the availability metrics, which name nothing of the schedule, moved next (below). The root's integration tests
@@ -1711,6 +1711,24 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   one-line forwarders under the old names for the dispatch guard, the task writes and the orchestration policy, which
   #19908's lane owns, and for the root's integration tests, which stay in the root while they build a `Service`; the
   tests that need no root production code are the component's own, beside `TestNewTakesNoService`.
+- **The north star** is `assistant/northstar` (#7891): what the manager records for the north-star readout (a
+  `notify_user` call, a start or resume of the main or a leader conversation, when recording began), the readout over
+  the interactions, the work events and the scheduled runs, `GET /api/v1/assistant/north-star`, the briefing's opening
+  lines and the `personad assistant north-star` command. `north_star.go` and `north_star_cli.go` moved with the codemod
+  (`server/scripts/assistant_extract/northstar.map` has the replay command and the hand edits). Whether recording's
+  start is saved is the component's, held by the `Service` in one field in its place; the root reaches it through
+  `s.northStar()` (`northstar_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it on
+  first use. The `Host` asks for the build, the history timeout, the id of a session's to-do (not the to-do) and the
+  work-event writes. The readout keeps copies of the few root words it reads (`shared.go`): the settings key, the zone
+  lookup, and the fields of a direction, a leader's progress and the leader reports that the proactive-sync gauge reads.
+  The weekly readout (`north_star_weekly.go`) stays in the root, because it counts the to-do, task and supervise records
+  in their own types; the command reaches it, and hub.json's database, through `northstar.CommandHost`. The hub's report
+  of an app's send (`ConversationSent`), which four other parts hear too, and the facts a task's run opens with stay
+  there as well. The to-do, task and supervise files (#19908's lane) did not change: they read the component through
+  one-line forwarders under the names they had (`NorthStar`, `northStarStore`, `percent`, `probeDir`, `errCode`,
+  `recordNotify`). The root's integration tests stay in the root while they record through a `Service`, and reach the
+  records' words, the readout's reads and the command's day through `hooks.go`; the tests that need no root production
+  code (the readout's rules and the briefing's lines) are the component's own, beside `TestNewTakesNoService`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

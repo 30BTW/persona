@@ -39,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
@@ -101,7 +102,7 @@ type Options struct {
 	// SecretKey is the path of the key the model providers' keys are sealed with (the manager's own secret.key,
 	// models_launchers.go); "" makes one for this run only (tests).
 	SecretKey string
-	// Build is this manager's version, kept with what the north star records (north_star.go); "" in tests.
+	// Build is this manager's version, kept with what the north star records (northstar/north_star.go); "" in tests.
 	Build string
 	// ID is the manager this assistant is ("" and assistantwire.AssistantID: the built-in one). Its directories on a
 	// computer are named after it (identity.AssistantDirName, docs/assistant/managers.md "Directories on a computer").
@@ -208,8 +209,9 @@ type Service struct {
 	build string
 	// supRoles supplements direction role baselines for working legacy supervisors (supervision_roles.go).
 	supRoles supervisionRoleBook
-	// northStarOn: the north star's recording start is saved (north_star.go).
-	northStarOn atomic.Bool
+	// northstarComponent is the north star's component (northstar_wire.go: northStar() reads it, and makes it for a
+	// Service a test builds as a literal).
+	northstarComponent atomic.Pointer[northstar.Component]
 	// nodeAnswering: the computers' requests being answered now, but the ones that wait on a person (idle.go).
 	nodeAnswering atomic.Int64
 	// taskStarting counts queued and running task starts through linking or failure bookkeeping (idle.go).
@@ -668,7 +670,7 @@ func New(o Options) *Service {
 	s.outboundMessageRoutes()
 	s.ownerstyle().Routes()
 	s.ruleSuggestionRoutes()
-	s.northStarRoutes()
+	s.northStar().Routes()
 	s.selfCheckRoutes()
 	s.urgentcall().Routes() // urgentcall/urgent_call.go
 	s.liveCallRoutes()      // live_calls.go
@@ -1061,7 +1063,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 			if err := s.models().LauncherScopeErr(ctx, scopeMachine, name); err != nil {
 				if method == DeviceAssistantSend {
-					s.recordManagerSend(device, p, nil, err) // a failed start or resume all the same (north_star.go)
+					s.northStar().RecordManagerSend(device, p, nil, err) // a failed start or resume all the same (northstar/north_star.go)
 				}
 				return beforeNodeWrite(method, err)
 			}
@@ -1153,7 +1155,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	}
 	laterTaken(err == nil)
 	if sent, ok := params.(map[string]any); ok && method == DeviceAssistantSend {
-		s.recordManagerSend(device, sent, res, err) // the north star's availability (north_star.go)
+		s.northStar().RecordManagerSend(device, sent, res, err) // the north star's availability (northstar/north_star.go)
 	}
 	if err != nil || out == nil || len(res) == 0 {
 		return err

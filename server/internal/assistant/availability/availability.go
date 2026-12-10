@@ -26,8 +26,9 @@ import (
 // costs per accepted task, by the supervisor's model and effort, is read with them (availability_supervision.go).
 //
 // GET /api/v1/assistant/availability reads them. It is a route of its own, not part of #4601's north-star read
-// (north_star.go): that one reads a single day from the database alone, this one a window of days plus the queues and
-// the acceptance book as the running manager has them. Its top-level fields do not collide with the north star's.
+// (northstar/north_star.go): that one reads a single day from the database alone, this one a window of days plus the
+// queues and the acceptance book as the running manager has them. Its top-level fields do not collide with the north
+// star's.
 const (
 	// ReplyWaitEvent: the owner's message to an assistant conversation got its first reply text. Detail: state (what the
 	// conversation was doing when the message came, the wait* constants), wait (seconds), main, open_tasks (the open

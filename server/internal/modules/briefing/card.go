@@ -84,7 +84,7 @@ func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 	}
 	room := briefBudget{bytes: botcard.MaxBytes - briefTailBytes - len(c.JSON()), els: botcard.MaxElements - briefSpareEls - len(c.Body.Elements)}
 
-	// The north star first: the report opens with it (north_star.go).
+	// The north star first: the report opens with it (assistant/northstar/north_star.go).
 	var star []briefBlock
 	for _, line := range f.NorthStarLines {
 		star = append(star, briefBlock{md: botcard.EscapeMarkdown(line), plain: line})

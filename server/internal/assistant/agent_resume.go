@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -351,7 +352,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 			if sendUnknown(err) {
 				return "", task.sendFailed(sctx, s, err)
 			}
-			if errCode(err) == proto.CodeCompactFailed {
+			if northstar.ErrCode(err) == proto.CodeCompactFailed {
 				return "", task.sendFailed(sctx, s, compactFailed(c, am, err, true))
 			}
 			return "", task.sendFailed(sctx, s, fmt.Errorf("resumed %s on %s, but the text did not go in: %w", agentLabel(c), am.Name, err))

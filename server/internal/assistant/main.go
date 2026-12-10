@@ -597,8 +597,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	svc.running.Store(&ctx)
 	svc.setWriterLeaseLostHandler(stop)
 	svc.SetExtensions(ext) // the connectors', Cua's and ego's tools, in this process (fleet_tools.go)
-	// When the north star's recording began (north_star.go).
-	go svc.northStarStarted(ctx)
+	// When the north star's recording began (northstar/north_star.go).
+	go svc.northStar().RecordingStarted(ctx)
 	if o.Ready != nil {
 		o.Ready(func(ctx context.Context) (bool, string) { return managerIdle(ctx, bh, svc, ext) })
 	}

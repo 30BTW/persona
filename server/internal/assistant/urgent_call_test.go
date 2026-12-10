@@ -345,22 +345,6 @@ func TestUrgentRulesSetting(t *testing.T) {
 	}
 }
 
-// TestUrgentCallNorthStar: a matter that rang is one urgent_call interruption; one the gates stopped is excluded by
-// why; a test call is a probe.
-func TestUrgentCallNorthStar(t *testing.T) {
-	now := time.Now()
-	q := northStarQuery{Since: now.Add(-time.Hour), Until: now.Add(time.Hour)}
-	events := []db.WorkEvent{
-		{At: now, MachineID: "mac", SessionID: "conv", Kind: urgentcall.CallEvent, Detail: map[string]any{"why": urgentcall.WhyRule}},
-		{At: now, MachineID: "mac", SessionID: "conv", Kind: urgentcall.CallEvent, Detail: map[string]any{"why": urgentcall.WhyTest, "test": true}},
-		{At: now, MachineID: "mac", SessionID: "conv", Kind: urgentcall.SkippedEvent, Detail: map[string]any{"reason": urgentcall.SkipCap}},
-	}
-	in := interruptions(q, convRoles{}, nil, events, func(time.Time) bool { return true })
-	if in.Categories[nsUrgentCall].Count != 1 || in.Total != 1 || in.Excluded.CallSkipped[urgentcall.SkipCap] != 1 || in.Excluded.Probe != 1 {
-		t.Fatalf("interruptions %+v (excluded %+v)", in, in.Excluded)
-	}
-}
-
 // TestUrgentCallRingsTheComputers: the ring says the computers ring too unless the owner turned that off, and a ring
 // that reached a device is told to the apps (urgent_call), so an open page that rings shows the call; one that reached
 // nothing is not.
