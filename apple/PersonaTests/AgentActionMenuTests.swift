@@ -64,6 +64,34 @@ import PersonaWire
         #expect(!facts.items.contains { $0.id == .terminal }, "no terminal capability, no terminal")
     }
 
+    @Test func aHeaderPlacementOnlyRemovesTheTerminalShortcut() throws {
+        let s = try session()
+        let normal = AgentActionFacts(session: s, terminalResume: .available)
+        let hidden = AgentActionFacts(session: s, terminalResume: .available, showsTerminal: false)
+        let normalIDs = normal.items.map(\.id)
+        let hiddenIDs = hidden.items.map(\.id)
+        let expected = normalIDs.filter { $0 != .terminal }
+        #expect(hiddenIDs == expected)
+        #expect(hidden.layout.more.contains { $0.id == .resume })
+        #expect(hidden != normal)
+    }
+
+    @Test func placementsHelloAndInvalidationKeepThePublicOwnerIndependentOfTheShownAssistant() throws {
+        let helloFrame = Data(#"{"type":"hello","features":["ui_placements_v1"],"ui_placements_owner":{"kind":"hub_public","hub_scope":"example-hub","manager_id":"layout-manager"}}"#.utf8)
+        let changeFrame = Data(#"{"type":"ui_placements_changed","owner":{"kind":"hub_public","hub_scope":"example-hub","manager_id":"layout-manager"},"revision":"rev-b","scopes":["ios:compact"]}"#.utf8)
+        let helloEvent = try #require(ServerEvent.decode(helloFrame))
+        let changeEvent = try #require(ServerEvent.decode(changeFrame)?.stamped("other-group"))
+        guard case .hello(let hello) = helloEvent, case .uiPlacementsChanged(let change) = changeEvent else {
+            Issue.record("The placement socket frames did not decode")
+            return
+        }
+        #expect(hello.features.contains(UIPlacementHello.feature))
+        #expect(hello.uiPlacementsOwner == change.owner)
+        #expect(change.scopes == [UIPlacementScope("ios:compact")])
+        let requested = LiveConnection.queryItems(EventCursor(), uiPlacements: true)
+        #expect(requested.first?.value?.split(separator: ",").contains(Substring(UIPlacementHello.feature)) == true)
+    }
+
     /// Move To… (#11516): with the hub's `direction_sessions` and a session the owner may file, the session group
     /// gains it after the to-do's own entries, so it reads apart from Move to Another To-do…; without its choices
     /// (no feature, another manager's page, an Agent that follows its supervised task) the inventory is as before.

@@ -69,6 +69,7 @@ nonisolated struct HubHello: Hashable, Sendable {
     var imageLimits: ImageLimitsTable?
     /// True when the authenticated socket credential is read-only (`wsHello.read_only`); defaults false on older hubs.
     var readOnly: Bool = false
+    var uiPlacementsOwner: UIPlacementOwnerRef?
 }
 
 /// One hub this device paired with: its address, this device's credential there, and what the app learned about it.

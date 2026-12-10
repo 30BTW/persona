@@ -18,6 +18,7 @@ state cards = []
 state draft = ""
 state error = ""
 state sending = false
+state showsTerminal = true
 
 func base() = "/api/v1/sessions/\(seg(params.mid))/\(seg(params.sid))"
 // The transcript's words (proto.Item text items); thoughts, tool calls and notices are not bubbles.
@@ -83,7 +84,9 @@ exclusive on send() {
 Page(title: title != "" ? title : params.sid, subtitle: "\(params.mid) · \(info.cwd ?? "")") {
     slot actions {
         HStack(spacing: 8) {
-            Button(l10n("Session.Terminal")) { app.open("/terminal/\(seg(params.mid))/\(seg(params.sid))") }.id("terminal")
+            if showsTerminal {
+                Button(l10n("Session.Terminal")) { app.open("/terminal/\(seg(params.mid))/\(seg(params.sid))") }.id("terminal")
+            }
             Button(l10n("Action.OpenInBrowser")) { app.openWeb("/s/\(seg(params.mid))/\(seg(params.sid))") }.id("web")
         }
     }

@@ -98,7 +98,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func show(route: AppRoute) {
         sidebarItem.isCollapsed = false
-        guard let screen = HostedScreen.make(route.name, controller: controller, state: ["params": HostedScreen.params(route.params)]) else {
+        var state = ["params": HostedScreen.params(route.params)]
+        if route.name == "session" { state["showsTerminal"] = .bool(controller.showsSessionTerminal) }
+        guard let screen = HostedScreen.make(route.name, controller: controller, state: state) else {
             controller.openWeb(path: route.path)
             return
         }
@@ -121,6 +123,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     func deliver(type: String, event: Value) { current?.deliver(type: type, event: event) }
+
+    func sessionTerminalChanged(_ showsTerminal: Bool) {
+        guard current?.name == "session" else { return }
+        current?.set("showsTerminal", .bool(showsTerminal))
+    }
 
     func linkChanged(_ name: String) { sidebar?.set("link", .string(name)) }
 

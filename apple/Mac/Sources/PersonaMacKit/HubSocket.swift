@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// One event from the hub's socket: its `type` and the whole object.
 public struct HubEvent: Sendable {
@@ -40,6 +41,8 @@ public enum HubLink: Equatable, Sendable {
 /// a feature the web adds must be listed here or in the parity file's `client_features_deferred`.
 public enum MacClientFeatures {
     public static let requested = ["elicitation", "managers", "approval_mirrors", "counts_view", "feed_full", "tool_views", "agent_message_hold"]
+    /// Public placements are currently consumed by the native session toolbar.
+    static let socket = requested + [UIPlacementHello.feature]
 }
 
 /// Keeps the event socket open with backoff (1 s doubling to 30 s), the way the web client reconnects.
@@ -109,7 +112,7 @@ public final class HubSocket: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func connect() {
-        guard !stopped, let request = client.socketRequest(features: MacClientFeatures.requested) else { return }
+        guard !stopped, let request = client.socketRequest(features: MacClientFeatures.socket) else { return }
         onLink?(.connecting)
         opened = false
         let pinned = PinnedSessionDelegate(pin: pin)

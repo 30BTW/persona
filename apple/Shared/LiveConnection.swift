@@ -114,6 +114,8 @@ nonisolated enum ServerEvent: Sendable {
     /// The hub's navigation preferences changed on another device (`navigation`, #23392): raw JSON payload decoded by
     /// the iOS navigation store without coupling `Shared/` to `PersonaNavigationSchedules`.
     case navigation(Data)
+    /// A committed public placement change, also delivered while another assistant is displayed.
+    case uiPlacementsChanged(UIPlacementInvalidation)
     /// The kept Dashboards pages changed (#15017): one kept, pinned, unpinned, renamed, removed or restored, or the switch
     /// turned. No payload: the places (`GET /api/v1/extensions/-/ui`) are read again. A page's content comes as
     /// `extension_ui` with extension `-pages`.
@@ -317,7 +319,10 @@ nonisolated enum ServerEvent: Sendable {
                                              minAppBuild: e.minAppBuild, publicURL: e.publicURL.flatMap { URL(string: $0) },
                                              sendReceipts: SendReceiptTrust.decode(hello: data),
                                              imageLimits: ImageLimitsTable.decode(hello: data),
-                                             readOnly: (try? JSON.decoder.decode(HelloReadOnly.self, from: data))?.readOnly == true))
+                                             readOnly: (try? JSON.decoder.decode(HelloReadOnly.self, from: data))?.readOnly == true,
+                                             uiPlacementsOwner: (try? JSON.decoder.decode(UIPlacementHello.self, from: data))?.owner))
+        case UIPlacementHello.invalidationType:
+            return (try? JSON.decoder.decode(UIPlacementInvalidation.self, from: data)).map { .uiPlacementsChanged($0) }
         case CountsViewMessage.messageType: return (try? JSON.decoder.decode(CountsViewMessage.self, from: data)).map { .counts($0) }
         case SendReceipt.messageType, SendReceipt.todoType: return SendReceipt.decode(type: e.type, data).map { .sendReceipt($0) }
         case "hub_update": return e.update.map { .hubUpdate($0) }
@@ -491,7 +496,7 @@ nonisolated extension ServerEvent {
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
-             .conversationTopics, .textLookupChanged, .navigation, .readSettings: return self
+             .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
         }
     }
 }
@@ -618,6 +623,7 @@ final class LiveConnection {
     @ObservationIgnored var usesSessionList = false
     /// The full app connection owns a credential-scoped counts cache.
     @ObservationIgnored var usesCountsView = false
+    @ObservationIgnored var usesUIPlacements = false
     @ObservationIgnored var prepareConnection: ((ServerConfig) async -> Void)?
     @ObservationIgnored var onEvent: ((ServerEvent) -> Void)?
     /// Peer component broadcasts that have no built-in ServerEvent. Payloads stay on the socket.
@@ -847,7 +853,8 @@ final class LiveConnection {
         var comps = URLComponents(url: config.url.appending(path: "/api/v1/ws"), resolvingAgainstBaseURL: false)!
         comps.scheme = config.url.scheme?.lowercased() == "https" ? "wss" : "ws"
         comps.queryItems = Self.queryItems(cursor, sessionList: usesSessionList, extensionStream: usesExtensionUIStream, sessionLive: true,
-                                           todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView)
+                                           todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView,
+                                           uiPlacements: usesUIPlacements)
         var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url))
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
@@ -933,13 +940,14 @@ final class LiveConnection {
     /// the hub knows it from the upgrade on, so a write it takes before the hello's answer still says Processing), and
     /// where to resume the broadcasts from once a hello gave a stream.
     nonisolated static func queryItems(_ cursor: EventCursor, sessionList: Bool = false, extensionStream: Bool = false, sessionLive: Bool = false,
-                                       todoReceipts: Bool = false, countsView: Bool = false) -> [URLQueryItem] {
+                                       todoReceipts: Bool = false, countsView: Bool = false, uiPlacements: Bool = false) -> [URLQueryItem] {
         var features = ["sessions_delta", "extension_operations", "managers", "desktops_link", HubNaming.feature]
         if extensionStream { features.append("extension_ui_stream_v1") }
         if sessionLive { features.append("session_live") }
         if sessionList { features += ["sessions_list", SessionListChanges.feature] }
         if todoReceipts { features.append(SendReceipt.todoFeature) }
         if countsView { features.append(CountsViewMessage.feature) }
+        if uiPlacements { features.append(UIPlacementHello.feature) }
         if helloFeatures(RequestClientMetadata.current).contains(approvalMirrorsFeature) { features.append(approvalMirrorsFeature) }
         return [URLQueryItem(name: "features", value: features.joined(separator: ","))] + cursor.queryItems
     }
@@ -1212,6 +1220,7 @@ final class LiveConnection {
         let client = RequestClientMetadata.current
         var features = Self.helloFeatures(client)
         if usesCountsView { features.append(CountsViewMessage.feature) }
+        if usesUIPlacements { features.append(UIPlacementHello.feature) }
         if followsMessaging { features.append(Self.larkViaMessagingFeature) }
         send(["type": "client_hello", "locale": LanguageStore.shared.launched,
               "features": features,

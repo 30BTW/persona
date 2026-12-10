@@ -5,6 +5,8 @@ import LoomCore
 import LoomUI
 import PersonaMacKit
 import PersonaMacLoom
+import PersonaModuleAPI
+import PersonaWire
 
 /// Owns the paired hub, the event socket and every surface (main window, menu bar, island, notifications).
 /// Screens are `.loom` files from the profile; a route without a native screen opens the hub's web page,
@@ -27,6 +29,19 @@ final class AppController {
     private(set) var counts = CountsBook()
     private(set) var link: HubLink = .signedOut
     private(set) var sessions: [Value] = []
+    private(set) var showsSessionTerminal = true
+
+    private lazy var uiPlacements: UIPlacementReader = {
+        let reader = UIPlacementReader(scope: .mac, region: ConversationHeaderPlacement.region)
+        reader.onProjectionChanged = { [weak self] in
+            guard let self else { return }
+            let shows = ConversationHeaderPlacement.terminal.shows(in: self.uiPlacements.projection)
+            guard shows != self.showsSessionTerminal else { return }
+            self.showsSessionTerminal = shows
+            self.window.sessionTerminalChanged(shows)
+        }
+        return reader
+    }()
 
     lazy var window = MainWindow(controller: self, window: windowShell)
     lazy var statusMenu = StatusMenu(controller: self)
@@ -106,6 +121,18 @@ final class AppController {
     }
 
     private func received(_ event: HubEvent) {
+        switch event.type {
+        case "hello":
+            if let client, let hello = try? JSON.decoder.decode(UIPlacementHello.self, from: event.json) {
+                uiPlacements.hello(hello) { try await client.get(UIPlacementHello.path) }
+            }
+        case UIPlacementHello.invalidationType:
+            if let change = try? JSON.decoder.decode(UIPlacementInvalidation.self, from: event.json) {
+                uiPlacements.invalidate(change)
+            }
+            return
+        default: break
+        }
         if event.type == "counts", counts.take(event: event.json) { countsChanged() }
         if event.type == "sessions" || event.type == "session" { refreshSessions() }
         if event.type == "interaction" || event.type == "interactions" { notifier.interactionEvent(event.json) }
@@ -143,6 +170,7 @@ final class AppController {
 
     func hubSaidUnauthorized() {
         socket?.stop()
+        uiPlacements.reset()
         window.showSetup()
     }
 
@@ -156,6 +184,7 @@ final class AppController {
         }
         do {
             let account = try await Pairing(store: store).pair(link)
+            uiPlacements.reset()
             self.account = account
             client = HubClient(account: account)
             connect()
@@ -171,6 +200,7 @@ final class AppController {
     func signOut() async {
         socket?.stop()
         socket = nil
+        uiPlacements.reset()
         await Pairing(store: store).signOut()
         account = nil
         client = nil

@@ -5068,7 +5068,7 @@ struct ChatView: View {
             // Not the header's to observe: the facts read the machines, links and pins (#10231).
             AnyView(AgentActionMenuReader(session: session, currentPane: pane, hosted: host != nil, showsSpace: openSpace != nil,
                                           showsLinkedTodo: host?.showsLinkedTodo ?? true,
-                                          sides: sides, handlers: agentMenuHandlers)).stackSegment()
+                                          sides: sides, usesHeaderPlacements: true, handlers: agentMenuHandlers)).stackSegment()
             if !session.assistant, model.features(session.group).contains(CrossModelReviewWire.sessionReviewFeature) {
                 AnyView(SessionReviewMenu(session: session, interactions: model.interactions(for: key), reviewModel: sessionReview)).stackSegment()
             }

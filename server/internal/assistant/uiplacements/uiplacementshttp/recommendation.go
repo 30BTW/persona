@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// ConversationHeader is the region for optional conversation header actions.
+// ConversationHeader carries the registered optional conversation actions.
 const ConversationHeader assistantwire.UIPlacementRegionID = "core/conversation.header"
 
 // ConversationTasks is the stable ID shared with the Web header.
@@ -16,6 +16,8 @@ const ConversationTasks assistantwire.UIPlacementID = "core/conversation.tasks"
 
 const conversationFind assistantwire.UIPlacementID = "core/conversation.find"
 const conversationTopics assistantwire.UIPlacementID = "core/conversation.topics"
+
+const conversationTerminal assistantwire.UIPlacementID = "core/conversation.terminal"
 
 const privateComposer assistantwire.UIPlacementRegionID = "core/composer.saved-prompts"
 
@@ -30,11 +32,19 @@ func publicRecommendation() assistantwire.UIPlacementRecommendation {
 					Visibility: assistantwire.UIPlacementVisibilityMore},
 				{ID: conversationFind, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"android"}},
 					Visibility: assistantwire.UIPlacementVisibilityMore},
+				// Apple already ships this action. The accepted legacy baseline stays frozen and the native
+				// affordance supplies its default until the owner adopts the binding.
+				{ID: conversationTerminal, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"ios", "macos"}},
+					Visibility: assistantwire.UIPlacementVisibilityMore},
 			},
 		},
 		{
 			Scope: "compact", RegionID: ConversationHeader,
 			Entries: []assistantwire.UIPlacementEntry{{ID: ConversationTasks, Visibility: assistantwire.UIPlacementVisibilityMore}},
+		},
+		{
+			Scope: "macos:regular", RegionID: ConversationHeader,
+			Entries: []assistantwire.UIPlacementEntry{{ID: conversationTerminal, Visibility: assistantwire.UIPlacementVisibilityPinned}},
 		},
 	})
 }

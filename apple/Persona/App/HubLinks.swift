@@ -1,5 +1,9 @@
 import Foundation
 import Observation
+#if os(iOS)
+import PersonaModuleAPI
+import UIKit
+#endif
 import PersonaWire
 
 /// One group of paired hubs as the app runs it (docs/protocol/multi-hub.md): its socket, the hello of the hub it is on, and the
@@ -28,6 +32,30 @@ final class HubLink: Identifiable {
     /// The last good workspace snapshot for this group's @ menus; replaced, never accumulated, and dropped with the link.
     @ObservationIgnored let workspaceMentions = MentionWorkspaceCache()
     #if os(iOS)
+    @ObservationIgnored lazy var uiPlacements = UIPlacementReader(
+        scope: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone,
+        region: ConversationHeaderPlacement.region
+    )
+    @ObservationIgnored private var placementsCredential: String?
+
+    var uiPlacementProjection: UIPlacementProjection? {
+        placementsCredential == config.token ? uiPlacements.projection : nil
+    }
+
+    private func receiveUIPlacementsHello(_ hello: HubHello) {
+        // Separate credentials even when a replacement pairing reuses this HubLink's group.
+        if placementsCredential != config.token {
+            placementsCredential = config.token
+            uiPlacements.reset()
+        }
+        let api = self.api
+        uiPlacements.hello(
+            UIPlacementHello(features: hello.features, owner: hello.readOnly ? nil : hello.uiPlacementsOwner)
+        ) {
+            try await api.request("GET", UIPlacementHello.path)
+        }
+    }
+
     private(set) var questionReads: ChatQuestionReads?
     @ObservationIgnored private var questionReadPairings: [QuestionReadPairing] = []
 
@@ -72,6 +100,7 @@ final class HubLink: Identifiable {
         live.usesSessionList = true
         #if os(iOS)
         live.usesExtensionUIStream = true
+        live.usesUIPlacements = true
         #endif
     }
 
@@ -147,6 +176,9 @@ final class HubLink: Identifiable {
         let f = Set(hello.features)
         let changed = f != features
         if changed { features = f }
+        #if os(iOS)
+        receiveUIPlacementsHello(hello)
+        #endif
         // The sources are read again when the hub's features change (a source coming or going changes `messaging`), or
         // while none is known; not on every reconnect.
         if changed || messagingSources.isEmpty { Task { await refreshMessagingSources() } }

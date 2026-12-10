@@ -23,6 +23,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Packages/PersonaWire"),
+        .package(path: "../Packages/PersonaModuleAPI"),
         .package(url: "https://github.com/TelegramMessenger/Loom.git", revision: loomRevision),
     ],
     targets: [
@@ -47,6 +48,7 @@ let package = Package(
                 "PersonaMacKit",
                 "PersonaMacLoom",
                 .product(name: "PersonaWire", package: "PersonaWire"),
+                .product(name: "PersonaModuleAPI", package: "PersonaModuleAPI"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomCompiler", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),

@@ -64,6 +64,20 @@ test "watches the open session's live items" {
     expectCall("hub.watch", args: ["laptop", "s-1"], count: 1)
 }
 
+test "only an explicit placement hides the optional Terminal shortcut" {
+    set(params: ["mid": "laptop", "sid": "s-1"])
+    handle("appear")
+    advance(20)
+    expect(element("terminal").exists && element("web").exists)
+    tap("terminal")
+    expectCall("app.open", args: ["/terminal/laptop/s-1"], count: 1)
+    set(showsTerminal: false)
+    expect(!element("terminal").exists)
+    expect(element("web").exists && element("composer").exists && element("allow-p1").exists)
+    set(showsTerminal: true)
+    expect(element("terminal").exists)
+}
+
 test "the header shows the session's title from the sessions list, since /info has none" {
     set(params: ["mid": "laptop", "sid": "s-1"])
     handle("appear")

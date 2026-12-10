@@ -164,7 +164,7 @@ final class HubSocketOpenTests: XCTestCase {
 
         let head = try XCTUnwrap(hub.received.first)
         XCTAssertEqual(hub.received.count, 1)
-        XCTAssertEqual(head.target, "/api/v1/ws?features=" + MacClientFeatures.requested.joined(separator: ","))
+        XCTAssertEqual(head.target, "/api/v1/ws?features=" + MacClientFeatures.socket.joined(separator: ","))
         XCTAssertFalse(head.target.contains("jd_sample"), "the token stays out of the address")
         XCTAssertFalse(head.target.contains("token="))
         XCTAssertEqual(head.headers["authorization"], "Bearer jd_sample")

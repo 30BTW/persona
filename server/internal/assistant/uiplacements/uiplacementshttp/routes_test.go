@@ -64,6 +64,36 @@ func setLimit(target assistantwire.UIPlacementRegionID, limit int) assistantwire
 	}
 }
 
+func TestUIPlacementsRecommendExistingTerminalOnlyOnApple(t *testing.T) {
+	rec := publicRecommendation()
+	owner := assistantwire.UIPlacementOwnerRef{
+		Kind: assistantwire.UIPlacementOwnerKindHubPublic, HubScope: "example-hub", ManagerID: "carrier",
+	}
+	row, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, owner, "revision-a", rec.Baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		scope assistantwire.UIPlacementScope
+		want  assistantwire.UIPlacementVisibility
+	}{
+		{"ios:compact", assistantwire.UIPlacementVisibilityMore},
+		{"ios:regular", assistantwire.UIPlacementVisibilityMore},
+		{"macos:regular", assistantwire.UIPlacementVisibilityPinned},
+	} {
+		view, err := uiplacementsadapt.Project(row, rec, tc.scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view) != 1 || !slices.ContainsFunc(view[0].Entries, func(entry assistantwire.UIPlacementEntry) bool {
+			return entry.ID == conversationTerminal && entry.Visibility == tc.want && entry.Binding != nil &&
+				slices.Equal(entry.Binding.Hosts, []string{"ios", "macos"})
+		}) {
+			t.Errorf("%s: want the native Terminal default, got %+v", tc.scope, view)
+		}
+	}
+}
+
 func TestUIPlacementsTwoDevicesCommitOneRevision(t *testing.T) {
 	dsn := os.Getenv(dbtest.Env)
 	if dsn == "" {

@@ -1,4 +1,5 @@
 import XCTest
+import PersonaWire
 @testable import PersonaMacKit
 
 final class MockTransport: HubTransporting {
@@ -18,6 +19,22 @@ final class MockTransport: HubTransporting {
 }
 
 final class HubClientTests: XCTestCase {
+    func testPlacementReadUsesThePublicRouteAndOptsIntoInvalidations() async throws {
+        let transport = MockTransport([(503, #"{"code":"assistant_offline"}"#)])
+        let client = HubClient(base: URL(string: "https://hub.example.com")!, token: "t", transport: transport)
+        do {
+            _ = try await client.get(UIPlacementHello.path)
+            XCTFail("offline layout owner succeeded")
+        } catch let error as HubError {
+            XCTAssertEqual(error.code, "assistant_offline")
+        }
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/api/v1/navigation/placements")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Persona-Manager"))
+        XCTAssertTrue(MacClientFeatures.socket.contains(UIPlacementHello.feature))
+    }
+
     func testOnlyAPIPathsAreAllowed() {
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions"))
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions/m/s/screen?lines=60"))
