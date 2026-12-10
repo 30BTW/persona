@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { phoneAppearancePage, phoneAppearancePages, phoneSettingsLink, pushPhoneSetting, phoneSettingsRows,phoneSettingsSearchCatalog,phoneHubUpdateMessage } from '../entry/src/main/ets/core/PhoneSettingsNavigation.ts';
+import { searchSettingsV2 } from '../entry/src/main/ets/core/SettingsV2Registry.ts';
 
 test('the core has at most ten real routes and deep searches bypass Advanced while ordinary Back keeps it',()=>{
   const groups=['assistant','device','hub'];
@@ -36,6 +37,17 @@ test('the phone pops each appearance child to its real origin', () => {
   assert.equal(phoneAppearancePage('phone_look_avatar'), true);
   assert.equal(phoneSettingsLink('models'), '');
   assert.deepEqual(appearance, ['appearance']);
+});
+
+test('Conversation layout is reachable through Appearance and Settings search on an older Hub', () => {
+  const page = 'phone_look_conversation_layout';
+  assert.equal(phoneAppearancePage(page), true);
+  assert.deepEqual(pushPhoneSetting(['appearance'], page), ['appearance', page]);
+  assert.ok(phoneSettingsSearchCatalog.includes(page));
+  const context = { pairedHub: true, features: [], hasScreenSharing: false, hasAlarms: false };
+  for (const label of ['topics', '话题', 'トピック']) {
+    assert.ok(searchSettingsV2(label, context, key => key).entries.some(entry => entry.routePage === page));
+  }
 });
 
 test('Advanced only advertises the actual latest release or an update already in progress',()=>{

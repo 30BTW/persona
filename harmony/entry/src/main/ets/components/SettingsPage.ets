@@ -3,7 +3,7 @@ import type { MachinePlatform } from '../models/DeviceIdentity';
 import { machinePlatform } from '../models/DeviceIdentity';
 import { bindingPermission } from '../core/PhoneSettingsPermissions';
 import { modelProviderInfos, modelProviderOptionLabels } from '../core/ModelProviderLabels';
-import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
+import { PhoneSectionTitle, PhoneSettingsRow, PhoneStyle } from '../design/PhoneStyle';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { Symbols } from '../design/Symbols';
 import { IconActions } from '../design/IconActions';
@@ -32,6 +32,8 @@ import type { TriageSwitchKey } from '../core/TriageSettings';
 import { AgentWorkspace } from '../models/AgentWorkspace';
 import { Colors } from '../design/Colors';
 import { PhoneAppearanceSettings } from './PhoneAppearanceSettings';
+import { ConversationLayoutSettings } from './ConversationLayoutSettings';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { DeviceLookPicker } from './DeviceLookPicker';
 import { LicenseNotices } from './LicenseNotices';
 import { LiveViewSettingsCard } from './LiveViewSettingsCard';
@@ -136,6 +138,7 @@ export struct SettingsPage {
   @Local machineOwner: ClientModel | undefined;
   @Param agentLayoutOnly: boolean = false;
   @Param phoneAppearanceRoute: string = '';
+  @Param placementFormFactor: UIPlacementFormFactor = 'compact';
   @Param initialMachine: ResourceRow | undefined = undefined;
   @Local machineDirectoryKey: string = '';
   @Local namingMachine: string = '';
@@ -3970,7 +3973,9 @@ export struct SettingsPage {
     return (): void => { if (this.appearanceCurrent(owner, revision, scope, generation)) this.loadLook(); };
   }
   @Builder phoneLookPage() {
-    if (this.phoneAppearanceRoute === 'phone_look_avatar') {
+    if (this.phoneAppearanceRoute === 'phone_look_conversation_layout') {
+      ConversationLayoutSettings({ model: this.model, formFactor: this.placementFormFactor, active: this.active })
+    } else if (this.phoneAppearanceRoute === 'phone_look_avatar') {
       List() {
         DeviceLookPicker({model:this.look,showAccent:false,active:this.appearanceCurrent(this.model,this.appearanceRevision,this.model.scope(),this.model.connectionGeneration()),
           onAvatarSelected:this.appearanceAvatarAction(this.appearanceRevision,false),onRefresh:this.appearanceRefreshAction(this.appearanceRevision)})
@@ -4062,6 +4067,19 @@ export struct SettingsPage {
           }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.fine, bottom: Tokens.fine })
         }.buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent)
           .onClick(() => { Haptics.selection(); this.onOpen('navigation_order'); }).id('appearance.navigation-order')
+        Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.page })
+        PhoneSettingsRow({
+          label: tr('phone_look_conversation_layout'),
+          symbol: Symbols.spaces,
+          tint: Colors.teal,
+          last: true,
+          identity: 'settings.appearance.conversation-layout',
+          action: () => {
+            if (this.appearanceCurrent(this.model, this.appearanceRevision, this.model.scope(), this.model.connectionGeneration())) {
+              this.onOpen('phone_look_conversation_layout');
+            }
+          }
+        }).accessibilityRole(AccessibilityRoleType.BUTTON)
       }
       .width('100%')
       .clip(true)

@@ -4,6 +4,10 @@ import type { UIPlacementBucket, UIPlacementEntry, UIPlacementID, UIPlacementLay
 
 export type UIPlacementFormFactor = 'compact' | 'regular';
 
+export function harmonyPlacementScope(formFactor: UIPlacementFormFactor): string {
+  return 'harmony:' + formFactor;
+}
+
 export interface UIPlacementRegion {
   id: UIPlacementRegionID;
   entries: readonly UIPlacementID[];
@@ -53,16 +57,21 @@ function combine(region: UIPlacementRegion, scope: string, buckets: UIPlacementB
   return result;
 }
 
+export function resolveUIPlacementBuckets(region: UIPlacementRegion, formFactor: UIPlacementFormFactor,
+  baseline: readonly UIPlacementBucket[], overrides: readonly UIPlacementBucket[] = []): UIPlacementBucket {
+  const clientScope = harmonyPlacementScope(formFactor);
+  const scopes = ['global', formFactor, clientScope];
+  return combine(region, clientScope, [
+    ...layers(baseline, region.id, scopes),
+    ...layers(overrides, region.id, scopes),
+  ]);
+}
+
 /** The recommendation supplies current availability. Presentation leaves come from the accepted layout. */
 export function projectUIPlacements(layout: UIPlacementLayout, recommendation: UIPlacementRecommendation,
   region: UIPlacementRegion, formFactor: UIPlacementFormFactor): UIPlacementBucket {
-  const clientScope = 'harmony:' + formFactor;
-  const scopes = ['global', formFactor, clientScope];
-  const accepted = combine(region, clientScope, [
-    ...layers(layout.baseline, region.id, scopes),
-    ...layers(layout.overrides, region.id, scopes),
-  ]);
-  const active = combine(region, clientScope, layers(recommendation.baseline, region.id, scopes));
+  const accepted = resolveUIPlacementBuckets(region, formFactor, layout.baseline, layout.overrides);
+  const active = resolveUIPlacementBuckets(region, formFactor, recommendation.baseline);
   const entries: UIPlacementEntry[] = [];
   for (const entry of accepted.entries ?? []) {
     const binding = entry.binding;

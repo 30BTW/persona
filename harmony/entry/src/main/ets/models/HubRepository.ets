@@ -17,8 +17,10 @@ import { ResourceRow, Wire, ChatMessage, Decision, DecisionField, SessionLaunche
 import { LocalStore } from '../platform/LocalStore';
 import { MutationStore, MutationRecord } from './MutationStore';
 import type { PersonalTodoRequest } from '../core/PersonalTodos';
+import type { UIPlacementPatch } from './UIPlacementsWire';
 
 const REPO_FEED_FULL_FEATURE: string = 'feed_full';
+const PUBLIC_UI_PLACEMENTS_PATH: string = '/api/v1/navigation/placements';
 const HUB_SWITCH_SEND_WAIT_MS: number = 510000;
 const SECOND_OPINION_TIMEOUT_MS: number = 120000;
 
@@ -58,7 +60,11 @@ export class HubRepository {
     previous.close();
   }
   publicUIPlacements(): Promise<Record<string, Object>> {
-    return this.call('/api/v1/navigation/placements');
+    return this.call(PUBLIC_UI_PLACEMENTS_PATH);
+  }
+  async patchPublicUIPlacements(patch: UIPlacementPatch): Promise<Record<string, Object>> {
+    // The layout revision is the write precondition. An uncertain reply is resolved by reading the layout.
+    return Wire.parse(await this.transport.request(PUBLIC_UI_PLACEMENTS_PATH, 'PATCH', JSON.stringify(patch)));
   }
 
   private propagateCallFailure(error: Object): Error {

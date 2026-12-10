@@ -30,12 +30,18 @@ export function publicPlacementAccess(hello: Record<string, Object>, hubScope: s
   return { owner, available: Array.isArray(features) && features.includes(UI_PLACEMENTS_FEATURE) };
 }
 
-export function decodePublicPlacementRead(raw: Record<string, Object> | undefined, expected: UIPlacementOwnerRef): PublicUIPlacementRead | undefined {
+export function decodePublicPlacementLayout(raw: Record<string, Object> | undefined, expected: UIPlacementOwnerRef): UIPlacementLayout | undefined {
   const layout = raw?.['layout'] as UIPlacementLayout | undefined;
-  const recommendation = raw?.['recommendation'] as UIPlacementRecommendation | undefined;
   const owner = publicPlacementOwner(layout?.owner);
-  if (!layout || !recommendation || !owner || !samePlacementOwner(owner, expected) ||
+  if (!layout || !owner || !samePlacementOwner(owner, expected) ||
     typeof layout.revision !== 'string' || !layout.revision || !Array.isArray(layout.baseline) ||
-    !Array.isArray(layout.overrides) || !Array.isArray(recommendation.baseline)) return undefined;
+    !Array.isArray(layout.overrides)) return undefined;
+  return layout;
+}
+
+export function decodePublicPlacementRead(raw: Record<string, Object> | undefined, expected: UIPlacementOwnerRef): PublicUIPlacementRead | undefined {
+  const layout = decodePublicPlacementLayout(raw, expected);
+  const recommendation = raw?.['recommendation'] as UIPlacementRecommendation | undefined;
+  if (!layout || !recommendation || !Array.isArray(recommendation.baseline)) return undefined;
   return { layout, recommendation };
 }

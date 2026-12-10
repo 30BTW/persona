@@ -11509,6 +11509,58 @@
       "value": "ローカルデモでは音声認識を利用できません。"
     },
     {
+      "name": "phone_look_conversation_layout",
+      "value": "会話レイアウト"
+    },
+    {
+      "name": "conversation_layout_scope_compact",
+      "value": "変更は HarmonyOS の狭いウィンドウに適用されます。"
+    },
+    {
+      "name": "conversation_layout_scope_regular",
+      "value": "変更は HarmonyOS の広いウィンドウに適用されます。"
+    },
+    {
+      "name": "conversation_layout_topics_shown",
+      "value": "「その他」に表示中"
+    },
+    {
+      "name": "conversation_layout_topics_hidden",
+      "value": "「その他」では非表示"
+    },
+    {
+      "name": "conversation_layout_hide",
+      "value": "「その他」から隠す"
+    },
+    {
+      "name": "conversation_layout_show",
+      "value": "「その他」に表示"
+    },
+    {
+      "name": "conversation_layout_restore",
+      "value": "既定に戻す"
+    },
+    {
+      "name": "conversation_layout_checking",
+      "value": "レイアウトを確認中…"
+    },
+    {
+      "name": "conversation_layout_legacy",
+      "value": "このバージョンのハブではレイアウトの閲覧のみ可能です。編集するにはハブを更新してください。"
+    },
+    {
+      "name": "conversation_layout_offline",
+      "value": "ハブからレイアウトを読み込めるまでは閲覧のみ可能です。"
+    },
+    {
+      "name": "conversation_layout_conflict",
+      "value": "別の場所でレイアウトが変更されました。現在の設定を確認してから編集してください。"
+    },
+    {
+      "name": "conversation_layout_unconfirmed",
+      "value": "変更を確認できませんでした。現在の設定を確認してから再試行してください。"
+    },
+    {
       "name": "topics_title",
       "value": "話題の整理"
     },

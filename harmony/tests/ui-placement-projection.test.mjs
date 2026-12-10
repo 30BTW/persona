@@ -20,7 +20,8 @@ registerHooks({
 });
 
 const { projectUIPlacements } = await import('../entry/src/main/ets/core/UIPlacementProjection.ts');
-const { showsConversationTopics } = await import('../entry/src/main/ets/core/ConversationPlacements.ts');
+const { conversationTopicsEditor, conversationTopicsPatch, showsConversationTopics } =
+  await import('../entry/src/main/ets/core/ConversationPlacements.ts');
 const { cases } = JSON.parse(readFileSync(new URL('../../spec/fixtures/ui-placements/upgrades.json', import.meta.url), 'utf8'));
 const tasks = 'core/conversation.tasks';
 const voice = 'module/voice/open';
@@ -136,4 +137,82 @@ test('the native Topics action keeps its default unless an accepted Harmony plac
   );
   assert.equal(showsConversationTopics({ layout, recommendation }, 'compact'), false);
   assert.equal(showsConversationTopics({ layout, recommendation }, 'regular'), true);
+});
+
+test('the first Topics edit adopts only the native binding and sets visibility in the same client scope and revision', () => {
+  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
+  const layout = structuredClone(input.layout);
+  const recommendation = structuredClone(input.after);
+  const id = 'core/conversation.topics';
+  recommendation.baseline[0].entries.push({ id, binding: { hosts: ['harmony'] }, visibility: 'more' });
+  const snapshot = structuredClone({ layout, recommendation });
+  const { revision } = layout;
+  for (const [formFactor, visibility] of [['compact', 'hidden'], ['regular', 'more']]) {
+    const target = { scope: 'harmony:' + formFactor, region_id: header.id, id };
+    assert.deepEqual(conversationTopicsPatch({ layout, recommendation }, formFactor, visibility), {
+      owner: layout.owner, revision, operations: [
+        { op: 'adopt_recommendation', revision, recommendation_digest: recommendation.digest,
+          confirmed: [{ target, leaf: 'binding' }] },
+        { op: 'set_visibility', target, visibility },
+      ],
+    });
+  }
+  assert.equal(conversationTopicsPatch({ layout, recommendation }, 'compact', 'restore'), undefined);
+  assert.deepEqual({ layout, recommendation }, snapshot, 'building edits leaves the accepted snapshot untouched');
+});
+
+test('already accepted Topics only writes visibility and restore clears exactly the Harmony override', () => {
+  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
+  const layout = structuredClone(input.layout);
+  const recommendation = structuredClone(input.after);
+  const id = 'core/conversation.topics';
+  const entry = { id, binding: { hosts: ['harmony'] }, visibility: 'more' };
+  const target = { scope: 'harmony:compact', region_id: header.id, id };
+  layout.baseline[0].entries.push(entry);
+  recommendation.baseline[0].entries.push(entry);
+  const read = { layout, recommendation };
+  assert.deepEqual(conversationTopicsPatch(read, 'compact', 'hidden').operations, [
+    { op: 'set_visibility', target, visibility: 'hidden' },
+  ]);
+  for (const scope of ['web:compact', 'ios:compact', 'android:compact', 'harmony:regular']) {
+    layout.overrides.push({ scope, region_id: header.id, entries: [{ id, visibility: 'hidden' }] });
+  }
+  assert.equal(conversationTopicsPatch(read, 'compact', 'restore'), undefined);
+  assert.equal(showsConversationTopics(read, 'compact'), true);
+  const localOverride = { scope: target.scope, region_id: header.id, entries: [{ id, visibility: 'hidden' }] };
+  layout.overrides.push(localOverride);
+  assert.deepEqual(conversationTopicsPatch(read, 'compact', 'restore').operations, [
+    { op: 'clear_override', target, leaf: 'visibility' },
+  ]);
+  localOverride.entries[0].visibility = 'future';
+  assert.equal(conversationTopicsPatch(read, 'compact', 'restore'), undefined, 'preserves an unrecognized leaf');
+});
+
+test('the native editor keeps the effective value while saving or read-only, then uses the reread value', () => {
+  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
+  const layout = structuredClone(input.layout);
+  const recommendation = structuredClone(input.after);
+  const id = 'core/conversation.topics';
+  const entry = { id, binding: { hosts: ['harmony'] }, visibility: 'more' };
+  const defaultState = { shown: true, canEdit: false, canRestore: false, status: 'legacy' };
+  assert.deepEqual(conversationTopicsEditor(undefined, 'compact', 'legacy'), defaultState);
+  assert.deepEqual(conversationTopicsEditor({ layout, recommendation }, 'compact', 'ready'), defaultState);
+  recommendation.baseline[0].entries.push(entry);
+  const read = { layout, recommendation };
+  assert.deepEqual(conversationTopicsEditor(read, 'compact', 'ready'), {
+    shown: true, canEdit: true, canRestore: false, status: 'ready',
+  });
+  layout.baseline.push({ scope: 'harmony:compact', region_id: header.id, entries: [entry] });
+  layout.overrides.push({ scope: 'harmony:compact', region_id: header.id, entries: [{ id, visibility: 'hidden' }] });
+  for (const status of ['saving', 'offline', 'unavailable', 'loading']) {
+    assert.deepEqual(conversationTopicsEditor(read, 'compact', status), {
+      shown: false, canEdit: false, canRestore: false, status,
+    });
+  }
+  assert.deepEqual(conversationTopicsEditor(read, 'compact', 'conflict'), {
+    shown: false, canEdit: true, canRestore: true, status: 'conflict',
+  });
+  assert.deepEqual(conversationTopicsEditor(read, 'regular', 'ready'), {
+    shown: true, canEdit: true, canRestore: false, status: 'ready',
+  });
 });

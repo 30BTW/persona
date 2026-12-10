@@ -121,9 +121,14 @@ import {
 import type { TraySyncDecision, TraySyncSnapshot } from './AssistantTrays';
 import type { ConversationTray } from './ConversationTrayWire';
 import { HubRepository, segment } from './HubRepository';
+import { conversationTopicsPatch } from '../core/ConversationPlacements';
+import type { ConversationTopicsEdit } from '../core/ConversationPlacements';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { UIPlacementReads } from '../core/UIPlacementReads';
+import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
 import { UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
 import type { PublicUIPlacementRead } from '../core/UIPlacementsLegacyCompat';
+import type { UIPlacementPatch } from './UIPlacementsWire';
 import { groupUserImages, transcriptItemImageVersion, transcriptItemSourceMachine } from '../core/MessageImageGallery';
 import { parseAssistantActionSource } from '../core/CardReplyPlace';
 import type { CardReplyParsed } from '../core/CardReplyPlace';
@@ -536,8 +541,11 @@ export class ClientModel {
   private pendingComposeDraft: PendingContinuationDraft | undefined = undefined;
   @Trace rememberedHubModules: string[] | null = null;
   @Trace publicPlacementRead: PublicUIPlacementRead | undefined = undefined;
+  @Trace publicPlacementEditorStatus: UIPlacementEditorStatus = 'offline';
   private readonly placementReads = new UIPlacementReads((value: PublicUIPlacementRead | undefined) => {
     this.publicPlacementRead = value;
+  }, (status: UIPlacementEditorStatus) => {
+    this.publicPlacementEditorStatus = status;
   });
   @Trace useHerdrTabName: boolean = false;
   @Trace agentsDisplaySupported: boolean = false;
@@ -3004,9 +3012,14 @@ export class ClientModel {
         const repo = this.repository;
         if (repo && this.viewerRole === 'full') {
           const transport = repo.transport;
+          const current = (): boolean => this.owns(generation, scope) && this.repository === repo &&
+            repo.transport === transport && this.connected && this.viewerRole === 'full';
           void this.placementReads.connect(data, this.profile.hubId, async (): Promise<Record<string, Object> | undefined> => {
-            const value = await repo.publicUIPlacements();
-            return this.owns(generation, scope) && this.repository === repo && repo.transport === transport ? value : undefined;
+            const value = current() ? await repo.publicUIPlacements() : undefined;
+            return current() ? value : undefined;
+          }, async (patch: UIPlacementPatch): Promise<Record<string, Object> | undefined> => {
+            const value = current() ? await repo.patchPublicUIPlacements(patch) : undefined;
+            return current() ? value : undefined;
           });
         } else {
           this.placementReads.disconnect();
@@ -3332,6 +3345,17 @@ export class ClientModel {
     return k.length ? this.local.put(this.agentsDisplayKey(profileId), JSON.stringify(Wire.payload(k, v))).catch(() => {}) : Promise.resolve();
   }
   dismissAgentIntroducedUnreadHint(): void { this.agentIntroducedUnreadHintDismissed = true; this.local.put('agents-introduced-unread-hint-dismissed', '1').catch(() => {}); }
+  async editConversationTopics(formFactor: UIPlacementFormFactor, edit: ConversationTopicsEdit): Promise<void> {
+    const read = this.publicPlacementRead;
+    if (!read || !this.connected || this.viewerRole !== 'full') return;
+    const patch = conversationTopicsPatch(read, formFactor, edit);
+    if (patch) await this.placementReads.patch(patch);
+  }
+
+  async retryPublicPlacements(): Promise<void> {
+    await this.placementReads.retry();
+  }
+
   async refreshNavigation(repo: HubRepository, generation: number, scope: string): Promise<void> {
     if (this.demo) return;
     if (this.navPendingUpload) {

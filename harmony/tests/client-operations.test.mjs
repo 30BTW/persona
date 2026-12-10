@@ -239,6 +239,53 @@ function fixture() {
   model.loadChat=async()=>{};
   return {model,writes};
 }
+
+test('Topics goes through the real repository PATCH to the announced public owner', async () => {
+  const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
+  const { model } = fixture();
+  model.profile.hubId = 'example-hub';
+  model.hydrateSessionListAfterHello = async () => {};
+  model.flushNotification = async () => {};
+  model.drainAutoSendOfflineQueue = async () => {};
+  const owner = { kind: 'hub_public', hub_scope: 'example-hub', manager_id: 'layout-carrier' };
+  const path = '/api/v1/navigation/placements';
+  const id = 'core/conversation.topics';
+  const region_id = 'core/conversation.header';
+  const entry = { id, visibility: 'more', binding: { hosts: ['harmony'] } };
+  const layout = { owner, revision: 'before', baseline: [], overrides: [] };
+  const recommendation = { digest: 'current-digest', baseline: [{ scope: 'global', region_id, entries: [entry] }] };
+  const target = { scope: 'harmony:compact', region_id, id };
+  const receipt = { layout: { ...layout, revision: 'after', baseline: [{ scope: target.scope, region_id, entries: [entry] }],
+    overrides: [{ scope: target.scope, region_id, entries: [{ id, visibility: 'hidden' }] }] } };
+  const requests = [];
+  const transport = {
+    hello() {},
+    async request(requestPath, method, body) {
+      requests.push({ path: requestPath, method, body });
+      return JSON.stringify(method === 'GET' ? { layout, recommendation } : receipt);
+    },
+  };
+  model.repository = new HubRepository({ managerId: 'personal' }, model.local, () => {}, 'personal', transport);
+  const greet = (fields = {}) => model.event(JSON.stringify({ type: 'hello', hub_id: owner.hub_scope, ...fields }));
+  greet({ features: ['ui_placements_v1'], ui_placements_owner: owner });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(model.publicPlacementEditorStatus, 'ready');
+  await model.editConversationTopics('compact', 'hidden');
+  assert.deepEqual(requests, [
+    { path, method: 'GET', body: '' },
+    { path, method: 'PATCH', body: JSON.stringify({ owner, revision: layout.revision, operations: [
+      { op: 'adopt_recommendation', revision: layout.revision, recommendation_digest: recommendation.digest,
+        confirmed: [{ target, leaf: 'binding' }] },
+      { op: 'set_visibility', target, visibility: 'hidden' },
+    ] }) },
+  ]);
+  assert.deepEqual(model.publicPlacementRead.layout, receipt.layout);
+  greet();
+  await model.editConversationTopics('regular', 'hidden');
+  assert.equal(model.publicPlacementEditorStatus, 'legacy');
+  assert.equal(requests.length, 2);
+});
+
 test('an accepted hub hello selects picture limits by the destination session agent', () => {
   const model = createClient();
   model.profile.hubId = 'hub-a';

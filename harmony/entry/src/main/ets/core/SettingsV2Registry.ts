@@ -234,6 +234,8 @@ const ENTRIES: SettingsV2EntryMeta[] = [
     searchTerms: ['light', 'dark', 'scheme', '浅色', '深色', 'ダーク', 'ライト'] },
   { id: 'phone_agent_layout', category: 'appearance', titleKey: 'phone_agent_layout', assistantScoped: false, requiresPairedHub: false,
     searchTerms: ['agents list layout', 'list display', '列表样式', 'レイアウト'] },
+  { id: 'phone_look_conversation_layout', category: 'appearance', titleKey: 'phone_look_conversation_layout', assistantScoped: false,
+    requiresPairedHub: false, searchOnly: true, searchTerms: ['conversation layout', 'topics', 'more menu', '会话布局', '话题', '会話レイアウト', 'トピック'] },
 
   // Preferences > Notifications (single-entry category routing directly to 'notifications')
   { id: 'notifications', category: 'notifications', titleKey: 'notifications', assistantScoped: false, requiresPairedHub: false,

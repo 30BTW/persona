@@ -2,6 +2,8 @@
 
 Native ArkTS / ArkUI client for HarmonyOS 7 phones and foldables (API 26). Persona and Agents are the two peer conversation views; Inbox and the other workspaces open from native Spaces. See the [product, interaction, architecture and verification guide](../docs/harmony/harmony.md).
 
+Settings › Appearance & Display › Conversation layout lets people choose whether Topics appears in a conversation's More menu. It uses the same window class as the More menu, so compact and wide HarmonyOS windows keep separate preferences. Restore default clears the current layout's visibility choice and resumes inheritance. Older Hubs and unavailable layouts remain viewable while editing is disabled.
+
 Open this directory in DevEco Studio with the HarmonyOS 7 SDK installed, resolve the pinned OHPM dependencies, and select a phone, foldable or wide-foldable emulator. Build the pinned ARM64 SSH core first using [the native build instructions](native/ssh/README.md). With that library and DevEco CLI available:
 
 ```sh

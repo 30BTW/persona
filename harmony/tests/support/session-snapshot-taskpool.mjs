@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { resolveArkTSImport } from './arkts-import.mjs';
 
 const worker = new URL('../../entry/src/main/ets/platform/SessionSnapshotWorker.ets', import.meta.url).href;
 
@@ -22,10 +23,11 @@ export function registerSnapshotTaskpool() {
     resolve(specifier, context, next) {
       if (context.parentURL?.endsWith('/ClientModel.ets') &&
         ['../core/CollaborationRoles', '../core/CollaborationTranscript', '../core/UIPlacementReads',
-          '../core/UIPlacementsLegacyCompat'].includes(specifier))
+          '../core/UIPlacementsLegacyCompat', '../core/ConversationPlacements'].includes(specifier))
         return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
-      if (context.parentURL?.endsWith('/UIPlacementReads.ts') && specifier === './UIPlacementsLegacyCompat')
-        return { url: new URL('./UIPlacementsLegacyCompat.ts', context.parentURL).href, shortCircuit: true };
+      if (context.parentURL && specifier.startsWith('.') &&
+        ['/UIPlacementReads.ts', '/ConversationPlacements.ts', '/UIPlacementProjection.ts'].some(path => context.parentURL.endsWith(path)))
+        return resolveArkTSImport(specifier, context.parentURL);
       if (context.parentURL?.endsWith('/Compatibility.ets') && specifier === '../core/EngineSwitch.ts')
         return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
       if (specifier === '../platform/SessionSnapshotWorker') return { url: worker, shortCircuit: true };
@@ -35,6 +37,8 @@ export function registerSnapshotTaskpool() {
       return next(specifier, context);
     },
     load(url, context, next) {
+      if (url.endsWith('/UIPlacementsWire.ets'))
+        return { format: 'module', source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8')), shortCircuit: true };
       if (url !== worker) return next(url, context);
       const code = readFileSync(new URL(url), 'utf8').replace(/^@Concurrent$/m, '');
       return { format: 'module', source: stripTypeScriptTypes(code), shortCircuit: true };

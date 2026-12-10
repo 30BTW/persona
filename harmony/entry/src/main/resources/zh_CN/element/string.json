@@ -11509,6 +11509,58 @@
       "value": "本地演示模式下语音转写不可用。"
     },
     {
+      "name": "phone_look_conversation_layout",
+      "value": "会话布局"
+    },
+    {
+      "name": "conversation_layout_scope_compact",
+      "value": "更改适用于 HarmonyOS 窄窗口。"
+    },
+    {
+      "name": "conversation_layout_scope_regular",
+      "value": "更改适用于 HarmonyOS 宽窗口。"
+    },
+    {
+      "name": "conversation_layout_topics_shown",
+      "value": "已在“更多”中显示"
+    },
+    {
+      "name": "conversation_layout_topics_hidden",
+      "value": "已从“更多”中隐藏"
+    },
+    {
+      "name": "conversation_layout_hide",
+      "value": "从“更多”中隐藏"
+    },
+    {
+      "name": "conversation_layout_show",
+      "value": "在“更多”中显示"
+    },
+    {
+      "name": "conversation_layout_restore",
+      "value": "恢复默认"
+    },
+    {
+      "name": "conversation_layout_checking",
+      "value": "正在读取布局…"
+    },
+    {
+      "name": "conversation_layout_legacy",
+      "value": "当前 Hub 版本仅支持查看布局。更新 Hub 后即可编辑。"
+    },
+    {
+      "name": "conversation_layout_offline",
+      "value": "暂时无法从 Hub 读取布局，目前只能查看。"
+    },
+    {
+      "name": "conversation_layout_conflict",
+      "value": "布局已在别处更改。请查看当前设置后再编辑。"
+    },
+    {
+      "name": "conversation_layout_unconfirmed",
+      "value": "无法确认更改结果。请查看当前设置后再试。"
+    },
+    {
       "name": "topics_title",
       "value": "讨论主题"
     },

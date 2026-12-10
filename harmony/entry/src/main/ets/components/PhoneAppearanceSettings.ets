@@ -244,6 +244,14 @@ export struct PhoneAppearanceSettings {
         identity: 'settings.appearance.navigation_order',
         action: () => { if (this.active && this.route === 'appearance') this.onOpen('navigation_order'); }
       }).accessibilityRole(AccessibilityRoleType.BUTTON)
+      PhoneSettingsRow({
+        label: tr('phone_look_conversation_layout'),
+        elevated: true,
+        symbol: Symbols.spaces,
+        tint: Colors.teal,
+        identity: 'settings.appearance.conversation-layout',
+        action: () => { if (this.active && this.route === 'appearance') this.onOpen('phone_look_conversation_layout'); }
+      }).accessibilityRole(AccessibilityRoleType.BUTTON)
       this.chatSwitch(true)
       this.chatSwitch(false)
       this.hapticsSwitch()
