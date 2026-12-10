@@ -75,7 +75,7 @@ func (n *Node) codexSkillEntries(cwd string, out codexSkillList) ([]assistantski
 				if rel, err := filepath.Rel(n.home, root); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 					root = "~/" + filepath.ToSlash(rel)
 				}
-				entries = append(entries, assistantskills.Entry{Name: s.Name, Description: s.Description, Path: path,
+				entries = append(entries, assistantskills.Entry{Name: s.Name, Description: s.Description, Path: path, Directory: filepath.Dir(s.Path),
 					Source: s.Scope + " · " + root})
 			}
 		}

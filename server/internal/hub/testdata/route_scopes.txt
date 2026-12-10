@@ -233,6 +233,7 @@ assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant/calls
 -                    GET /api/v1/assistant/calls/{id}
 assistant.ask        GET /api/v1/assistant/capabilities
+-                    GET /api/v1/assistant/capabilities/inspect
 -                    GET /api/v1/assistant/capabilities/mcp-servers
 -                    GET /api/v1/assistant/capabilities/pinning
 -                    GET /api/v1/assistant/capabilities/usage

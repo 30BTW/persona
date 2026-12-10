@@ -17,7 +17,8 @@ import (
 
 // Routes registers the full-access Manager endpoints. changed runs after a committed settings update.
 func (c *Component) Routes(handle func(string, http.HandlerFunc), catalog func(context.Context) Catalog,
-	sensitivity func() func(string) toolfold.Sensitivity, changed func(context.Context)) {
+	sensitivity func() func(string) toolfold.Sensitivity, changed func(context.Context), inventory Inventory) {
+	c.inspectRoute(handle, catalog, sensitivity, inventory)
 	handle(assistantwire.RouteCapabilityUsage, ownerOnly(func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		query, ctx := r.URL.Query(), r.Context()

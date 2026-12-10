@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Keep a discovered skill directory separate from its instruction file (2026-12-10, #28749)
+
+CLI discovery resolves `SKILL.md` to bind mentions to the actual instruction file. Inspection uses the discovered skill
+directory as its root. A link on `SKILL.md` can lead to another directory, so deriving the root from that resolved file
+would widen which references inspection may read. Resolve each inspection file against the skill directory and open it
+through `os.Root` so a link changed during the lookup still cannot escape.
+
 ## A reverse proxy behind an HTTP/1 server enables full duplex (2026-12-10, #28352)
 
 `httputil.ReverseProxy` over an HTTP/1 `http.Transport` reads a request body twice: up to its `Content-Length`, then

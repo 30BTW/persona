@@ -674,26 +674,38 @@ func copyBuiltin(name, dir string, features nodeproto.WorkGuideFeatures) error {
 	})
 }
 
-// List is the skills the assistant gets on this machine: the user's, then the built-in ones they have none of whose
-// connector, if they need one, is signed in.
-func List(user string, selection Selection) []Skill {
+// sharedSkills selects the name and source once for both the inventory and inspection.
+func sharedSkills(user string, selection Selection) []Skill {
 	out := []Skill{}
 	mine := slices.DeleteFunc(userNames(user), reserved) // Sync does not link those in
 	for _, n := range mine {
-		b, _ := os.ReadFile(filepath.Join(user, n, "SKILL.md"))
-		out = append(out, Skill{Name: n, Description: description(string(b)), Source: "user"})
+		out = append(out, Skill{Name: n, Source: "user"})
 	}
 	for _, n := range selection.assistantBuiltinNames(mine) {
 		if !slices.Contains(mine, n) && selection.wanted(n) {
-			b, _ := fs.ReadFile(builtin, n+"/SKILL.md")
-			out = append(out, Skill{Name: n, Description: description(string(b)), Source: "builtin"})
+			out = append(out, Skill{Name: n, Source: "builtin"})
 		}
 	}
 	for _, n := range pluginNames(PluginDir()) {
 		if grantedPlugin(PluginDir(), n) || !slices.Contains(mine, n) && (yieldsToExtension(n) || !slices.Contains(builtinNames(), n)) {
-			b, _ := os.ReadFile(filepath.Join(PluginDir(), n, "SKILL.md"))
-			out = append(out, Skill{Name: n, Description: description(string(b)), Source: "plugin"})
+			out = append(out, Skill{Name: n, Source: "plugin"})
 		}
+	}
+	return out
+}
+
+// List is the user's, built-in and extension skills the assistant gets on this machine.
+func List(user string, selection Selection) []Skill {
+	out := sharedSkills(user, selection)
+	for i, skill := range out {
+		_, embedded, dir := skill.location(user)
+		var data []byte
+		if embedded != nil {
+			data, _ = fs.ReadFile(embedded, "SKILL.md")
+		} else {
+			data, _ = os.ReadFile(filepath.Join(dir, "SKILL.md"))
+		}
+		out[i].Description = description(string(data))
 	}
 	return out
 }

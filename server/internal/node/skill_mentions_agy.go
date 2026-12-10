@@ -75,7 +75,7 @@ func (n *Node) agySkillRuntime(in skillCatalogRequest) (launcher string, isRunti
 // in deterministic precedence order (workspace ancestors -> user -> builtin) and deduplicates by
 // canonical path and skill name.
 func (n *Node) agySkillCatalog(in skillCatalogRequest) ([]assistantskills.Entry, error) {
-	if n.assistantDirectoryPrepared(in.Cwd) {
+	if !in.readOnly && n.assistantDirectoryPrepared(in.Cwd) {
 		n.assistantRuntimeSkills(in.Cwd)
 	}
 	entries, err := assistantskills.LocalCatalog(n.agySkillRoots(in.Cwd))

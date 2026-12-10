@@ -66,6 +66,15 @@ var taskSettleDelay = func(c NotifyConfig) time.Duration { return c.doneDelay() 
 func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range assistantwire.Routes {
 		switch pattern {
+		case assistantwire.RouteCapabilityInspect:
+			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+				if !isFullCredential(principalOf(r.Context())) {
+					writeErr(w, http.StatusForbidden, i18n.Err("assistant-capabilities.owner_only"))
+					return
+				}
+				h.forwardOwned(w, r, h.byRequest)
+			})
+			continue
 		case assistantwire.RouteMachineGitStorage, assistantwire.RouteMachineReclaim:
 			api.HandleFunc(pattern, h.forwardMachineGitStorage())
 			continue

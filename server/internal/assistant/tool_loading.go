@@ -52,7 +52,7 @@ func (s *Service) capabilityPinningChanged(ctx context.Context) {
 }
 
 func (s *Service) capabilityRoutes() {
-	s.fleet.telemetry.Routes(s.handle, s.capabilityCatalog, s.capabilitySensitivity, s.capabilityPinningChanged)
+	s.fleet.telemetry.Routes(s.handle, s.capabilityCatalog, s.capabilitySensitivity, s.capabilityPinningChanged, s.capabilityInventory())
 	s.fleet.telemetry.MCPServerRoutes(s.handle, func(ctx context.Context) ([]proto.AssistantMCPServer, error) {
 		var out []proto.AssistantMCPServer
 		err := s.appCall(ctx, AppPlugins, assistantwire.PluginsMCPServers, nil, &out)

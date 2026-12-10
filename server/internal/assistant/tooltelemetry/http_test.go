@@ -35,7 +35,7 @@ func capabilityHTTP(c *Component, changed func(context.Context)) *http.ServeMux 
 	register := func(pattern string, handle http.HandlerFunc) { mux.HandleFunc(pattern, handle) }
 	c.Routes(register, func(context.Context) Catalog { return catalog }, func() func(string) toolfold.Sensitivity {
 		return foldadapt.SensitivityFromDeclarations(map[string]string{"example_high": "high"})
-	}, changed)
+	}, changed, Inventory{})
 	return mux
 }
 
@@ -43,6 +43,19 @@ func apiRequest(mux http.Handler, method, path, body string) *httptest.ResponseR
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return w
+}
+
+func TestCapabilityInspectManagerRejectsRestrictedCredentials(t *testing.T) {
+	mux := capabilityHTTP(nil, nil)
+	for header, value := range map[string]string{assistantwire.RoleHeader: "answer", assistantwire.ExtensionHeader: "example-extension"} {
+		r := httptest.NewRequest(http.MethodGet, assistantwire.CapabilityInspectPath+"?kind=tool&name=ask_user", nil)
+		r.Header.Set(header, value)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s: inspection returned %d %s", header, w.Code, w.Body)
+		}
+	}
 }
 
 func TestCapabilityPinningUpdatesAreAtomicAndSceneScoped(t *testing.T) {

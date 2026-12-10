@@ -90,10 +90,6 @@ func (s Inventory) InventoryRoutes(handle func(string, http.HandlerFunc)) {
 		if machine == "" {
 			machine = s.profile(ctx).MachineID
 		}
-		params := map[string]any{}
-		if launcher := r.URL.Query().Get("launcher"); launcher != "" {
-			params["launcher"] = launcher
-		}
 		if sid != "" {
 			if c, ok := s.session(ctx, machine, sid); !ok || !c.Assistant {
 				cfg := s.profile(ctx)
@@ -103,7 +99,8 @@ func (s Inventory) InventoryRoutes(handle func(string, http.HandlerFunc)) {
 				}
 			}
 		}
-		if err := s.model(ctx, machine, sid, params, s.requestLanguage(ctx)); err != nil {
+		params, err := s.skillDiscoveryParams(ctx, machine, sid, r.URL.Query().Get("launcher"))
+		if err != nil {
 			apierr.Call(w, err)
 			return
 		}
@@ -114,6 +111,15 @@ func (s Inventory) InventoryRoutes(handle func(string, http.HandlerFunc)) {
 		}
 		apierr.WriteJSON(w, catalog)
 	})
+}
+
+func (s Inventory) skillDiscoveryParams(ctx context.Context, machine, sid, launcher string) (map[string]any, error) {
+	params := map[string]any{}
+	if launcher != "" {
+		params["launcher"] = launcher
+	}
+	err := s.model(ctx, machine, sid, params, s.requestLanguage(ctx))
+	return params, err
 }
 
 func (s Inventory) localCLICapabilities(ctx context.Context, machine, sid, launcher string) assistantwire.CLICapabilities {

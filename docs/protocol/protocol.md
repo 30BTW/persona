@@ -3363,6 +3363,7 @@ by `X-Persona-Manager` or `manager`. Older Hubs and Managers answer 404 for rout
 
 | Method | Route | Contract |
 | --- | --- | --- |
+| GET | `/api/v1/assistant/capabilities/inspect` | On-demand inspection of one `kind=tool` or `kind=skill` by `name`. |
 | GET | `/api/v1/assistant/capabilities/usage` | `window=7d` (default) or `30d`. `scene=all` (default), `main`, `leader`, `ordinary`, or `space`. Returns `items`, `totals`, the inclusive UTC date range, `eager_context_bytes`, and `recommended_budget_bytes`. |
 | GET | `/api/v1/assistant/capabilities/pinning` | Returns `overrides` with the saved choices in this Manager. |
 | PUT | `/api/v1/assistant/capabilities/pinning` | Accepts `{kind,name,scene?,mode}`, `{updates:[...]}`, or `{reset_all:true}`. Commits the complete change and returns `overrides`. |
@@ -3397,6 +3398,33 @@ Suggestions apply to tools using the system default. A tool with at least five f
 folded, and at most one in five calls failing can be suggested for pinning if its definition fits in the available
 budget. An eager tool with zero calls can be suggested for folding once the window has at least five calls overall.
 High-sensitivity tools and unavailable tools receive no suggestion.
+
+#### Inspect a tool or skill
+
+Tool inspection accepts the usage endpoint's `scene` values. Omitted `scene` and `all` use `loading_scene: "main"`.
+The response carries `kind`, `name`, `source`, the loading states, `pin_override`, `sensitive_locked`, the complete
+`description` and `input_schema` as an indented JSON string. An unknown tool returns `404 capability_tool_unknown`.
+In `breakdown`, `total_bytes` uses the same compact tool-definition size as Usage, including the name and JSON framing.
+`description_bytes` counts the top-level description's UTF-8 bytes. `schema_bytes` counts the compact `inputSchema`
+value. `schema_description_bytes` counts the UTF-8 bytes of nested description strings, including the schema's own
+description, and `schema_structure_bytes` is the rest of `schema_bytes`. `properties` reports top-level property
+`name`, `type`, `required`, `description`, and approximate compact `bytes` including its JSON key. Properties are
+ordered by size descending, then by name.
+
+Skill inspection defaults to `scope=shared` on the selected Manager's Assistant computer. It uses the shared inventory's
+precedence and reports `source` as `builtin`, `extension`, or `user`. Built-ins show their embedded source files.
+`scope=cli` requires `machine_id` and `launcher` and uses the same discovery as `GET /api/v1/assistant/skills` for that
+launcher. It reports `source: "cli"`. An ambiguous CLI skill name returns `unavailable`.
+
+`file` defaults to `SKILL.md`. It may name that file or a visible file under `references/`, using a clean slash-separated
+path with up to eight components beneath `references`. The Node confines reads to the discovered skill directory.
+The response includes `files` with `{path,size_bytes}` and `total_bytes` for the listed files. The list has up to 100
+readable text files, with `SKILL.md` first and the remaining paths in lexical order. The scan visits at most 512
+reference entries. `active_file` identifies the returned UTF-8 `content`, bounded to 256 KiB and ending on a character boundary.
+For larger files, the returned prefix determines whether the file is text, `content_bytes` carries the original size,
+and `truncated` is true. Skill lookups return HTTP 200 with `status` set to `ready`, `not_found`, `offline`, or
+`unavailable`. `status_text` explains unsuccessful lookups in the request language. An older Node is `unavailable`.
+Invalid parameters return HTTP 400. Both inspection variants carry `Cache-Control: no-store`.
 
 ## External source bindings
 
@@ -6265,6 +6293,7 @@ hub → node requests:
 | event `launchers.changed` | node → manager `{}`: an opted-in local adapter's sanitized inventory or stale status changed. The manager invalidates that machine's model cache and refreshes its existing launcher snapshot in the background; this event grants no execution authority and does not restart conversations. |
 | `session.skills` | Manager-owned `{session_id,skill_owner}` → the versioned ordinary Agent catalog above. Derives live Claude terminal launcher/cwd/profile, or the uniquely owning Codex app-server and its actual home/cwd/connection. Reads do not join or resume threads. `session.send` validates explicit leading skill contexts before delivery; Claude receives exact-file instructions, Codex native typed skill input. Plain text requires no catalog. Unsupported nodes must not receive selected references as literal text. |
 | `skills.list` | `{cwd?}` → `{skills: [{name, description, source}]}`: the legacy prepared inventory, unchanged. Optional manager-owned catalog mode `{catalog:true,skill_owner,machine_id,cwd,session_id?,launcher?,runtime?,config_dir?}` → `{catalog_version:1,skills:[{id,name,description?,source}],complete}` resolves the actual supported execution environment; paths stay on the node. The new manager requires `catalog_version:1` so an old node's legacy inventory is not mistaken for a complete runtime catalog. See `docs/assistant/assistant.md` ("Explicit skill mentions"). |
+| `skills.inspect` | `{scope,name,file,cwd,launcher?,config_dir?,skill_owner?,machine_id?}` → one skill's inspection manifest and selected text. The Manager supplies the Assistant directory and resolved launcher configuration. The Node looks up `name` in the requested catalog and keeps physical paths local. |
 | `skills.import` | Manager-only `{dir,scope,op,archive?:base64,reference?}` → skill import result (REST above). `dir` is the server-derived assistant state directory; `scope` binds assistant and machine. Strict fields and directory/scope agreement are required. The node resolves the existing user skills directory, validates/stages in isolation and atomically adds a new safe name; preview/cancel/install/unchanged-new-only Undo/status use bounded ten-minute in-memory receipts. The original preview key remains an alias for the installed/undone outcome until expiry or node restart. No arbitrary-path management, script execution or runtime/model call. |
 | `dirs.list` | `{path}` → same as REST |
 | `workspaces.list` | `{}` → `{workspaces:[Workspace],errors?:[{source,error}]}`; Workspace is the same as in "Workspace board"; the node omits machine_id, and id/source_id are host-local IDs. Includes spaces with no running Agent, saved Codex projects and Claude Desktop folders without a terminal engine, but not the computer's home space, the workspace of the user's own shells (the one `panes.list` marks `role: "home"`; herdr's own `~` workspace is an ordinary row, [terminal.md](../integrations/terminal.md) "Home space"). Scoped nodes do not enumerate desktop projects. Each source reports errors separately; if all fail it returns an RPC error and must not pretend to be an empty success. Sources not running on this computer (`host.ErrNotRunning`: Orca not open, botmux has no daemon or is too old to have `observe`) count as having no workspaces, not an error; if only non-running sources exist, it returns an empty list. An engine runtime that keeps workspaces (Paseo, `caps.workspaces`, #6295) is a source too: its `runtime.workspaces` rows, with the runtime id as `source`, `project_id` / `project_name` its space, `project_path` the repository's main checkout, `is_main` true for a main checkout, `workspace_kind` `git` or `folder`, and `owned` true on a worktree the runtime made (the only rows Delete worktree is offered for, #6297); while it is not connected it lists none |

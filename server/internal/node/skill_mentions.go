@@ -20,6 +20,7 @@ type skillCatalogRequest struct {
 	Launcher  string `json:"launcher"`
 	ConfigDir string `json:"config_dir"`
 	Scope     string `json:"-"` // additional node-derived ordinary session identity
+	readOnly  bool   // inspection discovers the files already on disk
 }
 
 type skillOwnerKey struct{}

@@ -34,7 +34,26 @@ func NewCatalog(tools, spaceTools []proto.Tool, visibility *assistantwire.ToolVi
 }
 
 func (c Catalog) hasTool(name string) bool {
-	return slices.ContainsFunc(c.tools, func(tool proto.Tool) bool { return tool.Name == name })
+	_, ok := c.tool(name)
+	return ok
+}
+
+func (c Catalog) tool(name string) (proto.Tool, bool) {
+	for _, tool := range slices.Backward(c.tools) {
+		if tool.Name == name {
+			return tool, true
+		}
+	}
+	return proto.Tool{}, false
+}
+
+func (c Catalog) loadingReport(scene toolfold.Scene, p pins, declared func(string) toolfold.Sensitivity, now time.Time) (effective, defaults map[string]assistantwire.CapabilityLoadingState, visibility assistantwire.ToolVisibilityDecision) {
+	effective, visibility = c.loadingStates(scene, p, declared, now)
+	defaults = effective
+	if len(p) > 0 {
+		defaults, _ = c.loadingStates(scene, nil, declared, now)
+	}
+	return effective, defaults, visibility
 }
 
 func (c Catalog) loadingStates(scene toolfold.Scene, p pins, declared func(string) toolfold.Sensitivity, now time.Time) (map[string]assistantwire.CapabilityLoadingState, assistantwire.ToolVisibilityDecision) {

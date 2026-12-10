@@ -25,17 +25,25 @@ func usageWindow(window, sceneName string, now time.Time) (assistantwire.Capabil
 	default:
 		return assistantwire.CapabilityUsage{}, toolfold.Scene{}, i18n.Err("assistant-capabilities.invalid_window")
 	}
-	scene := toolfold.SceneMain
-	if sceneName != "all" {
-		scene, _ = toolfold.ParseScene(sceneName)
-		if !entryScene(scene) {
-			return assistantwire.CapabilityUsage{}, scene, i18n.Err("assistant-capabilities.invalid_scene")
-		}
+	scene, err := capabilityLoadingScene(sceneName)
+	if err != nil {
+		return assistantwire.CapabilityUsage{}, scene, err
 	}
 	return assistantwire.CapabilityUsage{
 		Window: window, StartDay: now.UTC().AddDate(0, 0, 1-days).Format(time.DateOnly), EndDay: now.UTC().Format(time.DateOnly),
 		Scene: sceneName, LoadingScene: scene.Name(), RecommendedBudgetBytes: toolfold.SceneBudget(scene),
 	}, scene, nil
+}
+
+func capabilityLoadingScene(name string) (toolfold.Scene, error) {
+	if name == "" || name == "all" {
+		return toolfold.SceneMain, nil
+	}
+	scene, _ := toolfold.ParseScene(name)
+	if !entryScene(scene) {
+		return scene, i18n.Err("assistant-capabilities.invalid_scene")
+	}
+	return scene, nil
 }
 
 func (c *Component) usageRows(ctx context.Context, window assistantwire.CapabilityUsage) (map[capabilityKey]dailyRow, error) {
@@ -68,11 +76,7 @@ func (c *Component) usageRows(ctx context.Context, window assistantwire.Capabili
 func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, rows map[capabilityKey]dailyRow, catalog Catalog,
 	p pins, declared func(string) toolfold.Sensitivity, now time.Time) assistantwire.CapabilityUsage {
 	sizes := foldadapt.Sizes(catalog.tools)
-	states, visibility := catalog.loadingStates(scene, p, declared, now)
-	defaultStates := states
-	if len(p) > 0 {
-		defaultStates, _ = catalog.loadingStates(scene, nil, declared, now)
-	}
+	states, defaultStates, visibility := catalog.loadingReport(scene, p, declared, now)
 	descriptions := make(map[string]string, len(catalog.tools))
 	for _, tool := range catalog.tools {
 		descriptions[tool.Name] = tool.Description

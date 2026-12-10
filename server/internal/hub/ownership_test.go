@@ -128,6 +128,7 @@ func TestOwnershipRoutesByManager(t *testing.T) {
 		{"/api/v1/assistant", nil, assistantwire.AssistantID},
 		{"/api/v1/assistant", map[string]string{ManagerHeader: "m-0a0b0c"}, "m-0a0b0c"},
 		{"/api/v1/assistant?manager=m-0a0b0c", nil, "m-0a0b0c"},
+		{assistantwire.CapabilityInspectPath + "?kind=tool&name=ask_user", map[string]string{ManagerHeader: "m-0a0b0c"}, "m-0a0b0c"},
 		{"/api/v1/model-config", map[string]string{ManagerHeader: "m-0a0b0c"}, "m-0a0b0c"},
 		{"/api/v1/inbox/x?manager=m-0a0b0c", nil, "m-0a0b0c"},
 		// A machine's route goes to its manager, whatever the request names.
