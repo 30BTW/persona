@@ -201,6 +201,14 @@ type Task struct {
 	ArmedAt             time.Time `json:"armed_at,omitempty"`
 	DeterministicFails  int       `json:"deterministic_fails,omitempty"`
 	FailureBackoffUntil time.Time `json:"failure_backoff_until,omitempty"`
+	// EmptyAnswerFails counts the task's consecutive runs that ended with an empty model answer, EmptyAnswerUntil is
+	// the backoff they armed and EmptyAnswerInput the input they ran (Task.emptyInput); kept by the hub across restarts
+	// and run generations, apart from the deterministic backoff above (schedulebackoff.FailEmpty, #26235). At
+	// schedulebackoff.EmptyAnswerCap the task stops dispatching automatically until a Run now, being switched back on,
+	// or a change of what it runs.
+	EmptyAnswerFails int       `json:"empty_answer_fails,omitempty"`
+	EmptyAnswerUntil time.Time `json:"empty_answer_until,omitzero"`
+	EmptyAnswerInput string    `json:"empty_answer_input,omitempty"`
 }
 
 // DisabledTransition keeps the actual off/on transition. A zero old ID is a newly created routine; the POST route's
@@ -210,6 +218,7 @@ func DisabledTransition(old Task, t *Task, now time.Time) {
 		t.DisabledAt = time.Time{}
 		if !old.Enabled {
 			schedulebackoff.Reset(&t.DeterministicFails, &t.FailureBackoffUntil)
+			t.resetEmpty() // switching it back on is the owner's explicit retry (#26235)
 		}
 		return
 	}
@@ -461,6 +470,7 @@ type ScheduleRun struct {
 	// newer one started is history only, it does not overwrite the newer one's status (recordRun).
 	Of                time.Time `json:"-"`
 	backoffCode       string    // failure-site deterministic code carried to the record path; unexported, never serialized
+	emptyAnswer       bool      // the turn ended with an empty model answer (#26235); carried to the record path, never serialized
 	transientAttempt  int       // number of transient retries already performed for this occurrence; unexported
 	transientRetrying bool      // intermediate transient failure awaiting bounded retry; suppresses premature streak/alert
 	// NoticeOrigin is the task's source conversation before runTask changes the task's destination.
@@ -2565,6 +2575,7 @@ func (c *Component) NextDue(ctx context.Context, now time.Time) time.Time {
 	for _, t := range sc.Tasks {
 		n := t.Next(now, loc)
 		n = schedulebackoff.ClampNext(t.Enabled, n, t.FailureBackoffUntil, now)
+		n = t.nextAfterEmptyHold(n, now)
 		if until, ok := sc.held[t.ID]; ok && until.After(now) {
 			n = until // held for the owner (runDue): looked at again when the hold ends
 		}
@@ -2652,6 +2663,9 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 		if schedulebackoff.Active(t.FailureBackoffUntil, now) {
 			continue
 		} // deterministic config/auth backoff; manual Run-now bypasses
+		if capped, backoff := t.emptyHold(now); capped || backoff {
+			continue // repeated empty answers (#26235): backing off, or stopped until the owner acts; Run now bypasses
+		}
 		switch t.Repeat {
 		case RepeatDaily, RepeatCron:
 			lookback := 24 * time.Hour
@@ -2886,8 +2900,20 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 		sc.Runs[i].Ended = true
 	}
 	if j := sc.IndexLocked(r.RefID); j >= 0 && (r.Of.IsZero() || !sc.Tasks[j].LastRun.After(r.Of)) {
-		sc.Tasks[j].ended(status, errText, r.Of)
-		schedulebackoff.Apply(&sc.Tasks[j].DeterministicFails, &sc.Tasks[j].FailureBackoffUntil, status, r.backoffCode, time.Now())
+		task := &sc.Tasks[j]
+		switch {
+		case status == RunOK:
+			task.resetEmpty() // a real success ends the empty-answer streak
+		case status == RunFailed && r.emptyAnswer && !r.transientRetrying:
+			if task.failEmpty(time.Now()) {
+				// Automatic dispatch stops here: say so where the owner looks, once, instead of failing again.
+				errText = i18n.T(c.host.Lang(context.Background()), "assistant-schedule.empty_answer_paused",
+					i18n.Args{"n": task.EmptyAnswerFails})
+				sc.Runs[i].Error = errText
+			}
+		}
+		task.ended(status, errText, r.Of)
+		schedulebackoff.Apply(&task.DeterministicFails, &task.FailureBackoffUntil, status, r.backoffCode, time.Now())
 	}
 	var streakTask Task
 	var streakN int
@@ -3659,11 +3685,13 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	if text == "" && hasSession {
 		text = failedSession.TurnError
 	}
+	run.emptyAnswer = text != "" && emptyAnswerFailure(failedSession, hasSession, text)
 	if text == "" {
 		// The model service answered 200 with nothing in it: no reply, no tool call, no error. The run stayed "ok"
 		// and the push said "done" over an empty morning briefing; it fails and is retried like an error (#3752, as tasks: #2349).
 		if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read && silentRun(items, t, ran) && c.stillEnded(ctx, m.ID, run.SessionID, items) {
 			text = silentTurnErrorIn(c.host.Lang(ctx))
+			run.emptyAnswer = true
 			// Its failure is pushed below. noteAsked holds back the conversation's finished pushes for the next three
 			// minutes (notifyFinished), so the turn's own "Morning briefing · done" does not go out next to it.
 			c.host.NoteAsked(run.SessionID)
@@ -3775,6 +3803,11 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	}
 	c.host.Logf("task %s run %s failed: %s", t.ID, run.ID, text)
 	streak := c.UpdateRun(run, RunFailed, text, briefing || t.PageID != "")
+	emptyCapped := false
+	if run.emptyAnswer {
+		// The record path may have stopped the task for repeated empty answers: its notice says so instead (#26235).
+		text, emptyCapped = c.emptyAnswerOutcome(t.ID, run.ID, text)
+	}
 	run.Status, run.Error = RunFailed, text
 	c.FinishScheduledTodo(ctx, t, run)
 	switch {
@@ -3794,6 +3827,11 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	}
 	if hasPendingWake {
 		return // never schedule a second prompt while in-conversation transient recovery is still pending
+	}
+	if emptyCapped {
+		c.host.Logf("task %s run %s: %d empty answers in a row; automatic runs stop until the owner acts", t.ID, run.ID,
+			schedulebackoff.EmptyAnswerCap)
+		return
 	}
 	if run.backoffCode != "" {
 		c.host.Logf("task %s run %s: deterministic code %s; skipping the fixed replay and backing off", t.ID, run.ID, run.backoffCode)
@@ -3983,6 +4021,11 @@ func (c *Component) retryStillDueChecked(ctx context.Context, id string, failed 
 	}
 	if why := RetryCancelled(cur, i >= 0, failed, runs, now); why != "" {
 		c.host.Logf("task %s: %s since its run failed; not retried", id, why)
+		return Task{}, false, nil
+	}
+	if capped, _ := cur.emptyHold(now); capped {
+		// A consumed one-off is switched off, so RetryCancelled lets its retry go: the cap must stop it too (#26235).
+		c.host.Logf("task %s: stopped after %d empty answers in a row; not retried", id, cur.EmptyAnswerFails)
 		return Task{}, false, nil
 	}
 	return cur, true, nil
@@ -4321,6 +4364,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 		}
 		t.NextRun = t.Next(now, loc)
 		t.NextRun = schedulebackoff.ClampNext(t.Enabled, t.NextRun, t.FailureBackoffUntil, now)
+		t.NextRun = t.nextAfterEmptyHold(t.NextRun, now)
 		if !t.skipMatches(loc) {
 			t.clearSkip()
 		}
@@ -4890,6 +4934,8 @@ func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (p
 		t = sc.Tasks[i]
 		tasks := slices.Clone(sc.Tasks)
 		schedulebackoff.Reset(&tasks[i].DeterministicFails, &tasks[i].FailureBackoffUntil) // Run-now clears the backoff
+		// and the empty-answer streak: Run now is the owner's explicit retry (#26235).
+		tasks[i].resetEmpty()
 		// A manual run is admitted durably too, including repeating tasks: its result must own the latest
 		// status, and a storage outage must not dispatch work from an unpersisted run marker.
 		tasks[i].Started(now)

@@ -25,6 +25,7 @@
   "bad_permission_mode": "不明な権限モード{mode}",
   "bad_effort": "不明な思考レベル{effort}",
   "missed": "Personaが停止していたため、時刻を過ぎました",
+  "empty_answer_paused": "モデルが{n}回続けて空の内容を返したため、自動実行を一時停止しました。今すぐ実行するか、指示やモデルを変更すると再開します。",
   "busy_skipped": "前回の実行がまだ続いているため、今回はスキップしました",
   "previous_round_task_running": "前回の実行のタスク「{title}」がまだ続いているため、今回はスキップしました",
   "busy_wait": "前回の実行がまだ続いています。終わってからもう一度お試しください。",

@@ -25,6 +25,7 @@
   "bad_permission_mode": "Unknown permission mode {mode}",
   "bad_effort": "Unknown thinking effort {effort}",
   "missed": "Persona was down and missed the time",
+  "empty_answer_paused": "Paused after {n} empty answers in a row: the model returned nothing each time. It won’t run on its own until you run it now or change its instructions or model.",
   "busy_skipped": "The last run is still going, so this one was skipped",
   "previous_round_task_running": "The previous run's task \"{title}\" is still going, so this one was skipped",
   "busy_wait": "The last run is still going. Try again when it’s done.",
