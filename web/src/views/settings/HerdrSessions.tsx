@@ -31,8 +31,13 @@ function sessionHint(s: HerdrNamedSession): string {
   return t(s.running ? "herdr-sessions.running_visible" : "herdr-sessions.stopped_visible");
 }
 
-function normalizeState(v: HerdrSessionsState): HerdrSessionsState {
-  return { sessions: v.sessions ?? [], blocked: v.blocked ?? [], live: !!v.live };
+function normalizeState(v: unknown): HerdrSessionsState {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new TypeError("invalid response");
+  const obj = v as Partial<HerdrSessionsState>;
+  if ((obj.sessions != null && !Array.isArray(obj.sessions)) || (obj.blocked != null && !Array.isArray(obj.blocked))) {
+    throw new TypeError("invalid response");
+  }
+  return { sessions: obj.sessions ?? [], blocked: obj.blocked ?? [], live: !!obj.live };
 }
 
 export function HerdrSessions() {
@@ -50,17 +55,25 @@ export function HerdrSessions() {
   const view = useRef(0);
 
   useEffect(() => {
-    if (!machine) return;
-    let dead = false;
+    setInput("");
+  }, [machine]);
+
+  useEffect(() => {
     view.current++;
     saving.current = false;
     setBusy(false);
     setState(null);
     setError("");
+    if (!machine) return;
+    let dead = false;
     api<HerdrSessionsState>(getEndpoint)
       .then((v) => { if (!dead) setState(normalizeState(v)); })
       .catch((e) => { if (!dead) setError(errorText(e)); });
-    return () => { dead = true; };
+    return () => {
+      dead = true;
+      view.current++;
+      saving.current = false;
+    };
   }, [getEndpoint, machine, reload]);
 
   const save = async (blocked: string[]) => {
@@ -96,9 +109,12 @@ export function HerdrSessions() {
 
   const typed = state ? herdrSessionNameError(input, state.blocked) : "";
   const add = async () => {
-    const name = input.trim();
+    const submitted = input;
+    const name = submitted.trim();
     if (!state || !name || typed || saving.current) return;
-    if (await save([...state.blocked, name])) setInput("");
+    if (await save([...state.blocked, name])) {
+      setInput((cur) => (cur === submitted ? "" : cur));
+    }
   };
 
   if (!machines.length) return null;
