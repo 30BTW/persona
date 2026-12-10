@@ -4,7 +4,7 @@ import "./inbox-row-focus.css";
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { agentDraft, conversationRoute, interactionAsk, interactionTitle, inboxSourceLabelFilter, isDone, isLark, itemKey, itemRoute, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
+import { agentDraft, conversationRoute, interactionAsk, interactionTitle, inboxSourceLabelFilter, isDone, isLark, isStaleAction, itemKey, itemRoute, liveStaleActionItems, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, STALE_ACTION_DAYS, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
 import { lineSummary, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
 import { canAddInboxTodo, canLinkInboxTask, readPersonalTodoSections, singleManagerOf, useInboxWorkScope } from "../../lib/inbox-work";
 import { agentWorking, connectorSources, KIND_FILTERS, labelIsUrgent, mailAccounts, repeatsSummary, interactionAgentTitle, listInboxMutes, muteLine, muteShortName, muteTitle, policyMenuTitle, unmuteInbox, BULK_CONFIRM_AT, bulkScope, bulkScopeName, mailShort } from "../../lib/inbox-page";
@@ -226,6 +226,10 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   const [foldersOpen, setFoldersOpen] = useState(false);
   // Clean up all over many items asks first; the items are the ones shown when it was asked.
   const [confirm, setConfirm] = useState<{ items: InboxItem[]; scope: string } | null>(null);
+  // Needs you's "Mark {days}d+ as done" (explicit, scoped exception to group-clear.ts's no-batch-on-Needs-you rule;
+  // see lib/inbox.ts isStaleAction): unlike Clean up all, asks every time, however few items, since this is a
+  // standing button on an open-ended section rather than a one-off count the user just chose.
+  const [staleConfirm, setStaleConfirm] = useState<{ items: InboxItem[] } | null>(null);
 
   // The opened item stays in sight in the list (a link straight to it, a click in the detail), except while a returned
   // history entry's own scroll position is being put back.
@@ -676,6 +680,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
         {foldersOpen && <FolderSettingsDialog onClose={() => setFoldersOpen(false)} />}
         {foldersShown && <FolderBar items={inFilters} folder={folder} onPick={setFolder} />}
         <BulkConfirm confirm={confirm} onClose={() => setConfirm(null)} />
+        <StaleActionConfirm confirm={staleConfirm} now={now} onClose={() => setStaleConfirm(null)} />
 
         <TriageBanner triage={triage} />
         <UnreadNotice triage={triage} />
@@ -778,6 +783,14 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
               {ready && tiers.map(({ tier, list, waiting, groups, rows, stacks, titled }) => {
                 if (!sectionBar.shown.includes(tier.key)) return null;
                 const clear = tier.key === "fyi" ? t("inbox-inboxlist.clear_fyi") : tier.key === "noise" ? t("inbox-inboxlist.clear_noise") : undefined;
+                // Needs you's own "Mark {days}d+ as done" (explicit, scoped exception to group-clear.ts, which still
+                // withholds every other batch action from this tier): stale items only (lib/inbox.ts isStaleAction),
+                // always asked first (staleConfirm), never silent like Clean up all under BULK_CONFIRM_AT. Shown
+                // (disabled, not hidden) even with none stale, like Clean up all's own button elsewhere on this page.
+                const staleItems = tier.key === "action" ? list.filter((it) => isStaleAction(it, now)) : [];
+                const staleAction = tier.key === "action" && !picking && !bulkHeld
+                  ? { label: t("inbox-inboxlist.stale_action", { days: STALE_ACTION_DAYS }), run: () => setStaleConfirm({ items: staleItems }), disabled: !staleItems.length }
+                  : undefined;
                 const agentRows = waiting.map((ix) => <AgentRow key={ix.id} ix={ix} off={picking} />);
                 const keep = (it: InboxItem) => stacks?.get(it)?.items.some(isSelected) ?? isSelected(it);
                 const renderRow = (it: InboxItem) => row(it, false, stacks?.get(it));
@@ -785,7 +798,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                 const folds = choice === "all" && tier.key !== "working";
                 return (
                   <Section key={tier.key} k={tier.key} title={tier.title} count={sectionCount(list.length, waiting.length)} open={sectionOpen(group, tier.key)} onToggle={folds ? () => toggle(group, tier.key) : undefined}
-                    action={clear && list.length && !picking && !bulkHeld ? { label: clear, run: () => setAllDone(list, true) } : undefined}>
+                    action={clear && list.length && !picking && !bulkHeld ? { label: clear, run: () => setAllDone(list, true) } : staleAction}>
                     {titled ? (
                       <>
                         {waiting.length > 0 && groupOf(tier.key, { key: "agents", title: t("lib-inbox-groups.group_agents"), items: [] }, agentRows, { count: waiting.length })}
@@ -938,7 +951,7 @@ function Rows({ items, row, keep, all }: { items: InboxItem[]; row: (it: InboxIt
 }
 
 /** A section of the list; without `onToggle` it is always open (In progress: what the AI is on never hides). */
-function Section({ k, title, count, open, onToggle, action, menu, children }: { k: SectionKey | "done"; title: string; count: { text: string; label: string }; open: boolean; onToggle?: () => void; action?: { label: string; run: () => void }; /** Done's "Jump to": its groups with their counts. */ menu?: MenuItem[]; children: React.ReactNode }) {
+function Section({ k, title, count, open, onToggle, action, menu, children }: { k: SectionKey | "done"; title: string; count: { text: string; label: string }; open: boolean; onToggle?: () => void; action?: { label: string; run: () => void; disabled?: boolean }; /** Done's "Jump to": its groups with their counts. */ menu?: MenuItem[]; children: React.ReactNode }) {
   const jump = useMenu();
   const head = (
     <>
@@ -958,7 +971,7 @@ function Section({ k, title, count, open, onToggle, action, menu, children }: { 
           <h3 className="flex min-w-0 flex-1 items-center gap-1.5">{head}</h3>
         )}
         {action && (
-          <button type="button" onClick={action.run} className="h-6 rounded-[6px] px-1.5 text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+          <button type="button" disabled={action.disabled} onClick={action.run} className="h-6 rounded-[6px] px-1.5 text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-45">
             {action.label}
           </button>
         )}
@@ -1560,6 +1573,48 @@ function BulkConfirm({ confirm, onClose }: { confirm: { items: InboxItem[]; scop
       }
     >
       <p className="text-meta leading-relaxed text-ink-2">{t("inbox-inboxlist.confirm_body", { count: n, scope: confirm?.scope ?? "" })}</p>
+    </Dialog>
+  );
+}
+
+/** Needs you's "Mark {days}d+ as done": a deliberate, narrow exception to group-clear.ts's rule against any batch
+ *  action on this tier (asked for by the user, not a reinterpretation of that rule), kept safe two ways: it only ever
+ *  reaches items `isStaleAction` already filtered to (nothing active in the last STALE_ACTION_DAYS), and unlike Clean
+ *  up all's BULK_CONFIRM_AT threshold, it always asks first, however few items, since the count is never the user's
+ *  own choice the way a Clean up all click is. `action: "done"` (not "dismiss"): these items were actually handled
+ *  (or aged out unanswered), the same meaning as a single item's Done, not "set aside without handling".
+ *
+ *  `liveStaleActionItems` re-checks `confirm.items` against the live list on every render (codex review): the dialog
+ *  can sit open for a while, and one of its items can turn fresh (a new message lands) or leave (done elsewhere)
+ *  before the user confirms. Showing and sending the re-checked set, not the snapshot from the click, keeps a
+ *  newly-active item from going through on its current version just because it was stale a few seconds earlier. */
+function StaleActionConfirm({ confirm, now, onClose }: { confirm: { items: InboxItem[] } | null; now: number; onClose: () => void }) {
+  const live = confirm ? liveStaleActionItems(confirm.items, now) : [];
+  const n = live.length;
+  return (
+    <Dialog
+      open={Boolean(confirm)}
+      onClose={onClose}
+      title={t("inbox-inboxlist.confirm_stale_title")}
+      width={380}
+      footer={
+        <>
+          <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button
+            tone="primary"
+            icon="check"
+            disabled={!n}
+            onClick={() => {
+              if (live.length) void setAllDone(live, "done");
+              onClose();
+            }}
+          >
+            {t("inbox-inboxlist.confirm_stale_action", { count: n })}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-meta leading-relaxed text-ink-2">{t("inbox-inboxlist.confirm_stale_body", { count: n, days: STALE_ACTION_DAYS })}</p>
     </Dialog>
   );
 }
