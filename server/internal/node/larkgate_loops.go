@@ -893,7 +893,7 @@ func larkLoopCLIArgs(args []*syntax.Word) bool {
 			continue // a literal argument
 		}
 		name, _, inline := strings.Cut(values[i], "=")
-		if !inline && !larkCLIBoolFlags[name] && !larkCLIReadBoolFlags[name] {
+		if !inline && !larkCLIReadBoolFlags[name] && !larkCLIUnambiguousBoolFlag(name) {
 			valueOf = name
 		}
 	}

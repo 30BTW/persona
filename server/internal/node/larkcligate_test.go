@@ -336,3 +336,80 @@ func TestParseLoginPATH(t *testing.T) {
 		t.Fatalf("no marked line: %q", got)
 	}
 }
+
+func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
+	needsLarkGate(t)
+	action := func(v larkVerdict) string {
+		switch {
+		case v.deny != "":
+			return "deny"
+		case v.other:
+			return "other"
+		}
+		got := "allow"
+		for _, c := range v.calls {
+			if larkDecision(proto.AssistantLark{}, c) == "confirm" {
+				got = "confirm"
+			}
+		}
+		if got == "allow" && v.unsure {
+			return "other"
+		}
+		return got
+	}
+	// 1. flagOn recognizes unambiguous boolean flags before --dry-run / --help, while unknown/ambiguous flags stay fail-closed.
+	for _, tc := range []struct{ cmd, want string }{
+		{`lark-cli im +messages-send --chat-id oc_x --text hi --quiet --dry-run`, "allow"},
+		{`lark-cli im +messages-send --chat-id oc_x --text hi --raw --dry-run`, "allow"},
+		{`lark-cli im +messages-send --chat-id oc_x --text hi --quiet --help`, "allow"},
+		{`lark-cli im +messages-send --chat-id oc_x --text hi --future-flag --dry-run`, "confirm"},
+		{`lark-cli im +messages-send --chat-id oc_x --text hi --json --dry-run`, "confirm"},
+		{`lark-cli im +messages-send --chat-id oc_x --text --dry-run`, "confirm"},
+	} {
+		v := classifyLark(tc.cmd, nil, "", fakeRisk)
+		if got := action(v); got != tc.want {
+			t.Errorf("%s: got %q, want %q (verdict=%+v)", tc.cmd, got, tc.want, v)
+		}
+	}
+
+	// 2. flagValue preserves --data / --params alongside unambiguous boolean flags and trailing flags, while keeping unknown/ambiguous-before-flag fail-closed.
+	for _, tc := range []struct {
+		name, cmd, wantBody, wantQuery string
+	}{
+		{"trailing raw", `lark-cli api POST /open-apis/docs/v1/x --data '{"status":"draft"}' --raw`, `{"status":"draft"}`, ""},
+		{"leading raw", `lark-cli api POST /open-apis/docs/v1/x --raw --data '{"status":"draft"}'`, `{"status":"draft"}`, ""},
+		{"trailing quiet on params", `lark-cli api POST /open-apis/docs/v1/x --params '{"page_size":10}' --quiet`, "", `{"page_size":10}`},
+		{"trailing ambiguous json", `lark-cli api POST /open-apis/docs/v1/x --data '{"status":"draft"}' --json`, `{"status":"draft"}`, ""},
+	} {
+		v := classifyLark(tc.cmd, nil, "", fakeRisk)
+		if len(v.calls) != 1 || v.calls[0].Body != tc.wantBody || v.calls[0].Query != tc.wantQuery {
+			t.Errorf("%s: calls=%+v, want body=%q query=%q", tc.name, v.calls, tc.wantBody, tc.wantQuery)
+		}
+	}
+	if got := flagValue([]string{"--as", "bot", "--future-flag", "--as", "user"}, "--as"); got != "" {
+		t.Errorf("unknown flag before --as: got %q, want empty", got)
+	}
+	if got := flagValue([]string{"--as", "bot", "--json", "--as", "user"}, "--as"); got != "" {
+		t.Errorf("ambiguous --json before --as: got %q, want empty", got)
+	}
+
+	// 3. larkLoopCLIArgs recognizes unambiguous boolean flags before valued flags in file-read loops.
+	for _, tc := range []struct {
+		cmd  string
+		want bool
+	}{
+		{`for id in $(cat ids.txt); do lark-cli docs +fetch --raw --doc "$id"; done`, true},
+		{`for q in $(cat queries.txt); do lark-cli im +messages-search --only-unread --query "$q"; done`, true},
+		{`for id in $(cat ids.txt); do lark-cli docs +fetch --plain-text --doc "$id"; done`, true},
+		{`for id in $(cat ids.txt); do lark-cli docs +fetch --future-flag --doc "$id"; done`, false},
+	} {
+		if got := larkFileReadLoops(tc.cmd, fakeRisk); got != tc.want {
+			t.Errorf("larkFileReadLoops(%s): got %v, want %v", tc.cmd, got, tc.want)
+		}
+		v := classifyLarkRelaxed(tc.cmd, nil, "", fakeRisk, nil, true)
+		allowed := v.deny == "" && !v.unsure && !v.unknown && !v.dynamic && !v.cliWrite
+		if allowed != tc.want {
+			t.Errorf("classifyLarkRelaxed(%s): allowed=%v, want %v (verdict=%+v)", tc.cmd, allowed, tc.want, v)
+		}
+	}
+}
