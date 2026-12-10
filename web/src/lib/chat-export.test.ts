@@ -328,4 +328,64 @@ describe("content keeps its internal newlines", () => {
     expect(withWork).toContain("**Result**\n\n```\nCaptured\n```\n\n_[Image]_\n\n</details>");
     expect(withWork).toContain("<details>\n<summary>Result</summary>\n\n**Result**\n\n_[Image]_\n\n</details>");
   });
+
+  it("handles texts with many backtick runs in fenced() without overflowing the call stack", () => {
+    const many = "`a".repeat(150_000) + "````";
+    const out = fenced(many, "txt");
+    expect(out.startsWith("`````txt\n")).toBe(true);
+    expect(out.endsWith("\n`````")).toBe(true);
+  });
+
+  it("pages past large item batches in readConversation without spreading into Math.min", async () => {
+    const count = 150_000;
+    const firstItems: Item[] = Array.from({ length: count }, (_, idx) => ({
+      id: `i${idx + 2}`,
+      seq: idx + 2,
+      role: "assistant",
+      kind: "text",
+      text: "ok",
+    }));
+    const oldestItem: Item = { id: "i1", seq: 1, role: "user", kind: "text", text: "first" };
+    let calls = 0;
+    const page = async (q: string): Promise<ItemsPage> => {
+      calls++;
+      if (calls === 1) return { items: firstItems, has_more: true };
+      expect(q).toContain("before_seq=2");
+      return { items: [oldestItem], has_more: false };
+    };
+    const got = await readConversation({ work: false, page, full: async () => oldestItem, maxItems: count + 10 });
+    expect(got.partial).toBe(false);
+    expect(got.items).toHaveLength(count + 1);
+    expect(got.items[0]).toEqual(oldestItem);
+  });
+
+  it.each(["resolve", "reject"] as const)(
+    "throws ExportStopped('cancelled') when stopped while the final full() request %ss",
+    async (outcome) => {
+      let stopped = false;
+      const page = async (): Promise<ItemsPage> => ({
+        items: [{ id: "a", seq: 1, role: "assistant", kind: "text", text: "cut", full_size: 100 }],
+        has_more: false,
+      });
+      const full = async (): Promise<Item> => {
+        stopped = true;
+        if (outcome === "reject") throw new Error("aborted");
+        return { id: "a", seq: 1, role: "assistant", kind: "text", text: "whole" };
+      };
+      await expect(readConversation({ work: false, page, full, stopped: () => stopped })).rejects.toEqual(
+        new ExportStopped("cancelled"),
+      );
+    },
+  );
+
+  it("extracts the basename for Windows and trailing-separator visualization paths", () => {
+    const items: Item[] = [
+      { id: "v1", seq: 1, role: "assistant", kind: "visualization", visualization: { path: "C:\\reports\\chart.html" } },
+      { id: "v2", seq: 2, role: "assistant", kind: "visualization", visualization: { path: "/tmp/plots/summary.svg/" } },
+    ];
+    const md = transcriptMarkdown(items, fixture.meta, { work: false, words, time: utc });
+    expect(md).toContain("_[Visualization: chart.html]_");
+    expect(md).toContain("_[Visualization: summary.svg]_");
+    expect(md).not.toContain("C:\\reports\\");
+  });
 });
