@@ -123,6 +123,17 @@ func ProjectItemsPayload[Item any](
 	return true
 }
 
+// PhysicalRevisions extracts the physical session revision map from a sessions.revs payload.
+func PhysicalRevisions(raw json.RawMessage) map[string]int64 {
+	var p struct {
+		Revs map[string]int64 `json:"revs"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return nil
+	}
+	return p.Revs
+}
+
 // ProjectRevs maps physical session revisions onto logical root conversations.
 func ProjectRevs(raw json.RawMessage, resolve func(sid string, rev int64) (root, id string, value int64, ok bool)) (map[string]map[string]int64, bool) {
 	var p struct {
@@ -222,7 +233,9 @@ func ObserveLogicalSource(
 		if err := observe(ctx); err != nil {
 			return err
 		}
-		if onChanged != nil {
+		// Equal non-empty generations changed no segment identity; observing the revision below keeps the activity
+		// fresh without invalidating the whole logical index on every steady-state history sweep.
+		if onChanged != nil && (prevStoredHistory == "" || sourceHistory == "") {
 			onChanged()
 		}
 		return nil

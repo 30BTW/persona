@@ -305,6 +305,7 @@ func (h durableHistoryHost) ObserveLogical(ctx context.Context, machine, sid, pr
 	if err := logical.ObserveConversationRevision(ctx, machine, sid, revision); err != nil {
 		return err
 	}
-	s.logicalChanged()
+	// A revision-only sweep keeps the source revision immediately visible; the TTL refreshes the root revision and activity.
+	s.logical.index.ApplyRevisions(machine, map[string]int64{sid: revision}, nil)
 	return nil
 }

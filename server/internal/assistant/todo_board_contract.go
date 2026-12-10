@@ -5,14 +5,11 @@ import (
 	"context"
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -21,32 +18,6 @@ func (s *Service) todoBoardOf(ctx context.Context, rows []listedTodo, p todoProj
 	board.ProjectGroups = boardProjectGroups(rows, p.repos, s.todoProjectTitles(ctx, p.facts))
 	board.PendingDecisions = s.pendingBoardDecisions(ctx, rows)
 	return board
-}
-
-func todoPrimaryWait(wait *assistantwire.TodoWait, blocker assistantwire.TodoBlockerID, repos []repository.TaskRepository) *assistantwire.TodoPrimaryWait {
-	if wait == nil {
-		return nil
-	}
-	w := &assistantwire.TodoPrimaryWait{TodoWait: *wait, TargetKind: assistantwire.TodoWaitTargetKindExternalTarget}
-	if blocker != "" {
-		w.BlockerID, w.TargetKind = blocker, assistantwire.TodoWaitTargetKindBlocker
-	}
-	if w.HandoffTodoID != "" {
-		w.TodoID, w.TargetKind = w.HandoffTodoID, assistantwire.TodoWaitTargetKindTodo
-		return w
-	}
-	if repo, number, _, ok := mergetrain.ParsePRURL(w.URL); ok {
-		w.TargetKind, w.RepoKey, w.PrNumber = assistantwire.TodoWaitTargetKindPullRequest, repo, number
-		w.RepoID = assistantwire.TodoRepositoryID(repo)
-		for _, binding := range repos {
-			if u, err := url.Parse(binding.SourceSnapshot.Identity.CanonicalURL); err == nil &&
-				strings.EqualFold(strings.TrimRight(u.Host+u.Path, "/"), repo) {
-				w.RepoID = assistantwire.TodoRepositoryID(binding.RepoID)
-				break
-			}
-		}
-	}
-	return w
 }
 
 // Each to-do belongs to one group: its explicit project, its bound repository set, or its direction's remaining
@@ -121,19 +92,4 @@ func (s *Service) pendingBoardDecisions(ctx context.Context, rows []listedTodo) 
 		return cmp.Or(a.AskedAt.Compare(b.AskedAt), cmp.Compare(a.TodoID, b.TodoID))
 	})
 	return out
-}
-
-func decisionAskTerminal(ref SessionRef) *assistantwire.TodoDecisionTerminal {
-	return &assistantwire.TodoDecisionTerminal{MachineID: wireids.MachineID(ref.MachineID), SessionID: wireids.SessionID(ref.SessionID)}
-}
-
-func decisionAskSuggestion(s proto.RuleSuggestion) *assistantwire.TodoDecisionRuleSuggestion {
-	return &assistantwire.TodoDecisionRuleSuggestion{
-		ID: assistantwire.TodoDecisionRuleSuggestionID(s.ID), Kind: assistantwire.TodoDecisionSuggestionKind(s.Kind), Text: s.Text,
-		Creates: s.Creates, Setting: s.Setting, Count: s.Count,
-		Scope: assistantwire.TodoDecisionRuleScope{
-			MachineID: wireids.MachineID(s.Scope.MachineID), Machine: s.Scope.Machine, Directory: s.Scope.Directory,
-			Action: s.Scope.Action, Conditions: s.Scope.Conditions, Quote: s.Scope.Quote,
-		},
-	}
 }

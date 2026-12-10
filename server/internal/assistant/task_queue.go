@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -678,4 +680,22 @@ func (s *Service) queuedTodoTasks(ctx context.Context) (map[string]*PlanTask, er
 		}
 	}
 	return tasks, nil
+}
+
+// queuedTodoTasksForIDs batch-reads bounded queue assignments. As in the single-id path, more than one matching plan
+// makes a to-do ambiguous (nil); repeated queue tasks in one plan keep the first in plan order.
+func (s *Service) queuedTodoTasksForIDs(ctx context.Context, ids []string) (map[string]*PlanTask, error) {
+	st, ok := s.store().(interface {
+		TaskPlansQueuedForTodos(context.Context, []string) ([]db.TaskPlanRow, error)
+	})
+	if !ok || len(ids) == 0 {
+		return map[string]*PlanTask{}, nil
+	}
+	rows, err := st.TaskPlansQueuedForTodos(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return queuedplans.Unique(rows, ids,
+		func(row db.TaskPlanRow) json.RawMessage { return row.Tasks },
+		func(row db.TaskPlanRow) []PlanTask { return planFromRow(row).Tasks }), nil
 }

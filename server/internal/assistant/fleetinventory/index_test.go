@@ -123,3 +123,180 @@ func TestLogicalIndexOutage(t *testing.T) {
 		checkLastFailure("0s (deadline: false)", "no index to show")
 	})
 }
+
+func TestLogicalIndexApplyRevisionsSequentialRootsStayAligned(t *testing.T) {
+	var book fleetinventory.Index
+	rows := []db.LogicalConversation{
+		{MachineID: "mac", SessionID: "a", Revision: 1, Segments: []conversationlog.Segment{
+			revisionSegment("a-active", "a-sid", "active", 2),
+		}},
+		{MachineID: "mac", SessionID: "b", Revision: 3, Segments: []conversationlog.Segment{
+			revisionSegment("b-active", "b-sid", "active", 4),
+		}},
+		{MachineID: "mac", SessionID: "c", Revision: 5, Segments: []conversationlog.Segment{
+			revisionSegment("c-active", "c-sid", "active", 6),
+		}},
+	}
+	load := func(context.Context) ([]db.LogicalConversation, error) { return rows, nil }
+	_, before, err := book.Read(false, load, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldA, oldB := before[[2]string{"mac", "a"}], before[[2]string{"mac", "b"}]
+
+	book.ApplyRevisions("mac", map[string]int64{"a-sid": 10},
+		map[string]map[string]int64{"mac": {"a": 11}})
+	book.ApplyRevisions("mac", map[string]int64{"b-sid": 20},
+		map[string]map[string]int64{"mac": {"b": 21}})
+
+	_, after := book.Cached()
+	a, b, c := after[[2]string{"mac", "a"}], after[[2]string{"mac", "b"}], after[[2]string{"mac", "c"}]
+	if a == nil || b == nil || c == nil {
+		t.Fatalf("root aliases missing: %+v", after)
+	}
+	if a.Revision != 11 || a.Segments[0].SourceRevision != 10 {
+		t.Fatalf("a = revision %d segment %d, want 11/10", a.Revision, a.Segments[0].SourceRevision)
+	}
+	if b.Revision != 21 || b.Segments[0].SourceRevision != 20 {
+		t.Fatalf("b = revision %d segment %d, want 21/20", b.Revision, b.Segments[0].SourceRevision)
+	}
+	if c.Revision != 5 || c.Segments[0].SourceRevision != 6 {
+		t.Fatalf("c changed: revision %d segment %d", c.Revision, c.Segments[0].SourceRevision)
+	}
+	if after[[2]string{"mac", "a-sid"}] != a || after[[2]string{"mac", "b-sid"}] != b || after[[2]string{"mac", "c-sid"}] != c {
+		t.Fatal("segment alias points at the wrong root after sequential updates")
+	}
+	if oldA.Revision != 1 || oldA.Segments[0].SourceRevision != 2 ||
+		oldB.Revision != 3 || oldB.Segments[0].SourceRevision != 4 {
+		t.Fatal("an earlier published snapshot was mutated")
+	}
+}
+
+func revisionSegment(id, session, state string, revision int64) conversationlog.Segment {
+	var segment conversationlog.Segment
+	segment.ID, segment.MachineID, segment.SessionID = id, "mac", session
+	segment.State, segment.SourceRevision = state, revision
+	return segment
+}
+
+func TestLogicalIndexCoalescesOnlySoftInvalidations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var book fleetinventory.Index
+		loads := 0
+		load := func(context.Context) ([]db.LogicalConversation, error) {
+			loads++
+			return []db.LogicalConversation{{MachineID: "mac", SessionID: "logical"}}, nil
+		}
+		read := func(coalesced bool) {
+			t.Helper()
+			var err error
+			if coalesced {
+				_, _, err = book.ReadCoalesced(false, load, nil)
+			} else {
+				_, _, err = book.Read(false, load, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(true)
+		if loads != 1 {
+			t.Fatalf("initial read loaded %d times", loads)
+		}
+		book.InvalidateCoalesced()
+		book.InvalidateCoalesced()
+		time.Sleep(100 * time.Millisecond) // sleep-ok: stays inside the one-second cache TTL
+		read(true)
+		if loads != 1 {
+			t.Fatalf("coalesced list event forced %d loads", loads)
+		}
+		read(false)
+		if loads != 2 {
+			t.Fatalf("an ordinary fail-closed read did not flush the soft invalidation: %d loads", loads)
+		}
+		book.InvalidateCoalesced()
+		time.Sleep(1100 * time.Millisecond) // sleep-ok: past the snapshot TTL
+		read(true)
+		if loads != 3 {
+			t.Fatalf("TTL refresh loaded %d times", loads)
+		}
+		book.InvalidateCoalesced()
+		book.Invalidate()
+		read(true)
+		if loads != 4 {
+			t.Fatalf("a structural invalidation was coalesced: %d loads", loads)
+		}
+	})
+}
+
+func TestLogicalIndexApplyRevisionsKeepsStructureAndOldSnapshot(t *testing.T) {
+	var book fleetinventory.Index
+	activity := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	switchState := &db.ConversationSwitch{OperationID: "op", Phase: "active"}
+	rows := []db.LogicalConversation{
+		{
+			MachineID: "mac", SessionID: "logical", Epoch: 4, History: "logical:h", Revision: 1, UpdatedAt: activity,
+			Routes: map[string]db.SegmentRoute{"active": {Runtime: "runtime"}}, Switch: switchState,
+			Segments: []conversationlog.Segment{
+				revisionSegment("active", "active-sid", "active", 3),
+				revisionSegment("retired", "old-sid", "retired", 7),
+			},
+		},
+		{MachineID: "mac", SessionID: "other", Revision: 2, Segments: []conversationlog.Segment{
+			revisionSegment("other-active", "other-sid", "active", 4),
+		}},
+	}
+	load := func(context.Context) ([]db.LogicalConversation, error) { return rows, nil }
+	_, before, err := book.Read(false, load, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootKey := [2]string{"mac", "logical"}
+	activeKey := [2]string{"mac", "active-sid"}
+	retiredKey := [2]string{"mac", "old-sid"}
+	oldRoot := before[rootKey]
+
+	book.ApplyRevisions("mac", map[string]int64{"active-sid": 8},
+		map[string]map[string]int64{"mac": {"logical": 9}})
+	_, after := book.Cached()
+	c := after[rootKey]
+	if c == nil || c == oldRoot || after[activeKey] != c || after[retiredKey] != c {
+		t.Fatalf("updated aliases do not point at the copied root: %+v", after)
+	}
+	if c.Revision != 9 || c.Segments[0].SourceRevision != 8 || c.Segments[1].SourceRevision != 7 {
+		t.Fatalf("revisions not applied: root=%d segments=%+v", c.Revision, c.Segments)
+	}
+	if c.Epoch != 4 || c.History != "logical:h" || !c.UpdatedAt.Equal(activity) || c.Switch != switchState ||
+		c.Routes["active"].Runtime != "runtime" || c.Segments[0].State != "active" || c.Segments[1].State != "retired" {
+		t.Fatalf("structural fields changed under a revision-only update: %+v", c)
+	}
+	if oldRoot.Revision != 1 || oldRoot.Segments[0].SourceRevision != 3 {
+		t.Fatalf("the previously published snapshot was mutated: %+v", oldRoot)
+	}
+	if after[[2]string{"mac", "other"}].Revision != 2 {
+		t.Fatal("another root was updated")
+	}
+
+	unchanged := after[rootKey]
+	book.ApplyRevisions("mac", map[string]int64{"active-sid": 2},
+		map[string]map[string]int64{"mac": {"logical": 3}})
+	if _, latest := book.Cached(); latest[rootKey] != unchanged {
+		t.Fatal("a delayed lower revision replaced the snapshot")
+	}
+
+	rows = []db.LogicalConversation{{
+		MachineID: "mac", SessionID: "logical", Epoch: 5, History: "logical:h2", Revision: 10, Deleted: false,
+		Segments: []conversationlog.Segment{
+			revisionSegment("new-active", "new-sid", "active", 1),
+		},
+	}}
+	book.Invalidate()
+	_, reloaded, err := book.Read(false, load, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded[[2]string{"mac", "new-sid"}] == nil || reloaded[activeKey] != nil || reloaded[retiredKey] != nil ||
+		reloaded[[2]string{"mac", "other"}] != nil || reloaded[rootKey].Epoch != 5 {
+		t.Fatalf("a structural reload did not replace old aliases and removed roots: %+v", reloaded)
+	}
+}

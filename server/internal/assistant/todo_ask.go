@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/boardview"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
@@ -183,13 +184,13 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 					agents = task.Agents
 					for _, option := range w.ask.Options {
 						if target := decisionTerminal(task, option.Label, w.ask.AskedAt); target != nil {
-							a.ResumeTerminal, a.TerminalOption = decisionAskTerminal(*target), option.Label
+							a.ResumeTerminal, a.TerminalOption = boardview.DecisionTerminal(target.MachineID, target.SessionID), option.Label
 							break
 						}
 					}
 					if ref := w.ask.ResumeTerminal; a.ResumeTerminal == nil && ref != nil {
 						if ag, bound := findActiveLinkedAgent(task, ref.MachineID, ref.SessionID); bound && !ag.LinkedAt.After(w.ask.AskedAt) {
-							a.ResumeTerminal = decisionAskTerminal(*ref)
+							a.ResumeTerminal = boardview.DecisionTerminal(ref.MachineID, ref.SessionID)
 						}
 					}
 				}
@@ -223,7 +224,7 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 				a.From, a.Stands, a.Outside = nil, w.ask.OutsideBackground, &assistantwire.TodoDecisionOutside{Kind: outsideKind(&w.ask), Name: w.ask.OutsideSource}
 			}
 			if suggestion := s.askSuggestion(ctx, w.todo, &w.ask, l); suggestion != nil {
-				a.Suggestion = decisionAskSuggestion(*suggestion)
+				a.Suggestion = boardview.DecisionSuggestion(*suggestion)
 			}
 			switch {
 			case !w.ask.Deadline.IsZero() && w.ask.Reversible && w.ask.DueAt.IsZero() && a.Recommend != "" && !w.ask.manualTerminalRecommendation(agents) && !answerBlocked(&w.ask):

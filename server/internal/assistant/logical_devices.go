@@ -42,15 +42,24 @@ func (s *Service) logicalIndex() ([]db.LogicalConversation, map[[2]string]*db.Lo
 	return s.readLogicalIndex(true)
 }
 
-func (s *Service) readLogicalIndex(useLastGood bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+// readLogicalIndex reads the index; coalesce lets soft list/revision invalidations use the TTL snapshot, never structural ones.
+func (s *Service) readLogicalIndex(useLastGood bool, coalesce ...bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return nil, nil, nil
 	}
+	if len(coalesce) > 0 && coalesce[0] {
+		return s.logical.index.ReadCoalesced(useLastGood, st.LogicalConversations, s.logf)
+	}
 	return s.logical.index.Read(useLastGood, st.LogicalConversations, s.logf)
 }
 
-func (s *Service) logicalChanged() { s.logical.index.Invalidate() }
+func (s *Service) logicalChanged() {
+	s.logical.index.Invalidate()
+	if search := s.search.Load(); search != nil {
+		search.ForgetRefusals()
+	}
+}
 
 // logicalIndexCached returns the in-memory logical conversation projection without touching
 // Postgres. Used by transaction-boundary guards (taskCloseWorkSnapshot, ownerResultDelivery)

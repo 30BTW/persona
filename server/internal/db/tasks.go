@@ -144,6 +144,26 @@ func (d *DB) TaskPlansQueuedForTodo(ctx context.Context, todoID string) ([]TaskP
 	return scanTaskPlans(rows)
 }
 
+// TaskPlansQueuedForTodos reads the started plans with a serialized queue for any of these exact execution bindings.
+// A plan is returned once even when several of its tasks match; the caller applies the same one-plan ambiguity rule
+// as TaskPlansQueuedForTodo. No ids: none, without asking.
+func (d *DB) TaskPlansQueuedForTodos(ctx context.Context, todoIDs []string) ([]TaskPlanRow, error) {
+	if len(todoIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans p
+		WHERE p.state = 'started' AND EXISTS (
+			SELECT 1 FROM jsonb_array_elements(
+				CASE WHEN jsonb_typeof(p.tasks) = 'array' THEN p.tasks ELSE '[]'::jsonb END
+			) task
+			WHERE task->>'todo_id' = ANY($1) AND jsonb_typeof(task->'queue') = 'object'
+		) ORDER BY p.updated_at, p.id`, todoIDs)
+	if err != nil {
+		return nil, err
+	}
+	return scanTaskPlans(rows)
+}
+
 // TaskPlansWithOpenWriteScopes reads started plans that declare a scope for an open to-do.
 func (d *DB) TaskPlansWithOpenWriteScopes(ctx context.Context) ([]TaskPlanRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans p

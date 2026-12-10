@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	"github.com/nwverse/persona/server/internal/assistant/todo/roundread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -509,8 +510,10 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 		s.logf("direction tree decision reviews: %v", reviewErr)
 	}
 	states, stateErr := s.readTodoDisplays(ctx, all, now)
-	s.populateTodoReadiness(ctx, all, states, false)
-	s.populateTodoStartWaits(ctx, all, states, now, false)
+	ctx = roundread.With(ctx)
+	queueIDs := todoQueuedPlanIDs(all)
+	s.populateTodoReadiness(ctx, all, states, false, queueIDs)
+	s.populateTodoStartWaits(ctx, all, states, now, false, queueIDs)
 	asks := s.todoAsks(ctx) // once the to-dos are let go: it reads them itself
 	var undone []Todo
 	wantCards := map[string]map[string]bool{}

@@ -375,7 +375,8 @@ func TestNodeEventDelayedOldHistoryHintDoesNotRollBackAndDuplicateHintsCoalesce(
 func TestObserveLogicalSourceEmitsBridgeOnlyOnRotation(t *testing.T) {
 	state := histguard.NewActiveLogicalState("server", "main", "logical:v1", nil, "node-a", "seg-1", "src-v1", 100)
 	var emitted []map[string]any
-	var loads int
+	var loads, changed int
+	onChanged := func() { changed++ }
 	load := func(context.Context) (histguard.ActiveLogicalState, bool) {
 		loads++
 		return state, true
@@ -389,13 +390,13 @@ func TestObserveLogicalSourceEmitsBridgeOnlyOnRotation(t *testing.T) {
 		10,
 		load,
 		func(context.Context) error { return nil },
-		nil,
+		onChanged,
 		func(_ string, payload map[string]any) { emitted = append(emitted, payload) },
 	); err != nil {
 		t.Fatalf("steady-state ObserveLogicalSource: %v", err)
 	}
-	if loads != 0 || len(emitted) != 0 {
-		t.Fatalf("steady-state sweep must not query logical store or emit bridge: loads=%d emitted=%d", loads, len(emitted))
+	if loads != 0 || len(emitted) != 0 || changed != 0 {
+		t.Fatalf("steady-state sweep must not query, invalidate or emit bridge: loads=%d changed=%d emitted=%d", loads, changed, len(emitted))
 	}
 
 	// Real physical history rotation emits one tip-reset bridge event.
@@ -409,13 +410,13 @@ func TestObserveLogicalSourceEmitsBridgeOnlyOnRotation(t *testing.T) {
 			state = histguard.NewActiveLogicalState("server", "main", "logical:v2", nil, "node-a", "seg-1", "src-v2", 100)
 			return nil
 		},
-		nil,
+		onChanged,
 		func(_ string, payload map[string]any) { emitted = append(emitted, payload) },
 	)
 	if err != nil {
 		t.Fatalf("ObserveLogicalSource: %v", err)
 	}
-	if len(emitted) != 1 || emitted[0]["history"] != "logical:v2" || emitted[0]["from_seq"] != 114 || emitted[0]["to_seq"] != 114 {
+	if len(emitted) != 1 || changed != 1 || emitted[0]["history"] != "logical:v2" || emitted[0]["from_seq"] != 114 || emitted[0]["to_seq"] != 114 {
 		t.Fatalf("unexpected bridge payloads: %+v", emitted)
 	}
 
@@ -428,12 +429,12 @@ func TestObserveLogicalSourceEmitsBridgeOnlyOnRotation(t *testing.T) {
 		14,
 		load,
 		func(context.Context) error { return nil },
-		nil,
+		onChanged,
 		func(_ string, payload map[string]any) { emitted = append(emitted, payload) },
 	); err != nil {
 		t.Fatalf("repeat ObserveLogicalSource: %v", err)
 	}
-	if len(emitted) != 1 || loads != loadsBefore {
-		t.Fatalf("expected no duplicate bridge or extra lookup on unchanged history, emitted=%d loads=%d->%d", len(emitted), loadsBefore, loads)
+	if len(emitted) != 1 || loads != loadsBefore || changed != 1 {
+		t.Fatalf("expected no duplicate bridge, lookup or invalidation on unchanged history, emitted=%d changed=%d loads=%d->%d", len(emitted), changed, loadsBefore, loads)
 	}
 }

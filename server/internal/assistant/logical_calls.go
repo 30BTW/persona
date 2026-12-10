@@ -29,6 +29,8 @@ type logicalRefusalError struct {
 func (e *logicalRefusalError) Error() string { return e.rpc.Error() }
 func (e *logicalRefusalError) Unwrap() error { return e.rpc }
 
+func (e *logicalRefusalError) RefusalCode() string { return e.code }
+
 func isLogicalRefusal(err error, code string) bool {
 	var re *logicalRefusalError
 	return errors.As(err, &re) && re.code == code

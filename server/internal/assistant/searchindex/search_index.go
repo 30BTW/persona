@@ -51,6 +51,14 @@ type searchCursor struct {
 	afterSeq int
 }
 
+// searchRefusal is one conversation's deterministic visibility-refusal backoff and log throttle.
+type searchRefusal struct {
+	delay   time.Duration
+	key     string
+	logged  time.Time
+	version int64
+}
+
 // searchPage is a session.items answer read after a seq.
 type searchPage struct {
 	Items          []proto.Item `json:"items"`
@@ -67,6 +75,7 @@ type searchIndex struct {
 	readRev map[searchKey]int64                // each conversation's searchVersion when it was last read through
 	readAt  map[searchKey]time.Time            // when it was last read
 	retry   map[searchKey]time.Time            // a failed read waits until then
+	refusal map[searchKey]searchRefusal        // deterministic refusal backoff and log throttling
 	gone    map[searchKey]time.Time            // since when it has been missing from the list
 	book    conversationhistory.Book[struct{}] // the manager's own past the live list's week (#25046)
 	wake    chan struct{}
@@ -79,9 +88,33 @@ func (x *searchIndex) init() {
 	if x.cursors == nil {
 		x.cursors, x.readRev, x.readAt = map[searchKey]searchCursor{}, map[searchKey]int64{}, map[searchKey]time.Time{}
 		x.retry, x.gone = map[searchKey]time.Time{}, map[searchKey]time.Time{}
+		x.refusal = map[searchKey]searchRefusal{}
 	}
 	if x.wake == nil {
 		x.wake = make(chan struct{}, 1)
+	}
+}
+
+// retryWait applies an existing failure wait. A conversation whose search version changed gets a fresh attempt:
+// a segment may have become readable again, so neither the old refusal backoff nor its log throttle survives.
+// The caller holds x.mu.
+func (x *searchIndex) retryWait(k searchKey, version int64, now time.Time) (time.Duration, bool) {
+	if r, ok := x.refusal[k]; ok && r.version != version {
+		delete(x.refusal, k)
+		delete(x.retry, k)
+	}
+	if at, ok := x.retry[k]; ok && now.Before(at) {
+		return at.Sub(now), true
+	}
+	return 0, false
+}
+
+// forgetRefusals drops deterministic-refusal backoff after a structural logical change. Ordinary transient-failure
+// waits are untouched. The caller holds x.mu.
+func (x *searchIndex) forgetRefusals() {
+	for k := range x.refusal {
+		delete(x.refusal, k)
+		delete(x.retry, k)
 	}
 }
 
@@ -107,6 +140,13 @@ func (c *Component) Wake() {
 	case wake <- struct{}{}:
 	default:
 	}
+}
+
+// ForgetRefusals clears deterministic-refusal backoff after a structural logical clear, unbind or segment change.
+func (c *Component) ForgetRefusals() {
+	c.search.mu.Lock()
+	c.search.forgetRefusals()
+	c.search.mu.Unlock()
 }
 
 // Loop keeps the index current until ctx ends.
@@ -183,7 +223,7 @@ func (c *Component) searchLoad(ctx context.Context, st searchStore) bool {
 	defer c.host.DeletionFence().Unlock()
 	c.search.mu.Lock()
 	defer c.search.mu.Unlock()
-	c.search.cursors, c.search.readRev, c.search.readAt, c.search.retry, c.search.gone = nil, nil, nil, nil, nil
+	c.search.cursors, c.search.readRev, c.search.readAt, c.search.retry, c.search.refusal, c.search.gone = nil, nil, nil, nil, nil, nil
 	c.search.init()
 	for _, r := range rows {
 		if c.host.ConversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
@@ -221,8 +261,8 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		if read && s.search.readRev[k] == searchVersion(c) {
 			continue
 		}
-		if at, ok := s.search.retry[k]; ok && now.Before(at) {
-			next = min(next, at.Sub(now))
+		if wait, blocked := s.search.retryWait(k, searchVersion(c), now); blocked {
+			next = min(next, wait)
 			continue
 		}
 		if c.Status == proto.StatusWorking {
@@ -295,16 +335,39 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		if cur != d.cur {
 			s.search.cursors[k] = cur
 		}
-		if conversationhistory.Missing(err) { // no transcript to read: not again until it changes
-			s.search.cursors[k], s.search.readRev[k] = cur, searchVersion(d.c)
-		} else if err != nil {
-			s.search.retry[k] = time.Now().Add(searchRetryAfter)
-			s.host.Logf("assistant: search index: read a conversation on %s: %v", d.c.MachineID, err)
-		} else {
+		if err == nil {
 			delete(s.search.retry, k)
+			delete(s.search.refusal, k)
 			s.search.readAt[k] = time.Now()
 			if done {
 				s.search.readRev[k] = searchVersion(d.c)
+			}
+		} else {
+			class, refusal := conversationhistory.ClassifyReadFailure(err)
+			switch class {
+			case conversationhistory.ReadFailureMissing: // no transcript: not again until it changes
+				s.search.cursors[k], s.search.readRev[k] = cur, searchVersion(d.c)
+				delete(s.search.retry, k)
+				delete(s.search.refusal, k)
+			case conversationhistory.ReadFailurePermanent:
+				r := s.search.refusal[k]
+				if r.key != refusal {
+					r.key, r.logged, r.delay = refusal, time.Time{}, 0
+				}
+				r.delay = conversationhistory.PermanentReadRetryAfter(r.delay)
+				r.version = searchVersion(d.c)
+				now := time.Now()
+				if conversationhistory.PermanentReadLogDue(r.logged, now) {
+					r.logged = now
+					s.host.Logf("assistant: search index: read a conversation on %s: %v (deterministic refusal; next attempt in %s)",
+						d.c.MachineID, err, r.delay)
+				}
+				s.search.refusal[k] = r
+				s.search.retry[k] = now.Add(r.delay)
+			default: // offline, timeout, moved history and other transient failures keep the ordinary retry
+				delete(s.search.refusal, k)
+				s.search.retry[k] = time.Now().Add(searchRetryAfter)
+				s.host.Logf("assistant: search index: read a conversation on %s: %v", d.c.MachineID, err)
 			}
 		}
 		s.search.mu.Unlock()

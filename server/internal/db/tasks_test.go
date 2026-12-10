@@ -657,6 +657,71 @@ func TestStartedTaskPlansForTodo(t *testing.T) {
 	}
 }
 
+func TestTaskPlansQueuedForTodos(t *testing.T) {
+	database, ctx := open(t), t.Context()
+	prefix := fmt.Sprintf("plan_queue_batch_%d", time.Now().UnixNano())
+	todoA, todoB, todoC := prefix+"_a", prefix+"_b", prefix+"_c"
+	fixtures := []struct {
+		name, state, todo, queue string
+	}{
+		{"a1", "started", todoA, `{"key":"start"}`},
+		{"a2", "started", todoA, `{"key":"retry"}`},
+		{"b1", "started", todoB, `{"key":"start"}`},
+		{"c-null", "started", todoC, `null`},
+		{"c-array", "started", todoC, `[]`},
+		{"a-dismissed", "dismissed", todoA, `{}`},
+		{"other", "started", prefix + "_other", `{}`},
+		{"a-reuse", "started", "", `{}`},
+	}
+	at := time.Now().UTC()
+	for i, f := range fixtures {
+		binding := fmt.Sprintf(`"todo_id":%q`, f.todo)
+		if f.name == "a-reuse" {
+			binding = fmt.Sprintf(`"reuse_todo":%q`, todoA)
+		}
+		tasks := json.RawMessage(fmt.Sprintf(`[{"title":"task","queue":%s,%s}]`, f.queue, binding))
+		id := prefix + "_" + f.name
+		if err := database.CreateTaskPlan(ctx, TaskPlanRow{ID: id, Conversation: prefix, Tasks: tasks, State: f.state,
+			CreatedAt: at.Add(time.Duration(i) * time.Second), UpdatedAt: at.Add(time.Duration(i) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := database.TaskPlansQueuedForTodos(ctx, []string{todoA, todoB, todoC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, row := range rows {
+		got[row.ID] = true
+	}
+	want := map[string]bool{prefix + "_a1": true, prefix + "_a2": true, prefix + "_b1": true}
+	if len(rows) != len(want) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("batch queued plans = %v, want %v", got, want)
+	}
+	for _, id := range []string{todoA, todoB} {
+		single, err := database.TaskPlansQueuedForTodo(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batchForID := 0
+		for _, row := range rows {
+			var tasks []struct {
+				TodoID string `json:"todo_id"`
+				Queue  any    `json:"queue"`
+			}
+			if json.Unmarshal(row.Tasks, &tasks) == nil && len(tasks) > 0 && tasks[0].TodoID == id {
+				batchForID++
+			}
+		}
+		if len(single) != batchForID {
+			t.Fatalf("%s: single=%d batch=%d", id, len(single), batchForID)
+		}
+	}
+	if rows, err := database.TaskPlansQueuedForTodos(ctx, nil); err != nil || len(rows) != 0 {
+		t.Fatalf("empty ids = %+v, %v", rows, err)
+	}
+}
+
 func TestOpenTaskPlans(t *testing.T) {
 	d := open(t)
 	ctx := context.Background()
