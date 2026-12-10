@@ -2910,3 +2910,113 @@ test('concurrent refreshWaiting deduplicates asks without orphaning controllers,
   await pc1
   assert.equal(node.asked.some(a => a.session_id === 'desktop-agy-' + cidC), false, 'refreshWaiting resolved after archive must not create a stale ask')
 })
+
+test('offline transition and externally dropped sessions abort in-flight refreshWaiting queries before ask creation (#28698)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-pending-clear-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cidOffline = 'dddddddd-4444-4444-8444-444444444444'
+  const cidDropped = 'eeeeeeee-5555-4555-8555-555555555555'
+  const cidKeep = 'ffffffff-6666-4666-8666-666666666666'
+  const nowIso = new Date().toISOString()
+  const waitingStep = {
+    status: 'CORTEX_STEP_STATUS_WAITING',
+    requestedInteraction: { runCommand: {} },
+    runCommand: { commandLine: 'ls' },
+  }
+  const doneStep = { status: 'CORTEX_STEP_STATUS_DONE' }
+  const deferred = () => {
+    let resolve
+    const promise = new Promise(r => { resolve = r })
+    return { promise, resolve }
+  }
+  const node = await startFakeNode(t)
+  node.resolve = () => new Promise(() => {})
+
+  let online = true
+  let sessionMode = { [cidOffline]: 'running' }
+  let gateSteps = { [cidOffline]: true, [cidDropped]: false, [cidKeep]: false }
+  const gates = { [cidOffline]: [], [cidDropped]: [], [cidKeep]: [] }
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    hubCacheMs: 0,
+    refreshMs: 0,
+    workingPollMs: 0,
+    pollMs: 0,
+    discover: async () => (online ? {} : null),
+    conversationCall: async (_, method) => {
+      if (method === 'ListConversations') {
+        return {
+          conversations: Object.entries(sessionMode).map(([id, mode]) => ({
+            id,
+            state: { runState: mode === 'running' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso, summary: id },
+          })),
+        }
+      }
+      return {}
+    },
+    call: async (_, method, body) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: Object.fromEntries(Object.entries(sessionMode).map(([id, mode]) => [id, {
+            trajectoryId: id,
+            status: mode === 'running' ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+            lastModifiedTime: nowIso,
+            stepCount: 1,
+          }])),
+        }
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        if (gateSteps[body.cascadeId]) {
+          const g = deferred()
+          gates[body.cascadeId].push(g)
+          return await g.promise
+        }
+        return { steps: [doneStep] }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+
+  // 1. Desktop goes offline while refreshWaiting for cidOffline is in flight (before waitingAsks has cidOffline),
+  //    then returns online with cidOffline now IDLE (so the new pass skips GetCascadeTrajectorySteps and lists cidOffline).
+  //    When the stale pre-offline GetCascadeTrajectorySteps resolves, it must NOT emit a phantom ask.
+  await runtime.start()
+  await node.ready
+  await waitUntil('pre-offline refreshWaiting in flight for cidOffline', () => gates[cidOffline].length === 1)
+  online = false
+  node.peer.close()
+  await waitUntil('offline pass pushed empty sessions', () => node.hellos >= 2 && Array.isArray(node.last('runtime.sessions')?.sessions) && node.last('runtime.sessions').sessions.length === 0)
+  online = true
+  sessionMode = { [cidOffline]: 'idle' }
+  gateSteps[cidOffline] = false
+  node.peer.close()
+  await waitUntil('post-recovery idle session listed', () => node.hellos >= 3 && node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + cidOffline))
+  gates[cidOffline][0].resolve({ steps: [waitingStep] })
+  // Round-trip over the same socket so any phantom interaction.create queued before this response arrives at node.asked.
+  await node.peer.call('session.rename', { session_id: 'desktop-agy-' + cidOffline, title: '' })
+  assert.equal(node.asked.some(a => a.session_id === 'desktop-agy-' + cidOffline), false, 'pre-offline refreshWaiting must be aborted on offline transition and not emit a phantom ask')
+
+  // 2. cidDropped is active and refreshWaiting is in flight (before waitingAsks has cidDropped).
+  //    cidDropped disappears from Desktop (externally archived/deleted) on the next pass, then reappears IDLE
+  //    on a later pass (or while cidKeep stays listed). Resolving the stale pre-removal flight must NOT emit a phantom ask.
+  sessionMode = { [cidDropped]: 'running', [cidKeep]: 'running' }
+  gateSteps = { [cidOffline]: false, [cidDropped]: true, [cidKeep]: false }
+  node.peer.close()
+  await waitUntil('refreshWaiting in flight for cidDropped', () => node.hellos >= 4 && gates[cidDropped].length === 1)
+  sessionMode = { [cidKeep]: 'running' }
+  node.peer.close()
+  await waitUntil('removal pass listed only cidKeep', () => {
+    if (node.hellos < 5) return false
+    const sessions = node.last('runtime.sessions')?.sessions ?? []
+    return sessions.length === 1 && sessions[0].session_id === 'desktop-agy-' + cidKeep
+  })
+  sessionMode = { [cidDropped]: 'idle', [cidKeep]: 'running' }
+  gateSteps[cidDropped] = false
+  node.peer.close()
+  await waitUntil('cidDropped re-listed as idle', () => node.hellos >= 6 && node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + cidDropped))
+  gates[cidDropped][0].resolve({ steps: [waitingStep] })
+  await node.peer.call('session.rename', { session_id: 'desktop-agy-' + cidKeep, title: '' })
+  assert.equal(node.asked.some(a => a.session_id === 'desktop-agy-' + cidDropped), false, 'refreshWaiting for externally dropped session must be aborted and not emit a phantom ask')
+})
