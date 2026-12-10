@@ -537,6 +537,15 @@ limit also cut off that log (#8962, fixed by #8968).
   `panic:`, and count a test the PR renamed by its old and new names. A test that fails only with the patch and is
   already known to be flaky counts as unrelated only when its failure rate, run alone many times on each side, matches.
 
+## A package-level name in a test file hides a removed one from `go vet` and `go test` (2026-12-10, #28466, #28537)
+
+#28466 turned the hub's `const devicesOwner` into the method `(*Hub).devicesOwner()` and kept the old name for its tests
+as a package-level `const devicesOwner` in `devices_link_test.go`. Eight references in non-test files still used the
+constant. `go vet` and `go test` compile a package together with its test files, so they resolved it and passed;
+`go build ./...`, which compiles the non-test files alone, failed with `undefined: devicesOwner`, and `main` did not
+build until #28537. When a rename keeps the old name in a test file, run `go build ./...` too, or give the test's name
+a spelling the non-test code cannot use by accident (`testDevicesOwner`).
+
 ## A capability test over a shared fake breaks when the fake gains the method (2026-12-09, #27100)
 
 Code that offers a feature only on a store with an optional method (`b.h.Store().(revisionedSettings)`) is tested
