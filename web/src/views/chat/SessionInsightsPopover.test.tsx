@@ -453,4 +453,126 @@ describe("ContextMeter + lazy SessionInsightsPopover", () => {
     );
     expect(document.querySelector("[data-insights-ttft]")?.textContent).toBe("0 ms");
   });
+
+  it("widens to 440px on desktop, pins Compact context in the top header before scrollable metrics, and optimizes grids", async () => {
+    const prevWidth = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
+    try {
+      let h = emptyRateHistory();
+      h = recordTokens(h, { turn: "t1", tokens: 40, at: 1000, now: 1000 });
+      h = recordTokens(h, { turn: "t1", tokens: 100, at: 3000, now: 3000 });
+      h = recordTokens(h, { turn: "t1", tokens: 220, at: 5000, now: 5000 });
+      h = recordTokens(h, { turn: "t1", tokens: 340, at: 7000, now: 7000 });
+
+      const anchor = { current: host };
+      await mount(
+        <SessionInsightsPopover
+          anchor={anchor}
+          session={baseSession}
+          items={sampleItems}
+          onCompact={vi.fn()}
+          rateHistory={h}
+          ttftMs={420}
+          onClose={() => {}}
+        />,
+      );
+
+      const dialog = document.querySelector<HTMLElement>("[data-session-insights]")!;
+      const header = dialog.querySelector<HTMLElement>("[data-insights-header]")!;
+      const body = dialog.querySelector<HTMLElement>("[data-insights-body]")!;
+      const compactBtn = dialog.querySelector<HTMLButtonElement>("[data-insights-compact]")!;
+
+      expect(dialog.style.width).toBe("440px");
+      expect(dialog.className).toContain("flex-col");
+      expect(header.className).toContain("shrink-0");
+      expect(body.className).toContain("overflow-y-auto");
+      expect(header.contains(compactBtn)).toBe(true);
+      expect(body.contains(compactBtn)).toBe(false);
+      expect(compactBtn.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      // 4 token tiles use a 4-column row on wide desktop cards
+      const tokenGrid = dialog.querySelector("[data-insights-tokens] dl")!;
+      expect(tokenGrid.className).toContain("grid-cols-4");
+
+      // 5 performance metrics split 2 (span 3) + 3 (span 2) on a 6-track grid with no orphan cell
+      const perfGrid = dialog.querySelector<HTMLElement>("[data-insights-performance] dl")!;
+      expect(perfGrid.style.gridTemplateColumns).toBe("repeat(6, minmax(0, 1fr))");
+      expect(perfGrid.children).toHaveLength(5);
+
+      // 3 streaming performance metrics (no duration or ttft) use a single 3-column row
+      await mount(
+        <SessionInsightsPopover
+          anchor={anchor}
+          session={baseSession}
+          items={[]}
+          onCompact={vi.fn()}
+          rateHistory={h}
+          onClose={() => {}}
+        />,
+      );
+      const threePerfGrid = document.querySelector<HTMLElement>("[data-insights-performance] dl")!;
+      expect(threePerfGrid.className).toContain("grid-cols-3");
+      expect(threePerfGrid.children).toHaveLength(3);
+    } finally {
+      if (prevWidth) Object.defineProperty(document.documentElement, "clientWidth", prevWidth);
+      else delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+    }
+  });
+
+  it("clamps popover width to narrow viewports and keeps Compact context pinned at the top without orphan grid cells", async () => {
+    const prevWidth = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 360 });
+    try {
+      let h = emptyRateHistory();
+      h = recordTokens(h, { turn: "t1", tokens: 40, at: 1000, now: 1000 });
+      h = recordTokens(h, { turn: "t1", tokens: 100, at: 3000, now: 3000 });
+      h = recordTokens(h, { turn: "t1", tokens: 220, at: 5000, now: 5000 });
+      h = recordTokens(h, { turn: "t1", tokens: 340, at: 7000, now: 7000 });
+
+      const anchor = { current: host };
+      await mount(
+        <SessionInsightsPopover
+          anchor={anchor}
+          session={baseSession}
+          items={sampleItems}
+          onCompact={vi.fn()}
+          rateHistory={h}
+          onClose={() => {}}
+        />,
+      );
+
+      const dialog = document.querySelector<HTMLElement>("[data-session-insights]")!;
+      const header = dialog.querySelector<HTMLElement>("[data-insights-header]")!;
+      const body = dialog.querySelector<HTMLElement>("[data-insights-body]")!;
+      const compactBtn = dialog.querySelector<HTMLButtonElement>("[data-insights-compact]")!;
+
+      // 360px viewport minus 16px margin = 344px
+      expect(dialog.style.width).toBe("344px");
+      expect(header.contains(compactBtn)).toBe(true);
+      expect(body.contains(compactBtn)).toBe(false);
+      expect(compactBtn.className).toContain("w-full");
+
+      // Narrow cards keep 2-column token grid so labels never squish
+      const tokenGrid = dialog.querySelector("[data-insights-tokens] dl")!;
+      expect(tokenGrid.className).toContain("grid-cols-2");
+
+      // 3 performance metrics on a narrow card span the odd card full width instead of leaving a half-row orphan
+      await mount(
+        <SessionInsightsPopover
+          anchor={anchor}
+          session={baseSession}
+          items={[]}
+          onCompact={vi.fn()}
+          rateHistory={h}
+          onClose={() => {}}
+        />,
+      );
+      const narrowPerfGrid = document.querySelector<HTMLElement>("[data-insights-performance] dl")!;
+      expect(narrowPerfGrid.className).toContain("grid-cols-2");
+      expect(narrowPerfGrid.children[2].className).toContain("col-span-2");
+    } finally {
+      if (prevWidth) Object.defineProperty(document.documentElement, "clientWidth", prevWidth);
+      else delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+    }
+  });
 });
