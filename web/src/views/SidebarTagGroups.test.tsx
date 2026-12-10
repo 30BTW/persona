@@ -423,26 +423,30 @@ describe("Sidebar collapsible pinned tag groups", () => {
       conv("u4", "Visible Recent 4", { updated_at: "2026-12-01T10:13:00Z" }),
       conv("u5", "Visible Recent 5", { updated_at: "2026-12-01T10:12:00Z" }),
       // Truncated beyond recentCount and not in any pinned tag group -> never drawn in sidebar.
-      conv("u6", "Hidden Ungrouped", { state: "unread", status: "done", updated_at: "2026-12-01T10:11:00Z" }),
+      conv("u6", "Hidden Ungrouped", { updated_at: "2026-12-01T10:11:00Z" }),
+      // Beyond recentCount too, but unread -> drawn under Recent all the same (#28535), so counted.
+      conv("u7", "Unread Ungrouped", { state: "unread", status: "done", updated_at: "2026-12-01T10:10:00Z" }),
       // Older than recentCount, but rendered inside the pinned "trip" group -> must stay counted.
       conv("c-old-trip", "Older Pinned Trip", { tags: ["trip"], updated_at: "2026-12-01T10:01:00Z" }),
     ];
     plansBody = {
       pVisibleRecent: { id: "pVisibleRecent", conversation: "u1", state: "open", created_at: AT, tasks: [] },
       pHiddenUngrouped: { id: "pHiddenUngrouped", conversation: "u6", state: "open", created_at: AT, tasks: [] },
+      pUnreadUngrouped: { id: "pUnreadUngrouped", conversation: "u7", state: "open", created_at: AT, tasks: [] },
       pOldPinnedTag: { id: "pOldPinnedTag", conversation: "c-old-trip", state: "open", created_at: AT, tasks: [] },
     };
     await renderSidebar();
 
     expect(host.querySelector('a[href="/persona/u6"]')).toBeNull();
     expect(host.querySelector('a[href="/persona/u1"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/persona/u7"]')).not.toBeNull();
     expect(host.querySelector('a[href="/persona/c-old-trip"]')).not.toBeNull();
 
-    // Header must count u1 (visible Recent) + c-old-trip (drawn in pinned group) = 2, excluding hidden u6.
+    // Header must count u1 and u7 (visible Recent) + c-old-trip (drawn in pinned group) = 3, excluding hidden u6.
     const headerTally = () => host.querySelector<HTMLElement>("[data-sidebar-rows] [data-direction-counts]")?.textContent ?? "";
-    expect(headerTally()).toBe(t("sidebar.leader_needs_you", { count: 2 }));
+    expect(headerTally()).toBe(t("sidebar.leader_needs_you", { count: 3 }));
 
-    // Folding Recent hides u1 -> header drops to 1 (c-old-trip only).
+    // Folding Recent hides u1 and u7 -> header drops to 1 (c-old-trip only).
     const recentToggle = [...host.querySelectorAll<HTMLButtonElement>('[role="heading"] button')].find((b) => b.textContent?.includes(t("sidebar.recent_chats")))!;
     act(() => recentToggle.click());
     await flush();

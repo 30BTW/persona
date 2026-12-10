@@ -30,7 +30,7 @@ import { AGENT_FILTERS, agentFilter, applyFilter, arrangeSpaces, extendKept, fil
 import type { AgentDimensionFilters, AgentFacetCounts } from "../lib/agent-chatlist-filter";
 import { DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters, pagedFilterOf, setAgentListFilters, useAgentListFilters } from "../lib/agent-list-filters";
 import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost, chatListParts, filterChipsShown, type AgentFilterMenuControl, useAgentFilterMenu } from "./agents/AgentFilterEntry";
-import { agentGrouping, AGENT_GROUPINGS, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../lib/agent-groups";
+import { agentGrouping, AGENT_GROUPINGS, awaitsReply, HIGHLIGHTS_GROUPING, type AgentGrouping, type AgentMutes, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../lib/agent-groups";
 import { onCredentialChange } from "../lib/api";
 import { isMuted } from "../lib/session-actions";
 import { engineName } from "../lib/engine-names";
@@ -41,7 +41,7 @@ import { useWorkspaceCatalog } from "../lib/workspace-catalog";
 import { buildMachineTree, machineSessionOrder, machineSessionPresentation, type HerdrMachine } from "../lib/herdr-tree";
 import { selectSidebarMachines } from "../lib/sidebar-machines";
 import { machineWithHub } from "../lib/mesh";
-import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "../lib/format";
+import { activityOf, backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "../lib/format";
 import { cardState } from "../lib/card-focus";
 import { agentKey, isSpacePinned, pinnedSessions } from "../lib/pins";
 import { firstAndCurrent } from "../lib/persona-nav";
@@ -49,7 +49,7 @@ import { isAside, recentConversations } from "../lib/conversation-origins";
 import { availableConversation } from "../lib/conversation-deleted";
 import { conversationGroups, groupConversations, groupOf, groupsSupported, moveGroupTo, usePendingTags, withPendingTags } from "../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { useRecentCount } from "../lib/sidebar-recent";
+import { ALWAYS_SHOWN_CAP, type AlwaysKind, planRecent, type RecentPlan, useRecentCount } from "../lib/sidebar-recent";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { countsLabel, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
 import { resolveSidebarDirections, sidebarConversations, SidebarDirectionsSection, SidebarMainChatTasks, type SidebarDirectionEntry } from "./SidebarDirections";
@@ -194,6 +194,26 @@ function useReleaseSeenOnScope(machineKey: string, assistantId: string, onChange
 }
 
 const NO_CONVERSATIONS: Session[] = [];
+// Recent's chats that take none of its count's places (#28535), by kind: 等你回复, a question or an approval waiting on
+// you (Needs you) or a reply that asked you something you have not answered (Awaiting your reply), which is what needs a
+// hand and so gets a subgroup of its own above Recent; one at work (its row's arc); one holding a reply nobody has read
+// (its row's Unread dot). Just finished's plain dot stays an ordinary chat. The rows are the store's, which the seen
+// outbox already holds seen (lib/store.ts).
+const alwaysKind = (c: Session, mutes: AgentMutes): AlwaysKind | undefined => {
+  const st = activityOf(c);
+  if (st === "needs_you" || awaitsReply(c, mutes)) return "waiting";
+  if (st === "working") return "running";
+  if (unreadShown(c)) return "unread";
+};
+const NO_PLAN: RecentPlan<Session> = { waiting: NO_CONVERSATIONS, recent: NO_CONVERSATIONS, folded: { waiting: 0, running: 0, unread: 0 }, foldAt: null };
+/** The fold row's words: how many the cap folds away, and of which kinds. */
+function foldedLabel(folded: Record<AlwaysKind, number>): string {
+  const kinds = (["waiting", "running", "unread"] as const).filter((k) => folded[k] > 0);
+  const count = kinds.reduce((n, k) => n + folded[k], 0);
+  if (kinds.length === 1) return t(`sidebar.more_always_${kinds[0]}`, { count });
+  const parts = kinds.map((k) => t(`sidebar.always_part_${k}`, { count: folded[k] })).join(t("sidebar.always_part_separator"));
+  return t("sidebar.more_always_mixed", { count, parts });
+}
 type SidebarGrouping = AgentGrouping | typeof CODE_PROJECTS_GROUPING | "pending";
 type ChooseSidebarGrouping = (g: SidebarGrouping) => void;
 const CODE_PROJECTS_GROUPING_ITEM = {
@@ -308,9 +328,10 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     if (chat) void groupWrites().then((m) => m.moveToGroup(chat, group));
   };
   const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats, canGroup ? moveToGroup : undefined);
-  // the newest few (the setting's count); the rest are one click away under All chats, with its count: no Show more
-  // row repeating what that row says. When pinned tag groups are on, pinned-tag chats render in their groups while
-  // ungrouped chats stay capped to recentCount, so header counts only see rows actually drawn in the sidebar.
+  // the newest few (the setting's count), and every chat at work or unread wherever it sits, which takes none of those
+  // places (#28535); the rest are one click away under All chats, with its count: no Show more row repeating what that
+  // row says. When pinned tag groups are on, pinned-tag chats render in their groups while ungrouped chats stay capped
+  // to recentCount, so header counts only see rows actually drawn in the sidebar.
   const { groups: pinnedTagGroups, ungrouped: ungroupedChats } = useMemo(
     () => groupConversations(shownChats, groupList),
     [shownChats, groupList],
@@ -327,15 +348,25 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const lensInSidebar = !agentsPageInDrawer;
   const codeProjectsSelected = codeProjectsLabs && codeProjectsView && lensInSidebar;
   const codeProjects = codeProjectsSelected && !chatList;
-  const topRecent = useMemo(() => codeProjects ? NO_CONVERSATIONS : ungroupedChats.slice(0, recentCount), [codeProjects, ungroupedChats, recentCount]);
+  const mutes = useStore((s) => s.mutes);
+  // the chats past the cap, shown after a click on the row that folds them (this page only)
+  const [alwaysOpen, setAlwaysOpen] = useState(false);
+  const plan = useMemo(
+    () => codeProjects ? NO_PLAN : planRecent(ungroupedChats, recentCount, ALWAYS_SHOWN_CAP, (c) => alwaysKind(c, mutes), alwaysOpen),
+    [codeProjects, ungroupedChats, recentCount, mutes, alwaysOpen],
+  );
+  if (alwaysOpen && !plan.foldAt) setAlwaysOpen(false);
+  const waitingChats = plan.waiting;
+  const topRecent = plan.recent;
   const activeChatId = activeKey.startsWith("j:") && activeKey !== "j:new" ? activeKey.slice(2) : undefined;
   const activeInDirections = directions.some((d) => d.id === activeChatId);
   const activeInTags = pinnedTagGroups.some((g) => g.items.some((c) => c.session_id === activeChatId));
   const activeInRecent = topRecent.some((c) => c.session_id === activeChatId);
+  const activeInWaiting = waitingChats.some((c) => c.session_id === activeChatId);
   // Code projects draws the complete ungrouped list, with its active row held even in a windowed group.
   const activeInProjects = codeProjects && ungroupedChats.some((c) => c.session_id === activeChatId);
   const activeOffWindow = useStore(() => {
-    if (!activeChatId || activeChatId === assistant?.main || activeInDirections || activeInTags || activeInRecent || activeInProjects) return;
+    if (!activeChatId || activeChatId === assistant?.main || activeInDirections || activeInTags || activeInWaiting || activeInRecent || activeInProjects) return;
     const listed = conversationOf(activeChatId);
     if (listed) return listed;
     const mid = (route.name === "persona" && route.mid) || assistantMachine;
@@ -346,7 +377,10 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const recent = activeOffWindow ? [activeOffWindow, ...topRecent] : topRecent;
   const activeOffWindowId = activeOffWindow?.session_id;
   const holdsRecent = activeOffWindow ? activeKey : activeInRecent;
-  const hasSubgroups = directions.length > 0 || hasPinnedTags;
+  // Pinned directions and tag groups set the section a level in, as they always have. 等你回复 only adds its subheading
+  // and Recent's (#28535): its rows and Recent's start where a flat list's do, so a narrow sidebar keeps the titles' room.
+  const indented = directions.length > 0 || hasPinnedTags;
+  const hasSubgroups = indented || waitingChats.length > 0;
   const hasRecentGroup = hasSubgroups && (!codeProjects || Boolean(activeOffWindow));
   const [agentBrowser, setAgentBrowser] = useState(false);
   const showPending = workBrowserReady && (!agentBrowser || !codeProjectsLabs || agentsPageInDrawer) && !codeProjectsSelected;
@@ -385,8 +419,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const [personaFolded, togglePersona] = useFolded("persona", false, {
     holds: revealKey === "history"
       || revealKey === "j:new"
-      || activeInDirections || activeInTags || holdsRecent
-      || (locate.request !== null && (directions.some((d) => revealKey === `j:${d.id}`) || pinnedTagGroups.some((g) => g.items.some((c) => revealKey === `j:${c.session_id}`)) || recent.some((c) => revealKey === `j:${c.session_id}`))),
+      || activeInDirections || activeInTags || activeInWaiting || holdsRecent
+      || (locate.request !== null && (directions.some((d) => revealKey === `j:${d.id}`) || pinnedTagGroups.some((g) => g.items.some((c) => revealKey === `j:${c.session_id}`)) || waitingChats.some((c) => revealKey === `j:${c.session_id}`) || recent.some((c) => revealKey === `j:${c.session_id}`))),
     locateGen: locate.locateGen,
   });
   // Recent reveals the current conversation or history without replacing the user's saved fold preference.
@@ -401,9 +435,10 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const unreadPinned = directions.filter((d) => d.conversation !== undefined && unreadShown(d.conversation)).length;
   const unreadPinnedTags = pinnedTagGroups.reduce((n, g) => n + g.items.filter(unreadShown).length, 0);
   const unreadRecent = recent.filter(unreadShown).length;
-  const unreadDrawn = unreadPinned + unreadPinnedTags + unreadRecent;
+  const unreadDrawn = unreadPinned + unreadPinnedTags + waitingChats.filter(unreadShown).length + unreadRecent;
   const visibleChatIds = [
     ...pinnedTagGroups.flatMap((g) => (isTagGroupFolded(g.tag) ? [] : g.items.map((c) => c.session_id))),
+    ...waitingChats.map((c) => c.session_id),
     ...(hasRecentGroup && recentFolded ? [] : recent.map((c) => c.session_id)),
   ];
   const leaderTotal = visibleSectionCounts(counts, directions.map((d) => d.id), visibleChatIds);
@@ -451,6 +486,12 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager, undefined, temporary && c.machine_id !== assistantMachine)} go={go} label={conversationTitle(c)} arrangeId={temporary ? undefined : c.session_id} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />;
   };
 
+  // 等你回复's rows: where they are drawn follows their state, so a press and hold does not move them (no arrangeId)
+  const waitingRow = (c: Session) => {
+    const hint = directionHint(counts.get(c.session_id), t) || undefined;
+    return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />;
+  };
+
   const historyRoute: Route = { name: "history" };
   const allChatsCount = unarchived > 0 && <GroupCount n={unarchived} label={t("sidebar.unarchived_chat_count", { count: unarchived })} className="ml-auto shrink-0" />;
   const allChatsFooter = (
@@ -468,9 +509,19 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       {allChatsCount}
     </SidebarFooterLink>
   );
+  // the cap's row (#28535): what it folds away, by kind; open, Show less in the same place. It looks like View all
+  // chats below it (SidebarFooterLink): the words, then a chevron, which turns around while the rest is shown; the
+  // whole row is the button, 44 px tall under a finger.
+  const alwaysFold = plan.foldAt && (
+    <button type="button" data-always-fold aria-expanded={alwaysOpen} onClick={() => setAlwaysOpen((open) => !open)} className="relative z-10 flex w-full sidebar-row items-center gap-1 rounded-row px-2 text-left text-label font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11">
+      <span className="min-w-0">{alwaysOpen ? t("sidebar.show_less") : foldedLabel(plan.folded)}</span>
+      <Icon name="chevronRight" size={11} stroke={2.2} className={cx("shrink-0 transition-transform motion-reduce:transition-none", alwaysOpen && "rotate-180")} />
+    </button>
+  );
   const recentContent = (
     <>
       {recent.map(recentRow)}
+      {plan.foldAt === "recent" && alwaysFold}
       {allChatsFooter}
     </>
   );
@@ -592,8 +643,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               </>
             }
           >
-            {/* A flat list starts at the title's edge. Pinned directions, tags and Recent sit a level in. */}
-            <div className={hasSubgroups ? "sidebar-indent" : undefined}>
+            {/* A flat list starts at the title's edge. Pinned directions, tags and Recent sit a level in; 等你回复 alone moves nothing in. */}
+            <div className={indented ? "sidebar-indent" : undefined}>
               <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} onReorder={onReorderDirections} />
               <div {...arrange}>
                 {hasPinnedTags ? (
@@ -611,6 +662,15 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                     />
                   </Suspense>
                 ) : null}
+                {waitingChats.length > 0 && (
+                  <div data-waiting-chats>
+                    <SubHeading label={t("sidebar.waiting_chats")} />
+                    <div className={indented ? "sidebar-indent" : undefined}>
+                      {waitingChats.map(waitingRow)}
+                      {plan.foldAt === "waiting" && alwaysFold}
+                    </div>
+                  </div>
+                )}
                 {hasRecentGroup ? (
                   <>
                     <div data-arrange-group-head={hasPinnedTags && canGroup ? "" : undefined} className="rounded-control">
@@ -623,7 +683,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                       />
                     </div>
                     <Collapse open={!recentFolded} sidebarFold>
-                      <div className="sidebar-indent" inert={recentFolded || undefined} data-arrange-group="">
+                      <div className={indented ? "sidebar-indent" : undefined} inert={recentFolded || undefined} data-arrange-group="">
                         {recentContent}
                       </div>
                     </Collapse>
