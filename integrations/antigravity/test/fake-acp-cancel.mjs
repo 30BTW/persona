@@ -230,7 +230,7 @@ function onAnswer(msg) {
   }
 }
 
-record({ started: process.pid })
+record({ started: process.pid, argv: process.argv.slice(2), wrapped: process.env.PERSONA_ACP_WRAPPER === 'fixture' })
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
 rl.on('line', (line) => {
   if (!line.trim()) return

@@ -728,6 +728,14 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				modeParams["channel"] = ch
 			}
 		}
+		if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && !isInbox && !isGuest {
+			cwd := n.runtimeAssistantCwd(p.SessionID, "", st)
+			profile, err := n.runtimeWriteBoundary(ctx, h, cwd, true)
+			if err != nil {
+				return nil, err, true
+			}
+			profile.apply(modeParams, h)
+		}
 		if isInbox {
 			cwd := n.runtimeAssistantCwd(p.SessionID, "", st)
 			modeToken := randHex(16)

@@ -97,6 +97,8 @@ type assistantProc struct {
 	// personaMCPOnly is fixed at a Claude or Codex process start. A warm spare must still match
 	// the hub's current capability before it becomes a new conversation.
 	personaMCPOnly bool
+	// writeLaunchPolicy is immutable for the process, like its registered hooks and sandbox.
+	writeLaunchPolicy proto.AssistantWriteBoundary
 	// categories is the (PERSONA_CATEGORIES value, known) state this process started with (categories_env.go).
 	// Set at start, never changed: when processCategories differs, an idle process restarts and a stale spare is rejected.
 	categories sessionCategoriesState
@@ -1058,6 +1060,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		ctx = withRuntimeOrchestrator(ctx, execution.Orchestrator)
 		ctx = withRuntimeInterject(ctx, interject)
+		ctx = context.WithValue(ctx, runtimeMainConversationKey{}, isMain && guest == nil)
 		superviseRoundFrom(ctx).set(roundKept, roundWhyUnsupported) // a runtime keeps its own context (assistant_round.go)
 		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, callerModeExplicit, origin, originKnown, selected, previousStopAt, execution.Model, eff, policy, style)
 	}
@@ -1425,11 +1428,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale {
 		execution = pinExternalExecution(p, launcher, execution)
 	}
-	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !n.toolSearchStale(p) {
+	writePolicyStale := p != nil && (p.agent == "claude" || p.agent == "codex") && !p.writeLaunchPolicy.Equal(n.assistantWriteLaunchPolicy(ctx, execution))
+	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
 		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
 	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution) || n.tuiEffortStale(p, execution))
-	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || instructionsStale || otherTools || n.toolSearchStale(p) || categoriesStale) {
+	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || instructionsStale || otherTools || n.toolSearchStale(p) || categoriesStale || writePolicyStale) {
 		// What makes it stale, read before anything below stops it: logged only if it is replaced.
 		var stale restartWhy
 		stale.when(!p.alive(), "dead")
@@ -1439,6 +1443,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		stale.when(otherTools, "tools")
 		stale.when(n.toolSearchStale(p), "tool_search")
 		stale.when(categoriesStale, "categories")
+		stale.when(writePolicyStale, "write_boundary")
 		stale.when(restartForRecovery, "recovery")
 		if !restartForRecovery {
 			p.refreshIdleCodexTasks(ctx, p.agent == "codex")
@@ -1472,7 +1477,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			// The old built-in policy must also survive compactions and accepted or queued input that has not started a turn.
 			active = p.workingLocked()
 		}
-		if categoriesStale {
+		if categoriesStale || writePolicyStale {
 			// Do not interrupt active compactions or accepted/queued input when recycling for PERSONA_CATEGORIES.
 			active = p.workingLocked()
 		}
@@ -1522,6 +1527,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		// Recovery owns the hold on its failed turn. A role change still waits for pending asks on that process.
 		if active && p.alive() && (!restartForRecovery || roleChanged && pendingAsks) {
+			if writePolicyStale {
+				return "", errors.New(i18n.T(i18n.From(ctx), "node-write-boundary.profile_busy"))
+			}
 			if originChanged {
 				// Unlike a model switch, an origin change cannot queue onto the old process: its built-in tools are the
 				// security boundary. Keep the old work intact and let the manager retry once the process is idle.

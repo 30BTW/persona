@@ -420,6 +420,10 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		return nil, err
 	}
 	guest := isGuest // a guest, a meeting's room too (assistant_guest.go)
+	var writePolicy proto.AssistantWriteBoundary
+	if !guest {
+		writePolicy = n.assistantWriteLaunchPolicy(startCtx, execution)
+	}
 	execution.ConfigDir, err = n.assistantProfileSelection(context.Background(), id, launcher, execution.ConfigDir, resume)
 	if err != nil {
 		return nil, err
@@ -498,6 +502,12 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 			return nil, settingsErr
 		}
 		args = append(args, guestSettingArgs()...)
+	}
+	if !writePolicy.IsZero() {
+		settings, settingsErr = n.claudeWriteBoundarySettings(cwd, settings)
+		if settingsErr != nil {
+			return nil, settingsErr
+		}
 	}
 	if settings != "" {
 		args = append(args, "--settings", settings)
@@ -616,6 +626,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// both commands, and runs the print-mode one when the interactive one does not start. Not for an external
 	// launcher, whose adapter is the command.
 	var tui bool
+	if !writePolicy.IsZero() {
+		env = append(withoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"}), "PERSONA_MAIN_WRITE_BOUNDARY=1")
+	}
 	var tuiNote, tuiMode, tuiEffort string
 	var tuiLine []byte
 	if proto.IsExternalLauncher(launcher) {
@@ -634,6 +647,10 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 			cmd, tuiLine = n.assistantTUICommand(tuiSpec{Session: id, Cwd: cwd, Resume: resume, AcceptBypass: tuiMode == proto.ModeBypass,
 				ConfigDirs: slices.Compact(append([]string{envValue(env, "CLAUDE_CONFIG_DIR")}, n.claudeConfigDirs()...))}, interactive, printCmd)
 		}
+	}
+	cmd, err = n.confineClaudeStart(writePolicy, cwd, cmd)
+	if err != nil {
+		return nil, err
 	}
 	cmd.SysProcAttr = osproc.GroupAttr() // so stop() can kill the whole group
 	msysCmdLine(cmd)
@@ -672,8 +689,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
 		instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
-		mcpRevision: mounts.Revision,
-		round:       round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, tuiNote: tuiNote,
+		writeLaunchPolicy: writePolicy,
+		mcpRevision:       mounts.Revision,
+		round:             round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, tuiNote: tuiNote,
 		pidStart: assistantPIDStart(cmd)}
 	startedCacheProxy = true
 	if cacheProxy != nil {

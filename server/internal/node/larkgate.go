@@ -13,6 +13,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -156,7 +157,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	// conversation (bypass already excludes spaces, remote runtimes and guests) what would raise a card is let through,
 	// with bypass grants for parsed proxied calls. Refusals stay: deny rules, secret and credential denials, Inbox
 	// limits, custom deny/confirm rules, and requests the gate cannot bind (proxied writes inside scripts, unknown queries).
-	autoApprove := bypass && origin != originInbox
+	writeBoundary := n.writeBoundaryBash(cfg, session, cwd, command)
+	writeRestricted := writeBoundary.Action() == writeboundary.Confirm || writeBoundary.Action() == writeboundary.Deny
+	autoApprove := bypass && origin != originInbox && !writeRestricted
 	downloadOpts := larkDownloadOpts{
 		remote:      remote,
 		relaxedPath: effectivePolicy.AllowLocalDownloadPaths && !remote && !inSpace && origin != originInbox && !guest,
@@ -248,7 +251,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			}, nil
 		case gv.tier == tier0ReadOnly && gv.decision == "allow" &&
 			!customRuleTightens() &&
-			bypass && !confirmWrites && !guest && origin != originInbox &&
+			bypass && !writeRestricted && !confirmWrites && !guest && origin != originInbox &&
 			v.deny == "" && (len(v.unread) > 0 || len(v.calls) > 0):
 			return larkCheckOutcome{
 				decision:   "allow",
@@ -257,7 +260,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			}, nil
 		case gv.tier == tier1Reversible && gv.decision == "allow" &&
 			!customRuleTightens() &&
-			!confirmWrites && !guest && origin != originInbox &&
+			!writeRestricted && !confirmWrites && !guest && origin != originInbox &&
 			mode != proto.ModePlan && v.deny == "" && !v.other && len(v.calls) == 1:
 			return larkCheckOutcome{
 				decision:   "allow",
@@ -268,7 +271,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			gatewayTier2 = &gv
 		}
 	}
-	if gatewayTier2 == nil && !remote && v.deny == "" && !v.unparsed && !v.unsure && len(v.calls) == 0 && len(v.unread) == 1 && !customRuleTightens() {
+	if !writeRestricted && gatewayTier2 == nil && !remote && v.deny == "" && !v.unparsed && !v.unsure && len(v.calls) == 0 && len(v.unread) == 1 && !customRuleTightens() {
 		g := cfg.Gates[v.unread[0]]
 		if gateUsagePipeline(command, cfg.Gates, g.Command) {
 			if launchCwd == "" && bypass && n.state != nil {
@@ -289,7 +292,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	}
 	// Prepared CLI-only scripts defer to actual argv checks. Keep any identified
 	// explicit deny here; other shell-dependent validation belongs to execution.
-	if n.larkCLIRuntimeSession(session) && larkCLIOnlyCommand(cfg, v, command) {
+	if !writeRestricted && n.larkCLIRuntimeSession(session) && larkCLIOnlyCommand(cfg, v, command) {
 		for _, c := range v.calls {
 			if larkDecision(cfg, c) == "deny" {
 				return larkCheckOutcome{decision: "deny", reason: i18n.T(i18n.From(ctx), "node-larkgate.runtime_denied")}, nil
@@ -361,6 +364,22 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 					"或者用 -o 写到 /tmp。这样手机上能逐条确认，确认过的才发得出去。"}, nil
 			}
 		}
+	}
+	if writeRestricted {
+		if verdict, ok := evalCustomRule(); ok && verdict.action == proto.CommandGateActionDeny {
+			return larkCheckOutcome{decision: "deny", reason: formatCustomRuleDenyReason(i18n.From(ctx), verdict.rule),
+				reasonCode: "custom_rule_denied"}, nil
+		}
+		// Connector policy still owns outward calls. Layer 1 may tighten the
+		// request but its approval never grants connector authority.
+		if len(v.calls) > 0 || len(v.unread) > 0 || v.cliWrite || v.unknown {
+			writeBoundary = writeBoundary.AsDenied()
+		}
+		res, _, err := n.resolveWriteBoundary(ctx, ix, writeBoundary)
+		if res.Allow != nil && *res.Allow {
+			return larkCheckOutcome{decision: "allow", reason: res.Message}, err
+		}
+		return larkCheckOutcome{decision: "deny", reason: res.Message, reasonCode: res.Reason}, err
 	}
 	// Level 2: operator-defined assistant.command_gate.rules (first applicable match wins), evaluated after
 	// Level 0/1 hard security redlines and before Full access auto-approve and canRelaxNonGatedBypassScript.
@@ -974,9 +993,19 @@ func (n *Node) pullAssistantLark(ctx context.Context) proto.AssistantLark {
 			n.logger.Printf("assistant: Feishu gate config from hub: %v", err) // never the config itself
 			return cached
 		}
-		n.larkCfg, n.larkCfgAt = cfg, time.Now()
+		previous := n.larkCfg.WriteBoundary
+		changed := !previous.Equal(cfg.WriteBoundary) || n.larkCfgInvalid && !cfg.WriteBoundary.IsZero()
+		now := time.Now()
+		if changed || n.larkWriteGeneration == 0 {
+			n.larkWriteGeneration = max(n.larkWriteGeneration+1, now.UnixMilli())
+		}
+		writeGeneration := n.larkWriteGeneration
+		n.larkCfg, n.larkCfgAt = cfg, now
 		n.larkCfgInvalid = false
 		n.mu.Unlock()
+		if changed {
+			go n.refreshRuntimeWriteProfiles(cfg.WriteBoundary, writeGeneration)
+		}
 		return cfg
 	}
 	panic("unreachable")

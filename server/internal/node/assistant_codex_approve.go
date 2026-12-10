@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -128,6 +129,9 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 	switch method {
 	case "item/commandExecution/requestApproval":
 		command := r.Command
+		if c.hasBoundaryApprovals() && !codexModeIsReadOnly(mode) && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, unwrapShell(command), nil) {
+			return map[string]any{"decision": "accept"}, nil
+		}
 		ix.ToolName = "Bash"
 		ix.ToolInput, _ = json.Marshal(map[string]any{"command": command})
 		decision, reason, err := n.larkCheck(ctx, p.id, cwd, command, ix)
@@ -152,13 +156,33 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 
 	case "item/fileChange/requestApproval":
 		c.mu.Lock()
-		paths := c.files[r.ItemID]
+		paths := append([]string{}, c.files[r.ItemID]...)
 		c.mu.Unlock()
 		if p.origin == originInbox || n.assistantOrigin(p.id) == originInbox {
 			if n.codexPathsTouchSharedMemory(paths, r.GrantRoot, cwd, p.cwd) {
 				c.tellModel(inboxMemoryWriteRefusal)
 				return map[string]any{"decision": "decline"}, nil
 			}
+		}
+		ix.ToolName = "Edit"
+		targets := paths
+		if r.GrantRoot != "" {
+			targets = append(targets, r.GrantRoot)
+		}
+		ix.ToolInput, _ = json.Marshal(map[string]any{"paths": targets})
+		if r.GrantRoot == "" && !codexModeIsReadOnly(mode) && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, "", targets) {
+			return map[string]any{"decision": "accept"}, nil
+		}
+		boundary := n.fileBoundaryDecision(ctx, p.id, cwd, ix.ToolName, ix.ToolInput, targets)
+		if res, handled, _ := n.resolveWriteBoundary(ctx, ix, boundary); handled {
+			if res.Allow != nil && *res.Allow && !codexModeIsReadOnly(mode) {
+				return map[string]any{"decision": "accept"}, nil
+			}
+			c.tellModel(res.Message)
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if boundary.Action() == writeboundary.Allow && !codexModeIsReadOnly(mode) && r.GrantRoot == "" {
+			return map[string]any{"decision": "accept"}, nil
 		}
 		// Writing its memory is unasked, like Claude's auto-memory (not in read-only/plan mode, which writes nothing).
 		if mode == proto.ModeBypass || mode == "acceptEdits" || (!codexModeIsReadOnly(mode) && r.GrantRoot == "" && allUnder(paths, cwd, c.memDir)) {
@@ -205,6 +229,9 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 
 	case "item/permissions/requestApproval":
 		deny := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+		if _, main := n.writeBoundaryMain(p.id); main && !n.assistantLark(ctx).WriteBoundary.IsZero() {
+			return deny, nil
+		}
 		if traex {
 			return deny, nil
 		}

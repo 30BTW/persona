@@ -27,6 +27,7 @@ type Inventory struct {
 	model           func(context.Context, string, string, map[string]any, i18n.Lang) error
 	requestLanguage func(context.Context) i18n.Lang
 	pins            func(context.Context, bool) assistantwire.PinnedSkillSelection
+	writeBoundary   func() proto.AssistantWriteBoundary
 	// owner is read on every call: routes are registered once, and the manager's id is its state, not a copy.
 	owner func() string
 }
@@ -36,9 +37,9 @@ func NewInventory(device func(context.Context, string) (assistantwire.Device, bo
 	isGuest func(context.Context, string, string) bool, call func(context.Context, string, string, any, any) error,
 	profile func(context.Context) assistantwire.Profile, model func(context.Context, string, string, map[string]any, i18n.Lang) error,
 	requestLanguage func(context.Context) i18n.Lang,
-	pins func(context.Context, bool) assistantwire.PinnedSkillSelection, owner func() string) Inventory {
+	pins func(context.Context, bool) assistantwire.PinnedSkillSelection, owner func() string, writeBoundary func() proto.AssistantWriteBoundary) Inventory {
 	return Inventory{device: device, session: session, cwd: cwd, isGuest: isGuest, call: call, profile: profile, model: model,
-		requestLanguage: requestLanguage, pins: pins, owner: owner}
+		requestLanguage: requestLanguage, pins: pins, owner: owner, writeBoundary: writeBoundary}
 }
 
 // SkillCatalog uses only manager-owned conversation/directory facts. The old GET /skills inventory
@@ -147,11 +148,31 @@ func (s Inventory) localCLICapabilities(ctx context.Context, machine, sid, launc
 	in := assistantwire.CLICapabilitiesRequest{Launcher: launcher, Cwd: cwd, Language: i18n.From(ctx).Name(),
 		PinnedSkills: s.pins(ctx, space)}
 	if err := s.call(ctx, machine, assistantwire.DeviceCLICapabilities, in, &out); err == nil && out.Status != "" {
+		out.WriteBoundary = nil
+		if sid == "" || (settings.Main == sid && settings.MainMachineID == machine && !space) {
+			out.WriteBoundary = s.cliWriteBoundary(out.Engine)
+		}
 		return out
 	} else if errors.Is(err, apierr.ErrOffline) {
 		return unavailableCLIInventory(launcher, assistantwire.CLICapabilitiesOffline)
 	}
 	return unavailableCLIInventory(launcher, assistantwire.CLICapabilitiesUnavailable)
+}
+
+func (s Inventory) cliWriteBoundary(engine assistantwire.CLIEngine) *assistantwire.CLIWriteBoundary {
+	if s.writeBoundary == nil {
+		return nil
+	}
+	switch engine {
+	case assistantwire.CLIClaude, assistantwire.CLICodex, assistantwire.CLIAgy:
+		policy := s.writeBoundary()
+		if policy.IsZero() {
+			return &assistantwire.CLIWriteBoundary{Mode: proto.AssistantWriteOff}
+		}
+		return &assistantwire.CLIWriteBoundary{Mode: policy.Mode, OSSandbox: policy.OSSandbox}
+	default:
+		return nil
+	}
 }
 
 // ValidateSkillSelections runs only for explicit selections. Ordinary messages never depend on inventory availability.

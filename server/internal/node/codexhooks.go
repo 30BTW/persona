@@ -37,6 +37,10 @@ func codexHookBinary(path string) bool {
 }
 
 func codexHookCommandLine(dir, bin string) string {
+	return codexHookCommandLineFor(dir, bin, CodexHookCommand)
+}
+
+func codexHookCommandLineFor(dir, bin, command string) string {
 	name := "persona-node"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -51,7 +55,7 @@ func codexHookCommandLine(dir, bin string) string {
 		quote = func(arg string) string { return `"` + arg + `"` } // Codex uses cmd.exe /C on Windows.
 		prefix = ""
 	}
-	return prefix + quote(resolved) + " " + CodexHookCommand + " " + nodeclient.HomeFlag + " " + quote(dir)
+	return prefix + quote(resolved) + " " + command + " " + nodeclient.HomeFlag + " " + quote(dir)
 }
 
 func (n *Node) ensureCodexHooks(homes []string) {

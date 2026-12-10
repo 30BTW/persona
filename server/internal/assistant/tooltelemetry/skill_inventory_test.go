@@ -35,6 +35,7 @@ func TestInventoryReadsSkillOwnerPerCall(t *testing.T) {
 		func(context.Context) i18n.Lang { return i18n.Default },
 		nil,
 		func() string { return owner },
+		nil,
 	)
 	mux := http.NewServeMux()
 	in.InventoryRoutes(func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, h) })

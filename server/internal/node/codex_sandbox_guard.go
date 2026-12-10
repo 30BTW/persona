@@ -76,7 +76,7 @@ func guardCodexWritableSymlinks(ctx context.Context, argv, env []string, cwd, ho
 		configuredRoots = overrideRoots
 	}
 	roots = append(roots, configuredRoots...)
-	for _, root := range roots {
+	for i, root := range roots {
 		root = proto.ExpandHome(root, home)
 		if root == "" {
 			root = cwd
@@ -87,6 +87,13 @@ func guardCodexWritableSymlinks(ctx context.Context, argv, env []string, cwd, ho
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
 		}
+		roots[i] = root
+	}
+	return checkCodexSandboxRootLinks(ctx, roots)
+}
+
+func checkCodexSandboxRootLinks(ctx context.Context, roots []string) error {
+	for _, root := range roots {
 		for _, name := range []string{".aws", ".codex", ".agents", ".git"} {
 			info, err := os.Lstat(filepath.Join(root, name))
 			if err == nil && info.Mode()&os.ModeSymlink != 0 {

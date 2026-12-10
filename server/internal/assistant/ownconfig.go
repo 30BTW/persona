@@ -107,7 +107,7 @@ func readOwnConfig(file string) (ownConfig, error) {
 		return c, nil
 	}
 	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment",
-		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface")
+		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface", "assistant.write_boundary")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -639,6 +640,18 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	// a dismiss: a dismiss reached the runtime before it heard the hub was gone (detach), and the Paseo bridge took a
 	// Codex or ACP card, which has no tool call id, for one the user handed back (#8128).
 	ix.Resumable = ownID || ix.ToolUseID != ""
+	if h.assistantEnvironment() && isAsstSession && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) &&
+		writeboundary.ToolKind(ix.ToolName) == "file" {
+		decision := n.fileBoundaryDecision(ctx, assistantSid, execCwd, ix.ToolName, ix.ToolInput, nil)
+		if decision.Action() == writeboundary.Confirm && ix.Kind == proto.IxPlan {
+			ix.AlwaysKeys, ix.AlwaysLabel = nil, "" // the plan confirmation covers its artifact write
+		} else if res, handled, err := n.resolveWriteBoundary(ctx, ix, decision); handled {
+			return res, err
+		}
+		if decision.Action() == writeboundary.Allow && ix.Kind == proto.IxPermission && ixMeta.PermissionMode != proto.ModePlan {
+			return proto.Resolution{Allow: proto.Bool(true)}, nil
+		}
+	}
 	if h.assistantEnvironment() && ix.Kind == proto.IxPermission && strings.EqualFold(ix.ToolName, "Bash") && isAsstSession {
 		requestMode := ""
 		if rt == agyRuntimeID && ix.SessionID == assistantSid {
@@ -774,6 +787,16 @@ func (n *Node) runtimeAssistantCommandGate(ctx context.Context, ix proto.Interac
 		Command string `json:"command"`
 	}
 	if json.Unmarshal(ix.ToolInput, &bashIn) != nil || strings.TrimSpace(bashIn.Command) == "" || truncatedCommandNoteRe.MatchString(bashIn.Command) {
+		// A reported command that could not be verified never receives an
+		// ordinary fallback approval while the main boundary is active.
+		gateIx := ix
+		gateIx.SessionID = session
+		gateIx.AlwaysKeys, gateIx.AlwaysLabel = nil, ""
+		decision := n.fileBoundaryDecision(ctx, session, execCwd, "Bash", nil, nil)
+		if decision.Action() != writeboundary.Pass {
+			res, _, err := n.resolveWriteBoundary(ctx, gateIx, decision.AsDenied())
+			return res, true, err
+		}
 		return nil, false, nil
 	}
 	if identity.InSpace(sessionCwd) || (hasRow && (s.Space != "" || identity.InSpace(s.Cwd))) {
@@ -832,7 +855,11 @@ func (n *Node) runtimeAssistantCommandGate(ctx context.Context, ix proto.Interac
 		if out.userDenied {
 			return proto.Resolution{Allow: proto.Bool(false), Message: out.userNote}, true, nil
 		}
-		return proto.Resolution{Allow: proto.Bool(false), Message: out.reason, Reason: "gate_rule"}, true, nil
+		reason := "gate_rule"
+		if out.reasonCode == assistantWriteBoundaryReason {
+			reason = out.reasonCode
+		}
+		return proto.Resolution{Allow: proto.Bool(false), Message: out.reason, Reason: reason}, true, nil
 	}
 	if ix.ContinueApprovalID != "" {
 		return proto.Resolution{Dismiss: true}, true, nil

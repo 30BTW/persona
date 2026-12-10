@@ -3,6 +3,8 @@ package node
 import (
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestAdoptSpareMCPPolicy(t *testing.T) {
@@ -104,5 +106,31 @@ func TestAssistantWarmReplacesMismatchedMCPPolicy(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMainWriteBoundaryRejectsSpareWithPreviousProfile(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			n := assistantNode(t)
+			main := modelExecution{IsMain: true}
+			proc := &assistantProc{id: "spare", agent: agent, launcher: agent, cwd: n.home, born: time.Now(),
+				fingerprint: n.executionFingerprint(agent, main)}
+			n.mu.Lock()
+			n.spare = proc
+			n.larkCfgAt = time.Now()
+			n.larkCfg.WriteBoundary.Mode = proto.AssistantWriteEnforce
+			n.mu.Unlock()
+			if got := n.adoptSpare(n.home, agent, main); got != nil || n.spare != proc {
+				t.Fatal("enabled side adopted an unprotected spare")
+			}
+			proc.writeLaunchPolicy = n.assistantWriteLaunchPolicy(t.Context(), main)
+			n.mu.Lock()
+			n.larkCfg.WriteBoundary.Mode = proto.AssistantWriteOff
+			n.mu.Unlock()
+			if got := n.adoptSpare(n.home, agent, main); got != nil || n.spare != proc {
+				t.Fatal("rollback adopted a protected spare")
+			}
+		})
 	}
 }

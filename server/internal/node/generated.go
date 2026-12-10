@@ -41,19 +41,7 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	if dir != "" {
 		cmd = rootAssign(dir, shellQuote) + cmd
 	}
-	hook := func(timeout int) map[string]any {
-		h := map[string]any{"type": "command", "command": cmd, "timeout": timeout}
-		if goos == "windows" {
-			// Native hook argv avoids Git Bash consuming the quotes around Windows paths.
-			// Keep the same node and gates, with its data directory passed explicitly.
-			args := []string{"hook"}
-			if dir != "" {
-				args = append(args, nodeclient.HomeFlag, dir)
-			}
-			h["command"], h["args"] = bin, args
-		}
-		return h
-	}
+	hook := func(timeout int) map[string]any { return claudeNodeHook(goos, bin, dir, cmd, timeout) }
 	blocking := func(matcher string) map[string]any {
 		h := hook(86400)
 		return map[string]any{"matcher": matcher, "hooks": []any{h}}
@@ -97,6 +85,19 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		settings["defaultShell"] = "powershell"
 	}
 	return settings
+}
+
+func claudeNodeHook(goos, bin, dir, command string, timeout int) map[string]any {
+	h := map[string]any{"type": "command", "command": command, "timeout": timeout}
+	if goos == "windows" {
+		// Native hook argv keeps Git Bash from consuming the quotes around Windows paths.
+		args := []string{"hook"}
+		if dir != "" {
+			args = append(args, nodeclient.HomeFlag, dir)
+		}
+		h["command"], h["args"] = bin, args
+	}
+	return h
 }
 
 // displayHooks is the MessageDisplay hook of the Agents Persona starts, the live replies plugin's (hooksplugin.go,

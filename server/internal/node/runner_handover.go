@@ -101,6 +101,7 @@ type runnerRecord struct {
 	Tasks           []string                      `json:"tasks,omitempty"`
 	TasksObserved   bool                          `json:"tasks_observed,omitempty"`
 	PersonaMCPOnly  bool                          `json:"persona_mcp_only,omitempty"`
+	WritePolicy     proto.AssistantWriteBoundary  `json:"write_policy,omitzero"`
 	Categories      string                        `json:"categories,omitempty"`
 	CategoriesSet   bool                          `json:"categories_known,omitempty"`
 	Guest           bool                          `json:"guest,omitempty"`
@@ -238,7 +239,7 @@ func (p *assistantProc) snapshot(cursor uint64, gp *gateProxy) runnerRecord {
 	r := p.runner
 	rec := runnerRecord{Conv: p.id, RunnerPID: r.meta.PID, RunnerStart: r.meta.StartTime, LastSeq: cursor, Launcher: p.launcher, Cwd: p.cwd,
 		Born: p.born.UTC(), PersonaMCPOnly: p.personaMCPOnly, Categories: p.categories.value, CategoriesSet: p.categories.known, Guest: p.guest,
-		Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
+		WritePolicy: p.writeLaunchPolicy, Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
 	p.mu.Lock()
 	rec.LastActive = p.lastActive.UTC()
 	rec.Mode, rec.Effort, rec.Model, rec.Fingerprint, rec.ProcKey = p.mode, p.effort, p.model, p.fingerprint, p.procKey
@@ -928,7 +929,8 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 		exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive,
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
 		instructions: rec.Instructions, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
-		guest: rec.Guest, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI,
+		writeLaunchPolicy: rec.WritePolicy,
+		guest:             rec.Guest, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI,
 		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,
 		claudeVersion: rec.ClaudeVersion, replyModel: rec.ReplyModel, initSeen: rec.InitSeen, lifecycle: rec.Lifecycle,
 		pidStart: meta.ChildStartTime}

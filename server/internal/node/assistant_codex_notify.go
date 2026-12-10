@@ -210,6 +210,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case "item/completed":
 		c.mu.Lock()
 		delete(c.files, ev.Item.ID)
+		delete(c.boundaryApprovals, ev.Item.ID)
 		c.mu.Unlock()
 		if ev.Item.Type == "commandExecution" {
 			c.requestTaskSync()

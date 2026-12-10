@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
@@ -113,6 +114,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		}
 	case nodeclient.AgyHookKind: // an Antigravity CLI hook's report of the pane's conversation (agyhooks.go)
 		resp = n.agyHookKind(req)
+	case nodeclient.CodexBoundaryKind:
+		resp = n.handleCodexBoundaryHook(ctx, sent)
 	case nodeclient.CodexHookKind:
 		resp = map[string]any{"ok": n.handleCodexHook(req)}
 	case "hook.decided": // another PermissionRequest hook answered a call (hookdecided.go)
@@ -786,8 +789,21 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		}
 		return nil, nil
 
-	case in.HookEventName == "PreToolUse" && in.ToolName == "PowerShell":
-		return map[string]any{"continue": true}, nil
+	case in.HookEventName == "PreToolUse" && (writeboundary.ToolKind(in.ToolName) == "file" || in.ToolName == "PowerShell"):
+		decision := n.fileBoundaryDecision(ctx, in.SessionID, in.Cwd, in.ToolName, in.ToolInput, nil)
+		if res, handled, _ := n.resolveWriteBoundary(ctx, ix, decision); handled {
+			if res.Allow != nil && *res.Allow && in.PermissionMode != proto.ModePlan {
+				return preToolDecision("allow", ""), nil
+			}
+			return preToolDecision("deny", res.Message), nil
+		}
+		if decision.Action() == writeboundary.Allow && in.PermissionMode != proto.ModePlan {
+			return preToolDecision("allow", ""), nil
+		}
+		if in.ToolName == "PowerShell" {
+			return map[string]any{"continue": true}, nil
+		}
+		return nil, nil
 
 	case in.HookEventName == "PreToolUse" && in.ToolName == "Bash":
 		var c struct {

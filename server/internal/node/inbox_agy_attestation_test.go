@@ -408,7 +408,9 @@ func TestAgyInboxTrustGateRefusesUnverifiedRuntimes(t *testing.T) {
 			n.runtimeHost.agy.mu.Lock()
 			n.runtimeHost.agy.instance = tc.builtinInst
 			n.runtimeHost.agy.mu.Unlock()
-			fr := dialRuntime(t, n, builtinAgyInboxHello(tc.helloInst, tc.capOverrides))
+			hello := builtinAgyInboxHello(tc.helloInst, tc.capOverrides)
+			hello["companion_hash"] = builtinAgyPackageHash() // Exercise origin attestation independently of companion version.
+			fr := dialRuntime(t, n, hello)
 			called := false
 			fr.answer = func(method string, _ json.RawMessage) (any, error) {
 				called = true

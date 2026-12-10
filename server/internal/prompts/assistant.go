@@ -80,6 +80,10 @@ type AssistantClaudeMD struct {
 	StateDir        string
 	KnowledgeDir    string
 	OnHub           bool
+
+	// WriteBoundary adds the delegation rule for a protected main conversation.
+	WriteBoundary bool
+
 	// LarkCLI: hub.json configures lark-cli (docs/plans/plan-lark-cli.md), on the assistant's PATH.
 	LarkCLI bool
 	// Language is the language the user reads, by its own name ("English", or Japanese written in Japanese); "" is Chinese, as before i18n.

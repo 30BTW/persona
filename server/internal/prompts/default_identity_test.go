@@ -84,7 +84,7 @@ func TestDefaultIdentityPromptsUnchanged(t *testing.T) {
 // identityAdded are the fields fillIdentity leaves zero to exercise the default name, tone and opt-in policies.
 var identityAdded = []string{
 	"Assistant", "ToneCard", "OwnerToneCard", "AssistantContext.Language",
-	"AssistantClaudeMD.SOTAToolSurface",
+	"AssistantClaudeMD.SOTAToolSurface", "AssistantClaudeMD.WriteBoundary",
 }
 
 // identityWords are the strings fillIdentity picks from: the values the prompts branch on, and text that tests escaping.

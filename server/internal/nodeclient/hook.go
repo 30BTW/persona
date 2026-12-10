@@ -230,6 +230,16 @@ func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessa
 	defer cancel()
 	line, err := DialResumable(ctx, Dial, req)
 	if err != nil {
+		if os.Getenv("PERSONA_MAIN_WRITE_BOUNDARY") == "1" && cached.HookEventName == "PreToolUse" {
+			switch cached.ToolName {
+			case "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file":
+				out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+					"hookEventName": "PreToolUse", "permissionDecision": "deny",
+					"permissionDecisionReason": i18n.T(i18n.From(ctx), "node-write-boundary.unavailable"),
+				}})
+				return out
+			}
+		}
 		return nil
 	}
 	var resp struct {

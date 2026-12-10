@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/externalsources"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
@@ -694,21 +693,19 @@ func (s *Service) isOwnTool(ctx context.Context, name string) bool {
 // settings and rules, and the plugins' command gates (the hub's, app.call hub). The default assistant machine gets the
 // full configuration. Other machines receive credential-free relay metadata.
 func (s *Service) assistantLark(ctx context.Context, machine string) (proto.AssistantLark, error) {
-	policy := s.commandGate.Policy()
-	voiceGate := outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx))
-	if s.ext == nil {
-		return proto.AssistantLark{Policy: policy, OutboundVoiceGate: voiceGate}, nil
+	var cfg proto.AssistantLark
+	if s.ext != nil {
+		var err error
+		if cfg, err = s.ext.AssistantLark(ctx); err != nil {
+			return cfg, err
+		}
 	}
-	cfg, err := s.ext.AssistantLark(ctx)
-	if err != nil {
-		return cfg, err
+	cfg.OutboundVoiceGate = outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx))
+	var extraDirs func(context.Context) []string
+	if s.knowledge != nil {
+		extraDirs = s.knowledge.ExtraDirs
 	}
-	cfg.Policy = policy
-	cfg.OutboundVoiceGate = voiceGate
-	if s.sameMachine(machine, s.settings(ctx).MachineID) {
-		return cfg, nil
-	}
-	return commandgate.ForOtherMachine(cfg), nil
+	return s.commandGate.MachineProfile(ctx, cfg, s.sameMachine(machine, s.settings(ctx).MachineID), extraDirs), nil
 }
 
 // assistantSummary is the text a gated command's card shows, as its plugin names what the ids are; false: none.

@@ -14,10 +14,14 @@ func init() {
 	nodeRPC(assistantwire.MethodAssistantLarkInvalidate, (*Node).invalidateAssistantLark)
 }
 
-func (n *Node) invalidateAssistantLark(context.Context, buswire.None) (buswire.None, error) {
+func (n *Node) invalidateAssistantLark(ctx context.Context, _ buswire.None) (buswire.None, error) {
+	_, _ = n.invalidateToolVisibility(ctx, struct{}{})
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	n.invalidateAssistantLarkLocked()
+	n.mu.Unlock()
+	if n.runtimeWriteProfilesConnected() {
+		go n.assistantLark(context.WithoutCancel(ctx))
+	}
 	return buswire.None{}, nil
 }
 

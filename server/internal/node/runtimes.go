@@ -119,7 +119,9 @@ type runtimeHello struct {
 		// AssistantEnvironment: the local runtime applies the generic Assistant process environment (including
 		// session-scoped gate proxy addresses, never Auth-held credentials or raw upstream sockets) only to dedicated
 		// Assistant workers, including replacements, and never to shared ordinary-Agent workers.
-		AssistantEnvironment bool `json:"assistant_environment"`
+		AssistantEnvironment   bool `json:"assistant_environment"`
+		AssistantWriteBoundary bool `json:"assistant_write_boundary,omitempty"`
+		AssistantWriteProfiles bool `json:"assistant_write_profiles,omitempty"`
 		// Execution reports the actual per-session execution environment via session.execution.
 		Execution bool `json:"execution"`
 		// Modes: the phone's permission mode and effort for its sessions go to it (session.modes).

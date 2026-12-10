@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -193,6 +194,13 @@ type CLICapabilities struct {
 	Servers        []LocalMCPServer      `json:"mcp_servers"`
 	Files          []CLIConfigFile       `json:"config_files"`
 	SkillSummaries *PinnedSkillSummaries `json:"pinned_skill_summaries,omitempty"`
+	WriteBoundary  *CLIWriteBoundary     `json:"write_boundary,omitempty"`
+}
+
+// CLIWriteBoundary reports the operator's main-chat policy. It does not attest a running process or expose paths.
+type CLIWriteBoundary struct {
+	Mode      proto.AssistantWriteMode `json:"mode"`
+	OSSandbox bool                     `json:"os_sandbox"`
 }
 
 // MCPCommandLabel drops paths and accepts only bare executable names. In particular a shell command line,

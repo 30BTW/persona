@@ -149,6 +149,13 @@ function PermissionsPageInner({ manager }: { manager: string }) {
 
       {/* 2. Read-only protection & approval routing */}
       <Group anchor="protection-routing" title={t("settings-v2.section_protection_routing")}>
+        <Row
+          anchor="assistant-write-boundary"
+          label={t("settings-v2.cli_write_boundary_title")}
+          hint={t("settings-v2.cli_write_boundary_owner")}
+          wrapHint
+          wrapLabel
+        />
         {!info && !error ? (
           <div className="px-4 py-3"><Loading /></div>
         ) : error ? (

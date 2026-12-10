@@ -376,6 +376,15 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if isAgy && pickedModel != "" && pickedEffort != "" {
 		pickedModel, pickedEffort = n.agyRuntimeModelEffort(launcher, pickedModel, pickedEffort)
 	}
+	main, mainKnown := ctx.Value(runtimeMainConversationKey{}).(bool)
+	if !mainKnown {
+		main = st.IsMain
+	}
+	main = main && !isGuest && origin != originInbox
+	writeProfile, boundaryErr := n.runtimeWriteBoundary(ctx, h, cwd, main)
+	if boundaryErr != nil {
+		return "", boundaryErr
+	}
 	var memDir string
 	if !isGuest {
 		n.assistantRuntimeSkillsForSend(cwd)
@@ -392,6 +401,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		environment, releaseEnv, bindEnv = n.assistantEnvForRuntimeLease(h, cwd, id)
 	}
 	turn := map[string]any{"assistant": true}
+	if main && isAgy {
+		writeProfile.apply(turn, h)
+	}
 	if memDir != "" {
 		turn["memory_dir"] = memDir
 	}
@@ -427,6 +439,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	if startedNew {
 		startParams := map[string]any{"cwd": cwd, "assistant": true}
+		if main && isAgy {
+			writeProfile.apply(startParams, h)
+		}
 		if environment != nil {
 			startParams["env"] = environment
 		}
@@ -614,7 +629,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	originStateChanged := !deferOriginPersist && (st.Origin != origin || st.OriginKnown != originKnown)
-	if startedNew || !known || !st.RuntimeAssistant || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
+	if startedNew || !known || !st.RuntimeAssistant || st.IsMain != main || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
 		if st.StartedAt.IsZero() {
 			st.StartedAt = time.Now().UTC()
 		}
@@ -622,7 +637,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		if !deferOriginPersist {
 			st.Origin, st.OriginKnown = origin, originKnown
 		}
-		st.RuntimeAssistant = true
+		st.RuntimeAssistant, st.IsMain = true, main
 		if isGuest {
 			if st.Guest == nil {
 				st.Guest = slices.Clone(guestTools)

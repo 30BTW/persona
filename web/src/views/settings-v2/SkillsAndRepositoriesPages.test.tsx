@@ -1322,6 +1322,35 @@ describe("Settings v2 SkillsPage", () => {
     expect(drawer.querySelector('[data-inspect-legend="declaration_overhead"]')?.textContent).toContain("256 B");
   });
 
+  it("shows the configured CLI write boundary and links to read-only Permissions help", async () => {
+    const { requests } = installHubFetch({
+      onCliCapabilities: () => json({
+        launcher: "agy", engine: "agy", status: "ready", tools: [], mcp_servers: [], config_files: [],
+        write_boundary: { mode: "enforce", os_sandbox: true },
+      }),
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+    expect(host.querySelector('[data-settings-row="cli-write-boundary"]')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-tools"]')!.click());
+    await flush();
+    const link = host.querySelector<HTMLButtonElement>('[data-settings-row="cli-write-boundary"]')!;
+    expect(link.textContent).toContain("Configured to block restricted writes");
+    expect(link.textContent).toContain("operating system write sandbox");
+    expect(link.querySelector('[role="switch"]')).toBeNull();
+    await act(async () => link.click());
+    await flush();
+    expect(location.search).toContain("tab=safety");
+    expect(location.hash).toBe("#assistant-write-boundary");
+    const policy = host.querySelector('[data-settings-row="assistant-write-boundary"]')!;
+    expect(policy.textContent).toContain("manager.json");
+    expect(policy.querySelector('input, button, select')).toBeNull();
+    expect(requests.every((request) => request.method !== "PUT")).toBe(true);
+  });
+
   it("gracefully degrades on older hubs returning 404 for new capability endpoints without blocking shared skills or CLI skills", async () => {
     installHubFetch({ legacy404: true });
     history.replaceState(null, "", "/settings?tab=skills");

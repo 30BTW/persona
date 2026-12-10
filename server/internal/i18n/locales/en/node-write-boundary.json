@@ -1,0 +1,5 @@
+{
+  "confirm": "Allow this one operation outside the main conversation’s write limits?",
+  "profile_busy": "The main conversation’s write limits changed. Try again after the current turn has finished.",
+  "unavailable": "Persona could not verify this operation. Try again when the local node is available."
+}

@@ -22,7 +22,7 @@ import { SearchField } from "../../ui/SearchField";
 import { TabPanel, Tabs } from "../../ui/Tabs";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { SavedPrompts } from "../settings/SavedPrompts";
-import { Group, Pill, RowFailed, SettingsHint } from "../settings/SettingsParts";
+import { Group, Pill, Row, RowFailed, SettingsHint } from "../settings/SettingsParts";
 import { SkillsGroup } from "../settings/Skills";
 import { CapabilitiesBudgetBar } from "./CapabilitiesBudgetBar";
 import { CapabilityInspectDrawer, type CapabilityInspectTarget } from "./CapabilityInspectDrawer";
@@ -166,18 +166,19 @@ function configStatusLabel(status: CLIConfigStatus): string {
 
 export interface SkillsPageProps {
   manager?: string;
+  onOpenWriteBoundary: () => void;
 }
 
-export function SkillsPage({ manager }: SkillsPageProps) {
+export function SkillsPage({ manager, onOpenWriteBoundary }: SkillsPageProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
   return (
     <ConfigurationManager manager={manager}>
-      {(target) => <SkillsPageInner key={JSON.stringify([target, owner])} manager={target} />}
+      {(target) => <SkillsPageInner key={JSON.stringify([target, owner])} manager={target} onOpenWriteBoundary={onOpenWriteBoundary} />}
     </ConfigurationManager>
   );
 }
 
-function SkillsPageInner({ manager }: { manager: string }) {
+function SkillsPageInner({ manager, onOpenWriteBoundary }: { manager: string; onOpenWriteBoundary: () => void }) {
   const [windowRange, setWindowRange] = useState<CapabilityWindow>("7d");
   const [scene, setScene] = useState<CapabilityScene>("all");
 
@@ -501,6 +502,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
         cliToolUsageByName={cliToolUsageByName}
         externalReloadTick={cliCapsTick}
         onPinnedSummariesChange={setPinnedSummaries}
+        onOpenWriteBoundary={onOpenWriteBoundary}
         onInspectCliSkill={handleInspectCliSkill}
       />
 
@@ -522,6 +524,7 @@ function CliCapabilitiesCard({
   cliToolUsageByName,
   externalReloadTick,
   onPinnedSummariesChange,
+  onOpenWriteBoundary,
   onInspectCliSkill,
 }: {
   manager: string;
@@ -529,6 +532,7 @@ function CliCapabilitiesCard({
   cliToolUsageByName: ReadonlyMap<string, CapabilityUsageEntry>;
   externalReloadTick: number;
   onPinnedSummariesChange: (summaries: PinnedSkillSummaries | null) => void;
+  onOpenWriteBoundary: () => void;
   onInspectCliSkill: (skillName: string, machineId: string, launcher: string, launcherLabel?: string) => void;
 }) {
   const subTabBase = useId();
@@ -1065,6 +1069,21 @@ function CliCapabilitiesCard({
 
             {subView === "tools" && (
               <TabPanel idBase={subTabBase} id="tools" data-cli-subpanel="tools">
+                {cliCaps?.write_boundary && (
+                  <Row
+                    anchor="cli-write-boundary"
+                    label={t("settings-v2.cli_write_boundary_title")}
+                    hint={
+                      <>
+                        {t(`settings-v2.cli_write_boundary_${cliCaps.write_boundary.mode}`)}
+                        {cliCaps.write_boundary.os_sandbox && <> {t("settings-v2.cli_write_boundary_sandbox")}</>}
+                      </>
+                    }
+                    wrapHint
+                    wrapLabel
+                    onClick={onOpenWriteBoundary}
+                  />
+                )}
                 {cliCapsLoading ? (
                   <div className="px-4 py-4">
                     <Loading />

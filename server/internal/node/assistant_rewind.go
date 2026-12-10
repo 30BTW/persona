@@ -118,6 +118,13 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 			params["channel"] = ch
 		}
 	}
+	if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && st.Origin != originInbox && st.Guest == nil {
+		profile, err := n.runtimeWriteBoundary(cctx, h, cwd, true)
+		if err != nil {
+			return nil, err
+		}
+		profile.apply(params, h)
+	}
 	var res map[string]any
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)

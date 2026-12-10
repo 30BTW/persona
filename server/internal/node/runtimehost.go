@@ -959,7 +959,7 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			if hello.Caps.Assistant {
 				features = append(features, "assistant_pids")
 				if hello.Caps.AssistantEnvironment && !hello.Caps.RemoteAgent {
-					features = append(features, "assistant_command_gate")
+					features = append(features, "assistant_command_gate", "assistant_write_boundary")
 				}
 				if !updateOnly && h.inboxPolicy() {
 					features = append(features, "inbox_policy")

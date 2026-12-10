@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // codexArgs are app-server's own flags: the persona MCP server (its session is the conversation's key until the
@@ -218,6 +219,13 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	compaction := n.assistantCompactionPolicy(launcher, cwd, "", execution)
 	args, personaMCPOnly := n.codexAssistantArgs(key, n.dir, cwd, compaction.codexLimit())
+	var writePolicy proto.AssistantWriteBoundary
+	if agent == "codex" && procOrigin != originInbox {
+		writePolicy = n.assistantWriteLaunchPolicy(context.Background(), execution)
+		if !writePolicy.IsZero() {
+			args = append(args, n.codexBoundaryArgs(key)...)
+		}
+	}
 	if instructions := n.assistantCompactInstructions(id); instructions != "" {
 		args = append(args, codexCompactPromptArgs(instructions)...)
 	}
@@ -252,6 +260,12 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, n.gateProxyAddr())
 	cmd.Env = identity.Environment(cmd.Env, gateEnv...)
 	cmd.Env = identity.Environment(cmd.Env, modelSourceEnvironment(sourceSession(assistantModelSource(execution), id), n.bin)...)
+	if agent == "codex" {
+		cmd, err = n.confineCodexStart(writePolicy, cwd, cmd)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cmd.SysProcAttr = osproc.SessionGroupAttr()
 	msysCmdLine(cmd)
 	instructions := instructionsDigest(cwd)
@@ -271,7 +285,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		stderrDone: make(chan struct{}),
 		born:       time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution), procKey: n.processKey(launcher, execution),
 		instructions: instructions, personaMCPOnly: personaMCPOnly, categories: categories, origin: procOrigin,
-		pidStart: assistantPIDStart(cmd)}
+		pidStart: assistantPIDStart(cmd), writeLaunchPolicy: writePolicy}
 	proc.Store(p)
 	c := &codexConn{n: n, p: p, key: key, memDir: memDir, pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{}, files: map[string][]string{},
 		nameGates: nameGates, resumeSource: source}

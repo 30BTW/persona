@@ -16,7 +16,9 @@ func packedJS(rel string, data []byte) []byte {
 	if ext := path.Ext(rel); ext != ".js" && ext != ".mjs" {
 		return data
 	}
-	if out, ok := stripJSComments(data); ok {
+	// The large Antigravity dispatcher leaves little room under the archive ceiling.
+	// Limit indentation compaction to it so other runtime package contents keep their hashes.
+	if out, ok := stripJSComments(data, rel == "antigravity/lib/runtime.js"); ok {
 		return out
 	}
 	return data
@@ -26,10 +28,11 @@ func packedJS(rel string, data []byte) []byte {
 // numbers are still those of integrations/; the spaces before a removed comment on its line go with it. A leading `#!`
 // line stays, and so do `/*!` comments, comments naming @license or @preserve, and HTML-like comments (`<!--`,
 // `-->`), which are code in a module. ok is false, and the caller packs src as it is, when src does not lex or parse,
-// or when the stripped text does not parse to the same syntax tree as src.
-func stripJSComments(src []byte) (out []byte, ok bool) {
+// or when the stripped text does not parse to the same syntax tree as src. trimIndent also removes leading
+// horizontal indentation outside literals while keeping the line breaks.
+func stripJSComments(src []byte, trimIndent bool) (out []byte, ok bool) {
 	head, body := splitHashbang(src)
-	stripped, changed, ok := withoutComments(body)
+	stripped, changed, ok := withoutComments(body, trimIndent)
 	if !ok {
 		return src, false
 	}
@@ -56,7 +59,7 @@ func splitHashbang(src []byte) (head, body []byte) {
 
 // withoutComments drops the comments of src, telling the lexer where a `/` starts a regular expression the way a
 // parser would (regexAfter). A guess that is wrong comes out in sameSyntax, which the caller runs on the result.
-func withoutComments(src []byte) (out []byte, changed, ok bool) {
+func withoutComments(src []byte, trimIndent bool) (out []byte, changed, ok bool) {
 	l := js.NewLexer(parse.NewInputBytes(src))
 	var b bytes.Buffer
 	b.Grow(len(src))
@@ -106,6 +109,12 @@ func withoutComments(src []byte) (out []byte, changed, ok bool) {
 			b.Write(text)
 			continue
 		case js.WhitespaceToken:
+			data := b.Bytes()
+			if trimIndent && (len(data) == 0 || data[len(data)-1] == '\n' || data[len(data)-1] == '\r') {
+				trimmed := bytes.TrimLeft(text, " \t")
+				changed = changed || len(trimmed) != len(text)
+				text = trimmed
+			}
 			space = false // these spaces keep the tokens apart
 			if !cut || !endsInSpace(b.Bytes()) {
 				b.Write(text)

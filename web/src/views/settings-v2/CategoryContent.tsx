@@ -133,7 +133,12 @@ export function CategoryContent({
     case "repositories":
       return <RepositoriesPage manager={linkedManager} />;
     case "skills":
-      return <SkillsPage manager={linkedManager} />;
+      return (
+        <SkillsPage
+          manager={linkedManager}
+          onOpenWriteBoundary={() => navigateForAssistant("safety", { anchor: "assistant-write-boundary" })}
+        />
+      );
     case "integrations":
       return (
         <IntegrationsPage

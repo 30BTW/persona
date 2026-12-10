@@ -98,16 +98,17 @@ func (c *Component) Policy() proto.CommandGatePolicy {
 	return policy
 }
 
-// Sync reads the policy again (force: even when the file looks unchanged, as on SIGHUP) and, when it changed since the
-// nodes were last told, tells them; it reports whether it did.
+// Sync rereads the settings and notifies the consumers of changed policies. A forced read ignores the file metadata.
 func (c *Component) Sync(ctx context.Context, force bool) bool {
 	c.cache.read(c.host.ConfigFile(), force, c.host.ReadPolicy, c.host.Logf)
 	c.features.read(c.host.ConfigFile(), force, ReadFeatures, c.host.Logf)
-	policyChanged, featuresChanged := c.cache.takePendingBroadcast(), c.features.takePendingBroadcast()
-	if featuresChanged && c.featureChanged != nil {
+	policyChanged := c.cache.takePendingBroadcast()
+	before, after, featuresChanged := c.features.takeBroadcastChange()
+	if featuresChanged && before.ToolSurfaceMode() != after.ToolSurfaceMode() && c.featureChanged != nil {
 		c.featureChanged()
 	}
-	if !policyChanged {
+	boundaryChanged := featuresChanged && !before.Boundary().Equal(after.Boundary())
+	if !policyChanged && !boundaryChanged {
 		return featuresChanged
 	}
 	if err := c.host.InvalidateLark(ctx); err != nil {
@@ -116,9 +117,7 @@ func (c *Component) Sync(ctx context.Context, force bool) bool {
 	return true
 }
 
-// Run watches the config file with a lightweight stat poll and SIGHUP (on Unix) until ctx ends. Whenever
-// assistant.command_gate changes, it tells the connected nodes so toggling a policy flag takes effect without restarting
-// the manager.
+// Run watches the config file through a lightweight stat poll and SIGHUP (on Unix) until ctx ends.
 func (c *Component) Run(ctx context.Context) {
 	file := c.host.ConfigFile()
 	if file == "" {
@@ -230,15 +229,21 @@ func (c *policyCache[T]) read(file string, force bool, readPolicy func(string) (
 }
 
 func (c *policyCache[T]) takePendingBroadcast() bool {
+	_, _, changed := c.takeBroadcastChange()
+	return changed
+}
+
+func (c *policyCache[T]) takeBroadcastChange() (before, after T, changed bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.broadcastedSet {
 		c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
-		return false
+		return before, after, false
 	}
 	if c.policy.Equal(c.broadcasted) {
-		return false
+		return before, after, false
 	}
-	c.broadcasted = c.policy.Clone()
-	return true
+	before, after = c.broadcasted, c.policy.Clone()
+	c.broadcasted = after
+	return before, after, true
 }

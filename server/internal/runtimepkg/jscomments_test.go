@@ -25,7 +25,7 @@ func TestStripJSComments(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := stripJSComments([]byte(tc.src))
+			got, ok := stripJSComments([]byte(tc.src), false)
 			if !ok || string(got) != tc.want {
 				t.Fatalf("stripJSComments(%q) = %q, %v; want %q, true", tc.src, got, ok, tc.want)
 			}
@@ -40,7 +40,7 @@ func TestStripJSComments(t *testing.T) {
 // must never be removed.
 func TestStripJSCommentsKeepsHTMLLikeComments(t *testing.T) {
 	src := "x = 1\n--> not a comment in a module\n<!-- nor this\n// drop\n"
-	got, ok := stripJSComments([]byte(src))
+	got, ok := stripJSComments([]byte(src), false)
 	if !ok || !bytes.Contains(got, []byte("--> not a comment in a module")) || !bytes.Contains(got, []byte("<!-- nor this")) || bytes.Contains(got, []byte("drop")) {
 		t.Fatalf("stripJSComments(%q) = %q, %v", src, got, ok)
 	}
@@ -53,7 +53,7 @@ func TestStripJSCommentsFallsBack(t *testing.T) {
 		"`unterminated // template\n",
 		"const s = '// unterminated\n",
 	} {
-		got, ok := stripJSComments([]byte(src))
+		got, ok := stripJSComments([]byte(src), false)
 		if ok || string(got) != src {
 			t.Fatalf("stripJSComments(%q) = %q, %v; want it unchanged and false", src, got, ok)
 		}
@@ -98,7 +98,7 @@ func TestRuntimePackagesStripCleanly(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				out, ok := stripJSComments(data)
+				out, ok := stripJSComments(data, false)
 				if !ok {
 					t.Errorf("%s (%s): its comments could not be stripped safely, so it would be packed with them; see jscomments.go", m, name)
 				}
@@ -110,5 +110,17 @@ func TestRuntimePackagesStripCleanly(t *testing.T) {
 	}
 	if len(seen) == 0 {
 		t.Fatal("no runtime package JavaScript found")
+	}
+}
+
+func TestPackedAntigravityRuntimeIndentation(t *testing.T) {
+	const runtime = "antigravity/lib/runtime.js"
+	src := []byte("/*! keep */\n  const value = `a\n  b`\n\tread(value) // drop\n")
+	want := "/*! keep */\nconst value = `a\n  b`\nread(value)\n"
+	if got := packedJS(runtime, src); string(got) != want {
+		t.Fatalf("packed runtime = %q, want %q", got, want)
+	}
+	if got := packedJS("antigravity/lib/other.js", src); !bytes.Contains(got, []byte("\n  const value")) {
+		t.Fatalf("another script lost its indentation: %q", got)
 	}
 }

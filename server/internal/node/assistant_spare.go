@@ -29,11 +29,12 @@ func (n *Node) adoptSpareFor(cwd, launcher, mode string, options ...modelExecuti
 
 // adoptSpare hands the warm spare process to a new conversation when it fits (same directory and launcher, fresh).
 func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *assistantProc {
+	writePolicy := n.assistantWriteLaunchPolicy(context.Background(), executionOption(options))
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p := n.spare
 	if p == nil || !p.alive() || time.Since(p.born) > assistantSpareMaxAge ||
-		((p.agent == "claude" || p.agent == "codex") && p.personaMCPOnly != n.hubSupportsPersonaContracts()) ||
+		((p.agent == "claude" || p.agent == "codex") && (p.personaMCPOnly != n.hubSupportsPersonaContracts() || !p.writeLaunchPolicy.Equal(writePolicy))) ||
 		(launcher != "" && p.launcher != launcher) || (cwd != "" && p.cwd != cwd) || p.fingerprint != n.executionFingerprint(p.launcher, executionOption(options)) ||
 		n.toolSearchStale(p) || n.categoriesStaleSpareLocked(p) { // its endpoint refused tool search (#10365) or its directory's categories changed (#13246)
 		return nil
@@ -101,10 +102,11 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 	} else if execution.ConfigDir != "" {
 		return errors.New(assistantwire.ConfigDirClaudeOnly)
 	}
+	writePolicy := n.assistantWriteLaunchPolicy(context.Background(), execution)
 	n.mu.Lock()
 	old := n.spare
 	if old != nil && old.alive() && old.launcher == launcher && old.cwd == cwd &&
-		((old.agent != "claude" && old.agent != "codex") || old.personaMCPOnly == n.hubSupportsPersonaContracts()) &&
+		((old.agent != "claude" && old.agent != "codex") || old.personaMCPOnly == n.hubSupportsPersonaContracts() && old.writeLaunchPolicy.Equal(writePolicy)) &&
 		(old.agent != "claude" || sameAssistantProfile(old.model.ConfigDir, execution.ConfigDir) &&
 			old.mcpRevision == n.assistantPrepared[assistantPrepareDir(cwd)].mcpMounts.Revision && !old.instructionsStale()) &&
 		old.fingerprint == n.executionFingerprint(launcher, execution) && time.Since(old.born) < assistantSpareMaxAge/2 &&

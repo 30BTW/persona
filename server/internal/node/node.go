@@ -526,6 +526,7 @@ type Node struct {
 	larkCfgTryAt time.Time // the last attempt to refresh it, kept even when that failed
 	// Explicit invalidation and transport replacement discard old allow rules. A pull commits only at the generation it started at.
 	larkCfgGen                uint64
+	larkWriteGeneration       int64
 	larkCfgInvalid            bool
 	larkCfgTransport          uint64
 	larkCfgTransportLive      bool

@@ -223,6 +223,12 @@ export interface CLICapabilities {
   mcp_servers: LocalMCPServer[];
   config_files: CLIConfigFile[];
   pinned_skill_summaries?: PinnedSkillSummaries;
+  write_boundary?: CLIWriteBoundary;
+}
+
+export interface CLIWriteBoundary {
+  mode: "off" | "confirm" | "enforce";
+  os_sandbox: boolean;
 }
 
 export interface CapabilityToolBytes {
@@ -477,6 +483,7 @@ export async function getCLICapabilities(
     signal,
     headers: scopedHeaders(manager),
   });
+  const boundary = res?.write_boundary;
   return {
     ...res,
     tools: Array.isArray(res?.tools) ? res.tools : [],
@@ -484,6 +491,8 @@ export async function getCLICapabilities(
       ? res.mcp_servers.map((s) => ({ ...s, env_keys: Array.isArray(s.env_keys) ? s.env_keys : [] }))
       : [],
     config_files: Array.isArray(res?.config_files) ? res.config_files : [],
+    write_boundary: boundary && (boundary.mode === "off" || boundary.mode === "confirm" || boundary.mode === "enforce")
+      ? boundary : undefined,
     pinned_skill_summaries: res?.pinned_skill_summaries
       ? {
           ...res.pinned_skill_summaries,

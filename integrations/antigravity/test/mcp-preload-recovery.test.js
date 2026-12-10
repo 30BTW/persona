@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AgyAcpClient } from '../lib/acp.js'
@@ -117,8 +117,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('close', () =>
   return scriptPath
 }
 
-function makeHarness(t, cfg, clientOpts = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-preload-test-'))
+function makeHarness(t, cfg, clientOpts = {}, dir = mkdtempSync(join(tmpdir(), 'agy-preload-test-'))) {
   const scriptPath = makeFakeAgyScript(dir)
   const cfgPath = join(dir, 'cfg.json')
   const callsPath = join(dir, 'calls.jsonl')
@@ -172,6 +171,34 @@ describe('required Persona MCP discovery', () => {
       assert.equal(preloadLogs(logs).at(-1)?.reason, reason)
     })
   }
+
+  it('confirms Persona MCP inside the write sandbox before prompting', { ...TIMEOUT, skip: process.platform !== 'darwin' }, async (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-sandbox-mcp-')))
+    const runtimeTmp = join(dir, 'runtime-tmp')
+    mkdirSync(runtimeTmp)
+    const policy = [
+      '(version 1)', '(allow default)', '(deny file-write*)',
+      '(allow file-write-data (literal "/dev/null"))',
+      `(allow file-write* (subpath ${JSON.stringify(dir)}))`,
+    ].join('\n')
+    const { client, calls } = makeHarness(t, { preload: true }, {
+      verifyPersonaMcp: true,
+      sandbox: ['/usr/bin/env', `TMPDIR=${runtimeTmp}`, '/usr/bin/sandbox-exec', '-p', policy],
+    }, dir)
+
+    const { sessionId } = await client.newSession({ cwd: dir })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    await client.ensureSessionLoaded(sessionId, dir, servers)
+    const attached = calls().find(({ method }) => method === 'session/resume')
+    const args = attached.params.mcpServers[0].args
+    const receipt = args[args.indexOf('--receipt') + 1]
+    assert.ok(receipt.startsWith(runtimeTmp + sep))
+    assert.match(readFileSync(receipt, 'utf8'), /^\d+\n$/)
+    await client.prompt(sessionId, [{ type: 'text', text: 'First input' }])
+    assert.deepEqual(calls().filter(({ method }) => method.startsWith('session/')).map(({ method }) => method), [
+      'session/new', 'session/resume', 'session/prompt',
+    ])
+  })
 
   it('confirms a real proxy list on session/new and refuses to prompt on an unprepared replacement', TIMEOUT, async (t) => {
     const { dir, client, calls } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true })

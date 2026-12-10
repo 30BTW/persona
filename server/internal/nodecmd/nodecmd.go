@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/writeboundary/ossandbox"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/machineops"
 	"github.com/nwverse/persona/server/internal/mcpserver"
@@ -95,6 +96,9 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		return true, resourceCommand(ctx, rest)
 	case "gate":
 		os.Exit(gateCommand(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
+	case ossandbox.Command:
+		stop()
+		return true, ossandbox.Run(rest)
 	case sandbox.AgentExecCommand:
 		stop()
 		return true, sandbox.RunAgentExec(rest)
@@ -108,6 +112,8 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		nodeclient.RunHook(ctx, rest, os.Stdin, os.Stdout)
 	case "agy": // agy with a language-server token the node can read, for a terminal no engine runs (agy.go)
 		return true, runAgy(stop, rest)
+	case nodeclient.CodexBoundaryCommand:
+		nodeclient.RunCodexBoundary(ctx, rest, os.Stdin, os.Stdout)
 	case node.CodexHookCommand:
 		node.RunCodexHook(ctx, rest, os.Stdin, os.Getenv)
 	case "launch": // a launcher kept in Settings › Models: its settings from the local node, then claude (docs/integrations/launchers.md)

@@ -4,4 +4,40 @@ function inboxKnowledgeCanonicalRoots(personaDir,home){const roots=[];const add=
 function inboxKnowledgeScope(rawScope){if(!isPlainObject(rawScope))return null;const home=own(rawScope,"home"),personaDir=own(rawScope,"personaDir");if(home!=null&&typeof home!=="string")return null;if(personaDir!=null&&typeof personaDir!=="string")return null;if(!home&&!personaDir)return null;return{roots:inboxKnowledgeCanonicalRoots(personaDir,home)};}
 function inboxKnowledgeOpen(scope,paths){if(!scope||!Array.isArray(paths)||!paths.length)return null;for(const ep of paths){const candidates=originalAndResolved(ep);if(candidates.denied)return null;let ok=false;for(const cp of candidates.paths){const k=pathKey(cp);for(const root of scope.roots){if(k===root.key||k.startsWith(root.key+"/")){ok=true;break;}}if(ok)break;}if(!ok)return null;}return scope.roots.map(r=>r.key);}
 function isInboxKnowledgeReadAllowed(opts){return isScopedReadAllowed(opts,{scopeKey:"knowledge",toolRe:INBOX_KNOWLEDGE_READ_TOOL_RE,buildScope:inboxKnowledgeScope,openFn:inboxKnowledgeOpen,skipPatternFn:isContentSearchTool,allowReadRelDotDot:!1});}
-function buildInboxAgyArgs(baseArgs,inboxSettingsPath,geminiDir){const args=Array.isArray(baseArgs)?[...baseArgs]:["acp"],acpIdx=args.indexOf("acp"),extra=[...geminiDir?["--gemini-dir",geminiDir]:[],"--include-default-customizations=false"];return acpIdx>=0?[...args.slice(0,acpIdx),"--settings",inboxSettingsPath,...args.slice(acpIdx),...extra]:["--settings",inboxSettingsPath,...args,...extra]}export{agySettingsDenyPaths,buildGuestSettings,buildInboxAgyArgs,buildInboxSettings,defaultAgyDenyPatterns,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_DIR_NAME,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxSecretPathDenied,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings};
+function buildInboxAgyArgs(baseArgs,inboxSettingsPath,geminiDir,isolate=true){const args=Array.isArray(baseArgs)?[...baseArgs]:["acp"],acpIdx=args.indexOf("acp"),extra=isolate?[...geminiDir?["--gemini-dir",geminiDir]:[],"--include-default-customizations=false"]:[];return acpIdx>=0?[...args.slice(0,acpIdx),"--settings",inboxSettingsPath,...args.slice(acpIdx),...extra]:["--settings",inboxSettingsPath,...args,...extra]}export{agySettingsDenyPaths,buildGuestSettings,buildInboxAgyArgs,buildInboxSettings,defaultAgyDenyPatterns,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_DIR_NAME,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxSecretPathDenied,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings};
+
+const assistantWriteTool = /^(?:write|edit|multiedit|notebookedit|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit|apply_patch)$/i;
+const assistantWriteRule = /^(?:[*(]|(?:command|bash|run_command|execute_command|shell|terminal|send_command_input|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit|apply_patch)(?:\(|$))/i;
+
+export function assistantNativeWrite(tc, name) {
+  const rawName = String(tc?._meta?.toolName || tc?.name || "").trim();
+  if (!assistantWriteTool.test(name) && !assistantWriteTool.test(rawName) && !(tc?.kind === "edit" && !rawName)) return;
+  if (/^apply_patch$/i.test(rawName)) return "";
+  const paths = new Set();
+  for (const input of [tc?.rawInput, tc?.input]) {
+    for (const key of ["TargetFile", "AbsolutePath", "Path", "file_path", "NotebookPath", "notebook_path", "path"]) {
+      if (input?.[key] != null) paths.add(input[key]);
+    }
+  }
+  const path = paths.size === 0 && tc?.title?.startsWith?.("File ") ? tc.title.slice(5) : paths.values().next().value;
+  return paths.size <= 1 && typeof path === "string" && Buffer.byteLength(path) <= 4096 ? path : "";
+}
+
+export function buildAssistantWriteArgs(args, agyDir, home) {
+  const { permissions = {} } = readExistingAgySettingsSafe(agyDir);
+  const rules = kind => Array.isArray(permissions?.[kind]) ? permissions[kind].filter(value => typeof value === "string") : [];
+  const writeRules = ["command(*)", "write_file(*)", "write_to_file(*)", "edit_file(*)", "replace_file_content(*)", "multi_replace_file_content(*)", "notebook_edit(*)", "apply_patch(*)"];
+  const protectedWrites = agySettingsDenyPaths(defaultAgyDenyPatterns(agyDir, home))
+    .filter(path => !BAD_SETTINGS_ENTRY_RE.test(path)).map(path => `write_file(${path})`);
+  const settings = {
+    agentMode: "",
+    toolPermission: "request-review",
+    permissions: {
+      allow: rules("allow").filter(rule => !assistantWriteRule.test(rule.trim())),
+      ask: [...new Set([...rules("ask"), ...writeRules])],
+      deny: [...new Set([...rules("deny"), ...protectedWrites])],
+    },
+  };
+  const safeArgs = Array.isArray(args) ? args.filter((arg, i) => arg !== "--dangerously-skip-permissions" && arg !== "--settings" && !arg.startsWith("--settings=") && args[i - 1] !== "--settings") : void 0;
+  return buildInboxAgyArgs(safeArgs, JSON.stringify(settings), "", false);
+}
