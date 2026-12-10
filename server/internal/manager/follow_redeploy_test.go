@@ -116,7 +116,7 @@ func boundBinaryEnv(t *testing.T) (dir, bin string, write func(script string, mo
 	dir = filepath.Join(home, ".persona", "managers", "m-0a1b2c")
 	if err := assistant.WriteManagerConfig(dir, assistant.ManagerConfig{
 		ID: "m-0a1b2c", Name: "work", Hub: "http://127.0.0.1:1", Token: "jb_tok",
-		DatabaseURL: "postgres://persona:[REDACTED:URL_CRED]@127.0.0.1:25432/persona?sslmode=disable",
+		DatabaseURL: "postgres://persona:pw@127.0.0.1:25432/persona?sslmode=disable",
 	}); err != nil {
 		t.Fatal(err)
 	}
