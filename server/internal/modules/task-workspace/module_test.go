@@ -299,9 +299,10 @@ func TestTaskWorkspaceRunsTheOwnerWordsTriage(t *testing.T) {
 	if !slices.Contains((Module{}).Info().BackgroundJobs, ownerWordsTriageJob) {
 		t.Fatalf("the manifest's background_jobs %v lack %q", (Module{}).Info().BackgroundJobs, ownerWordsTriageJob)
 	}
-	key := modapi.OwnerWordsTriageEnabledKey
-	if !slices.Contains((Module{}).Info().Settings, key) || !slices.ContainsFunc(h.settings, func(s modapi.Setting) bool { return s.Key == key }) {
-		t.Fatalf("the module did not declare and register %s", key)
+	for _, key := range []string{modapi.OwnerWordsTriageEnabledKey, modapi.OwnerWordsTriageEveryKey} {
+		if !slices.Contains((Module{}).Info().Settings, key) || !slices.ContainsFunc(h.settings, func(s modapi.Setting) bool { return s.Key == key }) {
+			t.Fatalf("the module did not declare and register %s", key)
+		}
 	}
 	run, ok := h.jobs[ownerWordsTriageJob]
 	if !ok || len(h.jobs) != 2 {

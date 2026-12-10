@@ -98,6 +98,7 @@ func InternalFleetAutoApproved(key string) bool {
 		"assistant.weekly_review",
 		"assistant.progress_away_hours",
 		"assistant.owner_words_triage_enabled",
+		"assistant.owner_words_triage_every_minutes",
 		"assistant.notes",
 		"agents.hidden_dirs",
 		"agents.blocked_herdr_sessions",

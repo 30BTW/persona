@@ -431,6 +431,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "after how many hours away Persona sums up, when you come back, what became of your messages and tasks (Task Workspace)",
 			Value: "hours: 0 (off) or 0.5–24; null restores the default, 2",
 		},
+		modapi.OwnerWordsTriageEveryKey: {
+			Title: "How long my messages wait to be sorted",
+			About: "with automatic task creation from your messages on (Task Workspace), the longest a message waits before " +
+				"Persona sorts the waiting ones into tasks in one go; 20 waiting messages are sorted at once. Each sort is one " +
+				"model call, so a longer wait makes fewer calls",
+			Value: "whole minutes from 5 to 240; null restores the default, 15",
+		},
 		modapi.OwnerWordsTriageEnabledKey: {
 			Title: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_title"),
 			About: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_about"),

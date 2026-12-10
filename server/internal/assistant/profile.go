@@ -413,9 +413,10 @@ type Settings struct {
 	BriefingWaits moduleValue `json:"briefing_waits,omitempty"`
 	// WeeklyReview sets when the module prepares a review and which sources it reads (#19125).
 	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
-	// Task Workspace stores its progress threshold and its default-off opt-in to automatic triage here.
+	// Task Workspace stores its progress threshold, its default-off opt-in to automatic triage and its interval here.
 	ProgressAway            moduleValue `json:"progress_away_hours,omitempty"`
 	OwnerWordsTriageEnabled moduleValue `json:"owner_words_triage_enabled,omitempty"`
+	OwnerWordsTriageEvery   moduleValue `json:"owner_words_triage_every_minutes,omitempty"`
 	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
 	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
 	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the

@@ -2135,7 +2135,8 @@ Task Workspace serves people coordinating multiple Agent tasks. It starts off. D
 (#19908), a manager loads it on restart when `tasks_kernel` is on and the standard `modules.enabled` list includes
 `task-workspace`. The manager announces `module.task-workspace` while loaded. While loaded it also runs the triage of
 the owner's own words into its tasks, as its background job `owner-words-triage` ([owner-utterances.md](owner-utterances.md)
-"Triage"); with the module off the triage does not run and the owner's lines wait, pending. It also runs the progress
+"Triage", its settings `assistant.owner_words_triage_enabled` and `assistant.owner_words_triage_every_minutes`); with the
+module off the triage does not run and the owner's lines wait, pending. It also runs the progress
 conversation (its job `owner-words-progress`, its tools `workspace_progress*`, its setting `assistant.progress_away_hours`
 and the Progress route below; [owner-utterances.md](owner-utterances.md) "Progress"), which keeps each task's rolling
 progress on `task_workspace_tasks`.

@@ -2,6 +2,7 @@ package modapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -11,6 +12,28 @@ import (
 
 // OwnerWordsTriageEnabledKey is the module setting for sorting the owner's messages into tasks automatically.
 const OwnerWordsTriageEnabledKey = "assistant.owner_words_triage_enabled"
+
+// OwnerWordsTriageEveryKey is the module setting for the longest a pending line waits for a round of the triage: whole
+// minutes from OwnerWordsTriageEveryLeast to OwnerWordsTriageEveryMost (OwnerWordsTriageEveryMinutes), and
+// OwnerWordsTriageEveryDefault while nothing is stored. 20 pending lines start a round at once whatever it says.
+const OwnerWordsTriageEveryKey = "assistant.owner_words_triage_every_minutes"
+
+// The triage's interval in minutes: its default, and the least and most it takes. Each round is a model call carrying
+// the open tasks, so a longer wait sorts more lines a call: on one owner's real arrival times, 5 minutes made about 139
+// calls a day at 3.4 lines each, 15 minutes about 62 with a line waiting 7 minutes typically (#28876).
+const (
+	OwnerWordsTriageEveryDefault = 15
+	OwnerWordsTriageEveryLeast   = 5
+	OwnerWordsTriageEveryMost    = 240
+)
+
+// OwnerWordsTriageEveryMinutes reads a stored or proposed interval: ok only for a whole number of minutes in range.
+func OwnerWordsTriageEveryMinutes(raw json.RawMessage) (minutes int, ok bool) {
+	if err := json.Unmarshal(raw, &minutes); err != nil || minutes < OwnerWordsTriageEveryLeast || minutes > OwnerWordsTriageEveryMost {
+		return 0, false
+	}
+	return minutes, true
+}
 
 // OwnerUtterancePort reads the queue of the owner's own words the core keeps (owner_utterances,
 // docs/assistant/owner-utterances.md), records how a triage sorted them, and runs the triage that sorts them into the
@@ -25,8 +48,9 @@ type OwnerUtterancePort interface {
 	SortOwnerUtterance(ctx context.Context, s OwnerUtteranceSort) error
 
 	// RunOwnerUtteranceTriage runs the module's loop until ctx ends. When the owner has enabled triage and the Task
-	// Kernel is on, it sorts pending lines every 5 minutes or as soon as 20 are waiting. A second run at the same
-	// time answers ErrOwnerUtteranceTriageRunning at once.
+	// Kernel is on, it sorts pending lines once the owner's interval has passed since the last round
+	// (OwnerWordsTriageEveryKey, 15 minutes by default) or as soon as 20 are waiting. A second run at the same time
+	// answers ErrOwnerUtteranceTriageRunning at once.
 	RunOwnerUtteranceTriage(ctx context.Context) error
 	// TriageOwnerUtterances runs one round now for the progress conversation. With triage or the Task Kernel off,
 	// it leaves the lines pending and returns an empty report. Without the loop it answers ErrOwnerUtteranceTriageUnavailable.

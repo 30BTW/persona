@@ -44,8 +44,8 @@ type ownerWordsHost struct {
 func (h ownerWordsHost) Canonical(id string) string             { return h.s.canonical(id) }
 func (h ownerWordsHost) PurposeModel(id string) *ai.Client      { return h.s.models().PurposeModel(id) }
 func (h ownerWordsHost) TasksKernelOn(ctx context.Context) bool { return h.s.tasksKernelEnabled(ctx) }
-func (h ownerWordsHost) TriageSetting(ctx context.Context) []byte {
-	return moduleStored(h.s.settings(ctx), modapi.OwnerWordsTriageEnabledKey)
+func (h ownerWordsHost) TriageSetting(ctx context.Context, key string) []byte {
+	return moduleStored(h.s.settings(ctx), key)
 }
 
 // CreateTask is task_create's create path, with the triage's id for the task.

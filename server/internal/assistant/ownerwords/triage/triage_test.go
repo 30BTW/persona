@@ -395,6 +395,32 @@ func TestTriageRequiresOptIn(t *testing.T) {
 	}
 }
 
+// A round waits for the owner's interval (modapi.OwnerWordsTriageEveryKey, #28876): with a line pending it is not due
+// until that long after the last round, 15 minutes while nothing valid is stored; 20 pending lines start one at once
+// whatever it says.
+func TestARoundWaitsForTheOwnersInterval(t *testing.T) {
+	w := newWorld(t, func(prompts.OwnerWordsTriageInput) string { return rows() })
+	w.put(time.Minute, "s", "Ship it.", chat)
+	ctx := t.Context()
+	for saved, every := range map[string]time.Duration{"": 15 * time.Minute, "null": 15 * time.Minute, "5": 5 * time.Minute,
+		"30": 30 * time.Minute, "240": 4 * time.Hour, "4": 15 * time.Minute, `"30"`: 15 * time.Minute, "1.5": 15 * time.Minute} {
+		w.host.SetTriageEvery(saved)
+		if triage.Due(w.t, ctx, time.Now().Add(-every+time.Minute)) {
+			t.Errorf("stored %q: a round is due a minute before %s", saved, every)
+		}
+		if !triage.Due(w.t, ctx, time.Now().Add(-every)) {
+			t.Errorf("stored %q: no round is due %s after the last", saved, every)
+		}
+	}
+	for i := range 19 {
+		w.put(time.Duration(i+2)*time.Minute, "s", fmt.Sprintf("line %d", i), chat)
+	}
+	w.host.SetTriageEvery("240")
+	if !triage.Due(w.t, ctx, time.Now()) {
+		t.Error("20 pending lines do not start a round at once")
+	}
+}
+
 // The loop sorts at once when lines are waiting as it starts, and the round reads the backlog newest first, at most
 // three batches of twenty, and leaves lines older than two days pending.
 func TestTheLoopSortsTheBacklogNewestFirstWithinItsBound(t *testing.T) {

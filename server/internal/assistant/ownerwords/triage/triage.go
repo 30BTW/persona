@@ -31,9 +31,8 @@ const (
 	// backlog is how far back a round looks for pending lines: older ones stay pending (nothing is lost), so turning
 	// the triage on sorts at most the last two days, newest first.
 	backlog = 48 * time.Hour
-	// every is the longest a pending line waits for a round; due the number of pending lines that starts one at once.
-	every = 5 * time.Minute
-	due   = batchSize
+	// due is the number of pending lines that starts a round at once; fewer wait at most the owner's interval (every).
+	due = batchSize
 	// tick is how often the loop looks at the queue.
 	tick = time.Minute
 	// leaseName and leaseTTL are the round's background lease (manager_background_leases).
@@ -58,8 +57,9 @@ type Host interface {
 	CreateTask(ctx context.Context, id, title, notes, project string) error
 	// TasksKernelOn says the Task Kernel experiment is on: without it the triage writes nothing into the Task Workspace.
 	TasksKernelOn(ctx context.Context) bool
-	// TriageSetting is the stored opt-in in JSON, nil when never set.
-	TriageSetting(ctx context.Context) []byte
+	// TriageSetting is one of the triage's module settings as stored, in JSON, nil when never set: its opt-in
+	// (modapi.OwnerWordsTriageEnabledKey) or its interval (modapi.OwnerWordsTriageEveryKey).
+	TriageSetting(ctx context.Context, key string) []byte
 }
 
 // Store is what the triage reads and writes of the manager's database (db/task_workspace_words.go,
@@ -114,7 +114,8 @@ func New(host Host) *Triage {
 	return &Triage{host: host, holder: "owner-words-triage-" + hex.EncodeToString(b), renew: renewEvery}
 }
 
-// Run sorts the lines when enabled until ctx ends: at once when 20 are pending, else every 5 minutes while any is.
+// Run sorts the lines when enabled until ctx ends: at once when 20 are pending, else once the owner's interval has
+// passed since the last round while any is (every).
 // While the loop runs, Now is available. A second Run answers modapi.ErrOwnerUtteranceTriageRunning.
 func (t *Triage) Run(ctx context.Context) error {
 	if !t.running.CompareAndSwap(false, true) {
@@ -158,10 +159,11 @@ func (t *Triage) Now(ctx context.Context) (modapi.OwnerUtteranceTriageReport, er
 
 func (t *Triage) enabled(ctx context.Context) bool {
 	var enabled bool
-	return json.Unmarshal(t.host.TriageSetting(ctx), &enabled) == nil && enabled
+	return json.Unmarshal(t.host.TriageSetting(ctx, modapi.OwnerWordsTriageEnabledKey), &enabled) == nil && enabled
 }
 
-// due says a round should run now: 20 lines are pending, or any is and the last round was 5 minutes ago or more.
+// due says a round should run now: 20 lines are pending, or any is and the last round was the owner's interval ago or
+// more.
 func (t *Triage) due(ctx context.Context, last time.Time) bool {
 	if !t.host.TasksKernelOn(ctx) || !t.enabled(ctx) {
 		return false
@@ -179,7 +181,17 @@ func (t *Triage) due(ctx context.Context, last time.Time) bool {
 		}
 		return false
 	}
-	return n >= due || n > 0 && time.Since(last) >= every
+	return n >= due || n > 0 && time.Since(last) >= t.every(ctx)
+}
+
+// every is the longest a pending line waits for a round: the owner's interval (modapi.OwnerWordsTriageEveryKey), or
+// its default while nothing valid is stored.
+func (t *Triage) every(ctx context.Context) time.Duration {
+	minutes, ok := modapi.OwnerWordsTriageEveryMinutes(t.host.TriageSetting(ctx, modapi.OwnerWordsTriageEveryKey))
+	if !ok {
+		minutes = modapi.OwnerWordsTriageEveryDefault
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 func (t *Triage) store() Store {

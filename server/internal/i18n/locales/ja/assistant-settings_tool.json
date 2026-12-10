@@ -90,6 +90,8 @@
   "owner_words_triage_value": "true（オン）、false（オフ）、または null（既定のオフに戻す）",
   "owner_words_triage_on": "オン（最近のメッセージからタスクを作成）",
   "owner_words_triage_off": "オフ（既定。タスクを自動作成しない）",
+  "change_owner_words_triage_every": "メッセージをタスクに振り分けるまでの最大待ち時間：{before} → {after}",
+  "owner_words_triage_every_line": "最大 {minutes} 分",
   "progress_away_off": "オフ：戻ったときにまとめを表示しない",
   "progress_away_on": "{hours} 時間離れて戻ったときにまとめを表示",
   "briefing_waits_line": "停滞 {stalled} 分、無反応 {silent} 分、オフライン {orphan} 分、カード未回答 {cards} 分、最大 {rows} 行",

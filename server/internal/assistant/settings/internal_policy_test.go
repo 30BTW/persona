@@ -73,6 +73,7 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 		"assistant.weekly_review",
 		"assistant.progress_away_hours",
 		"assistant.owner_words_triage_enabled",
+		"assistant.owner_words_triage_every_minutes",
 		"assistant.notes",
 		"direction.lead1.prompt",
 		"direction.lead1.auto_review_policy",

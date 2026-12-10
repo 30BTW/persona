@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // What the Task Workspace's side of the triage keeps, in memory, as db/task_workspace_words.go keeps it: the links of
@@ -396,6 +397,7 @@ type TriageHost struct {
 	CreateErr     error
 	kernelOff     atomic.Bool
 	triageSetting atomic.Pointer[string]
+	triageEvery   atomic.Pointer[string]
 	created       []db.TriageTask
 }
 
@@ -404,8 +406,16 @@ func (h *TriageHost) SetKernelOff(off bool) { h.kernelOff.Store(off) }
 
 func (h *TriageHost) SetTriageSetting(raw string) { h.triageSetting.Store(&raw) }
 
-func (h *TriageHost) TriageSetting(context.Context) []byte {
-	if raw := h.triageSetting.Load(); raw != nil && *raw != "" {
+// SetTriageEvery stores the triage's interval as raw JSON ("" for nothing stored).
+func (h *TriageHost) SetTriageEvery(raw string) { h.triageEvery.Store(&raw) }
+
+func (h *TriageHost) TriageSetting(_ context.Context, key string) []byte {
+	stored := map[string]*atomic.Pointer[string]{modapi.OwnerWordsTriageEnabledKey: &h.triageSetting,
+		modapi.OwnerWordsTriageEveryKey: &h.triageEvery}[key]
+	if stored == nil {
+		return nil
+	}
+	if raw := stored.Load(); raw != nil && *raw != "" {
 		return []byte(*raw)
 	}
 	return nil
