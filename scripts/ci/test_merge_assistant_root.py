@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -21,9 +22,27 @@ GAINED = ("    assistant_root_test.go:630: RULE assistant-root-files internal/as
 OVER = ("    assistant_root_test.go:630: RULE assistant-root-files internal/assistant has 1061 source files, above its "
         "limit 1060: baseline 1057 + 3 allowances in the tree; 1061 at the merge base. WHY ...\nFAIL\n")
 NOTICE = "    assistant_root_test.go:627: notice: RULE assistant-root-src-lines internal/assistant has 5 source lines\n"
+# A line count over a limit the PR's lists lowered: below the merge base's count, so the count did not rise.
+LOWERED = ("    assistant_root_test.go:675: RULE assistant-root-test-lines internal/assistant has 629248 test lines, above "
+           "its limit 629228: baseline 629228 + 0 allowances in the tree; 630234 at the merge base. WHY ...\n")
+# What the base's ratchet says of the base alone when the base fails src_files by itself (1 over its limit).
+BASE_OVER = ("    assistant_root_test.go:675: RULE assistant-root-files internal/assistant has 1061 source files, above its "
+             "limit 1060: baseline 1057 + 3 allowances in the tree; 1061 at the merge base. WHY ...\n")
+
+# The remedy a refusal for a limit the PR's lists lowered gives.
+DROP = ("Drop the commit with the lowered baseline or removed allowance row, rebase onto the current main and "
+        "lower again as the last commit (python3 scripts/ci/lower_baselines.py --only assistant-root)")
+
+
+def base_fails(*lines):
+    """alone() for verdict: the base's ratchet's output on the base by itself, failing with lines (passing without)."""
+    return lambda: "".join(lines) + ("FAIL\n" if lines else "PASS\n")
 
 
 class VerdictTests(unittest.TestCase):
+    def unused(self):
+        self.fail("the base was counted alone, though every failure names what the PR adds")
+
     def test_counts_only_root_files_and_the_ratchet(self):
         self.assertEqual(m.relevant(["server/internal/assistant/a.go", "server/internal/assistant/kb/a.go",
                                      "server/internal/archguard/testdata/assistant_root_pending.txt", "docs/a.md",
@@ -31,29 +50,102 @@ class VerdictTests(unittest.TestCase):
                          ["server/internal/assistant/a.go", "server/internal/archguard/testdata/assistant_root_pending.txt"])
 
     def test_refuses_what_the_pr_adds(self):
-        lines, _ = m.verdict(1, NOTICE + GAINED)
+        lines, _ = m.verdict(1, NOTICE + GAINED, self.unused)
         self.assertIn("gained x.go", lines[0])
         self.assertIn("#7891", lines[-1])
-        lines, _ = m.verdict(1, "    RULE assistant-root-files testdata/assistant_root.txt raises src_files from 2 to 3\n")
+        lines, _ = m.verdict(1, "    RULE assistant-root-files testdata/assistant_root.txt raises src_files from 2 to 3\n",
+                             self.unused)
         self.assertTrue(lines)
 
     def test_refuses_a_count_the_pr_raised(self):
         lines, _ = m.verdict(1, "    RULE assistant-root-src-lines internal/assistant has 409750 source lines, above its "
-                                "limit 409702: baseline 409702 + 0 allowances in the tree; 409702 at the merge base. WHY ...\n")
+                                "limit 409702: baseline 409702 + 0 allowances in the tree; 409702 at the merge base. WHY ...\n",
+                             self.unused)
         self.assertIn("409750 source lines", lines[0])
+        # Below the merge base's count, and the base is over the same limit by itself: the base's failure.
         lines, note = m.verdict(1, "    RULE assistant-root-src-lines internal/assistant has 409750 source lines, above "
-                                   "its limit 409702: baseline 409702 + 0 allowances in the tree; 409760 at the merge base. WHY ...\n")
+                                   "its limit 409702: baseline 409702 + 0 allowances in the tree; 409760 at the merge base. WHY ...\n",
+                                base_fails("    RULE assistant-root-src-lines internal/assistant has 409760 source lines, "
+                                           "above its limit 409702: baseline 409702 + 0 allowances in the tree; 409760 at "
+                                           "the merge base. WHY ...\n"))
         self.assertEqual(lines, [])
         self.assertIn("left to its own fix", note)
 
     def test_leaves_the_bases_own_failure(self):
-        lines, note = m.verdict(1, NOTICE + OVER)
+        # The base fails src_files by itself, and the merge fails it no further: left to its own fix, and passed.
+        lines, note = m.verdict(1, NOTICE + OVER, base_fails(BASE_OVER))
         self.assertEqual(lines, [])
-        self.assertIn("left to its own fix", note)
+        self.assertIn("the base already fails the ratchet on its own counts and lists and this PR adds nothing", note)
+        self.assertIn("left to its own fix:\n  assistant_root_test.go:630: RULE assistant-root-files", note)
+
+    def test_refuses_a_failure_the_base_does_not_have(self):
+        # The leak (#28023): a PR whose last commit lowered test_lines to an older main's count, merged once main had
+        # grown the root without touching the lists. Every count is below the merge base's, but the base passes the
+        # rule by itself: the merge fails it through the PR's lowered baseline, which is no longer the base's own red.
+        lines, note = m.verdict(1, NOTICE + LOWERED, base_fails())
+        self.assertEqual(note, "")
+        self.assertIn("RULE assistant-root-test-lines internal/assistant has 629248 test lines", lines[0])
+        self.assertIn("the base passes assistant-root-test-lines on its own counts and lists", lines[-1])
+        self.assertIn("as a baseline lowered on an older main does once main has grown since, or an allowance row "
+                      "removed while its name is still in the tree", lines[-1])
+        self.assertIn(DROP, lines[-1])
+        self.assertNotIn("#7891", "\n".join(lines))
+        # A failure the base has on another rule does not make this one the base's.
+        lines, note = m.verdict(1, NOTICE + LOWERED, base_fails(BASE_OVER))
+        self.assertIn("assistant-root-test-lines", lines[0])
+        self.assertEqual(note, "")
+
+    def test_refuses_only_the_rule_the_base_passes(self):
+        # The base fails src_files by itself (#28558, #28626 merged it 1 over); the PR adds nothing there but lowered
+        # src_lines on an older main: refused for src_lines only, src_files still reported as the base's.
+        src_lines = ("    assistant_root_test.go:675: RULE assistant-root-src-lines internal/assistant has 329182 source "
+                     "lines, above its limit 328931: baseline 328931 + 0 allowances in the tree; 329182 at the merge "
+                     "base. WHY ...\n")
+        lines, note = m.verdict(1, OVER + src_lines, base_fails(BASE_OVER))
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("RULE assistant-root-src-lines", lines[0])
+        self.assertIn("the base passes assistant-root-src-lines on its own", lines[1])
+        self.assertNotIn("assistant-root-files", "\n".join(lines))
+        self.assertIn("the base already fails the ratchet on its own counts and lists; left to its own fix", note)
+        self.assertIn("RULE assistant-root-files internal/assistant has 1061 source files", note)
+        self.assertNotIn("src-lines", note)
+        # And beside what the PR adds, the base's own failure is still reported as the base's.
+        lines, note = m.verdict(1, OVER + GAINED.replace("assistant-root-files", "assistant-root-fields"),
+                                base_fails(BASE_OVER))
+        self.assertIn("gained x.go", lines[0])
+        self.assertIn("#7891", lines[-1])
+        self.assertIn("RULE assistant-root-files internal/assistant has 1061 source files", note)
+
+    def test_refuses_a_lower_limit_on_a_rule_the_base_fails(self):
+        # The base is 1 over src_files by itself; the PR's lists lowered the baseline on an older main, so the merge is
+        # 4 over with no count above the merge base's: it makes the base's failure worse.
+        lower = OVER.replace("limit 1060: baseline 1057", "limit 1057: baseline 1054")
+        lines, note = m.verdict(1, lower, base_fails(BASE_OVER))
+        self.assertIn("above its limit 1057", lines[0])
+        self.assertIn("the base fails assistant-root-files on its own too, but only 1 over its limit, and the merge 4 "
+                      "over it", lines[-1])
+        self.assertIn(DROP, lines[-1])
+        self.assertEqual(note, "")
+
+    def test_could_not_compare_a_rule_line_without_its_limit(self):
+        # A failure on a rule the base fails too is the base's only when the merge is no further over its limit: a RULE
+        # line that does not say how far over it is (the ratchet's wording changed) is "could not check", never the
+        # base's, whichever side's line it is.
+        unworded = OVER.replace(", above its limit 1060", ", over the limit 1060")
+        for merged, base in ((unworded, BASE_OVER), (OVER, unworded), (unworded, unworded)):
+            with self.subTest(merged=merged, base=base), self.assertRaises(m.CheckError) as caught:
+                m.verdict(1, merged, base_fails(base))
+            self.assertIn("a RULE line on assistant-root-files, which the base fails by itself too, does not say how "
+                          "far it is above its limit", str(caught.exception))
+            self.assertIn("merge: assistant_root_test.go:630: RULE assistant-root-files", str(caught.exception))
+        # A rule the base passes is refused whatever its wording.
+        lines, _ = m.verdict(1, unworded, base_fails())
+        self.assertIn("over the limit 1060", lines[0])
+        self.assertIn("the base passes assistant-root-files on its own", lines[-1])
 
     def test_passes_and_refuses_an_unexplained_failure(self):
-        self.assertEqual(m.verdict(0, NOTICE)[0], [])
-        self.assertIn("without a RULE line", m.verdict(1, "build failed\n")[0][0])
+        self.assertEqual(m.verdict(0, NOTICE, self.unused)[0], [])
+        self.assertIn("without a RULE line", m.verdict(1, "build failed\n", self.unused)[0][0])
 
 
 class PathTests(unittest.TestCase):
@@ -192,6 +284,38 @@ class RepositoryTests(unittest.TestCase):
                 self.assertFalse(mark.exists(), "a hook of the PR ran")
                 self.assertIn("gained x.go", lines[0])
 
+    def test_counts_the_base_alone_for_a_failure_that_names_nothing(self):
+        # The merge fails a rule with no count above the merge base's: the base's own ratchet counts the base by itself,
+        # in the tree checked out at the base, and the base passes, so the PR's lowered list is refused.
+        head = self.commit(m.RATCHET_FILES[1], "src_files 0\n")
+        seen = []
+
+        def runner(tree, base):
+            seen.append(((Path(tree) / m.RATCHET_FILES[1]).read_text(), base))
+            return (1, LOWERED + "FAIL\n") if len(seen) == 1 else (0, "ok\n")
+        lines = m.check(self.root, self.base, head, runner=runner, trusted=lambda t, w: self.fail("no merge test"),
+                        out=lambda s: None)
+        self.assertEqual(seen, [("src_files 0\n", self.base), ("src_files 1\n", self.base)])
+        self.assertIn("RULE assistant-root-test-lines", lines[0])
+        self.assertIn(DROP, lines[-1])
+
+    def test_the_base_runs_alone_in_its_worktree(self):
+        # The merge's own ratchet ran in the worktree first: a file it left there would be compiled with the base's
+        # ratchet on the base alone, so a worktree that is not the base's alone is "could not check".
+        head = self.commit(m.RATCHET_FILES[1], "src_files 0\n")
+        runs = []
+
+        def runner(tree, base):
+            runs.append(base)
+            (Path(tree) / "server/internal/archguard/zz_left_test.go").write_text("package archguard\n")
+            return 1, LOWERED + "FAIL\n"
+        with self.assertRaises(m.CheckError) as caught:
+            m.check(self.root, self.base, head, runner=runner, trusted=lambda t, w: self.fail("no merge test"),
+                    out=lambda s: None)
+        self.assertEqual(runs, [self.base])
+        self.assertIn("not the base's after the merge", str(caught.exception))
+        self.assertIn("zz_left_test.go", str(caught.exception))
+
     def test_refuses_a_root_file_or_list_that_is_a_link(self):
         # Go compiles the file a symbolic link points to; Git holds only the link's target name, so the base's copy
         # would count one line for it, and a link could hide any growth.
@@ -217,6 +341,10 @@ class RepositoryTests(unittest.TestCase):
 MERGE_FAIL = "=== RUN   TestAssistantRootMerge\n" + GAINED.replace("\nFAIL\n", "\n") + \
     "--- FAIL: TestAssistantRootMerge (0.01s)\nFAIL\n"
 MERGE_PASS = "=== RUN   TestAssistantRootMerge\n" + NOTICE + "--- PASS: TestAssistantRootMerge (0.01s)\nPASS\n"
+
+
+def merge_fail(*lines):
+    return "=== RUN   TestAssistantRootMerge\n" + "".join(lines) + "--- FAIL: TestAssistantRootMerge (0.01s)\nFAIL\n"
 
 
 class TrustedCopyTests(RepositoryTests):
@@ -259,6 +387,61 @@ class TrustedCopyTests(RepositoryTests):
         said = []
         self.assertEqual(m.check(self.root, self.base, head, trusted=lambda t, w: (0, MERGE_PASS), out=said.append), [])
         self.assertEqual(said, ["merge assistant root: the merge keeps the root package within its limits"])
+
+    def test_counts_the_base_alone_for_a_failure_that_names_nothing(self):
+        # The base's TestAssistantRootMerge counts the base by itself (base/ and merged/ both the base's), in the same
+        # worktree at the base: it passes, so the merge's failure is the PR's lowered list and is refused.
+        head = self.commit(m.RATCHET_FILES[1], "src_files 0\n")
+        seen, said = [], []
+
+        def trusted(tree, work):
+            tree, work = Path(tree), Path(work)
+            seen.append((work.name, (tree / m.RATCHET_FILES[0]).read_text(),
+                         [(work / side / "internal/archguard/testdata/assistant_root.txt").read_text()
+                          for side in ("base", "merged")]))
+            return (1, merge_fail(LOWERED)) if work.name == "trees" else (0, MERGE_PASS)
+        lines = m.check(self.root, self.base, head, runner=lambda t, b: self.fail("the PR's own ratchet ran"),
+                        trusted=trusted, out=said.append)
+        self.assertEqual(seen, [("trees", self.RATCHET, ["src_files 1\n", "src_files 0\n"]),
+                                ("alone", self.RATCHET, ["src_files 1\n", "src_files 1\n"])])
+        self.assertIn("RULE assistant-root-test-lines internal/assistant has 629248 test lines", lines[0])
+        self.assertIn("the base passes assistant-root-test-lines on its own counts and lists", lines[-1])
+        self.assertIn("python3 scripts/ci/lower_baselines.py --only assistant-root", lines[-1])
+        self.assertEqual(said, [])
+
+    def test_passes_a_failure_the_base_has_by_itself(self):
+        # The base fails src_files by itself, as much as the merge does: left to its own fix, and the merge passes.
+        head = self.commit("server/internal/assistant/a.go", "")
+        said = []
+        lines = m.check(self.root, self.base, head, out=said.append,
+                        trusted=lambda t, w: (1, merge_fail(OVER if Path(w).name == "trees" else BASE_OVER)))
+        self.assertEqual(lines, [])
+        self.assertEqual(len(said), 1)
+        self.assertIn("the base already fails the ratchet on its own counts and lists and this PR adds nothing", said[0])
+
+    def test_refuses_only_what_the_base_does_not_fail(self):
+        head = self.commit(m.RATCHET_FILES[1], "src_files 0\n")
+        said = []
+        lines = m.check(self.root, self.base, head, out=said.append,
+                        trusted=lambda t, w: (1, merge_fail(OVER, LOWERED) if Path(w).name == "trees"
+                                              else merge_fail(BASE_OVER)))
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("RULE assistant-root-test-lines", lines[0])
+        self.assertNotIn("assistant-root-files", "\n".join(lines))
+        self.assertEqual(len(said), 1)
+        self.assertIn("left to its own fix:\n  assistant_root_test.go:630: RULE assistant-root-files", said[0])
+
+    def test_could_not_count_the_base_alone(self):
+        # The base counted by itself must say what it fails: a run that failed without a RULE line, or that tested
+        # nothing, is "could not check", never a pass or a refusal.
+        head = self.commit(m.RATCHET_FILES[1], "src_files 0\n")
+        nothing = "testing: warning: no tests to run\nPASS\nok  \tarchguard\t0.01s [no tests to run]\n"
+        for alone, said in (((1, "panic: boom\nFAIL\n"), "failed on the base alone without a RULE line"),
+                            ((0, nothing), "did not run on the base alone")):
+            with self.subTest(said=said), self.assertRaises(m.CheckError) as caught:
+                m.check(self.root, self.base, head, out=lambda s: None,
+                        trusted=lambda t, w: (1, merge_fail(LOWERED)) if Path(w).name == "trees" else alone)
+            self.assertIn(said, str(caught.exception))
 
     def test_a_run_that_tested_nothing_is_no_pass(self):
         head = self.commit("server/internal/assistant/x.go", "package assistant\n")
@@ -347,15 +530,83 @@ class RealRatchetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="merge-assistant-root-test-") as temp:
             for side in ("base", "merged"):
                 m.write_side(repo, "HEAD", temp, side)
+            code, alone = m.run_trusted(ROOT, temp)
+            self.assertRegex(alone, m.MERGE_RAN)
+            # HEAD as its own merge: within its limits, or failing by itself (then the base's failure).
+            self.assertEqual(m.verdict(code, alone, lambda: alone)[0], [], alone[-3000:])
+            planted = Path(temp, "merged/internal/assistant/zz_planted.go")
+            planted.write_text("package assistant\n\nfunc planted() {}\n")
             code, output = m.run_trusted(ROOT, temp)
             self.assertRegex(output, m.MERGE_RAN)
-            self.assertEqual(m.verdict(code, output)[0], [], output[-3000:])  # within its limits, or the base's failure
-            Path(temp, "merged/internal/assistant/zz_planted.go").write_text("package assistant\n\nfunc planted() {}\n")
-            code, output = m.run_trusted(ROOT, temp)
-            self.assertRegex(output, m.MERGE_RAN)
-            lines, _ = m.verdict(code, output)
+            lines, _ = m.verdict(code, output, lambda: alone)
             self.assertTrue(lines, output[-3000:])
             self.assertIn("internal/assistant gained zz_planted.go", lines[0])
+            # A baseline lowered below the count, as an older main's lowering leaves it once main has grown: no count
+            # rises, and the merge is refused whether HEAD passes src_lines by itself or fails it by less.
+            planted.unlink()
+            lists = Path(temp, "merged/internal/archguard/testdata/assistant_root.txt")
+            lists.write_text(re.sub(r"(?m)^src_lines(\s+)\d+", r"src_lines\g<1>1", lists.read_text(), count=1))
+            code, output = m.run_trusted(ROOT, temp)
+            self.assertRegex(output, m.MERGE_RAN)
+            lines, _ = m.verdict(code, output, lambda: alone)
+            self.assertTrue(lines, output[-3000:])
+            self.assertIn("RULE assistant-root-src-lines", lines[0])
+            self.assertIn(DROP, lines[-1])
+
+    def test_refuses_an_allowance_row_removed_while_its_name_is_in_the_tree(self):
+        # A row admits a name in the tree: removing it lowers the limit by one with no list marker and no count above
+        # the merge base's, so it goes the way a lowered baseline does, and the remedy names it.
+        repo = m.changed_ratchets.Repository(ROOT)
+        with tempfile.TemporaryDirectory(prefix="merge-assistant-root-test-") as temp:
+            for side in ("base", "merged"):
+                m.write_side(repo, "HEAD", temp, side)
+            code, output = m.run_trusted(ROOT, temp)
+            counted = re.search(r"\bsrc_files (\d+) \(baseline \d+(?: \+ (\d+) allowances in the tree)?", output)
+            count, admitted = int(counted.group(1)), int(counted.group(2) or 0)
+            rows = Path(temp, "base/internal/archguard/testdata/assistant_root_pending.txt").read_text()
+            name = sorted(p.name for p in Path(temp, "base/internal/assistant").iterdir()
+                          if not p.name.endswith("_test.go") and p.name not in rows)[0]
+            # The base: at its limit with one more row in the tree, the name's (count = baseline + admitted + 1).
+            for side in ("base", "merged"):
+                lists = Path(temp, side, "internal/archguard/testdata")
+                baseline = lists / "assistant_root.txt"
+                baseline.write_text(re.sub(r"(?m)^src_files(\s+)\d+",
+                                           r"src_files\g<1>{0}".format(count - admitted - 1), baseline.read_text(),
+                                           count=1))
+                pending = lists / "assistant_root_pending.txt"
+                pending.write_text(pending.read_text() + "src_files 1 {0}\n".format(name))
+            code, alone = m.run_trusted(ROOT, temp)
+            self.assertRegex(alone, m.MERGE_RAN)
+            self.assertNotIn("RULE assistant-root-files ", alone)
+            pending = Path(temp, "merged/internal/archguard/testdata/assistant_root_pending.txt")
+            pending.write_text(pending.read_text().replace("src_files 1 {0}\n".format(name), ""))
+            code, output = m.run_trusted(ROOT, temp)
+            self.assertRegex(output, m.MERGE_RAN)
+            lines, _ = m.verdict(code, output, lambda: alone)
+            self.assertIn("RULE assistant-root-files internal/assistant has {0} source files, above its limit {1}"
+                          .format(count, count - 1), lines[0], output[-3000:])
+            self.assertIn("the base passes assistant-root-files on its own", lines[-1])
+            self.assertIn(DROP, lines[-1])
+
+    def test_a_real_failure_without_a_rule_line_could_not_be_checked(self):
+        # The real ratchet on a root package that does not parse fails without a RULE line. Counting the base alone,
+        # that is "could not check" (exit 2); the merge run reads the same base/ first, so there it is refused.
+        repo = m.changed_ratchets.Repository(ROOT)
+        with tempfile.TemporaryDirectory(prefix="merge-assistant-root-test-") as temp:
+            for side in ("base", "merged"):
+                m.write_side(repo, "HEAD", temp, side)
+                # The ratchet parses a file that declares a type or names Service: this one does not parse.
+                Path(temp, side, "internal/assistant/zz_broken.go").write_text("package assistant\n\ntype {\n")
+            code, output = m.run_trusted(ROOT, temp)
+            self.assertNotEqual(code, 0, output[-3000:])
+            self.assertRegex(output, m.MERGE_RAN)
+            self.assertIn("zz_broken.go", output)
+            self.assertEqual(m.rule_lines(output), [])
+            with self.assertRaises(m.CheckError) as caught:
+                m.alone_output(code, output)
+            self.assertIn("failed on the base alone without a RULE line", str(caught.exception))
+            lines, _ = m.verdict(code, output, lambda: self.fail("the base was counted alone"))
+            self.assertIn("the ratchet failed without a RULE line", lines[0])
 
 
 if __name__ == "__main__":

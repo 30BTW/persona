@@ -25,10 +25,19 @@ the base, and a merge without that test is not counted. A base whose own copy of
 must have the flag: without it the merge could not be checked, never quietly counted by the PR's own copy again.
 
 A PR that changes no root .go file and none of the ratchet's lists or its test file is not counted. The changed paths
-are read NUL-separated (git diff -z), so a file name with spaces or non-ASCII letters counts like any other. When the
-base already fails and the PR adds nothing (the failure names no gained file, field or lines, no list change, and no
-count above the merge base's), the failure is the base's and is left to its own fix. The ratchet needs Go: without it
-the merge is refused, never waved through. Exit codes: 0 pass, 1 refused, 2 could not check.
+are read NUL-separated (git diff -z), so a file name with spaces or non-ASCII letters counts like any other. A failure
+that names a gained file, field or lines, a list change, or a count above the merge base's is the PR's and is refused.
+Any other failure is the base's, and left to its own fix, only when the base itself fails that same rule on its own
+counts and lists, and the merge is no further above that rule's limit than the base is. To know, the base's ratchet
+counts the base alone, again with the base's code: TestAssistantRootMerge with base/ and merged/ both the base's (in
+the fallback, the base's own TestAssistantRootOnlyShrinks with CI_BASE_SHA set to the base). This runs only when the
+merge fails a rule for no such named reason. A failure on a rule the base passes is the merge's: the count did not
+rise, so the PR's lists set its limit lower, typically a baseline lowered on an older main that main has grown past
+since, or an allowance row removed while its name is still in the tree. The PR is refused and told to drop that
+commit, rebase onto the current main and lower again as its last commit (python3 scripts/ci/lower_baselines.py --only
+assistant-root). A failure on a rule the base fails too whose RULE line does not say how far it is above its limit
+cannot be compared with the base's, and could not be checked. The ratchet needs Go: without it the merge is refused,
+never waved through. Exit codes: 0 pass, 1 refused, 2 could not check.
 """
 import argparse
 import os
@@ -65,6 +74,11 @@ MERGE_RAN = re.compile(r"(?m)^--- (?:PASS|FAIL): TestAssistantRootMerge ")
 CHANGE_MARKERS = (" gained ", " raises ", " adds the allowance ", " moves its cutoff ")
 # A count over its limit names the merge base's count too: above it, the PR raised it (a line count names no file).
 ROSE = re.compile(r" has (\d+) .*?; (\d+) at the merge base")
+# The rule a RULE line names, one per key of the ratchet (assistant-root-files, assistant-root-test-lines, ...).
+RULE_NAME = re.compile(r"\bRULE (\S+) ")
+# A count over its limit names both, so how far over it is (a stale lowered baseline puts the merge further over).
+OVER_LIMIT = re.compile(r" has (\d+) .*?, above its limit (\d+)")
+LOWER = "python3 scripts/ci/lower_baselines.py --only assistant-root"
 
 
 class CheckError(Exception):
@@ -149,19 +163,87 @@ def rose(line):
     return match is not None and int(match.group(1)) > int(match.group(2))
 
 
-def verdict(returncode, output):
-    """(refusal lines, note) for the ratchet's run on the merge: refused only for what the PR itself adds."""
+def adds(line):
+    """Whether a RULE line names what the PR adds: a gained name, an edited list, or a count above the merge base's."""
+    return any(m in line for m in CHANGE_MARKERS) or rose(line)
+
+
+def rule_name(line):
+    match = RULE_NAME.search(line)
+    return match.group(1) if match else ""
+
+
+def over(line):
+    """How far a RULE line's count is above its limit, or None when the line does not say."""
+    match = OVER_LIMIT.search(line)
+    return int(match.group(1)) - int(match.group(2)) if match else None
+
+
+def verdict(returncode, output, alone):
+    """(refusal lines, note) for the ratchet's run on the merge: refused for what the PR itself adds, and for a failure
+    the base does not have on its own. alone() is the base's ratchet's output counting the base alone, called only when
+    a failure names nothing the PR adds."""
     if returncode == 0:
         return [], "merge assistant root: the merge keeps the root package within its limits"
     rules = rule_lines(output)
     if not rules:
         return ["merge assistant root: the ratchet failed without a RULE line:\n" + output.strip()[-2000:]], ""
-    caused = [line for line in rules if any(m in line for m in CHANGE_MARKERS) or rose(line)]
-    if caused:
-        return caused + ["merge assistant root: give the new code a component package, or ask for an allowance in "
-                         "#7891 (docs/server/architecture.md \"The assistant root package\")"], ""
-    return [], ("merge assistant root: the base already fails the ratchet and this PR adds nothing to the root "
-                "package; left to its own fix:\n  " + "\n  ".join(rules))
+    added = [line for line in rules if adds(line)]
+    lowered, worse, own = [], [], []
+    rest = [line for line in rules if not adds(line)]
+    if rest:
+        base_fails = {}
+        for line in rule_lines(alone()):
+            base_fails.setdefault(rule_name(line), line)
+        for line in rest:
+            was = base_fails.get(rule_name(line))
+            if was is None:
+                lowered.append(line)  # the base passes this rule: the merge's lists set its limit lower
+                continue
+            now_over, was_over = over(line), over(was)
+            if now_over is None or was_over is None:
+                # Taking it for the base's would pass a merge further over the limit than the base: never guess.
+                raise CheckError("merge assistant root: a RULE line on {0}, which the base fails by itself too, does "
+                                 "not say how far it is above its limit (\"has N ..., above its limit L\"), so the merge "
+                                 "cannot be compared with the base; update this script to the ratchet's wording:\n  "
+                                 "merge: {1}\n  base:  {2}".format(rule_name(line), line, was))
+            if now_over > was_over:
+                worse.append((line, now_over, was_over))
+            else:
+                own.append(line)
+    note = ""
+    if own:
+        note = ("merge assistant root: the base already fails the ratchet on its own counts and lists" +
+                ("" if added or lowered or worse else " and this PR adds nothing to the root package") +
+                "; left to its own fix:\n  " + "\n  ".join(own))
+    if not (added or lowered or worse):
+        return [], note
+    lines = added + lowered + [line for line, _, _ in worse]
+    if added:
+        lines.append("merge assistant root: give the new code a component package, or ask for an allowance in #7891 "
+                     "(docs/server/architecture.md \"The assistant root package\")")
+    if lowered or worse:
+        why = []
+        if lowered:
+            why.append("the base passes {0} on its own counts and lists, and the merge fails it with no count above "
+                       "the merge base's".format(", ".join(sorted({rule_name(line) for line in lowered}))))
+        for line, now_over, was_over in worse:
+            why.append("the base fails {0} on its own too, but only {1} over its limit, and the merge {2} over "
+                       "it".format(rule_name(line), was_over, now_over))
+        lines.append("merge assistant root: " + "; ".join(why) + ": the PR's testdata lists set a lower limit than "
+                     "the base's, as a baseline lowered on an older main does once main has grown since, or an "
+                     "allowance row removed while its name is still in the tree. Drop the commit with the lowered "
+                     "baseline or removed allowance row, rebase onto the current main and lower again as the last "
+                     "commit (" + LOWER + ")")
+    return lines, note
+
+
+def alone_output(returncode, output):
+    """The base's ratchet's output on the base alone; a failure there without a RULE line means it could not count."""
+    if returncode != 0 and not rule_lines(output):
+        raise CheckError("merge assistant root: the base's ratchet failed on the base alone without a RULE line, so "
+                         "what the base fails by itself is unknown:\n" + output.strip()[-2000:])
+    return output
 
 
 def run_ratchet(tree, base):
@@ -179,6 +261,16 @@ def run_trusted(tree, work):
                              "-" + MERGE_FLAG, str(work)], cwd=str(Path(tree) / "server"), capture_output=True,
                             text=True, timeout=GO_TIMEOUT)
     return result.returncode, result.stdout + result.stderr
+
+
+def at_base(tree, base):
+    """Check tree out at base again, holding nothing else: the base's ratchet compiles whatever archguard file is left
+    in it, by the merge or by a run of the merge's own ratchet."""
+    git(tree, "checkout", "-q", "--detach", base)
+    left = git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all").stdout.strip()
+    if left:
+        raise CheckError("merge assistant root: the worktree is not the base's after the merge, so the base's ratchet "
+                         "does not run in it:\n" + left[:2000])
 
 
 def check(root, base, head, runner=run_ratchet, trusted=run_trusted, out=print):
@@ -210,11 +302,7 @@ def check(root, base, head, runner=run_ratchet, trusted=run_trusted, out=print):
                 work = Path(temp) / "trees"
                 write_side(repo, base, str(work), "base")
                 write_side(repo, merge, str(work), "merged")
-                git(tree, "checkout", "-q", "--detach", base)
-                left = git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all").stdout.strip()
-                if left:
-                    raise CheckError("merge assistant root: the worktree is not the base's after the merge, so the "
-                                     "base's ratchet does not run in it:\n" + left[:2000])
+                at_base(tree, base)
                 code = ratchet_code(changed)
                 if code:
                     out("merge assistant root: the PR changes archguard's code ({0}); the base's copy of the ratchet "
@@ -223,6 +311,17 @@ def check(root, base, head, runner=run_ratchet, trusted=run_trusted, out=print):
                 if returncode == 0 and not MERGE_RAN.search(output):
                     raise CheckError("merge assistant root: the base's TestAssistantRootMerge did not run:\n" +
                                      output.strip()[-2000:])
+
+                def alone():
+                    # The base as its own merge (base/ and merged/ both the base's): what the base fails by itself.
+                    solo = Path(temp) / "alone"
+                    write_side(repo, base, str(solo), "base")
+                    write_side(repo, base, str(solo), "merged")
+                    solo_code, text = trusted(tree, solo)
+                    if solo_code == 0 and not MERGE_RAN.search(text):
+                        raise CheckError("merge assistant root: the base's TestAssistantRootMerge did not run on the "
+                                         "base alone:\n" + text.strip()[-2000:])
+                    return alone_output(solo_code, text)
             else:
                 out("merge assistant root: the base's ratchet cannot count a merge from outside yet (no -{0}); the "
                     "merge's own copy counts it".format(MERGE_FLAG))
@@ -230,7 +329,15 @@ def check(root, base, head, runner=run_ratchet, trusted=run_trusted, out=print):
                     out("merge assistant root: the merge has no {0}; not counted".format(RATCHET_FILES[0]))
                     return []
                 returncode, output = runner(tree, base)
-            lines, note = verdict(returncode, output)
+
+                def alone():
+                    # The base's own ratchet on the base, held to itself as its merge base, in the worktree the merge's
+                    # run left as the base's alone. A base without the ratchet fails none of its rules.
+                    at_base(tree, base)
+                    if not (tree / RATCHET_FILES[0]).is_file():
+                        return ""
+                    return alone_output(*runner(tree, base))
+            lines, note = verdict(returncode, output, alone)
             if note:
                 out(note)
             return lines

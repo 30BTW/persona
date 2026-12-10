@@ -484,3 +484,13 @@ these checks is run by `scripts/hooks/merge-pr.sh`, so the merge saw nothing:
   lines into the minutes input, and `internal/assistant` `TestHubTranscriptionEndToEnd` still asserted that the
   sentence stayed out. `git grep` the behaviour's texts and helpers outside the changed package, and update an
   expectation the change makes out of date in the same PR, saying why.
+
+## A baseline lowered on an older `main` turns `main` red once it merges (2026-12-10, #28023)
+
+A branch whose last commit lowered `server/internal/archguard/testdata/assistant_root.txt` to its own counts was
+checked against a `main` that had grown the root package since, without touching that file. The merge held `main`'s
+larger count to the branch's lower baseline, 20 test lines over, and `merge_assistant_root.py` passed it: no count was
+above the merge base's, so it took the failure for `main`'s own, though `main` passed by itself. It now has the base's
+ratchet count the base alone and refuses a failure the base does not have. Lower a baseline as the last commit, on the
+current `main`; when `main` moves before the merge, drop the lowering commit, rebase and run
+`python3 scripts/ci/lower_baselines.py --only assistant-root` again.

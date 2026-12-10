@@ -1847,7 +1847,14 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   it. The base's code judges, so a change it cannot read waits for code that can: a key the base's copy does not know
   is skipped with a notice, but a renamed key or moved lists are refused until code that reads both has landed,
   retiring the ratchet (its test and lists gone) is refused, and a fix to an archguard that does not build at the base
-  lands before a change to the root package, not with it. With `CI_BASE_SHA`, which check-fast's diff mode sets, the
+  lands before a change to the root package, not with it. A failure that names nothing the PR adds (no new name, no
+  list change, no count above the merge base's) is left to its own fix only when the base fails that same rule by
+  itself, which the base's ratchet tells by counting the base alone, and the merge is no further over that limit than
+  the base. Otherwise the PR's lists set the limit lower, as a baseline lowered on an older `main` does once `main` has
+  grown since, or an allowance row removed while its name is still in the tree, and the merge is refused: drop that
+  commit, rebase onto the current `main` and lower again as the last commit. A RULE line on a rule both fail that does
+  not say how far over its limit it is cannot be compared, and the merge could not be checked. With `CI_BASE_SHA`,
+  which check-fast's diff mode sets, the
   counts are held to the merge base's too, the message names the new files or fields, or says how many lines a line
   count gained over the merge base's count (whatever room its baseline had left: "above its limit" only when the count
   is), and the baseline may rise only by the allowances that landed (a fold). A line count has no allowance rows. A
