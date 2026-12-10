@@ -19,6 +19,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/sessionreview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/cliwire"
@@ -947,16 +948,13 @@ func TestNonSenderResolutionPathsRejectSelectedSenderWithoutSideEffects(t *testi
 			ID:        sessionReviewPrefix + "sec1",
 			MachineID: sessionReviewMachine,
 			SessionID: sessionReviewSource,
-			State:     sessionReviewPending,
+			State:     sessionreview.Pending,
 			StartedAt: time.Now().UTC(),
 		}
-		if err := fx.ft.s.changeSessionReviews(ctx, func(doc *sessionReviewDocument) error {
-			doc.Reviews = append(doc.Reviews, e)
-			return nil
-		}); err != nil {
+		if err := fx.ft.s.sessionReviewComp().AddForTest(ctx, e); err != nil {
 			t.Fatal(err)
 		}
-		_, ix, err := fx.ft.s.sessionReviewForAnswer(ctx, e.ID)
+		_, ix, err := fx.ft.s.sessionReviewComp().ForAnswer(ctx, e.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

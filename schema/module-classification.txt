@@ -286,6 +286,7 @@ go server/internal/assistant/segmentrotate core
 go server/internal/assistant/selfcheck core
 go server/internal/assistant/selfcheck/integration core
 go server/internal/assistant/sessionauth core
+go server/internal/assistant/sessionreview core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core

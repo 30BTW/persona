@@ -447,7 +447,7 @@ type Service struct {
 	noInfoTag      bool
 	background     backgroundBook         // supervise_background.go
 	autoRuns       autoReviewBook         // supervise_autoreview.go
-	sessionReviews sessionReviewBook      // agents_session_review.go
+	sessionReviews sessionReviewRef       // sessionreview_wire.go: the independent session reviews (assistant/sessionreview)
 	reports        reportBook             // reports.go
 	dispatch       dispatchBook           // dispatch.go: dispatch_start, dispatch_read
 	admission      admissionBook          // admission.go: execution-agent resource and direction gate

@@ -203,6 +203,12 @@ var movedClusters = []struct {
 	// auto_fresh_segment_settings.go stay in the root and match no prefix; the root's integration tests keep their
 	// files' names.
 	{"assistant", "assistant/autofresh", []string{"auto_fresh_segment.go"}, nil},
+	// The independent session review (#7891, #1808): the book, its two routes, the tick, the reviewer's turn end and
+	// the result card's Send and Dismiss. sessionreview_wire.go (the Host, the two reads of the fleet's book that hold
+	// its locks, and the forwarders supervise_autoreview.go, supervise_signals.go, fleet_events.go, fleet_ix.go,
+	// tools.go and service.go call) is the root's side and matches no prefix; the root's integration tests keep their
+	// files' names.
+	{"assistant", "assistant/sessionreview", []string{"agents_session_review"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -1,4 +1,4 @@
-package assistant
+package sessionreview
 
 import (
 	"cmp"
@@ -14,12 +14,13 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ---- result cards and recovery ----
 
-func sessionReviewInteraction(e sessionReview) proto.Interaction {
+func sessionReviewInteraction(e Review) proto.Interaction {
 	created := e.StartedAt
 	if e.EndedAt != nil {
 		created = *e.EndedAt
@@ -41,10 +42,12 @@ func sessionReviewInteraction(e sessionReview) proto.Interaction {
 	})
 }
 
-func collectPendingReviewCards(reviews []sessionReview, kept []proto.Interaction, seen map[string]bool) []proto.Interaction {
+// PendingCards adds to kept the cards of the reviews whose findings wait for the owner and have not expired, except
+// those seen, in the order they were made.
+func PendingCards(reviews []Review, kept []proto.Interaction, seen map[string]bool) []proto.Interaction {
 	now := time.Now()
 	for _, e := range reviews {
-		if seen[e.ID] || e.State != sessionReviewPending || e.Findings == "" {
+		if seen[e.ID] || e.State != Pending || e.Findings == "" {
 			continue
 		}
 		if ix := sessionReviewInteraction(e); now.Before(ix.ExpiresAt) {
@@ -55,26 +58,7 @@ func collectPendingReviewCards(reviews []sessionReview, kept []proto.Interaction
 	return kept
 }
 
-func (s *Service) sessionReviewInteractions(ctx context.Context) ([]proto.Interaction, bool) {
-	reviews, err := s.sessionReviewRecords(ctx)
-	if err != nil {
-		// Keep the cards already published rather than withdrawing a finished result during a store outage.
-		s.fleet.mu.Lock()
-		var kept []proto.Interaction
-		seen := map[string]bool{}
-		for _, p := range s.fleet.interactions {
-			if p.ix.ToolName == sessionReviewTool {
-				kept = append(kept, p.ix)
-				seen[p.ix.ID] = true
-			}
-		}
-		s.fleet.mu.Unlock()
-		return collectPendingReviewCards(reviews, kept, seen), errors.Is(err, errSessionReviewStore)
-	}
-	return collectPendingReviewCards(reviews, nil, nil), true
-}
-
-func (s *Service) applySessionReviewResult(ctx context.Context, e sessionReview, res assistantwire.CodeReviewResult) {
+func (s *Component) applySessionReviewResult(ctx context.Context, e Review, res assistantwire.CodeReviewResult) {
 	if strings.TrimSpace(res.Reply) != "" && res.FailureText == "" && res.Cancelled == "" {
 		s.finishSessionReview(ctx, e, res.Reply)
 		return
@@ -83,19 +67,21 @@ func (s *Service) applySessionReviewResult(ctx context.Context, e sessionReview,
 	s.failSessionReview(ctx, e, why)
 }
 
-func (s *Service) followSessionReviewFlight(e sessionReview, fl *codereview.Flight) {
+func (s *Component) followSessionReviewFlight(e Review, fl *codereview.Flight) {
 	<-fl.Done()
 	s.applySessionReviewResult(context.Background(), e, fl.Result())
 }
 
-func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid string) {
-	reviews, err := s.sessionReviewRecords(ctx)
+// TurnEnded finishes the review whose reviewer sid on machine ended its turn with the reviewer's reply, or fails it
+// when the reply is empty or broke its budget; a reviewer that waits on a card keeps running.
+func (s *Component) TurnEnded(ctx context.Context, machine, sid string) {
+	reviews, err := s.Records(ctx)
 	if err != nil {
 		return
 	}
-	var run sessionReview
+	var run Review
 	for _, e := range reviews {
-		if e.State == sessionReviewRunning && e.MachineID == machine && e.ReviewerID == sid {
+		if e.State == Running && e.MachineID == machine && e.ReviewerID == sid {
 			run = e
 			break
 		}
@@ -103,34 +89,22 @@ func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid strin
 	if run.ID == "" {
 		return
 	}
-	b := &s.sessionReviews
-	b.mu.Lock()
-	if b.taking == nil {
-		b.taking = map[string]bool{}
-	}
-	if b.taking[run.ID] {
-		b.mu.Unlock()
+	if !s.sessionReviews.take(run.ID) {
 		return
 	}
-	b.taking[run.ID] = true
-	b.mu.Unlock()
-	defer func() {
-		b.mu.Lock()
-		delete(b.taking, run.ID)
-		b.mu.Unlock()
-	}()
-	coord := s.codeReviewCoord()
+	defer s.sessionReviews.release(run.ID)
+	coord := s.host.CodeReviewCoord()
 	if res, done := coord.FlightResult(run.ID); done {
 		s.applySessionReviewResult(ctx, run, res)
 		return
 	}
-	if s.hasPendingSessionInteraction(machine, sid) {
+	if s.host.HasPendingSessionInteraction(machine, sid) {
 		return
 	}
-	if c, ok := s.session(ctx, machine, sid); ok && s.isHiddenReviewerBlocked(machine, sid, c) {
+	if c, ok := s.host.Session(ctx, machine, sid); ok && s.host.IsHiddenReviewerBlocked(machine, sid, c) {
 		return
 	}
-	reply, usage, readOK := coord.ReadReplyAndBudget(ctx, s.codeReviewHost(), machine, sid)
+	reply, usage, readOK := coord.ReadReplyAndBudget(ctx, s.host.CodeReviewHost(), machine, sid)
 	if !readOK || strings.TrimSpace(reply) == "" {
 		if res, done := coord.FlightResult(run.ID); done {
 			s.applySessionReviewResult(ctx, run, res)
@@ -138,7 +112,7 @@ func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid strin
 		}
 	}
 	if readOK {
-		if breached, _, _, code := codereview.EvalBudgetBreach(run.StartedAt, time.Now().UTC(), usage, codereview.BudgetLimits(s.reviewConfig(ctx))); breached {
+		if breached, _, _, code := codereview.EvalBudgetBreach(run.StartedAt, time.Now().UTC(), usage, codereview.BudgetLimits(s.host.ReviewConfig(ctx))); breached {
 			s.failSessionReview(ctx, run, code)
 			return
 		}
@@ -150,11 +124,11 @@ func (s *Service) sessionReviewTurnEnded(ctx context.Context, machine, sid strin
 	s.finishSessionReview(ctx, run, reply)
 }
 
-func (s *Service) completeSessionReviewFlight(ctx context.Context, run sessionReview, res assistantwire.CodeReviewResult) {
-	attempted, cleaned := s.codeReviewCoord().CompleteAndClean(ctx, s.codeReviewHost(), run.ID, run.MachineID, run.ReviewerID, run.Worktree, res)
+func (s *Component) completeSessionReviewFlight(ctx context.Context, run Review, res assistantwire.CodeReviewResult) {
+	attempted, cleaned := s.host.CodeReviewCoord().CompleteAndClean(ctx, s.host.CodeReviewHost(), run.ID, run.MachineID, run.ReviewerID, run.Worktree, res)
 	if cleaned {
 		now := time.Now().UTC()
-		_ = s.mutateSessionReview(context.Background(), run.ID, func(v *sessionReview) error {
+		_ = s.mutateSessionReview(context.Background(), run.ID, func(v *Review) error {
 			v.CleanedAt = &now
 			return nil
 		})
@@ -165,11 +139,11 @@ func (s *Service) completeSessionReviewFlight(ctx context.Context, run sessionRe
 	}
 }
 
-func (s *Service) failSessionReview(ctx context.Context, run sessionReview, why string) {
+func (s *Component) failSessionReview(ctx context.Context, run Review, why string) {
 	now := time.Now().UTC()
 	changed := false
-	_ = s.mutateSessionReview(ctx, run.ID, func(e *sessionReview) error {
-		if e.State != sessionReviewRunning {
+	_ = s.mutateSessionReview(ctx, run.ID, func(e *Review) error {
+		if e.State != Running {
 			return nil
 		}
 		e.State, e.Error, e.EndedAt, changed = sessionReviewFailed, why, &now, true
@@ -177,27 +151,27 @@ func (s *Service) failSessionReview(ctx context.Context, run sessionReview, why 
 		return nil
 	})
 	if changed {
-		s.publishSoon()
+		s.host.PublishSoon()
 		out := assistantwire.AutoReviewOutcomeFailed
 		if why == "timeout" {
 			out = assistantwire.AutoReviewOutcomeTimedOut
 		} else if why == "budget_exceeded" {
 			out = assistantwire.AutoReviewOutcomeBudgetExceeded
 		}
-		usage := s.codeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
+		usage := s.host.CodeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
 		s.completeSessionReviewFlight(ctx, run, assistantwire.CodeReviewResult{
 			FailureText: why, Outcome: out, Turns: usage.Turns, ToolCalls: usage.ToolCalls,
 		})
 	}
 }
 
-func (s *Service) finishSessionReview(ctx context.Context, run sessionReview, reply string) {
+func (s *Component) finishSessionReview(ctx context.Context, run Review, reply string) {
 	findings, count, blocking, marked := codereview.ParseFindings(reply)
 	if !marked || strings.TrimSpace(findings) == "" {
 		s.failSessionReview(ctx, run, "missing_findings_marker")
 		return
 	}
-	findings = clipMiddle(strings.TrimSpace(findings), codereview.FindingMaxRunes)
+	findings = textfmt.ClipMiddle(strings.TrimSpace(findings), codereview.FindingMaxRunes)
 	now := time.Now().UTC()
 	changed := false
 	err := s.changeSessionReviews(ctx, func(doc *sessionReviewDocument) error {
@@ -206,16 +180,16 @@ func (s *Service) finishSessionReview(ctx context.Context, run sessionReview, re
 			if e.ID != run.ID {
 				continue
 			}
-			if e.State != sessionReviewRunning {
+			if e.State != Running {
 				return nil
 			}
-			e.State, e.Findings, e.FindingsCount, e.BlockingCount, e.EndedAt, e.Error = sessionReviewPending, findings, &count, &blocking, &now, ""
+			e.State, e.Findings, e.FindingsCount, e.BlockingCount, e.EndedAt, e.Error = Pending, findings, &count, &blocking, &now, ""
 			run, changed = *e, true
 		}
 		if changed {
 			for i := range doc.Reviews {
 				e := &doc.Reviews[i]
-				if e.ID != run.ID && e.MachineID == run.MachineID && e.SessionID == run.SessionID && e.State == sessionReviewPending {
+				if e.ID != run.ID && e.MachineID == run.MachineID && e.SessionID == run.SessionID && e.State == Pending {
 					e.State, e.ResolvedAt = sessionReviewReplaced, &now
 				}
 			}
@@ -223,28 +197,30 @@ func (s *Service) finishSessionReview(ctx context.Context, run sessionReview, re
 		return nil
 	})
 	if err != nil {
-		s.logf("session review %s: finish: %v", run.ID, err)
+		s.host.Logf("session review %s: finish: %v", run.ID, err)
 		return
 	}
 	if changed {
-		s.publishSoon()
-		usage := s.codeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
+		s.host.PublishSoon()
+		usage := s.host.CodeReviewCoord().Budgets().Usage(run.MachineID, run.ReviewerID)
 		s.completeSessionReviewFlight(ctx, run, assistantwire.CodeReviewResult{
 			Reply: reply, Turns: usage.Turns, ToolCalls: usage.ToolCalls,
 		})
 	}
 }
 
-func (s *Service) sessionReviewTick(ctx context.Context, now time.Time) {
-	reviews, err := s.sessionReviewRecords(ctx)
+// Tick finishes, times out and samples the running reviews, expires the cards nobody answered, and cleans up what an
+// ended review left.
+func (s *Component) Tick(ctx context.Context, now time.Time) {
+	reviews, err := s.Records(ctx)
 	if err != nil {
 		return
 	}
-	coord, host := s.codeReviewCoord(), s.codeReviewHost()
-	limits := codereview.BudgetLimits(s.reviewConfig(ctx))
+	coord, host := s.host.CodeReviewCoord(), s.host.CodeReviewHost()
+	limits := codereview.BudgetLimits(s.host.ReviewConfig(ctx))
 	for _, e := range reviews {
 		switch e.State {
-		case sessionReviewRunning:
+		case Running:
 			if res, done := coord.FlightResult(e.ID); done {
 				s.applySessionReviewResult(ctx, e, res)
 				continue
@@ -253,7 +229,7 @@ func (s *Service) sessionReviewTick(ctx context.Context, now time.Time) {
 			case now.Sub(e.StartedAt) > limits.MaxDuration:
 				s.failSessionReview(ctx, e, "timeout")
 			case e.ReviewerID != "":
-				c, ok := s.session(ctx, e.MachineID, e.ReviewerID)
+				c, ok := s.host.Session(ctx, e.MachineID, e.ReviewerID)
 				if !ok || c.Starting {
 					continue
 				}
@@ -277,18 +253,18 @@ func (s *Service) sessionReviewTick(ctx context.Context, now time.Time) {
 					s.finishSessionReview(ctx, e, reply)
 				}
 			}
-		case sessionReviewPending:
+		case Pending:
 			if !now.Before(sessionReviewInteraction(e).ExpiresAt) {
-				_ = s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
-					if v.State == sessionReviewPending {
+				_ = s.mutateSessionReview(ctx, e.ID, func(v *Review) error {
+					if v.State == Pending {
 						v.State, v.ResolvedAt = sessionReviewExpired, &now
 					}
 					return nil
 				})
-				s.publishSoon()
+				s.host.PublishSoon()
 			}
 		}
-		if e.State != sessionReviewRunning && e.CleanedAt == nil {
+		if e.State != Running && e.CleanedAt == nil {
 			s.cleanSessionReview(ctx, e)
 		}
 	}
@@ -296,97 +272,67 @@ func (s *Service) sessionReviewTick(ctx context.Context, now time.Time) {
 
 // ---- Send / Dismiss ----
 
-func (s *Service) sessionReviewPossible(id string) bool {
-	if ix, ok := s.pendingIx(id); ok {
-		return ix.ToolName == sessionReviewTool
+// Possible says whether card id may be a review's: the card queue lists it as one, or its id has the reviews' prefix.
+func (s *Component) Possible(id string) bool {
+	if ix, ok := s.host.PendingIx(id); ok {
+		return ix.ToolName == Tool
 	}
-	return strings.HasPrefix(id, sessionReviewPrefix)
+	return strings.HasPrefix(id, sessionReviewIDPrefix)
 }
 
-func (s *Service) sessionReviewForAnswer(ctx context.Context, id string) (sessionReview, proto.Interaction, error) {
-	reviews, err := s.sessionReviewRecords(ctx)
+// ForAnswer is review id and its card; a gone error when the book has no such review.
+func (s *Component) ForAnswer(ctx context.Context, id string) (Review, proto.Interaction, error) {
+	reviews, err := s.Records(ctx)
 	if err != nil {
-		return sessionReview{}, proto.Interaction{}, err
+		return Review{}, proto.Interaction{}, err
 	}
 	e, ok := sessionReviewByID(reviews, id)
 	if !ok {
-		return sessionReview{}, proto.Interaction{}, errGone(id)
+		return Review{}, proto.Interaction{}, errGone(id)
 	}
 	return e, sessionReviewInteraction(e), nil
 }
 
-func (s *Service) startListedReviewWaiter(ctx context.Context, id string) (*askedOne, error) {
-	s.pubMu.Lock()
-	defer s.pubMu.Unlock()
-	e, ix, err := s.sessionReviewForAnswer(ctx, id)
+func (s *Component) readySessionReview(ctx context.Context, id string) (Review, error) {
+	if err := s.host.AwaitListed(ctx, id); err != nil {
+		return Review{}, err
+	}
+	e, ix, err := s.ForAnswer(ctx, id)
 	if err != nil {
-		return nil, err
+		return Review{}, err
 	}
-	if e.State != sessionReviewPending || !time.Now().Before(ix.ExpiresAt) {
-		return nil, errGone(id)
-	}
-	s.reconcilePhoneAsks([]proto.Interaction{ix}, func(string) bool { return false })
-	s.fleet.askMu.Lock()
-	defer s.fleet.askMu.Unlock()
-	q := s.fleet.asked[id]
-	if q == nil || q.ready == nil {
-		return nil, errGone(id)
-	}
-	return q, nil
-}
-
-func (s *Service) readySessionReview(ctx context.Context, id string) (sessionReview, error) {
-	q, err := s.startListedReviewWaiter(ctx, id)
-	if err != nil {
-		return sessionReview{}, err
-	}
-	select {
-	case <-ctx.Done():
-		return sessionReview{}, ctx.Err()
-	case <-q.ready:
-	}
-	if q.registrationErr != nil {
-		return sessionReview{}, q.registrationErr
-	}
-	e, ix, err := s.sessionReviewForAnswer(ctx, id)
-	if err != nil {
-		return sessionReview{}, err
-	}
-	if _, ok := s.pendingIx(id); !ok || e.State != sessionReviewPending || !time.Now().Before(ix.ExpiresAt) {
-		return sessionReview{}, errGone(id)
+	if _, ok := s.host.PendingIx(id); !ok || e.State != Pending || !time.Now().Before(ix.ExpiresAt) {
+		return Review{}, errGone(id)
 	}
 	return e, nil
 }
 
 // prepareSessionReviewAnswer validates r against pending review id, ensures registration when requested, and delivers
 // findings once before resolution. Returns (mine, pending, review, action, err).
-func (s *Service) prepareSessionReviewAnswer(ctx context.Context, id string, r proto.Resolution, ensureReady bool) (bool, bool, sessionReview, string, error) {
-	if !s.sessionReviewPossible(id) {
-		return false, false, sessionReview{}, "", nil
+func (s *Component) prepareSessionReviewAnswer(ctx context.Context, id string, r proto.Resolution, ensureReady bool) (bool, bool, Review, string, error) {
+	if !s.Possible(id) {
+		return false, false, Review{}, "", nil
 	}
-	e, ix, err := s.sessionReviewForAnswer(ctx, id)
+	e, ix, err := s.ForAnswer(ctx, id)
 	if err != nil {
 		var re *rpc.Error
-		if errors.As(err, &re) && re.Code == CodeGone {
-			return false, false, sessionReview{}, "", nil
+		if errors.As(err, &re) && re.Code == assistantwire.CodeGone {
+			return false, false, Review{}, "", nil
 		}
-		return true, false, sessionReview{}, "", err
+		return true, false, Review{}, "", err
 	}
-	if e.State != sessionReviewPending {
+	if e.State != Pending {
 		return true, false, e, "", nil
 	}
-	if r.EditedText != "" {
-		return true, true, e, "", errInvalidEditedAnswer
-	}
-	if r.SelectedSender != "" {
-		return true, true, e, "", errInvalidSenderSelection
+	if err := s.host.AnswerRefusal(r); err != nil {
+		return true, true, e, "", err
 	}
 	action := codereview.ClassifyAnswer(ix, r)
 	if action == "" {
 		return true, true, e, "", &rpc.Error{Code: "bad_request", Message: "a review card takes Send to agent or Dismiss"}
 	}
 	if ensureReady {
-		if _, registered := s.pendingIx(id); !registered {
+		if _, registered := s.host.PendingIx(id); !registered {
 			if e, err = s.readySessionReview(ctx, id); err != nil {
 				return true, true, e, "", err
 			}
@@ -394,30 +340,30 @@ func (s *Service) prepareSessionReviewAnswer(ctx context.Context, id string, r p
 	}
 	if action == sessionReviewAnswerSend && e.Delivery != sessionReviewDeliverySent {
 		if err := s.deliverSessionReview(ctx, &e); err != nil {
-			return true, true, e, "", &rpc.Error{Code: "session_review_send_failed", Message: codereview.T(s.lang(ctx), "send_failed", i18n.Args{"error": err.Error()})}
+			return true, true, e, "", &rpc.Error{Code: "session_review_send_failed", Message: codereview.T(s.host.Lang(ctx), "send_failed", i18n.Args{"error": err.Error()})}
 		}
 	}
 	return true, true, e, action, nil
 }
 
-// sessionReviewResolve makes an app's answer synchronous. Send happens before the card is claimed: a failure keeps the
+// Resolve makes an app's answer synchronous. Send happens before the card is claimed: a failure keeps the
 // same card and no outcome. A durable delivery marker and client_msg_id make a later retry safe after any uncertain step.
-func (s *Service) sessionReviewResolve(ctx context.Context, id string, r proto.Resolution, approver *assistantwire.HandoffApprover) (bool, error) {
+func (s *Component) Resolve(ctx context.Context, id string, r proto.Resolution, approver *assistantwire.HandoffApprover) (bool, error) {
 	mine, pending, e, action, err := s.prepareSessionReviewAnswer(ctx, id, r, true)
 	if !mine || err != nil {
 		return mine, err
 	}
 	if !pending {
-		return true, s.resolveAnswer(ctx, id, r, true, nil, approver)
+		return true, s.host.ResolveAnswer(ctx, id, r, approver)
 	}
-	if err := s.resolveAnswer(ctx, id, r, true, nil, approver); err != nil {
+	if err := s.host.ResolveAnswer(ctx, id, r, approver); err != nil {
 		return true, err
 	}
 	return true, s.finishSessionReviewAnswer(ctx, e, action)
 }
 
-// sessionReviewAction handles the manager.action replay after the ordinary card queue resolves. Delivery is idempotent.
-func (s *Service) sessionReviewAction(ctx context.Context, id string, r proto.Resolution) (bool, error) {
+// Action handles the manager.action replay after the ordinary card queue resolves. Delivery is idempotent.
+func (s *Component) Action(ctx context.Context, id string, r proto.Resolution) (bool, error) {
 	mine, pending, e, action, err := s.prepareSessionReviewAnswer(ctx, id, r, false)
 	if !mine || err != nil || !pending {
 		return mine, err
@@ -425,19 +371,19 @@ func (s *Service) sessionReviewAction(ctx context.Context, id string, r proto.Re
 	return true, s.finishSessionReviewAnswer(ctx, e, action)
 }
 
-func (s *Service) deliverSessionReview(ctx context.Context, e *sessionReview) error {
+func (s *Component) deliverSessionReview(ctx context.Context, e *Review) error {
 	mode := e.AnswerMode
 	if mode == "" {
-		c, ok := s.session(ctx, e.MachineID, e.SessionID)
+		c, ok := s.host.Session(ctx, e.MachineID, e.SessionID)
 		if !ok {
 			return errors.New("the source Agent session is unavailable")
 		}
 		mode = sessionReviewAnswerSend
-		if stoppedAgent(c) {
+		if s.host.StoppedAgent(c) {
 			mode = sessionReviewAnswerResume
 		}
-		if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
-			if v.State != sessionReviewPending {
+		if err := s.mutateSessionReview(ctx, e.ID, func(v *Review) error {
+			if v.State != Pending {
 				return errGone(v.ID)
 			}
 			v.AnswerMode, e.AnswerMode = mode, mode
@@ -452,19 +398,19 @@ func (s *Service) deliverSessionReview(ctx context.Context, e *sessionReview) er
 	sendParams := map[string]any{"session_id": e.SessionID, "text": e.Findings, "client_msg_id": e.ID}
 	switch mode {
 	case sessionReviewAnswerResume:
-		if err = s.call(sctx, e.MachineID, DeviceSessionStart, map[string]any{"resume_session_id": e.SessionID}, nil); err == nil {
-			err = s.call(sctx, e.MachineID, DeviceSessionSendOnce, sendParams, nil)
+		if err = s.host.Call(sctx, e.MachineID, assistantwire.DeviceSessionStart, map[string]any{"resume_session_id": e.SessionID}, nil); err == nil {
+			err = s.host.Call(sctx, e.MachineID, assistantwire.DeviceSessionSendOnce, sendParams, nil)
 		}
 	case sessionReviewAnswerSend:
-		err = s.call(sctx, e.MachineID, DeviceSessionSendOnce, sendParams, nil)
+		err = s.host.Call(sctx, e.MachineID, assistantwire.DeviceSessionSendOnce, sendParams, nil)
 	default:
 		err = fmt.Errorf("unknown review answer mode %q", mode)
 	}
 	if err != nil {
 		return err
 	}
-	return s.mutateSessionReview(context.Background(), e.ID, func(v *sessionReview) error {
-		if v.State != sessionReviewPending {
+	return s.mutateSessionReview(context.Background(), e.ID, func(v *Review) error {
+		if v.State != Pending {
 			return errGone(v.ID)
 		}
 		v.Delivery, e.Delivery = sessionReviewDeliverySent, sessionReviewDeliverySent
@@ -472,14 +418,14 @@ func (s *Service) deliverSessionReview(ctx context.Context, e *sessionReview) er
 	})
 }
 
-func (s *Service) finishSessionReviewAnswer(ctx context.Context, e sessionReview, action string) error {
+func (s *Component) finishSessionReviewAnswer(ctx context.Context, e Review, action string) error {
 	now := time.Now().UTC()
 	state := sessionReviewDismissed
 	if action == sessionReviewAnswerSend {
 		state = sessionReviewSent
 	}
-	if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
-		if v.State != sessionReviewPending {
+	if err := s.mutateSessionReview(ctx, e.ID, func(v *Review) error {
+		if v.State != Pending {
 			return nil
 		}
 		v.State, v.ResolvedAt = state, &now
@@ -488,7 +434,7 @@ func (s *Service) finishSessionReviewAnswer(ctx context.Context, e sessionReview
 		if !errors.Is(err, errSessionReviewConflict) {
 			return err
 		}
-		winner, _, readErr := s.sessionReviewForAnswer(ctx, e.ID)
+		winner, _, readErr := s.ForAnswer(ctx, e.ID)
 		if readErr != nil {
 			return readErr
 		}
@@ -497,6 +443,6 @@ func (s *Service) finishSessionReviewAnswer(ctx context.Context, e sessionReview
 			return err
 		}
 	}
-	s.publishSoon()
+	s.host.PublishSoon()
 	return nil
 }

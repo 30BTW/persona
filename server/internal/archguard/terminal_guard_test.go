@@ -46,8 +46,9 @@ func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The components that ask nodes too: models (#23574), views (#23800), schedule (#23799) and codereview (#24398).
-	for _, dir := range []string{"models", "views", "schedule", "codereview"} {
+	// The components that ask nodes too: models (#23574), views (#23800), schedule (#23799), codereview (#24398) and
+	// sessionreview (#7891).
+	for _, dir := range []string{"models", "views", "schedule", "codereview", "sessionreview"} {
 		component, err := filepath.Glob(filepath.Join("..", "assistant", dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)

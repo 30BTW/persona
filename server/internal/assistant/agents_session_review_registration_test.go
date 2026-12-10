@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/sessionreview"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,7 +31,7 @@ func TestSessionReviewAnswerFromRecoveredInventory(t *testing.T) {
 				finished := first.finish(t, reviewer, sessionReviewRawReport, sessionReviewDisplayReport)
 				waitFor(t, "completed review cleanup", func() bool {
 					list, err := first.ft.s.sessionReviewRecords(t.Context())
-					e, ok := sessionReviewByID(list, finished.ID)
+					e, ok := sessionreview.ByIDForTest(list, finished.ID)
 					return err == nil && ok && e.CleanedAt != nil
 				})
 				first.ft.cancel()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/sessionreview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -363,12 +364,12 @@ func TestSessionReviewLateFinishDoesNotReplacePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	running, ok := sessionReviewRunningOn(reviews, sessionReviewMachine, sessionReviewSource)
+	running, ok := sessionreview.RunningOnForTest(reviews, sessionReviewMachine, sessionReviewSource)
 	if !ok || running.ReviewerID != secondReviewer {
 		t.Fatalf("second review is not running: %+v", running)
 	}
-	fx.ft.s.failSessionReview(context.Background(), running, "timeout")
-	fx.ft.s.finishSessionReview(context.Background(), running, "LATE_EXPIRED_RESULT\n<review-findings count=\"1\" blocking=\"0\"/>")
+	fx.ft.s.sessionReviewComp().FailForTest(context.Background(), running, "timeout")
+	fx.ft.s.sessionReviewComp().FinishForTest(context.Background(), running, "LATE_EXPIRED_RESULT\n<review-findings count=\"1\" blocking=\"0\"/>")
 	still := sessionReviewOneCard(t, fx.ft.s)
 	if still.ID != first.ID || still.ReviewReport != firstDisplayed {
 		t.Fatalf("a late expired result replaced the valid pending card: %+v", still)
@@ -461,10 +462,8 @@ func TestSessionReviewReadFailureKeepsPendingCard(t *testing.T) {
 	fx.ft.s.fleet.started.Do(func() {})
 	_, reviewer := fx.start(t)
 	finished := fx.finish(t, reviewer, sessionReviewRawReport, sessionReviewDisplayReport)
-	store.setFail(sessionReviewSetting)
-	fx.ft.s.sessionReviews.mu.Lock()
-	fx.ft.s.sessionReviews.loaded = false
-	fx.ft.s.sessionReviews.mu.Unlock()
+	store.setFail(sessionreview.BookSettingKey)
+	fx.ft.s.sessionReviewComp().ForgetLoadedForTest()
 	fx.ft.s.FleetUp(t.Context())
 	still := sessionReviewOneCard(t, fx.ft.s)
 	if still.ID != finished.ID || still.ReviewReport != sessionReviewDisplayReport {
