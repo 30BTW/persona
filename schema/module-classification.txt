@@ -207,6 +207,7 @@ go server/internal/assistant/nodeupdate core
 go server/internal/assistant/outboundonce core
 go server/internal/assistant/overviewdigest core
 go server/internal/assistant/ownercard core
+go server/internal/assistant/ownerstyle core
 go server/internal/assistant/ownerwords core
 go server/internal/assistant/ownerwords/ownerwordstest core
 go server/internal/assistant/ownerwords/progress core

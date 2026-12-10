@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -506,7 +507,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	b.mu.Lock()
 	it, ok = b.items[id]
 	var item prompts.InboxItem
-	var styleTarget ownerStyleTarget
+	var styleTarget ownerstyle.Target
 	var authorization onDemandDraftAuthorization
 	var policyItem replyPolicyItemData
 	var existingSnap *InboxReplyPolicySnapshot
@@ -540,7 +541,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		}
 		item = b.promptItemIn(it, language)
 		styleTarget = b.ownerStyleTargetLocked(it)
-		styleTarget.targetLang = outboundvoice.InferTargetLang(it.Context, it.Summary, it.Title, instruction)
+		styleTarget.TargetLang = outboundvoice.InferTargetLang(it.Context, it.Summary, it.Title, instruction)
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)
@@ -562,17 +563,17 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	memoryQuery := prompts.RenderInboxDraftInput(draftIn)
 	// Always re-read fresh Visibility config right before extracting style samples / cold-start profile
 	// (avoiding TOCTOU across earlier reply-policy classification LLM calls).
-	style := s.ownerStyleGuidanceForTarget(ctx, styleTarget, nil, false)
+	style := s.ownerstyle().GuidanceForTarget(ctx, styleTarget, nil, false)
 	input := memoryQuery
-	if !style.empty() {
+	if !style.Empty() {
 		if len(style.Samples) > 0 {
-			styleTag := newOwnerStyleTag(style.Samples, style.Profile)
+			styleTag := ownerstyle.NewTag(style.Samples, style.Profile)
 			d.OwnerStyleTag = styleTag
 			draftIn.OwnerStyleSamples = style.Samples
 			draftIn.OwnerStyleTag = styleTag
 		}
 		if style.Profile != "" {
-			profileTag := newOwnerStyleProfileTag(d.OwnerStyleTag, style.Samples, style.Profile)
+			profileTag := ownerstyle.NewProfileTag(d.OwnerStyleTag, style.Samples, style.Profile)
 			d.OwnerStyleProfileTag = profileTag
 			draftIn.OwnerStyleProfile = style.Profile
 			draftIn.OwnerStyleProfileTag = profileTag

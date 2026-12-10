@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -47,7 +48,7 @@ type suggestionReq struct {
 var (
 	errSuggestionStale    = i18n.ErrEnglish("inbox-errors.suggestion_stale")
 	errReplyTargetChanged = i18n.ErrEnglish("assistant-inbox.reply_target_changed")
-	errAnswerOnly         = i18n.ErrEnglish("inbox-errors.answer_only")
+	errAnswerOnly         = requestrole.ErrAnswerOnly
 )
 
 func (s *Service) inboxSuggestionRoutes() {

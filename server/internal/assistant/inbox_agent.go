@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -459,8 +460,8 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		it          *InboxItem
 		todoID      string
 		chat        string
-		styleTarget ownerStyleTarget
-		prompt      func(*prompts.KBContext, bool, []prompts.InboxHandoffTarget, ownerStyleGuidance, []prompts.InboxSuggestedTask) string
+		styleTarget ownerstyle.Target
+		prompt      func(*prompts.KBContext, bool, []prompts.InboxHandoffTarget, ownerstyle.Guidance, []prompts.InboxSuggestedTask) string
 		carried     int // the agent's told count when the first message was made: it carries the notes queued up to it
 		// Reservation fields let a per-start policy veto return this item to queued without consuming an outward start.
 		turn, previousTurn, previousState string
@@ -563,19 +564,19 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 				j.todoID = a.TodoID
 				j.chat = b.kbChatOf(j.it)
 				j.styleTarget = b.ownerStyleTargetLocked(j.it)
-				j.styleTarget.targetLang = outboundvoice.InferTargetLang(j.it.Context, j.it.Summary, j.it.Title, a.Task)
+				j.styleTarget.TargetLang = outboundvoice.InferTargetLang(j.it.Context, j.it.Summary, j.it.Title, a.Task)
 				j.carried = a.told
 				j.contentVersion = replyPolicyContentVersion(j.it)
-				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance, suggested []prompts.InboxSuggestedTask) string {
+				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerstyle.Guidance, suggested []prompts.InboxSuggestedTask) string {
 					if allowKBContext {
 						promptAgent.KnowledgeDir = s.knowledge.Dir()
 						if len(style.Samples) > 0 {
 							promptAgent.OwnerStyleSamples = style.Samples
-							promptAgent.OwnerStyleTag = newOwnerStyleTag(style.Samples, style.Profile)
+							promptAgent.OwnerStyleTag = ownerstyle.NewTag(style.Samples, style.Profile)
 						}
 						if style.Profile != "" {
 							promptAgent.OwnerStyleProfile = style.Profile
-							promptAgent.OwnerStyleProfileTag = newOwnerStyleProfileTag(promptAgent.OwnerStyleTag, style.Samples, style.Profile)
+							promptAgent.OwnerStyleProfileTag = ownerstyle.NewProfileTag(promptAgent.OwnerStyleTag, style.Samples, style.Profile)
 						}
 					}
 					promptAgent.KB = kbc
@@ -600,13 +601,13 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 			continue
 		}
 		var kbc *prompts.KBContext
-		var style ownerStyleGuidance
+		var style ownerstyle.Guidance
 		if allowKBContext {
 			if j.chat != "" {
 				kbc = s.knowledge.ChatContext(ctx, j.chat)
 			}
-			if !j.styleTarget.empty() {
-				style = s.ownerStyleGuidanceWithVisibility(ctx, j.styleTarget, jobCfg.Visibility)
+			if !j.styleTarget.Empty() {
+				style = s.ownerstyle().GuidanceWithVisibility(ctx, j.styleTarget, jobCfg.Visibility)
 			}
 		}
 		targets := s.inboxPromptHandoffTargets(ctx, j.todoID)

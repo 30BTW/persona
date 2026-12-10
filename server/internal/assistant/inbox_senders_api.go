@@ -14,11 +14,11 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -38,24 +38,12 @@ var (
 	errInboxInvalidSender = i18n.Err("assistant-outbound.invalid_sender_selection")
 
 	// inboxRawAtTagRe rejects any raw <at ...> or </at> XML markup in user-supplied
-	// or inbox reply text on outbound-selected sends so untrusted markup can never
-	// smuggle <at user_id="all"> into lark-cli or leak raw XML to external plugins.
-	inboxRawAtTagRe = lazyre.New(`(?i)<\s*/?\s*at(?:\s|/|>|$)`)
+	// or inbox reply text on outbound-selected sends (outboundtext.RawAtTagRe).
+	inboxRawAtTagRe = outboundtext.RawAtTagRe
 )
 
-// ownFullDevice reports whether r was relayed from one of the user's own
-// registered full devices (never a hub master token, pairing token, extension,
-// or answer-only device). Direct in-process test requests without RoleHeader
-// continue to pass unless ExtensionHeader is present.
-func ownFullDevice(r *http.Request) bool {
-	role := r.Header.Get(RoleHeader)
-	if role == "" {
-		return r.Header.Get(ExtensionHeader) == ""
-	}
-	return role == roleFull &&
-		strings.TrimSpace(r.Header.Get(assistantwire.DeviceIDHeader)) != "" &&
-		r.Header.Get(ExtensionHeader) == ""
-}
+// ownFullDevice: r was relayed from one of the user's own registered full devices (requestrole.OwnFullDevice).
+func ownFullDevice(r *http.Request) bool { return requestrole.OwnFullDevice(r) }
 
 // inboxOutboundSpec is the server-trusted outbound destination extracted from
 // an IM inbox item. Clients never supply target, reply_to, reply_in_thread, or

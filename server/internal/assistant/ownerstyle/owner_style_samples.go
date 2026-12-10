@@ -1,4 +1,4 @@
-package assistant
+package ownerstyle
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/outboundscan"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -28,13 +29,13 @@ const (
 	ownerStyleDefaultLedgerDays  = 90
 	ownerStyleMaxMessages        = 2000
 	ownerStyleMaxScanBytes       = 2 << 20
-	ownerStyleMinSampleRunes     = 2
+	MinSampleRunes               = 2
 	ownerStyleMaxSampleRunes     = 240
 	ownerStyleMaxTotalRunes      = 1600
 	ownerStyleMaxTotalBytes      = 4096
 	ownerStyleSentSlack          = 2 * time.Minute
 	ownerStyleLedgerPad          = 15 * time.Hour
-	ownerStyleClippedMinRune     = 500
+	ClippedMinRune               = 500
 )
 
 var (
@@ -47,32 +48,32 @@ type ownerStyleSentStore interface {
 	SentAsUsersForArchive(ctx context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error)
 }
 
-// ownerStyleTarget is a lock-free snapshot of an inbox item's conversation identity.
-type ownerStyleTarget struct {
-	source       string
-	conversation string
-	kbChat       string
-	itemID       string
-	todoID       string
-	contactID    string              // trusted peer contact ID for DM/mail only (empty for groups/bots)
-	isDirect     bool                // true when the conversation is explicitly a DM, bot, or mail exchange
-	isBot        bool                // true for bot items: keeps DirectChats fail-closed while blocking Person fallback
-	targetLang   proto.VoiceLintLang // optional inferred target language ("zh" | "en") for language-partitioned retrieval
-	msgType      string              // optional outbound brief msg_type for stable sample preference ordering
+// Target is a lock-free snapshot of an inbox item's conversation identity.
+type Target struct {
+	Source       string              `json:"-"`
+	Conversation string              `json:"-"`
+	KbChat       string              `json:"-"`
+	ItemID       string              `json:"-"`
+	TodoID       string              `json:"-"`
+	ContactID    string              `json:"-"` // trusted peer contact ID for DM/mail only (empty for groups/bots)
+	IsDirect     bool                `json:"-"` // true when the conversation is explicitly a DM, bot, or mail exchange
+	IsBot        bool                `json:"-"` // true for bot items: keeps DirectChats fail-closed while blocking Person fallback
+	TargetLang   proto.VoiceLintLang `json:"-"` // optional inferred target language ("zh" | "en") for language-partitioned retrieval
+	MsgType      string              `json:"-"` // optional outbound brief msg_type for stable sample preference ordering
 }
 
-func (t ownerStyleTarget) empty() bool {
-	return t.kbChat == "" && (t.source == "" || t.conversation == "")
+func (t Target) Empty() bool {
+	return t.KbChat == "" && (t.Source == "" || t.Conversation == "")
 }
 
-// ownerStyleGuidance carries pure human-typed owner style samples and, strictly when fewer
+// Guidance carries pure human-typed owner style samples and, strictly when fewer
 // than ownerStyleColdStartThreshold (3) samples exist, a cold-start KB entity communication_style.
-type ownerStyleGuidance struct {
+type Guidance struct {
 	Samples []string
 	Profile string
 }
 
-func (g ownerStyleGuidance) empty() bool {
+func (g Guidance) Empty() bool {
 	return len(g.Samples) == 0 && g.Profile == ""
 }
 
@@ -100,89 +101,83 @@ type ownerStyleCandidate struct {
 //
 // It fails closed on privacy/visibility boundaries and fails open (returning nil)
 // whenever KB history or the sent_as_user ledger is unavailable, errors, or times out.
-func (s *Service) ownerStyleSamples(ctx context.Context, source, conversationID string) []string {
-	return s.ownerStyleGuidance(ctx, source, conversationID).Samples
-}
-
-// ownerStyleSamplesWithVisibility uses an already-loaded fresh visibility config
-// from the caller (draftReply / startInboxAgents) so no duplicate config RPC is needed.
-func (s *Service) ownerStyleSamplesWithVisibility(ctx context.Context, target ownerStyleTarget, visCfg *assistantwire.InboxVisibilityConfig) []string {
-	return s.ownerStyleGuidanceWithVisibility(ctx, target, visCfg).Samples
+func (c *Component) ownerStyleSamples(ctx context.Context, source, conversationID string) []string {
+	return c.ownerStyleGuidance(ctx, source, conversationID).Samples
 }
 
 // ownerStyleGuidance resolves pure human-typed owner style samples and falls back to the
 // matching KB chat/contact communication_style when fewer than 3 pure human samples exist.
-func (s *Service) ownerStyleGuidance(ctx context.Context, source, conversationID string) ownerStyleGuidance {
-	target := normalizeOwnerStyleTarget(source, conversationID)
-	if target.empty() {
-		return ownerStyleGuidance{}
+func (c *Component) ownerStyleGuidance(ctx context.Context, source, conversationID string) Guidance {
+	target := NormalizeTarget(source, conversationID)
+	if target.Empty() {
+		return Guidance{}
 	}
-	return s.ownerStyleGuidanceForTarget(ctx, target, nil, false)
+	return c.GuidanceForTarget(ctx, target, nil, false)
 }
 
-// ownerStyleGuidanceWithVisibility uses an already-loaded fresh visibility config from the caller.
-func (s *Service) ownerStyleGuidanceWithVisibility(ctx context.Context, target ownerStyleTarget, visCfg *assistantwire.InboxVisibilityConfig) ownerStyleGuidance {
-	if target.empty() {
-		return ownerStyleGuidance{}
+// GuidanceWithVisibility uses an already-loaded fresh visibility config from the caller.
+func (c *Component) GuidanceWithVisibility(ctx context.Context, target Target, visCfg *assistantwire.InboxVisibilityConfig) Guidance {
+	if target.Empty() {
+		return Guidance{}
 	}
-	return s.ownerStyleGuidanceForTarget(ctx, target, visCfg, true)
+	return c.GuidanceForTarget(ctx, target, visCfg, true)
 }
 
-func normalizeOwnerStyleTarget(source, conversationID string) ownerStyleTarget {
+func NormalizeTarget(source, conversationID string) Target {
 	src := strings.TrimSpace(source)
 	conv := strings.TrimSpace(conversationID)
 	if src == "" || conv == "" {
-		return ownerStyleTarget{}
+		return Target{}
 	}
 	if src == "larkcli" {
-		if t := messageTarget(conv); t != "" {
+		if t := outboundvoice.MessageTarget(conv); t != "" {
 			conv = t
 		}
 	}
 	if src == "lark" || src == "larkcli" {
-		if feed, ok := larkChatFeed(conv); ok {
+		if feed, ok := outboundvoice.LarkChatFeed(conv); ok {
 			conv = feed
 		}
 	}
-	return ownerStyleTarget{source: src, conversation: conv}
+	return Target{Source: src, Conversation: conv}
 }
 
-func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerStyleTarget, callerVis *assistantwire.InboxVisibilityConfig, hasCallerVis bool) ownerStyleGuidance {
-	if s == nil || target.empty() || target.isBot || ctx.Err() != nil {
-		return ownerStyleGuidance{}
+func (s *Component) GuidanceForTarget(ctx context.Context, target Target, callerVis *assistantwire.InboxVisibilityConfig, hasCallerVis bool) Guidance {
+	if s == nil || target.Empty() || target.IsBot || ctx.Err() != nil {
+		return Guidance{}
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
 	defer cancel()
 
-	e, err := s.knowledge.Get(lookupCtx)
+	e, err := s.host.Knowledge().Get(lookupCtx)
 	if err != nil || e == nil || e.Store == nil {
-		return ownerStyleGuidance{}
+		return Guidance{}
 	}
 
 	visCfg := callerVis
 	if !hasCallerVis {
-		cfg, cfgErr := s.inboxConfigFresh(lookupCtx)
+		cfg, cfgErr := s.host.InboxConfigFresh(lookupCtx)
 		if cfgErr != nil {
 			// Authorization boundary: unknown visibility policy must fail closed.
-			return ownerStyleGuidance{}
+			return Guidance{}
 		}
 		visCfg = cfg.Visibility
 	}
 
-	chats, okChats := resolveOwnerStyleChats(e, target)
+	chats, okChats := ResolveChats(e, target)
 	if !okChats {
 		// Corrupted/symlink crosswalk fails closed so hidden excluded aliases cannot be missed.
-		return ownerStyleGuidance{}
+		return Guidance{}
 	}
 	for _, c := range chats {
 		if c != nil && c.Kind == "bot" {
-			return ownerStyleGuidance{}
+			return Guidance{}
 		}
 	}
 
-	chatTargets := collectOwnerStyleTargetIDs(target, chats)
-	if s.ownerStyleVisibilityExcluded(lookupCtx, target, chats, chatTargets, visCfg) {
-		return ownerStyleGuidance{}
+	chatTargets := TargetIDs(target, chats)
+	if s.VisibilityExcluded(lookupCtx, target, chats, chatTargets, visCfg) {
+		return Guidance{}
 	}
 
 	var samples []string
@@ -191,41 +186,41 @@ func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerS
 	// ledger/archive reads fail, fail closed completely rather than misclassifying a warm
 	// conversation as cold start.
 	if len(chats) > 0 {
-		if ledger, ok := s.store().(ownerStyleSentStore); ok && ledger != nil {
+		if ledger, ok := s.host.Store().(ownerStyleSentStore); ok && ledger != nil {
 			windowDays, ledgerKeepDays, okWindow := s.ownerStyleWindowDays()
 			if !okWindow || windowDays <= 0 {
-				return ownerStyleGuidance{}
+				return Guidance{}
 			}
 			var failClosed bool
-			samples, failClosed = extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays, target.targetLang, target.msgType)
+			samples, failClosed = extractPureOwnerStyleSamples(lookupCtx, e, ledger, chats, chatTargets, windowDays, ledgerKeepDays, target.TargetLang, target.MsgType)
 			if failClosed {
-				return ownerStyleGuidance{}
+				return Guidance{}
 			}
 		}
 	}
 
 	if len(samples) >= ownerStyleColdStartThreshold {
-		return ownerStyleGuidance{Samples: samples}
+		return Guidance{Samples: samples}
 	}
 	if lookupCtx.Err() != nil {
-		return ownerStyleGuidance{Samples: samples}
+		return Guidance{Samples: samples}
 	}
 	profile, blocked := s.resolveOwnerStyleColdStartProfile(lookupCtx, e, target, chats, visCfg)
-	if !blocked && profile == "" && target.targetLang == proto.VoiceLintLangEn {
-		profile = outboundvoice.ENTechnicalSyncSkeleton(target.msgType)
+	if !blocked && profile == "" && target.TargetLang == proto.VoiceLintLangEn {
+		profile = outboundvoice.ENTechnicalSyncSkeleton(target.MsgType)
 	}
-	return ownerStyleGuidance{Samples: samples, Profile: profile}
+	return Guidance{Samples: samples, Profile: profile}
 }
 
 // ownerStyleWindowDays bounds style-sample lookback to at most ownerStyleMaxDays (30)
 // and strictly inside the configured sent_ledger_days retention window (with a 1-day
 // margin so pruned ledger rows can never cause Agent-sent messages to slip through).
 // A malformed manager.json fails closed.
-func (s *Service) ownerStyleWindowDays() (windowDays, ledgerKeepDays int, ok bool) {
+func (c *Component) ownerStyleWindowDays() (windowDays, ledgerKeepDays int, ok bool) {
 	windowDays = ownerStyleMaxDays
 	ledgerKeepDays = ownerStyleDefaultLedgerDays
-	if s != nil && s.repositoryConfig != "" {
-		raw, err := managerconf.ReadFile(s.repositoryConfig)
+	if c != nil && c.host.RepositoryConfig() != "" {
+		raw, err := managerconf.ReadFile(c.host.RepositoryConfig())
 		if err != nil {
 			return 0, 0, false
 		}
@@ -261,7 +256,7 @@ func (s *Service) ownerStyleWindowDays() (windowDays, ledgerKeepDays int, ok boo
 	return windowDays, ledgerKeepDays, true
 }
 
-func isLarkFamilySource(s string) bool {
+func IsLarkFamilySource(s string) bool {
 	switch strings.TrimSpace(s) {
 	case "lark", "larkcli", "larksync":
 		return true
@@ -274,7 +269,7 @@ func ownerStyleLarkConnectors() []string {
 	return []string{"lark", "larkcli", "larksync"}
 }
 
-func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, bool) {
+func ResolveChats(e *kb.Engine, target Target) ([]*kb.Chat, bool) {
 	seen := map[string]bool{}
 	var out []*kb.Chat
 	addChat := func(id string) bool {
@@ -293,40 +288,40 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 		return true
 	}
 
-	if target.kbChat != "" {
-		if !addChat(target.kbChat) {
+	if target.KbChat != "" {
+		if !addChat(target.KbChat) {
 			return nil, false
 		}
 	}
-	if target.source != "" && target.conversation != "" {
-		if isLarkFamilySource(target.source) {
+	if target.Source != "" && target.Conversation != "" {
+		if IsLarkFamilySource(target.Source) {
 			for _, src := range ownerStyleLarkConnectors() {
-				c, ok, err := e.Store.ChatStrict(kb.ChatID(src, target.conversation))
+				c, ok, err := e.Store.ChatStrict(kb.ChatID(src, target.Conversation))
 				if err != nil {
 					return nil, false
 				}
-				if ok && c != nil && c.SourceID == target.conversation && !seen[c.ID] {
+				if ok && c != nil && c.SourceID == target.Conversation && !seen[c.ID] {
 					seen[c.ID] = true
 					out = append(out, c)
 				}
 			}
 		} else {
-			c, ok, err := e.Store.ChatStrict(kb.ChatID(target.source, target.conversation))
+			c, ok, err := e.Store.ChatStrict(kb.ChatID(target.Source, target.Conversation))
 			if err != nil {
 				return nil, false
 			}
-			if ok && c != nil && c.SourceID == target.conversation && !seen[c.ID] {
+			if ok && c != nil && c.SourceID == target.Conversation && !seen[c.ID] {
 				seen[c.ID] = true
 				out = append(out, c)
 			}
-			if target.source == "mail" {
-				lowerConv := strings.ToLower(target.conversation)
-				if lowerConv != target.conversation {
+			if target.Source == "mail" {
+				lowerConv := strings.ToLower(target.Conversation)
+				if lowerConv != target.Conversation {
 					mc, okM, errM := e.Store.ChatStrict(kb.ChatID("mail", lowerConv))
 					if errM != nil {
 						return nil, false
 					}
-					if okM && mc != nil && strings.EqualFold(mc.SourceID, target.conversation) && !seen[mc.ID] {
+					if okM && mc != nil && strings.EqualFold(mc.SourceID, target.Conversation) && !seen[mc.ID] {
 						seen[mc.ID] = true
 						out = append(out, mc)
 					}
@@ -336,7 +331,7 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 
 		// Generic connector ArchiveSources fallback (matches inbox_kb_chat.go without leaking other chats).
 		if len(out) == 0 {
-			suffix := kb.SafeID("-" + target.conversation)
+			suffix := kb.SafeID("-" + target.Conversation)
 			for _, id := range e.Store.IDs(kb.KindChat) {
 				if !strings.HasSuffix(id, suffix) || seen[id] {
 					continue
@@ -345,10 +340,10 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 				if err != nil {
 					return nil, false
 				}
-				if !ok || c == nil || c.SourceID != target.conversation {
+				if !ok || c == nil || c.SourceID != target.Conversation {
 					continue
 				}
-				if knowledge.ChatConnector(c) == target.source || (isLarkFamilySource(target.source) && isLarkFamilySource(knowledge.ChatConnector(c))) {
+				if knowledge.ChatConnector(c) == target.Source || (IsLarkFamilySource(target.Source) && IsLarkFamilySource(knowledge.ChatConnector(c))) {
 					seen[c.ID] = true
 					out = append(out, c)
 				}
@@ -360,7 +355,7 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 	// Any crosswalk or peer-chat read/parse/symlink error fails closed so hidden alias links cannot be missed.
 	for i := 0; i < len(out); i++ {
 		c := out[i]
-		if !isLarkFamilySource(c.Source) && !isLarkFamilySource(c.Connector) {
+		if !IsLarkFamilySource(c.Source) && !IsLarkFamilySource(c.Connector) {
 			continue
 		}
 		peers, err := e.Store.CrosswalkPeers(c.ID)
@@ -378,7 +373,7 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 			if !ok || peer == nil || peer.ID != peerID {
 				continue
 			}
-			if !isLarkFamilySource(peer.Source) && !isLarkFamilySource(peer.Connector) {
+			if !IsLarkFamilySource(peer.Source) && !IsLarkFamilySource(peer.Connector) {
 				continue
 			}
 			seen[peerID] = true
@@ -390,12 +385,12 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 	return out, true
 }
 
-func collectOwnerStyleTargetIDs(target ownerStyleTarget, chats []*kb.Chat) map[string]bool {
+func TargetIDs(target Target, chats []*kb.Chat) map[string]bool {
 	ids := map[string]bool{}
-	if target.conversation != "" {
-		ids[target.conversation] = true
-		if target.source == "mail" {
-			ids[strings.ToLower(target.conversation)] = true
+	if target.Conversation != "" {
+		ids[target.Conversation] = true
+		if target.Source == "mail" {
+			ids[strings.ToLower(target.Conversation)] = true
 		}
 	}
 	for _, c := range chats {
@@ -412,7 +407,7 @@ func collectOwnerStyleTargetIDs(target ownerStyleTarget, chats []*kb.Chat) map[s
 	return ids
 }
 
-func ownerStyleVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, source string, chats []*kb.Chat) bool {
+func VisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, source string, chats []*kb.Chat) bool {
 	if cfg == nil || (!cfg.DirectChats && len(cfg.Chats) == 0) {
 		return false
 	}
@@ -423,7 +418,7 @@ func ownerStyleVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, sourc
 		if cfg.AppliesTo(src) {
 			return true
 		}
-		if isLarkFamilySource(src) {
+		if IsLarkFamilySource(src) {
 			return cfg.AppliesTo("lark") || cfg.AppliesTo("larkcli") || cfg.AppliesTo("larksync")
 		}
 		return false
@@ -439,24 +434,24 @@ func ownerStyleVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, sourc
 	return false
 }
 
-// ownerStyleVisibilityExcluded fails closed when any alias of the target conversation
+// VisibilityExcluded fails closed when any alias of the target conversation
 // is excluded by visCfg (explicit chat list, direct-chats switch, or missing generic
 // provider support), quarantined via persisted InboxItem.VisibilityExcluded (including
 // merged survivors/members), active in a "Just me" turn, or linked to a Todo/agent in
 // an isolated/redacting space.
-func (s *Service) ownerStyleVisibilityExcluded(ctx context.Context, target ownerStyleTarget, chats []*kb.Chat, targetIDs map[string]bool, visCfg *assistantwire.InboxVisibilityConfig) bool {
-	if ownerStyleVisibilityApplies(visCfg, target.source, chats) {
+func (s *Component) VisibilityExcluded(ctx context.Context, target Target, chats []*kb.Chat, targetIDs map[string]bool, visCfg *assistantwire.InboxVisibilityConfig) bool {
+	if VisibilityApplies(visCfg, target.Source, chats) {
 		checkProvider := func(src string) bool {
 			src = strings.TrimSpace(src)
-			if src == "" || isLarkFamilySource(src) || !visCfg.AppliesTo(src) {
+			if src == "" || IsLarkFamilySource(src) || !visCfg.AppliesTo(src) {
 				return true
 			}
-			return s.inboxVisibilityProviderAllowed(visCfg, src)
+			return s.host.VisibilityProviderAllowed(visCfg, src)
 		}
-		if !checkProvider(target.source) {
+		if !checkProvider(target.Source) {
 			return true
 		}
-		isMail := strings.TrimSpace(target.source) == "mail"
+		isMail := strings.TrimSpace(target.Source) == "mail"
 		for _, c := range chats {
 			if !checkProvider(c.Source) || !checkProvider(c.Connector) {
 				return true
@@ -480,20 +475,20 @@ func (s *Service) ownerStyleVisibilityExcluded(ctx context.Context, target owner
 			if targetIDs[ex] || (isMail && lowerTargetIDs[strings.ToLower(ex)]) {
 				return true
 			}
-			if target.contactID != "" && (ex == target.contactID || (isMail && strings.EqualFold(ex, target.contactID))) {
+			if target.ContactID != "" && (ex == target.ContactID || (isMail && strings.EqualFold(ex, target.ContactID))) {
 				return true
 			}
-			if stripped := messageTarget(ex); stripped != "" && (targetIDs[stripped] || stripped == target.contactID) {
+			if stripped := outboundvoice.MessageTarget(ex); stripped != "" && (targetIDs[stripped] || stripped == target.ContactID) {
 				return true
 			}
-			if feed, ok := larkChatFeed(ex); ok && targetIDs[feed] {
+			if feed, ok := outboundvoice.LarkChatFeed(ex); ok && targetIDs[feed] {
 				return true
 			}
 		}
 		if visCfg.DirectChats {
 			// Require at least one resolved chat and every resolved chat to be verifiably a group
 			// (fail closed on dm/bot/mail/unknown or unarchived conversations).
-			if target.isDirect || len(chats) == 0 {
+			if target.IsDirect || len(chats) == 0 {
 				return true
 			}
 			for _, c := range chats {
@@ -507,7 +502,7 @@ func (s *Service) ownerStyleVisibilityExcluded(ctx context.Context, target owner
 	// Also honor persisted per-item quarantine markers (VisibilityExcluded / MergedInto /
 	// MergedFrom / VisibilityContentRefs), "Just me" sessions, and linked redacted-space
 	// Todos/agents even if visCfg is nil or narrowed later.
-	return s.inboxConversationVisibilityExcluded(ctx, target, chats, targetIDs, visCfg)
+	return s.host.ConversationVisibilityExcluded(ctx, target, chats, targetIDs, visCfg)
 }
 
 func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger ownerStyleSentStore, chats []*kb.Chat, chatTargets map[string]bool, windowDays, ledgerKeepDays int, targetLang proto.VoiceLintLang, msgType string) ([]string, bool) {
@@ -722,7 +717,7 @@ func extractPureOwnerStyleSamples(ctx context.Context, e *kb.Engine, ledger owne
 					cleaned = clipOwnerStyleBudget(cleaned, remRunes, remBytes)
 					sampleRunes = utf8.RuneCountInString(cleaned)
 					sampleBytes = len(cleaned)
-					if sampleRunes < ownerStyleMinSampleRunes || !stringContainsLetter(cleaned) {
+					if sampleRunes < MinSampleRunes || !ContainsLetter(cleaned) {
 						continue
 					}
 					dedupKey = outboundvoice.StyleDedupKey(cleaned)
@@ -782,7 +777,7 @@ func ownerStyleLedgerConnectors(chats []*kb.Chat) []string {
 	}
 	for _, chat := range chats {
 		conn := knowledge.ChatConnector(chat)
-		if isLarkFamilySource(conn) || isLarkFamilySource(chat.Source) {
+		if IsLarkFamilySource(conn) || IsLarkFamilySource(chat.Source) {
 			for _, lc := range ownerStyleLarkConnectors() {
 				add(lc)
 			}
@@ -867,10 +862,10 @@ func ownerStyleRowTargets(row db.SentAsUser) []string {
 				out = append(out, accountID+"-"+lower)
 			}
 		}
-		if stripped := messageTarget(value); stripped != "" {
+		if stripped := outboundvoice.MessageTarget(value); stripped != "" {
 			out = append(out, stripped)
 		}
-		if feed, ok := larkChatFeed(value); ok {
+		if feed, ok := outboundvoice.LarkChatFeed(value); ok {
 			out = append(out, feed)
 		}
 	}
@@ -958,7 +953,7 @@ func ownerStyleSameRefNamespace(chatConn, rowConn, archiveRef, rowRef string) bo
 	if chatConn == "mail" || rowConn == "mail" {
 		return false
 	}
-	if isLarkFamilySource(chatConn) && isLarkFamilySource(rowConn) {
+	if IsLarkFamilySource(chatConn) && IsLarkFamilySource(rowConn) {
 		// Within Lark, only treat two non-empty refs as the same ID namespace when both are
 		// open-platform om_* IDs or both are non-om_ gateway IDs.
 		return strings.HasPrefix(archiveRef, "om_") == strings.HasPrefix(rowRef, "om_")
@@ -979,10 +974,10 @@ func ownerStyleCrossLarkFormatMismatch(chat *kb.Chat, row db.SentAsUser) bool {
 	sawAny := false
 	for _, t := range targets {
 		norm := t
-		if s := messageTarget(norm); s != "" {
+		if s := outboundvoice.MessageTarget(norm); s != "" {
 			norm = s
 		}
-		if f, ok := larkChatFeed(norm); ok {
+		if f, ok := outboundvoice.LarkChatFeed(norm); ok {
 			norm = f
 		}
 		if norm == "" {
@@ -1006,7 +1001,7 @@ func ownerStyleMailTextMatches(body, bodyKey, rowText, rowKey, subject string) b
 	bodyTrimKey := ownerStyleMatchKey(bodyTrim)
 	rowTrim, rowHasEllipsis := ownerStyleTrimEllipsis(rowText)
 	rowTrimKey := ownerStyleMatchKey(rowTrim)
-	rowClipped := rowHasEllipsis || utf8.RuneCountInString(rowText) >= ownerStyleClippedMinRune
+	rowClipped := rowHasEllipsis || utf8.RuneCountInString(rowText) >= ClippedMinRune
 
 	matchPair := func(archFull, archTrim, ledFull, ledTrim string) bool {
 		if archFull == "" || ledFull == "" {
@@ -1055,7 +1050,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 		return false
 	}
 	chatConn := knowledge.ChatConnector(chat)
-	chatLark := isLarkFamilySource(chatConn) || isLarkFamilySource(chat.Source)
+	chatLark := IsLarkFamilySource(chatConn) || IsLarkFamilySource(chat.Source)
 	chatMail := chatConn == "mail" || chat.Source == "mail"
 
 	// Pass 1: exact message_ref / message_id match (preferred first).
@@ -1065,7 +1060,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 			if ref == "" || ref != id.Ref {
 				continue
 			}
-			rowLark := isLarkFamilySource(row.Connector)
+			rowLark := IsLarkFamilySource(row.Connector)
 			switch {
 			case chatLark && rowLark:
 				return true
@@ -1102,7 +1097,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 		if row.At.Before(winStart) || row.At.After(winEnd) {
 			continue
 		}
-		rowLark := isLarkFamilySource(row.Connector)
+		rowLark := IsLarkFamilySource(row.Connector)
 		if chatLark && rowLark {
 			// Match if target matches OR if one side uses open-platform oc_ IDs and the other
 			// uses gateway feed IDs without a crosswalk entry yet.
@@ -1138,7 +1133,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 		}
 		// Handle long messages clipped by sent_as_user at connector.SentTextMost.
 		rowTrim, rowHasEllipsis := ownerStyleTrimEllipsis(row.Text)
-		if rowHasEllipsis || utf8.RuneCountInString(row.Text) >= ownerStyleClippedMinRune {
+		if rowHasEllipsis || utf8.RuneCountInString(row.Text) >= ClippedMinRune {
 			rowPrefix := ownerStyleMatchKey(rowTrim)
 			if rowPrefix != "" &&
 				(strings.HasPrefix(bodyKey, rowPrefix) || (strippedBodyKey != "" && strings.HasPrefix(strippedBodyKey, rowPrefix))) {
@@ -1156,16 +1151,16 @@ func ownerStyleRepeatedMinute(at time.Time, zone *time.Location) bool {
 func stripOwnerStyleAttachments(s string) string { return outboundvoice.StripStyleAttachments(s) }
 
 func cleanOwnerStyleSample(raw string) (string, bool) {
-	return outboundvoice.CleanStyleSample(raw, kb.PrivateProfileLine, hasOutboundPrivacySignal, func(s string) bool {
-		blocks, nonFenced := splitToneFencedBlocks(s)
-		if startsWithToneFence(s) && len(blocks) == 0 {
+	return outboundvoice.CleanStyleSample(raw, kb.PrivateProfileLine, outboundscan.HasSignal, func(s string) bool {
+		blocks, nonFenced := SplitToneFencedBlocks(s)
+		if StartsWithToneFence(s) && len(blocks) == 0 {
 			return false
 		}
 		if len(blocks) == 0 {
 			return true
 		}
 		prose := strings.TrimSpace(strings.Join(nonFenced, " "))
-		return utf8.RuneCountInString(prose) >= 10 && stringContainsLetter(prose)
+		return utf8.RuneCountInString(prose) >= 10 && ContainsLetter(prose)
 	})
 }
 
@@ -1173,18 +1168,18 @@ func clipOwnerStyleBudget(s string, maxRunes, maxBytes int) string {
 	return outboundvoice.ClipStyleBudget(s, maxRunes, maxBytes)
 }
 
-// newOwnerStyleTag generates a per-request random nonce XML-like delimiter tag
+// NewTag generates a per-request random nonce XML-like delimiter tag
 // ("owner-style-samples-<16hex>") guaranteed not to appear inside samples or extra texts.
-func newOwnerStyleTag(samples []string, extra ...string) string {
+func NewTag(samples []string, extra ...string) string {
 	combined := make([]string, 0, len(samples)+len(extra))
 	combined = append(combined, samples...)
 	combined = append(combined, extra...)
 	return newIsolatedStyleNonceTag("owner-style-samples-", nil, combined)
 }
 
-// newOwnerStyleProfileTag generates a per-request random nonce XML-like delimiter tag
+// NewProfileTag generates a per-request random nonce XML-like delimiter tag
 // ("owner-style-profile-<16hex>") distinct from avoidTag and absent from samples and profile.
-func newOwnerStyleProfileTag(avoidTag string, samples []string, profile string) string {
+func NewProfileTag(avoidTag string, samples []string, profile string) string {
 	combined := make([]string, 0, len(samples)+2)
 	combined = append(combined, avoidTag, profile)
 	combined = append(combined, samples...)
@@ -1239,7 +1234,7 @@ func kbTaggingSensitive(t kb.Tagging) bool {
 	return false
 }
 
-func kbPersonConnector(p *kb.Person) string {
+func PersonConnector(p *kb.Person) string {
 	if p == nil {
 		return ""
 	}
@@ -1249,14 +1244,14 @@ func kbPersonConnector(p *kb.Person) string {
 	return strings.TrimSpace(p.Source)
 }
 
-// ownerStylePersonSiblingsStrict returns p plus any Lark-family sibling Person records sharing
+// PersonSiblingsStrict returns p plus any Lark-family sibling Person records sharing
 // the same SourceID across ownerStyleLarkConnectors. Fails closed on any non-ErrNotExist read error.
-func ownerStylePersonSiblingsStrict(e *kb.Engine, p *kb.Person) ([]*kb.Person, bool) {
+func PersonSiblingsStrict(e *kb.Engine, p *kb.Person) ([]*kb.Person, bool) {
 	if p == nil {
 		return nil, false
 	}
 	out := []*kb.Person{p}
-	if p.SourceID == "" || (!isLarkFamilySource(p.Source) && !isLarkFamilySource(kbPersonConnector(p))) {
+	if p.SourceID == "" || (!IsLarkFamilySource(p.Source) && !IsLarkFamilySource(PersonConnector(p))) {
 		return out, true
 	}
 	if e == nil || e.Store == nil {
@@ -1280,10 +1275,10 @@ func ownerStylePersonSiblingsStrict(e *kb.Engine, p *kb.Person) ([]*kb.Person, b
 	return out, true
 }
 
-// kbEntitySensitive reports whether a KB chat or person (or any of its linked projects
+// EntitySensitive reports whether a KB chat or person (or any of its linked projects
 // or linked sensitive/health items) carries sensitive/private/health classification.
 // Fails closed whenever a referenced project or item cannot be read cleanly.
-func kbEntitySensitive(e *kb.Engine, t kb.Tagging, projects []string) bool {
+func EntitySensitive(e *kb.Engine, t kb.Tagging, projects []string) bool {
 	if kbTaggingSensitive(t) {
 		return true
 	}
@@ -1323,9 +1318,9 @@ func kbEntitySensitive(e *kb.Engine, t kb.Tagging, projects []string) bool {
 	return false
 }
 
-// kbChatDirectPersonSensitive reports whether a non-group chat links to any sensitive/health person
+// ChatDirectPersonSensitive reports whether a non-group chat links to any sensitive/health person
 // (including Lark-family sibling Person records). Fails closed on any non-ErrNotExist store error.
-func kbChatDirectPersonSensitive(e *kb.Engine, c *kb.Chat) bool {
+func ChatDirectPersonSensitive(e *kb.Engine, c *kb.Chat) bool {
 	if c == nil || c.Kind == "group" || len(c.People) == 0 {
 		return false
 	}
@@ -1340,12 +1335,12 @@ func kbChatDirectPersonSensitive(e *kb.Engine, c *kb.Chat) bool {
 		if !ok || p == nil || p.Status == "ignored" || p.Status == "self" {
 			continue
 		}
-		siblings, okSib := ownerStylePersonSiblingsStrict(e, p)
+		siblings, okSib := PersonSiblingsStrict(e, p)
 		if !okSib {
 			return true
 		}
 		for _, sp := range siblings {
-			if kbEntitySensitive(e, sp.Tagging, sp.Projects) {
+			if EntitySensitive(e, sp.Tagging, sp.Projects) {
 				return true
 			}
 		}
@@ -1353,9 +1348,9 @@ func kbChatDirectPersonSensitive(e *kb.Engine, c *kb.Chat) bool {
 	return false
 }
 
-// ownerStyleChatDirectPeopleExcluded enforces contactID-level visibility, quarantine, and sibling-person
+// ChatDirectPeopleExcluded enforces contactID-level visibility, quarantine, and sibling-person
 // DM exclusion on every external participant of a non-group KB chat. Fails closed on store errors.
-func (s *Service) ownerStyleChatDirectPeopleExcluded(ctx context.Context, e *kb.Engine, c *kb.Chat, visCfg *assistantwire.InboxVisibilityConfig) bool {
+func (s *Component) ChatDirectPeopleExcluded(ctx context.Context, e *kb.Engine, c *kb.Chat, visCfg *assistantwire.InboxVisibilityConfig) bool {
 	if c == nil || c.Kind == "group" || len(c.People) == 0 {
 		return false
 	}
@@ -1370,51 +1365,51 @@ func (s *Service) ownerStyleChatDirectPeopleExcluded(ctx context.Context, e *kb.
 		if !ok || p == nil || p.Status == "ignored" || p.Status == "self" {
 			continue
 		}
-		pt := ownerStyleTarget{
-			source:       knowledge.ChatConnector(c),
-			conversation: c.SourceID,
-			kbChat:       c.ID,
-			contactID:    p.SourceID,
-			isDirect:     true,
+		pt := Target{
+			Source:       knowledge.ChatConnector(c),
+			Conversation: c.SourceID,
+			KbChat:       c.ID,
+			ContactID:    p.SourceID,
+			IsDirect:     true,
 		}
-		if s.ownerStyleVisibilityExcluded(ctx, pt, []*kb.Chat{c}, collectOwnerStyleTargetIDs(pt, []*kb.Chat{c}), visCfg) {
+		if s.VisibilityExcluded(ctx, pt, []*kb.Chat{c}, TargetIDs(pt, []*kb.Chat{c}), visCfg) {
 			return true
 		}
-		if s.ownerStylePersonDMExcluded(ctx, e, p, visCfg) {
+		if s.PersonDMExcluded(ctx, e, p, visCfg) {
 			return true
 		}
 	}
 	return false
 }
 
-// ownerStyleProfileContentSafe validates that a sanitized communication_style string
+// ProfileContentSafe validates that a sanitized communication_style string
 // carries usable text and no private profile markers or outbound PII/credential signals.
-func ownerStyleProfileContentSafe(raw string) (string, bool) {
+func ProfileContentSafe(raw string) (string, bool) {
 	s := kb.SanitizeCommunicationStyle(raw)
-	if utf8.RuneCountInString(s) < ownerStyleMinSampleRunes || !stringContainsLetter(s) {
+	if utf8.RuneCountInString(s) < MinSampleRunes || !ContainsLetter(s) {
 		return "", false
 	}
 	if kb.PrivateProfileLine(s) {
 		return "", false
 	}
-	if hasOutboundPrivacySignal(outboundvoice.NormalizeStylePrivacyText(s)) {
+	if outboundscan.HasSignal(outboundvoice.NormalizeStylePrivacyText(s)) {
 		return "", false
 	}
 	return s, true
 }
 
-func isPrimaryOwnerStyleChat(c *kb.Chat, target ownerStyleTarget) bool {
+func isPrimaryOwnerStyleChat(c *kb.Chat, target Target) bool {
 	if c == nil {
 		return false
 	}
-	if target.kbChat != "" && c.ID == target.kbChat {
+	if target.KbChat != "" && c.ID == target.KbChat {
 		return true
 	}
-	if target.source != "" && target.conversation != "" {
-		if c.ID == kb.ChatID(target.source, target.conversation) {
+	if target.Source != "" && target.Conversation != "" {
+		if c.ID == kb.ChatID(target.Source, target.Conversation) {
 			return true
 		}
-		if target.source == "mail" && c.ID == kb.ChatID("mail", strings.ToLower(target.conversation)) {
+		if target.Source == "mail" && c.ID == kb.ChatID("mail", strings.ToLower(target.Conversation)) {
 			return true
 		}
 	}
@@ -1423,11 +1418,11 @@ func isPrimaryOwnerStyleChat(c *kb.Chat, target ownerStyleTarget) bool {
 
 // resolveOwnerStyleColdStartProfile finds an exact, unambiguous KB chat or contact
 // communication_style for cold-start fallback (< 3 pure human samples).
-// Callers must have already enforced ownerStyleVisibilityExcluded for target/chats.
-func (s *Service) resolveOwnerStyleColdStartProfile(
+// Callers must have already enforced VisibilityExcluded for target/chats.
+func (s *Component) resolveOwnerStyleColdStartProfile(
 	ctx context.Context,
 	e *kb.Engine,
-	target ownerStyleTarget,
+	target Target,
 	chats []*kb.Chat,
 	visCfg *assistantwire.InboxVisibilityConfig,
 ) (string, bool) {
@@ -1437,9 +1432,9 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 	// If any resolved chat alias (or linked peer in a non-group chat) is sensitive/private/health
 	// or fails direct-peer visibility/quarantine checks, fail closed for the whole conversation.
 	for _, c := range chats {
-		if kbEntitySensitive(e, c.Tagging, c.Projects) ||
-			kbChatDirectPersonSensitive(e, c) ||
-			s.ownerStyleChatDirectPeopleExcluded(ctx, e, c, visCfg) {
+		if EntitySensitive(e, c.Tagging, c.Projects) ||
+			ChatDirectPersonSensitive(e, c) ||
+			s.ChatDirectPeopleExcluded(ctx, e, c, visCfg) {
 			return "", true
 		}
 	}
@@ -1460,12 +1455,12 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 		if strings.TrimSpace(c.CommunicationStyle) == "" {
 			continue
 		}
-		style, ok := ownerStyleProfileContentSafe(c.CommunicationStyle)
+		style, ok := ProfileContentSafe(c.CommunicationStyle)
 		if !ok {
 			// Fail closed if the chat's style note triggered privacy/PII screening.
 			return "", true
 		}
-		if !outboundvoice.ProfileMatchesTargetLang(style, target.targetLang) {
+		if !outboundvoice.ProfileMatchesTargetLang(style, target.TargetLang) {
 			continue
 		}
 		return style, false
@@ -1473,7 +1468,7 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 
 	// Priority 2: exact contact (Person) entity communication_style — STRICTLY direct/mail conversations only.
 	// Never apply an individual contact's 1:1 style profile to a group, bot, or ambiguous conversation.
-	if target.isBot {
+	if target.IsBot {
 		return "", true
 	}
 	if len(chats) > 0 {
@@ -1483,15 +1478,15 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 			}
 		}
 	} else {
-		directContact := (target.isDirect && target.contactID != "") ||
-			(isLarkFamilySource(target.source) && strings.HasPrefix(target.conversation, "ou_")) ||
-			(target.source == "mail" && strings.Contains(target.conversation, "@"))
+		directContact := (target.IsDirect && target.ContactID != "") ||
+			(IsLarkFamilySource(target.Source) && strings.HasPrefix(target.Conversation, "ou_")) ||
+			(target.Source == "mail" && strings.Contains(target.Conversation, "@"))
 		if !directContact {
 			return "", false
 		}
 	}
 
-	people, ok := resolveOwnerStyleDirectPeople(e, target, chats)
+	people, ok := ResolveDirectPeople(e, target, chats)
 	if !ok {
 		return "", true
 	}
@@ -1502,25 +1497,25 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 	// Validate every matched person record against sensitivity and DM/mail visibility exclusion
 	// (preventing bypass via user ID when the contact's DM chat is excluded or quarantined).
 	for _, p := range people {
-		if kbEntitySensitive(e, p.Tagging, p.Projects) {
+		if EntitySensitive(e, p.Tagging, p.Projects) {
 			return "", true
 		}
-		if s.ownerStylePersonDMExcluded(ctx, e, p, visCfg) {
+		if s.PersonDMExcluded(ctx, e, p, visCfg) {
 			return "", true
 		}
 	}
 
 	// Prefer an exact contactID match first, then target's primary source, then deterministic sorted ID.
 	sort.SliceStable(people, func(i, j int) bool {
-		if target.contactID != "" {
-			mi := ownerStylePersonMatchesContactID(people[i], target.source, target.contactID)
-			mj := ownerStylePersonMatchesContactID(people[j], target.source, target.contactID)
+		if target.ContactID != "" {
+			mi := ownerStylePersonMatchesContactID(people[i], target.Source, target.ContactID)
+			mj := ownerStylePersonMatchesContactID(people[j], target.Source, target.ContactID)
 			if mi != mj {
 				return mi
 			}
 		}
-		pi := kbPersonConnector(people[i]) == target.source || people[i].Source == target.source
-		pj := kbPersonConnector(people[j]) == target.source || people[j].Source == target.source
+		pi := PersonConnector(people[i]) == target.Source || people[i].Source == target.Source
+		pj := PersonConnector(people[j]) == target.Source || people[j].Source == target.Source
 		if pi != pj {
 			return pi
 		}
@@ -1530,11 +1525,11 @@ func (s *Service) resolveOwnerStyleColdStartProfile(
 		if strings.TrimSpace(p.CommunicationStyle) == "" {
 			continue
 		}
-		style, ok := ownerStyleProfileContentSafe(p.CommunicationStyle)
+		style, ok := ProfileContentSafe(p.CommunicationStyle)
 		if !ok {
 			return "", true
 		}
-		if !outboundvoice.ProfileMatchesTargetLang(style, target.targetLang) {
+		if !outboundvoice.ProfileMatchesTargetLang(style, target.TargetLang) {
 			continue
 		}
 		return style, false
@@ -1546,33 +1541,33 @@ func ownerStylePersonMatchesContactID(p *kb.Person, source, contactID string) bo
 	if p == nil || contactID == "" || p.SourceID == "" {
 		return false
 	}
-	pConn := kbPersonConnector(p)
+	pConn := PersonConnector(p)
 	if source == "mail" || p.Source == "mail" || pConn == "mail" {
 		return (p.Source == "mail" || pConn == "mail") && strings.EqualFold(p.SourceID, contactID)
 	}
-	if isLarkFamilySource(source) {
-		return (isLarkFamilySource(p.Source) || isLarkFamilySource(pConn)) && p.SourceID == contactID
+	if IsLarkFamilySource(source) {
+		return (IsLarkFamilySource(p.Source) || IsLarkFamilySource(pConn)) && p.SourceID == contactID
 	}
 	return (p.Source == source || pConn == source) && p.SourceID == contactID
 }
 
-// ownerStyleDirectPeopleConsistent ensures all resolved direct-chat Person records agree
+// DirectPeopleConsistent ensures all resolved direct-chat Person records agree
 // within every ID namespace (and channel family), failing closed on cross-crosswalk conflicts.
-func ownerStyleDirectPeopleConsistent(people []*kb.Person) bool {
+func DirectPeopleConsistent(people []*kb.Person) bool {
 	seenByNS := map[string]string{}
 	family := ""
 	for _, p := range people {
 		if p == nil || p.SourceID == "" {
 			return false
 		}
-		pConn := kbPersonConnector(p)
+		pConn := PersonConnector(p)
 		var ns, norm, fam string
 		switch {
 		case p.Source == "mail" || pConn == "mail":
 			fam = "mail"
 			ns = "mail"
 			norm = strings.ToLower(p.SourceID)
-		case isLarkFamilySource(p.Source) || isLarkFamilySource(pConn):
+		case IsLarkFamilySource(p.Source) || IsLarkFamilySource(pConn):
 			fam = "lark"
 			if isLarkOpenPlatformID(p.SourceID) {
 				ns = "lark:open"
@@ -1604,11 +1599,11 @@ func ownerStyleDirectPeopleConsistent(people []*kb.Person) bool {
 	return true
 }
 
-// resolveOwnerStyleDirectPeople returns unambiguous external kb.Person entities for a direct/mail
+// ResolveDirectPeople returns unambiguous external kb.Person entities for a direct/mail
 // conversation. Returns (_, false) when any store read fails, any chat contains multiple external
 // participants without a trusted contactID to disambiguate, or crosswalked peers name conflicting
 // contacts in the same ID namespace.
-func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats []*kb.Chat) ([]*kb.Person, bool) {
+func ResolveDirectPeople(e *kb.Engine, target Target, chats []*kb.Chat) ([]*kb.Person, bool) {
 	seen := map[string]bool{}
 	var out []*kb.Person
 	add := func(p *kb.Person) {
@@ -1633,13 +1628,13 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 				chatPeople = append(chatPeople, p)
 			}
 			if len(chatPeople) > 1 {
-				if target.contactID == "" {
+				if target.ContactID == "" {
 					// Ambiguous multi-person chat without an explicit contact ID: fail closed.
 					return nil, false
 				}
 				var narrowed []*kb.Person
 				for _, p := range chatPeople {
-					if ownerStylePersonMatchesContactID(p, target.source, target.contactID) {
+					if ownerStylePersonMatchesContactID(p, target.Source, target.ContactID) {
 						narrowed = append(narrowed, p)
 					}
 				}
@@ -1651,13 +1646,13 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 			}
 			if len(chatPeople) == 1 {
 				p := chatPeople[0]
-				if target.contactID != "" && !ownerStylePersonMatchesContactID(p, target.source, target.contactID) {
+				if target.ContactID != "" && !ownerStylePersonMatchesContactID(p, target.Source, target.ContactID) {
 					// Disjoint Lark ID namespaces (gateway numeric ID vs open-platform ou_*)
 					// on a verified 1:1 crosswalk peer are allowed as a secondary match,
 					// whereas empty SourceID or any same-namespace ID disagreement fails closed.
-					if p.SourceID != "" && isLarkFamilySource(target.source) &&
-						(isLarkFamilySource(p.Source) || isLarkFamilySource(kbPersonConnector(p))) &&
-						isLarkOpenPlatformID(p.SourceID) != isLarkOpenPlatformID(target.contactID) {
+					if p.SourceID != "" && IsLarkFamilySource(target.Source) &&
+						(IsLarkFamilySource(p.Source) || IsLarkFamilySource(PersonConnector(p))) &&
+						isLarkOpenPlatformID(p.SourceID) != isLarkOpenPlatformID(target.ContactID) {
 						add(p)
 						continue
 					}
@@ -1667,7 +1662,7 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 			}
 		}
 		if len(out) > 0 {
-			if !ownerStyleDirectPeopleConsistent(out) {
+			if !DirectPeopleConsistent(out) {
 				return nil, false
 			}
 			return out, true
@@ -1675,15 +1670,15 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 	}
 
 	// Direct canonical PersonID lookup when no chat-linked person exists yet (true cold start).
-	contactID := target.contactID
+	contactID := target.ContactID
 	if contactID == "" {
-		if isLarkFamilySource(target.source) && strings.HasPrefix(target.conversation, "ou_") {
-			contactID = target.conversation
-		} else if target.source == "mail" && strings.Contains(target.conversation, "@") {
-			contactID = target.conversation
+		if IsLarkFamilySource(target.Source) && strings.HasPrefix(target.Conversation, "ou_") {
+			contactID = target.Conversation
+		} else if target.Source == "mail" && strings.Contains(target.Conversation, "@") {
+			contactID = target.Conversation
 		}
 	}
-	if contactID == "" || target.source == "" {
+	if contactID == "" || target.Source == "" {
 		return nil, true
 	}
 
@@ -1695,18 +1690,18 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 		if !ok || p == nil || p.Status == "ignored" || p.Status == "self" {
 			return true
 		}
-		if ownerStylePersonMatchesContactID(p, target.source, contactID) {
+		if ownerStylePersonMatchesContactID(p, target.Source, contactID) {
 			add(p)
 		}
 		return true
 	}
-	if isLarkFamilySource(target.source) {
+	if IsLarkFamilySource(target.Source) {
 		for _, src := range ownerStyleLarkConnectors() {
 			if !lookup(src, contactID) {
 				return nil, false
 			}
 		}
-	} else if target.source == "mail" {
+	} else if target.Source == "mail" {
 		lower := strings.ToLower(contactID)
 		if !lookup("mail", lower) {
 			return nil, false
@@ -1715,39 +1710,39 @@ func resolveOwnerStyleDirectPeople(e *kb.Engine, target ownerStyleTarget, chats 
 			return nil, false
 		}
 	} else {
-		if !lookup(target.source, contactID) {
+		if !lookup(target.Source, contactID) {
 			return nil, false
 		}
 	}
-	if len(out) > 0 && !ownerStyleDirectPeopleConsistent(out) {
+	if len(out) > 0 && !DirectPeopleConsistent(out) {
 		return nil, false
 	}
 	return out, true
 }
 
-// ownerStylePersonDMExcluded checks whether person p (or any Lark-family sibling Person record
+// PersonDMExcluded checks whether person p (or any Lark-family sibling Person record
 // sharing the same SourceID) is sensitive, matched by an excluded/quarantined direct inbox item,
 // or linked to any non-group chat that is sensitive, visibility-excluded, quarantined, in a
 // "Just me" turn, or linked to an isolated/redacting space. Fails closed on store/crosswalk errors.
-func (s *Service) ownerStylePersonDMExcluded(ctx context.Context, e *kb.Engine, p *kb.Person, visCfg *assistantwire.InboxVisibilityConfig) bool {
+func (s *Component) PersonDMExcluded(ctx context.Context, e *kb.Engine, p *kb.Person, visCfg *assistantwire.InboxVisibilityConfig) bool {
 	if p == nil || e == nil || e.Store == nil {
 		return true
 	}
-	siblings, okSib := ownerStylePersonSiblingsStrict(e, p)
+	siblings, okSib := PersonSiblingsStrict(e, p)
 	if !okSib {
 		return true
 	}
 	for _, sp := range siblings {
-		if kbEntitySensitive(e, sp.Tagging, sp.Projects) {
+		if EntitySensitive(e, sp.Tagging, sp.Projects) {
 			return true
 		}
-		pt := ownerStyleTarget{
-			source:       kbPersonConnector(sp),
-			conversation: sp.SourceID,
-			contactID:    sp.SourceID,
-			isDirect:     true,
+		pt := Target{
+			Source:       PersonConnector(sp),
+			Conversation: sp.SourceID,
+			ContactID:    sp.SourceID,
+			IsDirect:     true,
 		}
-		if s.ownerStyleVisibilityExcluded(ctx, pt, nil, collectOwnerStyleTargetIDs(pt, nil), visCfg) {
+		if s.VisibilityExcluded(ctx, pt, nil, TargetIDs(pt, nil), visCfg) {
 			return true
 		}
 		for _, cid := range sp.Chats {
@@ -1762,17 +1757,17 @@ func (s *Service) ownerStylePersonDMExcluded(ctx context.Context, e *kb.Engine, 
 			if c.Kind == "group" {
 				continue
 			}
-			if kbEntitySensitive(e, c.Tagging, c.Projects) || kbChatDirectPersonSensitive(e, c) {
+			if EntitySensitive(e, c.Tagging, c.Projects) || ChatDirectPersonSensitive(e, c) {
 				return true
 			}
-			ct := ownerStyleTarget{
-				source:       knowledge.ChatConnector(c),
-				conversation: c.SourceID,
-				kbChat:       c.ID,
-				contactID:    sp.SourceID,
-				isDirect:     true,
+			ct := Target{
+				Source:       knowledge.ChatConnector(c),
+				Conversation: c.SourceID,
+				KbChat:       c.ID,
+				ContactID:    sp.SourceID,
+				IsDirect:     true,
 			}
-			peerChats, okPeers := resolveOwnerStyleChats(e, ct)
+			peerChats, okPeers := ResolveChats(e, ct)
 			if !okPeers {
 				return true
 			}
@@ -1780,11 +1775,11 @@ func (s *Service) ownerStylePersonDMExcluded(ctx context.Context, e *kb.Engine, 
 				peerChats = []*kb.Chat{c}
 			}
 			for _, pc := range peerChats {
-				if kbEntitySensitive(e, pc.Tagging, pc.Projects) || kbChatDirectPersonSensitive(e, pc) {
+				if EntitySensitive(e, pc.Tagging, pc.Projects) || ChatDirectPersonSensitive(e, pc) {
 					return true
 				}
 			}
-			if s.ownerStyleVisibilityExcluded(ctx, ct, peerChats, collectOwnerStyleTargetIDs(ct, peerChats), visCfg) {
+			if s.VisibilityExcluded(ctx, ct, peerChats, TargetIDs(ct, peerChats), visCfg) {
 				return true
 			}
 		}

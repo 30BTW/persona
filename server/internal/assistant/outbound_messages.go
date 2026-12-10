@@ -93,6 +93,10 @@ func validOutboundToken(raw string, maxBytes int) bool {
 	return outboundvoice.ValidOutboundToken(raw, maxBytes)
 }
 func validOutboundTarget(target string) bool { return outboundvoice.ValidOutboundTarget(target) }
+func messageTarget(thread string) string     { return outboundvoice.MessageTarget(thread) }
+
+// larkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (migratedThread).
+func larkChatFeed(thread string) (string, bool) { return outboundvoice.LarkChatFeed(thread) }
 
 func (s *Service) outboundIdentity(ctx context.Context) (string, error) {
 	identity := "bot" // the existing lark-cli sender; other connectors keep their own defaults
@@ -391,17 +395,6 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 		return false, fmt.Errorf("delivery may have occurred; inspect audit %d before retrying: %w", id, settleErr)
 	}
 	return settled.already, err
-}
-
-func messageTarget(thread string) string {
-	if !strings.HasPrefix(thread, "larkcli:chat:") {
-		return ""
-	}
-	target, _, _ := strings.Cut(strings.TrimPrefix(thread, "larkcli:chat:"), ":")
-	if !validMessageChat(target) {
-		return ""
-	}
-	return target
 }
 
 func connectorMessage(target, text string) connector.InboxReply {

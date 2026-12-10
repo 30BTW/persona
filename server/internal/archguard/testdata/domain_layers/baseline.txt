@@ -80,6 +80,7 @@ internal/assistant/models app-exported-record 86
 internal/assistant/models app-named-primitive 1
 internal/assistant/navprefs app-exported-record 4
 internal/assistant/outboundtext app-exported-record 4
+internal/assistant/ownerstyle app-exported-record 2
 internal/assistant/repository app-exported-record 10
 internal/assistant/repositorystore app-exported-record 2
 internal/assistant/saved app-exported-record 8

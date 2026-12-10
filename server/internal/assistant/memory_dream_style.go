@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/memorydream"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -249,7 +250,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			continue
 		}
 		if verified.CurrentStyle != "" {
-			if _, safeCur := ownerStyleProfileContentSafe(verified.CurrentStyle); !safeCur || !s.memoryDreamStyleKBWriteAllowed(ctx, verified.CurrentStyle, "") {
+			if _, safeCur := ownerstyle.ProfileContentSafe(verified.CurrentStyle); !safeCur || !s.memoryDreamStyleKBWriteAllowed(ctx, verified.CurrentStyle, "") {
 				continue
 			}
 		}
@@ -310,7 +311,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			}
 		}
 		allowWrite := func(after string) bool {
-			_, safe := ownerStyleProfileContentSafe(after)
+			_, safe := ownerstyle.ProfileContentSafe(after)
 			return safe && s.memoryDreamStyleKBWriteAllowed(ctx, after, "")
 		}
 		for _, lang := range slices.Sorted(maps.Keys(toneByLang)) {
@@ -687,13 +688,13 @@ func extractDreamStyleTarget(
 		if primary == "" {
 			return "", "", nil, false, false
 		}
-		norm := normalizeOwnerStyleTarget(source, primary)
-		if norm.empty() {
+		norm := ownerstyle.NormalizeTarget(source, primary)
+		if norm.Empty() {
 			return "", "", nil, false, false
 		}
 		acct := strings.TrimSpace(accountID)
-		lowerConv := strings.ToLower(norm.conversation)
-		convOut := norm.conversation
+		lowerConv := strings.ToLower(norm.Conversation)
+		convOut := norm.Conversation
 		emailOut := ""
 		if strings.Contains(lowerConv, "@") {
 			if acct != "" {
@@ -719,35 +720,35 @@ func extractDreamStyleTarget(
 	if primary == "" {
 		return "", "", nil, false, false
 	}
-	norm := normalizeOwnerStyleTarget(source, primary)
-	if norm.empty() {
+	norm := ownerstyle.NormalizeTarget(source, primary)
+	if norm.Empty() {
 		return "", "", nil, false, false
 	}
 	// Only an explicit Lark user open_id (ou_*) is an unambiguous 1:1 direct contact
 	// without an existing kb.Chat. Never treat oc_* or numeric feed IDs as Person targets.
-	allowPerson = isLarkFamilySource(norm.source) && strings.HasPrefix(norm.conversation, "ou_")
+	allowPerson = ownerstyle.IsLarkFamilySource(norm.Source) && strings.HasPrefix(norm.Conversation, "ou_")
 	if allowPerson {
-		contactID = norm.conversation
+		contactID = norm.Conversation
 	}
-	return norm.conversation, contactID, aliases, allowPerson, true
+	return norm.Conversation, contactID, aliases, allowPerson, true
 }
 
 func isDreamStyleNoisePayload(s string) bool {
 	return outboundvoice.IsStyleNoisePayload(s, func(raw string) bool {
-		blocks, nonFenced := splitToneFencedBlocks(raw)
-		if startsWithToneFence(raw) && len(blocks) == 0 {
+		blocks, nonFenced := ownerstyle.SplitToneFencedBlocks(raw)
+		if ownerstyle.StartsWithToneFence(raw) && len(blocks) == 0 {
 			return false
 		}
 		if len(blocks) == 0 {
 			return true
 		}
 		prose := strings.TrimSpace(strings.Join(nonFenced, " "))
-		return utf8.RuneCountInString(prose) >= 10 && stringContainsLetter(prose)
+		return utf8.RuneCountInString(prose) >= 10 && ownerstyle.ContainsLetter(prose)
 	})
 }
 
 func cleanDreamStyleDiffSide(raw string) string {
-	s := stripUnsafeToneControls(normalizeToneNewlines(raw))
+	s := outboundvoice.StripUnsafeToneControls(outboundvoice.NormalizeToneNewlines(raw))
 	rawLines := strings.Split(s, "\n")
 	out := make([]string, 0, len(rawLines))
 	for _, line := range rawLines {
@@ -774,14 +775,14 @@ func cleanDreamStyleDiffPair(rawBefore, rawAfter string) (before, after string, 
 	if normBefore == "" || normAfter == "" || normBefore == normAfter {
 		return "", "", false
 	}
-	if memorydream.IsStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter, ownerStyleClippedMinRune) {
+	if memorydream.IsStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter, ownerstyle.ClippedMinRune) {
 		return "", "", false
 	}
 
-	strippedBefore := strings.Join(strings.Fields(stripOwnerStyleAttachments(before)), " ")
-	strippedAfter := strings.Join(strings.Fields(stripOwnerStyleAttachments(after)), " ")
-	if utf8.RuneCountInString(strippedBefore) < ownerStyleMinSampleRunes || !stringContainsLetter(strippedBefore) ||
-		utf8.RuneCountInString(strippedAfter) < ownerStyleMinSampleRunes || !stringContainsLetter(strippedAfter) {
+	strippedBefore := strings.Join(strings.Fields(outboundvoice.StripStyleAttachments(before)), " ")
+	strippedAfter := strings.Join(strings.Fields(outboundvoice.StripStyleAttachments(after)), " ")
+	if utf8.RuneCountInString(strippedBefore) < ownerstyle.MinSampleRunes || !ownerstyle.ContainsLetter(strippedBefore) ||
+		utf8.RuneCountInString(strippedAfter) < ownerstyle.MinSampleRunes || !ownerstyle.ContainsLetter(strippedAfter) {
 		return "", "", false
 	}
 	if strippedBefore == strippedAfter {
@@ -1036,15 +1037,15 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 	if e == nil || e.Store == nil || source == "" || conv == "" {
 		return dreamStyleEntityRef{}, false
 	}
-	target := ownerStyleTarget{source: source, conversation: conv, isDirect: allowPersonFallback}
+	target := ownerstyle.Target{Source: source, Conversation: conv, IsDirect: allowPersonFallback}
 	if allowPersonFallback {
 		if contactID != "" {
-			target.contactID = contactID
+			target.ContactID = contactID
 		} else {
-			target.contactID = conv
+			target.ContactID = conv
 		}
 	}
-	chats, okChats := resolveOwnerStyleChats(e, target)
+	chats, okChats := ownerstyle.ResolveChats(e, target)
 	if !okChats {
 		return dreamStyleEntityRef{}, false
 	}
@@ -1098,7 +1099,7 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 	if !allowPersonFallback {
 		return dreamStyleEntityRef{}, false
 	}
-	people, okPeople := resolveOwnerStyleDirectPeople(e, target, nil)
+	people, okPeople := ownerstyle.ResolveDirectPeople(e, target, nil)
 	if !okPeople || len(people) == 0 {
 		return dreamStyleEntityRef{}, false
 	}
@@ -1143,7 +1144,7 @@ func expandDreamStylePeopleSiblingsStrict(e *kb.Engine, people []*kb.Person) ([]
 	seen := map[string]bool{}
 	var out []*kb.Person
 	for _, p := range people {
-		sibs, ok := ownerStylePersonSiblingsStrict(e, p)
+		sibs, ok := ownerstyle.PersonSiblingsStrict(e, p)
 		if !ok {
 			return nil, false
 		}
@@ -1158,7 +1159,7 @@ func expandDreamStylePeopleSiblingsStrict(e *kb.Engine, people []*kb.Person) ([]
 			out = append(out, sp)
 		}
 	}
-	if len(out) > 1 && !ownerStyleDirectPeopleConsistent(out) {
+	if len(out) > 1 && !ownerstyle.DirectPeopleConsistent(out) {
 		return nil, false
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -1180,9 +1181,9 @@ func (s *Service) verifyDreamStyleEntity(
 	if !ok {
 		return dreamStyleEntityRef{}, false
 	}
-	target := ownerStyleTarget{source: cand.SeedSource, conversation: cand.SeedConv}
+	target := ownerstyle.Target{Source: cand.SeedSource, Conversation: cand.SeedConv}
 	if ref.Kind == assistantwire.MemoryDreamStyleChat {
-		chats, okChats := resolveOwnerStyleChats(e, target)
+		chats, okChats := ownerstyle.ResolveChats(e, target)
 		if !okChats || len(chats) == 0 {
 			return dreamStyleEntityRef{}, false
 		}
@@ -1194,15 +1195,15 @@ func (s *Service) verifyDreamStyleEntity(
 			if c.Kind != "group" {
 				allGroup = false
 			}
-			if kbEntitySensitive(e, c.Tagging, c.Projects) ||
-				kbChatDirectPersonSensitive(e, c) ||
-				s.ownerStyleChatDirectPeopleExcluded(ctx, e, c, visCfg) {
+			if ownerstyle.EntitySensitive(e, c.Tagging, c.Projects) ||
+				ownerstyle.ChatDirectPersonSensitive(e, c) ||
+				s.ownerstyle().ChatDirectPeopleExcluded(ctx, e, c, visCfg) {
 				return dreamStyleEntityRef{}, false
 			}
 		}
-		target.kbChat = ref.ID
-		target.isDirect = !allGroup
-		targetIDs := collectOwnerStyleTargetIDs(target, chats)
+		target.KbChat = ref.ID
+		target.IsDirect = !allGroup
+		targetIDs := ownerstyle.TargetIDs(target, chats)
 		for alias := range cand.ExtraAliases {
 			targetIDs[alias] = true
 		}
@@ -1224,7 +1225,7 @@ func (s *Service) verifyDreamStyleEntity(
 					if sid := strings.TrimSpace(p.SourceID); sid != "" {
 						targetIDs[sid] = true
 					}
-					sibs, okSib := ownerStylePersonSiblingsStrict(e, p)
+					sibs, okSib := ownerstyle.PersonSiblingsStrict(e, p)
 					if !okSib {
 						return dreamStyleEntityRef{}, false
 					}
@@ -1238,7 +1239,7 @@ func (s *Service) verifyDreamStyleEntity(
 				}
 			}
 		}
-		if s.ownerStyleVisibilityExcluded(ctx, target, chats, targetIDs, visCfg) {
+		if s.ownerstyle().VisibilityExcluded(ctx, target, chats, targetIDs, visCfg) {
 			return dreamStyleEntityRef{}, false
 		}
 		if s.ownerStyleHasBotInboxItem(ctx, target, chats, targetIDs) {
@@ -1248,12 +1249,12 @@ func (s *Service) verifyDreamStyleEntity(
 	}
 
 	// KindPerson path: strictly unambiguous direct/mail contact with no existing kb.Chat.
-	target.isDirect = true
-	target.contactID = cand.SeedContact
-	if target.contactID == "" {
-		target.contactID = cand.SeedConv
+	target.IsDirect = true
+	target.ContactID = cand.SeedContact
+	if target.ContactID == "" {
+		target.ContactID = cand.SeedConv
 	}
-	people, okPeople := resolveOwnerStyleDirectPeople(e, target, nil)
+	people, okPeople := ownerstyle.ResolveDirectPeople(e, target, nil)
 	if !okPeople || len(people) == 0 {
 		return dreamStyleEntityRef{}, false
 	}
@@ -1261,7 +1262,7 @@ func (s *Service) verifyDreamStyleEntity(
 	if !okSib || len(allPeople) == 0 {
 		return dreamStyleEntityRef{}, false
 	}
-	targetIDs := collectOwnerStyleTargetIDs(target, nil)
+	targetIDs := ownerstyle.TargetIDs(target, nil)
 	for alias := range cand.ExtraAliases {
 		targetIDs[alias] = true
 	}
@@ -1269,7 +1270,7 @@ func (s *Service) verifyDreamStyleEntity(
 		if p.SourceID != "" {
 			targetIDs[p.SourceID] = true
 		}
-		if kbEntitySensitive(e, p.Tagging, p.Projects) || s.ownerStylePersonDMExcluded(ctx, e, p, visCfg) {
+		if ownerstyle.EntitySensitive(e, p.Tagging, p.Projects) || s.ownerstyle().PersonDMExcluded(ctx, e, p, visCfg) {
 			return dreamStyleEntityRef{}, false
 		}
 		for _, cid := range p.Chats {
@@ -1282,7 +1283,7 @@ func (s *Service) verifyDreamStyleEntity(
 			}
 		}
 	}
-	if s.ownerStyleVisibilityExcluded(ctx, target, nil, targetIDs, visCfg) {
+	if s.ownerstyle().VisibilityExcluded(ctx, target, nil, targetIDs, visCfg) {
 		return dreamStyleEntityRef{}, false
 	}
 	if s.ownerStyleHasBotInboxItem(ctx, target, nil, targetIDs) {
@@ -1424,7 +1425,7 @@ func approveMemoryDreamProposal(ctx context.Context, s *Service, id assistantwir
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
 	}
-	if _, safe := ownerStyleProfileContentSafe(cleanAfter); !safe || !s.memoryDreamStyleKBWriteAllowed(ctx, cleanAfter, "") {
+	if _, safe := ownerstyle.ProfileContentSafe(cleanAfter); !safe || !s.memoryDreamStyleKBWriteAllowed(ctx, cleanAfter, "") {
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, memorydream.ErrProposalConflict
 	}

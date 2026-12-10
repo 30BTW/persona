@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
+	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -229,19 +230,19 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		if !ok {
 			continue
 		}
-		siblings, okSib := ownerStylePersonSiblingsStrict(e, p)
+		siblings, okSib := ownerstyle.PersonSiblingsStrict(e, p)
 		if !okSib {
 			continue
 		}
 		sensitive := false
 		for _, sp := range siblings {
-			if kbEntitySensitive(e, sp.Tagging, sp.Projects) {
+			if ownerstyle.EntitySensitive(e, sp.Tagging, sp.Projects) {
 				sensitive = true
 				break
 			}
 			for _, cid := range sp.Chats {
 				c, exists, chatErr := e.Store.ChatStrict(cid)
-				if chatErr != nil || (exists && c != nil && kbEntitySensitive(e, c.Tagging, c.Projects)) {
+				if chatErr != nil || (exists && c != nil && ownerstyle.EntitySensitive(e, c.Tagging, c.Projects)) {
 					sensitive = true
 					break
 				}
@@ -253,16 +254,16 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		if sensitive {
 			continue
 		}
-		style, safe := ownerStyleProfileContentSafe(p.CommunicationStyle)
+		style, safe := ownerstyle.ProfileContentSafe(p.CommunicationStyle)
 		if !safe {
 			continue
 		}
 		// Enforce visibility/privacy boundaries for the contact, sibling records, and linked chats.
-		personTarget := ownerStyleTarget{source: kbPersonConnector(p), conversation: p.SourceID, contactID: p.SourceID, isDirect: true}
-		if s.ownerStyleVisibilityExcluded(lookupCtx, personTarget, nil, collectOwnerStyleTargetIDs(personTarget, nil), visCfg) {
+		personTarget := ownerstyle.Target{Source: ownerstyle.PersonConnector(p), Conversation: p.SourceID, ContactID: p.SourceID, IsDirect: true}
+		if s.ownerstyle().VisibilityExcluded(lookupCtx, personTarget, nil, ownerstyle.TargetIDs(personTarget, nil), visCfg) {
 			continue
 		}
-		if s.ownerStylePersonDMExcluded(lookupCtx, e, p, visCfg) {
+		if s.ownerstyle().PersonDMExcluded(lookupCtx, e, p, visCfg) {
 			continue
 		}
 		hits = append(hits, styleHit{
@@ -286,15 +287,15 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		if !ok {
 			continue
 		}
-		if kbEntitySensitive(e, c.Tagging, c.Projects) || kbChatDirectPersonSensitive(e, c) {
+		if ownerstyle.EntitySensitive(e, c.Tagging, c.Projects) || ownerstyle.ChatDirectPersonSensitive(e, c) {
 			continue
 		}
-		style, safe := ownerStyleProfileContentSafe(c.CommunicationStyle)
+		style, safe := ownerstyle.ProfileContentSafe(c.CommunicationStyle)
 		if !safe {
 			continue
 		}
-		ct := ownerStyleTarget{source: knowledge.ChatConnector(c), conversation: c.SourceID, kbChat: c.ID, isDirect: c.Kind != "group"}
-		chats, okChats := resolveOwnerStyleChats(e, ct)
+		ct := ownerstyle.Target{Source: knowledge.ChatConnector(c), Conversation: c.SourceID, KbChat: c.ID, IsDirect: c.Kind != "group"}
+		chats, okChats := ownerstyle.ResolveChats(e, ct)
 		if !okChats {
 			continue
 		}
@@ -303,9 +304,9 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		}
 		peerBlocked := false
 		for _, pc := range chats {
-			if kbEntitySensitive(e, pc.Tagging, pc.Projects) ||
-				kbChatDirectPersonSensitive(e, pc) ||
-				s.ownerStyleChatDirectPeopleExcluded(lookupCtx, e, pc, visCfg) {
+			if ownerstyle.EntitySensitive(e, pc.Tagging, pc.Projects) ||
+				ownerstyle.ChatDirectPersonSensitive(e, pc) ||
+				s.ownerstyle().ChatDirectPeopleExcluded(lookupCtx, e, pc, visCfg) {
 				peerBlocked = true
 				break
 			}
@@ -313,7 +314,7 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		if peerBlocked {
 			continue
 		}
-		if s.ownerStyleVisibilityExcluded(lookupCtx, ct, chats, collectOwnerStyleTargetIDs(ct, chats), visCfg) {
+		if s.ownerstyle().VisibilityExcluded(lookupCtx, ct, chats, ownerstyle.TargetIDs(ct, chats), visCfg) {
 			continue
 		}
 		hits = append(hits, styleHit{

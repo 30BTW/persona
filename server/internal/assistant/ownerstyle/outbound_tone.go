@@ -1,4 +1,4 @@
-package assistant
+package ownerstyle
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -138,11 +139,11 @@ func newOutboundToneDraftTag(draft string, samples []string, profile string) str
 	return newIsolatedStyleNonceTag("draft_", nil, combined)
 }
 
-func (s *Service) resolveOutboundToneModel(ctx context.Context) (outboundToneChatModel, error) {
-	if s.toneAdaptModel != nil {
-		return s.toneAdaptModel, nil
+func (c *Component) resolveOutboundToneModel(ctx context.Context) (outboundToneChatModel, error) {
+	if c.toneAdaptModel != nil {
+		return c.toneAdaptModel, nil
 	}
-	client, cfg, err := s.models().ResolveDirectPurposeClientFailFast(ctx, outboundTonePurpose, outboundToneOperation)
+	client, cfg, err := c.host.Models().ResolveDirectPurposeClientFailFast(ctx, outboundTonePurpose, outboundToneOperation)
 	if err != nil {
 		return nil, err
 	}
@@ -171,14 +172,14 @@ func validateOutboundToneConversation(source string, conv assistantwire.Outbound
 		return "", "", false
 	}
 	rawConv := string(conv)
-	if !validOutboundChannel(source) || !validOutboundTarget(rawConv) {
+	if !outboundvoice.ValidOutboundChannel(source) || !outboundvoice.ValidOutboundTarget(rawConv) {
 		return "", "", false
 	}
-	if strings.HasPrefix(rawConv, "larkcli:chat:") && messageTarget(rawConv) == "" {
+	if strings.HasPrefix(rawConv, "larkcli:chat:") && outboundvoice.MessageTarget(rawConv) == "" {
 		return "", "", false
 	}
 	if strings.HasPrefix(rawConv, "chat:") {
-		if _, ok := larkChatFeed(rawConv); !ok {
+		if _, ok := outboundvoice.LarkChatFeed(rawConv); !ok {
 			return "", "", false
 		}
 	}
@@ -219,10 +220,10 @@ func formatOutboundToneUserPrompt(draftTag, draft, styleTag string, styleSamples
 	return b.String()
 }
 
-func (s *Service) outboundToneRoutes() {
-	s.handle(assistantwire.RouteOutboundAdaptTone, func(w http.ResponseWriter, r *http.Request) {
-		if !ownFullDevice(r) {
-			apierr.Write(w, http.StatusForbidden, errAnswerOnly)
+func (c *Component) Routes() {
+	c.host.Handle(assistantwire.RouteOutboundAdaptTone, func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.OwnFullDevice(r) {
+			apierr.Write(w, http.StatusForbidden, requestrole.ErrAnswerOnly)
 			return
 		}
 		var req assistantwire.OutboundToneAdaptRequest
@@ -265,16 +266,16 @@ func (s *Service) outboundToneRoutes() {
 
 		// Fail-fast under concurrency pressure BEFORE hello/KB/sent_as_user lookups or touching
 		// upstream / shared M4b circuit-breaker probe state.
-		if !s.toneAdaptLimiter.tryAcquire() {
+		if !c.toneAdaptLimiter.tryAcquire() {
 			apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeToneAdaptUnavailable, errOutboundToneUnavailable)
 			return
 		}
-		defer s.toneAdaptLimiter.release()
+		defer c.toneAdaptLimiter.release()
 
 		ctx := r.Context()
 		// Fetch hello, style samples, and render the prompt BEFORE resolving the model
 		// (which may acquire a half-open circuit-breaker probe), avoiding extra RPCs under a probe.
-		hello := s.hello(ctx)
+		hello := c.host.Hello(ctx)
 		if locale == "" {
 			locale = i18n.OfWriter(w)
 			if locale == "" {
@@ -292,11 +293,11 @@ func (s *Service) outboundToneRoutes() {
 			apierr.WriteJSON(w, assistantwire.OutboundToneAdaptResponse{Text: cleaned})
 			return
 		}
-		var styleGuidance ownerStyleGuidance
+		var styleGuidance Guidance
 		if direction == "bot_to_user" && convSource != "" && convID != "" {
-			target := normalizeOwnerStyleTarget(convSource, convID)
-			target.targetLang = outboundvoice.InferTargetLang(req.Text)
-			styleGuidance = s.ownerStyleGuidanceForTarget(ctx, target, nil, false)
+			target := NormalizeTarget(convSource, convID)
+			target.TargetLang = outboundvoice.InferTargetLang(req.Text)
+			styleGuidance = c.GuidanceForTarget(ctx, target, nil, false)
 		}
 		draftTag := newOutboundToneDraftTag(req.Text, styleGuidance.Samples, styleGuidance.Profile)
 		var styleSamplesTag string
@@ -317,12 +318,12 @@ func (s *Service) outboundToneRoutes() {
 		})
 		userPrompt := formatOutboundToneUserPrompt(draftTag, req.Text, styleSamplesTag, styleGuidance.Samples, styleProfileTag, styleGuidance.Profile)
 
-		model, err := s.resolveOutboundToneModel(ctx)
+		model, err := c.resolveOutboundToneModel(ctx)
 		if err != nil {
 			if errors.Is(err, models.ErrPurposeCircuitOpen) {
-				s.logf("outbound_tone_adapt: purpose=%q circuit open (fail-fast)", outboundTonePurpose)
+				c.host.Logf("outbound_tone_adapt: purpose=%q circuit open (fail-fast)", outboundTonePurpose)
 			} else {
-				s.logf("outbound_tone_adapt: resolve model: %v", err)
+				c.host.Logf("outbound_tone_adapt: resolve model: %v", err)
 			}
 			apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeToneAdaptUnavailable, errOutboundToneUnavailable)
 			return
@@ -348,7 +349,7 @@ func (s *Service) outboundToneRoutes() {
 				apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeToneAdaptUnavailable, errOutboundToneUnavailable)
 				return
 			}
-			s.logf("outbound_tone_adapt: model error: %s", ai.LogReason(err))
+			c.host.Logf("outbound_tone_adapt: model error: %s", ai.LogReason(err))
 			apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeToneAdaptUnavailable, errOutboundToneUnavailable)
 			return
 		}
@@ -415,7 +416,7 @@ func matchToneFenceOpen(line string) (fence string, ok bool) {
 	return "", false
 }
 
-func startsWithToneFence(s string) bool {
+func StartsWithToneFence(s string) bool {
 	trimmed := strings.TrimSpace(normalizeToneNewlines(s))
 	if trimmed == "" {
 		return false
@@ -447,7 +448,7 @@ func isMatchingToneFenceClose(line string, ch byte, minLen int) bool {
 // mistakenly wrapped around its entire reply, only when the original draft did
 // not begin with a fence and unwrapping restores the original fenced block count.
 func stripOuterCodeFence(original, reply string) string {
-	if startsWithToneFence(original) {
+	if StartsWithToneFence(original) {
 		return reply
 	}
 	trimmed := strings.TrimSpace(reply)
@@ -463,8 +464,8 @@ func stripOuterCodeFence(original, reply string) string {
 		return reply
 	}
 	unwrapped := strings.TrimSpace(strings.Join(lines[1:len(lines)-1], "\n"))
-	origBlocks, _ := splitToneFencedBlocks(normalizeToneNewlines(original))
-	unwrappedBlocks, _ := splitToneFencedBlocks(unwrapped)
+	origBlocks, _ := SplitToneFencedBlocks(normalizeToneNewlines(original))
+	unwrappedBlocks, _ := SplitToneFencedBlocks(unwrapped)
 	if len(origBlocks) == len(unwrappedBlocks) {
 		return unwrapped
 	}
@@ -511,9 +512,9 @@ func validateAdaptedOutboundTone(original, rawReply, ownerName, draftTag, styleS
 	return cleaned, true
 }
 
-// splitToneFencedBlocks extracts closed fenced code blocks (``` or ~~~) and
+// SplitToneFencedBlocks extracts closed fenced code blocks (``` or ~~~) and
 // returns the remaining non-fenced chunks.
-func splitToneFencedBlocks(text string) (blocks []string, nonFenced []string) {
+func SplitToneFencedBlocks(text string) (blocks []string, nonFenced []string) {
 	lines := outboundtext.SplitLines(text)
 	chunkStart := 0
 	for i := 0; i < len(lines); {
@@ -550,12 +551,12 @@ func extractToneInvariants(text, ownerName string) outboundToneInvariants {
 		mentions:     map[string]int{},
 		numTokens:    map[string]int{},
 	}
-	blocks, nonFenced := splitToneFencedBlocks(text)
+	blocks, nonFenced := SplitToneFencedBlocks(text)
 	for _, b := range blocks {
 		inv.fencedBlocks[b]++
 	}
 	ownerNorm := strings.TrimSpace(normalizeToneSymbols(ownerName))
-	ownerMaskEnabled := ownerNorm != "" && stringContainsDigit(ownerNorm) && stringContainsLetter(ownerNorm)
+	ownerMaskEnabled := ownerNorm != "" && stringContainsDigit(ownerNorm) && ContainsLetter(ownerNorm)
 
 	for _, chunk := range nonFenced {
 		prose := scanToneChunkSpans(chunk, &inv)
@@ -576,7 +577,7 @@ func scanToneChunkSpans(s string, inv *outboundToneInvariants) []string {
 		if end > proseStart {
 			seg := s[proseStart:end]
 			prose = append(prose, seg)
-			inv.rawAtCount += len(inboxRawAtTagRe.FindAllStringIndex(seg, -1))
+			inv.rawAtCount += len(outboundtext.RawAtTagRe.FindAllStringIndex(seg, -1))
 		}
 	}
 
@@ -610,7 +611,7 @@ func scanToneChunkSpans(s string, inv *outboundToneInvariants) []string {
 				flushProse(i)
 				tag := s[i : i+loc[1]]
 				inv.atTags[tag]++
-				inv.rawAtCount += len(inboxRawAtTagRe.FindAllStringIndex(tag, -1))
+				inv.rawAtCount += len(outboundtext.RawAtTagRe.FindAllStringIndex(tag, -1))
 				i += loc[1]
 				proseStart = i
 				continue
@@ -945,7 +946,7 @@ func stringContainsDigit(s string) bool {
 	return false
 }
 
-func stringContainsLetter(s string) bool {
+func ContainsLetter(s string) bool {
 	for _, r := range s {
 		if unicode.IsLetter(r) {
 			return true

@@ -142,18 +142,6 @@ type chatSentStore interface {
 	SentAsUsersForArchive(context.Context, string, time.Time, time.Time) ([]db.SentAsUser, error)
 }
 
-// larkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (migratedThread).
-func larkChatFeed(thread string) (string, bool) {
-	rest, ok := strings.CutPrefix(thread, "chat:")
-	if !ok || rest == "" {
-		return "", false
-	}
-	if _, feed, two := strings.Cut(rest, ":"); two {
-		return feed, feed != ""
-	}
-	return rest, true
-}
-
 // chatReplyRelayOn is assistant.chat_reply_relay in effect with settings cfg: off unless set to true.
 func chatReplyRelayOn(cfg Settings) bool {
 	return cfg.ChatReplyRelay != nil && *cfg.ChatReplyRelay

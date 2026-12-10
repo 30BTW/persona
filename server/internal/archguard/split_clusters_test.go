@@ -96,6 +96,10 @@ var movedClusters = []struct {
 	// the component exports, declared again in the root, fails here.
 	{"assistant", "assistant/agentnaming", []string{"agent_naming.go", "agent_naming_receipt", "agent_naming_request",
 		"agent_naming_tool", "desktop_start_naming"}, nil},
+	// The owner style component (#7891): the owner's own words as style samples for a reply draft and the outbound
+	// tone adaptation. ownerstyle_wire.go is the root's side (the Host over the inbox's visibility rules and config)
+	// and matches neither prefix; the root's integration tests of both keep their files' names.
+	{"assistant", "assistant/ownerstyle", []string{"owner_style_samples", "outbound_tone"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

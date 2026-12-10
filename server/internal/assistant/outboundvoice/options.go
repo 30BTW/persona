@@ -77,6 +77,31 @@ func ValidOutboundTarget(target string) bool {
 	return true
 }
 
+// MessageTarget is the oc_ chat a lark-cli thread ("larkcli:chat:<chat>[:<more>]") names; "" when thread is not one or
+// the chat is not a valid oc_ identifier.
+func MessageTarget(thread string) string {
+	if !strings.HasPrefix(thread, "larkcli:chat:") {
+		return ""
+	}
+	target, _, _ := strings.Cut(strings.TrimPrefix(thread, "larkcli:chat:"), ":")
+	if !ValidMessageChat(target) {
+		return ""
+	}
+	return target
+}
+
+// LarkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (the assistant's migratedThread).
+func LarkChatFeed(thread string) (string, bool) {
+	rest, ok := strings.CutPrefix(thread, "chat:")
+	if !ok || rest == "" {
+		return "", false
+	}
+	if _, feed, two := strings.Cut(rest, ":"); two {
+		return feed, feed != ""
+	}
+	return rest, true
+}
+
 // ChooseDefaultSender selects the initial DefaultSender for an approval card without ever
 // auto-promoting to a personal ("user") identity when the preferred sender is disabled or absent.
 func ChooseDefaultSender(options []assistantwire.InboxOutboundOption, preferredChannel, preferredIdentity string) proto.SenderKey {

@@ -58,6 +58,11 @@ type Message struct {
 }
 
 var (
+	// RawAtTagRe matches any raw <at ...> or </at> XML markup. A send rejects it in user-supplied or inbox reply text
+	// on outbound-selected sends, so untrusted markup can never smuggle <at user_id="all"> into lark-cli or leak raw XML
+	// to external plugins, and the tone adaptation counts it so a model cannot add one.
+	RawAtTagRe = lazyre.New(`(?i)<\s*/?\s*at(?:\s|/|>|$)`)
+
 	outboundExactAtTagRe = lazyre.New(`^<at\s+user_id="([^"]+)">([^<]*)</at>$`)
 	outboundXMLEscaper   = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
 	ErrMentionBad        = errors.New("invalid mention in message_send")
