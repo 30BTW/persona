@@ -23,7 +23,7 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 // pages, their CSP policies and the embedded favicons for the public share surface (#26551); internal/hub serves it.
 var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "internal/hubedge", "internal/apns",
 	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/pageruntime", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
-	"internal/relayproto", "internal/publicpage", "internal/shareproof", "internal/webasset", "internal/webpush"}
+	"internal/relayproto", "internal/publicpage", "internal/shareproof", "internal/updatelayers", "internal/webasset", "internal/webpush"}
 
 // Shared are the packages both programs link (the wire types, the database, the configuration, identity, the update
 // code and its proxy, netproxy): the hub links these and its own, nothing else; a new package the hub needs is put in
