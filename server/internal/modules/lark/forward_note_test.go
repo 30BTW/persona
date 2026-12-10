@@ -3,7 +3,10 @@ package lark
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -196,7 +199,7 @@ func TestFeishuForwardWithNonNoteReply(t *testing.T) {
 				s, f := newForwardNoteService(t, shortForwardNoteWait, forwardNoteHistory)
 				queueFeishuForward(t, s)
 				queueFeishuForwardNoteEvent(t, s, "om_reply", forwardNoteParentID, tc.kind, tc.content)
-				waitForForwardNoteTurns(t, s, shortForwardNoteWait)
+				waitForForwardNoteTurns(t, s, 0) // it is not the note, so none is coming
 				requireFeishuForwardText(t, requireFeishuStartedRuns(t, s, forwardNoteParentID)[0].text)
 				if reacts := f.appParams(AppFeishu, FeishuReact); len(reacts) != 1 || reacts[0]["message_id"] != forwardNoteParentID {
 					t.Errorf("reactions %v", reacts)
@@ -236,4 +239,197 @@ func TestFeishuOrdinaryQuoteKeepsParagraphs(t *testing.T) {
 			t.Errorf("ordinary reply text %q", run.text)
 		}
 	})
+}
+
+// Any other message of the chat ends the wait: the forward is answered at once, and the message after it, in order.
+func TestFeishuForwardReleasedByAnotherMessage(t *testing.T) {
+	for _, tc := range []struct{ name, parent string }{{name: "message"}, {name: "reply to another message", parent: "om_other_parent"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, _ := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+				queueFeishuForward(t, s)
+				synctest.Wait()
+				queueFeishuForwardNoteEvent(t, s, "om_other", tc.parent, "text", `{"text":"Something else"}`)
+				waitForForwardNoteTurns(t, s, 0)
+				runs := requireFeishuStartedRuns(t, s, forwardNoteParentID, "om_other")
+				requireFeishuForwardText(t, runs[0].text)
+			})
+		})
+	}
+}
+
+func TestFeishuForwardReleasedByMenu(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		queueFeishuForward(t, s)
+		synctest.Wait()
+		if err := s.chat().FeishuMenu(t.Context(), FeishuMenu{Key: "help", EventID: "ev_help"}); err != nil {
+			t.Fatal(err)
+		}
+		waitForForwardNoteTurns(t, s, 0)
+		requireFeishuStartedRuns(t, s, forwardNoteParentID)
+		if posts := f.appParams(AppFeishu, FeishuPost); len(posts) != 1 {
+			t.Errorf("the menu's answer %v", posts)
+		}
+	})
+}
+
+// Two forwards in a row, each with its note, are two runs: each note goes with its own forward.
+func TestFeishuForwardsEachWithTheirNote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		queueFeishuForward(t, s)
+		queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"First"}`)
+		queueFeishuForwardNoteEvent(t, s, "om_forward_2", "", "merge_forward", `{}`)
+		queueFeishuForwardNoteEvent(t, s, "om_note_2", "om_forward_2", "text", `{"text":"Second"}`)
+		waitForForwardNoteTurns(t, s, 0)
+		requireFeishuStartedRuns(t, s, "om_note", "om_note_2")
+	})
+}
+
+// The note's event can be delivered before the forward's: its run has the history already.
+func TestFeishuForwardAfterItsNote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"Please summarize"}`)
+		queueFeishuForward(t, s)
+		waitForForwardNoteTurns(t, s, 0)
+		requireFeishuForwardText(t, requireFeishuStartedRuns(t, s, "om_note")[0].text)
+	})
+}
+
+// A note recalled before the forward's turn carries nothing: the forward, still in the chat, is answered itself.
+func TestFeishuForwardWithRecalledNote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		before := s.chat().takeFeishuTurn() // a message still being handled
+		queueFeishuForward(t, s)
+		queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"Please summarize"}`)
+		s.layer.Recalled(FeishuRecalled{MessageID: "om_note"})
+		before.pass()
+		waitForForwardNoteTurns(t, s, 0)
+		requireFeishuForwardText(t, requireFeishuStartedRuns(t, s, forwardNoteParentID)[0].text)
+	})
+}
+
+func TestFeishuForwardRecalledWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		queueFeishuForward(t, s)
+		synctest.Wait()
+		s.layer.Recalled(FeishuRecalled{MessageID: forwardNoteParentID})
+		waitForForwardNoteTurns(t, s, 0)
+		requireSilentFeishuForward(t, s, f)
+		requireStoredForwards(t, s)
+	})
+}
+
+// The forward's own run was given up for the note's, so the note says when the history could not be read.
+func TestFeishuForwardUnreadableForItsNote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+		f.answerApp(AppFeishu, FeishuMessages, func(json.RawMessage) (any, error) { return nil, errors.New("rate limited") })
+		queueFeishuForward(t, s)
+		queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"Please summarize"}`)
+		waitForForwardNoteTurns(t, s, 0)
+		run := requireFeishuStartedRuns(t, s, "om_note")[0]
+		if !strings.Contains(run.text, "rate limited") || stripContext(run.text) != "Please summarize" {
+			t.Errorf("note text %q", run.text)
+		}
+	})
+}
+
+func requireStoredForwards(t *testing.T, s *Service, wantIDs ...string) {
+	t.Helper()
+	var st botState
+	if _, err := s.Setting(t.Context(), botStateKey, &st); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, ev := range st.Forwards {
+		ids = append(ids, ev.Message.MessageID)
+	}
+	if !slices.Equal(ids, wantIDs) {
+		t.Fatalf("forwards kept %v, want %v", ids, wantIDs)
+	}
+}
+
+// stopWithWaitingForward is the assistant stopped while a forward waits, and the one started after it on its state.
+func stopWithWaitingForward(t *testing.T) *Service {
+	t.Helper()
+	s, f := newForwardNoteService(t, 30*time.Second, forwardNoteHistory)
+	ctx, stop := context.WithCancel(s.ctx)
+	s.ctx = ctx
+	queueFeishuForward(t, s)
+	synctest.Wait()
+	stop()
+	waitForForwardNoteTurns(t, s, 0) // the stop does not wait for the window
+	requireSilentFeishuForward(t, s, f)
+	requireStoredForwards(t, s, forwardNoteParentID)
+
+	next, _ := newForwardNoteService(t, shortForwardNoteWait, forwardNoteHistory)
+	next.ch().settings = s.ch().settings
+	return next
+}
+
+func TestFeishuForwardWaitingAtStopIsAnsweredAfterRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := stopWithWaitingForward(t)
+		for range 2 { // the status is read on every connection: the forward is taken up once
+			if _, err := s.layer.Status(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitForForwardNoteTurns(t, s, shortForwardNoteWait)
+		requireFeishuForwardText(t, requireFeishuStartedRuns(t, s, forwardNoteParentID)[0].text)
+		requireStoredForwards(t, s)
+		queueFeishuForward(t, s) // delivered again: claimed already
+		waitForForwardNoteTurns(t, s, 0)
+		requireFeishuStartedRuns(t, s, forwardNoteParentID)
+	})
+}
+
+// The note came while the assistant was away: the hub hands it over after the restart, before or after the status is
+// first read.
+func TestFeishuForwardWaitingAtStopGoesWithItsNoteAfterRestart(t *testing.T) {
+	for _, connected := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			s := stopWithWaitingForward(t)
+			if connected {
+				if _, err := s.layer.Status(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"Please summarize"}`)
+			waitForForwardNoteTurns(t, s, 0)
+			requireFeishuForwardText(t, requireFeishuStartedRuns(t, s, "om_note")[0].text)
+			requireStoredForwards(t, s)
+		})
+	}
+}
+
+// Whatever comes at the same time, every message is answered once, and a forward at most once on its own.
+func TestFeishuForwardConcurrentMessages(t *testing.T) {
+	for range 50 {
+		synctest.Test(t, func(t *testing.T) {
+			s, _ := newForwardNoteService(t, shortForwardNoteWait, forwardNoteHistory)
+			queueFeishuForward(t, s)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				queueFeishuForwardNoteEvent(t, s, "om_note", forwardNoteParentID, "text", `{"text":"Please summarize"}`)
+			})
+			wg.Go(func() { queueFeishuForwardNoteEvent(t, s, "om_other", "", "text", `{"text":"Something else"}`) })
+			wg.Go(func() { s.layer.Recalled(FeishuRecalled{MessageID: "om_unrelated"}) })
+			wg.Wait()
+			waitForForwardNoteTurns(t, s, 0)
+			got := map[string]int{}
+			for _, run := range s.ch().started {
+				got[run.messageID]++
+			}
+			if got["om_note"] != 1 || got["om_other"] != 1 || got[forwardNoteParentID] > 1 {
+				t.Fatalf("runs %v", got)
+			}
+			requireStoredForwards(t, s)
+		})
+	}
 }

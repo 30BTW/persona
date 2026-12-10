@@ -46,7 +46,7 @@ func (s core) FeishuMenu(ctx context.Context, p FeishuMenu) error {
 		return &rpc.Error{Code: CodeTryAgain, Message: "the bot's status: " + err.Error()}
 	}
 	if p.EventID != "" {
-		first, err := s.claimBotMessage("menu:" + string(p.EventID))
+		first, err := s.claimBotMessage("menu:"+string(p.EventID), nil)
 		if err != nil {
 			return &rpc.Error{Code: CodeTryAgain, Message: err.Error()}
 		}
@@ -54,12 +54,9 @@ func (s core) FeishuMenu(ctx context.Context, p FeishuMenu) error {
 			return nil
 		}
 	}
+	s.releaseForwards()
 	queued = true
-	s.t.workers.Add(1) // the layer's background work (Layer.Wait)
-	go func() {
-		defer s.t.workers.Done()
-		defer turn.pass()
-		turn.waitTurn()
+	s.handleInTurn(turn, func() {
 		// The time a message's answer has (feishuMessage), counted from its turn, not from the wait for it.
 		ctx, cancel := context.WithTimeout(s.sendAs(context.Background(), "menu", "", ""), 3*time.Minute)
 		defer cancel()
@@ -71,6 +68,6 @@ func (s core) FeishuMenu(ctx context.Context, p FeishuMenu) error {
 		if handled, _ := s.botCommand(ctx, f, "", cmd, "", ""); !handled {
 			s.logf("bots: the menu's %s was not answered", cmd)
 		}
-	}()
+	})
 	return nil
 }
