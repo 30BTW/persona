@@ -748,6 +748,7 @@ func (s *Session) dropBacklogLocked(ch *channel) {
 	ch.closeAcked, ch.closeEnd, ch.closeRoute = false, 0, nil
 	ch.jumpOff, ch.jumpValid, ch.jumpConfirmed, ch.jumpData = ch.base, true, false, false
 	s.logf("screenlink: video moved with a %d-byte backlog: dropped for a keyframe", dropped)
+	s.cond.Broadcast()
 	go ch.upstream.inject(ch, keyframeRequest)
 }
 

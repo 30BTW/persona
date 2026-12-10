@@ -556,6 +556,7 @@ func (s *Session) dropFramesLocked(ch *channel, reason string) {
 		ch.buf = append(ch.buf, m...)
 	}
 	s.logf("screenlink: %s: %d bytes dropped for a keyframe", reason, dropped)
+	s.cond.Broadcast()
 	go ch.upstream.inject(ch, keyframeRequest)
 }
 
