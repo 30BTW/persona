@@ -1635,3 +1635,36 @@ items:
         - web/src/views/artifacts/ArtifactSignIn.tsx
         - docs/server/web-publishing.md
         - harmony/entry/src/main/ets/core/WebPublish.ts
+  - id: meeting-bot-attendance-switch
+    title: Switch Persona between Participant and Listener on a live meeting-bot recording
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show Persona's role (Participant / Listener) in a meeting-bot recording's facts, kept current by `GET /api/v1/recordings/{id}/live?parts=room` (`attendance`, `can_speak`) and `meeting_live` with `room`.
+      - While the meeting runs and `can_speak` is true, offer the switch through `PUT /api/v1/recordings/{id}/attendance`, shown at once and rolled back with the hub's reason on failure; otherwise show the role only.
+    impact: Without it, the owner can't let Persona speak, or silence it, from that client during an online meeting the hub's meeting bot attends.
+    rollout: The hub exposes `can_speak` only while a live server-hosted capture negotiated speaking support; clients show the switch only then, so older extensions and ended meetings keep a read-only role.
+    clients:
+      server:
+        status: shipped
+        note: "`PUT /api/v1/recordings/{id}/attendance`, `can_speak` on `…/live`, and the Feishu DM card's switch (#27632)."
+      web:
+        status: shipped
+        note: "`MeetingAttendance` on the meeting page with optimistic switch, inline rollback and `meeting_live` sync (#27632)."
+      ios:
+        status: shipped
+        note: "`KBRecordingMetaSection` Persona row with a menu picker while switchable; `HubMeetingAttendance` follows `meeting_live`, reconnects and foreground (#28480)."
+      android:
+        status: gap
+        note: No role row or switch on a meeting-bot recording yet (#28521).
+      harmony:
+        status: gap
+        note: No role row or switch on a meeting-bot recording yet (#28522).
+    exit_bar: Every client that opens a meeting-bot recording shows Persona's role and offers the switch exactly while the meeting runs and the hub reports `can_speak`.
+    evidence:
+      issues: [27480, 28480, 28521, 28522]
+      paths:
+        - server/internal/modules/recording/meeting_conversation.go
+        - web/src/modules/recording/RecordingConversation.tsx
+        - apple/Persona/Recording/HubMeetingAttendance.swift
+        - apple/Persona/Views/Knowledge/KBRecordingDetailSections.swift

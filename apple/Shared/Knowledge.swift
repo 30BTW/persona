@@ -161,11 +161,20 @@ nonisolated struct KBRecordingMeta: Hashable, Sendable {
     var startedAt: Date?
     var durationSeconds: Double?
     var trimmedAt: String?
+    /// Persona's role in the meeting as the recording says it (`attendance`: `participant`, `listener`, …), lowercased;
+    /// nil when it names none.
+    var attendance: String?
+    /// The meeting is over: the recording says when it ended, or it is complete (its transcript may still be coming).
+    var ended = false
 
     init?(_ meta: JSONValue?) {
         guard case .object(let o)? = meta else { return nil }
         kind = o["kind"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
         device = o["device"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let role = o["attendance"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        attendance = role?.isEmpty == false ? role : nil
+        let endedAt = o["ended_at"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .bool(true)? = o["complete"] { ended = true } else { ended = endedAt?.isEmpty == false }
         startedAt = o["started_at"]?.string.flatMap(JSON.parseDate)
         if case .number(let n)? = o["duration_sec"], n.isFinite, n >= 0 {
             durationSeconds = n

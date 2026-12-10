@@ -45092,6 +45092,28 @@
         }
       }
     },
+    "Couldn't change speaking mode: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't change speaking mode: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "発言モードを変更できませんでした：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换参会/旁听失败：%@"
+          }
+        }
+      }
+    },
     "Couldn't read this file. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -124362,6 +124384,29 @@
         }
       }
     },
+    "Listener [Meeting Bot Role]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listener"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聞き手"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旁听"
+          }
+        }
+      }
+    },
     "Listening": {
       "localizations": {
         "en": {
@@ -135612,6 +135657,29 @@
         }
       }
     },
+    "Participant [Meeting Bot Role]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Participant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加者"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参会"
+          }
+        }
+      }
+    },
     "Past the agreed time [Supervision Trigger]": {
       "localizations": {
         "en": {
@@ -135676,6 +135744,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "粘贴或输入网页的 HTML"
+          }
+        }
+      }
+    },
+    "Persona may answer by voice when addressed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona may answer by voice when addressed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "呼びかけや関連する質問に Persona が音声で回答します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "叫到 Persona 或问到相关内容时，可直接语音回答。"
+          }
+        }
+      }
+    },
+    "Persona only listens and stays silent in the meeting.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona only listens and stays silent in the meeting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona は記録のみを行い、会議中は発言しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 仅记录会议内容，不会开口发言。"
           }
         }
       }

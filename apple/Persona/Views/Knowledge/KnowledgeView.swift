@@ -788,6 +788,9 @@ struct KnowledgeDetailView: View {
     @State private var litArtifact: Int?
     @State private var artifactWatchOwner = UUID()
     @State private var watchedRecording: UUID?
+    /// The meeting whose Persona role this page follows (`HubMeetingAttendance`, #28480).
+    @State private var watchedAttendance: UUID?
+    @Environment(\.scenePhase) private var scenePhase
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var error: String?
@@ -855,7 +858,7 @@ struct KnowledgeDetailView: View {
                     Section { RecordingPausedNote() }
                 }
                 if let recMeta = d.recordingMeta {
-                    KBRecordingMetaSection(meta: recMeta)
+                    KBRecordingMetaSection(meta: recMeta, recording: recordingUUID)
                 }
                 // A recording that stands for an imported meeting too (#8872): its notes in the app, opened in this one.
                 if let imported = d.importedMeeting {
@@ -1012,6 +1015,10 @@ struct KnowledgeDetailView: View {
             }
         }
         .onDisappear { stopWatchingRecording() }
+        // Back in front: a switch made meanwhile on the web page or the Feishu card shows (the socket's hello does too).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, let id = watchedAttendance { Task { await HubMeetingAttendance.shared.refresh(id) } }
+        }
         #endif
         .refreshable { await load() }
     }
@@ -1445,6 +1452,9 @@ struct KnowledgeDetailView: View {
         }
         detail = response
         error = nil
+        #if os(iOS)
+        startWatchingAttendance(response.detail)
+        #endif
     }
 
     private var recordingUUID: UUID? {
@@ -1479,9 +1489,22 @@ struct KnowledgeDetailView: View {
     }
 
     private func stopWatchingRecording() {
+        if let recID = watchedAttendance {
+            watchedAttendance = nil
+            HubMeetingAttendance.shared.unwatch(recID, by: artifactWatchOwner)
+        }
         guard let recID = watchedRecording else { return }
         watchedRecording = nil
         MeetingArtifacts.shared.unwatch(recID, by: artifactWatchOwner)
+    }
+
+    /// A meeting's Persona role is followed once its detail says it is one (Persona attends it, or it is a meeting),
+    /// unless the hub's recording module is off (#15214), which takes `GET …/live` with it.
+    private func startWatchingAttendance(_ detail: KBDetail) {
+        guard let recID = recordingUUID, watchedAttendance != recID, let meta = detail.recordingMeta,
+              meta.isMeeting || meta.attendance != nil, detail.paused?.isModuleOff != true else { return }
+        watchedAttendance = recID
+        HubMeetingAttendance.shared.watch(recID, by: artifactWatchOwner, api: recordingMediaAPI)
     }
 
     private func openArtifactURL(_ url: URL) {

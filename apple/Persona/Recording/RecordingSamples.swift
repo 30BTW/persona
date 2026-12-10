@@ -804,14 +804,16 @@ extension RecordingSamples {
         let overview = mode == "readonly-overview"
         let minutes = sampleMinutes(overview: overview)
         let segments = sampleArtifactSentences().map { KBRecordingSegment(start: $0.start, end: $0.end, text: $0.text, echo: false) }
-        let meta: JSONValue = .object([
+        var fields: [String: JSONValue] = [
             "name": .string("Q3 Launch Readiness Review"),
             "kind": .string("meeting"),
             "device": .string("lark"),
             "started_at": .string("2026-12-07T09:00:00Z"),
             "duration_sec": .number(2400),
             "one_line": .string("Online meeting reviewing release gates, regional canary failover, and vendor security sign-off."),
-        ])
+        ]
+        installMeetingAttendanceSampleIfAsked(entry.id, meta: &fields)
+        let meta: JSONValue = .object(fields)
         let detail = KBDetail(
             kind: KBKind.recordings.rawValue,
             id: entry.id,
@@ -822,6 +824,25 @@ extension RecordingSamples {
             segments: segments
         )
         return KBDetailResponse(detail: detail)
+    }
+
+    /// `-showMeetingAttendanceSample running|participant|failed|nospeak|ended` (with `-showArtifactSample readonly`): the
+    /// Feishu meeting bot's Persona role (#28480) as a running meeting whose bot can speak shows it (Listener,
+    /// Participant, a switch the hub refused), as one whose bot can't speak, or after the meeting ended. Offline: no hub
+    /// is read, and a switch is taken as the hub would take it.
+    private static func installMeetingAttendanceSampleIfAsked(_ id: String, meta: inout [String: JSONValue]) {
+        #if os(iOS)
+        guard let mode = UserDefaults.standard.string(forKey: "showMeetingAttendanceSample"), !mode.isEmpty,
+              let recording = UUID(uuidString: id) else { return }
+        meta["attendance"] = .string(mode == "participant" ? "participant" : "listener")
+        if mode == "ended" { meta["ended_at"] = .string("2026-12-07T09:40:00Z") }
+        var state = HubMeetingAttendanceState()
+        state.hubRole = mode == "participant" ? .participant : .listener
+        state.canSpeak = mode != "nospeak" && mode != "ended"
+        state.roomEnded = mode == "ended"
+        if mode == "failed" { state.problem = HubMeetingAttendance.problem(HubMeetingAttendanceState.NoHub()) }
+        HubMeetingAttendance.shared.installSample(recording, state)
+        #endif
     }
 
     private static func sampleArtifacts() -> [RecordingArtifact] {
