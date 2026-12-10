@@ -67,7 +67,7 @@ var remoteAliasWait = 5 * time.Second
 
 // ImportHideFacts reads what aliasHide needs. rc is s.zshrcLaunchers, stored the provider list it judges against.
 func (c *Component) ImportHideFacts(ctx context.Context, machine string, rc []ZshrcLaunchers, stored []StoredLauncher) (importHideFacts, error) {
-	f := importHideFacts{machine: machine, rc: rc, hidden: c.HiddenLaunchers(ctx), stored: stored, devices: c.host.Devices(ctx),
+	f := importHideFacts{machine: machine, rc: rc, hidden: c.HiddenLaunchers(ctx), stored: stored, devices: c.host.DeviceList(ctx),
 		uses: map[string][]string{}, remote: map[string]remoteAliases{}, Ask: true}
 	keys, err := c.ReadMachineKeys(ctx)
 	if err != nil {

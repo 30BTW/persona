@@ -77,7 +77,7 @@ func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []mod
 		machine string
 		c       proto.Session
 	}
-	for _, d := range r.host.Devices(ctx) {
+	for _, d := range r.host.DeviceList(ctx) {
 		if !d.Reachable {
 			r.host.Logf("assistant: weekly review: %s cannot be reached: its Agents' day is not read", d.ID)
 			continue

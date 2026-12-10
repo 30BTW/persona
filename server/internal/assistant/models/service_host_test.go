@@ -365,14 +365,14 @@ func (h *serviceHost) RequestLang(r *http.Request) i18n.Lang {
 	return i18n.FromRequest(r).Or(h.Lang(r.Context()))
 }
 
-func (h *serviceHost) Devices(context.Context) []assistantwire.Device {
+func (h *serviceHost) DeviceList(context.Context) []assistantwire.Device {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.devicesLocked()
 }
 
 func (h *serviceHost) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
-	for _, d := range h.Devices(ctx) {
+	for _, d := range h.DeviceList(ctx) {
 		if d.ID == id {
 			return d, true
 		}
@@ -743,7 +743,7 @@ func (h *serviceHost) LauncherNow(ctx context.Context) string {
 }
 
 func (h *serviceHost) MachineByName(ctx context.Context, id string) (assistantwire.Device, bool) {
-	list := h.Devices(ctx)
+	list := h.DeviceList(ctx)
 	for _, m := range list {
 		if m.ID == id {
 			return m, true

@@ -43,11 +43,11 @@ func (h *modelRunErrHub) Device(ctx context.Context, id string) (assistantwire.D
 	return h.serviceHost.Device(ctx, id)
 }
 
-func (h *modelRunErrHub) Devices(ctx context.Context) []assistantwire.Device {
+func (h *modelRunErrHub) DeviceList(ctx context.Context) []assistantwire.Device {
 	if h.expired(ctx) {
 		return nil
 	}
-	return h.serviceHost.Devices(ctx)
+	return h.serviceHost.DeviceList(ctx)
 }
 
 func (h *modelRunErrHub) MachineByName(ctx context.Context, id string) (assistantwire.Device, bool) {

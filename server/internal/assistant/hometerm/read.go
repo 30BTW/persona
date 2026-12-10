@@ -146,7 +146,7 @@ func (r reader) computer(ctx context.Context, machine string) (assistantwire.Dev
 		return assistantwire.Device{}, errors.New("machine: name the computer, by id or name (machines_list has them)")
 	}
 	var named []assistantwire.Device
-	for _, d := range r.host.Devices(ctx) {
+	for _, d := range r.host.DeviceList(ctx) {
 		if d.ID == machine {
 			return d, nil
 		}

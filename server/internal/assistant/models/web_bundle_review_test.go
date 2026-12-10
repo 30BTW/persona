@@ -39,7 +39,7 @@ func (webBundleModelHost) Hello(context.Context) assistantwire.Hello {
 	return assistantwire.Hello{WebBundleReviewSelection: true}
 }
 
-func (webBundleModelHost) Devices(context.Context) []assistantwire.Device {
+func (webBundleModelHost) DeviceList(context.Context) []assistantwire.Device {
 	return []assistantwire.Device{{ID: "fixture-computer", ClaudeVersion: "2.1.0", Online: true}}
 }
 

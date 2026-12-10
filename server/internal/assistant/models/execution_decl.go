@@ -259,7 +259,7 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 		if len(preloaded) > 0 {
 			devs = preloaded
 		} else {
-			devs = s.host.Devices(ctx)
+			devs = s.host.DeviceList(ctx)
 		}
 	}
 	_, managedClaude := storedByName["claude"]

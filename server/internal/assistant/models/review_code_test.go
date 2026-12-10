@@ -47,8 +47,8 @@ func (h *reviewCodeHost) Store() platform.Store                         { return
 func (h *reviewCodeHost) Lang(ctx context.Context) i18n.Lang            { return h.base.Lang(ctx) }
 func (h *reviewCodeHost) Location(ctx context.Context) *time.Location   { return h.base.Location(ctx) }
 func (h *reviewCodeHost) Hello(ctx context.Context) assistantwire.Hello { return h.base.Hello(ctx) }
-func (h *reviewCodeHost) Devices(ctx context.Context) []assistantwire.Device {
-	return h.base.Devices(ctx)
+func (h *reviewCodeHost) DeviceList(ctx context.Context) []assistantwire.Device {
+	return h.base.DeviceList(ctx)
 }
 func (h *reviewCodeHost) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
 	return h.base.Device(ctx, id)

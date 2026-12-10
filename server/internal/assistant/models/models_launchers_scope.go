@@ -503,7 +503,7 @@ func (c *Component) checkScope(ctx context.Context, in scopeInput) error {
 	if len(named) == 0 {
 		return nil
 	}
-	devices := c.host.Devices(ctx)
+	devices := c.host.DeviceList(ctx)
 	if len(devices) == 0 {
 		return nil // the hub does not answer: not the request's fault
 	}

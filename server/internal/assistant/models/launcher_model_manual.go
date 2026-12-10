@@ -27,7 +27,7 @@ func (c *Component) ManualAGYQuota(ctx context.Context, machine, launcher string
 	}
 	var records []LauncherHealth
 	var firstErr error
-	for _, d := range c.host.Devices(ctx) {
+	for _, d := range c.host.DeviceList(ctx) {
 		if err := ctx.Err(); err != nil {
 			return records, err
 		}

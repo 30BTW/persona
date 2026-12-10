@@ -407,7 +407,7 @@ func (c *Component) pickOnlineMachineForProvider(ctx context.Context, eff *Model
 	if fallbackMachine != "" {
 		return fallbackMachine
 	}
-	devices := c.host.Devices(ctx)
+	devices := c.host.DeviceList(ctx)
 	var online []string
 	for _, d := range devices {
 		if d.Online {
@@ -1106,7 +1106,7 @@ func (c *Component) ResolveConcreteModelAndEffortOn(ctx context.Context, machine
 		machine = c.host.Settings(ctx).machineID
 	}
 	if machine == "" {
-		for _, d := range c.host.Devices(ctx) {
+		for _, d := range c.host.DeviceList(ctx) {
 			if d.Online {
 				machine = d.ID
 				break

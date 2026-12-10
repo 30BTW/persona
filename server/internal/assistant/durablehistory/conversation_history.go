@@ -588,7 +588,7 @@ func partialHistoryPage(raw json.RawMessage) json.RawMessage {
 
 // MachineOffline says whether machine is neither online nor reachable; false for a machine the hub does not list.
 func (c *Component) MachineOffline(ctx context.Context, machine string) bool {
-	for _, d := range c.host.Devices(ctx) {
+	for _, d := range c.host.DeviceList(ctx) {
 		if d.ID == machine {
 			return !d.Online && !d.Reachable
 		}
@@ -1071,7 +1071,7 @@ func (s *Component) Sweep(ctx context.Context, st PageStore) {
 		return // durable reads keep timing out: the sweep's reads and writes wait (histguard.Pressure)
 	}
 	shadowed := s.host.Shadows(ctx)
-	for _, machine := range s.host.Devices(ctx) {
+	for _, machine := range s.host.DeviceList(ctx) {
 		if !machine.Online && !machine.Reachable {
 			continue
 		}

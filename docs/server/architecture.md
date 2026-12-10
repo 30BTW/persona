@@ -1227,7 +1227,8 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   unknown field, more than 1 MiB and more than one object, and `NewBusMethod`'s decoder would loosen that; `fn`
   answers what it refuses itself. archguard's `TestModuleBusMethodsAreNoCentralCase` keeps the list off the central
   dispatch: it reads the cases of `BusHub.request`, of each function in package assistant it hands the method name
-  to, and of the extension manager's and the devices' `Request`, and fails on a listed name among them or on a case
+  to, of the components' functions it hands the name to (the rulebooks' `Request`, the models' `ModelsRequest`), and
+  of the extension manager's and the devices' `Request`, and fails on a listed name among them or on a case
   whose name is not a string literal or constant. `TestTheCentralSwitchLeavesTheKernelsBusMethods`
   (`server/internal/assistant/inbox_module_test.go`) sends each listed name through `BusHub.request` with a kernel
   that has no module.

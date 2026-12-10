@@ -72,7 +72,7 @@ type Host interface {
 	SupervisionHoldKey(ctx context.Context, self string) string
 	ConfirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error
 	ReadViewHTML(ctx context.Context, machine, session, viewID string, version int64) (string, string, error)
-	Devices(ctx context.Context) []assistantwire.Device
+	DeviceList(ctx context.Context) []assistantwire.Device
 	PhysicalDevices() filetransfer.Physical
 	MachineTrust(ctx context.Context, id string) error
 	Call(ctx context.Context, device, method string, params, out any) error
@@ -381,7 +381,7 @@ func (p *Port) resolveTargetMachine(ctx context.Context, callerMachine, query st
 	if phys == nil {
 		return "", fmt.Errorf("cannot resolve machine %q: physical devices unavailable", query)
 	}
-	raw := p.host.Devices(ctx)
+	raw := p.host.DeviceList(ctx)
 	catalog := make([]devices.Summary, len(raw))
 	for i, m := range raw {
 		catalog[i] = devices.Summary{ID: m.ID, Name: m.Name, SSHHost: m.SSHHost, Home: m.Home, Online: m.Online}

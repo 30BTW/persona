@@ -242,7 +242,7 @@ func (b *FakeBase) Sessions(_ context.Context, machine string) ([]proto.Session,
 }
 
 func (b *FakeBase) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
-	for _, d := range b.Devices(ctx) {
+	for _, d := range b.DeviceList(ctx) {
 		if d.ID == id {
 			return d, true
 		}
@@ -250,7 +250,7 @@ func (b *FakeBase) Device(ctx context.Context, id string) (assistantwire.Device,
 	return assistantwire.Device{}, false
 }
 
-func (b *FakeBase) Devices(context.Context) []assistantwire.Device {
+func (b *FakeBase) DeviceList(context.Context) []assistantwire.Device {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.devices)

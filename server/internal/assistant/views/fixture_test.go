@@ -56,9 +56,11 @@ func (f *fakeHub) Sessions(ctx context.Context, machine string) ([]proto.Session
 func (f *fakeHub) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
 	return f.base.Device(ctx, id)
 }
-func (f *fakeHub) Devices(ctx context.Context) []assistantwire.Device { return f.base.Devices(ctx) }
-func (f *fakeHub) Publish(ctx context.Context)                        { f.base.Publish(ctx) }
-func (f *fakeHub) Event(ctx context.Context, ev map[string]any)       { f.base.Event(ctx, ev) }
+func (f *fakeHub) DeviceList(ctx context.Context) []assistantwire.Device {
+	return f.base.DeviceList(ctx)
+}
+func (f *fakeHub) Publish(ctx context.Context)                  { f.base.Publish(ctx) }
+func (f *fakeHub) Event(ctx context.Context, ev map[string]any) { f.base.Event(ctx, ev) }
 func (f *fakeHub) Push(ctx context.Context, n assistantwire.Notification) {
 	f.base.Push(ctx, n)
 }

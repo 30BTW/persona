@@ -548,7 +548,7 @@ func (c *Component) pruneDisallowedHealthRecords(ctx context.Context, machineFil
 }
 
 func (c *Component) discoveredInventory(ctx context.Context) (devices []assistantwire.Device, devByID map[string]assistantwire.Device, seenMap map[string][]proto.Launcher, machineIDs []string) {
-	devices = c.host.Devices(ctx)
+	devices = c.host.DeviceList(ctx)
 	devByID = map[string]assistantwire.Device{}
 	for _, d := range devices {
 		devByID[d.ID] = d

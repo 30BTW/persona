@@ -432,9 +432,9 @@ func (h *fakeHost) ConfirmOutboundOrErr(_ context.Context, _, _, _, _, _, _, _ s
 func (h *fakeHost) ReadViewHTML(_ context.Context, _, _, _ string, _ int64) (string, string, error) {
 	return h.viewHTML, h.viewTitle, h.viewErr
 }
-func (h *fakeHost) Devices(context.Context) []assistantwire.Device { return h.devices }
-func (h *fakeHost) PhysicalDevices() filetransfer.Physical         { return nil }
-func (h *fakeHost) MachineTrust(context.Context, string) error     { return h.machineTrustErr }
+func (h *fakeHost) DeviceList(context.Context) []assistantwire.Device { return h.devices }
+func (h *fakeHost) PhysicalDevices() filetransfer.Physical            { return nil }
+func (h *fakeHost) MachineTrust(context.Context, string) error        { return h.machineTrustErr }
 func (h *fakeHost) Call(_ context.Context, device, method string, params, out any) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

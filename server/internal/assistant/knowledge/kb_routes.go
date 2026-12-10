@@ -142,7 +142,7 @@ func (s *Component) routes() {
 		if d.Kind == kb.KindProject {
 			if p, ok := e.Store.Project(d.ID); ok && (len(p.Dirs) > 0 || e.HasAgentPlacements(p.Slug)) {
 				var agents []any
-				for _, m := range s.host.Devices(r.Context()) {
+				for _, m := range s.host.DeviceList(r.Context()) {
 					list, _ := s.host.Sessions(r.Context(), m.ID)
 					for _, sess := range list {
 						if sess.Assistant || sess.Status == proto.StatusOffline {

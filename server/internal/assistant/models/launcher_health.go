@@ -1548,7 +1548,7 @@ func (c *Component) LauncherHealthRoutes() {
 		cfg := c.HealthConfig(ctx)
 		cfg.Interval = 0 // everything is due
 		var out []LauncherHealth
-		for _, d := range c.host.Devices(ctx) {
+		for _, d := range c.host.DeviceList(ctx) {
 			if (machine != "" && d.ID != machine) || !d.Reachable {
 				continue
 			}
@@ -1573,7 +1573,7 @@ func (c *Component) LauncherHealthRoutes() {
 		cfg := c.HealthConfig(ctx)
 		cfg.Interval = 0 // everything is due
 		var out []LauncherHealth
-		for _, d := range c.host.Devices(ctx) {
+		for _, d := range c.host.DeviceList(ctx) {
 			if (machine != "" && d.ID != machine) || !d.Reachable {
 				continue
 			}

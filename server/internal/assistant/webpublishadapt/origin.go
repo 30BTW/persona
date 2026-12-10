@@ -144,7 +144,7 @@ func (p *Port) lookupSession(ctx context.Context, canonMachine, rawMachine, sess
 }
 
 func (p *Port) machineDisplayName(ctx context.Context, canonMachine string) string {
-	for _, dev := range p.host.Devices(ctx) {
+	for _, dev := range p.host.DeviceList(ctx) {
 		if dev.ID == canonMachine || p.host.CanonicalMachine(dev.ID) == canonMachine {
 			if name := strings.TrimSpace(dev.Name); name != "" {
 				return name

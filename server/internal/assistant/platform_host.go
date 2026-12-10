@@ -48,7 +48,7 @@ func (s *Service) Sessions(ctx context.Context, machine string) ([]proto.Session
 func (s *Service) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
 	return s.device(ctx, id)
 }
-func (s *Service) Devices(ctx context.Context) []assistantwire.Device     { return s.devices(ctx) }
+func (s *Service) DeviceList(ctx context.Context) []assistantwire.Device  { return s.devices(ctx) }
 func (s *Service) Publish(ctx context.Context)                            { s.publish(ctx) }
 func (s *Service) Event(ctx context.Context, ev map[string]any)           { s.event(ctx, ev) }
 func (s *Service) Push(ctx context.Context, n assistantwire.Notification) { s.push(ctx, n) }

@@ -252,7 +252,7 @@ func (c *Component) recordTransientHealthMiss(ctx context.Context, machine, laun
 func (c *Component) HealthRound(ctx context.Context, wait bool) time.Duration {
 	cfg := c.HealthConfig(ctx)
 	c.pruneRemovedMachineHealthRecords(ctx)
-	devices := c.host.Devices(ctx)
+	devices := c.host.DeviceList(ctx)
 	b := &c.health
 	var wg sync.WaitGroup
 	round := time.Now()
@@ -576,7 +576,7 @@ func (c *Component) probeLauncherWithRetry(ctx context.Context, machine, launche
 // passed first, then one where it was never checked. Optional filters keep candidates that can host the work.
 func (c *Component) HealthyMachine(ctx context.Context, launcher, except string, suitable ...func(assistantwire.Device) bool) (assistantwire.Device, bool) {
 	best, rank := assistantwire.Device{}, 3
-	for _, d := range c.host.Devices(ctx) {
+	for _, d := range c.host.DeviceList(ctx) {
 		if d.ID == except {
 			continue
 		}

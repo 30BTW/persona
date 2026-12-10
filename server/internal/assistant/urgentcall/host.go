@@ -28,7 +28,7 @@ type Host interface {
 	platform.Base
 	platform.Routes
 
-	// CallCard is ctx with the urgent call's card source (withCard, card_layers.go), which a call's push carries (2
+	// CallCard is ctx with the urgent call's card source (withCard, card_layers.go), which a call's push carries (1
 	// uses).
 	CallCard(ctx context.Context) context.Context
 	// ChannelsCopied is Service.channelsCopied: a matter that did not ring, copied to the chat channels (1 uses).
@@ -47,7 +47,7 @@ type Host interface {
 	NorthStarNoted()
 	// PendingIx is Service.pendingIx: the card that is still waiting for an answer (3 uses).
 	PendingIx(id string) (proto.Interaction, bool)
-	// PushResult is Service.pushResult, tagged with the urgent call's card source whatever ctx carries (1 uses).
+	// PushResult is Service.pushResult, tagged with the urgent call's card source whatever ctx carries (2 uses).
 	PushResult(ctx context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error)
 	// RecordNotify is Service.recordNotify (1 uses).
 	RecordNotify(ctx context.Context, machine string, session string, missed string)

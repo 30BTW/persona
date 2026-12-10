@@ -69,7 +69,7 @@ func (h *launcherInventoryHost) Handle(pattern string, fn http.HandlerFunc) {
 }
 
 func (h *launcherInventoryHost) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
-	for _, d := range h.Devices(ctx) {
+	for _, d := range h.DeviceList(ctx) {
 		if d.ID == id {
 			return d, true
 		}
@@ -77,7 +77,7 @@ func (h *launcherInventoryHost) Device(ctx context.Context, id string) (assistan
 	return assistantwire.Device{}, false
 }
 
-func (h *launcherInventoryHost) Devices(ctx context.Context) []assistantwire.Device {
+func (h *launcherInventoryHost) DeviceList(ctx context.Context) []assistantwire.Device {
 	fetch := func(ctx context.Context) (launcherInventoryReply, error) {
 		var reply launcherInventoryReply
 		err := h.Call(ctx, assistantwire.DeviceAll, assistantwire.DeviceDevicesList, nil, &reply)

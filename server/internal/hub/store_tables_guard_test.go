@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -183,6 +184,63 @@ func tablesTouched(funcs map[string]dbFunc, m string, all []string) []string {
 	return out
 }
 
+// internalPath is dir (relative to internal/hub) as a path under internal/.
+func internalPath(dir string) string {
+	return strings.TrimPrefix(filepath.Clean(filepath.Join("hub", dir)), "hub/")
+}
+
+// goSources are the non-test Go files of dir. A listed directory with none fails: it moved or is gone, and a scan of it
+// would pass without reading anything.
+func goSources(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
+	if len(files) == 0 {
+		t.Fatalf("internal/%s has no non-test Go files: the guard lists a directory whose code moved or is gone; list "+
+			"where it went", internalPath(dir))
+	}
+	return files
+}
+
+// managerDirs are the directories of the manager side: internal/assistant with every package below it, so a component
+// split out of the assistant root (#7891) stays scanned with no list to keep, and the other manager packages. Mail's
+// store interface is mailwire's since mail became a module (#14055).
+func managerDirs(t *testing.T) []string {
+	t.Helper()
+	var dirs []string
+	err := filepath.WalkDir("../assistant", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		// What the go tool skips: testdata, and directories starting with "." or "_".
+		name := d.Name()
+		if path != "../assistant" && (name == "testdata" || name[0] == '.' || name[0] == '_') {
+			return filepath.SkipDir
+		}
+		files, err := filepath.Glob(filepath.Join(path, "*.go"))
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(files, func(f string) bool { return !strings.HasSuffix(f, "_test.go") }) {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"../assistant", "../assistant/platform", "../assistant/ownerwords/source"} {
+		if !slices.Contains(dirs, want) {
+			t.Fatalf("the walk of internal/assistant found %d directories but not internal/%s: the walk is broken",
+				len(dirs), internalPath(want))
+		}
+	}
+	return append(dirs, "../devices", "../extmgr", "../extension", "../mailwire", "../modules/mail", "../agents")
+}
+
 // storeMethods are the methods of *db.DB that the interfaces declared in the non-test files of dir ask for.
 func storeMethods(t *testing.T, dir string) []string {
 	t.Helper()
@@ -193,16 +251,9 @@ func storeMethods(t *testing.T, dir string) []string {
 	}
 	delete(served, "Close")
 	delete(served, "CloseContext")
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out []string
 	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range goSources(t, dir) {
 		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
@@ -303,8 +354,7 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 		set    string
 	}{
 		{[]string{"."}, hubTables, "hub"},
-		{[]string{"../assistant", "../assistant/models", "../assistant/views", "../assistant/schedule", "../devices", "../extmgr",
-			"../extension", "../mail", "../agents"}, managerTables, "manager"},
+		{managerDirs(t), managerTables, "manager"},
 	} {
 		for _, dir := range side.dirs {
 			for _, m := range storeMethods(t, dir) {
@@ -312,8 +362,7 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 					if !slices.Contains(side.tables, tb) {
 						t.Errorf("internal/%s asks its store for %s, which touches %s: not a table of the %s set "+
 							"(internal/db/migrations/%s). Get it over the bus from the side that owns it, or move the "+
-							"table; docs/server/server.md \"Migrations\"", strings.TrimPrefix(filepath.Clean(filepath.Join("hub", dir)), "hub/"),
-							m, tb, side.set, side.set)
+							"table; docs/server/server.md \"Migrations\"", internalPath(dir), m, tb, side.set, side.set)
 					}
 				}
 			}
@@ -325,17 +374,10 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 // string literal or a constant of the package (keys built at run time are not seen).
 func settingKeys(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	fset := token.NewFileSet()
 	consts := map[string]string{}
 	var parsed []*ast.File
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range goSources(t, dir) {
 		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
@@ -394,12 +436,11 @@ func TestSettingsKeysAreOneSidesOwn(t *testing.T) {
 	if len(hub) < 10 {
 		t.Fatalf("found only %d of the hub's setting keys: the scan is broken", len(hub))
 	}
-	for _, dir := range []string{"../assistant", "../assistant/models", "../assistant/views", "../assistant/schedule", "../devices",
-		"../extmgr", "../extension", "../mail", "../agents"} {
+	for _, dir := range managerDirs(t) {
 		for k, where := range settingKeys(t, dir) {
 			if at, ok := hub[k]; ok {
 				t.Errorf("setting %q is used by the hub (%s) and by internal/%s (%s): a key is one side's; hand the value "+
-					"over the bus instead; docs/server/server.md \"Migrations\"", k, at, filepath.Base(dir), where)
+					"over the bus instead; docs/server/server.md \"Migrations\"", k, at, internalPath(dir), where)
 			}
 		}
 	}

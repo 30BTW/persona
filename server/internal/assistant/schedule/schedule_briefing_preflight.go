@@ -85,7 +85,7 @@ func (s *Component) otherBriefingInputsQuiet(ctx context.Context, t Task, at tim
 	if t.RunSessionID != "" && s.SessionBusy(ctx, t.RunMachineID, t.RunSessionID) {
 		return false
 	}
-	devices := s.host.Devices(ctx)
+	devices := s.host.DeviceList(ctx)
 	if len(devices) == 0 {
 		return false
 	}

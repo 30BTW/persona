@@ -183,7 +183,7 @@ func (c *Component) PreflightTaskDraft(ctx context.Context, req LaunchResolveReq
 	if strings.TrimSpace(req.Draft.Launcher) != "" && errors.As(err, &readonly) && readonly.Code == "readonly_unsupported" {
 		return err
 	}
-	devices := c.host.Devices(ctx)
+	devices := c.host.DeviceList(ctx)
 	singleCodex := len(devices) == 1 && req.Draft.Pool == "" && wire.Runtime == "codex" && wire.WireEffort != "" && wire.WireEffort != "auto"
 	if !IsEffortRefusal(err) && !singleCodex {
 		return nil

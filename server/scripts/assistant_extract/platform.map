@@ -3,7 +3,7 @@
 base appCall AppCall
 base call Call
 base device Device
-base devices Devices
+base devices DeviceList
 base event Event
 base hello Hello
 base lang Lang

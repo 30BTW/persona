@@ -31,10 +31,14 @@ type dispatchEntry struct{ dir, recv, name, expr string }
 // function of its package it hands the method name to, and the Request of the extension manager and of the devices,
 // which BusHub.request calls through its Options (assistant/main.go makes them with extmgr.New and devices.New). The
 // knowledge base's kb.* calls are its kernel module's since #22702, so its Request is no longer among them.
+// BusHub.request also hands the method name to two components, which the walk does not follow out of its package: the
+// rulebooks' Request (before the kernel, #28167) and the models' ModelsRequest (#24000).
 var busDispatch = []dispatchEntry{
 	{"internal/assistant", "BusHub", "request", "method"},
 	{"internal/extmgr", "Manager", "Request", "method"},
 	{"internal/devices", "Devices", "Request", "method"},
+	{"internal/assistant/rulebooks", "Component", "Request", "method"},
+	{"internal/assistant/models", "Component", "ModelsRequest", "method"},
 }
 
 // eventDispatch are the functions that take the hub's events besides the assistant's kernel: BusHub.event, with each

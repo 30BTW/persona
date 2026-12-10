@@ -145,7 +145,7 @@ func (c *Component) LauncherHTTP(ctx context.Context, name, machine string, r *q
 			}
 			if r == nil {
 				local := ""
-				for _, d := range c.host.Devices(ctx) {
+				for _, d := range c.host.DeviceList(ctx) {
 					if d.Kind == "local" {
 						local = d.ID
 						break

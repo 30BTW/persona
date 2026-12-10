@@ -238,7 +238,7 @@ func (r *Reader) targets(ctx context.Context, machine string, from time.Time) ([
 	want := ""
 	if machine = strings.TrimSpace(machine); machine != "" {
 		canonical := r.host.Canonical(machine)
-		for _, d := range r.host.Devices(ctx) {
+		for _, d := range r.host.DeviceList(ctx) {
 			if want == "" && (d.ID == machine || d.ID == canonical || strings.EqualFold(d.Name, machine)) {
 				want = d.ID
 			}
@@ -257,7 +257,7 @@ func (r *Reader) targets(ctx context.Context, machine string, from time.Time) ([
 	}
 	names := map[string]string{}
 	var machines []string
-	for _, d := range r.host.Devices(ctx) {
+	for _, d := range r.host.DeviceList(ctx) {
 		names[d.ID] = cmp.Or(d.Name, d.ID)
 		if want == "" || d.ID == want {
 			machines = append(machines, d.ID)
@@ -301,7 +301,7 @@ func (r *Reader) scanCached(ctx context.Context, key ownerScanKey, targets []own
 	}
 	r.mu.Unlock()
 	unread := map[string]string{}
-	for _, d := range r.host.Devices(ctx) {
+	for _, d := range r.host.DeviceList(ctx) {
 		if (key.machine == "" || d.ID == key.machine) && !d.Reachable {
 			unread[d.ID] = cmp.Or(d.Name, d.ID)
 		}

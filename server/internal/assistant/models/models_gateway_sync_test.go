@@ -40,11 +40,11 @@ func newGatewaySyncTest(t *testing.T, store platform.Store) (*Component, *gatewa
 	return c, h
 }
 
-func (h *gatewaySyncTestHost) Store() platform.Store                        { return h.store }
-func (*gatewaySyncTestHost) Devices(context.Context) []assistantwire.Device { return nil }
-func (*gatewaySyncTestHost) SecretRefs() LauncherSecrets                    { return nil }
-func (*gatewaySyncTestHost) Logf(string, ...any)                            {}
-func (*gatewaySyncTestHost) HistoryTimeout() time.Duration                  { return time.Second }
+func (h *gatewaySyncTestHost) Store() platform.Store                           { return h.store }
+func (*gatewaySyncTestHost) DeviceList(context.Context) []assistantwire.Device { return nil }
+func (*gatewaySyncTestHost) SecretRefs() LauncherSecrets                       { return nil }
+func (*gatewaySyncTestHost) Logf(string, ...any)                               {}
+func (*gatewaySyncTestHost) HistoryTimeout() time.Duration                     { return time.Second }
 
 func (h *gatewaySyncTestHost) Call(ctx context.Context, device, method string, params, out any) error {
 	if method == assistantwire.DeviceLaunchersModels {

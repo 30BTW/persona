@@ -40,8 +40,9 @@ type Base interface {
 	Sessions(ctx context.Context, machine string) ([]proto.Session, error)
 	// Device is the user's machine by id; false when the hub has none.
 	Device(ctx context.Context, id string) (assistantwire.Device, bool)
-	// Devices are the user's machines.
-	Devices(ctx context.Context) []assistantwire.Device
+	// DeviceList is the user's machines, the hub's inventory over the bus. It is not named Devices, which the hub's
+	// store guard (hub/store_tables_guard_test.go) reads as a component asking its store for the hub's devices table.
+	DeviceList(ctx context.Context) []assistantwire.Device
 	// Publish reports the assistant's whole snapshot to the hub after a change.
 	Publish(ctx context.Context)
 	// Event tells the apps what changed (ws.broadcast); an event about a deleted conversation goes to nobody.

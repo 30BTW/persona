@@ -366,7 +366,7 @@ func (s *Component) ring(ctx context.Context, c db.UrgentCall) assistantwire.Cal
 // urgentPush pushes a call's matter at P0 (a missed call, a declined one, a reminder, one that could not ring), to
 // the phone and the Feishu bot and channels, opening the conversation.
 func (s *Component) urgentPush(ctx context.Context, c db.UrgentCall, title, body string) {
-	s.host.Push(s.host.CallCard(ctx), assistantwire.Notification{Subtitle: "Persona", DeviceID: c.MachineID, SessionID: c.Conversation, Title: title, Body: body,
+	_, _ = s.host.PushResult(ctx, assistantwire.Notification{Subtitle: "Persona", DeviceID: c.MachineID, SessionID: c.Conversation, Title: title, Body: body,
 		Level: assistantwire.LevelP0, RelatedKey: "urgent:" + c.ID + ":" + randomHex(2)})
 	s.host.ChannelsPushed(c.MachineID, c.Conversation, title, body)
 }
