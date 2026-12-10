@@ -104,12 +104,18 @@ test("the island's scheme serves its page's three files and nothing else", () =>
 const ISLAND_STUB_KEY = "__personaIslandElectronStub";
 let islandCaseSeq = 0;
 
+interface StubIslandFrame {
+  detached?: boolean;
+}
+
 interface StubIslandWindow extends EventEmitter {
   destroyed: boolean;
   visible: boolean;
   views: unknown[];
   webContents: EventEmitter & {
-    mainFrame: object;
+    mainFrame: StubIslandFrame | null;
+    destroyed: boolean;
+    isDestroyed(): boolean;
     setWindowOpenHandler(fn: unknown): void;
     send(channel: string, payload: unknown): void;
   };
@@ -140,13 +146,30 @@ async function createIslandHarness(t: test.TestContext, opts: { rejectLoadOnDest
     visible = false;
     views: unknown[] = [];
     private rejectLoad: ((err: Error) => void) | undefined;
-    webContents = Object.assign(new EventEmitter(), {
-      mainFrame: {},
-      setWindowOpenHandler() {},
-      send: (_channel: string, payload: unknown) => { this.views.push(payload); },
-    });
+    webContents: StubIslandWindow["webContents"];
     constructor() {
       super();
+      let currentMainFrame: StubIslandFrame | null = { detached: false };
+      const wc = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        isDestroyed() { return wc.destroyed; },
+        setWindowOpenHandler() {},
+        send: (_channel: string, payload: unknown) => {
+          if (wc.destroyed) throw new TypeError("Object has been destroyed");
+          this.views.push(payload);
+        },
+      });
+      Object.defineProperty(wc, "mainFrame", {
+        enumerable: true,
+        get() {
+          if (wc.destroyed) throw new TypeError("Object has been destroyed");
+          return currentMainFrame;
+        },
+        set(value: StubIslandFrame | null) {
+          currentMainFrame = value;
+        },
+      });
+      this.webContents = wc as unknown as StubIslandWindow["webContents"];
       windows.push(this as unknown as StubIslandWindow);
     }
     isDestroyed() { return this.destroyed; }
@@ -304,6 +327,51 @@ test("NotchIsland cancels a pending hover-close timer when a row is clicked", as
   ipcMain.emit("island:open", ownEvent(w), "/s/computer/session-1");
   assert.equal(timers[0]?.cleared, true, "clicking a row must cancel any pending hover-close timer");
   assert.deepEqual(opened, ["/s/computer/session-1"]);
+});
+
+test("NotchIsland rejects null and detached senderFrame on IPC channels", async (t) => {
+  const { island, ipcMain, windows, opened, ownEvent } = await createIslandHarness(t);
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+  island.setEnabled(true);
+  const w = windows[0];
+  assert.ok(w);
+
+  // When both senderFrame and mainFrame are null, null === null must NOT authorize IPC.
+  w.webContents.mainFrame = null;
+  ipcMain.emit("island:hover", ownEvent(w), true);
+  ipcMain.emit("island:open", ownEvent(w), "/s/computer/session-1");
+  assert.deepEqual(opened, [], "null senderFrame must not open routes");
+  assert.equal((w.views.at(-1) as { open?: boolean } | undefined)?.open, undefined, "null senderFrame must not open hover list");
+
+  // A detached main frame must also be rejected.
+  w.webContents.mainFrame = { detached: true };
+  ipcMain.emit("island:hover", ownEvent(w), true);
+  ipcMain.emit("island:open", ownEvent(w), "/s/computer/session-1");
+  assert.deepEqual(opened, [], "detached senderFrame must not open routes");
+  assert.equal((w.views.at(-1) as { open?: boolean } | undefined)?.open, undefined, "detached senderFrame must not open hover list");
+});
+
+test("NotchIsland guards destroyed webContents across IPC authorization and render() triggers", async (t) => {
+  const { island, screen, ipcMain, windows, opened } = await createIslandHarness(t);
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+  island.setEnabled(true);
+  const w = windows[0];
+  assert.ok(w);
+  const liveFrame = w.webContents.mainFrame;
+
+  // Simulate webContents tearing down before BrowserWindow.isDestroyed() flips to true.
+  w.webContents.destroyed = true;
+
+  assert.doesNotThrow(() => {
+    ipcMain.emit("island:hover", { sender: w.webContents, senderFrame: liveFrame }, true);
+    ipcMain.emit("island:open", { sender: w.webContents, senderFrame: liveFrame }, "/s/computer/session-1");
+  }, "IPC handlers must not throw when webContents is destroyed");
+  assert.deepEqual(opened, []);
+
+  assert.doesNotThrow(() => {
+    island.setState({ needsYou: 2, rows: [row(1), row(2)] }, 1);
+    screen.emit("display-metrics-changed");
+  }, "render() must not throw when webContents is destroyed");
 });
 
 // Calls and meetings on the island (#21418).
