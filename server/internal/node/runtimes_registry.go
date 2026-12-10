@@ -241,6 +241,9 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 		for i, l := range out {
 			if l.Agent == agyAgent && !l.RemoteAgent && !l.Assistant && hasDiscoveredAgyWrapperEnv(l.Name) {
 				out[i].Assistant = true
+				// Carry the connected local companion's verified supervision channel capability;
+				// BuiltinCompanion stays false so discovered wrappers keep their shell-channel / opt-in class.
+				out[i].SupervisionPolicy = agyRuntime.SupervisionPolicy
 				if l.Name == agyAgent {
 					if out[i].Model == "" && agyRuntime.Model != "" {
 						out[i].Model = agyRuntime.Model

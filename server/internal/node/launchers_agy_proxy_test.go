@@ -184,6 +184,7 @@ func TestBareAgyProxyFunctionRoutesAssistantToConnectedCompanion(t *testing.T) {
 	hello := assistantRuntimeHello()
 	hello["runtime"], hello["agent"], hello["launcher"] = agyAgent, agyAgent, agyAgent
 	hello["caps"].(map[string]any)["models"] = true
+	hello["caps"].(map[string]any)["supervision_policy"] = true
 	hello["launchers"] = []map[string]any{{
 		"name":   agyAgent,
 		"agent":  agyAgent,
@@ -218,8 +219,11 @@ func TestBareAgyProxyFunctionRoutesAssistantToConnectedCompanion(t *testing.T) {
 	if got.Source != "zshrc" || got.RuntimeFallback {
 		t.Fatalf("agy = %+v, want Source=zshrc RuntimeFallback=false (terminal starts stay on shell function)", got)
 	}
-	if !got.Assistant {
-		t.Fatalf("agy = %+v, want Assistant=true while companion is connected", got)
+	if !got.Assistant || !got.SupervisionPolicy || !proto.LauncherSupervisionPolicy(got) {
+		t.Fatalf("agy = %+v, want Assistant=true and SupervisionPolicy=true while capable companion is connected", got)
+	}
+	if got.BuiltinCompanion {
+		t.Fatalf("agy = %+v, want BuiltinCompanion=false on shell wrapper", got)
 	}
 	if got.Model != "agy-default-model" {
 		t.Fatalf("agy.Model = %q, want companion default model carried over", got.Model)

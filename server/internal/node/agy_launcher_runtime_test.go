@@ -699,6 +699,12 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 		if !got[name].Assistant {
 			t.Fatalf("%s: Assistant = false, want true (%+v)", name, got[name])
 		}
+		if got[name].SupervisionPolicy {
+			t.Fatalf("%s: SupervisionPolicy = true without companion capability, want false (%+v)", name, got[name])
+		}
+		if got[name].BuiltinCompanion {
+			t.Fatalf("%s: BuiltinCompanion = true, want false (%+v)", name, got[name])
+		}
 		if n.assistantRuntime(name) == nil {
 			t.Fatalf("%s: assistantRuntime = nil, want connected agy companion", name)
 		}
@@ -708,14 +714,48 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	}
 
 	companion := n.assistantRuntime("agy-acct-a")
+	// When the local agy companion advertises supervision_policy, eligible discovered wrappers inherit it
+	// (matching assistant.segment.check) without taking BuiltinCompanion, while ineligible wrappers stay closed.
+	companion.mu.Lock()
+	companion.hello.Caps.SupervisionPolicy = true
+	companion.mu.Unlock()
+	raw, err = nodeCall(t, n, "launchers.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed.Launchers = nil
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	got = byName(listed.Launchers)
+	for _, name := range []string{"agy-acct-a", "agy-acct-b", "agy-gemini"} {
+		if !got[name].SupervisionPolicy || !proto.LauncherSupervisionPolicy(got[name]) {
+			t.Fatalf("%s: expected SupervisionPolicy=true and proto.LauncherSupervisionPolicy=true (%+v)", name, got[name])
+		}
+		if got[name].BuiltinCompanion {
+			t.Fatalf("%s: BuiltinCompanion = true, want false (%+v)", name, got[name])
+		}
+	}
+	segRaw, err := nodeCall(t, n, "assistant.segment.check", map[string]any{"launcher": "agy-acct-a"})
+	if err != nil {
+		t.Fatalf("assistant.segment.check(agy-acct-a): %v", err)
+	}
+	var segCheck struct {
+		Registered        bool `json:"registered"`
+		SupervisionPolicy bool `json:"supervision_policy"`
+	}
+	if err := json.Unmarshal(segRaw, &segCheck); err != nil || !segCheck.Registered || !segCheck.SupervisionPolicy {
+		t.Fatalf("assistant.segment.check(agy-acct-a) = %s, err=%v", segRaw, err)
+	}
+
 	if channel, err := n.agyChannelForRuntime(t.Context(), nil, "agy-acct-a"); err != nil || channel != nil {
 		t.Fatal("account settings escaped the selected companion")
 	}
 
 	// Fail-closed wrappers must stay terminal-only.
 	for _, name := range []string{"agy-remote", "agy-settings", "agy-dynamic", "agy-pinned", "agy-profile", "agy-config", "agy-tilde", "agy-setup"} {
-		if got[name].Assistant {
-			t.Fatalf("%s: Assistant = true, want false (%+v)", name, got[name])
+		if got[name].Assistant || got[name].SupervisionPolicy {
+			t.Fatalf("%s: Assistant/SupervisionPolicy = (%v/%v), want (false/false) (%+v)", name, got[name].Assistant, got[name].SupervisionPolicy, got[name])
 		}
 		if n.assistantRuntime(name) != nil {
 			t.Fatalf("%s: assistantRuntime != nil, want nil", name)
