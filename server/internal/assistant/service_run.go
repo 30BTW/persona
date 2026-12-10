@@ -12,6 +12,8 @@ import (
 // Run runs what the assistant does on its own until ctx ends: the scheduled tasks, closing finished tasks' agents, the
 // knowledge base.
 func (s *Service) Run(ctx context.Context) {
+	stopTelemetry := s.fleet.telemetry.Start()
+	defer stopTelemetry()
 	runCtx := ctx
 	s.running.Store(&runCtx)
 	// Everything below is the assistant's own work, not a request: it borrows from the background pool, so a stuck

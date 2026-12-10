@@ -1,0 +1,11 @@
+{
+  "duplicate_pin": "Each capability can be changed only once per scene in an update.",
+  "invalid_pin": "Choose a valid capability, scene, and loading option.",
+  "invalid_scene": "Choose all, main, leader, ordinary, or space.",
+  "invalid_update": "Send one capability change, a batch of changes, or a reset to defaults.",
+  "invalid_window": "Choose a usage window of 7 or 30 days.",
+  "owner_only": "Only devices with full access can view capability usage and manage loading options.",
+  "sensitive_tool": "{name} is a high-sensitivity tool and cannot be kept loaded.",
+  "unavailable": "Capability settings or usage are temporarily unavailable. Try again.",
+  "unknown_tool": "{name} is unavailable. Enable the tool before keeping it loaded."
+}

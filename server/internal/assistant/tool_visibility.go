@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,7 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/wireids"
+	"github.com/nwverse/persona/server/internal/toolfold"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -47,7 +46,7 @@ func (s *Service) readToolVisibility(ctx context.Context) (*assistantwire.ToolVi
 	if policy == nil {
 		policy = &assistantwire.ToolVisibilityPolicies{}
 	}
-	if err := normalizeToolVisibility(policy); err != nil {
+	if err := foldadapt.NormalizeVisibility(policy); err != nil {
 		return nil, err
 	}
 	return policy, nil
@@ -66,64 +65,6 @@ func (s *Service) toolVisibilityPolicies(ctx context.Context) (*assistantwire.To
 		policy = book.current.Load()
 	}
 	return policy, policy != nil && policy != transitioningToolVisibility
-}
-
-func normalizeVisibilityRule(rule assistantwire.ToolVisibilityRule) (assistantwire.ToolVisibilityRule, error) {
-	normalize := func(names []string) ([]string, error) {
-		if names == nil {
-			return nil, nil
-		}
-		out := make([]string, 0, len(names))
-		for _, name := range names {
-			if name == "" || strings.ContainsFunc(name, func(r rune) bool {
-				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
-			}) {
-				return nil, fmt.Errorf("invalid MCP tool name %q", name)
-			}
-			out = append(out, compat.MCPToolIdentity(name))
-		}
-		slices.Sort(out)
-		return slices.Compact(out), nil
-	}
-	var err error
-	rule.Allowlist, err = normalize(rule.Allowlist)
-	if err != nil {
-		return rule, err
-	}
-	rule.Denylist, err = normalize(rule.Denylist)
-	return rule, err
-}
-
-func normalizeToolVisibility(p *assistantwire.ToolVisibilityPolicies) error {
-	for role, rule := range p.Roles {
-		if !role.Valid() {
-			return fmt.Errorf("unknown conversation role %q", role)
-		}
-		normalized, err := normalizeVisibilityRule(rule)
-		if err != nil {
-			return err
-		}
-		p.Roles[role] = normalized
-	}
-	seen := make(map[wireids.AgentRef]bool, len(p.Sessions))
-	for i := range p.Sessions {
-		entry := &p.Sessions[i]
-		if entry.Machine == "" || entry.Session == "" ||
-			strings.TrimSpace(entry.Machine.String()) != entry.Machine.String() ||
-			strings.TrimSpace(entry.Session.String()) != entry.Session.String() {
-			return errors.New("a session policy must name its machine and session")
-		}
-		if seen[entry.AgentRef] {
-			return errors.New("duplicate MCP tool visibility session")
-		}
-		seen[entry.AgentRef] = true
-		rule, err := normalizeVisibilityRule(entry.ToolVisibilityRule)
-		if err != nil {
-			return err
-		}
-		entry.ToolVisibilityRule = rule
-	}
-	return nil
 }
 
 var (
@@ -153,9 +94,9 @@ func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session s
 		return visibilityOpen
 	}
 	now := time.Now()
-	roleRules := hasActiveRoleVisibility(policy, now)
+	roleRules := foldadapt.HasActiveRoleVisibility(policy, now)
 	hasSessionRules := slices.ContainsFunc(policy.Sessions, func(rule assistantwire.SessionToolVisibility) bool {
-		return activeVisibilityRule(rule.ToolVisibilityRule, now)
+		return foldadapt.ActiveVisibilityRule(rule.ToolVisibilityRule, now)
 	})
 	if !roleRules && !hasSessionRules {
 		return visibilityOpen
@@ -174,46 +115,15 @@ func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session s
 		if !known {
 			return visibilityFailClosed
 		}
-		applyVisibilityRule(&decision, policy.Roles[role], now)
+		foldadapt.ApplyVisibilityRule(&decision, policy.Roles[role], now)
 	}
 	machine = s.canonical(machine)
 	for _, rule := range policy.Sessions {
 		if rule.Session.String() == session && s.canonical(rule.Machine.String()) == machine {
-			applyVisibilityRule(&decision, rule.ToolVisibilityRule, now)
+			foldadapt.ApplyVisibilityRule(&decision, rule.ToolVisibilityRule, now)
 		}
 	}
 	return decision
-}
-
-func hasActiveRoleVisibility(policy *assistantwire.ToolVisibilityPolicies, now time.Time) bool {
-	for _, rule := range policy.Roles {
-		if activeVisibilityRule(rule, now) {
-			return true
-		}
-	}
-	return false
-}
-
-func activeVisibilityRule(rule assistantwire.ToolVisibilityRule, now time.Time) bool {
-	return (rule.Allowlist != nil || len(rule.Denylist) > 0) && (rule.ExpiresAt.IsZero() || now.Before(rule.ExpiresAt))
-}
-
-// All applicable allowlists must agree. Any matching denylist entry wins, including across scopes.
-func applyVisibilityRule(d *assistantwire.ToolVisibilityDecision, rule assistantwire.ToolVisibilityRule, now time.Time) {
-	if !activeVisibilityRule(rule, now) {
-		return
-	}
-	d.Mode = assistantwire.ToolVisibilityCheck
-	if rule.Allowlist != nil {
-		if d.Allowlist == nil {
-			d.Allowlist = slices.Clone(rule.Allowlist)
-		} else {
-			d.Allowlist = slices.DeleteFunc(d.Allowlist, func(name string) bool {
-				return !slices.Contains(rule.Allowlist, name)
-			})
-		}
-	}
-	d.Denylist = append(d.Denylist, rule.Denylist...)
 }
 
 func (s *Service) toolVisibilityRole(ctx context.Context, machine, session string) (assistantwire.ToolVisibilityRole, bool) {
@@ -248,17 +158,18 @@ func (s *Service) toolVisibilityRole(ctx context.Context, machine, session strin
 	return assistantwire.ToolRoleOrdinary, true
 }
 
-// toolVisibilityRefusal is the shared list/call gate: owner visibility first, then the ST4 S2 scene baseline (#23568, skipped when tool_folding is explicitly off); an allowlist overrides the scene default.
-func (s *Service) toolVisibilityRefusal(ctx context.Context, machine, session, name string, assistant bool) error {
+// toolVisibilityRefusal checks owner visibility and the S2 baseline, returning the call's scene for telemetry.
+func (s *Service) toolVisibilityRefusal(ctx context.Context, machine, session, name string, assistant bool) (toolfold.Scene, error) {
 	name = compat.MCPToolIdentity(name)
 	decision := s.toolVisibilityDecision(ctx, machine, session, false)
 	if !decision.Allows(name) {
-		return i18n.Err("assistant-tool_visibility.refused")
+		return toolfold.Scene{}, i18n.Err("assistant-tool_visibility.refused")
 	}
-	if key := foldadapt.S2RefusalKey(s.ToolFoldingOn(ctx), s.toolFoldingScene(ctx, machine, session, assistant, s.isGuest(ctx, machine, session), nil), s.ToolFoldingSensitiveMode(ctx), name, s.ext, decision.Allowlist); key != "" {
-		return i18n.Err(key)
+	scene := s.toolFoldingScene(ctx, machine, session, assistant, s.isGuest(ctx, machine, session), nil)
+	if key := foldadapt.S2RefusalKey(s.ToolFoldingOn(ctx), scene, s.ToolFoldingSensitiveMode(ctx), name, s.ext, decision.Allowlist); key != "" {
+		return scene, i18n.Err(key)
 	}
-	return nil
+	return scene, nil
 }
 
 func (s *Service) invalidateNodeToolVisibility(ctx context.Context) error {
@@ -372,7 +283,7 @@ func (s *Service) toolVisibilityRoutes() {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-tool_visibility.invalid"))
 			return
 		}
-		if err := normalizeToolVisibility(in.ToolVisibility); err != nil {
+		if err := foldadapt.NormalizeVisibility(in.ToolVisibility); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}

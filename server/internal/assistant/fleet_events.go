@@ -537,7 +537,8 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 				return nil, true, err
 			}
 		}
-		if err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name(), p.Assistant()); err != nil {
+		scene, err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name(), p.Assistant())
+		if err != nil {
 			return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true), true, nil
 		}
 		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())
@@ -545,31 +546,32 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if res, refused := s.guestRefuses(ctx, machine, p.SessionID(), p.Name(), p.Guest()); refused {
 			return res, true, nil
 		}
-		res, err := s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, func(ctx context.Context) mcpdedup.Outcome {
+		run := s.fleet.telemetry.ObserveMCP(scene, p, func(ctx context.Context) proto.ToolResult {
 			if id, handoff, err := s.handoffOf(ctx, machine, p.SessionID()); err == nil && handoff {
-				return mcpdedup.ClassifyResult(s.larkModule().HandoffToolCall(ctx, id, p.Name(), p.Args()))
+				return s.larkModule().HandoffToolCall(ctx, id, p.Name(), p.Args())
 			}
 			if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID()); err == nil && group {
 				lark := s.larkModule()
 				session := s.guestEffectiveSession(ctx, machine, p.SessionID())
 				if res, own := lark.GuestToolCall(ctx, key, session, p.Name(), p.Args()); own {
-					return mcpdedup.ClassifyResult(res)
+					return res
 				}
 				done := lark.GuestToolStep(ctx, key, p.Name())
 				res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), false, p.Origin())
 				done(res.IsError)
-				return mcpdedup.ClassifyResult(res)
+				return res
 			}
 			if rec, room, err := s.roomOf(ctx, machine, p.SessionID()); err == nil && room {
-				return mcpdedup.ClassifyResult(s.roomToolCall(ctx, rec, p.Name(), p.Args()))
+				return s.roomToolCall(ctx, rec, p.Name(), p.Args())
 			}
 			session := s.guestEffectiveSession(ctx, machine, p.SessionID())
 			res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), p.Assistant(), p.Origin())
 			if p.Assistant() {
 				res = s.a2aAttachInTurn(ctx, session, res)
 			}
-			return mcpdedup.ClassifyResult(res)
+			return res
 		})
+		res, err := s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, run)
 		return res, true, err
 	}
 	if reply, ok, err := s.kernel.Answer(ctx, method, params); ok { // module node methods (kb.cli_put_doc)

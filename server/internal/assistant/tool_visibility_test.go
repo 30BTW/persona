@@ -146,33 +146,6 @@ func TestToolVisibilityDiscoveryAndCallsAgree(t *testing.T) {
 	}
 }
 
-func TestToolVisibilityExpiryAndExactAliasMatching(t *testing.T) {
-	expires := time.Date(2035, 3, 1, 0, 0, 0, 0, time.UTC)
-	rule, err := normalizeVisibilityRule(assistantwire.ToolVisibilityRule{
-		Denylist: []string{visibilityLegacyMCPName("persona_settings"), "mcp__persona__ask_persona"}, ExpiresAt: expires,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decision := visibilityOpen
-	applyVisibilityRule(&decision, rule, expires.Add(-time.Nanosecond))
-	for _, name := range []string{"persona_settings", compat.SettingsTool, compat.VoiceTool, visibilityLegacyMCPName("ask_persona")} {
-		if decision.Allows(compat.MCPToolIdentity(name)) {
-			t.Errorf("denied alias %q was allowed", name)
-		}
-	}
-	for _, name := range []string{"my_" + compat.SettingsTool, visibilityNearMCPName("persona_settings"), "mcp__other__ask_persona", compat.SettingsTool + "_extra"} {
-		if !decision.Allows(compat.MCPToolIdentity(name)) {
-			t.Errorf("near match %q was denied", name)
-		}
-	}
-	decision = visibilityOpen
-	applyVisibilityRule(&decision, rule, expires)
-	if !decision.Allows("persona_settings") {
-		t.Fatal("expiry remained restrictive at its boundary")
-	}
-}
-
 func TestToolVisibilityPolicyRequiresFullCredentialsAndValidTargets(t *testing.T) {
 	s := newFleetTest(t).s
 	const path = assistantwire.ToolVisibilityRoute

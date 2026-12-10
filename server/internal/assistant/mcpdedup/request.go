@@ -3,6 +3,7 @@ package mcpdedup
 import (
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -20,6 +21,7 @@ type Request struct {
 	waitUpdates            bool
 	callID                 json.RawMessage
 	opID                   string
+	folded                 bool
 	sourcePermission       proto.SourcePermission
 	visibilitySessionID    wireids.SessionID
 	visibilityUnattributed bool
@@ -39,6 +41,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		WaitUpdates            bool                   `json:"wait_updates"`
 		CallID                 json.RawMessage        `json:"call_id"`
 		OpID                   string                 `json:"op_id"`
+		Via                    string                 `json:"via"`
 		SourcePermission       proto.SourcePermission `json:"source_permission"`
 		VisibilitySessionID    wireids.SessionID      `json:"visibility_session_id"`
 		VisibilityUnattributed bool                   `json:"visibility_unattributed"`
@@ -58,6 +61,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		waitUpdates:            wire.WaitUpdates,
 		callID:                 wire.CallID,
 		opID:                   wire.OpID,
+		folded:                 wire.Via == assistantwire.MCPCallViaFold,
 		sourcePermission:       wire.SourcePermission,
 		visibilitySessionID:    wire.VisibilitySessionID,
 		visibilityUnattributed: wire.VisibilityUnattributed,
@@ -84,6 +88,7 @@ func (r Request) Assistant() bool                          { return r.assistant 
 func (r Request) Guest() bool                              { return r.guest }
 func (r Request) WaitUpdates() bool                        { return r.waitUpdates }
 func (r Request) OpID() string                             { return r.opID }
+func (r Request) Folded() bool                             { return r.folded }
 func (r Request) SourcePermission() proto.SourcePermission { return r.sourcePermission }
 func (r Request) VisibilitySessionID() wireids.SessionID   { return r.visibilitySessionID }
 func (r Request) VisibilityUnattributed() bool             { return r.visibilityUnattributed }

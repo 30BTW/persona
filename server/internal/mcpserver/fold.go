@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -220,7 +221,7 @@ type foldRoute struct {
 	inner   string         // validated original tool name to continue the ordinary mcp.call chain
 	args    json.RawMessage
 	schema  []byte
-	via     bool // mark the outgoing mcp.call envelope with via:"fold"
+	via     string
 }
 
 // routeFoldCall handles persona_tools_search / persona_tool_call and the work_tools_search / persona_call input
@@ -376,7 +377,7 @@ func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage
 		return foldRoute{matched: true, answer: toolResult(proto.TextResult(
 			"Unknown folded tool "+inner+": it is not in this session's permitted folding set. Use persona_tools_search to discover available tools.", true))}
 	}
-	return foldRoute{matched: true, inner: inner, args: innerArgs, schema: entry.Schema(), via: true}
+	return foldRoute{matched: true, inner: inner, args: innerArgs, schema: entry.Schema(), via: assistantwire.MCPCallViaFold}
 }
 
 // appendFoldParams adds a bounded signature to unclassified tool errors. Many

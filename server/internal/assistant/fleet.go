@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionspatch"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
+	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -189,6 +190,7 @@ type fleetBook struct {
 	follows   map[[2]string]bool // the conversations the channels follow (fleet_follow.go)
 	unsettled map[[2]string]bool // follows the devices did not take (fleet_follow.go): the next follow asks them again
 	mcpOps    mcpdedup.Deduper
+	telemetry *tooltelemetry.Component
 }
 
 // fleetReport is what the session lists are decorated with from the assistant's snapshot.

@@ -122,18 +122,19 @@ func CoreList(scene Scene) []string {
 // Input is the facts one folding decision needs. Build it with NewInput and the With* options; the zero value is
 // the safe legacy decision with no names.
 type Input struct {
-	scene       Scene
-	names       []string // the session's permitted tool names, in list order (after visibility filtering)
-	sizes       map[string]int
-	sensitivity func(string) Sensitivity
-	folding     bool // assistant.tool_folding: false uses the legacy loading policy
-	loadAll     bool // assistant.load_all_tools: force every tool direct
-	taskKernel  bool // Settings.TasksKernel experiment
-	pageRoutine bool // this session is a Page routine (keeps the page tool direct)
-	leader      bool // this session is a direction leader (legacy leader supplement)
-	guide       bool // the Work Guide lab is active for this reply
-	cleanRound  bool // this is a clean scheduled grant round
-	deferring   bool // legacy rule: the caller's deferring flag after load_all clearing
+	scene        Scene
+	names        []string // the session's permitted tool names, in list order (after visibility filtering)
+	sizes        map[string]int
+	sensitivity  func(string) Sensitivity
+	pinOverrides map[string]bool // explicit per-tool eager marks for this scene
+	folding      bool            // assistant.tool_folding: false uses the legacy loading policy
+	loadAll      bool            // assistant.load_all_tools: force every tool direct
+	taskKernel   bool            // Settings.TasksKernel experiment
+	pageRoutine  bool            // this session is a Page routine (keeps the page tool direct)
+	leader       bool            // this session is a direction leader (legacy leader supplement)
+	guide        bool            // the Work Guide lab is active for this reply
+	cleanRound   bool            // this is a clean scheduled grant round
+	deferring    bool            // legacy rule: the caller's deferring flag after load_all clearing
 }
 
 // Option configures an Input.
@@ -181,6 +182,20 @@ func WithSensitivity(f func(string) Sensitivity) Option {
 	return func(in *Input) { in.sensitivity = f }
 }
 
+// WithPinOverrides changes the scene's default loading marks. A fold wins if both lists name the same tool.
+// Overrides apply only to permitted tools in folding scenes and cannot make an S2 tool eager.
+func WithPinOverrides(pinned, folded []string) Option {
+	return func(in *Input) {
+		if len(pinned)+len(folded) == 0 {
+			return
+		}
+		in.pinOverrides = toSet(pinned)
+		for _, name := range folded {
+			in.pinOverrides[name] = false
+		}
+	}
+}
+
 // Plan is the decision for one ordered tool list. The adapter applies DeferAt/WorkGuideAt to its cloned proto.Tool
 // slice; Fold tells the wire layer whether the new folding advertisement is engaged.
 type Plan struct {
@@ -193,7 +208,7 @@ type Plan struct {
 }
 
 // Fold reports whether the ST1 folding policy is engaged for this reply. False means the output follows the legacy
-// rule (switch off, load_all, a list within the scene budget, or a scene without a new core).
+// rule (switch off, load_all, or a scene without a new core), or the entire permitted list fits and stays direct.
 func (p Plan) Fold() bool { return p.fold }
 
 // EagerNames returns the direct-connect names in input order.
@@ -244,27 +259,25 @@ func Decide(in Input) Plan {
 		}
 		return p
 	}
-	if total, covered := coveredSizes(in.names, in.sizes); covered && total <= SceneBudget(in.scene) {
-		// A permitted list whose every definition size is known and whose total fits the scene core budget needs no
-		// fold: output it direct (design #23568). Missing sizes mean the gate cannot prove the list fits, so the
-		// policy folds instead of silently skipping the budget.
-		for i, name := range in.names {
-			p.record(i, name, false, workGuideMark(name, in))
-		}
-		return p
+	total, covered := coveredSizes(in.names, in.sizes)
+	fits := covered && total <= SceneBudget(in.scene)
+	p.fold = !fits
+	var core map[string]bool
+	if !fits {
+		core = toSet(Core(in.scene))
 	}
-	core := toSet(Core(in.scene))
 	for i, name := range in.names {
-		eager := core[name] || (in.pageRoutine && name == PageToolName)
-		eager = applySpecialCases(name, eager, in, true)
-		// Hard invariant: an S2 high-sensitivity tool is never direct in a folding core, even if an experiment
-		// switch's override would otherwise mark it eager. S2 exclusion from the list entirely is ST4.
+		eager := fits || applySpecialCases(name, core[name] || (in.pageRoutine && name == PageToolName), in, true)
+		if override, ok := in.pinOverrides[name]; ok {
+			eager = override
+		}
+		// Keep S2 folded even if it was pinned before a manifest update or the catalog fits the budget.
 		if SensitivityOf(name, in.sensitivity) == SensitivityHigh {
 			eager = false
 		}
+		p.fold = p.fold || !eager
 		p.record(i, name, !eager, workGuideMark(name, in))
 	}
-	p.fold = true
 	return p
 }
 

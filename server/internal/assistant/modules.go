@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -256,6 +257,7 @@ func (s *Service) runModuleTool(ctx context.Context, machine, self, name string,
 	if !ok || (tool.Available != nil && !tool.Available(ctx)) {
 		return "", nil, false
 	}
+	tooltelemetry.RecognizeTool(ctx, name)
 	res, err := tool.Run(ctx, modapi.ToolCall{Machine: wireids.MachineID(machine), Session: wireids.SessionID(self), Args: modapi.ToolArgs(args)})
 	return res.Text, err, true
 }

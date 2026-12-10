@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Count an MCP execution after operation deduplication (2026-12-10, #28440)
+
+The local fold router already marked validated dispatches with `via: "fold"`, but the node rebuilt `mcp.call`
+without that field. The Manager counts the inner tool inside the operation's execution callback, where a replayed
+receipt adds no call. The in-process `Service.Tool` entry shares that timing scope when the same MCP call delegates
+to it. The optional marker supplies attribution without affecting the operation digest or permission checks.
+
 ## "One at a time" held by one loop does not hold for the other paths that start the same thing (2026-12-10, #28256)
 
 The fleet update after the hub's own updated computers one by one: it started an update and waited while that machine

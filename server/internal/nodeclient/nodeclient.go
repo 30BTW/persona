@@ -100,6 +100,8 @@ type Request struct {
 	// keeps it while it waits out a hub switch (mcpserver callNode), and the node hands it on to the hub. Older
 	// clients omit it; the node then makes one.
 	OpID string `json:"op_id,omitempty"`
+	// Via is optional attribution for the Manager's mcp.call counters. It is independent of call authorization.
+	Via string `json:"via,omitempty"`
 	// Attempt is the hook process's own id, the same on each reconnect; Resume marks those reconnects.
 	Attempt string `json:"attempt,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`

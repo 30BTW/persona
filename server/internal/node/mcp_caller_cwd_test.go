@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"runtime"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestMCPCallerCwdFromProcessRecord(t *testing.T) {
@@ -38,6 +40,23 @@ func TestMCPCallerCwdFromProcessRecord(t *testing.T) {
 				t.Fatalf("cwd = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMCPCallRelayPreservesFoldAttribution(t *testing.T) {
+	n, hub := runtimeNode(t)
+	ask := mcpRelay(t, n, hub)
+	for _, via := range []string{"", assistantwire.MCPCallViaFold, "unknown"} {
+		req := mcpCall(true, "chat")
+		req["via"] = via
+		got := ask(req)
+		if via == assistantwire.MCPCallViaFold {
+			if got["via"] != via {
+				t.Fatalf("mcp.call lost fold attribution: %v", got)
+			}
+		} else if _, exists := got["via"]; exists {
+			t.Fatalf("unexpected attribution for %q: %v", via, got)
+		}
 	}
 }
 
