@@ -221,6 +221,11 @@ input.on('line', (line) => {
     return
   }
   if (req.method === 'session/resume' || req.method === 'session/load') {
+    if (snapshot.confirmFirstMcp && !loaded.has(req.params.sessionId)) {
+      const args = req.params.mcpServers?.[0]?.args ?? []
+      // Stand in for the initial proxy. Later resumes intentionally leave their receipt empty.
+      if (args[1] === '--receipt') writeFileSync(args[2], `${process.pid}\n`)
+    }
     loaded.add(req.params.sessionId)
     if (snapshot.resumeDefaults) {
       const def = snapshot.resumeDefaults

@@ -1187,18 +1187,18 @@ node's shell check. Shell and managed launchers keep their own execution context
 A chat gets Persona's MCP server, named `persona`, through ACP `mcpServers`. Regular Agent chats can also get
 `persona_a2a` with a session-scoped ticket. Both run the node's own program as `<program> mcp`: the node names it with
 `--personad-bin`, and a companion started some other way takes `personad` from a state directory's `bin`, or
-`persona-node` beside it, the name a Persona Link install has (#14582). With neither, its chats get no Persona tools,
-which the companion logs once as it starts (`no Persona node program`). `agy` defers the tools over its
+`persona-node` beside it, the name a Persona Link install has (#14582). Local companion turns report a setup error
+if the node program cannot be found. The companion logs the missing program once at startup. `agy` defers the tools over its
 declaration budget, largest first, and has no `call_mcp_tool` for servers passed through ACP, so `persona` runs behind
 `integrations/antigravity/mcp-proxy.mjs`, which adds a small `persona_call` tool that calls any Persona tool by name
 (#7333). The proxy declares only the tools larger than `persona_call`, so it is always the smallest declared and never
 the one deferred, however many small tools connectors add (sizes are what agy declares of a tool: its name, description
 and input schema). The others stay callable through it: `persona_call` with no name lists every tool, and those left out
-with their description and arguments (#10756). A companion loaded from `<store>/<hash>/` resolves the proxy afresh for
-each new or resumed session, preferring `<store>/current/antigravity/mcp-proxy.mjs` whenever it exists. Consecutive
-upgrades therefore do not leave later sessions pointing into a deleted generation; source checkouts without `current`
-keep using their own `mcp-proxy.mjs`. The proxy entry is self-contained (its schema projection is inlined), so after
-Node loads it, pruning its generation cannot break a later relative import. For assistant sessions, when the upstream catalog marks core tools with `_meta["anthropic/alwaysLoad"] === true`,
+with their description and arguments (#10756). Local verified setup uses the proxy in the companion's leased
+generation so both ends use the same receipt format. Other setups resolve `<store>/current/antigravity/mcp-proxy.mjs`
+when available. The proxy is self-contained across package pruning. It retains enum constraints that are nonempty
+arrays of nonempty strings for Gemini, and clips large tool results at UTF-16 character boundaries.
+For assistant sessions, when the upstream catalog marks core tools with `_meta["anthropic/alwaysLoad"] === true`,
 the proxy declares only those always-load tools (larger than `persona_call`) and keeps deferred tools reachable through
 `persona_call`; when all tools carry `alwaysLoad` (e.g. `assistant.load_all_tools = true`) or none do (older servers),
 it falls back to declaring every tool larger than `persona_call`. For non-assistant Agent sessions (`--agent`),
@@ -1211,6 +1211,14 @@ weighted budget with both meta-tools kept strictly smaller than every other decl
 are merged into `persona_tools_search` (and `work_tools_search` / empty-name `persona_call`) responses and rewritten
 from `persona_tool_call` / `persona_call` into direct upstream `tools/call` requests so server-side per-name rules and
 gates keep working without deadlocking (#25770).
+
+Ordinary local sessions get an ACP identity before their first Persona MCP discovery. A managed prompt requires
+the current ACP worker and a nonempty tool list from its Persona proxy. A preload timeout or failed discovery
+triggers up to two resumes on the same worker within a 15-second recovery budget, then a retryable setup error.
+The next independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
+before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
+(#21466). If interactive authentication times out, the companion replaces that worker.
+
 A role-bearing task start targeting the Companion (including read-only and explicit `agy` host starts) uses `defer_mcp`
 as described under "What to implement": the real ACP session id exists and the task's role link is committed before the
 first MCP attach and prompt, and deferred activation preserves separate `task_instructions` and `task_attachments`, so

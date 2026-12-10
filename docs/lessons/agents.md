@@ -1,5 +1,14 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Check Persona tool discovery after Antigravity loads a session (#28905)
+
+Antigravity can acknowledge an ACP session while Persona MCP discovery is still failing. The local companion
+requires a nonempty `tools/list` from its Persona proxy before sending a prompt. The proxy records the response
+for the ACP request that started it. Retries stay on that ACP worker, and a replacement worker obtains its own
+confirmation. The node fetches empty catalogs again so a transient empty response can recover. Tool folding and
+the legacy proxy return an empty list when discovery finds zero tools. Guest and Inbox workers complete
+attestation before any Persona MCP setup.
+
 ## A node that has just started has not looked yet: no live Agent is not a stopped one (#25955)
 
 A node restart (an update) leaves the host's server and the Agents in its panes running, but the new node's agent

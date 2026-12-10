@@ -433,7 +433,7 @@ const initialSteps = [
   },
 ]
 
-async function rewindFixture(t, promptPlan) {
+async function rewindFixture(t, promptPlan, verifyPersonaMcp = false) {
   const home = mkdtempSync(join(tmpdir(), 'agy-compact-'))
   const config = join(home, 'config')
   const assistantDir = join(home, '.persona', 'assistant')
@@ -448,6 +448,7 @@ async function rewindFixture(t, promptPlan) {
     status: 'CASCADE_RUN_STATUS_IDLE',
     trajectory: { cascadeId: RAW, steps: [] },
     promptPlan,
+    confirmFirstMcp: verifyPersonaMcp,
   }))
   const db = new DatabaseSync(join(config, 'conversation_summaries.db'))
   db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
@@ -456,7 +457,7 @@ async function rewindFixture(t, promptPlan) {
   const node = await startFakeNode(t)
   const runtime = createAgyRuntime({
     home, agyDir: config, agyBin: process.execPath, agyArgs: [FAKE, home, 'acp'],
-    personadBin: process.execPath, socketPath: node.path, log: () => {},
+    personadBin: process.execPath, socketPath: node.path, verifyPersonaMcp, log: () => {},
     transient401RetryDelayMs: 10, exportPollMs: 20,
   })
   t.after(async () => { await runtime.stop(); db.close(); rmSync(home, { recursive: true, force: true }) })
@@ -488,6 +489,20 @@ test('/compact with CHECKPOINT export through the rewind fake resets context_tok
     ...page.items.at(-1), kind: 'notice', role: 'system', text: '上下文已压缩',
   })
   assert.equal(page.items.some((item) => /no response returned/i.test(item.text || '')), false)
+})
+
+test('the next turn after compaction confirms Persona MCP again even on the same worker', async (t) => {
+  const { node, row, calls, idle } = await rewindFixture(t, [{ export: true, skipInput: true, checkpoint: true }], true)
+  await node.peer.call('session.send', { session_id: SESSION, text: '/compact', assistant: true })
+  await until('compaction settled', () => idle() && row()?.context_tokens === undefined)
+
+  await assert.rejects(node.peer.call('session.send', { session_id: SESSION, text: 'Continue', assistant: true }), {
+    code: 'agy_mcp_unavailable',
+  })
+  const resumes = calls().filter(({ method }) => method === 'session/resume')
+  assert.equal(resumes.length, 4)
+  assert.equal(new Set(resumes.map(({ worker }) => worker)).size, 1)
+  assert.equal(calls().filter(({ method }) => method === 'session/prompt').length, 1)
 })
 
 test('silent /compact does not retry, emits no empty-response error, and picks up a delayed CHECKPOINT', async (t) => {

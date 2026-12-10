@@ -160,6 +160,18 @@ func TestFoldDisabledListKeepsLegacyBytes(t *testing.T) {
 
 // --- Matrix 2: folded advertisement = sorted core + two meta-tools, order-stable. ---
 
+func TestFoldedEmptyCatalogListsNoTools(t *testing.T) {
+	installFoldRecorder(t, foldReplyBody(t, "r1", true, []foldNodeTool{}), nil)
+	res, rerr := handle(t.Context(), "test", listRequest())
+	if rerr != nil {
+		t.Fatalf("tools/list: %+v", rerr)
+	}
+	tools := res.(map[string]any)["tools"].([]map[string]any)
+	if len(tools) != 0 {
+		t.Fatalf("an empty Persona catalog advertised %d tools", len(tools))
+	}
+}
+
 func TestFoldAdvertisesSortedCoreAndMetaToolsStably(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "1")
 	tools := foldMainLikeTools()

@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { AgyAcpClient } from '../lib/acp.js'
 
 const TIMEOUT = { timeout: 15_000 }
@@ -14,6 +15,7 @@ function makeFakeAgyScript(dir) {
   writeFileSync(
     scriptPath,
     `#!/usr/bin/env node
+import { spawn } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -36,7 +38,38 @@ function send(msg) {
   process.stdout.write(JSON.stringify(msg) + '\\n')
 }
 
-createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+const proxies = new Map()
+async function preload(msg, sessionId, config) {
+  const server = msg.params?.mcpServers?.find(({ name }) => name === 'persona')
+  if (!config.preload || !server) return
+  proxies.get(sessionId)?.stdin.end()
+  const proxy = spawn(server.command, server.args, {
+    env: { ...process.env, ...Object.fromEntries(server.env.map(({ name, value }) => [name, value])) },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  proxies.set(sessionId, proxy)
+  const listed = new Promise((resolve) => {
+    proxy.once('error', resolve)
+    proxy.once('exit', resolve)
+    proxy.stdin.on('error', resolve)
+    createInterface({ input: proxy.stdout }).on('line', (line) => {
+      const response = JSON.parse(line)
+      if (response.id === 1) {
+        proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\\n')
+        proxy.stdin.write(JSON.stringify({
+          jsonrpc: '2.0', id: 2, method: 'tools/list', params: { fail: config.failList },
+        }) + '\\n')
+      }
+      if (response.id === 2) resolve()
+    })
+  })
+  proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) + '\\n')
+  await listed
+}
+
+createInterface({ input: process.stdin, crlfDelay: Infinity }).on('close', () => {
+  for (const proxy of proxies.values()) proxy.stdin.end()
+}).on('line', (line) => {
   const trimmed = line.trim()
   if (!trimmed) return
   const msg = JSON.parse(trimmed)
@@ -49,12 +82,14 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   if (msg.method === 'session/new') {
     newCount++
     const delayMs = Number(c.newDelayMs || 0)
-    setTimeout(() => {
+    setTimeout(async () => {
+      const sessionId = c.sessionId || ('sess-new-' + newCount)
+      await preload(msg, sessionId, c)
       if (logFile && c.warnOnNew) appendFileSync(logFile, ${JSON.stringify(PRELOAD_WARN)})
       send({
         jsonrpc: '2.0',
         id: msg.id,
-        result: { sessionId: c.sessionId || ('sess-new-' + newCount), models: { availableModels: [{ id: 'm-new' }] } },
+        result: { sessionId, models: { availableModels: [{ id: 'm-new' }] } },
       })
     }, delayMs)
     return
@@ -63,7 +98,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     resumeCount++
     const warnCount = Number(c.warnOnResumeCount || 0)
     const delayMs = Number((Array.isArray(c.resumeDelays) ? c.resumeDelays[resumeCount - 1] : c.resumeDelayMs) || 0)
-    setTimeout(() => {
+    setTimeout(async () => {
+      await preload(msg, msg.params.sessionId, c)
       if (logFile && resumeCount <= warnCount) appendFileSync(logFile, ${JSON.stringify(PRELOAD_WARN)})
       send({
         jsonrpc: '2.0',
@@ -109,6 +145,48 @@ function makeHarness(t, cfg, clientOpts = {}) {
 }
 
 const MCP_SERVERS = [{ name: 'persona', command: 'node', args: ['mcp.mjs'], env: [] }]
+const PROXY = fileURLToPath(new URL('../mcp-proxy.mjs', import.meta.url))
+const UPSTREAM = fileURLToPath(new URL('./fake-mcp-server.mjs', import.meta.url))
+function proxiedMcp(dir, tools) {
+  const catalog = join(dir, 'catalog.json')
+  writeFileSync(catalog, JSON.stringify(tools))
+  return [{ name: 'persona', command: process.execPath, args: [PROXY, process.execPath, UPSTREAM, catalog], env: [] }]
+}
+const preloadLogs = (logs) => logs.filter((line) => line.startsWith('{"event":"agy_mcp_preload"')).map(JSON.parse)
+
+describe('required Persona MCP discovery', () => {
+  for (const [name, config, reason] of [
+    ['server never started', {}, 'discovery_unconfirmed'],
+    ['discovery returned an empty catalog', { preload: true }, 'empty_catalog'],
+    ['discovery returned an error', { preload: true, failList: true }, 'discovery_failed'],
+  ]) {
+    it(`rejects a successful ACP resume when ${name}`, TIMEOUT, async (t) => {
+      const { dir, client, calls, logs } = makeHarness(t, config, { verifyPersonaMcp: true })
+      const servers = proxiedMcp(dir, [])
+      await assert.rejects(async () => {
+        await client.ensureSessionLoaded('s-required', dir, servers)
+        await client.prompt('s-required', [{ type: 'text', text: 'First input' }])
+      }, { code: 'agy_mcp_unavailable' })
+      assert.equal(calls().filter((call) => call.method === 'session/resume').length, 3)
+      assert.equal(calls().some((call) => call.method === 'session/prompt'), false)
+      assert.equal(preloadLogs(logs).at(-1)?.reason, reason)
+    })
+  }
+
+  it('confirms a real proxy list on session/new and refuses to prompt on an unprepared replacement', TIMEOUT, async (t) => {
+    const { dir, client, calls } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    const { sessionId } = await client.newSession({ cwd: dir, mcpServers: servers })
+    await client.prompt(sessionId, [{ type: 'text', text: 'First input' }])
+    await client.recycle('capacity')
+    await assert.rejects(client.prompt(sessionId, [{ type: 'text', text: 'Second input' }]), { code: 'agy_mcp_unavailable' })
+    await client.ensureSessionLoaded(sessionId, dir, servers)
+    await client.prompt(sessionId, [{ type: 'text', text: 'Retry input' }])
+    assert.deepEqual(calls().filter((call) => call.method.startsWith('session/')).map((call) => call.method), [
+      'session/new', 'session/prompt', 'session/resume', 'session/prompt',
+    ])
+  })
+})
 
 describe('agy acp MCP preload timeout detection and recovery', () => {
   it('takes zero-overhead fast path when no preload timeout is logged and ignores earlier log entries', TIMEOUT, async (t) => {
@@ -122,7 +200,7 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     const resumes = calls().filter((c) => c.method === 'session/resume')
     assert.equal(resumes.length, 1, 'stale native.log warning before offset must not trigger retry')
     assert.equal(client.loadedSessions.get('s-fast')?.mcpKey, JSON.stringify(MCP_SERVERS))
-    assert.equal(logs.some((l) => l.includes('MCP preload timed out')), false)
+    assert.deepEqual(preloadLogs(logs), [])
 
     // Subsequent call with identical mcpServers hits loadedSessions cache without another RPC.
     await client.ensureSessionLoaded('s-fast', dir, MCP_SERVERS)
@@ -143,8 +221,9 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     assert.deepEqual(resumes[1].params.mcpServers, MCP_SERVERS)
     assert.equal(res?.models?.availableModels?.[0]?.id, 'm-resume-2')
     assert.equal(client.loadedSessions.get('s-recover')?.mcpKey, JSON.stringify(MCP_SERVERS))
-    assert.ok(logs.some((l) => l.includes('MCP preload timed out during session/resume')))
-    assert.ok(logs.some((l) => l.includes('MCP preload recovered for s-recover on retry 1/2')))
+    assert.deepEqual(preloadLogs(logs).map(({ method, outcome }) => [method, outcome]), [
+      ['session/resume', 'retrying'], ['session/resume', 'recovered'],
+    ])
   })
 
   it('detects preload timeout during session/new with mcpServers and recovers via session/resume while preserving sessionId', TIMEOUT, async (t) => {
@@ -157,26 +236,47 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     assert.deepEqual(resumes[0].params.mcpServers, MCP_SERVERS)
     assert.equal(client.loadedSessions.get('sess-fresh-1')?.mcpKey, JSON.stringify(MCP_SERVERS))
     assert.equal(client.availableModels?.[0]?.id, 'm-resume-1')
-    assert.ok(logs.some((l) => l.includes('MCP preload timed out during session/new')))
-    assert.ok(logs.some((l) => l.includes('MCP preload recovered for sess-fresh-1 on retry 1/2')))
+    assert.deepEqual(preloadLogs(logs).map(({ method, outcome }) => [method, outcome]), [
+      ['session/new', 'retrying'], ['session/new', 'recovered'],
+    ])
   })
 
-  it('stops after bounded retry limit and leaves mcpKey uncached so the next turn retries', TIMEOUT, async (t) => {
+  it('blocks the prompt after bounded resume retries and lets a later turn recover', TIMEOUT, async (t) => {
     const { dir, client, logs, calls, setCfg } = makeHarness(
       t,
       { warnOnResumeCount: 10 },
       { mcpPreloadRetryLimit: 2 },
     )
-    await client.ensureSessionLoaded('s-exhaust', dir, MCP_SERVERS)
+    await assert.rejects(async () => {
+      await client.ensureSessionLoaded('s-exhaust', dir, MCP_SERVERS)
+      await client.prompt('s-exhaust', [{ type: 'text', text: 'First input' }])
+    }, { code: 'agy_mcp_unavailable' })
     assert.equal(calls().filter((c) => c.method === 'session/resume').length, 3, 'initial + 2 bounded retries')
-    assert.notEqual(client.loadedSessions.get('s-exhaust')?.mcpKey, JSON.stringify(MCP_SERVERS))
-    assert.ok(logs.some((l) => l.includes('still timed out for s-exhaust after 2/2 retries')))
+    assert.equal(client.isSessionLoaded('s-exhaust'), false)
+    assert.equal(calls().some((c) => c.method === 'session/prompt'), false)
+    assert.equal(preloadLogs(logs).at(-1)?.reason, 'preload_timeout')
 
     // Once MCP recovers, the next ensureSessionLoaded is not skipped and succeeds cleanly.
     setCfg({ warnOnResumeCount: 0 })
     await client.ensureSessionLoaded('s-exhaust', dir, MCP_SERVERS)
+    await client.prompt('s-exhaust', [{ type: 'text', text: 'Retry input' }])
     assert.equal(calls().filter((c) => c.method === 'session/resume').length, 4)
     assert.equal(client.loadedSessions.get('s-exhaust')?.mcpKey, JSON.stringify(MCP_SERVERS))
+    assert.equal(calls().filter((c) => c.method === 'session/prompt').length, 1)
+  })
+
+  it('blocks the first prompt when session/new cannot recover MCP preload', TIMEOUT, async (t) => {
+    const { dir, client, calls } = makeHarness(t, {
+      warnOnNew: true, warnOnResumeCount: 5, sessionId: 's-new-exhaust',
+    })
+    await assert.rejects(async () => {
+      const { sessionId } = await client.newSession({ cwd: dir, mcpServers: MCP_SERVERS })
+      await client.prompt(sessionId, [{ type: 'text', text: 'First input' }])
+    }, { code: 'agy_mcp_unavailable' })
+    assert.equal(client.isSessionLoaded('s-new-exhaust'), false)
+    assert.deepEqual(calls().map((call) => call.method).slice(1), [
+      'session/new', 'session/resume', 'session/resume',
+    ])
   })
 
   it('respects abort signal during preload timeout recovery and rolls back newSession on abort', TIMEOUT, async (t) => {
@@ -210,10 +310,10 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
       { warnOnResumeCount: 5, resumeDelays: [0, 800] },
       { mcpPreloadRetryLimit: 2, mcpPreloadRecoveryBudgetMs: 120 },
     )
-    await client.ensureSessionLoaded('s-budget', dir, MCP_SERVERS)
+    await assert.rejects(client.ensureSessionLoaded('s-budget', dir, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
     assert.equal(calls().filter((c) => c.method === 'session/resume').length, 2)
     assert.notEqual(client.loadedSessions.get('s-budget')?.mcpKey, JSON.stringify(MCP_SERVERS))
-    assert.ok(logs.some((l) => l.includes('MCP preload recovery timed out for s-budget')))
+    assert.equal(preloadLogs(logs).at(-1)?.reason, 'retry_timeout')
   })
 
   it('resets appliedModel/appliedMode/appliedEffort/appliedOrch after session/resume in ensureSessionLoaded and newSession recovery', TIMEOUT, async (t) => {
@@ -256,13 +356,8 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
       appliedEffort: 'high',
       appliedOrch: '{"x":1}',
     })
-    await client2.ensureSessionLoaded('s-reset-fail', dir2, MCP_SERVERS)
-    const failEntry = client2.loadedSessions.get('s-reset-fail')
-    assert.equal(failEntry?.mcpKey, '')
-    assert.equal(failEntry?.appliedModel, undefined)
-    assert.equal(failEntry?.appliedMode, undefined)
-    assert.equal(failEntry?.appliedEffort, undefined)
-    assert.equal(failEntry?.appliedOrch, undefined)
+    await assert.rejects(client2.ensureSessionLoaded('s-reset-fail', dir2, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
+    assert.equal(client2.loadedSessions.has('s-reset-fail'), false)
 
     // Case 3: newSession preload recovery runs session/resume and resets applied* fields.
     await client.newSession({ cwd: dir, mcpServers: MCP_SERVERS })

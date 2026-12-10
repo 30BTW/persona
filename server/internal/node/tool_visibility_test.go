@@ -492,6 +492,12 @@ func TestDiscoverMCPSnapshotBypassAndNonCacheableReplies(t *testing.T) {
 				Tools:          []proto.Tool{{Name: "a"}},
 				ToolVisibility: &assistantwire.ToolVisibilityDecision{Mode: assistantwire.ToolVisibilityOpen},
 			}, nil, true
+		case "empty_catalog":
+			return assistantwire.MCPToolsReply{
+				Revision:       "r1",
+				Tools:          []proto.Tool{},
+				ToolVisibility: &assistantwire.ToolVisibilityDecision{Mode: assistantwire.ToolVisibilityOpen},
+			}, nil, true
 		case "fail_closed":
 			return assistantwire.MCPToolsReply{
 				Revision:       "r1",
@@ -536,7 +542,7 @@ func TestDiscoverMCPSnapshotBypassAndNonCacheableReplies(t *testing.T) {
 
 	// Non-cacheable replies must never be stored in the cache.
 	q := assistantwire.MCPToolsQuery{SessionID: "s-bad", Assistant: true, WithVisibility: true}
-	for _, m := range []string{"rpc_err", "reply_err", "empty_rev", "fail_closed"} {
+	for _, m := range []string{"rpc_err", "reply_err", "empty_rev", "fail_closed", "empty_catalog"} {
 		mode.Store(m)
 		before := calls.Load()
 		for range 2 {

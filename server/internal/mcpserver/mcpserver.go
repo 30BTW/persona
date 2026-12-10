@@ -733,7 +733,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			return strings.Compare(a["name"].(string), b["name"].(string))
 		})
 	}
-	if res.Folding {
+	if res.Folding && (len(tools) > 0 || len(foldEntries) > 0) {
 		sortTools()
 		tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
 		return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(),

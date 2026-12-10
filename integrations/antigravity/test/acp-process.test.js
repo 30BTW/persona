@@ -437,8 +437,10 @@ describe('ACP session recovery', () => {
   it('records initial loadedAt per session, preserves it across same-process re-resumes, and resets after eviction', async () => {
     const client = new AgyAcpClient()
     client.ensureStarted = async () => {}
+    client.proc = { pid: 100 }
+    client.ready = true
     client.startedAt = Date.now() - 100
-    client.call = async (method, params) => (method === 'session/new' ? { sessionId: 's-new' } : {})
+    client._rawCall = async (method) => (method === 'session/new' ? { sessionId: 's-new' } : {})
 
     const beforeNew = Date.now()
     await client.newSession({ cwd: '/tmp', mcpServers: [] })
@@ -478,7 +480,7 @@ describe('ACP session recovery', () => {
     client.ensureStarted = async () => {}
 
     const pending = []
-    client.call = (method, params) => new Promise((resolve) => pending.push({ method, params, resolve }))
+    client._rawCall = (method, params) => new Promise((resolve) => pending.push({ method, params, resolve }))
 
     const newP = client.newSession({ cwd: '/tmp', mcpServers: [] })
     const resumeP = client.ensureSessionLoaded('s-old', '/tmp', [], [])
@@ -511,11 +513,10 @@ describe('ACP session recovery', () => {
     client.ensureStarted = async () => {}
 
     let resolveResume
-    client.call = async (method) => {
+    client._rawCall = async (method) => {
       if (method === 'session/resume') return new Promise((resolve) => { resolveResume = resolve })
       return {}
     }
-    client._rawCall = async () => ({})
 
     // Case 1: closeSession interleaved while session/resume is in flight.
     const p1 = client.ensureSessionLoaded('s-close', '/tmp', [], [])
@@ -529,12 +530,10 @@ describe('ACP session recovery', () => {
 
     // Case 2: invalid-session eviction interleaved while session/resume is in flight.
     let resolveResume2
-    const origCall = AgyAcpClient.prototype.call
-    client.call = async (method, params, timeoutMs, opts) => {
+    client._rawCall = async (method) => {
       if (method === 'session/resume') return new Promise((resolve) => { resolveResume2 = resolve })
-      return origCall.call(client, method, params, timeoutMs, opts)
+      throw new Error('Session not found')
     }
-    client._rawCall = async () => { throw new Error('Session not found') }
     const p2 = client.ensureSessionLoaded('s-evict', '/tmp', [], [])
     await new Promise((r) => setTimeout(r, 10))
     await assert.rejects(client.prompt('s-evict', []), (err) => err.invalidSession === true)
@@ -553,7 +552,7 @@ describe('ACP session recovery', () => {
     client.ensureStarted = async () => {}
 
     const waiters = []
-    client.call = () => new Promise((resolve) => waiters.push(resolve))
+    client._rawCall = () => new Promise((resolve) => waiters.push(resolve))
 
     const beforeFirst = Date.now()
     const first = client.ensureSessionLoaded('s-concurrent', '/tmp', [], [])
@@ -599,7 +598,7 @@ describe('ACP session recovery', () => {
     assert.equal(client.loadedSessions.get('s-usage-only')?.loadedAt, undefined)
   })
 
-  it('keeps initial session ownership and loadedAt with empty mcpKey when first resume exhausts MCP preload retries', async () => {
+  it('records loadedAt only after a resume with successful MCP preload', async () => {
     const client = new AgyAcpClient({ mcpPreloadRetryLimit: 1, mcpPreloadRecoveryBudgetMs: 5_000 })
     const proc = { pid: 606 }
     client.proc = proc
@@ -610,27 +609,22 @@ describe('ACP session recovery', () => {
     let preloadTimedOut = true
     client._sawMcpPreloadTimeout = () => preloadTimedOut
     let resumeCalls = 0
-    client.call = async (method) => {
+    client._rawCall = async (method) => {
       if (method === 'session/resume') resumeCalls++
       return {}
     }
 
     const mcpServers = [{ name: 'persona', command: 'node', args: ['fake.js'], env: [] }]
-    const before = Date.now()
-    await client.ensureSessionLoaded('s-mcp-exhaust', '/tmp', mcpServers, [])
+    await assert.rejects(client.ensureSessionLoaded('s-mcp-exhaust', '/tmp', mcpServers, []), { code: 'agy_mcp_unavailable' })
     assert.equal(resumeCalls, 2)
-    assert.equal(client.isSessionLoaded('s-mcp-exhaust'), true)
-    const entry = client.loadedSessions.get('s-mcp-exhaust')
-    assert.ok(entry?.loadedAt >= before && entry.loadedAt >= client.startedAt)
-    assert.equal(entry?.mcpKey, '')
+    assert.equal(client.isSessionLoaded('s-mcp-exhaust'), false)
 
-    // Next call retries MCP preload (because mcpKey is '') and preserves the initial loadedAt.
     preloadTimedOut = false
-    await new Promise((r) => setTimeout(r, 20))
+    const before = Date.now()
     await client.ensureSessionLoaded('s-mcp-exhaust', '/tmp', mcpServers, [])
     assert.equal(resumeCalls, 3)
     assert.equal(client.loadedSessions.get('s-mcp-exhaust')?.mcpKey, JSON.stringify(mcpServers))
-    assert.equal(client.loadedSessions.get('s-mcp-exhaust')?.loadedAt, entry.loadedAt)
+    assert.ok(client.loadedSessions.get('s-mcp-exhaust')?.loadedAt >= before)
   })
 
   it('does not resurrect a closed session when closeSession races with MCP preload recovery', async () => {
@@ -641,11 +635,10 @@ describe('ACP session recovery', () => {
     client.startedAt = Date.now() - 50
     client.ensureStarted = async () => {}
     client._nativeLogOffset = () => 0
-    client._rawCall = async () => ({})
     let calls = 0
     let resolveRecovery
     client._sawMcpPreloadTimeout = () => calls === 1
-    client.call = (method) => {
+    client._rawCall = (method) => {
       if (method !== 'session/resume') return Promise.resolve({})
       calls++
       if (calls === 1) return Promise.resolve({})
@@ -658,7 +651,7 @@ describe('ACP session recovery', () => {
     assert.equal(calls, 2)
     await client.closeSession('s-mcp-close', { noSpawn: true })
     resolveRecovery({})
-    await p
+    await assert.rejects(p, { code: 'agy_mcp_unavailable' })
     assert.equal(client.loadedSessions.has('s-mcp-close'), false)
     assert.equal(client.isSessionLoaded('s-mcp-close'), false)
     assert.equal(client.sessionEvictedAt.size, 0)
@@ -689,7 +682,7 @@ describe('ACP session recovery', () => {
       sawTimeout = true
       return hit
     }
-    client.call = (method) => {
+    client._rawCall = (method) => {
       if (method === 'session/new') return Promise.resolve({ sessionId: 's-new-mcp', models: { availableModels: [{ id: 'm-initial' }] } })
       if (method === 'session/resume') return new Promise((resolve) => { resolveNewRecovery = resolve })
       return Promise.resolve({})
@@ -698,12 +691,12 @@ describe('ACP session recovery', () => {
     const newPromise = client.newSession({ cwd: '/tmp', mcpServers })
     await new Promise((r) => setTimeout(r, 15))
     assert.equal(typeof resolveNewRecovery, 'function')
-    assert.deepEqual(client.availableModels, [{ id: 'm-initial' }])
+    assert.equal(client.availableModels, null)
     await client.closeSession('s-new-mcp', { noSpawn: true })
     resolveNewRecovery({ models: { availableModels: [{ id: 'm-stale-after-close' }] } })
-    await newPromise
+    await assert.rejects(newPromise, { code: 'agy_mcp_unavailable' })
     assert.equal(client.isSessionLoaded('s-new-mcp'), false)
-    assert.deepEqual(client.availableModels, [{ id: 'm-initial' }], 'stale MCP recovery must not overwrite availableModels after closeSession')
+    assert.equal(client.availableModels, null)
     assert.equal(client.newSessionInFlight, 0)
     assert.equal(client.sessionEvictedAt.size, 0)
 
@@ -711,7 +704,7 @@ describe('ACP session recovery', () => {
     let resolveStart
     client.ensureStarted = () => new Promise((resolve) => { resolveStart = resolve })
     let resumeSent = 0
-    client.call = async (method) => {
+    client._rawCall = async (method) => {
       if (method === 'session/resume') resumeSent++
       return {}
     }
@@ -727,7 +720,6 @@ describe('ACP session recovery', () => {
 
     // 4. Stale invalidSession error from an older call() must not evict a newer loaded generation on the same proc.
     client.ensureStarted = async () => {}
-    client.call = AgyAcpClient.prototype.call
     let rejectOldPrompt
     client._rawCall = (method) => {
       if (method === 'session/prompt') return new Promise((_, reject) => { rejectOldPrompt = reject })

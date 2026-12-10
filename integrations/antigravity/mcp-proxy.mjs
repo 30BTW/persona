@@ -1,22 +1,9 @@
 #!/usr/bin/env node
-// Persona MCP proxy for Antigravity (Agy). It sits between the Agy runtime and `personad mcp`.
-//
-// Two modes:
-//  - Folded upstream (tool folding, #23568): the Persona server already advertises the fixed core plus
-//    persona_tools_search / persona_tool_call. Small lists pass through with only agyInputSchema cleaning; when the
-//    advertised core exceeds Agy's safe declaration budget, the proxy withholds overflow/small core tools to protect
-//    both meta-tools (#10756), merges withheld tools into persona_tools_search results, and rewrites persona_tool_call
-//    (or persona_call) for withheld tools into direct upstream tools/call (#25770).
-//  - Legacy upstream (older manager, tool folding off): the original byte-budget trimming keeps the largest useful
-//    tools advertised and routes every other tool through the local `persona_call` dispatcher, which rewrites the
-//    call to the original tool name.
-//
-// Keep this entry self-contained: the shipped runtime may move and its generation be pruned before a later relative
-// import loads. Only Node built-ins are imported.
+// Persona MCP proxy for Antigravity. See docs/integrations/runtimes.md.
 import { spawn } from "node:child_process";
+import { constants, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-// --- Schema cleaning for the Gemini/Agy function-declaration validator (mirrors toolschema.Portable). ---
 const SCHEMA_MAPS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"];
 const SINGLE_SCHEMAS = ["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems", "contentSchema"];
 const SCHEMA_ARRAYS = ["allOf", "anyOf", "oneOf", "prefixItems", "items"];
@@ -25,7 +12,6 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 function agyInputSchema(s) {
   if (!isObject(s)) return s;
   const p = { ...s };
-  // An enum survives only when it is a non-empty array of non-empty strings (Gemini 400s otherwise).
   if (Object.hasOwn(s, "enum") && !(Array.isArray(s.enum) && s.enum.length > 0 && s.enum.every((v) => typeof v === "string" && v.length > 0))) {
     delete p.enum;
   }
@@ -41,7 +27,6 @@ function agyInputSchema(s) {
   return p;
 }
 
-// --- Legacy budget and dispatch. ---
 const DISPATCH = "persona_call";
 const FOLD_CALL = "persona_tool_call";
 const FOLD_SEARCH = "persona_tools_search";
@@ -79,7 +64,6 @@ function sliceHeadBytes(text, maxBytes) {
     else hi = mid - 1;
   }
   let end = lo;
-  // Never split a UTF-16 surrogate pair.
   if (end > 0 && end < text.length) {
     const code = text.charCodeAt(end - 1);
     if (code >= 0xd800 && code <= 0xdbff) end--;
@@ -212,9 +196,22 @@ const LEADER_PRIORITY = [
   "task_plan", "task_review", "leader_progress", "todo_update",
 ];
 
-const AGENT_MODE = process.argv[2] === "--agent";
-const [command, ...args] = process.argv.slice(AGENT_MODE ? 3 : 2);
+const receipt = process.argv[2] === "--receipt" ? process.argv[3] : undefined;
+const offset = receipt ? 4 : 2;
+const AGENT_MODE = process.argv[offset] === "--agent";
+const [command, ...args] = process.argv.slice(offset + Number(AGENT_MODE));
 const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+
+let lastStatus;
+function reportDiscovery(status) {
+  if (!receipt || status === lastStatus) return;
+  // The companion owns the receipt's lifetime.
+  try {
+    writeFileSync(receipt, status + "\n", { flag: constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW });
+    lastStatus = status;
+  } catch {}
+}
+process.on("exit", () => reportDiscovery("proxy_exited"));
 
 let closing = false;
 let exitCode = 0;
@@ -247,7 +244,6 @@ const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 const CATALOG_MAX_BYTES = 8000;
 let names = [];
 const hidden = new Map();
-// Set once an upstream tools/list proves the server already folds (ST2).
 let upstreamFolded = false;
 const pendingLists = new Set();
 const pendingDispatch = new Map();
@@ -503,7 +499,6 @@ function parse(line) {
   }
 }
 
-// Client -> upstream.
 createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) => {
   if (closing) return;
   const msg = parse(line);
@@ -566,7 +561,6 @@ createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) =>
   child.stdin.write(line + "\n");
 });
 
-// Upstream -> client.
 createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => {
   if (closing) return;
   const msg = parse(line);
@@ -575,7 +569,6 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
   if (response && pendingDispatch.has(msg.id)) {
     const schema = pendingDispatch.get(msg.id);
     pendingDispatch.delete(msg.id);
-    // MCP tool results carry plain text for argument errors on older servers.
     if (msg.error?.code === -32602 || msg.result?.isError) {
       const hint = parameterHint(schema);
       if (hint && msg.error?.code === -32602) {
@@ -619,12 +612,18 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
   }
   if (response && pendingLists.delete(msg.id)) {
     const tools = msg.result?.tools;
-    if (Array.isArray(tools)) {
+    if (msg.error || !Array.isArray(tools)) {
+      reportDiscovery("discovery_failed");
+    } else if (!tools.length) {
+      hidden.clear();
+      names = [];
+      upstreamFolded = false;
+      reportDiscovery("empty_catalog");
+    } else {
       const all = tools.map((tool) => ({ ...tool, inputSchema: agyInputSchema(tool.inputSchema) }));
       hidden.clear();
       let advertised;
       if (tools.some((t) => t && t.name === FOLD_CALL)) {
-        // ST2 folded server: pass compact lists through untouched; trim oversized cores to Agy's budget (#25770).
         upstreamFolded = true;
         advertised = all;
         const totalW = all.reduce((sum, t) => sum + size(t) + 256, 0);
@@ -648,7 +647,6 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
           });
         }
       } else {
-        // Legacy upstream: budget-trim the list and append the local persona_call dispatcher.
         upstreamFolded = false;
         names = tools.map((t) => t.name);
         const kept = new Set();
@@ -661,6 +659,7 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
         tools.forEach((tool, i) => { if (!kept.has(i)) hidden.set(tool.name, tool); });
       }
       line = JSON.stringify({ ...msg, result: { ...msg.result, tools: advertised } });
+      reportDiscovery(process.pid);
     }
   }
   process.stdout.write(line + "\n");

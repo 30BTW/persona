@@ -164,7 +164,7 @@ func mcpSnapshotCacheableQuery(params assistantwire.MCPToolsQuery) (mcpSnapshotK
 }
 
 func mcpSnapshotCacheableReply(res assistantwire.MCPToolsReply) bool {
-	if res.Error != "" || res.Revision == "" || res.Unchanged {
+	if res.Error != "" || res.Revision == "" || res.Unchanged || len(res.Tools) == 0 {
 		return false
 	}
 	if res.ToolVisibility != nil && res.ToolVisibility.Mode == assistantwire.ToolVisibilityFailClosed {

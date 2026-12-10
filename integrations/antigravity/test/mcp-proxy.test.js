@@ -365,6 +365,8 @@ describe('mcpServers', () => {
     const [server] = compat.mcpServers('/bin/personad', 'agy-dynamic', true)
     assert.equal(server.args[0], join(realpathSync(store), 'current', 'antigravity', 'mcp-proxy.mjs'))
     assert.ok(existsSync(server.args[0]))
+    const [verified] = compat.mcpServers('/bin/personad', 'agy-dynamic', true, undefined, false, true)
+    assert.equal(verified.args[0], join(realpathSync(store), v1.hash, 'antigravity', 'mcp-proxy.mjs'))
   })
 
   it('does not mistake a hash-named source checkout for a package store', async (t) => {

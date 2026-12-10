@@ -187,7 +187,7 @@ describe('AgyAcpClient session load, preload recovery fencing, and usageCli abor
     assert.equal(res?.models?.availableModels?.[0]?.id, 'm-resume-2')
   })
 
-  it('fences _recoverMcpPreload retries with expectedProc so a recycled child neither spawns a new child nor throws cancelled', TIMEOUT, async (t) => {
+  it('fails preload recovery on a recycled child without spawning a new one', TIMEOUT, async (t) => {
     let clientRef = null
     let recycledDuringRetry = false
     const proxy = makeProxy(async (checkNum) => {
@@ -202,12 +202,11 @@ describe('AgyAcpClient session load, preload recovery fencing, and usageCli abor
     const { dir, client, calls, pids } = makeHarness(t, { warnOnResumeCount: 5 }, { proxy, mcpPreloadRetryLimit: 2 })
     clientRef = client
 
-    const res = await client.ensureSessionLoaded('s-retry-recycle', dir, MCP_SERVERS)
+    await assert.rejects(client.ensureSessionLoaded('s-retry-recycle', dir, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
     assert.equal(recycledDuringRetry, true)
     assert.equal(pids().length, 1, 'preload recovery retry must not spawn a replacement child when activeChild is gone')
     assert.equal(calls().filter((c) => c.method === 'session/resume').length, 1, 'no retry session/resume should be sent to a new child')
     assert.equal(client.isSessionLoaded('s-retry-recycle'), false)
-    assert.equal(res?.models?.availableModels?.[0]?.id, 'm-resume-1')
   })
 
   it('usageCli rejects immediately on an already-aborted signal without checking proxy or spawning a process', TIMEOUT, async (t) => {
