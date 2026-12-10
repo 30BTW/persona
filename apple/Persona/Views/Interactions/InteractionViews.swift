@@ -860,12 +860,19 @@ struct HandBackButton: View {
 
 /// A question's Skip for its card's title row (#12306): the form owns what Skip does (its sending state, the field's
 /// focus), the panel draws it in its header. Before, Skip stood alone on a row under the options, about 60 pt for one word.
+/// `occurrence`: the card's `created_at` as the hub sent it. The hub can ask the same card again (after a restart, in a
+/// reconnect's snapshot), and the app then shows that later occurrence. Two values the same but for it are still
+/// different, so the title row takes the new `action`. Before, the row kept the earlier one, whose Skip went to the
+/// card no longer shown and was dropped without a word (#24527).
 struct HeaderSkip: Equatable {
     var id: String
+    var occurrence: String?
     var sending: Bool
     var skipping: Bool
     var action: @MainActor () -> Void
-    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.sending == b.sending && a.skipping == b.skipping }
+    static func == (a: Self, b: Self) -> Bool {
+        a.id == b.id && a.occurrence == b.occurrence && a.sending == b.sending && a.skipping == b.skipping
+    }
 }
 
 struct HeaderSkipKey: PreferenceKey {
@@ -967,7 +974,8 @@ struct QuestionForm: View {
         }
         .preference(key: QuestionsLeft.self, value: questions.filter { answer($0) == nil }.count)
         .preference(key: HeaderSkipKey.self,
-                    value: skipInHeader ? HeaderSkip(id: interaction.uid, sending: isSending, skipping: skipping) { skip() } : nil)
+                    value: skipInHeader ? HeaderSkip(id: interaction.uid, occurrence: interaction.createdAtWire ?? interaction.createdAt?.description,
+                                                     sending: isSending, skipping: skipping) { skip() } : nil)
     }
 
     private var showsFooter: Bool { (needsFooter || (canSkip && !skipInHeader)) && !(stepped && reviewing) }

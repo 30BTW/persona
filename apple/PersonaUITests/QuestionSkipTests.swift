@@ -3,6 +3,11 @@ import XCTest
 /// Closing a question without an answer (#6278), in Persona's main conversation and an Agent chat. Run against two
 /// mock hubs: `MOCK_AGENTS=1 MOCK_ASK_LONG=swipe` for `PERSONA_MOCK_HUB`, and the same plus
 /// `MOCK_QUESTION_CANCEL=1 MOCK_ASK_LONG=actions` for `PERSONA_QUESTION_CANCEL_HUB`.
+///
+/// Every test starts from a clean app (`-openWelcome YES` before `-pairURL`: no pairing and no saved lists), whatever ran
+/// before it (#24527). Both hubs have cards of the same ids (`ix_ask_long`, `ix_tests`), so the lists one test left drew
+/// the next test's cards from the other hub. The app never lets an earlier occurrence of a card replace a later one, so
+/// a card could stay from the other hub, and the title row's Skip could act on a card no longer shown.
 final class QuestionSkipTests: XCTestCase {
     private var app: XCUIApplication!
     private static let mainChat = "server/b2e4d6f8-0000-4000-8000-000000000001"
@@ -29,12 +34,14 @@ final class QuestionSkipTests: XCTestCase {
         _ = try? Data(contentsOf: URL(string: hub + "/mock/resolve-mode?mode=" + resolveMode)!)
         app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        // A clean app, then this test's hub: nothing left from the test before, or from its hub (the class doc).
+        let clean = ["-openWelcome", "YES", "-pairURL", pair]
         if main {
-            app.launchArguments = ["-pairURL", pair, "-app.tab", "assistant", "-tab", "assistant",
-                                   "-openAssistant", Self.mainChat, "-openChatsFresh", "YES"]
+            app.launchArguments = clean + ["-app.tab", "assistant", "-tab", "assistant",
+                                           "-openAssistant", Self.mainChat, "-openChatsFresh", "YES"]
         } else {
-            app.launchArguments = ["-pairURL", pair, "-app.tab", "chats", "-dev.openChat", Self.agentChat, "-tab", "dev",
-                                   "-openAgentsFresh", "YES", "-openChatsFresh", "YES"]
+            app.launchArguments = clean + ["-app.tab", "chats", "-dev.openChat", Self.agentChat, "-tab", "dev",
+                                           "-openAgentsFresh", "YES", "-openChatsFresh", "YES"]
         }
         app.launchPinned()
         let asked = app.staticTexts[question].firstMatch
@@ -125,6 +132,26 @@ final class QuestionSkipTests: XCTestCase {
         let resolution = resolved("ix_tests").first?["resolution"] as? [String: Any]
         XCTAssertEqual(resolution as? NSDictionary, ["cancel": true])
         XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 3))
+    }
+
+    /// The hub asks the same card again (after a restart, in a reconnect's snapshot): the app shows that later occurrence,
+    /// and Skip in the card's title row closes it (#24527). Before, the row kept the first occurrence's Skip, which went to
+    /// the card no longer shown and was dropped without a word: no Sending, no receipt, nothing sent.
+    func testSkipActsOnTheCardTheHubAskedAgain() {
+        launchMain()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no ⋯ with Skip:\n\(app.debugDescription)")
+        let answer = try? Data(contentsOf: URL(string: cancelHub + "/mock/ask-again?id=ix_ask_long")!)
+        let asked = answer.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        XCTAssertNotNil(asked?["created_at"], "the mock did not ask the card again: \(String(describing: asked))")
+        // The later occurrence comes over the WebSocket and looks the same on screen: give it a moment to land.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertTrue(app.staticTexts["这周先处理哪件事？"].exists, "the card asked again is not shown")
+        tapSkip()
+        XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 10),
+                      "Skip on the card asked again did nothing:\n\(app.debugDescription)")
+        waitForResolution("ix_ask_long", count: 1)
+        let resolution = resolved("ix_ask_long").first?["resolution"] as? [String: Any]
+        XCTAssertEqual(resolution as? NSDictionary, ["cancel": true])
     }
 
     func testQuestionWithoutCanCancelHasNoSkip() {
