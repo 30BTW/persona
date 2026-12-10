@@ -169,6 +169,33 @@ value.
 | WebSocket `urgent_call` (ws.broadcast) | `{id, state, conversation}`: ends a ringing call handled elsewhere |
 | Voice `start` | `mode: "call"`, `call_id`; feature `call` |
 
+## End-to-end check
+
+`TestUrgentCallEndToEnd` (`server/internal/hub/urgent_call_e2e_test.go`) rings through every real piece between the
+assistant and the push relay: the assistant's `Service` and its `BusHub` on the hub's bus (`connectAssistant`), the
+hub's `call.ring` and pushes, and one phone (`callHub`) that registered an alert token and a PushKit token with a fake
+relay. The assistant keeps its settings and calls in memory (`urgentCallStore`), so the test needs no database and no
+device. It is an ordinary Go test, not a merge gate of its own. It catches what the component's own tests cannot: the
+manager finds the ring with a type assertion and the hub forwards `urgent_call` by its event type, so a move that loses
+either still compiles.
+
+```
+cd server && go test -count=1 -v -run TestUrgentCallEndToEnd ./internal/hub/
+```
+
+| Subtest | Passes when |
+| --- | --- |
+| The test call (`POST /api/v1/assistant/urgent-call/test`) | The route answers `devices: 1`. The phone gets one `voip` push whose sealed payload opens to `urgent_call` with the call's id and `manager: "assistant"`. The call's row is `ringing`. An app's WebSocket gets `urgent_call` with that id and `state: "ringing"` |
+| A matter that matches a rule: calls turned on through `PUT /api/v1/assistant/urgent-call`, then the `urgent_call` tool as a node's `mcp.call` reaches the manager | The tool answers "Ringing the owner's phone now (call …)", with the same push, row and message as the test call |
+| Calls off: the P0 fallback | The tool answers "Did not ring … Sent it as a P0 notification". The phone gets one `alert` push titled with the matter's title. No call is kept |
+
+The fallback's other paths (a failed gate, a ring no phone took, the pushes after a missed or declined call) are the
+manager's tests, on a fake hub: `go test -tags assistant_shard,assistant_inbox -run TestUrgent ./internal/assistant/`.
+
+What needs a real iPhone stays manual. On a phone paired with the hub, Settings › Notifications › Urgent Calls › Test
+Call rings it as an incoming call within a few seconds. With urgent calls off, a matter the assistant would have called
+about arrives as a P0 notification instead.
+
 ## Counting
 
 Every call is a work event (`urgent_call`, `urgent_call_skipped`, `urgent_call_ended`). North star interruptions get the category `urgent_call`, by why it rang; a matter counts once however often it rang, and the pushes after a missed or declined call are not counted again. Calls that did not ring are excluded as `call_skipped` by reason, and their P0 notification counts as a `notify_user` when a device took it; a test call is a `probe` (`north-star.md`). A review meeting's call counts too, with why `review` (an interruption the owner booked); one that did not ring is `call_skipped` as `quiet` or `busy`. The briefing's line names urgent calls only on a day one rang.

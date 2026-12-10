@@ -47,7 +47,7 @@ type Host interface {
 	NorthStarNoted()
 	// PendingIx is Service.pendingIx: the card that is still waiting for an answer (3 uses).
 	PendingIx(id string) (proto.Interaction, bool)
-	// PushResult is Service.pushResult (1 uses).
+	// PushResult is Service.pushResult, tagged with the urgent call's card source whatever ctx carries (1 uses).
 	PushResult(ctx context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error)
 	// RecordNotify is Service.recordNotify (1 uses).
 	RecordNotify(ctx context.Context, machine string, session string, missed string)

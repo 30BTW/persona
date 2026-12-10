@@ -42,6 +42,7 @@ type urgentcallHost struct {
 }
 
 var _ urgentcall.Host = urgentcallHost{}
+var _ urgentcall.CallRinger = (*BusHub)(nil) // Ringer's type assertion fails silently (nothing rings): checked here
 
 func (h urgentcallHost) CallCard(ctx context.Context) context.Context {
 	return withCard(ctx, cardUrgentCall)
@@ -59,9 +60,7 @@ func (h urgentcallHost) ExitRedacts(ctx context.Context, text string, sid string
 	return h.s.exitPolicy(ctx, text, sid, space).Redact
 }
 
-func (h urgentcallHost) JustMeNow(machine string, session string) bool {
-	return h.s.justMeNow(machine, session)
-}
+func (h urgentcallHost) JustMeNow(machine, sid string) bool { return h.s.justMeNow(machine, sid) }
 
 func (h urgentcallHost) MainConversation(ctx context.Context) (machine, conversation string) {
 	set := h.s.settings(ctx)
@@ -73,7 +72,7 @@ func (h urgentcallHost) NorthStarNoted() { h.s.northStarNoted() }
 func (h urgentcallHost) PendingIx(id string) (proto.Interaction, bool) { return h.s.pendingIx(id) }
 
 func (h urgentcallHost) PushResult(ctx context.Context, n Notification) (NotifyResult, error) {
-	return h.s.pushResult(ctx, n)
+	return h.s.pushResult(withCard(ctx, cardUrgentCall), n) // every push of a call carries its card source
 }
 
 func (h urgentcallHost) RecordNotify(ctx context.Context, machine string, session string, missed string) {
