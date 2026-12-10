@@ -139,6 +139,7 @@ var desktopPost=CFG.detachedDesktop&&window.__personaDesktopSandbox&&typeof wind
 var parentPost=P&&P!==window&&typeof P.postMessage==="function"?P.postMessage.bind(P):null;
 var pending=create(null);
 var seq=0;
+var committed=false;
 function postHost(msg){
   var env=create(null);
   var ks=keysOf(msg);
@@ -217,11 +218,17 @@ function morphEl(a,b){
   }
   if(a.nodeType===1){
     syncAttrs(a,b);
-    if(a.tagName==="INPUT"&&D.activeElement!==a){
-      if(b.hasAttribute("value")&&a.value!==b.value)a.value=b.value;
-      if(b.hasAttribute("checked")&&a.checked!==b.checked)a.checked=b.checked;
+    var active=D.activeElement;
+    var focused=active===a||(a.tagName==="OPTION"&&typeof a.closest==="function"&&a.closest("select")===active);
+    if(a.tagName==="INPUT"&&!focused){
+      if(a.type!=="file"&&a.value!==b.value)a.value=b.value;
+      if(a.checked!==b.checked)a.checked=b.checked;
+    }else if(a.tagName==="TEXTAREA"&&!focused){
+      if(a.value!==b.value)a.value=b.value;
+    }else if(a.tagName==="OPTION"&&!focused){
+      if(a.selected!==b.selected)a.selected=b.selected;
     }
-    morphKids(a,b);
+    if(!(a.tagName==="TEXTAREA"&&focused))morphKids(a,b);
   }
 }
 function morphKids(fromP,toP){
@@ -297,11 +304,14 @@ window.addEventListener("message",function(e){
       box.appendChild(tpl.content);
       morphKids(root,box);
     }
-    if(m.commit===true&&Array.isArray(m.scripts)){
-      for(var i=0;i<m.scripts.length;i++){
-        var sc=D.createElement("script");
-        sc.textContent=String(m.scripts[i]);
-        D.body.appendChild(sc);
+    if(m.commit===true&&!committed){
+      committed=true;
+      if(Array.isArray(m.scripts)){
+        for(var i=0;i<m.scripts.length;i++){
+          var sc=D.createElement("script");
+          sc.textContent=String(m.scripts[i]);
+          D.body.appendChild(sc);
+        }
       }
     }
     reportHeight();

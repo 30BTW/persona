@@ -17,49 +17,115 @@ export interface StreamingHtmlParts {
   hasOpenScript: boolean;
 }
 
+const JS_SCRIPT_TYPES: ReadonlySet<string> = new Set([
+  "",
+  "module",
+  "text/javascript",
+  "application/javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+  "text/javascript1.0",
+  "text/javascript1.1",
+  "text/javascript1.2",
+  "text/javascript1.3",
+  "text/javascript1.4",
+  "text/javascript1.5",
+  "text/jscript",
+  "text/livescript",
+  "text/x-ecmascript",
+  "text/x-javascript",
+  "application/x-ecmascript",
+  "application/x-javascript",
+]);
+
+function isExecutableScriptAttrs(attrs: string): boolean {
+  const match = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  if (!match) return true;
+  const rawType = (match[1] ?? match[2] ?? match[3] ?? "").trim().toLowerCase();
+  const essence = rawType.split(";")[0]?.trim() ?? "";
+  return JS_SCRIPT_TYPES.has(essence);
+}
+
+function findOpeningTagEnd(html: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function stripDocumentWrappers(chunk: string): string {
+  return chunk
+    .replace(/<!doctype[^>]*>/gi, "")
+    .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
+    .replace(/<meta\b[^>]*>/gi, "")
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, "");
+}
+
 /**
  * Splits a partial or complete HTML string into safe `<style>` blocks, static body markup,
- * and deferred `<script>` bodies. Any trailing unclosed `<script ...` tag is truncated out
- * of `bodyHtml` so half-generated JS never renders as text or throws syntax errors.
+ * and deferred executable `<script>` bodies. Complete non-JS `<script>` data blocks
+ * (such as `type="application/json"`) stay intact in `bodyHtml`; any trailing unclosed
+ * `<script` or `<style` tag is trimmed so half-generated code never renders as text.
  */
 export function extractStreamingHtmlParts(rawHtml: string): StreamingHtmlParts {
   const styles: string[] = [];
   const scripts: string[] = [];
   let hasOpenScript = false;
 
-  // Strip full <script ...>...</script> blocks and capture their bodies for deferred hydration.
-  let cleaned = rawHtml.replace(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi, (_match, body: string) => {
-    const trimmed = body.trim();
-    if (trimmed) scripts.push(trimmed);
-    return "";
-  });
+  const out: string[] = [];
+  const tagRe = /<(script|style)(?=[\s/>]|$)/gi;
+  let cursor = 0;
 
-  // If a <script tag is opened near the streaming tail without a closing </script>, drop the tail.
-  const openScriptIdx = cleaned.search(/<script\b/i);
-  if (openScriptIdx >= 0) {
-    hasOpenScript = true;
-    cleaned = cleaned.slice(0, openScriptIdx);
+  while (cursor < rawHtml.length) {
+    tagRe.lastIndex = cursor;
+    const openMatch = tagRe.exec(rawHtml);
+    if (!openMatch) {
+      out.push(stripDocumentWrappers(rawHtml.slice(cursor)));
+      break;
+    }
+    const tagStart = openMatch.index;
+    const tagName = openMatch[1].toLowerCase();
+    out.push(stripDocumentWrappers(rawHtml.slice(cursor, tagStart)));
+
+    const openEnd = findOpeningTagEnd(rawHtml, tagStart + openMatch[0].length);
+    if (openEnd < 0) {
+      if (tagName === "script") hasOpenScript = true;
+      break;
+    }
+
+    const closeRe = tagName === "script" ? /<\/script\s*>/gi : /<\/style\s*>/gi;
+    closeRe.lastIndex = openEnd + 1;
+    const closeMatch = closeRe.exec(rawHtml);
+    if (!closeMatch) {
+      if (tagName === "script") hasOpenScript = true;
+      break;
+    }
+
+    const attrs = rawHtml.slice(tagStart + openMatch[0].length, openEnd);
+    const body = rawHtml.slice(openEnd + 1, closeMatch.index);
+    const closeEnd = closeMatch.index + closeMatch[0].length;
+
+    if (tagName === "style") {
+      styles.push(body);
+    } else if (isExecutableScriptAttrs(attrs)) {
+      const trimmed = body.trim();
+      if (trimmed) scripts.push(trimmed);
+    } else {
+      out.push(rawHtml.slice(tagStart, closeEnd));
+    }
+
+    cursor = closeEnd;
   }
 
-  // Extract complete <style> blocks for incremental stylesheet updates.
-  cleaned = cleaned.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_match, css: string) => {
-    styles.push(css);
-    return "";
-  });
-  // Drop trailing unclosed <style ... tail while streaming.
-  const openStyleIdx = cleaned.search(/<style\b/i);
-  if (openStyleIdx >= 0) {
-    cleaned = cleaned.slice(0, openStyleIdx);
-  }
-
-  // Strip outer document wrappers if present so body markup diffs cleanly into the target root.
-  cleaned = cleaned
-    .replace(/<!doctype[^>]*>/gi, "")
-    .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
-    .replace(/<meta\b[^>]*>/gi, "")
-    .replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, "");
-
-  return { styles, bodyHtml: cleaned, scripts, hasOpenScript };
+  return { styles, bodyHtml: out.join(""), scripts, hasOpenScript };
 }
 
 function nodeKey(node: Node): string | null {
@@ -95,9 +161,15 @@ function syncAttributes(fromEl: Element, toEl: Element): void {
   }
 }
 
+function isFocusedFormControl(el: Element): boolean {
+  const active = el.ownerDocument?.activeElement;
+  if (!active) return false;
+  if (active === el) return true;
+  return el.tagName === "OPTION" && el.closest("select") === active;
+}
+
 function syncFormControlState(fromEl: Element, toEl: Element): void {
-  const doc = fromEl.ownerDocument;
-  const isFocused = Boolean(doc && doc.activeElement === fromEl);
+  const isFocused = isFocusedFormControl(fromEl);
   if (fromEl.tagName === "INPUT" && toEl.tagName === "INPUT") {
     const a = fromEl as HTMLInputElement;
     const b = toEl as HTMLInputElement;
@@ -112,7 +184,7 @@ function syncFormControlState(fromEl: Element, toEl: Element): void {
   } else if (fromEl.tagName === "OPTION" && toEl.tagName === "OPTION") {
     const a = fromEl as HTMLOptionElement;
     const b = toEl as HTMLOptionElement;
-    if (a.selected !== b.selected) a.selected = b.selected;
+    if (!isFocused && a.selected !== b.selected) a.selected = b.selected;
   }
 }
 
@@ -141,7 +213,9 @@ export function morphNode(fromNode: Node, toNode: Node): Node {
     const toEl = toNode as Element;
     syncAttributes(fromEl, toEl);
     syncFormControlState(fromEl, toEl);
-    morphChildren(fromEl, toEl);
+    if (!(fromEl.tagName === "TEXTAREA" && isFocusedFormControl(fromEl))) {
+      morphChildren(fromEl, toEl);
+    }
   }
   return fromNode;
 }
