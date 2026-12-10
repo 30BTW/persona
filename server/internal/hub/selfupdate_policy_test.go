@@ -243,7 +243,10 @@ func TestUpdateBusyRunnerCapabilityMatrix(t *testing.T) {
 							m.info.Capabilities = []string{capName}
 						}
 						setSessions(m, proto.Session{SessionID: "conversation", Status: proto.StatusWorking}, proto.Session{SessionID: "approval", State: proto.StateNeedsYou})
-						wantBusy := !(slots && !local && resident && (hosted || !auto))
+						// session_host_v1 exempts on any non-local machine; the legacy runner and the pre-existing
+						// conditions still need a resident node with an edge slot (and, without a hosting signal, Hub-only).
+						exempt := !local && (capName == nodeproto.SessionHost || slots && resident && (capName == nodeproto.NodeRunner || !auto))
+						wantBusy := !exempt
 						got := h.updateBusy()
 						if (len(got) > 0) != wantBusy {
 							t.Fatalf("cap=%q hosted=%v resident=%v local=%v slot=%v auto=%v busy=%+v", capName, hosted, resident, local, slots, auto, got)

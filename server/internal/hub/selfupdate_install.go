@@ -321,7 +321,9 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			fail(errUpdateAgain)
 			return
 		}
-		if !auto && time.Since(waitStarted) > u.manualIdle {
+		// One ceiling for automatic and manual updates: past it, give up this round with the busy notice instead of
+		// waiting forever. The next check tries again.
+		if time.Since(waitStarted) > u.manualIdle {
 			fail(errUpdateBusy)
 			return
 		}
@@ -655,15 +657,16 @@ func (h *Hub) updateBusy() []busyItem {
 	unwaited := h.unwaitedCards()
 	for _, m := range h.machinesNow() {
 		if m.snapshot().Deploying {
-			out = append(out, busyItem{MachineID: m.cfg.ID, Machine: m.name(), Title: su(h.userLang(), "busy_redeploying")})
+			out = append(out, busyItem{MachineID: m.cfg.ID, Machine: m.name(), Title: su(h.userLang(), "busy_redeploying"), Code: busyMachineRedeploying})
 		}
 		m.mu.Lock()
 		resident := m.info.NodeUpdate // advertised only by a resident supervisor
-		// Runner-hosted conversations outlive a node restart: the legacy node_runner_v1 capability marks the
-		// opt-in runner hosting of older nodes, and session_host_v1 marks the unconditional session host of
-		// current nodes. Both must keep these sessions out of the Hub self-update busy list.
-		runnerHosted := m.info.Protocol > 0 && (slices.Contains(m.info.Capabilities, nodeproto.NodeRunner) ||
-			slices.Contains(m.info.Capabilities, nodeproto.SessionHost))
+		// Sessions hosted by the node's session host (session_host_v1) outlive a Hub restart whatever else the node
+		// advertises: the host is unconditional in current nodes, and node_update only says whether the node can
+		// update itself right now, which says nothing about the sessions. Requiring it kept such sessions "busy" for
+		// hours (the node could not self-update). The legacy node_runner_v1 opt-in keeps its original conditions.
+		sessionHost := m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.SessionHost)
+		legacyRunner := m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.NodeRunner)
 		m.mu.Unlock()
 		// Only read, and no copies of them: the manager stamp is not read here. The archived rows told apart
 		// (Machine.archived) as well, as when they were in the list.
@@ -674,7 +677,7 @@ func (h *Hub) updateBusy() []busyItem {
 				// Terminal-host sessions outlive the node transport: herdr's and the Herdr App's panes, and Orca's
 				// terminals and chats, belong to that app's own process. Unknown hosts and direct assistant
 				// processes still wait: an ephemeral SSH node may own them.
-				if h.slot != nil && resident && runnerHosted && m.cfg.Kind != "local" {
+				if m.cfg.Kind != "local" && (sessionHost || h.slot != nil && resident && legacyRunner) {
 					continue
 				}
 				if h.slot != nil && !h.upd.nodesEnabled() && m.cfg.Kind != "local" &&
@@ -684,7 +687,11 @@ func (h *Hub) updateBusy() []busyItem {
 				// On a turn, not working on in the background (#2228): a server an agent left running would hold the
 				// update back for as long as it runs, and the restart does not stop it.
 				if s.Status == proto.StatusWorking || s.State == proto.StateNeedsYou && !waitsOnlyUnwaited(s, unwaited[[2]string{m.cfg.ID, s.SessionID}]) {
-					out = append(out, busyItem{MachineID: m.cfg.ID, Machine: m.name(), SessionID: s.SessionID, Title: agentTitle(*s)})
+					code := busyConversationNeedsYou
+					if s.Status == proto.StatusWorking {
+						code = busyConversationTurn
+					}
+					out = append(out, busyItem{MachineID: m.cfg.ID, Machine: m.name(), SessionID: s.SessionID, Title: agentTitle(*s), Code: code})
 				}
 			}
 		}
