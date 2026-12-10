@@ -33,13 +33,19 @@ func (m *Machine) blockedCodexDirs(ctx context.Context) []string {
 	return out
 }
 
-// blockedCodexDirsParam is node.configure's codex_dirs_blocked: always a JSON array ([] when empty, never null), so
-// lifting the last pattern clears the blocklist on the node.
+// blockedCodexDirsParam is node.configure's codex_dirs_blocked: [] when none are blocked (clears the node's
+// blocklist when lifting the last pattern), nil (null on the wire) when the store read failed (the node keeps its
+// persisted blocklist).
 func (m *Machine) blockedCodexDirsParam(ctx context.Context) []string {
-	if out := m.blockedCodexDirs(ctx); out != nil {
-		return out
+	out, err := m.readBlockedCodexDirs(ctx)
+	if err != nil {
+		m.d.logf("[%s] blocked codex dirs for the node: %v (the node keeps its blocked directories)", m.cfg.ID, err)
+		return nil
 	}
-	return []string{}
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // readBlockedCodexDirs is blockedCodexDirs with the read error.
@@ -83,7 +89,11 @@ func (m *Machine) reconfigureCodexDirs(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := m.call(ctx, "node.configure", map[string]any{"codex_dirs_blocked": m.blockedCodexDirsParam(ctx)}, nil); err != nil {
+	blocked := m.blockedCodexDirsParam(ctx)
+	if blocked == nil {
+		return
+	}
+	if err := m.call(ctx, "node.configure", map[string]any{"codex_dirs_blocked": blocked}, nil); err != nil {
 		m.d.logf("[%s] configure codex dirs: %v", m.cfg.ID, err)
 	}
 }

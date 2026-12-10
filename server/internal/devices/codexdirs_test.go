@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -245,5 +246,57 @@ func TestCodexDirsOffline(t *testing.T) {
 	}
 	if last, _ := f.lastConfigure(); string(last["codex_dirs_blocked"]) != `["~/multica_workspaces_*/**/codex-home"]` {
 		t.Fatalf("configure on connect: %s", last["codex_dirs_blocked"])
+	}
+}
+
+type failingBlockedCodexStore struct {
+	dirsStore
+	fail *bool
+}
+
+func (s failingBlockedCodexStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if *s.fail && strings.HasPrefix(key, "codex_dirs_blocked/") {
+		return false, errors.New("database away")
+	}
+	return s.dirsStore.Setting(ctx, key, out)
+}
+
+func TestBlockedCodexDirsReadFailureKeepsTheNodesBlocks(t *testing.T) {
+	st, m, _ := codexDirsHub(t)
+	fail := true
+	m.d.opts.Store = failingBlockedCodexStore{dirsStore{st}, &fail}
+	f := connectCodexDirsNode(t, m)
+	f.mu.Lock()
+	f.blocked = []string{"~/.codex-work"}
+	f.mu.Unlock()
+	ctx := context.Background()
+	if err := m.configureNode(ctx, m.peer, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	last, count := f.lastConfigure()
+	f.mu.Lock()
+	blocked := slices.Clone(f.blocked)
+	f.mu.Unlock()
+	if string(last["codex_dirs_blocked"]) != "null" || !slices.Equal(blocked, []string{"~/.codex-work"}) {
+		t.Fatalf("configureNode on failed read sent codex_dirs_blocked=%s blocked=%v, want null and preserved blocklist", last["codex_dirs_blocked"], blocked)
+	}
+	m.reconfigureCodexDirs(ctx)
+	_, afterReconf := f.lastConfigure()
+	f.mu.Lock()
+	blocked = slices.Clone(f.blocked)
+	f.mu.Unlock()
+	if afterReconf != count || !slices.Equal(blocked, []string{"~/.codex-work"}) {
+		t.Fatalf("reconfigureCodexDirs on failed read sent %d->%d configures blocked=%v, want no extra configure and preserved blocklist", count, afterReconf, blocked)
+	}
+	fail = false
+	if err := m.configureNode(ctx, m.peer, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	last, _ = f.lastConfigure()
+	f.mu.Lock()
+	blocked = slices.Clone(f.blocked)
+	f.mu.Unlock()
+	if string(last["codex_dirs_blocked"]) != "[]" || len(blocked) != 0 {
+		t.Fatalf("configureNode on successful empty read sent codex_dirs_blocked=%s blocked=%v, want [] and cleared blocklist", last["codex_dirs_blocked"], blocked)
 	}
 }

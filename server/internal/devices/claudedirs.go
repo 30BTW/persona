@@ -30,13 +30,19 @@ func (m *Machine) blockedClaudeDirs(ctx context.Context) []string {
 	return out
 }
 
-// blockedClaudeDirsParam is node.configure's claude_dirs_blocked: never null, which the node reads as "leave the
-// patterns as they are", so lifting the last pattern would leave its directory blocked there.
+// blockedClaudeDirsParam is node.configure's claude_dirs_blocked: [] when none are blocked (clears the node's
+// patterns when lifting the last one), nil (null on the wire) when the store read failed (the node keeps its
+// persisted patterns).
 func (m *Machine) blockedClaudeDirsParam(ctx context.Context) []string {
-	if out := m.blockedClaudeDirs(ctx); out != nil {
-		return out
+	out, err := m.readBlockedClaudeDirs(ctx)
+	if err != nil {
+		m.d.logf("[%s] blocked claude dirs for the node: %v (the node keeps its blocked directories)", m.cfg.ID, err)
+		return nil
 	}
-	return []string{}
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // readBlockedClaudeDirs is blockedClaudeDirs with the read error, for the writers that must not act on a list they
