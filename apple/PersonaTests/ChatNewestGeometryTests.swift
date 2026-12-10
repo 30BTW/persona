@@ -29,6 +29,15 @@ import UIKit
         #expect(list.contentOffset == before)
     }
 
+    @Test func anExistingNewestEdgeCanBeRestoredAfterUIKitMoves() {
+        let (pin, list) = fixture(offset: -10)
+        list.contentOffset = CGPoint(x: 12, y: 58)
+        #expect(pin.measuredNewestGap == 68)
+        #expect(pin.restoreNewestEdge())
+        #expect(list.contentOffset == CGPoint(x: 12, y: -10))
+        #expect(pin.measuredNewestGap == 0)
+    }
+
     @Test func anInterruptedJumpDoesNotInventNearOrFollowing() throws {
         let (pin, list) = fixture(offset: 400)
         var follow = ChatFollow()

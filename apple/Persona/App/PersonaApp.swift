@@ -8,10 +8,26 @@ struct PersonaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
+    #if DEBUG
+    private static let streamScrollScenario = UserDefaults.standard.string(forKey: "streamScrollFixture")
+        .flatMap(StreamScrollFixture.Scenario.init(rawValue:))
+    #endif
+
+    @ViewBuilder private var appRoot: some View {
+        #if DEBUG
+        if let scenario = Self.streamScrollScenario {
+            StreamScrollFixture.Launch(scenario: scenario)
+        } else {
+            RootView()
+        }
+        #else
+        RootView()
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            appRoot
                 #if os(iOS)
                 .personaCallCover() // the call to Persona's page and the bar back to it (#9290, CallScreen.swift)
                 .urgentCallCover() // an answered urgent call's page, over everything (UrgentCallView.swift)

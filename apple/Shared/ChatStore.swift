@@ -450,7 +450,7 @@ final class ChatStore {
     /// The stream of `liveText` is over (a clear came) and it only waits for its transcript line: drawn whole at once,
     /// no longer revealed a few characters a frame (`StreamReveal`, #6651).
     private(set) var liveDone = false
-    /// Bumped each time `liveText` is set: a clear's fallback (`clearLive`) does nothing once anything else set it.
+    /// A clear's fallback is tied to this revision. A new delta invalidates it even if the displayed words stay the same.
     @ObservationIgnored private var liveStamp = 0
     /// The newest line when the live text began: its copy is written after it, so lines up to this one are not.
     @ObservationIgnored private var liveSince = 0
@@ -466,8 +466,7 @@ final class ChatStore {
     /// Where the latest page from the end begins (line, block): what is before it came with older pages, which an
     /// agent's live text is never checked against. Nil: all of it (a cached chat, an older hub's batches).
     @ObservationIgnored private var newestFrom: (Int, Int)?
-    /// The streamed message is in the items, its row not yet in `rows`: the live copy stays until the rebuild publishes
-    /// the row (`endLive`).
+    /// The accepted transcript item whose row will replace the live copy when the rebuild publishes it.
     @ObservationIgnored private var liveEnds: String?
     var screenStatus: SessionStatus = .unknown
     var screenUpdatedAt: Date?
@@ -1315,30 +1314,36 @@ final class ChatStore {
         return true
     }
 
-    /// The streamed message `text` landed in the items: its live copy goes when its row comes. The rows are rebuilt off
-    /// the main thread and published a pass later; cleared at once, the reply was gone for a frame, the chat ending
-    /// at the message before it, then back (2026-11-04: 「流式输出的时候，滚动就不稳定了」).
-    func endLive(_ text: String) {
-        guard rebuildScheduled else { showLive(""); return }
-        liveEnds = text
+    /// Once the accepted item is ready to draw, its row takes over from the live copy in the same publication.
+    private func endLive(_ item: Item) {
+        guard hasLiveText else { return }
+        if rebuildScheduled { liveEnds = item.id }
+        else if Self.isLiveCopy(item, of: liveText, after: liveSince) { showLive("") }
     }
 
     /// The streamed text as a delta gave it ("": cleared).
     func showLive(_ text: String) {
-        let hasText = !text.isEmpty
-        if !hasLiveText, hasText { liveSince = items.last?.seq ?? 0 }
-        liveText = text
-        if hasLiveText != hasText { hasLiveText = hasText }
+        setLiveText(text)
         if liveDone { liveDone = false }
         liveStamp += 1
+    }
+
+    /// Reconciliation can change the unlanded suffix of a cleared Agent reply without restarting its stream.
+    private func setLiveText(_ text: String) {
+        let hasText = !text.isEmpty
+        if !hasLiveText, hasText { liveSince = items.last?.seq ?? 0 }
+        if liveText != text { liveText = text }
+        if hasLiveText != hasText { hasLiveText = hasText }
     }
 
     /// A batch was taken in (`apply`): if it holds the streamed message (`pending`: a newer text kept back to draw), its
     /// live copy goes once its row comes (`endLive`). True when it did: what was kept back is stale now.
     func landed(_ new: [Item], pending: String?) -> Bool {
         let live = pending ?? liveText
-        guard new.contains(where: { Self.isLiveCopy($0, of: live, after: liveSince) }) else { return false }
-        endLive(live)
+        guard let candidate = new.last(where: { ids.contains($0.id) && Self.isLiveCopy($0, of: live, after: liveSince) }),
+              let accepted = items.last(where: { $0.id == candidate.id }),
+              Self.isLiveCopy(accepted, of: live, after: liveSince) else { return false }
+        endLive(accepted)
         return true
     }
 
@@ -1355,12 +1360,16 @@ final class ChatStore {
     /// the turn (the user's message that began it) and at most `window` items: a turn of fifteen tool calls puts the
     /// words before them thirty lines back.
     nonisolated static func holdsLive(_ items: [Item], _ live: String, after since: Int = 0, window: Int = 400) -> Bool {
+        liveCopy(in: items, of: live, after: since, window: window) != nil
+    }
+
+    nonisolated private static func liveCopy(in items: [Item], of live: String, after since: Int, window: Int = 400) -> Item? {
         for item in items.reversed().prefix(window) {
-            if item.seq <= since { return false }
-            if isLiveCopy(item, of: live, after: since) { return true }
-            if item.role == "user", item.kind == .text, item.queued != true { return false }
+            if item.seq <= since { break }
+            if isLiveCopy(item, of: live, after: since) { return item }
+            if item.role == "user", item.kind == .text, item.queued != true { break }
         }
-        return false
+        return nil
     }
 
     /// A subscription's backlog is in (a new subscription, one made again after the page was hidden, a reconnect that
@@ -1378,17 +1387,20 @@ final class ChatStore {
     /// did, the chat ending at the message before it. The live copy stays until the item comes (`endLive`), 5 s at most
     /// (a turn cut off before its message was written).
     func clearLive(newest text: String?) {
-        if let text, !text.isEmpty, text.hasPrefix(liveText) { showLive(text) }
-        let shown = liveText
-        guard !shown.isEmpty else { return }
+        if let text, !text.isEmpty, text.hasPrefix(liveText) { setLiveText(text) }
+        guard hasLiveText else { return }
+        holdLiveUntilItem()
+        if let copy = Self.liveCopy(in: items, of: liveText, after: liveSince) { endLive(copy) }
+    }
+
+    private func holdLiveUntilItem() {
+        guard !liveDone else { return }
         liveDone = true
-        if Self.holdsLive(items, shown, after: liveSince) { return endLive(shown) }
         let stamp = liveStamp
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            // Anything set since (a new delta, even the same text sent again after a backlog) keeps it.
-            guard let self, self.liveStamp == stamp, self.liveText == shown else { return }
-            self.showLive("")
+            guard let self, self.liveStamp == stamp else { return }
+            self.dropLive()
         }
     }
 
@@ -1399,7 +1411,7 @@ final class ChatStore {
     /// pacer kept back).
     func streamed(_ text: String, agents: Bool, newest: String? = nil) {
         if agents {
-            agentStreamed(text)
+            agentStreamed(text, newest: newest)
         } else if text.isEmpty {
             clearLive(newest: newest)
         } else if liveText.isEmpty, Self.holdsLive(items, text) {
@@ -1412,10 +1424,19 @@ final class ChatStore {
     }
 
     /// An agent's delta as the pacer lets it through (docs/integrations/claude-integration.md "Live replies
-    /// (MessageDisplay)"): its message as Claude shows it, less what the node's transcript had; "" once the transcript has
-    /// it or its turn ended. What the newest items hold of it is taken off too (`LiveText.unlandedLive`).
-    func agentStreamed(_ text: String) {
+    /// (MessageDisplay)"): its message as Claude shows it, less what the node's transcript had. A clear may arrive
+    /// before the answer item, so finish revealing and keep the unlanded text until the corresponding rows publish.
+    private func agentStreamed(_ text: String, newest: String?) {
         if !liveIsAgents { liveIsAgents = true }
+        if text.isEmpty {
+            if let newest, !newest.isEmpty { agentLive = newest }
+            if !agentLive.isEmpty { showAgentLive(ending: true) }
+            return
+        }
+        if liveDone {
+            liveDone = false
+            liveStamp += 1
+        }
         agentLive = text
         showAgentLive()
     }
@@ -1434,17 +1455,30 @@ final class ChatStore {
         showLive("")
         agentLive = ""
         agentLiveDue = false
+        liveEnds = nil
     }
 
-    private func showAgentLive() {
-        guard !rebuildScheduled else { agentLiveDue = true; return } // with the rows it waits for
-        let want = agentLiveShown()
-        if want != liveText { showLive(want) }
+    private func showAgentLive(ending: Bool = false) {
+        if rebuildScheduled {
+            // Match the delta against the items only once their rows can take over.
+            if ending { holdLiveUntilItem() }
+            agentLiveDue = true
+        } else {
+            publishAgentLive(ending: ending)
+        }
     }
 
-    /// What of the agent's live message to draw: what the newest items do not hold.
-    private func agentLiveShown() -> String {
-        agentLive.isEmpty ? "" : LiveText.unlandedLive(agentLive, liveTail())
+    private func publishAgentLive(ending: Bool = false) {
+        let want = agentLive.isEmpty ? "" : LiveText.unlandedLive(agentLive, liveTail())
+        if ending || liveDone {
+            if want.isEmpty { dropLive() }
+            else {
+                setLiveText(want)
+                holdLiveUntilItem()
+            }
+        } else if want != liveText {
+            showLive(want)
+        }
     }
 
     /// The items an agent's live text is checked against: the newest ones, from the latest exchange's opening on (the
@@ -1490,13 +1524,14 @@ final class ChatStore {
                 // meanwhile stays).
                 if let ended = self.liveEnds {
                     self.liveEnds = nil
-                    if ended.hasPrefix(self.liveText) { self.showLive("") }
+                    if let item = items.last(where: { $0.id == ended }), Self.isLiveCopy(item, of: self.liveText, after: self.liveSince) {
+                        self.showLive("")
+                    }
                 }
                 // An agent's live text that waited for these rows (`showAgentLive`): in the same pass.
                 if self.agentLiveDue {
                     self.agentLiveDue = false
-                    let want = self.agentLiveShown()
-                    if want != self.liveText { self.showLive(want) }
+                    self.publishAgentLive()
                 }
                 // No item changed since the snapshot (same revision): these blocks hold everything loaded so far.
                 if self.backlogBuilt != self.loadedOnce { self.backlogBuilt = self.loadedOnce }

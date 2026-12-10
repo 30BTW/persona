@@ -24,6 +24,16 @@ import SwiftUI
         guard let list else { return nil }
         return list.contentOffset.y + list.adjustedContentInset.top
     }
+
+    /// Reasserts an already requested edge using the current UIKit offset, which may differ from SwiftUI's last report.
+    func restoreNewestEdge() -> Bool {
+        guard let list else { return false }
+        let newest = ChatJumpRun.newest(list)
+        if abs(list.contentOffset.y - newest) > 0.5 {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: newest), animated: false)
+        }
+        return true
+    }
     /// Set by the chat: forget the position it last asked its list for. At the newest that is the newest end, and the
     /// list went back to it for a frame when a work line's steps arrived.
     var letGo: () -> Void = {}
@@ -624,7 +634,7 @@ struct DrawnProbe: UIViewRepresentable {
 #endif
 
 /// Calls `tick` with the time of each display frame until it returns false, or `stop()` (`ChatPin`'s glide).
-private final class FrameTicker: NSObject {
+final class FrameTicker: NSObject {
     private var link: CADisplayLink?
     private let tick: (CFTimeInterval) -> Bool
 

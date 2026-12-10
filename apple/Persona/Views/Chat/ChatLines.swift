@@ -1305,10 +1305,11 @@ extension ChatLines {
     static func stackRows(
         lines: [ChatLine],
         placed: (before: [String: [PendingMessage]], rest: [PendingMessage]),
-        kept: [UndeliveredMessage]
+        kept: [UndeliveredMessage],
+        leading: [ChatStackRow] = []
     ) -> [ChatStackRow] {
-        var out: [ChatStackRow] = []
-        out.reserveCapacity(placed.rest.count + kept.count + lines.count)
+        var out = leading
+        out.reserveCapacity(leading.count + placed.rest.count + kept.count + lines.count)
         for msg in placed.rest.reversed() {
             out.append(.pending(msg))
         }
@@ -1335,7 +1336,7 @@ extension ChatLines {
         let previous = rows[newestIndex - 1]
         switch previous {
         case .pending, .undelivered: return previous.id
-        case .line: return nil
+        case .live, .sendFeedback, .startingTurn, .line: return nil
         }
     }
 
@@ -1475,12 +1476,18 @@ extension ChatLines {
 /// scroll-target IDs avoids sibling-`ForEach` index shifts, nested empty `ForEach` containers, and UUID-vs-String
 /// identity mismatches under `.scrollTargetLayout()`.
 enum ChatStackRow: Identifiable {
+    case live
+    case sendFeedback(ChatSendFeedback.Phase)
+    case startingTurn
     case pending(PendingMessage)
     case undelivered(UndeliveredMessage)
     case line(ChatLine)
 
     var id: String {
         switch self {
+        case .live: "live"
+        case .sendFeedback: "send-feedback"
+        case .startingTurn: "starting-turn"
         case .pending(let msg): msg.id.uuidString
         case .undelivered(let m): "undelivered-" + m.id
         case .line(let line): line.id
@@ -1492,6 +1499,8 @@ enum ChatStackRow: Identifiable {
     /// false-positives.
     func expectsVisibleBox(assistantStyle: Bool) -> Bool {
         switch self {
+        case .live, .sendFeedback, .startingTurn:
+            return false
         case .pending, .undelivered:
             return true
         case .line(let line):
