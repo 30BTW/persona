@@ -375,6 +375,12 @@ func TestBuildMeetingCardListenOnly(t *testing.T) {
 		if !strings.Contains(j, want) || strings.Contains(j, "meeting_attendance") {
 			t.Fatalf("lang=%s refused card wants %q and no switch: %s", lang, want, j)
 		}
+		outdated := base
+		outdated.SpeakUnavailable = recordingwire.SpeakVoiceOutdated
+		if j := BuildMeetingCard(lang, outdated).JSON(); !strings.Contains(j, i18n.T(lang, "botcard-meeting.listen_only_voice_outdated")) ||
+			strings.Contains(j, "meeting_attendance") {
+			t.Fatalf("lang=%s card for an outdated voice extension lacks its line or shows the switch: %s", lang, j)
+		}
 		unknown := base
 		unknown.SpeakUnavailable = "something_new"
 		if j := BuildMeetingCard(lang, unknown).JSON(); !strings.Contains(j, i18n.T(lang, "botcard-meeting.listen_only")) {

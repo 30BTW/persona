@@ -112,6 +112,7 @@ func (s *Recordings) meetingConversationRoutes() {
 			writeMeetingError(w, err)
 			return
 		}
+		s.meetingKick(string(rec.ID)) // the room is told its new role (roomRole)
 		canSpeak, why := false, recordingwire.SpeakUnavailable("")
 		if run := s.hubRunOf(string(rec.ID)); run != nil {
 			canSpeak, why = run.speakState()

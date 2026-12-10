@@ -107,6 +107,7 @@
   "attendance_participant": "参会模式 · 叫到 Persona 或问到相关内容时，可直接语音回答。",
   "attendance_listener": "旁听模式 · Persona 仅记录会议内容，不会开口发言。",
   "attendance_unavailable_realtime_refused": "只能旁听 · 飞书没有为这场会议开放实时音频，Persona 只能旁听，字幕和纪要照常记录。",
+  "attendance_unavailable_voice_outdated": "只能旁听 · 实时语音需要更新后，Persona 才能在会议中发言，字幕和纪要照常记录。",
   "attendance_unavailable": "只能旁听 · Persona 暂时不能在这场会议中发言，字幕和纪要照常记录。",
   "attendance_failed": "切换参会/旁听失败：{error}",
   "conversation_title": "会议对话",

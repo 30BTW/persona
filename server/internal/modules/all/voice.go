@@ -20,6 +20,7 @@ func init() {
 		func(ctx context.Context, _ string) error { return voice.Run(ctx) })
 	builtinext.ProvideVoice(voice.Module{}.Info().ID, builtinext.Voice{
 		TranscriptionContribution: voice.TranscriptionContribution,
+		PackageVersion:            voice.OfficialPackageVersion(),
 		GatewayProvider: func(config json.RawMessage, name, key string) (json.RawMessage, bool) {
 			prov, ok := voice.GatewayProviderFromConfig(config, name, key)
 			if !ok {

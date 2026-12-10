@@ -547,8 +547,11 @@ func addMeetingAttendanceControl(card *Card, lang i18n.Lang, data larkmeetingwir
 // meetingListenOnlyNote is the live card's line for a meeting Persona can only listen to, for reason why (a reason
 // this build does not know reads as the plain listen-only line).
 func meetingListenOnlyNote(lang i18n.Lang, why recordingwire.SpeakUnavailable) string {
-	if why == recordingwire.SpeakRealtimeRefused {
+	switch why {
+	case recordingwire.SpeakRealtimeRefused:
 		return i18n.T(lang, "botcard-meeting.listen_only_realtime_refused")
+	case recordingwire.SpeakVoiceOutdated:
+		return i18n.T(lang, "botcard-meeting.listen_only_voice_outdated")
 	}
 	return i18n.T(lang, "botcard-meeting.listen_only")
 }

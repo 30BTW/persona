@@ -106,6 +106,7 @@ type Service struct {
 	audioRetry         time.Duration
 	realtimeGrace      time.Duration
 	realtimeRefused    []time.Duration
+	voiceOutdated      []time.Duration
 	voiceRetry         time.Duration
 	voiceRoomPoll      time.Duration
 	now                func() time.Time
@@ -132,6 +133,7 @@ func NewService(host Host) *Service {
 		audioRetry:         audioRetryBaseDelay,
 		realtimeGrace:      defaultRealtimeJoinGrace,
 		realtimeRefused:    defaultRealtimeRefusedDelays,
+		voiceOutdated:      defaultVoiceOutdatedDelays,
 		now:                time.Now,
 	}
 	if host != nil {
@@ -287,6 +289,29 @@ func (s *Service) realtimeRefusedDelay(n int) time.Duration {
 	s.mu.Unlock()
 	if len(delays) == 0 {
 		delays = defaultRealtimeRefusedDelays
+	}
+	return delays[min(max(n, 0), len(delays)-1)]
+}
+
+// SetVoiceOutdatedDelays overrides, for tests, the waits before asking an outdated voice extension again (the last
+// repeats). Empty keeps the current values.
+func (s *Service) SetVoiceOutdatedDelays(delays ...time.Duration) {
+	if s == nil || len(delays) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.voiceOutdated = slices.Clone(delays)
+}
+
+// voiceOutdatedDelay is the wait before the next voice call after n earlier answers in a row without continuous
+// meeting mode (n from 0), capped at the last.
+func (s *Service) voiceOutdatedDelay(n int) time.Duration {
+	s.mu.Lock()
+	delays := s.voiceOutdated
+	s.mu.Unlock()
+	if len(delays) == 0 {
+		delays = defaultVoiceOutdatedDelays
 	}
 	return delays[min(max(n, 0), len(delays)-1)]
 }

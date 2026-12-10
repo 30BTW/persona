@@ -42,6 +42,7 @@
   "switch_to_listener": "Switch to Listener",
   "switch_to_participant": "Switch to Participant",
   "listen_only_realtime_refused": "Mode: Listener only. Feishu didn't open live audio for this meeting, so Persona can only listen. Captions and minutes continue as usual.",
+  "listen_only_voice_outdated": "Mode: Listener only. Realtime voice needs an update before Persona can speak in meetings. Captions and minutes continue as usual.",
   "listen_only": "Mode: Listener only. Persona can't speak in this meeting right now. Captions and minutes continue as usual.",
   "toast_participant": "Switched to Participant. Persona may now answer by voice.",
   "toast_listener": "Switched to Listener. Persona will stay silent.",

@@ -68,6 +68,12 @@ func (a larkMeetingHost) DialVoice(ctx context.Context) (botport.MeetingVoiceCon
 	return &wsMeetingAudioConn{conn: conn, done: done}, nil
 }
 
+// VoiceFeatures is the voice extension's GET /info features (Manager.VoiceFeatures): the meeting bot reads them before
+// it dials a continuous meeting call (#28665).
+func (a larkMeetingHost) VoiceFeatures(ctx context.Context) ([]string, error) {
+	return a.h.VoiceFeatures(ctx)
+}
+
 type wsMeetingAudioConn struct {
 	conn *websocket.Conn
 	done func()

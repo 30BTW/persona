@@ -179,6 +179,11 @@ type hubExtension struct {
 	status    string       // when proc is nil
 	err       string
 
+	// standIn: its program is the built-in voice standing in for an outdated official voice package (voice_standin.go),
+	// decided when the program was started; it runs outside any sandbox and is restarted as the built-in is. Atomic:
+	// the voice upstreams' restart check reads it while a start may be setting it.
+	standIn atomic.Bool
+
 	// gateCommands are the commands of its assistant gates (the gate files' command), read when it starts, for an enabled
 	// extension without a problem whether or not it runs a program (the ones assistantGates reads): which writes the
 	// node's gate proxy reports (lark.sent) are its own (sent_recall_gate.go).
@@ -768,16 +773,17 @@ func (ps *extensions) changed(c extension.Change) {
 	p, hp := ps.applyRuntime(ctx, c.ID, rollbackFrom)
 	ps.notifyAssistantGateChange(ctx, c, p, hp)
 	ps.notifyModelChannelsLifecycle(ctx, c, p, hp)
-	if ps.voiceID != "" && c.ID != ps.voiceID {
+	if vid := ps.voiceUpstreamsID(); vid != "" && c.ID != vid {
 		next, nextVolc := string(ps.voiceGatewaySpec(ctx)), string(ps.voiceVolcSpec(ctx, true))
 		ps.mu.Lock()
 		changedGW := next != ps.voiceGatewaySent || nextVolc != ps.voiceVolcSent
 		ps.mu.Unlock()
 		if changedGW {
-			// Only the built-in is given the gateway's and Volcengine's upstreams (voiceSpec): a package that took its id
-			// is not restarted, which would drop its calls.
-			if vp := ps.reg.Get(ps.voiceID); vp != nil && vp.Record.Enabled && ps.isVoice(vp) {
-				ps.apply(ctx, ps.voiceID)
+			// Only the built-in is given the gateway's and Volcengine's upstreams (voiceSpec), also where it stands in
+			// for an outdated package (voice_standin.go): a package running its own program is not restarted, which
+			// would drop its calls.
+			if vp := ps.reg.Get(vid); vp != nil && vp.Record.Enabled && (ps.isVoice(vp) || ps.voiceStandingIn(vid)) {
+				ps.apply(ctx, vid)
 			}
 		}
 	}
@@ -1190,7 +1196,9 @@ func (ps *extensions) spec(ctx context.Context, p *extension.Extension, hp *hubE
 	s, err := ps.specOf(ctx, p, hp)
 	if err == nil {
 		ps.applyResourcePolicy(p, &s)
-		err = ps.confine(ctx, p, hp, &s) // its sandbox and the egress proxy (extension_sandbox.go)
+		if !hp.standIn.Load() { // the built-in standing in was chosen on the sandbox state read then (voiceStandIn)
+			err = ps.confine(ctx, p, hp, &s) // its sandbox and the egress proxy (extension_sandbox.go)
+		}
 	}
 	// The HTTP socket the manager hands out, where confine left it; the program binds it itself. One that serves only
 	// HTTP has nothing to run without it. One that speaks the protocol still starts and its log says why its HTTP side
@@ -1213,6 +1221,11 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			p, settingsEpoch = snapshot, &epoch
 		}
 	}
+	standIn := false
+	if q := ps.voiceStandIn(ctx, p); q != nil { // an outdated official voice package: the built-in in its slot (voice_standin.go)
+		p, standIn = q, true
+	}
+	hp.standIn.Store(standIn)
 	m := p.Manifest
 	id := p.Record.ID
 	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf()}
@@ -1337,7 +1350,8 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			"PERSONA_PLUGIN_CONFIG=" + string(ps.reg.Config(p))}
 		s.Env = append(s.Env, managerEnv...)
 		// Its command-line programs (manifest.tools, installed with this version) first on PATH, for it and what it runs.
-		if len(ps.reg.Tools(id, p.Record.Version)) > 0 {
+		// Not for the built-in voice standing in for a package (voice_standin.go): it holds the hub's own credential.
+		if p.Record.Source != extension.SourceBuiltin && len(ps.reg.Tools(id, p.Record.Version)) > 0 {
 			s.Env = append(s.Env, "PATH="+ps.reg.ToolPath(id, p.Record.Version, os.Getenv("PATH")))
 		}
 		for k, v := range rt.Env {
@@ -1368,7 +1382,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			b, _ := json.Marshal(secrets)
 			s.Env = append(s.Env, "PERSONA_PLUGIN_CONFIG="+string(ps.reg.Config(p)), "PERSONA_PLUGIN_SECRETS="+string(b))
 		}
-		ps.voiceSpec(p, &s) // what the hub.json entry it took over had (voice_extension.go)
+		ps.voiceSpec(p, &s, standIn) // what the hub.json entry it took over had (voice_extension.go)
 	}
 	s.Init = func(ctx context.Context) (extension.InitializeParams, error) {
 		secrets, err := ps.programSecrets(ctx, id)

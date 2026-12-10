@@ -30,6 +30,9 @@ ci_run 'CLAUDE.md size' 60 python3 scripts/ci/claude_md_size_ratchet.py
 # may only go, never come: a new one fails (docs/operations/testing.md "Count ratchets", #15397). No Go needed.
 ci_run 'Migration enum and JSON checks' 60 python3 scripts/ci/migration_enum_check.py
 ci_run 'Prompt language migration' 60 python3 scripts/ci/prompt_language_ratchet.py
+# A change to the voice module's code raises the official voice package version it records (#28665); with no
+# CI_BASE_SHA there is nothing to compare and it passes.
+ci_run 'Voice package record' 60 python3 scripts/ci/voice_package_record.py
 # Weak types in the contract packages and the hub's handlers may stay or fall, never rise, and with a base no
 # exception may add room (docs/operations/testing.md "Count ratchets", #15397). Needs Go: the hosted runner's go fetches
 # the toolchain server/go.mod names; without go the step fails, it is never skipped.

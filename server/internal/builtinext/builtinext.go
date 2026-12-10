@@ -102,6 +102,9 @@ func VolcSpeech(s moduleswitch.Set) (Volc, bool) { return volc.Get(s) }
 type Voice struct {
 	// TranscriptionContribution is the id of its transcription contribution.
 	TranscriptionContribution string
+	// PackageVersion is the version of the official voice package that carries this build's voice code (#28665): an
+	// installed official package of a lower version runs older code, and the host runs this built-in in its place.
+	PackageVersion string
 	// GatewayProvider is the upstream a quota gateway extension's settings give the extension (config, its name and
 	// API key), serialized as the extension reads PERSONA_VOICE_GATEWAY_CONFIG; false when they give none.
 	GatewayProvider func(config json.RawMessage, name, key string) (json.RawMessage, bool)

@@ -199,6 +199,8 @@ func TestMeetingBotFullDuplexParticipantSpeakSilenceAndBargeIn(t *testing.T) {
 
 		readyRaw, _ := json.Marshal(map[string]any{
 			"type":        "ready",
+			"protocol":    2,
+			"features":    []string{"meeting", "meeting_duplex"},
 			"input_rate":  24000,
 			"output_rate": 24000,
 		})
@@ -449,7 +451,7 @@ func TestMeetingBotListenerModeAndMidMeetingAttendanceSwitch(t *testing.T) {
 		if err != nil {
 			return
 		}
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"ready","input_rate":16000,"output_rate":24000}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"ready","protocol":2,"features":["meeting","meeting_duplex"],"input_rate":16000,"output_rate":24000}`))
 		select {
 		case voiceReady <- struct{}{}:
 		default:
@@ -724,7 +726,7 @@ func (c *scriptedVoiceConn) Read(ctx context.Context) (bool, []byte, error) {
 		case c.readyReturned <- struct{}{}:
 		default:
 		}
-		return false, []byte(`{"type":"ready","input_rate":16000,"output_rate":24000}`), nil
+		return false, []byte(`{"type":"ready","protocol":2,"features":["meeting","meeting_duplex"],"input_rate":16000,"output_rate":24000}`), nil
 	}
 	select {
 	case f := <-c.readCh:
@@ -1152,7 +1154,7 @@ func TestMeetingBotCardSetAttendanceAndWebSync(t *testing.T) {
 		if err != nil {
 			return
 		}
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"ready","input_rate":16000,"output_rate":24000}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"ready","protocol":2,"features":["meeting","meeting_duplex"],"input_rate":16000,"output_rate":24000}`))
 		select {
 		case voiceReady <- struct{}{}:
 		default:
@@ -1333,7 +1335,7 @@ func (c *stubIdleVoiceConn) Read(ctx context.Context) (bool, []byte, error) {
 	c.reads++
 	switch c.reads {
 	case 1:
-		return false, []byte(`{"type":"ready","input_rate":24000,"output_rate":24000}`), nil
+		return false, []byte(`{"type":"ready","protocol":2,"features":["meeting","meeting_duplex"],"input_rate":24000,"output_rate":24000}`), nil
 	case 2:
 		return true, make([]byte, 480), nil
 	default:

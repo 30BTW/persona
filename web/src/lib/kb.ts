@@ -320,7 +320,8 @@ export interface RecordingLive {
   /** True only while a live server-hosted meeting bot supports bidirectional voice switching. */
   can_speak?: boolean;
   /** Why it cannot, while it cannot and the hub knows (#28501). An open set: `realtime_refused` (the meeting service
-   *  did not open the meeting's live audio to the bot) today; any other value reads as "can only listen". */
+   *  did not open the meeting's live audio to the bot), `voice_outdated` (the voice extension is too old to talk in a
+   *  meeting, #28665); any other value reads as "can only listen". */
   speak_unavailable?: string;
   revs?: Record<string, number>;
   /** Phase 2 (`meeting_live_view`, "Phase 2: live view"): the live log from `?from=` (no `lines` without it), at most

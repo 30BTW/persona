@@ -133,8 +133,13 @@ type SpeakUnavailable string
 // captions.
 const SpeakRealtimeRefused SpeakUnavailable = "realtime_refused"
 
+// SpeakVoiceOutdated: the hub's voice extension is too old to talk in a meeting (#28665): its call announced no
+// continuous meeting mode (feature meeting_duplex), so the bot hears the meeting and transcribes it but cannot answer
+// aloud until the extension is updated. The live audio keeps coming.
+const SpeakVoiceOutdated SpeakUnavailable = "voice_outdated"
+
 // Valid reports whether u is a reason this build knows.
-func (u SpeakUnavailable) Valid() bool { return u == SpeakRealtimeRefused }
+func (u SpeakUnavailable) Valid() bool { return u == SpeakRealtimeRefused || u == SpeakVoiceOutdated }
 
 // CaptureReady is the payload of the audio feed's "ready" event.
 type CaptureReady struct {

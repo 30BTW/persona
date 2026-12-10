@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,9 +27,29 @@ const (
 	voiceWriteTimeout      = 5 * time.Second
 	voiceClearTimeout      = 2 * time.Second
 	voiceIdleEndAudioDelay = 1500 * time.Millisecond
+	// voiceFeatureMeetingDuplex is the feature a voice extension announces in its ready frame when it runs a
+	// continuous full-duplex meeting call (start mode "meeting" with continuous: true, #27582). An extension without
+	// it (an official voice package ported before #27582) runs a push-to-talk meeting call instead and drops every
+	// frame sent outside a Talk span, so the bot would never be heard (#28665).
+	voiceFeatureMeetingDuplex = "meeting_duplex"
 )
 
 var errVoiceFatalConfig = errors.New("voice session cannot start due to configuration or room state")
+
+// voiceFeaturer is the host's read of the voice extension's GET /info features, which starts no call (the extension
+// manager's host has it: extmgr's larkMeetingHost.VoiceFeatures). A host without it, or a read that fails, leaves the
+// call's ready frame alone to decide.
+type voiceFeaturer interface {
+	VoiceFeatures(ctx context.Context) ([]string, error)
+}
+
+// errVoiceOutdated: the voice extension answered the start without voiceFeatureMeetingDuplex, so it cannot talk in a
+// meeting; the call is ended before any meeting audio goes to it.
+var errVoiceOutdated = errors.New("the voice extension has no continuous meeting mode (meeting_duplex)")
+
+// defaultVoiceOutdatedDelays are the waits before asking an outdated voice extension again (the last one repeats): the
+// hub upgrades a market package by itself when a newer version is published, also during a meeting.
+var defaultVoiceOutdatedDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute}
 
 // SetVoiceTimings overrides retry and room-ready poll delays (for tests).
 func (s *Service) SetVoiceTimings(retry, roomPoll time.Duration) {
@@ -84,6 +105,11 @@ func (sess *session) setAttendance(attendance string) {
 
 	if changed && feed != nil {
 		_ = feed.Role(sess.audioPositionSec(), normalized)
+	}
+	if normalized == recordingwire.AttendanceListener {
+		// A listener makes no voice call, so nothing would ever find the extension updated: the reason is learned
+		// again from the next call once Persona takes part.
+		sess.forgetSpeakUnavailable(recordingwire.SpeakVoiceOutdated)
 	}
 	sess.reconcileVoice()
 }
@@ -183,6 +209,7 @@ func (sess *session) stopVoiceSession(reason extwire.MeetingAudioClearReason) {
 func (sess *session) runVoiceLoop(ctx context.Context) {
 	retryBase, roomPoll := sess.svc.voiceTimings()
 	delay := retryBase
+	outdated := 0 // attempts in a row the voice extension answered without meeting_duplex
 
 	for ctx.Err() == nil {
 		if sess.currentAttendance() != recordingwire.AttendanceParticipant || !sess.SupportsSpeak() {
@@ -192,17 +219,36 @@ func (sess *session) runVoiceLoop(ctx context.Context) {
 		if !ok || ctx.Err() != nil {
 			return
 		}
-		err := sess.runVoiceAttempt(ctx, room)
+		err := sess.voiceFeaturesOutdated(ctx)
+		if err == nil {
+			err = sess.runVoiceAttempt(ctx, room)
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, errVoiceFatalConfig) {
+		wait := delay
+		switch {
+		case errors.Is(err, errVoiceOutdated):
+			// Not a push-to-talk fallback: the bot stays silent, says why on the meeting page and the live card, and
+			// asks again later, since the hub may upgrade the extension during the meeting.
+			wait = sess.svc.voiceOutdatedDelay(outdated)
+			if outdated == 0 {
+				sess.svc.logf("meetingbot: the voice extension cannot talk in meetings recording=%s: %v; "+
+					"the bot only listens until the voice extension is updated (asking again in %s)", sess.recordingID, err, wait)
+			}
+			outdated++
+			sess.setSpeakUnavailable(recordingwire.SpeakVoiceOutdated)
+		case errors.Is(err, errVoiceFatalConfig):
 			sess.svc.logf("meetingbot: full-duplex voice paused recording=%s: %v", sess.recordingID, err)
 			delay = voiceRetryMaxDelay
-		} else if err != nil {
+			wait = delay
+		case err != nil:
 			sess.svc.logf("meetingbot: full-duplex voice ended recording=%s: %v", sess.recordingID, err)
 		}
-		timer := time.NewTimer(delay)
+		if !errors.Is(err, errVoiceOutdated) {
+			outdated = 0
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -214,6 +260,23 @@ func (sess *session) runVoiceLoop(ctx context.Context) {
 			delay = voiceRetryMaxDelay
 		}
 	}
+}
+
+// voiceFeaturesOutdated reads the voice extension's features before a call is dialed (#28665): a voice call starts an
+// upstream session before its ready frame comes, so an extension whose /info has no meeting_duplex is not called at all
+// (errVoiceOutdated). nil when it has it, or when they cannot be read: the ready frame still has the last word.
+func (sess *session) voiceFeaturesOutdated(ctx context.Context) error {
+	vf, ok := sess.svc.host.(voiceFeaturer)
+	if !ok {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, meetingCallTimeout)
+	features, err := vf.VoiceFeatures(rctx)
+	cancel()
+	if err != nil || slices.Contains(features, voiceFeatureMeetingDuplex) {
+		return nil
+	}
+	return fmt.Errorf("%w: its /info lists features %v", errVoiceOutdated, features)
 }
 
 func (sess *session) waitForReadyRoom(ctx context.Context, poll time.Duration) (recordingwire.RoomView, bool) {
@@ -262,16 +325,18 @@ type voiceStartFrame struct {
 }
 
 type voiceServerFrame struct {
-	Type       string `json:"type"`
-	InputRate  int    `json:"input_rate"`
-	OutputRate int    `json:"output_rate"`
-	State      string `json:"state"`
-	Role       string `json:"role"`
-	Text       string `json:"text"`
-	Final      bool   `json:"final"`
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	Fatal      bool   `json:"fatal"`
+	Type       string   `json:"type"`
+	Protocol   int      `json:"protocol"`
+	Features   []string `json:"features"`
+	InputRate  int      `json:"input_rate"`
+	OutputRate int      `json:"output_rate"`
+	State      string   `json:"state"`
+	Role       string   `json:"role"`
+	Text       string   `json:"text"`
+	Final      bool     `json:"final"`
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
+	Fatal      bool     `json:"fatal"`
 }
 
 func (sess *session) runVoiceAttempt(ctx context.Context, room recordingwire.RoomView) error {
@@ -324,6 +389,12 @@ func (sess *session) runVoiceAttempt(ctx context.Context, room recordingwire.Roo
 		}
 		switch frame.Type {
 		case "ready":
+			if !slices.Contains(frame.Features, voiceFeatureMeetingDuplex) {
+				// An extension from before continuous meeting calls ignored continuous: true and started a
+				// push-to-talk meeting call: end it before any meeting audio goes up (#28665).
+				return fmt.Errorf("%w: its ready frame says protocol %d, features %v", errVoiceOutdated, frame.Protocol, frame.Features)
+			}
+			sess.clearSpeakUnavailable(recordingwire.SpeakVoiceOutdated)
 			if frame.InputRate > 0 {
 				inputRate = frame.InputRate
 			}

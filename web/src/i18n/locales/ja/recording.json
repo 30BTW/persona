@@ -107,6 +107,7 @@
   "attendance_participant": "参加モード · 呼びかけや関連する質問に Persona が音声で回答します。",
   "attendance_listener": "聴講モード · Persona は記録のみを行い、会議中は発言しません。",
   "attendance_unavailable_realtime_refused": "聴講のみ · Feishu がこの会議のリアルタイム音声を開放していないため、Persona は聴講のみとなります。字幕と議事録は通常どおり記録します。",
+  "attendance_unavailable_voice_outdated": "聴講のみ · リアルタイム音声を更新するまで、Persona は会議で発言できません。字幕と議事録は通常どおり記録します。",
   "attendance_unavailable": "聴講のみ · Persona は今この会議で発言できません。字幕と議事録は通常どおり記録します。",
   "attendance_failed": "発言モードを変更できませんでした：{error}",
   "conversation_title": "会議の会話",

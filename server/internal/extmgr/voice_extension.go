@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -301,8 +302,8 @@ const gatewaySecretKey = "gateway_key"
 // extension gets its configuration"): its config as PERSONA_VOICE_HUB_CONFIG (upstreams, default, owner, notes), its
 // env and its directory, plus PERSONA_VOICE_GATEWAY_CONFIG when a quota gateway extension is configured with an API key.
 // The form's settings and key come as any extension's (PERSONA_EXTENSION_CONFIG, PERSONA_EXTENSION_SECRETS).
-func (ps *extensions) voiceSpec(p *extension.Extension, s *host.Spec) {
-	if !ps.isVoice(p) {
+func (ps *extensions) voiceSpec(p *extension.Extension, s *host.Spec, standIn bool) {
+	if !ps.isVoice(p) && !standIn { // the built-in, or the built-in standing in for an outdated package (voice_standin.go)
 		return
 	}
 	if c := ps.voice; c != nil {
@@ -570,6 +571,29 @@ var ErrNoVoice = errors.New("no voice extension is running")
 // (for internal manager features such as full-duplex online meeting voice). Calling done releases the
 // extension's open HTTP request lease once the stream ends.
 func (h *Manager) VoiceDial(ctx context.Context) (conn *websocket.Conn, done func(), err error) {
+	hp, end, err := h.voiceRunning(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, res, err := websocket.Dial(ctx, "ws://plugin/ws", &websocket.DialOptions{
+		HTTPClient: hp.client,
+		HTTPHeader: h.voiceHeader(),
+	})
+	if err != nil {
+		end()
+		if res != nil {
+			return nil, nil, fmt.Errorf("voice %s: refused with %s", hp.id, res.Status)
+		}
+		return nil, nil, fmt.Errorf("voice %s: %w", hp.id, err)
+	}
+	conn.SetReadLimit(16 << 20)
+	var once sync.Once
+	return conn, func() { once.Do(end) }, nil
+}
+
+// voiceRunning is the active voice extension's running program for a manager feature to reach over its own HTTP
+// socket, with its open HTTP request lease (end releases it); ErrNoVoice when none runs.
+func (h *Manager) voiceRunning(ctx context.Context) (hp *hubExtension, end func(), err error) {
 	ps := h.extensions
 	if ps == nil {
 		return nil, nil, ErrNoVoice
@@ -586,11 +610,11 @@ func (h *Manager) VoiceDial(ctx context.Context) (conn *websocket.Conn, done fun
 	if chosen == nil {
 		return nil, nil, ErrNoVoice
 	}
-	hp := ps.get(chosen.Record.ID)
+	hp = ps.get(chosen.Record.ID)
 	if hp == nil || hp.client == nil {
 		return nil, nil, fmt.Errorf("voice %s: %w", chosen.Record.ID, ErrNoVoice)
 	}
-	end := func() {}
+	end = func() {}
 	if hp.proc != nil {
 		end, err = hp.proc.BeginHTTP(ctx)
 		if err != nil {
@@ -601,23 +625,46 @@ func (h *Manager) VoiceDial(ctx context.Context) (conn *websocket.Conn, done fun
 			return nil, nil, fmt.Errorf("voice %s: %w", hp.id, ErrNoVoice)
 		}
 	}
+	return hp, end, nil
+}
+
+// voiceHeader is what a manager feature's request to the voice extension says of its caller: a full device, in the
+// owner's language.
+func (h *Manager) voiceHeader() http.Header {
 	header := http.Header{}
 	header.Set(extwire.HeaderRole, "full")
 	if lang := string(h.userLang()); lang != "" {
 		header.Set(extwire.HeaderLang, lang)
 	}
-	conn, res, err := websocket.Dial(ctx, "ws://plugin/ws", &websocket.DialOptions{
-		HTTPClient: hp.client,
-		HTTPHeader: header,
-	})
+	return header
+}
+
+// VoiceFeatures reads the active voice extension's GET /info features without starting a call (no upstream session):
+// the meeting bot asks it before dialing whether the extension has continuous meeting calls (#28665).
+func (h *Manager) VoiceFeatures(ctx context.Context) ([]string, error) {
+	hp, end, err := h.voiceRunning(ctx)
 	if err != nil {
-		end()
-		if res != nil {
-			return nil, nil, fmt.Errorf("voice %s: refused with %s", hp.id, res.Status)
-		}
-		return nil, nil, fmt.Errorf("voice %s: %w", hp.id, err)
+		return nil, err
 	}
-	conn.SetReadLimit(16 << 20)
-	var once sync.Once
-	return conn, func() { once.Do(end) }, nil
+	defer end()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://plugin/info", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = h.voiceHeader()
+	res, err := hp.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("voice %s: /info: %w", hp.id, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("voice %s: /info: %s", hp.id, res.Status)
+	}
+	var info struct {
+		Features []string `json:"features"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&info); err != nil {
+		return nil, fmt.Errorf("voice %s: /info: %w", hp.id, err)
+	}
+	return info.Features, nil
 }

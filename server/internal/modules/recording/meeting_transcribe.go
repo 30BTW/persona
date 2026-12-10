@@ -459,6 +459,20 @@ func (r *hubRun) speakState() (canSpeak bool, why recordingwire.SpeakUnavailable
 	return false, r.speakWhy
 }
 
+// speakReason is why the source of the meeting's open feed cannot speak, when it says ("" while it can speak or says
+// nothing), and whether a feed is open at all to say it (roomRole).
+func (r *hubRun) speakReason() (why recordingwire.SpeakUnavailable, open bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || r.ended || r.phone == nil {
+		return "", false
+	}
+	if r.canSpeak {
+		return "", true
+	}
+	return r.speakWhy, true
+}
+
 func (r *hubRun) notifyAttendance(attendance string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

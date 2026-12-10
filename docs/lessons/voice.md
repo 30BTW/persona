@@ -619,3 +619,24 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
   4. On the hub machine, `journalctl --user -u personad -o cat | grep "plugin voice"` for the call's lines: the upstream `volc`, no
      `error` codes (note any with its code and the step), never the key.
   5. Record the outcome of each assumption above here, and replace `testdata/volc` with the frames the call logged if they differ.
+
+## The official package lags the module (#28665, 2026-12-10)
+
+- **What happened.** A Feishu meeting bot in Participant mode never spoke. The hub ran a `personad` with continuous meeting
+  calls (#27582), but its voice was the official marketplace's `voice` package 1.0.1, a port of `modules/voice` pinned to
+  an older persona revision. It ignored `continuous: true`, ran a push-to-talk meeting call, and logged `the app sent
+  audio outside a Talk span: dropped` for every frame. Nothing on the meeting bot's side said anything was wrong.
+- **Why a deploy did not fix it.** A hub deploy replaces only `personad`. An installed marketplace package changes only
+  when its marketplace publishes a newer version, and the port is published from another repository on its own cycle.
+  Nothing tied the module's code to the package's version.
+- **What holds it now.** `server/internal/modules/voice/official_package.json` records the package version that carries
+  the ported code; a change to that code must raise it (`TestOfficialPackageRecordsThisCode`, and
+  `scripts/ci/voice_package_record.py` on the merge result, not the head: a gate that reads only the head lets a branch
+  from before the record, or a stale digest, through). A port is published under exactly the version the record names
+  at its `port.json` source revision ("at least" would let a later patch-level change hide behind a higher package
+  version), and a hub runs its built-in voice in place of an older package (`docs/assistant/voice.md`, "The official
+  package and this module"). When you change the module, raise the version, and ask for a re-port in
+  `nwverse/persona-extensions` when the change matters to hubs that run the package.
+- **A caller of a feature checks it.** A host feature that needs something newer of an extension reads the extension's
+  `features` (here `ready`'s `meeting_duplex`) and says what is missing, instead of trusting the frame it sent to be
+  understood: an older extension ignores fields it does not know, and the call looks healthy.

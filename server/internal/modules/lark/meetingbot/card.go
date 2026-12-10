@@ -460,7 +460,7 @@ func (sess *session) buildLiveCardData(ctx context.Context, state larkmeetingwir
 		Attendees:   attendees,
 	}
 	if state == larkmeetingwire.MeetingCardRecording {
-		if sess.SupportsSpeak() {
+		if sess.canSpeak() {
 			data.CanSpeak = true
 			data.Attendance = larkmeetingwire.MeetingCardAttendance(sess.currentAttendance())
 		} else {

@@ -34,10 +34,17 @@ type MeetingRoom struct {
 	// Attendance is the role the room attends in: AttendanceNotes, AttendanceListener, AttendanceParticipant, or ""
 	// (off).
 	Attendance string `json:"attendance,omitempty"`
-	State      string `json:"state"`
-	Problem    string `json:"problem,omitempty"`
-	MachineID  string `json:"machine_id,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
+	// Told is the role the room conversation was last told: by its first message, then by a message each time the
+	// role changed during the meeting (#28665), "participant/<reason>" while a participant's meeting bot cannot speak
+	// (recordingwire.SpeakUnavailable). "" for a room started before it was kept, which is told its role once. ToldN
+	// counts the role messages sent, which name each one (sent once). The apps never see either, so their changes raise
+	// no revision.
+	Told      string `json:"told,omitempty"`
+	ToldN     int    `json:"told_n,omitempty"`
+	State     string `json:"state"`
+	Problem   string `json:"problem,omitempty"`
+	MachineID string `json:"machine_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 	// Pending: the room's creation is (or is about to be) asked of the node under SessionID and is not settled yet
 	// ("Made once"): after a restart the manager looks there first.
 	Pending bool `json:"pending,omitempty"`

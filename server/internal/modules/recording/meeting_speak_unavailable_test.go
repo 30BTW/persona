@@ -86,3 +86,48 @@ func TestSpeakUnavailableRealtimeRefused(t *testing.T) {
 		return v["speak_unavailable"] == nil && v["can_speak"] == nil
 	})
 }
+
+// A meeting bot's speak state changing kicks the feeder (#28665), so the room hears whether it may be heard without
+// waiting for the next lines: a new reason and being able to speak again each schedule a look; the same reason again
+// does not.
+func TestSpeakStateChangeKicksTheFeeder(t *testing.T) {
+	h := newHubFixture(t)
+	f := &h.s.attend.feed
+	f.mu.Lock()
+	f.after = func(time.Duration, func()) func() bool { return func() bool { return true } } // looks are kept, never run
+	f.mu.Unlock()
+	due := func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_, ok := f.timers[meetingRec]
+		delete(f.timers, meetingRec)
+		return ok
+	}
+	ctx := t.Context()
+	capPort := h.s.Capture()
+	if _, err := capPort.Put(ctx, meetingRec, larkUpload(1, time.Now().UTC().Add(-time.Minute), false)); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	feed, err := capPort.OpenFeed(ctx, meetingRec, recordingwire.CaptureCallbacks{})
+	if err != nil {
+		t.Fatalf("OpenFeed: %v", err)
+	}
+	if err := feed.Start(&recordingwire.Timeline{Roles: []recordingwire.TimelineRole{{At: 0, Attendance: recordingwire.AttendanceParticipant}}}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = feed.Close() })
+	due() // whatever the upload and the feed's start scheduled
+
+	feed.SetSpeakUnavailable(recordingwire.SpeakVoiceOutdated)
+	if !due() {
+		t.Fatal("a new reason scheduled no look")
+	}
+	feed.SetSpeakUnavailable(recordingwire.SpeakVoiceOutdated)
+	if due() {
+		t.Fatal("the same reason again scheduled a look")
+	}
+	feed.SetCanSpeak(true)
+	if !due() {
+		t.Fatal("being able to speak scheduled no look")
+	}
+}
