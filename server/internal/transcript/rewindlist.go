@@ -121,6 +121,11 @@ func (f *File) AsListed(prompt string, occurrence, after int) (listedOccurrence,
 	if want == "" || occurrence < 1 || after < 0 {
 		return 0, 0, false
 	}
+	for f.base > 0 {
+		if f.loadOlder() == 0 {
+			break
+		}
+	}
 	all := f.rewindPrompts()
 	at, seen := -1, 0
 	for i := len(all) - 1; i >= 0; i-- {

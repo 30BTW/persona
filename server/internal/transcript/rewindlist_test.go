@@ -148,3 +148,49 @@ func TestResolveRewindItem(t *testing.T) {
 		})
 	}
 }
+
+func TestAsListedLoadsOlderWindows(t *testing.T) {
+	defer func(w int64) { windowBytes = w }(windowBytes)
+	padding := strings.Repeat("p", 900)
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-11-06T09:00:00Z","message":{"role":"user","content":"again"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-06T09:00:05Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"` + padding + `"}]}}`,
+		`{"type":"system","subtype":"local_command","uuid":"c1","parentUuid":"a1","timestamp":"2026-11-06T09:01:00Z","content":"<command-name>/rename</command-name>\n<command-message>rename</command-message>\n<command-args>again</command-args>","level":"info","isMeta":false,"version":"2.1.309"}`,
+		`{"type":"user","uuid":"u2","parentUuid":"c1","timestamp":"2026-11-06T09:02:00Z","message":{"role":"user","content":"middle"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-11-06T09:02:05Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"` + padding + `"}]}}`,
+		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-11-06T09:03:00Z","message":{"role":"user","content":"again"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-11-06T09:03:05Z","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"` + padding + `"}]}}`,
+	}
+	p := filepath.Join(t.TempDir(), "paged.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Keep windowBytes small enough that Refresh only loads the tail window (u1/c1 stay cold).
+	windowBytes = 1200
+	f := NewFile(p)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	baseBefore := f.base
+	f.mu.Unlock()
+	if baseBefore == 0 {
+		t.Fatalf("expected paged tail window with f.base > 0, got 0")
+	}
+	// Invalid arguments must return false without loading older windows.
+	if _, _, ok := f.AsListed("", 1, 0); ok {
+		t.Fatal("AsListed with empty prompt unexpectedly succeeded")
+	}
+	f.mu.Lock()
+	baseAfterInvalid := f.base
+	f.mu.Unlock()
+	if baseAfterInvalid != baseBefore {
+		t.Fatalf("invalid AsListed loaded older windows: base %d -> %d", baseBefore, baseAfterInvalid)
+	}
+	// App prompts: u1("again"), c1("/rename again"), u2("middle"), u3("again") -> u1 has occurrence=2, after=3.
+	// Claude's /rewind list excludes c1 -> listedOccurrence=2, listedAfter=2.
+	occ, after, ok := f.AsListed("again", 2, 3)
+	if !ok || occ != 2 || after != 2 {
+		t.Fatalf("AsListed(\"again\", 2, 3) on paged transcript = (%d, %d, %v), want (2, 2, true)", occ, after, ok)
+	}
+}
