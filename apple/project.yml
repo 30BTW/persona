@@ -790,6 +790,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).tests
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         GENERATE_INFOPLIST_FILE: YES
+        # Copy shared terminal fixtures reads ../spec/fixtures/terminal and syncs JSON into the test bundle.
+        # The script sandbox denies the temporary files rsync creates in that output directory.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Persona.app/Persona"
         BUNDLE_LOADER: "$(TEST_HOST)"
   # A separate test-only SwiftUI process for the shared About row's real accessibility tree (#11150).
