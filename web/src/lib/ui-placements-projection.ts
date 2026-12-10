@@ -1,5 +1,6 @@
 import {
   parseUIPlacementVisibility,
+  uIPlacementScope,
   type UIPlacementBucket,
   type UIPlacementEntry,
   type UIPlacementID,
@@ -11,7 +12,11 @@ import {
 
 export type UIPlacementFormFactor = "compact" | "regular";
 
-function scopeLayers(scope: UIPlacementScope): readonly string[] {
+export function webUIPlacementScope(formFactor: UIPlacementFormFactor): UIPlacementScope {
+  return uIPlacementScope(`web:${formFactor}`);
+}
+
+export function scopeLayers(scope: UIPlacementScope): readonly string[] {
   if (scope === "global") return [scope];
   if (scope === "compact" || scope === "regular") return ["global", scope];
   const clientScope = /^[a-z][a-z0-9_-]*:(compact|regular)$/.exec(scope);
@@ -32,9 +37,9 @@ function byRegion(sheet: readonly UIPlacementBucket[], scopes: readonly string[]
   return regions;
 }
 
-function acceptedOrder(entries: ReadonlyMap<UIPlacementID, UIPlacementEntry>, layers: readonly UIPlacementBucket[]) {
+export function acceptedPlacementOrder(ids: Iterable<UIPlacementID>, layers: readonly UIPlacementBucket[]) {
   // Resolve membership first. Each order permutes the positions named by its IDs, including dormant anchors.
-  let positions = [...new Set([...entries.keys(), ...layers.flatMap(({ order }) => order ?? [])])];
+  let positions = [...new Set([...ids, ...layers.flatMap(({ order }) => order ?? [])])];
   for (const { order } of layers) {
     if (!order?.length) continue;
     const ranked = new Set(order);
@@ -72,7 +77,7 @@ export function projectUIPlacements(
         if (binding) activeHosts.set(id, binding.hosts);
       }
     }
-    const effective = acceptedOrder(entries, layers).flatMap((id): UIPlacementEntry[] => {
+    const effective = acceptedPlacementOrder(entries.keys(), layers).flatMap((id): UIPlacementEntry[] => {
       const entry = entries.get(id);
       const hosts = activeHosts.get(id);
       if (!entry?.binding || !entry.visibility || !hosts) return [];

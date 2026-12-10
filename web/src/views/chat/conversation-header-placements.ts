@@ -1,15 +1,18 @@
 import { t } from "../../i18n";
 import { bundledConversationTasks } from "../../lib/ui-placements-legacy-compat";
-import { projectUIPlacements, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { uIPlacementScope, type UIPlacementLayout, type UIPlacementRecommendation, type UIPlacementVisibility } from "../../lib/ui-placements-wire";
+import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { UIPlacementLayout, UIPlacementRecommendation, UIPlacementVisibility } from "../../lib/ui-placements-wire";
 import type { IconName } from "../../ui/icons";
 
-export const CONVERSATION_TASKS = "core/conversation.tasks";
+export const CONVERSATION_TASKS = "core/conversation.tasks" satisfies WebUIPlacementEntryID;
 
-const placements = {
-  [CONVERSATION_TASKS]: { label: () => t("sidepanel.conversation_tasks"), icon: "todo" },
+export const conversationHeaderPlacementBinding = {
+  region: "core/conversation.header" satisfies WebUIPlacementRegionID,
+  entries: { [CONVERSATION_TASKS]: { label: () => t("sidepanel.conversation_tasks"), icon: "todo" } },
 } as const;
 
+const { region, entries: placements } = conversationHeaderPlacementBinding;
 export type PlacementID = keyof typeof placements;
 
 export interface ChatHeaderPlacement {
@@ -30,10 +33,10 @@ type ConversationTasksPlacements = Record<UIPlacementFormFactor, UIPlacementVisi
 
 export function projectConversationTasks(layout: UIPlacementLayout, recommendation: UIPlacementRecommendation): ConversationTasksPlacements {
   const forFormFactor = (formFactor: UIPlacementFormFactor): UIPlacementVisibility => {
-    const region = projectUIPlacements(layout, recommendation, uIPlacementScope(`web:${formFactor}`))
-      .find((bucket) => bucket.region_id === "core/conversation.header");
-    const tasks = region?.entries?.find((entry) => entry.id === CONVERSATION_TASKS && entry.binding?.hosts.includes("web"));
-    if (tasks?.visibility === "pinned" && region?.limit === 0) return "more";
+    const bucket = projectUIPlacements(layout, recommendation, webUIPlacementScope(formFactor))
+      .find((item) => item.region_id === region);
+    const tasks = bucket?.entries?.find((entry) => entry.id === CONVERSATION_TASKS && entry.binding?.hosts.includes("web"));
+    if (tasks?.visibility === "pinned" && bucket?.limit === 0) return "more";
     return tasks?.visibility ?? "hidden";
   };
   return { compact: forFormFactor("compact"), regular: forFormFactor("regular") };
