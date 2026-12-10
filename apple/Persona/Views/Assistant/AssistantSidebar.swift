@@ -2029,7 +2029,9 @@ extension AssistantSidebar {
             .onMove { model.moveLeader(in: directionIDs, from: $0, to: $1) }
         }
         let sections = chats.sections
-        waitingSection(sections)
+        // A segment of its own (#28975): unoptimized, every slot of the list's chain above holds a copy of what is here,
+        // and this section put the sidebar and the shell over their stack ceilings (`MainPagesStackTests`).
+        waitingSection(sections).stackSegment()
         if !sections.recent.isEmpty || sections.foldAt == .recent {
             recentHeading(sections.recent, fold: sections.foldAt == .recent ? sections.folded : nil)
         }
@@ -2190,40 +2192,9 @@ extension AssistantSidebar {
             heading(AssistantSidebarGroups.Attention.waitingTitle) { EmptyView() }
             ForEach(sections.waiting) { row($0) }
             if sections.foldAt == .waiting {
-                attentionFoldRow(sections.folded)
+                AttentionFoldRow(folded: sections.folded, open: $attentionOpen)
             }
         }
-    }
-
-    /// The limit's row: how many it folds away and of which kinds; open, Show Less in the same place. It looks like
-    /// View All Chats (`viewAllChatsRow`): the words, then the disclosure chevron, turned around while the rest shows; the
-    /// whole row is the button, at least `Theme.Sidebar.row` (44 pt) tall.
-    private func attentionFoldRow(_ folded: [AssistantSidebarGroups.Attention: Int]) -> some View {
-        Button {
-            withAnimation(Theme.Motion.state) { attentionOpen.toggle() }
-            Haptics.tap()
-        } label: {
-            HStack(spacing: Theme.Space.xxs) {
-                Text(attentionOpen ? String(localized: "Show Less") : AssistantSidebarGroups.Attention.foldedText(folded))
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                ThemedIcon(Theme.Icon.disclosure)
-                    .font(Theme.Font.captionStrong)
-                    .foregroundStyle(Color.secondary)
-                    .rotationEffect(.degrees(attentionOpen ? 180 : 0))
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, Theme.Space.m)
-            .padding(.vertical, Theme.Sidebar.rowPadding)
-            .scaledFrame(minHeight: Theme.Sidebar.row)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(attentionOpen ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
-        .accessibilityIdentifier("sidebar-attention-fold")
     }
 
     /// The Recent heading and its rows (#6228): the heading folds them, like the web's and Android's, and the choice is
@@ -2266,7 +2237,7 @@ extension AssistantSidebar {
             ForEach(recent) { row($0, among: shown) }
                 .onMove { model.moveConversation(in: shown, from: $0, to: $1) }
             if let fold {
-                attentionFoldRow(fold)
+                AttentionFoldRow(folded: fold, open: $attentionOpen)
             }
         }
     }
@@ -2723,6 +2694,43 @@ struct ConversationMark: View {
             .scaledFrame(width: Theme.Sidebar.mark, height: Theme.Sidebar.mark)
             .overlay(ThemedIcon(Theme.Icon.conversation).font(Theme.Font.label).foregroundStyle(hue))
             .accessibilityHidden(true)
+    }
+}
+
+/// The attention limit's row (#28606): how many it folds away and of which kinds; open, Show Less in the same place. It
+/// looks like View All Chats (`viewAllChatsRow`): the words, then the disclosure chevron, turned around while the rest
+/// shows; the whole row is the button, at least `Theme.Sidebar.row` (44 pt) tall. A view of its own (#28975): in the
+/// sidebar's list chain it holds only its two values, where its modifiers made every slot of the chain larger.
+private struct AttentionFoldRow: View {
+    let folded: [AssistantSidebarGroups.Attention: Int]
+    @Binding var open: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(Theme.Motion.state) { open.toggle() }
+            Haptics.tap()
+        } label: {
+            HStack(spacing: Theme.Space.xxs) {
+                Text(open ? String(localized: "Show Less") : AssistantSidebarGroups.Attention.foldedText(folded))
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                ThemedIcon(Theme.Icon.disclosure)
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(Color.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.Space.m)
+            .padding(.vertical, Theme.Sidebar.rowPadding)
+            .scaledFrame(minHeight: Theme.Sidebar.row)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
+        .accessibilityIdentifier("sidebar-attention-fold")
     }
 }
 

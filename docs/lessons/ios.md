@@ -252,6 +252,11 @@ the fix and 448 KB after; the Assistant page went from 906 to 573 KB and a conve
   `AnyView` at its stage boundaries, and lift heavy members (a big struct, a binding to a big value) out of the chain
   into a view or modifier of their own. Lower the ceiling or the baseline in the same change when a page or function
   improves; never raise one.
+- A change to a main page's rows runs `MainPagesStackTests` too. #28789 added one section and one row to the sidebar's
+  list (a heading, rows, and a button with 15 modifiers, drawn in two places) and took the sidebar from 668 to 751 KB
+  and the shell, which draws it in its drawer, from 619 to 716 KB; its run had no `MainPagesStackTests`. The row as a
+  view of its own (it holds only its two values in the list's chain) and the section ending its segment brought them to
+  669 and 622 KB (#28975).
 
 ## A closure as a lock's whole state grows on every read (2026-11-22, #12624)
 
