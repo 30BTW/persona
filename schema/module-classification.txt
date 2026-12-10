@@ -149,6 +149,7 @@ go server/internal/assistant/dispatchmatch core
 go server/internal/assistant/durablehistory core
 go server/internal/assistant/externalbinding core
 go server/internal/assistant/externalbinding/externalbindingadapt core
+go server/internal/assistant/externalsources core
 go server/internal/assistant/externalsourcestore core
 go server/internal/assistant/externalwatch core
 go server/internal/assistant/exttools core

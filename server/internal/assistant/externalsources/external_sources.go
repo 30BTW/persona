@@ -1,4 +1,4 @@
-package assistant
+package externalsources
 
 import (
 	"context"
@@ -13,12 +13,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-type externalSourceStore interface {
+// SourceStore is the store of the external source bindings and policies: the routes and the tools read and write them
+// through it.
+type SourceStore interface {
 	ListExternalBindings(context.Context, assistantwire.ExternalTargetKind, assistantwire.ExternalTargetID, assistantwire.ExternalProvider, *assistantwire.ExternalRef) ([]assistantwire.ExternalBinding, error)
 	CreateExternalBinding(context.Context, assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error)
 	UpdateExternalBinding(context.Context, assistantwire.ExternalBindingID, assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error)
@@ -30,18 +33,21 @@ type externalSourceStore interface {
 	PutExternalSourcePolicy(context.Context, assistantwire.ExternalScopedPolicy) error
 }
 
-type externalSourceRoutes struct{ service *Service }
+type externalSourceRoutes struct{ service *Component }
+
+// SourceRoutes is the external source routes, as the kernel's module.
+func (c *Component) SourceRoutes() seam.Module { return externalSourceRoutes{service: c} }
 
 func (externalSourceRoutes) Name() seam.ModuleName { return seam.NewModuleName("external-sources") }
 
 func (x externalSourceRoutes) Register(k seam.Kernel) {
-	route := func(pattern string, serve func(http.ResponseWriter, *http.Request, externalSourceStore)) {
+	route := func(pattern string, serve func(http.ResponseWriter, *http.Request, SourceStore)) {
 		k.Route(seam.NewRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if !k.Full(r) {
 				writeExternalSourceError(w, http.StatusForbidden, "forbidden")
 				return
 			}
-			store, ok := x.service.store().(externalSourceStore)
+			store, ok := x.service.host.Store().(SourceStore)
 			if !ok {
 				writeExternalSourceError(w, http.StatusServiceUnavailable, "external_sources_unavailable")
 				return
@@ -61,7 +67,7 @@ func (x externalSourceRoutes) Register(k seam.Kernel) {
 	route(assistantwire.ExternalPolicyEffectiveRoute, x.resolve)
 }
 
-func (x externalSourceRoutes) list(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) list(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	q := r.URL.Query()
 	var (
 		kind     assistantwire.ExternalTargetKind
@@ -106,7 +112,7 @@ func (x externalSourceRoutes) list(w http.ResponseWriter, r *http.Request, store
 	apierr.WriteJSON(w, assistantwire.ExternalBindingList{Bindings: bindings})
 }
 
-func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	input, err := readExternalBody[assistantwire.ExternalBindingInput](w, r)
 	if err != nil {
 		return
@@ -118,7 +124,7 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 	}
 	ctx := r.Context()
 	if in.TargetKind == assistantwire.ExternalTargetDirection {
-		exists, err := x.service.externalDirectionExists(ctx, in.TargetID)
+		exists, err := x.service.DirectionExists(ctx, in.TargetID)
 		if err != nil {
 			x.storeError(w, err)
 			return
@@ -148,12 +154,10 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 	_ = jsonv2.MarshalWrite(w, saved)
 }
 
-func (s *Service) externalDirectionExists(ctx context.Context, id assistantwire.ExternalTargetID) (bool, error) {
-	book := &s.directions
-	book.mu.Lock()
-	loaded := s.directionsLocked(ctx)
-	exists := book.m[string(id)] != nil
-	book.mu.Unlock()
+// DirectionExists says whether direction id exists: in the direction book, or named a leader in the saved settings
+// before the book is reconciled.
+func (c *Component) DirectionExists(ctx context.Context, id assistantwire.ExternalTargetID) (bool, error) {
+	_, exists, loaded := c.host.Direction(ctx, string(id))
 	if !loaded {
 		return false, errors.New("could not read directions")
 	}
@@ -161,23 +165,23 @@ func (s *Service) externalDirectionExists(ctx context.Context, id assistantwire.
 		return true, nil
 	}
 	// A newly named leader can be in settings before the direction book is reconciled.
-	settings, ok := s.savedSettings(ctx)
+	leaders, ok := c.host.Leaders(ctx)
 	if !ok {
 		return false, errors.New("could not read direction membership")
 	}
-	return slices.Contains(settings.Leaders, string(id)), nil
+	return slices.Contains(leaders, string(id)), nil
 }
 
-func (x externalSourceRoutes) deleteBinding(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) deleteBinding(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	if err := store.DeleteExternalBinding(r.Context(), assistantwire.ExternalBindingID(r.PathValue("id"))); err != nil {
 		x.storeError(w, err)
 		return
 	}
-	x.service.todosChanged(r.Context())
+	x.service.host.TodosChanged(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (x externalSourceRoutes) lookup(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) lookup(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	path, err := requestExternalPath(w, r)
 	if err != nil {
 		return
@@ -190,7 +194,7 @@ func (x externalSourceRoutes) lookup(w http.ResponseWriter, r *http.Request, sto
 	apierr.WriteJSON(w, result)
 }
 
-func (x externalSourceRoutes) summary(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) summary(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		writeExternalSourceError(w, http.StatusBadRequest, "invalid_external_query")
@@ -300,7 +304,7 @@ func externalSummaryBool(q url.Values, key string) (value, valid bool) {
 	return false, false
 }
 
-func (x externalSourceRoutes) readPolicy(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) readPolicy(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	path, err := requestExternalPath(w, r)
 	if err != nil {
 		return
@@ -319,7 +323,7 @@ func (x externalSourceRoutes) readPolicy(w http.ResponseWriter, r *http.Request,
 
 const externalPolicyBatchMaxRefs = 100
 
-func (x externalSourceRoutes) batchReadPolicies(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) batchReadPolicies(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	in, err := readExternalBody[assistantwire.ExternalPolicyBatchReadRequest](w, r)
 	if err != nil {
@@ -358,7 +362,7 @@ func (x externalSourceRoutes) batchReadPolicies(w http.ResponseWriter, r *http.R
 	apierr.WriteJSON(w, out)
 }
 
-func (x externalSourceRoutes) writePolicy(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) writePolicy(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	path, err := requestExternalPath(w, r)
 	if err != nil {
 		return
@@ -380,7 +384,7 @@ func (x externalSourceRoutes) writePolicy(w http.ResponseWriter, r *http.Request
 	apierr.WriteJSON(w, row)
 }
 
-func (x externalSourceRoutes) resolve(w http.ResponseWriter, r *http.Request, store externalSourceStore) {
+func (x externalSourceRoutes) resolve(w http.ResponseWriter, r *http.Request, store SourceStore) {
 	path, err := requestExternalPath(w, r)
 	if err != nil {
 		return
@@ -394,7 +398,7 @@ func (x externalSourceRoutes) resolve(w http.ResponseWriter, r *http.Request, st
 	apierr.WriteJSON(w, resolved)
 }
 
-func resolveExternalSourcePolicy(ctx context.Context, store externalSourceStore, path []assistantwire.ExternalRef, id assistantwire.ExternalBindingID) (assistantwire.ExternalEffectivePolicy, []assistantwire.ExternalScopedPolicy, error) {
+func resolveExternalSourcePolicy(ctx context.Context, store SourceStore, path []assistantwire.ExternalRef, id assistantwire.ExternalBindingID) (assistantwire.ExternalEffectivePolicy, []assistantwire.ExternalScopedPolicy, error) {
 	policies, binding, err := store.ExternalSourcePolicies(ctx, path, id)
 	if err != nil {
 		return assistantwire.ExternalEffectivePolicy{}, nil, err
@@ -429,7 +433,7 @@ func readExternalBody[T any](w http.ResponseWriter, r *http.Request) (T, error) 
 	if err == nil {
 		err = errors.New("expected a JSON object")
 	}
-	writeBodyErr(w, err, i18n.Err("http-status.bad_request"))
+	reqbody.WriteErr(w, err, i18n.Err("http-status.bad_request"))
 	var zero T
 	return zero, err
 }
@@ -445,7 +449,7 @@ func (x externalSourceRoutes) storeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, externalsourcestore.ErrBindingExists):
 		writeExternalSourceError(w, http.StatusConflict, "external_binding_exists")
 	default:
-		x.service.logf("external sources: %v", err)
+		x.service.host.Logf("external sources: %v", err)
 		writeExternalSourceError(w, http.StatusServiceUnavailable, "external_sources_unavailable")
 	}
 }

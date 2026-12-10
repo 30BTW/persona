@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/externalsources"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
@@ -235,8 +236,8 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		}
 		if assistant {
 			tools = append(tools, s.healthTools(ctx, machine, session)...)
-			tools = append(tools, s.externalSourceTools(ctx, machine, session)...)
-			tools = append(tools, s.externalWatchTools(ctx, machine, session)...)
+			tools = append(tools, s.externalSources().SourceTools(ctx, machine, session)...)
+			tools = append(tools, s.externalSources().WatchTools(ctx, machine, session)...)
 			tools = append(tools, s.homeTerminalTools(ctx, machine, session)...)
 			tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
 			tools = exttools.FilterMainSpace(s.guardTools(ctx, machine, session, tools), s.ext, s.agentCallerSpace(ctx, machine, session))
@@ -348,7 +349,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		}
 		return proto.TextResult(text, false)
 	}
-	if isExternalSourceTool(name) || isExternalWatchTool(name) {
+	if externalsources.IsSourceTool(name) || externalsources.IsWatchTool(name) {
 		if !assistant {
 			return proto.TextResult("unknown tool "+name, true)
 		}

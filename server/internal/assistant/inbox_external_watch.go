@@ -15,15 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type externalWatchStore interface {
-	CreateExternalWatch(context.Context, w.ExternalWatchID, w.ExternalWatchInput, time.Time) (w.ExternalWatch, error)
-	ExternalWatch(context.Context, w.ExternalWatchID) (w.ExternalWatch, bool, error)
-	ListExternalWatches(context.Context, string, w.ExternalWatchStatus) ([]w.ExternalWatch, error)
-	ListAllExternalWatches(context.Context, w.ExternalWatchStatus) ([]w.ExternalWatch, error)
-	SetExternalWatchStatus(context.Context, w.ExternalWatchID, w.ExternalWatchStatus, time.Time) (w.ExternalWatch, error)
-	DeleteExternalWatch(context.Context, w.ExternalWatchID) error
-}
-
 type externalWatchWakeMark struct {
 	machine     string
 	watchID     w.ExternalWatchID

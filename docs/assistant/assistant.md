@@ -1652,7 +1652,7 @@ instead of polling on a timer. Each rule specifies what to match (source plus op
 `@mentions`), what to do on match (`notify` for a zero-model direct push or `wake` to ask Persona to read and follow
 up), and whether it stays active until turned off (`one_shot: false`, the default) or triggers once (`one_shot: true`).
 Everyday app UIs list, pause, resume, and delete watches through the plain-language `/api/v1/assistant/watches` routes
-and reload live on `assistant_watches` events (`server/internal/assistant/external_watches_routes.go`,
+and reload live on `assistant_watches` events (`server/internal/assistant/externalsources/external_watches_routes.go`,
 [Everyday watch rules API](../protocol/protocol.md#everyday-watch-rules-api-21594)).
 
 **Skip one occurrence (#12075).** In Web Scheduled tasks, open the actions for an active daily, interval or

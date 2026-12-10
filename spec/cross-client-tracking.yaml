@@ -1097,7 +1097,7 @@ items:
     evidence:
       issues: [21594, 22696]
       paths:
-        - server/internal/assistant/external_watches_routes.go
+        - server/internal/assistant/externalsources/external_watches_routes.go
         - server/internal/assistantwire/external_watches.go
         - web/src/views/assistant/ExternalWatches.tsx
         - apple/Persona/Views/Assistant/AssistantWatches.swift

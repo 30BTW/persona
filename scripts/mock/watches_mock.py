@@ -1,6 +1,6 @@
-"""Watching for You in the mock hub (#21594; server/internal/assistant/external_watches_routes.go), a domain of
-scripts/mock/mock_domains.py: GET /api/v1/assistant/watches, POST …/{id}/pause and …/{id}/resume, and DELETE …/{id},
-each change pushed to every socket as assistant_watches, as the hub does.
+"""Watching for You in the mock hub (#21594; server/internal/assistant/externalsources/external_watches_routes.go),
+a domain of scripts/mock/mock_domains.py: GET /api/v1/assistant/watches, POST …/{id}/pause and …/{id}/resume, and
+DELETE …/{id}, each change pushed to every socket as assistant_watches, as the hub does.
 
 MOCK_WATCHES=1 lists four made-up watches in the request's language (Accept-Language: en, ja, else zh-Hans, as the
 mock's other words): mail from a sender with a keyword (standing, notify), a chat keyword (standing, wake, with the

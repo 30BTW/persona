@@ -1,4 +1,4 @@
-package assistant
+package externalsources
 
 import (
 	"context"
@@ -16,49 +16,53 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
+// The external source tools' names.
 const (
-	externalSourcesReadTool  = "external_sources_read"
-	externalSourcesWriteTool = "external_sources_write"
+	ReadTool  = "external_sources_read"
+	WriteTool = "external_sources_write"
 )
 
-func isExternalSourceTool(name string) bool {
-	return name == externalSourcesReadTool || name == externalSourcesWriteTool
+// IsSourceTool says whether name is one of the external source tools.
+func IsSourceTool(name string) bool {
+	return name == ReadTool || name == WriteTool
 }
 
-// The rules can read and affect multiple directions. Only the owner's main
-// conversation, on its configured machine, can discover or call these tools.
-func (s *Service) externalSourceToolCaller(ctx context.Context, machine, session string) bool {
+// ToolCaller says whether the external source tools serve session on machine. The rules can read and affect multiple
+// directions. Only the owner's main conversation, on its configured machine, can discover or call these tools.
+func (c *Component) ToolCaller(ctx context.Context, machine, session string) bool {
 	if machine == "" || session == "" {
 		return false
 	}
-	saved, ok := s.savedSettings(ctx)
-	return ok && saved.Main == session && s.sameMachine(machine, s.effective(ctx, saved).mainRouteMachine())
+	return c.host.MainOn(ctx, machine, session)
 }
 
-func (s *Service) externalSourceTools(ctx context.Context, machine, session string) []proto.Tool {
-	if !s.externalSourceToolCaller(ctx, machine, session) {
+// SourceTools are the external source tools, for the main conversation alone (ToolCaller).
+func (c *Component) SourceTools(ctx context.Context, machine, session string) []proto.Tool {
+	if !c.ToolCaller(ctx, machine, session) {
 		return nil
 	}
-	return localizedMCPTools(toolsNamed([]string{externalSourcesReadTool, externalSourcesWriteTool}), s.toolLanguage(ctx))
+	return c.host.ToolsNamed(ctx, ReadTool, WriteTool)
 }
 
 type externalSourceChangeStore interface {
-	externalSourceStore
+	SourceStore
 	ChangeExternalBinding(context.Context, w.ExternalBinding, *w.ExternalBindingInput) error
 	ChangeExternalSourcePolicy(context.Context, w.ExternalScopedPolicy, w.ExternalPolicy) error
 }
 
-func (s *Service) toolExternalSources(ctx context.Context, call ToolCall, raw json.RawMessage) proto.ToolResult {
-	if !s.externalSourceToolCaller(ctx, call.MachineID, call.SessionID) {
+// RunSourceTool runs external_sources_read or external_sources_write for call.
+func (c *Component) RunSourceTool(ctx context.Context, call w.ToolCall, raw json.RawMessage) proto.ToolResult {
+	if !c.ToolCaller(ctx, call.MachineID, call.SessionID) {
 		return proto.TextResult("Manage external source routing from the main Persona conversation.", true)
 	}
-	store, ok := s.store().(externalSourceStore)
+	store, ok := c.host.Store().(SourceStore)
 	if !ok {
 		return proto.TextResult("External source routing is unavailable.", true)
 	}
-	if call.Name == externalSourcesReadTool {
+	if call.Name == ReadTool {
 		result, err := readExternalSources(ctx, store, raw)
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
@@ -73,7 +77,7 @@ func (s *Service) toolExternalSources(ctx context.Context, call ToolCall, raw js
 	if !ok {
 		return proto.TextResult("External source routing is unavailable.", true)
 	}
-	text, err := s.writeExternalSources(ctx, call, writer, raw)
+	text, err := c.writeExternalSources(ctx, call, writer, raw)
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
@@ -88,7 +92,7 @@ type externalSourcesReadInput struct {
 	TargetID   w.ExternalTargetID   `json:"target_id"`
 }
 
-func readExternalSources(ctx context.Context, store externalSourceStore, raw json.RawMessage) (any, error) {
+func readExternalSources(ctx context.Context, store SourceStore, raw json.RawMessage) (any, error) {
 	var in *externalSourcesReadInput
 	if err := jsonv2.Unmarshal(raw, &in, jsonv2.RejectUnknownMembers(true)); err != nil || in == nil {
 		return nil, errors.New("invalid external source query")
@@ -155,12 +159,12 @@ type externalSourceChange struct {
 	apply   func(context.Context) (any, error)
 }
 
-func (s *Service) writeExternalSources(ctx context.Context, call ToolCall, store externalSourceChangeStore, raw json.RawMessage) (string, error) {
+func (c *Component) writeExternalSources(ctx context.Context, call w.ToolCall, store externalSourceChangeStore, raw json.RawMessage) (string, error) {
 	var in *externalSourcesWriteInput
 	if err := jsonv2.Unmarshal(raw, &in, jsonv2.RejectUnknownMembers(true)); err != nil || in == nil {
 		return "", errors.New("invalid external source change")
 	}
-	change, err := s.prepareExternalSourceChange(ctx, store, in)
+	change, err := c.prepareExternalSourceChange(ctx, store, in)
 	if err != nil {
 		return "", err
 	}
@@ -168,23 +172,23 @@ func (s *Service) writeExternalSources(ctx context.Context, call ToolCall, store
 	if err != nil {
 		return "", err
 	}
-	l := s.lang(ctx)
+	l := c.host.Lang(ctx)
 	now := time.Now().UTC()
 	card := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
-		Kind: proto.IxPermission, ToolName: externalSourcesWriteTool, Summary: change.summary,
-		ToolInput: shown, SessionTitle: "Persona", DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(settingCardWait),
+		Kind: proto.IxPermission, ToolName: WriteTool, Summary: change.summary,
+		ToolInput: shown, SessionTitle: "Persona", DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(c.host.CardWait()),
 	}
 	deniedText := i18n.T(l, "assistant-external_sources.declined")
-	outcome, err := s.waitPreparedCard(ctx, card, approvalops.Operation{
+	outcome, err := c.host.WaitPreparedCard(ctx, card, approvalops.Operation{
 		Denied:  deniedText,
 		Durable: buildExternalSourcesDurable(call, in, change.before, card, deniedText),
 		Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
-			if !s.externalSourceToolCaller(ctx, call.MachineID, call.SessionID) {
+			if !c.ToolCaller(ctx, call.MachineID, call.SessionID) {
 				return "", approvalops.ErrStale
 			}
 			if in.TargetID != "" {
-				if err := s.checkExternalTarget(ctx, in.TargetKind, in.TargetID); err != nil {
+				if err := c.checkExternalTarget(ctx, in.TargetKind, in.TargetID); err != nil {
 					return "", fmt.Errorf("%w: %v", approvalops.ErrNotApplied, err)
 				}
 			}
@@ -204,9 +208,9 @@ func (s *Service) writeExternalSources(ctx context.Context, call ToolCall, store
 	return outcome.Text, err
 }
 
-func (s *Service) prepareExternalSourceChange(ctx context.Context, store externalSourceChangeStore, in *externalSourcesWriteInput) (externalSourceChange, error) {
+func (c *Component) prepareExternalSourceChange(ctx context.Context, store externalSourceChangeStore, in *externalSourcesWriteInput) (externalSourceChange, error) {
 	var change externalSourceChange
-	l := s.lang(ctx)
+	l := c.host.Lang(ctx)
 	if in.Action == "set_policy" {
 		if in.Ref == nil || in.Policy == nil || in.ID != "" || in.TargetKind != "" || in.TargetID != "" {
 			return change, errors.New("set_policy takes an external source and a replacement policy")
@@ -260,7 +264,7 @@ func (s *Service) prepareExternalSourceChange(ctx context.Context, store externa
 			return change, err
 		}
 		binding = normalized
-		if err := s.checkExternalTarget(ctx, binding.TargetKind, binding.TargetID); err != nil {
+		if err := c.checkExternalTarget(ctx, binding.TargetKind, binding.TargetID); err != nil {
 			return change, err
 		}
 		in.Ref, in.TargetKind, in.TargetID, in.Policy = &binding.ExternalRef, binding.TargetKind, binding.TargetID, &binding.Policy
@@ -279,28 +283,28 @@ func (s *Service) prepareExternalSourceChange(ctx context.Context, store externa
 	}
 	switch in.Action {
 	case "create_binding":
-		change.summary = i18n.T(l, "assistant-external_sources.create_binding", i18n.Args{"binding": s.externalBindingLabel(ctx, binding)}) +
+		change.summary = i18n.T(l, "assistant-external_sources.create_binding", i18n.Args{"binding": c.externalBindingLabel(ctx, binding)}) +
 			externalPolicyApprovalText(l, binding.Policy)
 		change.apply = func(ctx context.Context) (any, error) {
 			return store.CreateExternalBinding(ctx, binding)
 		}
 	case "update_binding":
 		change.summary = i18n.T(l, "assistant-external_sources.update_binding", i18n.Args{
-			"before": s.externalBindingLabel(ctx, before.ExternalBindingInput), "after": s.externalBindingLabel(ctx, binding),
+			"before": c.externalBindingLabel(ctx, before.ExternalBindingInput), "after": c.externalBindingLabel(ctx, binding),
 		}) + externalPolicyApprovalText(l, binding.Policy)
 		change.apply = func(ctx context.Context) (any, error) {
 			return w.ExternalBinding{ID: in.ID, ExternalBindingInput: binding}, store.ChangeExternalBinding(ctx, *before, &binding)
 		}
 	case "delete_binding":
-		change.summary = i18n.T(l, "assistant-external_sources.delete_binding", i18n.Args{"binding": s.externalBindingLabel(ctx, before.ExternalBindingInput)})
+		change.summary = i18n.T(l, "assistant-external_sources.delete_binding", i18n.Args{"binding": c.externalBindingLabel(ctx, before.ExternalBindingInput)})
 		change.apply = func(ctx context.Context) (any, error) { return nil, store.ChangeExternalBinding(ctx, *before, nil) }
 	}
 	return change, nil
 }
 
-func (s *Service) checkExternalTarget(ctx context.Context, kind w.ExternalTargetKind, id w.ExternalTargetID) error {
+func (c *Component) checkExternalTarget(ctx context.Context, kind w.ExternalTargetKind, id w.ExternalTargetID) error {
 	if kind == w.ExternalTargetWatch {
-		ws, ok := s.store().(externalWatchStore)
+		ws, ok := c.host.Store().(WatchStore)
 		if !ok {
 			return errors.New("external watches are unavailable")
 		}
@@ -314,7 +318,7 @@ func (s *Service) checkExternalTarget(ctx context.Context, kind w.ExternalTarget
 		return nil
 	}
 	if kind == w.ExternalTargetDirection {
-		exists, err := s.externalDirectionExists(ctx, id)
+		exists, err := c.DirectionExists(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -323,10 +327,10 @@ func (s *Service) checkExternalTarget(ctx context.Context, kind w.ExternalTarget
 		}
 		return nil
 	}
-	if err := s.ensureTodosLoaded(ctx); err != nil {
+	if err := c.host.EnsureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	if _, exists := s.todoNow(string(id)); !exists {
+	if _, exists := c.host.TodoTitle(string(id)); !exists {
 		return db.ErrTodoNotFound
 	}
 	return nil
@@ -343,34 +347,28 @@ func externalSourceLabel(ref w.ExternalRef) string {
 	parts := []string{provider}
 	for _, part := range []string{string(ref.Channel), string(ref.Container.ID), string(ref.Item.ID)} {
 		if part != "" {
-			parts = append(parts, clip(oneLine(part), 128))
+			parts = append(parts, textfmt.Clip(textfmt.OneLine(part), 128))
 		}
 	}
 	return strings.Join(parts, " / ")
 }
 
-func (s *Service) externalBindingLabel(ctx context.Context, binding w.ExternalBindingInput) string {
+func (c *Component) externalBindingLabel(ctx context.Context, binding w.ExternalBindingInput) string {
 	label := string(binding.TargetID)
 	if binding.TargetKind == w.ExternalTargetWatch {
-		if ws, ok := s.store().(externalWatchStore); ok {
+		if ws, ok := c.host.Store().(WatchStore); ok {
 			if rule, found, err := ws.ExternalWatch(ctx, w.ExternalWatchID(label)); err == nil && found && rule.Title != "" {
 				label = rule.Title
 			}
 		}
 	} else if binding.TargetKind == w.ExternalTargetTodo {
-		if t, ok := s.todoNow(label); ok && t.Title != "" {
-			label = t.Title
+		if title, ok := c.host.TodoTitle(label); ok && title != "" {
+			label = title
 		}
-	} else {
-		s.directions.mu.Lock()
-		if s.directionsLocked(ctx) {
-			if d := s.directions.m[label]; d != nil && d.Name != "" {
-				label = d.Name
-			}
-		}
-		s.directions.mu.Unlock()
+	} else if name, exists, loaded := c.host.Direction(ctx, label); loaded && exists && name != "" {
+		label = name
 	}
-	return externalSourceLabel(binding.ExternalRef) + " → " + clip(oneLine(label), 120)
+	return externalSourceLabel(binding.ExternalRef) + " → " + textfmt.Clip(textfmt.OneLine(label), 120)
 }
 
 func externalPolicyApprovalText(l i18n.Lang, p w.ExternalPolicy) string {

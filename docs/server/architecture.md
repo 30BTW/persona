@@ -1697,6 +1697,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   record's key, the steps' words and waits, a launcher's lookup, a probe and its target and a reply's evidence
   through `hooks.go`; the steps' word tests and the routes' own test, which need no root production code, are the
   component's.
+- **The external sources** are `assistant/externalsources` (#7891): the bindings that route a Lark chat, a mail folder
+  or a GitHub repository to a to-do, a direction or a watch, with their policies and routes, the main conversation's
+  `external_sources_read` and `external_sources_write` tools and the write's durable approval, and the watch rules with
+  the `watch_source` tool and their routes, five files moved with the codemod
+  (`server/scripts/assistant_extract/externalsources.map` has the replay command and the hand edits). The component
+  holds no state, so the root makes it at each use through `s.externalSources()` (`externalsources_wire.go`, with its
+  `Host` over `platform.Base` and `platform.Request`) and the move adds no `Service` field. The `Host` asks in narrow
+  words (a direction's name and existence, the leaders and the main conversation's computer rather than the
+  settings, a to-do's or a tracked item's title rather than the books, the owner's verified turns, the tools by name,
+  the card's wait), so no root type is in its signatures. The root keeps the Inbox's delivery of a watch's matches
+  (`inbox_external_watch.go`), the watches' change event (the hub's broadcast check reads the root's calls) and
+  one-line forwarders under the old names for the dispatch guard, the task writes and the orchestration policy, which
+  #19908's lane owns, and for the root's integration tests, which stay in the root while they build a `Service`; the
+  tests that need no root production code are the component's own, beside `TestNewTakesNoService`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
