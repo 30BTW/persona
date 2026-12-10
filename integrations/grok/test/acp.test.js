@@ -152,3 +152,124 @@ test('GrokAcp handles unwritable or throwing stdin in answer(), notify(), and ra
   assert.ok(logs.length > 0)
   assert.equal(unhandled.length, 0)
 })
+
+test('failed initialize and write errors escalate SIGTERM-ignoring children to SIGKILL and stop() awaits exit', async (t) => {
+  const ignoreTermScript = `
+    const { createInterface } = require('node:readline');
+    process.on('SIGTERM', () => {});
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const v = JSON.parse(line);
+      if (v.method === 'initialize') {
+        const events = process.env.NO_HOOKS ? [] : ['pre_tool_use'];
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: v.id, result: { agentCapabilities: { _meta: { 'x.ai/hooks': { blockingEvents: events } } } } }) + '\\n');
+      }
+    });
+  `
+
+  // 1. initialize fails (missing required hooks) on a child ignoring SIGTERM.
+  const acp1 = new GrokAcp({
+    bin: process.execPath,
+    args: ['-e', ignoreTermScript],
+    env: { ...process.env, NO_HOOKS: '1' },
+    killGraceMs: 100,
+  })
+  const readyPromise = acp1.ready()
+  const child1 = acp1.child
+  assert.ok(child1?.pid)
+  t.after(() => { try { process.kill(child1.pid, 'SIGKILL') } catch {} })
+
+  await assert.rejects(readyPromise, /does not support the tool hooks/)
+  assert.equal(acp1.child, null)
+  await acp1.stop()
+  assert.equal(child1.signalCode, 'SIGKILL', 'stop() must await SIGKILL escalation of a child retired during failed initialize')
+  assert.throws(() => process.kill(child1.pid, 0), { code: 'ESRCH' })
+
+  // 2. notify() write failure retires a child ignoring SIGTERM; stop() must still wait for SIGKILL.
+  const acp2 = new GrokAcp({
+    bin: process.execPath,
+    args: ['-e', ignoreTermScript],
+    killGraceMs: 100,
+  })
+  await acp2.ready()
+  const child2 = acp2.child
+  assert.ok(child2?.pid)
+  t.after(() => { try { process.kill(child2.pid, 'SIGKILL') } catch {} })
+
+  child2.stdin.write = () => { throw new Error('broken pipe in notify') }
+  assert.equal(acp2.notify('session/cancel', { sessionId: 's1' }), false)
+  assert.equal(acp2.child, null)
+  await acp2.stop()
+  assert.equal(child2.signalCode, 'SIGKILL', 'stop() must await SIGKILL escalation of a child retired on notify write error')
+  assert.throws(() => process.kill(child2.pid, 0), { code: 'ESRCH' })
+})
+
+test('stdout, stderr, and readline error events are handled without crashing and retire the child', async (t) => {
+  const logs = []
+  const acp1 = new GrokAcp({ bin: process.execPath, args: ['-e', SCRIPT], log: (m) => logs.push(m), killGraceMs: 100 })
+  await acp1.ready()
+  const child1 = acp1.child
+  assert.ok(child1?.pid)
+  t.after(async () => {
+    try { process.kill(child1.pid, 'SIGKILL') } catch {}
+    await acp1.stop()
+  })
+
+  // stderr errors are logged without killing the live ACP child.
+  assert.doesNotThrow(() => child1.stderr.emit('error', new Error('stderr pipe reset')))
+  assert.equal(acp1.child, child1)
+
+  // stdout errors must retire and terminate the child cleanly without throwing an unhandled error event.
+  const gone1 = new Promise((resolve) => acp1.once('gone', resolve))
+  assert.doesNotThrow(() => child1.stdout.emit('error', new Error('stdout pipe reset')))
+  const err1 = await gone1
+  assert.match(err1.message, /stdout pipe reset/)
+  assert.equal(acp1.child, null)
+  await acp1.stop()
+  assert.ok(child1.exitCode !== null || child1.signalCode !== null)
+
+  // readline errors must also retire and terminate the child cleanly.
+  const acp2 = new GrokAcp({ bin: process.execPath, args: ['-e', SCRIPT], log: (m) => logs.push(m), killGraceMs: 100 })
+  await acp2.ready()
+  const child2 = acp2.child
+  const lines2 = acp2.lines
+  assert.ok(child2?.pid && lines2)
+  t.after(async () => {
+    try { process.kill(child2.pid, 'SIGKILL') } catch {}
+    await acp2.stop()
+  })
+  const gone2 = new Promise((resolve) => acp2.once('gone', resolve))
+  assert.doesNotThrow(() => lines2.emit('error', new Error('readline failure')))
+  const err2 = await gone2
+  assert.match(err2.message, /readline failure/)
+  assert.equal(acp2.child, null)
+  await acp2.stop()
+  assert.ok(child2.exitCode !== null || child2.signalCode !== null)
+})
+
+test('synchronous kill() failure or false return does not leak retiring entry or hang stop()', async (t) => {
+  // Case 1: child.kill('SIGTERM') returns false synchronously.
+  const acp1 = new GrokAcp({ bin: process.execPath, args: ['-e', SCRIPT], killGraceMs: 100 })
+  await acp1.ready()
+  const child1 = acp1.child
+  assert.ok(child1?.pid)
+  const realKill1 = child1.kill.bind(child1)
+  t.after(() => { try { realKill1('SIGKILL') } catch {} })
+  child1.kill = () => false
+
+  await acp1.stop()
+  assert.equal(acp1.retiring.size, 0, 'synchronous false kill() must not leave a stale retiring entry')
+
+  // Case 2: child.kill('SIGTERM') throws synchronously.
+  const acp2 = new GrokAcp({ bin: process.execPath, args: ['-e', SCRIPT], killGraceMs: 100 })
+  await acp2.ready()
+  const child2 = acp2.child
+  assert.ok(child2?.pid)
+  const realKill2 = child2.kill.bind(child2)
+  t.after(() => { try { realKill2('SIGKILL') } catch {} })
+  child2.kill = () => { throw new Error('ESRCH') }
+
+  await acp2.stop()
+  assert.equal(acp2.retiring.size, 0, 'synchronous throwing kill() must not leave a stale retiring entry')
+})
+
+
