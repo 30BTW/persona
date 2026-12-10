@@ -138,6 +138,10 @@ var movedClusters = []struct {
 	// and the north-star command. The weekly readout (north_star_weekly.go), which counts the to-do, task and
 	// supervise records in their own types, and northstar_wire.go are the root's side and match neither prefix.
 	{"assistant", "assistant/northstar", []string{"north_star.go", "north_star_cli"}, nil},
+	// The kept owner messages (#7891): an owner's message the hub could not hand a conversation, saved, sent once the
+	// conversation can start, looked for when its first attempt's outcome is unknown, and its retry and drop routes.
+	// undelivered_wire.go is the root's side (the Host, the shared lock and the forwarders) and matches no prefix.
+	{"assistant", "assistant/undelivered", []string{"undelivered.go"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

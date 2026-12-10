@@ -152,7 +152,7 @@ func TestDeliverKeptOriginDeviceIDExcludesPairingCode(t *testing.T) {
 	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "server", SessionID: "conv1", Space: ""}})
 
 	// 1. Paired device kept message: redelivery sets OriginDeviceID.
-	if _, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+	if _, err := s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
 		MachineID:      "server",
 		SessionID:      "conv1",
 		Params:         map[string]any{"client_msg_id": "kept-dev-1", "text": "from paired phone"},
@@ -163,10 +163,8 @@ func TestDeliverKeptOriginDeviceIDExcludesPairingCode(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("KeepUndelivered paired device: %v", err)
 	}
-	s.undelivered.mu.Lock()
-	kDev := s.undelivered.st["conv1"][0]
-	s.undelivered.mu.Unlock()
-	if doubt, err := s.deliverKept(ctx, kDev); err != nil || doubt {
+	kDev := undeliveredOf(t, s, "conv1")[0]
+	if doubt, err := s.keptMessages().DeliverKeptNow(ctx, kDev); err != nil || doubt {
 		t.Fatalf("deliverKept paired device: doubt=%v err=%v", doubt, err)
 	}
 	if got := s.connectorCallContext(ctx, "conv1"); got.OriginDeviceID != "dev_android_kept" {
@@ -175,7 +173,7 @@ func TestDeliverKeptOriginDeviceIDExcludesPairingCode(t *testing.T) {
 
 	// 2. Pairing-code kept message (CredentialID = pair_..., OriginDeviceID = ""):
 	//    redelivery preserves revocation checks on CredentialID and clears OriginDeviceID.
-	if _, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+	if _, err := s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
 		MachineID:      "server",
 		SessionID:      "conv1",
 		Params:         map[string]any{"client_msg_id": "kept-pair-1", "text": "from pairing token"},
@@ -186,13 +184,11 @@ func TestDeliverKeptOriginDeviceIDExcludesPairingCode(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("KeepUndelivered pairing code: %v", err)
 	}
-	s.undelivered.mu.Lock()
-	kPair := s.undelivered.st["conv1"][1]
-	s.undelivered.mu.Unlock()
+	kPair := undeliveredOf(t, s, "conv1")[1]
 	if kPair.CredentialID != "pair_deadbeef" || kPair.OriginDeviceID != "" {
 		t.Fatalf("kept pairing message = (cred=%q, origin=%q), want (pair_deadbeef, empty)", kPair.CredentialID, kPair.OriginDeviceID)
 	}
-	if doubt, err := s.deliverKept(ctx, kPair); err != nil || doubt {
+	if doubt, err := s.keptMessages().DeliverKeptNow(ctx, kPair); err != nil || doubt {
 		t.Fatalf("deliverKept pairing code: doubt=%v err=%v", doubt, err)
 	}
 	if got := s.connectorCallContext(ctx, "conv1"); got.OriginDeviceID != "" {
@@ -200,10 +196,8 @@ func TestDeliverKeptOriginDeviceIDExcludesPairingCode(t *testing.T) {
 	}
 
 	// 3. Revoking the pairing-code CredentialID still blocks redelivery (errKeptSignedOut).
-	s.undelivered.mu.Lock()
-	s.undelivered.recordRevocationLocked("pair_deadbeef")
-	s.undelivered.mu.Unlock()
-	if _, err := s.deliverKept(ctx, kPair); !errors.Is(err, errKeptSignedOut) {
+	s.keptMessages().RecordRevocationOnly("pair_deadbeef")
+	if _, err := s.keptMessages().DeliverKeptNow(ctx, kPair); !errors.Is(err, s.keptMessages().KeptSignedOutErr()) {
 		t.Fatalf("deliverKept revoked pairing code err = %v, want errKeptSignedOut", err)
 	}
 }

@@ -2267,9 +2267,9 @@ operation then read as accepted and the bubble waited for the transcript and wen
   (`text`, `images`, `launcher`, `model`, `effort`), never what `assistant.send_params` added. An unknown first attempt
   is marked `delivery_unknown` and carries `tried_at`, the original send's start: the manager only looks for it, never
   sends it again by itself (below). The manager keeps it in its Postgres (setting `assistant.undelivered`,
-  `server/internal/assistant/undelivered.go`). The hub answers 202 `{"delivered":"later"}`, records the send as `later`
-  (a retry of the id is answered the same and sends nothing) and tells the chat's subscribers `kept`. A manager that
-  cannot keep it leaves the failure as before.
+  `server/internal/assistant/undelivered/undelivered.go`). The hub answers 202 `{"delivered":"later"}`, records the
+  send as `later` (a retry of the id is answered the same and sends nothing) and tells the chat's subscribers `kept`. A
+  manager that cannot keep it leaves the failure as before.
 - **Busy while its role changes.** A conversation at work (a turn, or background tasks a new process would kill) whose
   task-follow-up role changed refuses the message with 409 `busy` (`assistantwire.CodeConversationBusy`): taking it
   would need a new process with the new role, and the old process must not get a message meant for the new role.

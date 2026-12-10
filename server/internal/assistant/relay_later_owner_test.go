@@ -63,7 +63,7 @@ func keepConv1Later(t *testing.T, s *Service, text string) {
 
 func keepUndeliveredConv1(t *testing.T, s *Service, text, id, code string, triedAt time.Time) {
 	t.Helper()
-	if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
+	if _, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
 		MachineID: "server", SessionID: "conv1", Params: map[string]any{"text": text, "client_msg_id": id},
 		Human: true, Code: code, TriedAt: triedAt,
 	}); err != nil {

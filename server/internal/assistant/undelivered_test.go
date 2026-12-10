@@ -105,9 +105,7 @@ func TestUndeliveredSurvivesARestart(t *testing.T) {
 func TestUndeliveredTryInDoubtIsNotSentAgainWhenItLanded(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	keepFor(t, s, "msg-1", "hello")
-	s.undelivered.mu.Lock()
-	s.updateKeptLocked("conv1", "msg-1", func(m *keptMessage) { m.TriedAt = time.Now().Add(-time.Minute) })
-	s.undelivered.mu.Unlock()
+	s.keptMessages().ChangeKept("conv1", "msg-1", func(m *keptMessage) { m.TriedAt = time.Now().Add(-time.Minute) })
 	f.setItems(proto.Item{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello", ClientMsgID: "msg-1", TS: time.Now()})
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if got := ownerSends(f); len(got) != 0 {
@@ -123,7 +121,7 @@ func TestUndeliveredTryInDoubtIsNotSentAgainWhenItLanded(t *testing.T) {
 func TestUndeliveredUnknownFirstAttemptChecksTranscriptBeforeRetry(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	started := time.Now().Add(-time.Minute)
-	_, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	_, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: map[string]any{"text": "check the backup job", "client_msg_id": "msg-unknown"}, Human: true,
 		Code: assistantwire.CodeDeliveryUnknown, TriedAt: started})
 	if err != nil {
@@ -166,13 +164,13 @@ func TestUndeliveredNewerMessageGoesBehindAndInOrder(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	keepFor(t, s, "msg-1", "first")
 	p := SendParams{MachineID: "server", SessionID: "conv1", Params: map[string]any{"text": "second", "client_msg_id": "msg-2"}, Human: true}
-	if !s.keepsBehind(context.Background(), p) {
+	if !s.keptMessages().KeepsBehind(context.Background(), p) {
 		t.Fatal("a newer message would overtake the kept one")
 	}
-	if s.keepsBehind(context.Background(), SendParams{MachineID: "server", SessionID: "conv1", Params: map[string]any{}}) {
+	if s.keptMessages().KeepsBehind(context.Background(), SendParams{MachineID: "server", SessionID: "conv1", Params: map[string]any{}}) {
 		t.Fatal("the node's own question (no words) was held")
 	}
-	if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	if _, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: p.Params, Human: true, Code: assistantwire.CodeUndeliveredAhead}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +187,7 @@ func TestUndeliveredNewerMessageGoesBehindAndInOrder(t *testing.T) {
 func TestUndeliveredGoesWhenTheConversationRunsAgain(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	keepFor(t, s, "msg-1", "hello")
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
 	s.undeliveredPass(context.Background(), time.Now())
 	if got := ownerSends(f); len(got) != 1 {
 		t.Fatalf("sent %q once it ran again", got)
@@ -203,21 +201,21 @@ func TestUndeliveredIdleListsDoNotHurryARefusedTry(t *testing.T) {
 	keepFor(t, s, "msg-1", "hello")
 	failSends(f, &rpc.Error{Code: "agent_error", Message: "Failed to read session conv1; retry, or load it with session/load"})
 	idle := DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}}
-	s.undeliveredSeen(idle)
+	s.keptMessages().Seen(idle)
 	s.undeliveredPass(context.Background(), time.Now())
 	if n := sendCalls(f, "msg-1"); n != 1 {
 		t.Fatalf("%d tries, want one when the conversation was first seen running", n)
 	}
 	for range 10 {
-		s.undeliveredSeen(idle)
+		s.keptMessages().Seen(idle)
 		s.undeliveredPass(context.Background(), time.Now())
 	}
 	if n := sendCalls(f, "msg-1"); n != 1 {
 		t.Fatalf("%d tries from lists that showed nothing new, want the backoff to decide", n)
 	}
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusOffline}}})
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusOffline}}})
 	failSends(f, nil)
-	s.undeliveredSeen(idle)
+	s.keptMessages().Seen(idle)
 	s.undeliveredPass(context.Background(), time.Now())
 	if n := sendCalls(f, "msg-1"); n != 2 {
 		t.Fatalf("%d tries, want it sent once the conversation came back", n)
@@ -246,7 +244,7 @@ func TestUndeliveredFromSignedOutDeviceIsDeleteOnly(t *testing.T) {
 				if tc.inDoubt && id == "signed-out" {
 					code = assistantwire.CodeDeliveryUnknown
 				}
-				row, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+				row, err := s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
 					MachineID: "server", SessionID: "conv1", CredentialID: id, Human: true, Lang: "en", Code: code,
 					Params: map[string]any{"text": id, "client_msg_id": id},
 				})
@@ -298,7 +296,7 @@ func TestUndeliveredFromSignedOutDeviceIsDeleteOnly(t *testing.T) {
 				f.mu.Unlock()
 			}
 
-			s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
+			s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
 			now := time.Now()
 			if tc.inDoubt {
 				// An uncertain try is checked on its own schedule after the computer returns.
@@ -336,9 +334,7 @@ func TestUndeliveredFromSignedOutDeviceIsDeleteOnly(t *testing.T) {
 func TestUndeliveredGivesUpThenRetryOrDelete(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	keepFor(t, s, "msg-1", "hello")
-	s.undelivered.mu.Lock()
-	s.updateKeptLocked("conv1", "msg-1", func(m *keptMessage) { m.At = time.Now().Add(-undeliveredGiveUp - time.Minute) })
-	s.undelivered.mu.Unlock()
+	s.keptMessages().ChangeKept("conv1", "msg-1", func(m *keptMessage) { m.At = time.Now().Add(-undeliveredGiveUp - time.Minute) })
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredFailed {
 		t.Fatalf("after the give-up time: %+v", q)
@@ -404,7 +400,7 @@ func TestUndeliveredToUnreadableConversationFailsAtOnce(t *testing.T) {
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			t.Run(tc.name+"/"+string(lang), func(t *testing.T) {
 				s, f := newQuietServiceOn(t, &memStore{})
-				if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
+				if _, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
 					MachineID: "server", SessionID: "conv1", Lang: string(lang),
 					Params: map[string]any{"text": "hello", "client_msg_id": "msg-1"},
 				}); err != nil {
@@ -459,7 +455,7 @@ func TestFleetUndeliveredBroadcast(t *testing.T) {
 		ft.d.setSessions("mac", []proto.Session{row})
 		s.publish(ctx)
 		synctest.Wait()
-		if _, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{MachineID: "mac", SessionID: "conv9",
+		if _, err := s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{MachineID: "mac", SessionID: "conv9",
 			Params: map[string]any{"text": "hello", "client_msg_id": "msg-9"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -468,7 +464,7 @@ func TestFleetUndeliveredBroadcast(t *testing.T) {
 		if len(rows) != 1 || rows[0].Undelivered == nil || len(*rows[0].Undelivered) != 1 || (*rows[0].Undelivered)[0].ID != "msg-9" {
 			t.Fatalf("rows %+v", rows)
 		}
-		s.undeliveredDrop("conv9", "msg-9")
+		s.keptMessages().DropKeptOf("conv9", "msg-9")
 		s.publish(ctx)
 		synctest.Wait()
 		if rows := ft.lastList("mac"); len(rows) != 1 || rows[0].Undelivered != nil {
@@ -531,7 +527,7 @@ func failPuts(st *memStore, err error) {
 func stillLooking(t *testing.T, s *Service, id string) {
 	t.Helper()
 	q := undeliveredOf(t, s, "conv1")
-	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].inDoubt() || !q[0].NextAt.After(time.Now()) {
+	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].TryInDoubt() || !q[0].NextAt.After(time.Now()) {
 		t.Fatalf("not waiting for the next look: %+v", q)
 	}
 }
@@ -551,7 +547,7 @@ func TestUndeliveredManagerStoppedMidTryOnlyLooks(t *testing.T) {
 			t.Fatalf("landed=%v: %d sends before the stop", landed, n)
 		}
 		again, node := newQuietServiceOn(t, left)
-		if q := undeliveredOf(t, again, "conv1"); len(q) != 1 || !q[0].inDoubt() {
+		if q := undeliveredOf(t, again, "conv1"); len(q) != 1 || !q[0].TryInDoubt() {
 			t.Fatalf("landed=%v: the try's mark was not saved before it: %+v", landed, q)
 		}
 		if landed {
@@ -589,7 +585,7 @@ func TestUndeliveredShutdownMidTryKeepsTheMark(t *testing.T) {
 	beforeSend(f, cancel)
 	s.undeliveredPass(ctx, time.Now().Add(time.Hour))
 	again, node := newQuietServiceOn(t, st)
-	if q := undeliveredOf(t, again, "conv1"); len(q) != 1 || !q[0].inDoubt() {
+	if q := undeliveredOf(t, again, "conv1"); len(q) != 1 || !q[0].TryInDoubt() {
 		t.Fatalf("a try cut short by the shutdown reads as refused: %+v", q)
 	}
 	again.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
@@ -650,7 +646,7 @@ func TestUndeliveredLateLineIsFoundWithinTheLook(t *testing.T) {
 	keepFor(t, s, "msg-1", "hello")
 	tryInDoubt(t, s, f, "msg-1")
 	next := undeliveredOf(t, s, "conv1")[0].NextAt
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
 	if q := undeliveredOf(t, s, "conv1"); !q[0].NextAt.Equal(next) {
 		t.Fatalf("a try in doubt was moved up to %v from %v", q[0].NextAt, next)
 	}
@@ -669,7 +665,7 @@ func TestUndeliveredLateLineIsFoundWithinTheLook(t *testing.T) {
 func TestUndeliveredPicturesOnlyInDoubtIsNotSentAgain(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
 	pictures := []any{map[string]any{"mime": "image/png", "data": "iVBORw0KGgo="}}
-	if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	if _, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: map[string]any{"images": pictures, "client_msg_id": "msg-1"}, Human: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +764,7 @@ func TestUndeliveredNothingTypedIsTriedAgainByItself(t *testing.T) {
 	keepFor(t, s, "msg-1", "hello")
 	failSends(f, errors.New("the launcher did not start (16.6s), the message was not delivered"))
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
-	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].inDoubt() {
+	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].TryInDoubt() {
 		t.Fatalf("after a refused try: %+v", q)
 	}
 	failSends(f, nil)
@@ -797,7 +793,7 @@ func TestUndeliveredFailureBeforeTheSendIsNoDoubt(t *testing.T) {
 	if n := sendCalls(f, "msg-1"); n != 0 {
 		t.Fatalf("session.send was reached %d times", n)
 	}
-	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].inDoubt() || !q[0].TriedAt.IsZero() {
+	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].TryInDoubt() || !q[0].TriedAt.IsZero() {
 		t.Fatalf("a failure before the send was taken as a try in doubt: %+v", q)
 	}
 	st.FailKey(deletedConversationsKey, nil)
@@ -824,9 +820,7 @@ func failBeforeSend(s *Service, st *memStore, err error) {
 func failedAfterDoubt(t *testing.T, s *Service, f *fakeHub, id string, started time.Time) {
 	t.Helper()
 	tryInDoubt(t, s, f, id)
-	s.undelivered.mu.Lock()
-	s.updateKeptLocked("conv1", id, func(m *keptMessage) { m.TriedAt = started })
-	s.undelivered.mu.Unlock()
+	s.keptMessages().ChangeKept("conv1", id, func(m *keptMessage) { m.TriedAt = started })
 	endLook(s, id)
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	failedMaybeIn(t, s, id)
@@ -849,7 +843,7 @@ func TestUndeliveredRetryWhileAwayLooksFirstWhenBack(t *testing.T) {
 		f.itemsFail = 1000 // away: nothing can be read either
 		f.mu.Unlock()
 		s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
-		if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].inDoubt() || q[0].TriedAt.IsZero() {
+		if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].State != proto.UndeliveredWaiting || q[0].TryInDoubt() || q[0].TriedAt.IsZero() {
 			t.Fatalf("landed=%v: after the Retry's try failed before the send: %+v", landed, q)
 		}
 		failBeforeSend(s, st, nil) // the computer is back
@@ -897,10 +891,10 @@ func TestUndeliveredRetryInDoubtLooksFromTheFirstTry(t *testing.T) {
 		t.Fatal("the Retry's try did not reach the send")
 	}
 	stopped, _ := newQuietServiceOn(t, left)
-	if q := undeliveredOf(t, stopped, "conv1"); len(q) != 1 || !q[0].inDoubt() || !q[0].TriedAt.Equal(first) {
+	if q := undeliveredOf(t, stopped, "conv1"); len(q) != 1 || !q[0].TryInDoubt() || !q[0].TriedAt.Equal(first) {
 		t.Fatalf("a manager stopped during the Retry's try finds %+v, want it in doubt since %v", q, first)
 	}
-	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || !q[0].inDoubt() || !q[0].TriedAt.Equal(first) {
+	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || !q[0].TryInDoubt() || !q[0].TriedAt.Equal(first) {
 		t.Fatalf("after the Retry's try in doubt: %+v, want it looked for since %v", q, first)
 	}
 	f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check the backup job", TS: first.Add(time.Second)}}...)
@@ -919,7 +913,7 @@ func TestUndeliveredRetryInDoubtLooksFromTheFirstTry(t *testing.T) {
 // (supervision_instructions), so the message never runs on the old role.
 func TestUndeliveredBusyRoleChangeWaitsForTheWorkToEnd(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
-	kept, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	kept, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: map[string]any{"text": "where are we?", "client_msg_id": "msg-busy"}, Human: true, Code: assistantwire.CodeConversationBusy})
 	if err != nil {
 		t.Fatal(err)
@@ -935,7 +929,7 @@ func TestUndeliveredBusyRoleChangeWaitsForTheWorkToEnd(t *testing.T) {
 		t.Fatalf("kept %+v, want it waiting for the work to end", q)
 	}
 	working := DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusWorking}}}
-	s.undeliveredSeen(working)
+	s.keptMessages().Seen(working)
 	s.undeliveredPass(context.Background(), time.Now())
 	if got := ownerSends(f); len(got) != 0 {
 		t.Fatalf("sent %q while the conversation still works", got)
@@ -943,16 +937,16 @@ func TestUndeliveredBusyRoleChangeWaitsForTheWorkToEnd(t *testing.T) {
 	// A due try that is refused busy again keeps waiting for the work to end.
 	failSends(f, &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "busy"})
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
-	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || !q[0].WaitIdle || q[0].State != proto.UndeliveredWaiting || q[0].inDoubt() {
+	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || !q[0].WaitIdle || q[0].State != proto.UndeliveredWaiting || q[0].TryInDoubt() {
 		t.Fatalf("after a busy try: %+v", q)
 	}
 	failSends(f, nil)
-	s.undeliveredSeen(working)
+	s.keptMessages().Seen(working)
 	s.undeliveredPass(context.Background(), time.Now())
 	if n := sendCalls(f, "msg-busy"); n != 1 {
 		t.Fatalf("%d tries, want only the busy one while it works", n)
 	}
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle}}})
 	s.undeliveredPass(context.Background(), time.Now())
 	if n := sendCalls(f, "msg-busy"); n != 2 {
 		t.Fatalf("%d tries, want it sent once the conversation settled", n)
@@ -977,7 +971,7 @@ func TestUndeliveredCompactingWaitsAndWakesOnDoneOrFailed(t *testing.T) {
 	for _, finalState := range []string{proto.CompactionDone, proto.CompactionFailed} {
 		t.Run(finalState, func(t *testing.T) {
 			s, f := newQuietServiceOn(t, &memStore{})
-			kept, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
+			kept, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
 				MachineID: "server", SessionID: "conv1",
 				Params: map[string]any{"text": "after compact", "client_msg_id": "msg-compact"},
 				Human:  true, Code: assistantwire.CodeConversationCompacting,
@@ -1002,7 +996,7 @@ func TestUndeliveredCompactingWaitsAndWakesOnDoneOrFailed(t *testing.T) {
 				Status:     proto.StatusIdle,
 				Compaction: &proto.Compaction{State: proto.CompactionRunning},
 			}}}
-			s.undeliveredSeen(running)
+			s.keptMessages().Seen(running)
 			s.undeliveredPass(context.Background(), time.Now().Add(15*time.Second))
 			s.undeliveredPass(context.Background(), time.Now().Add(30*time.Second))
 			if got := ownerSends(f); len(got) != 0 {
@@ -1010,9 +1004,9 @@ func TestUndeliveredCompactingWaitsAndWakesOnDoneOrFailed(t *testing.T) {
 			}
 			// Fallback probe after 60s when still compacting keeps WaitCompaction=true without inflating Attempts.
 			failSends(f, &rpc.Error{Code: assistantwire.CodeConversationCompacting, Message: "still compacting"})
-			s.undeliveredPass(context.Background(), time.Now().Add(undeliveredCompactionFallback+time.Second))
+			s.undeliveredPass(context.Background(), time.Now().Add(s.keptMessages().KeptCompactionWait()+time.Second))
 			q = undeliveredOf(t, s, "conv1")
-			if len(q) != 1 || !q[0].WaitCompaction || q[0].Attempts != 1 || q[0].State != proto.UndeliveredWaiting || q[0].inDoubt() {
+			if len(q) != 1 || !q[0].WaitCompaction || q[0].Attempts != 1 || q[0].State != proto.UndeliveredWaiting || q[0].TryInDoubt() {
 				t.Fatalf("after compacting fallback try: %+v (want WaitCompaction=true, Attempts still 1)", q)
 			}
 			if n := sendCalls(f, "msg-compact"); n != 1 {
@@ -1020,13 +1014,13 @@ func TestUndeliveredCompactingWaitsAndWakesOnDoneOrFailed(t *testing.T) {
 			}
 			// Still running after fallback: no immediate re-try.
 			failSends(f, nil)
-			s.undeliveredSeen(running)
+			s.keptMessages().Seen(running)
 			s.undeliveredPass(context.Background(), time.Now().Add(15*time.Second))
 			if n := sendCalls(f, "msg-compact"); n != 1 {
 				t.Fatalf("tries = %d, want no retry while still CompactionRunning", n)
 			}
 			// Compaction settles (done or failed): undeliveredSeen wakes it immediately and deliverKept runs messageParams.
-			s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
+			s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
 				SessionID:  "conv1",
 				Status:     proto.StatusIdle,
 				Compaction: &proto.Compaction{State: finalState},
@@ -1063,14 +1057,14 @@ func TestUndeliveredSettledCompactionWakesOnceWhileIdle(t *testing.T) {
 		}}}
 	}
 	for range 5 {
-		s.undeliveredSeen(list(proto.CompactionRunning))
+		s.keptMessages().Seen(list(proto.CompactionRunning))
 		s.undeliveredPass(context.Background(), time.Now())
 	}
 	if n := sendCalls(f, "msg-compact"); n != 0 {
 		t.Fatalf("%d tries while the list still showed it compacting, want none", n)
 	}
 	failSends(f, &rpc.Error{Code: "agent_error", Message: "Failed to read session conv1"})
-	s.undeliveredSeen(list(proto.CompactionDone))
+	s.keptMessages().Seen(list(proto.CompactionDone))
 	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || q[0].WaitCompaction {
 		t.Fatalf("after the first settled list: %+v, want WaitCompaction cleared", q)
 	}
@@ -1079,7 +1073,7 @@ func TestUndeliveredSettledCompactionWakesOnceWhileIdle(t *testing.T) {
 		t.Fatalf("%d tries, want one as soon as the compaction settled", n)
 	}
 	for range 10 {
-		s.undeliveredSeen(list(proto.CompactionDone))
+		s.keptMessages().Seen(list(proto.CompactionDone))
 		s.undeliveredPass(context.Background(), time.Now())
 	}
 	if n := sendCalls(f, "msg-compact"); n != 1 {
@@ -1149,7 +1143,7 @@ func TestUndeliveredDeleteDuringCompactionAndWhileSending(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete while waiting: %d %s, want 200", rec.Code, rec.Body)
 	}
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
 		SessionID:  "conv1",
 		Status:     proto.StatusIdle,
 		Compaction: &proto.Compaction{State: proto.CompactionDone},
@@ -1171,7 +1165,7 @@ func TestUndeliveredDeleteDuringCompactionAndWhileSending(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{
 		SessionID:  "conv1",
 		Status:     proto.StatusIdle,
 		Compaction: &proto.Compaction{State: proto.CompactionDone},
@@ -1201,7 +1195,7 @@ func TestUndeliveredDeleteDuringCompactionAndWhileSending(t *testing.T) {
 
 func mustKeep(t *testing.T, s *Service, sid, id, text, code string) proto.UndeliveredMessage {
 	t.Helper()
-	m, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
+	m, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
 		MachineID: "server", SessionID: sid, Params: map[string]any{"text": text, "client_msg_id": id}, Human: true, Lang: "en", Code: code,
 	})
 	if err != nil {
@@ -1228,7 +1222,7 @@ func TestUndeliveredQueuedFlagDistinguishesActiveQueueFromFailures(t *testing.T)
 	failSends(f, &rpc.Error{Code: "machine_offline", Message: "offline"})
 	s.undeliveredPass(ctx, time.Now().Add(time.Hour))
 	q := undeliveredOf(t, s, "conv-busy")
-	if len(q) != 2 || q[0].wire().Queued {
+	if len(q) != 2 || q[0].Shown().Queued {
 		t.Fatalf("after offline retry: %+v", q)
 	}
 }
@@ -1236,7 +1230,7 @@ func TestUndeliveredQueuedFlagDistinguishesActiveQueueFromFailures(t *testing.T)
 func TestUndeliveredBackgroundTasksWakeAndStopAndSend(t *testing.T) {
 	ctx, started := context.Background(), time.Now().UTC().Add(-12*time.Minute).Truncate(time.Second)
 	s, f := newQuietServiceOn(t, &memStore{})
-	kept, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+	kept, err := s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
 		MachineID: "server", SessionID: "conv1", Params: map[string]any{"text": "hello", "client_msg_id": "msg-bg"},
 		Human: true, Lang: "en", Code: assistantwire.CodeConversationBusy, Blocker: proto.UndeliveredBlockerBackgroundTasks,
 		BackgroundTasks: []proto.BlockingBackgroundTask{{Description: "sleep 4200", StartedAt: started}}, BackgroundTasksCount: 1,
@@ -1244,7 +1238,7 @@ func TestUndeliveredBackgroundTasksWakeAndStopAndSend(t *testing.T) {
 	if err != nil || !kept.Queued || kept.Blocker != proto.UndeliveredBlockerBackgroundTasks || !strings.Contains(kept.Error, "sleep 4200") || !strings.Contains(kept.Error, "12 min") {
 		t.Fatalf("kept = %+v (%v)", kept, err)
 	}
-	s.undeliveredSeen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "bg1", Kind: proto.BackgroundTaskKindShell, Description: "sleep 4200", StartedAt: started}}}}})
+	s.keptMessages().Seen(DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "conv1", Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "bg1", Kind: proto.BackgroundTaskKindShell, Description: "sleep 4200", StartedAt: started}}}}})
 	s.undeliveredPass(ctx, time.Now())
 	if got := ownerSends(f); len(got) != 0 {
 		t.Fatalf("sent while background task still running: %v", got)

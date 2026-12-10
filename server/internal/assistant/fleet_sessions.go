@@ -718,7 +718,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 				list[i].QueuedRelayed = uint16(min(len(q), math.MaxUint16))
 			}
 			if u := v.Undelivered; len(u) > 0 {
-				kept := slices.Clone(u) // the owner's messages that could not go in (undelivered.go, #10194)
+				kept := slices.Clone(u) // the owner's messages that could not go in (assistant/undelivered, #10194)
 				list[i].Undelivered = &kept
 			}
 			clearStoppedAgentFromAssistant(&list[i])

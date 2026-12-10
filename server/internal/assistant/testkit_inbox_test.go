@@ -2468,7 +2468,7 @@ func (f failingSupervisionStore) PutTodoSupervision(context.Context, db.TodoSupe
 // keepFor keeps the owner's message id with text for conv1 on "server", as the hub does after a failed send.
 func keepFor(t *testing.T, s *Service, id, text string) proto.UndeliveredMessage {
 	t.Helper()
-	kept, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	kept, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: map[string]any{"text": text, "client_msg_id": id, "session_id": "conv1", "live_snapshot": "not kept"}, Human: true})
 	if err != nil {
 		t.Fatalf("keep %s: %v", id, err)
@@ -2478,11 +2478,23 @@ func keepFor(t *testing.T, s *Service, id, text string) proto.UndeliveredMessage
 
 func undeliveredOf(t *testing.T, s *Service, sid string) []keptMessage {
 	t.Helper()
-	views, ok := s.undeliveredViews(context.Background())
+	views, ok := s.keptMessages().Views(context.Background())
 	if !ok {
 		t.Fatal("the kept messages could not be read")
 	}
 	return views[sid]
+}
+
+// The kept messages' test hooks (internal/assistant/undelivered hooks.go) under their names from before the move.
+func (s *Service) undeliveredPass(ctx context.Context, now time.Time) {
+	s.keptMessages().RunKeptPass(ctx, now)
+}
+func (s *Service) undeliveredSend(ctx context.Context, id string) string {
+	return s.keptMessages().SendKeptOf(ctx, id)
+}
+func (s *Service) undeliveredCount(id string) int { return s.keptMessages().KeptCountOf(id) }
+func (s *Service) updateKeptLocked(sid, mid string, f func(*keptMessage)) error {
+	return s.keptMessages().UpdateKeptHeld(sid, mid, f)
 }
 
 // ownerSends are the session.send calls that carried an owner's kept message, by client_msg_id.
@@ -2506,7 +2518,7 @@ func tryInDoubt(t *testing.T, s *Service, f *fakeHub, id string) {
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	failSends(f, nil)
 	q := undeliveredOf(t, s, "conv1")
-	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].inDoubt() || q[0].LookUntil.IsZero() {
+	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].TryInDoubt() || q[0].LookUntil.IsZero() {
 		t.Fatalf("after a try in doubt: %+v", q)
 	}
 }
@@ -2514,7 +2526,7 @@ func tryInDoubt(t *testing.T, s *Service, f *fakeHub, id string) {
 // keepUnknown keeps the owner's message id as the hub does after its own first try ended with the outcome unknown.
 func keepUnknown(t *testing.T, s *Service, id, text string, started time.Time) {
 	t.Helper()
-	if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
+	if _, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
 		Params: map[string]any{"text": text, "client_msg_id": id}, Human: true, Code: assistantwire.CodeDeliveryUnknown, TriedAt: started}); err != nil {
 		t.Fatal(err)
 	}
@@ -2522,9 +2534,7 @@ func keepUnknown(t *testing.T, s *Service, id, text string, started time.Time) {
 
 // endLook has the look for kept message id run out: its next look is its last.
 func endLook(s *Service, id string) {
-	s.undelivered.mu.Lock()
-	defer s.undelivered.mu.Unlock()
-	s.updateKeptLocked("conv1", id, func(m *keptMessage) { m.LookUntil = time.Now().Add(-time.Second) })
+	s.keptMessages().ChangeKept("conv1", id, func(m *keptMessage) { m.LookUntil = time.Now().Add(-time.Second) })
 }
 
 // failedMaybeIn checks kept message id gave up for the owner to decide, saying it may already have gone in.

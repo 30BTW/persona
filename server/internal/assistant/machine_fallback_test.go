@@ -57,7 +57,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 	r.f.mu.Unlock()
 
 	// Keep an owner message in assistant.undelivered while primary is offline.
-	_, err := r.s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+	_, err := r.s.keptMessages().KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
 		MachineID: "server",
 		SessionID: "main-chat",
 		Code:      "machine_offline",

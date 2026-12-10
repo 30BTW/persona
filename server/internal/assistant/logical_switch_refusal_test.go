@@ -142,7 +142,7 @@ func TestLogicalSendRefusedDuringASwitchSaysSo(t *testing.T) {
 	}
 
 	// The hub keeps such a refused owner message; its bubble says the conversation is switching.
-	kept, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
+	kept, err := s.keptMessages().KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{
 		MachineID: "server", SessionID: "switch-chat", Code: assistantwire.CodeConversationBusy, Human: true,
 		Params: map[string]any{"client_msg_id": "fake-client-1", "text": "fake owner message"},
 	})

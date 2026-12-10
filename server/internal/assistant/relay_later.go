@@ -505,7 +505,7 @@ func (s *Service) forgetUnusedOwnerRelayLater(ctx context.Context, sid, clientMs
 		_, has = b.st.LaterSends[key]
 	}
 	b.mu.Unlock()
-	if !has || s.hasKeptUndelivered(ctx, sid, clientMsgID) {
+	if !has || s.keptMessages().HasKept(ctx, sid, clientMsgID) {
 		return
 	}
 	b.mu.Lock()

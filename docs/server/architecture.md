@@ -1729,6 +1729,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `recordNotify`). The root's integration tests stay in the root while they record through a `Service`, and reach the
   records' words, the readout's reads and the command's day through `hooks.go`; the tests that need no root production
   code (the readout's rules and the briefing's lines) are the component's own, beside `TestNewTakesNoService`.
+- **The kept owner messages** are `assistant/undelivered` (#7891): an owner's message the hub could not hand a
+  conversation (`assistant.keep_undelivered`), saved in order, sent once the conversation can start, looked for rather
+  than sent again when its first attempt's outcome is unknown, and the `/undelivered/{msg}` retry and drop routes,
+  `undelivered.go` moved with the codemod (`server/scripts/assistant_extract/undelivered.map` has the replay command and
+  the hand edits). The root reaches it through `s.keptMessages()` (`undelivered_wire.go`, with its `Host` over
+  `platform.Base` and `platform.Routes`), which makes it on first use. The hub and the computers come through the
+  `Host` as their ports (`ports.Hub` for a credential's revocation, `ports.Devices` for the held Agent messages the
+  Retry and Delete routes fall through to); what the book asks of the rest stays behind it as single steps (voiding a
+  human send, draining a conversation's queue, claiming and settling a supervisor's choice that waits on a kept
+  message, the owner's relay-later carry, a logical conversation's input), so no root type is in its signatures. The
+  book's lock stays the root's, in the `undeliveredSide` the `Service` holds in the field's place, and `New` is handed
+  it: `decision_supervisor_reply.go` (#19908's lane) holds it while it looks at a kept message, through the one-line
+  `keptLocked` forwarder, and the root keeps `keptMessage`, `undeliveredGiveUp` and `undeliveredLocked` the same way.
+  The root's tests stay in the root while they build a `Service`, reaching the book through `hooks.go` and keeping
+  their spellings on forwarders in `testkit_inbox_test.go`; the component's own tests run on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -406,7 +406,7 @@ func (s *Service) machineFallbacksLocked(ctx context.Context, state *convswitch.
 		if anySwitched {
 			for _, item := range b.Items {
 				if item.Outcome == convswitch.Switched {
-					s.wakeUndeliveredFor(item.Machine, item.ConversationID)
+					s.keptMessages().WakeFor(item.Machine, item.ConversationID)
 					s.wakeRelaysFor(item.Machine, item.ConversationID)
 				}
 			}
