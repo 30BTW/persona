@@ -73,12 +73,21 @@ func isolateNodeTestHome() (string, func()) {
 
 func TestMain(m *testing.M) {
 	_, cleanupHome := isolateNodeTestHome()
-	code := nodeTestMain(m)
+	code, done := nodeTestModes()
+	if !done {
+		// A plain run of the whole package: its tests in concurrent processes of this binary (partition_test.go, #5734).
+		var ran bool
+		if code, ran = runPartitioned(); !ran {
+			code = nodeTestMain(m)
+		}
+	}
 	cleanupHome()
 	os.Exit(code)
 }
 
-func nodeTestMain(m *testing.M) int {
+// nodeTestModes runs the test binary as one of the programs the tests start it as (a fake CLI, the runner, a plugin's
+// program, the preflight's child) and readies what every process of it needs; done says it ran as one, code its exit.
+func nodeTestModes() (code int, done bool) {
 	// A native executable boundary for runStartFile's readonly launcher tests.
 	// The start-helper child still enters the test harness; its probe and
 	// receiver children act as a disposable Codex CLI without opening a TUI.
@@ -89,16 +98,16 @@ func nodeTestMain(m *testing.M) int {
 		} else {
 			data, _ := json.Marshal(os.Args[1:])
 			if err := os.WriteFile(out, data, 0o600); err != nil {
-				return 1
+				return 1, true
 			}
 		}
-		return 0
+		return 0, true
 	}
 	if len(os.Args) > 1 && os.Args[1] == "runner" {
 		if err := noderunner.Command(context.Background(), os.Args[2:], "fixture"); err != nil {
-			return 1
+			return 1, true
 		}
-		return 0
+		return 0, true
 	}
 	// The tests make, commit to and add worktrees to repositories of their own: none of that may reach the repository
 	// this run was started from (`git bisect run` exports GIT_DIR; #13610).
@@ -110,20 +119,20 @@ func nodeTestMain(m *testing.M) int {
 	if os.Getenv("NODE_TEST_TASK_TERMINAL_IDLE") == "1" {
 		fmt.Println("ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)
-		return 0
+		return 0, true
 	}
 	if os.Getenv("NODE_TEST_LAUNCH") == "1" { // the real managed-launch path, before the test harness clears its environment
 		if err := Launch(context.Background(), os.Args[2], os.Args[3:], ""); err != nil {
 			panic(err)
 		}
-		return 0
+		return 0, true
 	}
 	if mode := os.Getenv("NODE_TEST_PLUGIN"); mode != "" { // the test binary as a plugin's program (plugins_test.go)
 		runTestPlugin(mode)
 	}
 	if os.Getenv("PERSONA_TEST_CLAUDE_USAGE_CLI") == "1" { // fake Claude CLI before TestMain unsets CLAUDE_CONFIG_DIR
 		runFakeClaudeUsageCLI()
-		return 0
+		return 0, true
 	}
 	if os.Getenv("NODE_TEST_PREFLIGHT") == "1" { // the test binary as the preflight's child (preflight_test.go)
 		// NODE_TEST_PREFLIGHT_SLOW: start that much later, as on a busy machine; NODE_TEST_PREFLIGHT_STARTED: a file
@@ -135,12 +144,13 @@ func nodeTestMain(m *testing.M) int {
 			_ = os.WriteFile(f, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
 		}
 		preflightChild(os.Args[1:], os.Stdout)
-		return 0
+		return 0, true
 	}
-	// A plain run of the whole package: its tests in concurrent processes of this binary (partition_test.go, #5734).
-	if code, ran := runPartitioned(); ran {
-		return code
-	}
+	return 0, false
+}
+
+// nodeTestMain readies the tests' stand-ins for the machine and runs them.
+func nodeTestMain(m *testing.M) int {
 	// Nor `node doctor` as the preflight's child: the test binary again, in that mode, given long enough to come up
 	// under the whole server suite's load (#1110); only a child that never starts waits that long.
 	preflightChildCmd = func(string) ([]string, []string) {
