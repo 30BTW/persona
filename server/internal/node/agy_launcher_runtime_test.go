@@ -668,7 +668,14 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	hello := assistantRuntimeHello()
 	hello["runtime"], hello["agent"], hello["launcher"] = "agy", "agy", "agy"
 	hello["caps"].(map[string]any)["models"] = true
-	hello["launchers"] = []map[string]any{{"name": "agy", "agent": "agy", "models": []map[string]any{{"id": "fallback-model"}}}}
+	wantModes := proto.PermissionModeSetOf(proto.ModeDefault, proto.ModePlan)
+	hello["launchers"] = []map[string]any{{
+		"name":             "agy",
+		"agent":            "agy",
+		"model":            "companion-default-model",
+		"permission_modes": wantModes,
+		"models":           []map[string]any{{"id": "fallback-model"}},
+	}}
 	host := dialRuntime(t, n, hello)
 	var modelsCalls []map[string]any
 	host.answer = func(method string, raw json.RawMessage) (any, error) {
@@ -701,6 +708,12 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 		}
 		if got[name].SupervisionPolicy {
 			t.Fatalf("%s: SupervisionPolicy = true without companion capability, want false (%+v)", name, got[name])
+		}
+		if got[name].PermissionModes != wantModes {
+			t.Fatalf("%s: PermissionModes = %v, want %v (%+v)", name, got[name].PermissionModes, wantModes, got[name])
+		}
+		if got[name].Model != "" {
+			t.Fatalf("%s: Model = %q, want empty (companion default model must not look like a fixed wrapper flag)", name, got[name].Model)
 		}
 		if got[name].BuiltinCompanion {
 			t.Fatalf("%s: BuiltinCompanion = true, want false (%+v)", name, got[name])
@@ -754,8 +767,8 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 
 	// Fail-closed wrappers must stay terminal-only.
 	for _, name := range []string{"agy-remote", "agy-settings", "agy-dynamic", "agy-pinned", "agy-profile", "agy-config", "agy-tilde", "agy-setup"} {
-		if got[name].Assistant || got[name].SupervisionPolicy {
-			t.Fatalf("%s: Assistant/SupervisionPolicy = (%v/%v), want (false/false) (%+v)", name, got[name].Assistant, got[name].SupervisionPolicy, got[name])
+		if got[name].Assistant || got[name].SupervisionPolicy || got[name].PermissionModes != 0 {
+			t.Fatalf("%s: Assistant/SupervisionPolicy/PermissionModes = (%v/%v/%v), want (false/false/0) (%+v)", name, got[name].Assistant, got[name].SupervisionPolicy, got[name].PermissionModes, got[name])
 		}
 		if n.assistantRuntime(name) != nil {
 			t.Fatalf("%s: assistantRuntime != nil, want nil", name)
