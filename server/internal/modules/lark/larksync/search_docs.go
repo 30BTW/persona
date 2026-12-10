@@ -196,61 +196,75 @@ func (r *run) readDocSearch(ctx context.Context) error {
 		})
 		return nil
 	}
-	baseSince := prog.Since
-	if baseSince == 0 {
-		baseSince = prog.Newest
+	// Incremental pass: single bounded window [Since - editOverlap, Started] across phases.
+	inc := prog
+	if inc.Started == 0 {
+		if inc.Since == 0 {
+			inc.Since = inc.Newest
+		}
+		inc.Started = r.start.Unix()
+		inc.Phase = 0
+		inc.Page = ""
+		inc.PassHits = 0
 	}
-	winStart := max(baseSince-int64(editOverlap/time.Second), 0)
-	winEnd := r.start.Unix()
+	winStart := max(inc.Since-int64(editOverlap/time.Second), 0)
+	winEnd := inc.Started
 	if winEnd < winStart {
 		winEnd = winStart
+		inc.Started = winEnd
 	}
-	newest, hits, pages := prog.Newest, 0, 0
-	for phase := 0; phase < phaseCount; phase++ {
-		page := ""
-		restarted := false
-		for pages < docSearchIncPages {
-			if r.overBudget() {
-				r.partial = true
-				return nil // the cursor stays: the next pass reads the incremental window again
+	restarted := false
+	for pages := 0; inc.Phase < phaseCount; {
+		if r.overBudget() || pages >= docSearchIncPages {
+			r.partial = true
+			if prog.Started != 0 || inc.Phase > 0 || inc.Page != "" {
+				inc.LastRunAt = r.start.Unix()
+				save(inc)
 			}
-			units, more, tok, err := r.searchDocsWindow(ctx, phase, winStart, winEnd, page)
-			if err != nil {
-				if page != "" && !restarted && isStalePageTokenError(err) {
-					page = ""
-					restarted = true
-					continue
-				}
-				return r.settle(ctx, resource, err)
-			}
-			pages++
-			seen, err := r.searchHits(ctx, phase, units)
-			if err != nil {
-				return r.settle(ctx, resource, err)
-			}
-			if r.overBudget() {
-				r.partial = true
-				return nil // this page stopped part way: the cursor stays so the next pass reads it again
-			}
-			hits += len(units)
-			newest = max(newest, seen)
-			if !more || tok == "" {
-				break
-			}
-			page = tok
+			return nil
 		}
+		units, more, tok, err := r.searchDocsWindow(ctx, inc.Phase, winStart, winEnd, inc.Page)
+		if err != nil {
+			if inc.Page != "" && !restarted && isStalePageTokenError(err) {
+				inc.Page = ""
+				restarted = true
+				continue
+			}
+			return r.settle(ctx, resource, err)
+		}
+		pages++
+		seen, err := r.searchHits(ctx, inc.Phase, units)
+		if err != nil {
+			return r.settle(ctx, resource, err)
+		}
+		if r.overBudget() {
+			r.partial = true
+			if prog.Started != 0 || inc.Phase > 0 || inc.Page != "" {
+				inc.LastRunAt = r.start.Unix()
+				save(inc)
+			}
+			return nil // this page stopped part way: resume here on the next pass
+		}
+		inc.PassHits += len(units)
+		inc.Newest = max(inc.Newest, seen)
+		if more && tok != "" {
+			inc.Page = tok
+			continue
+		}
+		inc.Phase, inc.Page = inc.Phase+1, ""
+		restarted = false
 	}
 	zeroRuns := 0
-	if hits == 0 {
+	if inc.PassHits == 0 {
 		zeroRuns = prog.ZeroRuns + 1
 	}
 	save(docSearchProgress{
 		Version:        searchProgressV2,
 		Done:           true,
-		Since:          winEnd,
-		Newest:         newest,
-		LastRunAt:      winEnd,
-		LastHits:       hits,
+		Since:          inc.Started,
+		Newest:         inc.Newest,
+		LastRunAt:      r.start.Unix(),
+		LastHits:       inc.PassHits,
 		WindowsChecked: 1,
 		ZeroRuns:       zeroRuns,
 	})

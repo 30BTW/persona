@@ -1456,3 +1456,189 @@ func TestIsStalePageTokenError(t *testing.T) {
 		t.Errorf("errorEnvelopeDetail = %q, want %q", got, "page_token: invalid")
 	}
 }
+
+// When an incremental doc_search pass hits docSearchIncPages (either mid-phase 0 or right as phase 0 finishes before
+// phase 1 starts), it marks the run partial, preserves Since, and saves resumable cursor state so the next run picks
+// up the remaining open_time pages and the creator_ids phase without permanently skipping documents.
+func TestDocSearchIncrementalPageCapMarksPartialAndResumes(t *testing.T) {
+	t.Run("phase0_overflow_resumes_page_and_creator_phase", func(t *testing.T) {
+		clk := &fakeClock{t: testNow}
+		f := newFakeOpen(t, clk)
+		emptyDocs(f)
+		prevSince := testNow.Add(-10 * time.Hour)
+		overflowEdited := testNow.Add(-3 * time.Minute)
+		createdEdited := testNow.Add(-2 * time.Minute)
+		totalOpenPages := docSearchIncPages + 1
+		var seen []string
+		f.handle(docSearchPath, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			ws, we, mode := docSearchRange(t, body)
+			page, _ := body["page_token"].(string)
+			seen = append(seen, fmt.Sprintf("%s:%d..%d:%s", mode, ws, we, page))
+			if mode == "creator" {
+				writeData(w, map[string]any{"res_units": []any{
+					searchUnitOf("DOC", "doxCreated", "DOCX", "https://tenant.feishu.cn/docx/doxCreated", createdEdited),
+				}})
+				return
+			}
+			idx := 1
+			if page != "" {
+				_, _ = fmt.Sscanf(page, "p%d", &idx)
+			}
+			tok := fmt.Sprintf("doxP%d", idx)
+			edited := testNow.Add(-time.Duration(idx) * time.Minute)
+			if idx == totalOpenPages {
+				tok = "doxOverflow"
+				edited = overflowEdited
+			}
+			resp := map[string]any{"res_units": []any{
+				searchUnitOf("DOC", tok, "DOCX", "https://tenant.feishu.cn/docx/"+tok, edited),
+			}}
+			if idx < totalOpenPages {
+				resp["has_more"] = true
+				resp["page_token"] = fmt.Sprintf("p%d", idx+1)
+			}
+			writeData(w, resp)
+		})
+		for i := 1; i < totalOpenPages; i++ {
+			docxDoc(f, fmt.Sprintf("doxP%d", i), 1, fmt.Sprintf("body %d", i))
+		}
+		docxDoc(f, "doxOverflow", 1, "overflow body")
+		docxDoc(f, "doxCreated", 1, "created body")
+
+		s := newTestSyncer(t, clk)
+		b := binding(f, "primary~a1", larksyncwire.TierDocs)
+		idx := newMemIndex()
+		cursors := map[string]string{
+			larksyncwire.ResDrive:              secs(testNow),
+			larksyncwire.ResDrive + fullSuffix: "1",
+			larksyncwire.ResDocSearch:          fmt.Sprintf(`{"v":2,"done":true,"since":%d,"newest":%d}`, prevSince.Unix(), prevSince.Unix()),
+			larksyncwire.ResMinuteSearch:       fmt.Sprintf(`{"v":2,"done":true,"since":%d}`, testNow.Unix()),
+		}
+
+		res1, err := s.Run(t.Context(), b, staticToken("tok"), cursors, idx)
+		if err != nil || len(res1.Errors) != 0 {
+			t.Fatalf("run 1: err=%v errors=%+v", err, res1.Errors)
+		}
+		if !res1.Partial {
+			t.Fatal("run 1 hitting docSearchIncPages was not marked partial")
+		}
+		if _, ok := docByKey(res1.Docs, larksyncwire.KeyDoc+"doxOverflow"); ok {
+			t.Fatal("doxOverflow should not have been fetched in run 1")
+		}
+		if _, ok := docByKey(res1.Docs, larksyncwire.KeyDoc+"doxCreated"); ok {
+			t.Fatal("doxCreated should not have been fetched in run 1")
+		}
+		prog1 := searchCursor(t, res1.Cursors[larksyncwire.ResDocSearch])
+		if !prog1.Done || prog1.Since != prevSince.Unix() || prog1.Started != testNow.Unix() || prog1.Phase != 0 || prog1.Page != fmt.Sprintf("p%d", totalOpenPages) {
+			t.Fatalf("run 1 cursor = %+v, want done=true since=%d started=%d phase=0 page=p%d", prog1, prevSince.Unix(), testNow.Unix(), totalOpenPages)
+		}
+
+		// Run 2 resumes the exact same window from p26 and then completes phase 1 before advancing Since.
+		clk.advance(5 * time.Minute)
+		seenBeforeRun2 := len(seen)
+		res2, err := s.Run(t.Context(), b, staticToken("tok"), res1.Cursors, idx)
+		if err != nil || len(res2.Errors) != 0 || res2.Partial {
+			t.Fatalf("run 2: err=%v errors=%+v partial=%v", err, res2.Errors, res2.Partial)
+		}
+		if d, ok := docByKey(res2.Docs, larksyncwire.KeyDoc+"doxOverflow"); !ok || d.Body != "overflow body" {
+			t.Fatalf("doxOverflow = %+v (ok=%v), want delivered in run 2", d, ok)
+		}
+		if d, ok := docByKey(res2.Docs, larksyncwire.KeyDoc+"doxCreated"); !ok || d.Body != "created body" {
+			t.Fatalf("doxCreated = %+v (ok=%v), want delivered in run 2", d, ok)
+		}
+		wantWindow := fmt.Sprintf("%d..%d", prevSince.Add(-editOverlap).Unix(), testNow.Unix())
+		wantRun2 := []string{
+			fmt.Sprintf("open_time:%s:p%d", wantWindow, totalOpenPages),
+			fmt.Sprintf("creator:%s:", wantWindow),
+		}
+		if gotRun2 := seen[seenBeforeRun2:]; !slices.Equal(gotRun2, wantRun2) {
+			t.Fatalf("run 2 searches = %v, want %v", gotRun2, wantRun2)
+		}
+		prog2 := searchCursor(t, res2.Cursors[larksyncwire.ResDocSearch])
+		if !prog2.Done || prog2.Since != testNow.Unix() || prog2.Started != 0 || prog2.Phase != 0 || prog2.Page != "" || prog2.LastHits != totalOpenPages+1 {
+			t.Fatalf("run 2 cursor = %+v, want completed since=%d last_hits=%d", prog2, testNow.Unix(), totalOpenPages+1)
+		}
+	})
+
+	t.Run("phase0_exact_cap_resumes_creator_phase", func(t *testing.T) {
+		clk := &fakeClock{t: testNow}
+		f := newFakeOpen(t, clk)
+		emptyDocs(f)
+		prevSince := testNow.Add(-10 * time.Hour)
+		createdEdited := testNow.Add(-2 * time.Minute)
+		var seen []string
+		f.handle(docSearchPath, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			ws, we, mode := docSearchRange(t, body)
+			page, _ := body["page_token"].(string)
+			seen = append(seen, fmt.Sprintf("%s:%d..%d:%s", mode, ws, we, page))
+			if mode == "creator" {
+				writeData(w, map[string]any{"res_units": []any{
+					searchUnitOf("DOC", "doxCreated", "DOCX", "https://tenant.feishu.cn/docx/doxCreated", createdEdited),
+				}})
+				return
+			}
+			idx := 1
+			if page != "" {
+				_, _ = fmt.Sscanf(page, "p%d", &idx)
+			}
+			tok := fmt.Sprintf("doxExact%d", idx)
+			resp := map[string]any{"res_units": []any{
+				searchUnitOf("DOC", tok, "DOCX", "https://tenant.feishu.cn/docx/"+tok, testNow.Add(-time.Duration(idx)*time.Minute)),
+			}}
+			if idx < docSearchIncPages {
+				resp["has_more"] = true
+				resp["page_token"] = fmt.Sprintf("p%d", idx+1)
+			}
+			writeData(w, resp)
+		})
+		for i := 1; i <= docSearchIncPages; i++ {
+			docxDoc(f, fmt.Sprintf("doxExact%d", i), 1, fmt.Sprintf("exact body %d", i))
+		}
+		docxDoc(f, "doxCreated", 1, "created body")
+
+		s := newTestSyncer(t, clk)
+		b := binding(f, "primary~a1", larksyncwire.TierDocs)
+		idx := newMemIndex()
+		cursors := map[string]string{
+			larksyncwire.ResDrive:              secs(testNow),
+			larksyncwire.ResDrive + fullSuffix: "1",
+			larksyncwire.ResDocSearch:          fmt.Sprintf(`{"v":2,"done":true,"since":%d,"newest":%d}`, prevSince.Unix(), prevSince.Unix()),
+			larksyncwire.ResMinuteSearch:       fmt.Sprintf(`{"v":2,"done":true,"since":%d}`, testNow.Unix()),
+		}
+
+		res1, err := s.Run(t.Context(), b, staticToken("tok"), cursors, idx)
+		if err != nil || len(res1.Errors) != 0 {
+			t.Fatalf("run 1: err=%v errors=%+v", err, res1.Errors)
+		}
+		if !res1.Partial {
+			t.Fatal("run 1 ending phase 0 right at docSearchIncPages was not marked partial")
+		}
+		prog1 := searchCursor(t, res1.Cursors[larksyncwire.ResDocSearch])
+		if !prog1.Done || prog1.Since != prevSince.Unix() || prog1.Started != testNow.Unix() || prog1.Phase != 1 || prog1.Page != "" {
+			t.Fatalf("run 1 cursor = %+v, want done=true since=%d started=%d phase=1 page=''", prog1, prevSince.Unix(), testNow.Unix())
+		}
+
+		clk.advance(5 * time.Minute)
+		seenBeforeRun2 := len(seen)
+		res2, err := s.Run(t.Context(), b, staticToken("tok"), res1.Cursors, idx)
+		if err != nil || len(res2.Errors) != 0 || res2.Partial {
+			t.Fatalf("run 2: err=%v errors=%+v partial=%v", err, res2.Errors, res2.Partial)
+		}
+		if d, ok := docByKey(res2.Docs, larksyncwire.KeyDoc+"doxCreated"); !ok || d.Body != "created body" {
+			t.Fatalf("doxCreated = %+v (ok=%v), want delivered in run 2", d, ok)
+		}
+		wantWindow := fmt.Sprintf("%d..%d", prevSince.Add(-editOverlap).Unix(), testNow.Unix())
+		wantRun2 := []string{fmt.Sprintf("creator:%s:", wantWindow)}
+		if gotRun2 := seen[seenBeforeRun2:]; !slices.Equal(gotRun2, wantRun2) {
+			t.Fatalf("run 2 searches = %v, want %v", gotRun2, wantRun2)
+		}
+		prog2 := searchCursor(t, res2.Cursors[larksyncwire.ResDocSearch])
+		if !prog2.Done || prog2.Since != testNow.Unix() || prog2.Started != 0 || prog2.Phase != 0 || prog2.Page != "" || prog2.LastHits != docSearchIncPages+1 {
+			t.Fatalf("run 2 cursor = %+v, want completed since=%d last_hits=%d", prog2, testNow.Unix(), docSearchIncPages+1)
+		}
+	})
+}
