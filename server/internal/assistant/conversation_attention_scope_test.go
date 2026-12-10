@@ -80,8 +80,8 @@ func TestMainConversationAttentionPrecomputedOnSessionList(t *testing.T) {
 }
 
 func TestMainConversationWaitingCountAndExactItems(t *testing.T) {
-	ft := newFleetTaskTest(t)
-	s := ft.s
+	s := newFleetTestNoStore(t).s // Count projection only; do not start the task fixture's session publications.
+	s.fleetTakeSnapshot(Snapshot{Profile: &Profile{MachineID: "server", Main: "conv1"}})
 	cards := []proto.Interaction{
 		{ID: "question", MachineID: "server", SessionID: "conv1", Kind: proto.IxQuestion, ToolName: "ask_user"},
 		{ID: "accepted", MachineID: "server", SessionID: "conv1", Kind: proto.IxQuestion, ToolName: "task_review", ToolInput: json.RawMessage(`{"verdict":"accepted"}`)},
