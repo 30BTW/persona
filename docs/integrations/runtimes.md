@@ -1033,8 +1033,15 @@ with `node integrations/antigravity/install.mjs` and supervise
 `node ~/.persona/runtime-packages/persona-antigravity-runtime/current/antigravity/companion.mjs` under launchd / systemd.
 When run from that store without `--no-update`, the companion reports `persona-antigravity-runtime` in `runtime.hello`,
 installs the version `personad` carries as the new `current` ("Auto-update (optional)" above), waits for active ACP turns,
-availability probes, rewinds and phone permission cards to finish, then stops `agy acp` and exits so its supervisor restarts
-it on the new code; direct launches outside the store leave self-update off. The companion connects to the node's runtime
+availability probes, rewinds, phone permission cards and finite background work to finish, then stops `agy acp` and exits so
+its supervisor restarts it on the new code; direct launches outside the store leave self-update off. Finite background work
+is what the node's drain counts above, found in every session an `agy acp` process has loaded (`acpFiniteBackground`): a
+command matched to its call, a workflow, a subagent, never a `schedule`, and only tasks started after that process did
+(#17138), since stopping the process stops them all; an unreadable summary database counts as work, as in the
+stalled-prompt recovery. `updateDrainMaxMs` (10 minutes by default) still bounds that wait. The same work keeps the
+process when it would be replaced for being stale (such as after agy reported a quota or sign-in error; a new sign-in still
+replaces it once `signInGraceMs` ends) or when an Assistant switches
+channel, and the next turn runs on the old process until the work ends (#17200). The companion connects to the node's runtime
 socket, lists CLI transcripts, and uses `agy acp` for terminal-less session creation, sending and interruption. It can also
 serve as an assistant backend through the optional assistant contract above. It requires an installed, authenticated `agy`
 with ACP support; `--agy-bin`, `--agy-dir`, `--personad-bin`, `--socket`, `--no-update` and `--parent-stdin` override the
