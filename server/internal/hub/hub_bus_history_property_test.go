@@ -624,7 +624,7 @@ func TestHubBusHistoryCredentialLookup(t *testing.T) {
 		}
 		req.Header.Set("Authorization", "Bearer "+credential)
 		w := httptest.NewRecorder()
-		_, ok := h.busCaller(w, req)
+		_, ok := h.busCaller(w, req, bus.RoleManager, bus.RoleComponent)
 		want := 200
 		if down {
 			want = 503
