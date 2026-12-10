@@ -33,6 +33,7 @@ export interface UsageAccount {
   id: string;
   provider: string;
   name: string;
+  account_label?: string;
   plan?: string;
   windows: UsageWindow[];
   /** A remaining amount, for a provider with no rate-limit window (the official DeepSeek launcher). Such an account

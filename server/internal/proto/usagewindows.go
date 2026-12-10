@@ -61,6 +61,8 @@ type UsageAccount struct {
 	Provider string `json:"provider"`       // codex | claude
 	Name     string `json:"name"`           // "Codex Pro", "Claude"
 	Plan     string `json:"plan,omitempty"` // as the source calls it ("pro")
+	// AccountLabel is optional readable metadata, separate from the product title and opaque account key.
+	AccountLabel string `json:"account_label,omitempty"`
 	// Headline and Notice are set by a usage extension: a line of its own under the account's name (what the pool is
 	// doing) and a line of explanation when it has no numbers to draw. Plain text in the language the hub asked in.
 	Headline string `json:"headline,omitempty"`

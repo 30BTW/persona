@@ -26,7 +26,11 @@ func antigravityAccountIdentity(a proto.UsageAccount) string {
 	if canonicalUsageProvider(a.Provider) != antigravityUsageProvider {
 		return ""
 	}
-	head, _, _ := strings.Cut(a.Name, "·")
+	name := cmp.Or(a.AccountLabel, a.Name)
+	if a.AccountLabel == "" && a.Name == a.Plan {
+		return ""
+	}
+	head, _, _ := strings.Cut(name, "·")
 	head = strings.ToLower(strings.TrimSpace(head))
 	if head == "" || head == antigravityUsageProvider || head == "agy" {
 		return ""

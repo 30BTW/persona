@@ -107,7 +107,8 @@ test('userStatus populates signed-in account name and subscription plan with agy
       userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
     },
   })
-  assert.equal(full.name, 'alice@example.com')
+  assert.equal(full.name, 'Google AI Ultra')
+  assert.equal(full.account_label, 'alice@example.com')
   assert.equal(full.plan, 'Google AI Ultra')
   assert.match(full.account_key, /^[0-9a-f]{64}$/)
 
@@ -115,6 +116,8 @@ test('userStatus populates signed-in account name and subscription plan with agy
     userStatus: { email: '  ALICE@Example.COM \n' },
   })
   assert.equal(upperEmail.account_key, full.account_key)
+  assert.equal(upperEmail.name, 'Antigravity')
+  assert.equal(upperEmail.account_label, 'ALICE@Example.COM')
 
   const displayNameFallback = usageAccountFromQuota(quota, sampledAt, {
     userStatus: {
@@ -123,7 +126,8 @@ test('userStatus populates signed-in account name and subscription plan with agy
       planStatus: { planInfo: { planName: 'Pro' } },
     },
   })
-  assert.equal(displayNameFallback.name, 'Bob Example')
+  assert.equal(displayNameFallback.name, 'Pro')
+  assert.equal(displayNameFallback.account_label, 'Bob Example')
   assert.equal(displayNameFallback.plan, 'Pro')
   assert.equal('account_key' in displayNameFallback, false)
 
@@ -131,21 +135,24 @@ test('userStatus populates signed-in account name and subscription plan with agy
     userStatus: { email: 'carol@example.com' },
     planInfo: { planName: 'Enterprise' },
   })
-  assert.equal(topPlanInfoFallback.name, 'carol@example.com')
+  assert.equal(topPlanInfoFallback.name, 'Enterprise')
+  assert.equal(topPlanInfoFallback.account_label, 'carol@example.com')
   assert.equal(topPlanInfoFallback.plan, 'Enterprise')
   assert.notEqual(topPlanInfoFallback.account_key, full.account_key)
 
   const tierIdFallback = usageAccountFromQuota(quota, sampledAt, {
     userStatus: { userTier: { id: 'g1-pro-tier' } },
   })
-  assert.equal(tierIdFallback.name, 'Antigravity')
+  assert.equal(tierIdFallback.name, 'g1-pro-tier')
+  assert.equal(tierIdFallback.account_label, undefined)
   assert.equal(tierIdFallback.plan, 'g1-pro-tier')
 
   const directUserStatus = usageAccountFromQuota(quota, sampledAt, {
     email: 'dana@example.com',
     userTier: { name: 'Google AI Pro' },
   })
-  assert.equal(directUserStatus.name, 'dana@example.com')
+  assert.equal(directUserStatus.name, 'Google AI Pro')
+  assert.equal(directUserStatus.account_label, 'dana@example.com')
   assert.equal(directUserStatus.plan, 'Google AI Pro')
 })
 
@@ -163,6 +170,7 @@ test('missing, malformed, or oversized userStatus values fall back and respect 1
       userTier: { name: `${'🚀'.repeat(40)} Ultra` },
     },
   })
+  assert.equal(Buffer.byteLength(longAccount.account_label), 128)
   assert.ok(Buffer.byteLength(longAccount.name) <= 128)
   assert.equal(Buffer.byteLength(longAccount.name), 128)
   assert.ok(Buffer.byteLength(longAccount.plan) <= 128)
@@ -210,7 +218,8 @@ test('agy usage --json becomes the same windows; an epoch-zero reset is an open 
   // Shell startup output before the JSON line, and a status a worker returned, are both kept apart from the quota.
   const withStatus = usageAccountFromQuota(quotaFromUsageCli({ code: 0, stdout: `motd\n${CLI_SAMPLE}\n` }), cliAt,
     { userStatus: { email: 'me@example.com', userTier: { name: 'Google AI Ultra' } } })
-  assert.equal(withStatus.name, 'me@example.com')
+  assert.equal(withStatus.name, 'Google AI Ultra')
+  assert.equal(withStatus.account_label, 'me@example.com')
   assert.equal(withStatus.plan, 'Google AI Ultra')
   assert.match(withStatus.account_key, /^[0-9a-f]{64}$/)
   assert.equal(withStatus.windows.length, 4)

@@ -62,6 +62,10 @@ func (n *Node) restoreUsageWindows(now time.Time) {
 
 // Replace the map under mu so the writer can use it after releasing mu.
 func (st *usageWindowsState) setAccounts(accounts map[string]proto.UsageNodeAccount, at time.Time) {
+	for key, account := range accounts {
+		normalizeAgyUsageTitle(&account.UsageAccount)
+		accounts[key] = account
+	}
 	st.dirty = st.dirty || !maps.EqualFunc(st.accounts, accounts, func(a, b proto.UsageNodeAccount) bool {
 		return reflect.DeepEqual(a, b)
 	})

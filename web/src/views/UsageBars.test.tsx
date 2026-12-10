@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { initI18n, t } from "../i18n";
 import { chooseManager } from "../lib/manager-choice";
@@ -3047,5 +3047,38 @@ describe("Remaining / Used display toggle and Claude tier display (#26051)", () 
       host.remove();
       await initI18n("zh-Hans");
     }
+  });
+});
+
+
+describe("subscription account hierarchy", () => {
+  beforeEach(() => {
+    localStorage.removeItem(USAGE_VIEW_MODE_KEY);
+    resetUsageViewMode();
+  });
+  it("keeps product titles above readable account labels without duplicate plan pills", () => {
+    const accounts = [
+      account("google", 25, 30, { provider: "agy", name: "Google AI Ultra", plan: "Google AI Ultra", account_label: "google@example.com" }),
+      account("claude", 25, 30, { provider: "claude", name: "Claude Max", plan: "max", account_label: "claude@example.com" }),
+      account("codex", 25, 30, { name: "Codex Prolite", plan: "prolite", account_label: "codex@example.com" }),
+    ];
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(<UsagePopover accounts={accounts} now={NOW} />);
+    expect(host.querySelectorAll("[data-usage-account-label]")).toHaveLength(3);
+    expect(host.querySelectorAll("[data-usage-plan]")).toHaveLength(0);
+    for (const a of accounts) {
+      const section = host.querySelector('section[aria-label="' + a.name + '"]')!;
+      const label = section.querySelector("[data-usage-account-label]")!;
+      expect(label.textContent).toBe(a.account_label);
+      expect(section.textContent!.indexOf(a.name)).toBeLessThan(section.textContent!.indexOf(a.account_label!));
+    }
+  });
+
+  it("keeps older accounts readable and escapes labels", () => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(<UsagePopover accounts={[account("old", 25, 30, { name: "Codex Pro" }), account("new", 25, 30, { name: "Codex Pro", account_label: "<script>label</script>" })]} now={NOW} />);
+    expect(host.querySelectorAll("[data-usage-account-label]")).toHaveLength(1);
+    expect(host.querySelector("[data-usage-account-label]")?.textContent).toBe("<script>label</script>");
+    expect(host.querySelector("script")).toBeNull();
   });
 });

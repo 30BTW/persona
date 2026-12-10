@@ -1710,7 +1710,7 @@ function AccountSection({
     );
   }
 
-  const hasSubMeta = from.length > 0 || showAge || Boolean(overlapWith || problem || a.headline?.trim() || a.notice?.trim());
+  const hasSubMeta = from.length > 0 || showAge || Boolean(a.account_label || overlapWith || problem || a.headline?.trim() || a.notice?.trim());
   return (
     <section
       aria-label={name}
@@ -1748,6 +1748,7 @@ function AccountSection({
               )}
             </div>
           )}
+          {a.account_label && <div data-usage-account-label className="truncate text-submeta text-ink-2" title={a.account_label}>{a.account_label}</div>}
           {(from.length > 0 || showAge) && (
             <div className="flex min-w-0 items-baseline justify-between gap-2 text-submeta text-ink-3">
               {from.length > 0 ? (
@@ -1951,6 +1952,7 @@ function UsageTable({
                           </div>
                         )}
                       </div>
+                      {a.account_label && <div data-usage-account-label className="truncate text-submeta text-ink-2" title={a.account_label}>{a.account_label}</div>}
                       {(plan || metaLine) && (
                         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-submeta text-ink-3">
                           {plan && (
@@ -2459,6 +2461,7 @@ export function UnifiedTimeline({
                   <span aria-hidden data-timeline-provider-dot={r.provider} className="size-1.5 shrink-0 rounded-full" style={{ background: providerHue(r.provider) }} />
                   <span data-timeline-account-name className="min-w-0 truncate">{r.displayName}</span>
                 </span>
+                {r.account.account_label && <small data-usage-account-label className="truncate pl-3 text-ink-2" title={r.account.account_label}>{r.account.account_label}</small>}
                 {plan && <small className="truncate pl-3 text-ink-3">{plan}</small>}
               </span>
               <div className="relative z-[2] flex min-w-0 flex-col justify-center gap-0.5">

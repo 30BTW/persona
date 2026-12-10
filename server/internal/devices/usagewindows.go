@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -624,7 +626,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		if len(newest.Windows) == 0 && !isBalanceSample(newest) {
 			continue
 		}
-		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, SampledAt: newest.SampledAt,
+		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, AccountLabel: newest.AccountLabel, SampledAt: newest.SampledAt,
 			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource}
 		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
 		provider := canonicalUsageProvider(newest.Provider)
@@ -666,6 +668,9 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		var sources, machines []string
 		var machineIDs []wireids.MachineID
 		for i, m := range members {
+			if !claudeDetails && acct.AccountLabel == "" {
+				acct.AccountLabel = m.AccountLabel
+			}
 			if acct.CodexAccountKey == "" && m.CodexAccountKey != "" {
 				acct.CodexAccountKey = m.CodexAccountKey
 			}
@@ -680,6 +685,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			}
 			if naming < 0 && antigravityAccountIdentity(acct) == "" && antigravityAccountIdentity(m) != "" {
 				acct.Name = m.Name
+				acct.AccountLabel = m.AccountLabel
 			}
 			acct.LocalReadings = append(acct.LocalReadings, m.LocalReadings...)
 			acct.Local = acct.Local || m.Local
@@ -1561,9 +1567,18 @@ func usageAccountDetails(accounts []proto.UsageAccount) []proto.UsageAccount {
 	out := slices.Clone(accounts)
 	for i := range out {
 		if d := out[i].Details; d != nil {
-			out[i].Name = cmp.Or(d.Email, out[i].Name)
+			out[i].AccountLabel = cmp.Or(d.Email, out[i].AccountLabel)
 			if canonicalUsageProvider(out[i].Provider) == "claude" && len(out[i].Sources) == 0 {
 				out[i].Plan = d.Plan
+				words := strings.Fields(d.Plan)
+				if len(words) > 0 && strings.EqualFold(words[0], "claude") {
+					words = words[1:]
+				}
+				for j, word := range words {
+					r, size := utf8.DecodeRuneInString(word)
+					words[j] = string(unicode.ToUpper(r)) + word[size:]
+				}
+				out[i].Name = strings.TrimSpace("Claude " + strings.Join(words, " "))
 			} else {
 				out[i].Plan = cmp.Or(d.Plan, out[i].Plan)
 			}

@@ -38,6 +38,7 @@ export interface UsageAccountSnapshot {
   provider: "agy";
   name: string;
   plan?: string;
+  account_label?: string;
   account_key?: string;
   sampled_at: string;
   windows: UsageWindow[];
@@ -52,6 +53,7 @@ export interface UsageCliRunResult {
 interface AccountMetadata {
   name: string;
   plan?: string;
+  account_label?: string;
   account_key?: string;
 }
 
@@ -124,7 +126,7 @@ function accountMetadata(status: unknown): AccountMetadata {
   if (!isRecord(status)) return { name: "Antigravity" };
   const user = isRecord(status.userStatus) ? status.userStatus : status;
   const rawEmail = typeof user.email === "string" ? user.email.replace(/[\x00-\x1f\x7f\s]+/g, " ").trim().toLowerCase() : "";
-  const name = cleanLabel(user.email) || cleanLabel(user.name) || "Antigravity";
+  const accountLabel = cleanLabel(user.email) || cleanLabel(user.name);
   const userTier = isRecord(user.userTier) ? user.userTier : undefined;
   const planStatus = isRecord(user.planStatus) && isRecord(user.planStatus.planInfo) ? user.planStatus.planInfo : undefined;
   const rootPlanInfo = isRecord(status.planInfo) ? status.planInfo : undefined;
@@ -135,7 +137,8 @@ function accountMetadata(status: unknown): AccountMetadata {
     cleanLabel(userTier?.id);
   const accountKey = rawEmail ? createHash("sha256").update(`agy:${rawEmail}`).digest("hex") : "";
   return {
-    name,
+    name: plan || "Antigravity",
+    ...(accountLabel ? { account_label: accountLabel } : {}),
     ...(plan ? { plan } : {}),
     ...(accountKey ? { account_key: accountKey } : {}),
   };

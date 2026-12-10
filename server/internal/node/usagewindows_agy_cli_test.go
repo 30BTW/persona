@@ -205,7 +205,8 @@ func TestProbeAgyWrapperUsagePrefersCLIWithCachedIdentity(t *testing.T) {
 		if !statusWorks {
 			return account, agyUserIdentity{}, false
 		}
-		account.Name, account.Plan, account.AccountKey = identity.name, identity.plan, identity.accountKey
+		account.Name, account.Plan, account.AccountKey = identity.plan, identity.plan, identity.accountKey
+		account.AccountLabel = identity.name
 		return account, identity, true
 	}
 	round := func(name string, wantCalls string, wantName string) {
@@ -221,7 +222,11 @@ func TestProbeAgyWrapperUsagePrefersCLIWithCachedIdentity(t *testing.T) {
 			}
 			return
 		}
-		if len(account.Windows) != 1 || account.Name != wantName {
+		wantLabel, wantTitle := wantName, account.Plan
+		if wantName == "Antigravity" {
+			wantLabel, wantTitle = "", "Antigravity"
+		}
+		if len(account.Windows) != 1 || account.AccountLabel != wantLabel || account.Name != wantTitle {
 			t.Errorf("%s: account %+v, want name %q", name, account, wantName)
 		}
 		if wantName == identity.name && (account.AccountKey != identity.accountKey || account.Plan != identity.plan) {

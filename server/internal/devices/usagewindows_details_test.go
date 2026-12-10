@@ -66,10 +66,10 @@ func TestMergeUsageAccountsGroupsByCollectorEmail(t *testing.T) {
 			}
 			continue
 		}
-		if a.Details.Email != "" && (a.Name != a.Details.Email || a.Plan != a.Details.Plan) {
+		if a.Details.Email != "" && (a.AccountLabel != a.Details.Email || a.Plan != a.Details.Plan) {
 			t.Errorf("details projection: %+v", a)
 		}
-		if got[i].Name == a.Name && a.Details.Email != "" {
+		if got[i].AccountLabel == a.AccountLabel && a.Details.Email != "" {
 			t.Errorf("the projection changed the merged list: %+v", got[i])
 		}
 	}
@@ -172,7 +172,7 @@ func TestUsageDetailsAndRefreshRoutes(t *testing.T) {
 	if code != http.StatusOK || w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("details: %d %q", code, w.Header().Get("Cache-Control"))
 	}
-	if a := accountOf(t, usageAnswerAccounts(t, body, "accounts"), "claude"); a["name"] != "seat@example.com" || a["plan"] != "max" {
+	if a := accountOf(t, usageAnswerAccounts(t, body, "accounts"), "claude"); a["account_label"] != "seat@example.com" || a["name"] != "Claude Max" || a["plan"] != "max" {
 		t.Fatalf("details claude account: %v", a)
 	}
 
@@ -187,7 +187,7 @@ func TestUsageDetailsAndRefreshRoutes(t *testing.T) {
 	if a := accountOf(t, shared, "codex"); firstUsed(a) != 30 {
 		t.Fatalf("the older node's kept answer: %v", a)
 	}
-	if a := accountOf(t, usageAnswerAccounts(t, body, "details"), "claude"); a["name"] != "seat@example.com" || firstUsed(a) != 60 {
+	if a := accountOf(t, usageAnswerAccounts(t, body, "details"), "claude"); a["account_label"] != "seat@example.com" || a["name"] != "Claude Max" || firstUsed(a) != 60 {
 		t.Fatalf("refreshed details: %v", a)
 	}
 	if got := askedNew(); !slices.Equal(got, []string{"usage.windows", "usage.windows.refresh"}) {
@@ -390,7 +390,7 @@ func TestMergeUsageAccountsDoesNotLeakUnnamedPlanOntoNamedSeat(t *testing.T) {
 	if len(gotNewerCLI) != 1 || gotNewerCLI[0].Plan != "" || gotNewerCLI[0].Name != "Claude" {
 		t.Fatalf("newer unnamed CLI leaked plan onto named seat: %+v", gotNewerCLI)
 	}
-	if det := usageAccountDetails(gotNewerCLI); det[0].Name != "other@example.com" || det[0].Plan != "" {
+	if det := usageAccountDetails(gotNewerCLI); det[0].AccountLabel != "other@example.com" || det[0].Plan != "" {
 		t.Fatalf("details view leaked plan with newer unnamed CLI: %+v", det)
 	}
 
@@ -402,7 +402,7 @@ func TestMergeUsageAccountsDoesNotLeakUnnamedPlanOntoNamedSeat(t *testing.T) {
 	if len(gotOlderCLI) != 1 || gotOlderCLI[0].Plan != "" || gotOlderCLI[0].Name != "Claude" {
 		t.Fatalf("older unnamed CLI leaked plan onto named seat: %+v", gotOlderCLI)
 	}
-	if det := usageAccountDetails(gotOlderCLI); det[0].Name != "other@example.com" || det[0].Plan != "" {
+	if det := usageAccountDetails(gotOlderCLI); det[0].AccountLabel != "other@example.com" || det[0].Plan != "" {
 		t.Fatalf("details view leaked plan with older unnamed CLI: %+v", det)
 	}
 
@@ -414,7 +414,7 @@ func TestMergeUsageAccountsDoesNotLeakUnnamedPlanOntoNamedSeat(t *testing.T) {
 	if len(gotExplicitPlan) != 1 || gotExplicitPlan[0].Plan != "" || gotExplicitPlan[0].Name != "Claude" {
 		t.Fatalf("shared view leaked unnamed plan over named seat: %+v", gotExplicitPlan)
 	}
-	if det := usageAccountDetails(gotExplicitPlan); det[0].Name != "other@example.com" || det[0].Plan != "pro" {
+	if det := usageAccountDetails(gotExplicitPlan); det[0].AccountLabel != "other@example.com" || det[0].Plan != "pro" {
 		t.Fatalf("details view lost explicit Details.Plan: %+v", det)
 	}
 
@@ -442,11 +442,11 @@ func TestMergeUsageAccountsDoesNotLeakUnnamedPlanOntoNamedSeat(t *testing.T) {
 		if len(merged) != 1 || merged[0].Plan != "" || merged[0].Name != "Claude" {
 			t.Fatalf("%s: contaminated named seat kept heuristic plan: %+v", name, merged)
 		}
-		if det := usageAccountDetails(merged); det[0].Name != "other@example.com" || det[0].Plan != "" {
+		if det := usageAccountDetails(merged); det[0].AccountLabel != "other@example.com" || det[0].Plan != "" {
 			t.Fatalf("%s: details view leaked contaminated plan: %+v", name, det)
 		}
 	}
-	if direct := usageAccountDetails([]proto.UsageAccount{contaminated}); direct[0].Name != "other@example.com" || direct[0].Plan != "" {
+	if direct := usageAccountDetails([]proto.UsageAccount{contaminated}); direct[0].AccountLabel != "other@example.com" || direct[0].Plan != "" {
 		t.Fatalf("direct usageAccountDetails leaked contaminated top-level plan: %+v", direct)
 	}
 
@@ -459,7 +459,7 @@ func TestMergeUsageAccountsDoesNotLeakUnnamedPlanOntoNamedSeat(t *testing.T) {
 	if len(mergedGW) != 1 || mergedGW[0].Plan != "max" {
 		t.Fatalf("gateway row lost its own plan: %+v", mergedGW)
 	}
-	if det := usageAccountDetails(mergedGW); det[0].Name != "a@example.com" || det[0].Plan != "max" {
+	if det := usageAccountDetails(mergedGW); det[0].AccountLabel != "a@example.com" || det[0].Plan != "max" {
 		t.Fatalf("gateway details projection lost gateway plan: %+v", det)
 	}
 }

@@ -227,6 +227,7 @@ func formatUsageSnapshot(view map[string]proto.UsageNodeAccount, at time.Time) p
 	for _, k := range keys {
 		a := view[k]
 		sanitizeClaudeDetailsAccount(&a)
+		normalizeAgyUsageTitle(&a.UsageAccount)
 		out.Accounts = append(out.Accounts, a)
 	}
 	return out
@@ -253,6 +254,7 @@ func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) ma
 				continue
 			}
 			a.Name, a.Plan, a.AccountKey = previous.Name, previous.Plan, previous.AccountKey
+			a.AccountLabel = previous.AccountLabel
 		}
 		// Preserve a carried Claude tier on an unnamed status-line drop across repeated refreshes and CLI sample
 		// expiry while its active plan window still identifies the same account. Named drops (Details != nil) own
@@ -297,6 +299,7 @@ func (n *Node) runtimeUsageWindows(h *runtimeConn, params json.RawMessage, now t
 	a.Provider = strings.TrimSpace(a.Provider)
 	a.Name = strings.TrimSpace(a.Name)
 	a.Plan = strings.TrimSpace(a.Plan)
+	a.AccountLabel = cleanAgyText(a.AccountLabel, 128)
 	if a.Provider == "" || len(a.Provider) > 64 || a.Name == "" || len(a.Name) > 128 || len(a.Plan) > 128 || len(accountKey) > 128 ||
 		!validUsageSampleTime(a.SampledAt, now) ||
 		a.Windows == nil || len(a.Windows) > 32 {
@@ -326,7 +329,7 @@ func (n *Node) runtimeUsageWindows(h *runtimeConn, params json.RawMessage, now t
 	n.restoreUsageWindows(now)
 	st := &n.usageWin
 	skipLocalStatus := false
-	if isBuiltinAgy && accountKey == "" && strings.EqualFold(a.Name, "Antigravity") {
+	if isBuiltinAgy && accountKey == "" && agyUsageLabel(a) == "" {
 		st.mu.Lock()
 		if st.off {
 			st.mu.Unlock()
@@ -361,7 +364,7 @@ func (n *Node) runtimeUsageWindows(h *runtimeConn, params json.RawMessage, now t
 				st.mu.Unlock()
 				return
 			}
-		case accountKey == "" && strings.EqualFold(a.Name, "Antigravity"):
+		case accountKey == "" && agyUsageLabel(a) == "":
 			// Preserve an existing modern verified/named built-in runtime:agy snapshot across transient GetUserStatus
 			// failures (or tier-only placeholder responses) without forging a newer timestamp or duplicate entry.
 			if !st.builtinAgyInferred && hasBuiltinAgyNamedOrKeyedEntry(accounts) {

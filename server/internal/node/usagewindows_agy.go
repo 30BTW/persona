@@ -391,7 +391,7 @@ func hasBuiltinAgyNamedOrKeyedEntry(accounts map[string]proto.UsageNodeAccount) 
 		if strings.HasPrefix(k, prefix) {
 			return true
 		}
-		if k == base && !strings.EqualFold(strings.TrimSpace(existing.Name), "Antigravity") {
+		if k == base && agyUsageLabel(existing.UsageAccount) != "" {
 			return true
 		}
 	}
@@ -476,7 +476,7 @@ func dedupeAgyUsage(accounts map[string]proto.UsageNodeAccount) {
 		if !isAgySample(source, account) || account.AccountKey == "" {
 			continue
 		}
-		if email := agyUsageEmail(account.Name); email != "" {
+		if email := agyUsageEmail(cmp.Or(account.AccountLabel, account.Name)); email != "" {
 			if key, seen := emailKeys[email]; seen && key != account.AccountKey {
 				emailKeys[email] = "" // The email cannot identify a unique keyed account.
 			} else {
@@ -494,7 +494,7 @@ func dedupeAgyUsage(accounts map[string]proto.UsageNodeAccount) {
 		accounts[source] = account
 		group := "key:" + account.AccountKey
 		if account.AccountKey == "" {
-			email := agyUsageEmail(account.Name)
+			email := agyUsageEmail(cmp.Or(account.AccountLabel, account.Name))
 			key, seen := emailKeys[email]
 			if email == "" || seen && key == "" {
 				continue
@@ -604,7 +604,8 @@ func withAgyWrapperIdentity(account proto.UsageNodeAccount, id agyUserIdentity) 
 	if len(account.Windows) == 0 {
 		return account
 	}
-	account.Name = cmp.Or(id.name, "Antigravity")
+	account.Name = cmp.Or(id.plan, "Antigravity")
+	account.AccountLabel = id.name
 	account.Plan = id.plan
 	account.AccountKey = id.accountKey
 	return account
@@ -897,7 +898,7 @@ func probeAgyWrapperUsageACP(ctx context.Context, launcher agyUsageLauncher) (pr
 	}
 	return proto.UsageNodeAccount{
 		UsageAccount: proto.UsageAccount{
-			Provider: agyAgent, Name: cmp.Or(id.name, "Antigravity"), Plan: id.plan,
+			Provider: agyAgent, Name: cmp.Or(id.plan, "Antigravity"), Plan: id.plan, AccountLabel: id.name,
 			SampledAt: sampledAt, Windows: windows,
 		},
 		AccountKey: id.accountKey,
@@ -1148,11 +1149,11 @@ func enrichLegacyAgyUsage(a *proto.UsageAccount, accountKey *string, now time.Ti
 	if !isAgyUsageProvider(a.Provider) || *accountKey != "" {
 		return false
 	}
-	if email := agyUsageEmail(a.Name); email != "" {
+	if email := agyUsageEmail(agyUsageLabel(*a)); email != "" {
 		*accountKey = agyAccountKey(email)
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(a.Name), "Antigravity") {
+	if agyUsageLabel(*a) != "" {
 		return false
 	}
 	id, ok := cachedAgyUserStatus(now)
@@ -1350,4 +1351,23 @@ func cleanAgyText(s string, maxBytes int) string {
 		n = i + w
 	}
 	return strings.TrimSpace(cleaned[:n])
+}
+
+// Older companions used the account label as the title. Keep that metadata without changing identity keys.
+func normalizeAgyUsageTitle(a *proto.UsageAccount) {
+	if !isAgyUsageProvider(a.Provider) {
+		return
+	}
+	a.AccountLabel = cleanAgyText(agyUsageLabel(*a), 128)
+	a.Name = cmp.Or(a.Plan, "Antigravity")
+}
+
+func agyUsageLabel(a proto.UsageAccount) string {
+	if a.AccountLabel != "" {
+		return a.AccountLabel
+	}
+	if a.Name == a.Plan || strings.EqualFold(strings.TrimSpace(a.Name), "Antigravity") {
+		return ""
+	}
+	return a.Name
 }

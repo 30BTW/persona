@@ -580,7 +580,7 @@ func TestRuntimeUsageWindowsPreservesAccountKeyAndEnrichesLegacyAgy(t *testing.T
 	payload := fmt.Sprintf(`{"provider":"agy","name":"alice@example.com","plan":"Google AI Ultra","account_key":"acct-digest-alice","sampled_at":%q,"windows":[{"label":"5h","window_minutes":300,"used_percent":12.5,"resets_at":%q,"model":"Gemini Models"}]}`, now.Format(time.RFC3339), reset)
 	n.runtimeUsageWindows(conn, json.RawMessage(payload), now)
 	snap := n.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "acct-digest-alice" || snap.Accounts[0].Name != "alice@example.com" {
+	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "acct-digest-alice" || snap.Accounts[0].AccountLabel != "alice@example.com" || snap.Accounts[0].Name != "Google AI Ultra" {
 		t.Fatalf("expected runtime account_key in snapshot, got %+v", snap)
 	}
 
@@ -606,7 +606,7 @@ func TestRuntimeUsageWindowsPreservesAccountKeyAndEnrichesLegacyAgy(t *testing.T
 	// consult local status or overwrite the verified account.
 	n.runtimeUsageWindows(conn, json.RawMessage(legacy), now.Add(time.Minute))
 	snap = n.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "acct-digest-alice" || snap.Accounts[0].Name != "alice@example.com" ||
+	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "acct-digest-alice" || snap.Accounts[0].AccountLabel != "alice@example.com" || snap.Accounts[0].Name != "Google AI Ultra" ||
 		snap.Accounts[0].Windows[0].UsedPercent != 12.5 {
 		t.Fatalf("degraded report overwrote verified runtime:agy account: %+v", snap)
 	}
@@ -616,7 +616,7 @@ func TestRuntimeUsageWindowsPreservesAccountKeyAndEnrichesLegacyAgy(t *testing.T
 	legacyNode := &Node{home: t.TempDir(), dir: t.TempDir()}
 	legacyNode.runtimeUsageWindows(conn, json.RawMessage(legacy), now.Add(time.Minute))
 	snap = legacyNode.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].Name != "bob@example.com" || snap.Accounts[0].Plan != "Google AI Ultra" ||
+	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountLabel != "bob@example.com" || snap.Accounts[0].Plan != "Google AI Ultra" ||
 		snap.Accounts[0].AccountKey != parsed.accountKey || snap.Accounts[0].Windows[0].UsedPercent != 20 {
 		t.Fatalf("expected legacy agy sample to be enriched with local identity, got %+v", snap)
 	}
@@ -699,7 +699,7 @@ func TestRuntimeUsageWindowsPreservesAccountKeyAndEnrichesLegacyAgy(t *testing.T
 	displayNode.runtimeUsageWindows(conn, json.RawMessage(legacy), now.Add(time.Minute))
 	displayNode.runtimeUsageWindows(conn, json.RawMessage(legacyUpdated), now.Add(2*time.Minute))
 	snap = displayNode.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].Name != "Display Only" || snap.Accounts[0].Windows[0].UsedPercent != 65 {
+	if len(snap.Accounts) != 1 || snap.Accounts[0].AccountLabel != "Display Only" || snap.Accounts[0].Windows[0].UsedPercent != 65 {
 		t.Fatalf("expected inferred display-name-only legacy companion to keep refreshing, got %+v", snap)
 	}
 	// Multi-account custom runtime with two keyed accounts rejects display-name-only inferred sample.
@@ -718,7 +718,7 @@ func TestRuntimeUsageWindowsPreservesAccountKeyAndEnrichesLegacyAgy(t *testing.T
 	invalidateAgyIdentityCache()
 	raceNode.runtimeUsageWindows(conn, json.RawMessage(legacyUpdated), now.Add(2*time.Minute))
 	if snap = raceNode.usageSnapshot(); len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "acct-digest-alice" ||
-		snap.Accounts[0].Name != "alice@example.com" {
+		snap.Accounts[0].AccountLabel != "alice@example.com" || snap.Accounts[0].Name != "Google AI Ultra" {
 		t.Fatalf("late display-name-only probe overwrote concurrent modern verified account: %+v", snap)
 	}
 }
@@ -779,7 +779,7 @@ func TestRuntimeUsageWindowsKeysLegacyAgyEmail(t *testing.T) {
 		t.Fatalf("expected two custom runtime accounts, got %+v", got)
 	}
 	for _, a := range got {
-		key := map[string]string{"Alice@Example.COM": aliceKey, "bob@example.com": bobKey}[a.Name]
+		key := map[string]string{"Alice@Example.COM": aliceKey, "bob@example.com": bobKey}[a.AccountLabel]
 		if key == "" || a.AccountKey != key || a.SourceKey != "runtime:agy-multi:"+key || a.Plan != "Pro" {
 			t.Fatalf("expected keyed custom runtime account, got %+v", a)
 		}
@@ -869,7 +869,7 @@ func TestRuntimeUsageWindowsBuiltinAgySwitchEvictsOldKeyAndPersists(t *testing.T
 	// Switching from Alice to Bob evicts Alice.
 	push("bob@example.com", "Google AI Pro", "key-bob", now.Add(-time.Minute), win(40))
 	snap = n.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].SourceKey != "runtime:agy:key-bob" || snap.Accounts[0].Name != "bob@example.com" {
+	if len(snap.Accounts) != 1 || snap.Accounts[0].SourceKey != "runtime:agy:key-bob" || snap.Accounts[0].AccountLabel != "bob@example.com" {
 		t.Fatalf("expected only Bob after account switch, got %+v", snap.Accounts)
 	}
 
@@ -1044,7 +1044,7 @@ func TestRuntimeUsageWindowsBuiltinAgyTransientFailuresPreserveCache(t *testing.
 		t.Fatalf("degraded report created a duplicate entry: %+v", n.usageWin.accounts)
 	}
 	got := n.usageWin.accounts["runtime:agy:key-bob"]
-	if got.Name != "bob@example.com" || got.Plan != "Google AI Pro" || got.AccountKey != "key-bob" ||
+	if got.AccountLabel != "bob@example.com" || got.Name != "Google AI Pro" || got.Plan != "Google AI Pro" || got.AccountKey != "key-bob" ||
 		!got.SampledAt.Equal(t1) || got.Windows[0].UsedPercent != 25 {
 		t.Fatalf("degraded report mutated or forged timestamp on cached Bob: %+v", got)
 	}
@@ -1058,7 +1058,7 @@ func TestRuntimeUsageWindowsBuiltinAgyTransientFailuresPreserveCache(t *testing.
 		t.Fatalf("tier-only placeholder created a duplicate entry: %+v", n.usageWin.accounts)
 	}
 	got = n.usageWin.accounts["runtime:agy:key-bob"]
-	if got.Name != "bob@example.com" || got.Plan != "Google AI Pro" || got.AccountKey != "key-bob" ||
+	if got.AccountLabel != "bob@example.com" || got.Name != "Google AI Pro" || got.Plan != "Google AI Pro" || got.AccountKey != "key-bob" ||
 		!got.SampledAt.Equal(t1) || got.Windows[0].UsedPercent != 25 {
 		t.Fatalf("tier-only placeholder mutated cached Bob: %+v", got)
 	}
@@ -1069,7 +1069,7 @@ func TestRuntimeUsageWindowsBuiltinAgyTransientFailuresPreserveCache(t *testing.
 		AccountKey:   "key-carol",
 	})
 	snap := n.usageSnapshot()
-	if len(snap.Accounts) != 1 || snap.Accounts[0].SourceKey != "runtime:agy:key-carol" || snap.Accounts[0].Name != "carol@example.com" {
+	if len(snap.Accounts) != 1 || snap.Accounts[0].SourceKey != "runtime:agy:key-carol" || snap.Accounts[0].AccountLabel != "carol@example.com" {
 		t.Fatalf("verified switch after degraded failure did not evict Bob: %+v", snap.Accounts)
 	}
 }
@@ -1118,7 +1118,7 @@ func TestRuntimeUsageWindowsBuiltinAgySwitchToDisplayNameEvictsOldKey(t *testing
 	if _, exists := n.usageWin.accounts["runtime:agy:key-alice"]; exists {
 		t.Fatalf("switching to display-name-only account did not evict old keyed entry: %+v", n.usageWin.accounts)
 	}
-	if len(n.usageWin.accounts) != 1 || n.usageWin.accounts["runtime:agy"].Name != "Bob Example" ||
+	if len(n.usageWin.accounts) != 1 || n.usageWin.accounts["runtime:agy"].AccountLabel != "Bob Example" ||
 		n.usageWin.accounts["runtime:agy"].Windows[0].UsedPercent != 30 {
 		t.Fatalf("expected only display-name-only Bob Example, got %+v", n.usageWin.accounts)
 	}
@@ -1127,7 +1127,7 @@ func TestRuntimeUsageWindowsBuiltinAgySwitchToDisplayNameEvictsOldKey(t *testing
 	pushAcct(proto.UsageNodeAccount{
 		UsageAccount: proto.UsageAccount{Provider: "agy", Name: "Antigravity", SampledAt: now.Add(-2 * time.Minute), Windows: win(55)},
 	})
-	if len(n.usageWin.accounts) != 1 || n.usageWin.accounts["runtime:agy"].Name != "Bob Example" ||
+	if len(n.usageWin.accounts) != 1 || n.usageWin.accounts["runtime:agy"].AccountLabel != "Bob Example" ||
 		!n.usageWin.accounts["runtime:agy"].SampledAt.Equal(t2) || n.usageWin.accounts["runtime:agy"].Windows[0].UsedPercent != 30 {
 		t.Fatalf("degraded report after display-name switch corrupted Bob Example or resurrected Alice: %+v", n.usageWin.accounts)
 	}

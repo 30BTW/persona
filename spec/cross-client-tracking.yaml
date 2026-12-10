@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: subscription-quota-account-label
+    title: Subscription quota product titles and readable account labels
+    priority: P2
+    kind: feature
+    client_changes:
+      - Keep product and plan in the primary title and an optional account_label below it.
+      - Accept missing account_label and ignore unknown optional fields during rolling upgrades.
+    impact: People can distinguish subscription accounts without confusing their email with their plan.
+    rollout: Additive optional display metadata; account keys and existing quota fields remain unchanged. Native secondary-label rendering remains follow-up work under issue 28999.
+    clients:
+      server:
+        status: experiment
+        note: Collects bounded Codex display claims, preserves Antigravity account keys, and carries labels through persistence and merging. Not deployed.
+      web:
+        status: experiment
+        note: Cards, table, and timeline display the same secondary account label; old responses remain supported.
+      ios:
+        status: gap
+        note: Existing decoder ignores the new field; secondary-label rendering is not implemented in this change. Tracked by issue 28999.
+      android:
+        status: gap
+        note: Existing decoder ignores the new field; secondary-label rendering is not implemented in this change. Tracked by issue 28999.
+      harmony:
+        status: gap
+        note: Existing decoder ignores the new field; secondary-label rendering is not implemented in this change. Tracked by issue 28999.
+    exit_bar: Verify and ship the server and Web change; add native secondary-label rendering or record a product decision.
+    evidence:
+      issues: [28999]
+      paths:
+        - server/internal/proto/usagewindows.go
+        - server/internal/node/usagewindows_codex.go
+        - integrations/antigravity/src/usage.ts
+        - web/src/views/UsagePopover.tsx
+        - docs/server/usage-windows.md
   - id: quiet-relay-deliver-now
     title: Deliver kept quiet conversation messages now
     priority: P2

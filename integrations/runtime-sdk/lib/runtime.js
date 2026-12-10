@@ -383,11 +383,12 @@ function usage(report) {
   return peer.notify('usage.report', { session_id, ts, model, ...(request_id === undefined ? {} : { request_id }), input, output, cache_read, cache_write, reasoning })
 }
 function usageWindows(report) {
-  const { provider, name, plan, account_key: accountKey, sampled_at: sampledAt, windows } = report ?? {}
+  const { provider, name, plan, account_label: accountLabel, account_key: accountKey, sampled_at: sampledAt, windows } = report ?? {}
   const timestamp = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value))
   const text = (value, max) => typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= max
   if (!text(provider, 64) || !text(name, 128) || !timestamp(sampledAt) || !Array.isArray(windows) || windows.length > 32 ||
       plan !== undefined && (typeof plan !== 'string' || Buffer.byteLength(plan) > 128) ||
+      accountLabel !== undefined && !text(accountLabel, 128) ||
       accountKey !== undefined && !text(accountKey, 128)) {
     throw new TypeError('usageWindows needs provider, name, sampled_at and at most 32 windows')
   }
@@ -402,7 +403,7 @@ function usageWindows(report) {
       ...(resetsAt === undefined ? {} : { resets_at: resetsAt }), ...(model ? { model } : {}) }
   })
   if (!peer || !nodeFeatures.includes('usage_windows')) return false
-  return peer.notify('usage.windows', { provider, name, ...(plan ? { plan } : {}), ...(accountKey ? { account_key: accountKey } : {}), sampled_at: sampledAt, windows: normalized })
+  return peer.notify('usage.windows', { provider, name, ...(plan ? { plan } : {}), ...(accountLabel ? { account_label: accountLabel } : {}), ...(accountKey ? { account_key: accountKey } : {}), sampled_at: sampledAt, windows: normalized })
 }
 function setHub(connected){return connected===hubConnected?!1:(hubConnected=connected,connected&&(hubBacks++,lastSessionsLine=void 0),log(`persona: the node's hub ${connected?"is back":"is gone"}`),!0)}function hubChanged(){if(hubConnected)reportAssistantPids();if(typeof options.onHub=="function")try{options.onHub(peer!==void 0&&hubConnected)}catch(err){log(`persona: onHub: ${err.message}`)}}function phoneFirst(sessionId){if(!peer||!hubConnected)return!1;if(answerFirst==="phone")return!0;if(answerFirst==="local")return!1;const at=phoneDriven.get(sessionId);return at!==void 0&&Date.now()-at<PHONE_DRIVEN_FOR?!0:listed.has(sessionId)?typeof driver.hasLocalClient=="function"&&driver.hasLocalClient(sessionId)===!1:!1}function waitingOnUser(sessionId){pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);let released=!1;return()=>{released||(released=!0,pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50))}}function flushCancels(){if(!peer||!hubConnected)return;for(const id of cancellations.keys()){if(!peer.notify("interaction.cancel",{id}))break;cancellations.delete(id)}}function cancelInteraction(id){if(!id)return;for(cancellations.set(id,!0);cancellations.size>200;)cancellations.delete(cancellations.keys().next().value);flushCancels()}
 
