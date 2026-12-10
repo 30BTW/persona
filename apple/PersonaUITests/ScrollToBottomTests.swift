@@ -254,6 +254,11 @@ final class ScrollToBottomTests: XCTestCase {
         consistent("3 opened", opened)
         work.tap() // fold
         let folded = record("3 folded", seconds: 5, shots: 2)
+        // Drawn, not only told: folded to less than a screen, the lazy list could draw nothing at all while it reported its
+        // rows, at the newest end and following (`ContentInk`).
+        let ink = ContentInk.now
+        print(String(format: "INK testC folded %.4f", ink))
+        XCTAssertGreaterThanOrEqual(ink, ContentInk.blank, "folded: the chat is blank (ink \(ink))")
         let r = try XCTUnwrap(folded.last?.r)
         XCTAssertTrue(r.mode == "following" && r.newest && !(r.frozen ?? true), "folded: at the newest, following:\n\(describe(folded))")
         XCTAssertFalse(r.arrow ?? true, "folded: no ↓")
