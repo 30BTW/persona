@@ -406,7 +406,7 @@ func extractAgyParentSubagents(root *os.Root, raw []byte, parent string) (bool, 
 	var children map[string]bool
 	addChild := func(id string) {
 		id = strings.ToLower(strings.TrimSpace(id))
-		if !uuidRe.MatchString(id) {
+		if !uuidRe.MatchString(id) || strings.EqualFold(id, parent) {
 			return
 		}
 		if children == nil {
@@ -415,65 +415,70 @@ func extractAgyParentSubagents(root *os.Root, raw []byte, parent string) (bool, 
 		children[id] = true
 	}
 
-	var pending []string
 	var plannerCalls []string
 	var plannerSeq int
-	var sawSystemBetween bool
+	var plannerHasIndex bool
+	var sawOtherBetween bool
 	for _, step := range steps {
 		switch step.Type {
 		case "PLANNER_RESPONSE":
-			pending = pending[:0]
 			plannerCalls = plannerCalls[:0]
-			plannerSeq = step.seq
-			sawSystemBetween = false
-			for _, tc := range step.ToolCalls {
+			plannerSeq = 0
+			plannerHasIndex = false
+			sawOtherBetween = false
+			if len(step.ToolCalls) > 0 {
+				plannerCalls = make([]string, len(step.ToolCalls))
+				plannerSeq = step.seq
+				plannerHasIndex = step.Index != nil && *step.Index >= 0
+			}
+			for k, tc := range step.ToolCalls {
 				if tc == nil {
-					pending = append(pending, "")
-					plannerCalls = append(plannerCalls, "")
 					continue
 				}
-				pending = append(pending, tc.Name)
-				plannerCalls = append(plannerCalls, tc.Name)
+				plannerCalls[k] = tc.Name
 				switch tc.Name {
 				case "invoke_subagent":
 					hasInvoke = true
 				case "send_message":
-					var args struct {
-						Recipient string `json:"Recipient"`
-					}
-					if json.Unmarshal(tc.Args, &args) == nil && args.Recipient != "" {
-						hasInvoke = true
-						addChild(args.Recipient)
+					var args map[string]json.RawMessage
+					if json.Unmarshal(tc.Args, &args) == nil {
+						if recipient := agyToolString(args["Recipient"]); recipient != "" {
+							hasInvoke = true
+							addChild(recipient)
+						}
 					}
 				case "manage_subagents":
-					var args struct {
-						ConversationIds []string `json:"ConversationIds"`
-					}
-					if json.Unmarshal(tc.Args, &args) == nil && len(args.ConversationIds) > 0 {
-						hasInvoke = true
-						for _, cid := range args.ConversationIds {
-							addChild(cid)
+					var args map[string]json.RawMessage
+					if json.Unmarshal(tc.Args, &args) == nil {
+						if cids := agyToolStringSlice(args["ConversationIds"]); len(cids) > 0 {
+							hasInvoke = true
+							for _, cid := range cids {
+								addChild(cid)
+							}
 						}
 					}
 				}
 			}
-		case "SYSTEM_MESSAGE":
-			sawSystemBetween = true
 		case "USER_INPUT", "ERROR_MESSAGE":
-			pending = pending[:0]
 			plannerCalls = plannerCalls[:0]
+			plannerSeq = 0
+			plannerHasIndex = false
+			sawOtherBetween = false
 		case "GENERIC":
 			callName := ""
-			if !sawSystemBetween && len(plannerCalls) > 0 && step.seq > plannerSeq {
-				if idx := step.seq - plannerSeq - 1; idx >= 0 && idx < len(plannerCalls) {
+			if len(plannerCalls) > 0 {
+				idx := step.seq - plannerSeq - 1
+				if !sawOtherBetween && plannerHasIndex && step.Index != nil && *step.Index >= 0 && idx >= 0 && idx < len(plannerCalls) {
 					callName = plannerCalls[idx]
-				}
-			}
-			if len(pending) > 0 {
-				popped := pending[0]
-				pending = pending[1:]
-				if callName == "" {
-					callName = popped
+					plannerCalls[idx] = ""
+				} else {
+					for i, name := range plannerCalls {
+						if name != "" {
+							callName = name
+							plannerCalls[i] = ""
+							break
+						}
+					}
 				}
 			}
 			if callName != "invoke_subagent" {
@@ -482,19 +487,16 @@ func extractAgyParentSubagents(root *os.Root, raw []byte, parent string) (bool, 
 			for _, match := range agyEmbeddedUUIDRe.FindAllString(step.Content, -1) {
 				addChild(match)
 			}
-			if root != nil && step.Error == "" {
-				for _, field := range step.TruncatedFields {
-					if field == "content" {
-						path := filepath.Join(".system_generated", "steps", fmt.Sprint(step.seq-1), "output.txt")
-						if output, err := agyReadFile(root, path); err == nil {
-							for _, match := range agyEmbeddedUUIDRe.FindAllString(string(output), -1) {
-								addChild(match)
-							}
-						}
-						break
+			if root != nil && step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(step.Content)) {
+				path := filepath.Join(".system_generated", "steps", fmt.Sprint(step.seq-1), "output.txt")
+				if output, err := agyReadFile(root, path); err == nil {
+					for _, match := range agyEmbeddedUUIDRe.FindAllString(string(output), -1) {
+						addChild(match)
 					}
 				}
 			}
+		default:
+			sawOtherBetween = true
 		}
 	}
 	return hasInvoke, children
