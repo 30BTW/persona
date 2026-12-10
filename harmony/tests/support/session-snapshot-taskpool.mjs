@@ -21,8 +21,11 @@ export function registerSnapshotTaskpool() {
   registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.endsWith('/ClientModel.ets') &&
-        (specifier === '../core/CollaborationRoles' || specifier === '../core/CollaborationTranscript'))
+        ['../core/CollaborationRoles', '../core/CollaborationTranscript', '../core/UIPlacementReads',
+          '../core/UIPlacementsLegacyCompat'].includes(specifier))
         return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+      if (context.parentURL?.endsWith('/UIPlacementReads.ts') && specifier === './UIPlacementsLegacyCompat')
+        return { url: new URL('./UIPlacementsLegacyCompat.ts', context.parentURL).href, shortCircuit: true };
       if (context.parentURL?.endsWith('/Compatibility.ets') && specifier === '../core/EngineSwitch.ts')
         return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
       if (specifier === '../platform/SessionSnapshotWorker') return { url: worker, shortCircuit: true };

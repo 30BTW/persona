@@ -121,6 +121,9 @@ import {
 import type { TraySyncDecision, TraySyncSnapshot } from './AssistantTrays';
 import type { ConversationTray } from './ConversationTrayWire';
 import { HubRepository, segment } from './HubRepository';
+import { UIPlacementReads } from '../core/UIPlacementReads';
+import { UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
+import type { PublicUIPlacementRead } from '../core/UIPlacementsLegacyCompat';
 import { groupUserImages, transcriptItemImageVersion, transcriptItemSourceMachine } from '../core/MessageImageGallery';
 import { parseAssistantActionSource } from '../core/CardReplyPlace';
 import type { CardReplyParsed } from '../core/CardReplyPlace';
@@ -525,6 +528,10 @@ export class ClientModel {
   private pendingContinuationDraft: PendingContinuationDraft | undefined = undefined;
   private pendingComposeDraft: PendingContinuationDraft | undefined = undefined;
   @Trace rememberedHubModules: string[] | null = null;
+  @Trace publicPlacementRead: PublicUIPlacementRead | undefined = undefined;
+  private readonly placementReads = new UIPlacementReads((value: PublicUIPlacementRead | undefined) => {
+    this.publicPlacementRead = value;
+  });
   @Trace useHerdrTabName: boolean = false;
   @Trace agentsDisplaySupported: boolean = false;
   @Trace keepSeenUnread: boolean = false;
@@ -640,6 +647,7 @@ export class ClientModel {
     if (this.viewerRole !== 'answer_only') {
       extra.push('assistant_aside', 'session_side');
     }
+    if (this.viewerRole === 'full') extra.push(UI_PLACEMENTS_FEATURE);
     for (const f of extra) {
       if (!features.includes(f)) features.push(f);
     }
@@ -2383,6 +2391,8 @@ export class ClientModel {
     this.todayTokensRefreshing = false; this.todayTokensEpoch++;
     const saved = this.persistDraft(); const flushed = this.flushBackgroundCallbacks();
     const generation = ++this.generation; this.selectionGeneration++; const selection = this.selected;
+    this.placementReads.disconnect();
+    if (profile.id !== this.profile.id || profile.hubId !== this.profile.hubId) this.publicPlacementRead = undefined;
     this.closePendingRoute();
     this.closeTranscript(); this.releaseTerminal(); this.repository?.close(); this.repository = undefined;
     this.sendAttempts.clear(); this.feedbackChanged();
@@ -2612,6 +2622,7 @@ export class ClientModel {
         if (!confirmed) dialFailure(cause);
         else {
           this.connected = false;
+          this.placementReads.disconnect();
           this.helloGeneration = -1; this.hubCompat = 'ok';
           this.stopCenterRecheck();
           // Keep backing off across short-lived sockets.
@@ -2775,6 +2786,7 @@ export class ClientModel {
     this.forgettingProfiles.add(id); AssistantViewModel.forgetProfile(id); conversationTopicsStore.forgetHub(id); this.retireViews(id);
     this.retirePairing(id);
     const profileHubId = profile.hubId;
+    if (this.profile.id === id || this.profile.hubId !== profileHubId) this.placementReads.forgetHub(profileHubId);
     const sharedHubElsewhere = !!profileHubId && profileHubId !== id &&
       this.profiles.some((item: HubProfile) => item.id !== id && item.hubId === profileHubId);
     let nextCounts = reduceCountsViews(this.countsViews, { event: 'signedOut', hub: id });
@@ -2813,6 +2825,7 @@ export class ClientModel {
       this.repository?.close(); this.repository = undefined; this.generation++; this.selectionGeneration++;
       this.closePendingRoute();
       this.profile = new HubProfile(); this.connected = false; this.selected = new ResourceRow();
+      this.publicPlacementRead = undefined;
       this.resetCollaborationRoles();
     this.archives = new SessionArchive();
     this.conversationTrays.clear(); this.conversationTrayRevision++; this.optimisticArchivedSessions.clear();
@@ -2981,6 +2994,17 @@ export class ClientModel {
         }
         this.repository?.transport.hello(this.helloFeaturesList());
         const generation = this.generation, scope = this.scope();
+        const repo = this.repository;
+        if (repo && this.viewerRole === 'full') {
+          const transport = repo.transport;
+          void this.placementReads.connect(data, this.profile.hubId, async (): Promise<Record<string, Object> | undefined> => {
+            const value = await repo.publicUIPlacements();
+            return this.owns(generation, scope) && this.repository === repo && repo.transport === transport ? value : undefined;
+          });
+        } else {
+          this.placementReads.disconnect();
+          this.publicPlacementRead = undefined;
+        }
         this.reconcileWrites().then(async (): Promise<void> => {
           if (this.owns(generation, scope)) await this.hydrateSessionListAfterHello(generation, scope);
         }).then(async (): Promise<void> => { if (this.owns(generation, scope)) await this.flushNotification(); }).then((): void => { if (this.owns(generation, scope)) void this.drainAutoSendOfflineQueue(); }).catch((error: Error) => { if (this.owns(generation, scope)) this.failure(error); });
@@ -2994,6 +3018,7 @@ export class ClientModel {
         if (!(hydrating && !rev) && !this.repository?.hasSessionRevision(rev)) this.queueRefresh(true);
       } else if (type === 'notify') { if (!this.detached) nativeNotifications.receive(this, data); }
       else if (type === 'fleet') { if (!this.detached) nativeLiveView.receiveFleetEvent(this, data).catch(() => {}); }
+      else if (type === 'ui_placements_changed') { void this.placementReads.invalidate(data); }
       else if (type === 'navigation') {
         if (this.navPendingUpload || this.navigationSaving) return;
         if (Wire.has(data, 'pages') || Wire.has(data, 'start') || Wire.has(data, 'overview') || Wire.has(data, 'hidden') || Wire.has(data, 'hidden_pages')) {
@@ -3136,6 +3161,7 @@ export class ClientModel {
     if (this.demo && this.demoRepository) { this.refreshDemo(); if (this.isChat() && this.chatVisible) await this.loadChat(this.selected); return; }
     if (!this.connected || !this.repository) return;
     const generation = this.generation, scope = this.scope(), repo = this.repository, owner = this.heldOwner(), heldRevision = owner.heldRevision(scope);
+    const transport = repo.transport;
     this.busy = true;
     try {
       const startGeneration = this.generation, startScope = this.scope();
@@ -3172,6 +3198,10 @@ export class ClientModel {
       this.rosterDefaultId = rosterDefault;
       if (managersReadOk) {
         this.applyCountsRosterReconcile(this.activeHubKey());
+      }
+      if (managersReadOk && repo.transport === transport) {
+        const carrier = this.managers.find((row: ResourceRow) => row.id === this.placementReads.carrier);
+        if (carrier) void this.placementReads.setCarrierAvailable(carrier.id, Wire.bool(carrier.data(), UI_PLACEMENTS_FEATURE));
       }
       if (!this.detached && this.syncedGeneration !== generation) {
         this.syncedGeneration = generation;
@@ -7345,6 +7375,8 @@ export class ClientModel {
   }
   useDemo(): void {
     this.ssh.stop(); this.stopReconnect(); this.closePendingRoute(); this.cancelDraftTimer(); this.flushBackgroundCallbacks().catch(() => {}); this.closeTranscript(); this.releaseTerminal(); this.retireViews(); this.repository?.close(); this.generation++; this.selectionGeneration++;
+    this.placementReads.disconnect();
+    this.publicPlacementRead = undefined;
     this.archives = new SessionArchive();
     this.conversationTrays.clear(); this.conversationTrayRevision++; this.optimisticArchivedSessions.clear();
     this.publishedImageLimits = {};

@@ -185,6 +185,37 @@ func TestUIPlacementsPrivateTargetsAndHubScopes(t *testing.T) {
 	}
 }
 
+func TestUIPlacementsRecommendHarmonyTopicsWithoutChangingTheAcceptedBaseline(t *testing.T) {
+	store := &platformtest.MemStore{}
+	mux := http.NewServeMux()
+	legacy := []assistantwire.UIPlacementBucket{{
+		Scope: "global", RegionID: ConversationHeader,
+		Entries: []assistantwire.UIPlacementEntry{{
+			ID: ConversationTasks, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"web"}},
+			Visibility: assistantwire.UIPlacementVisibilityPinned,
+		}},
+	}}
+	Routes(muxBinder(mux), "carrier", func() Store { return store }, nil,
+		func() []assistantwire.UIPlacementBucket { return legacy })
+	state := response[assistantwire.UIPlacementState](t,
+		uiPlacementRequest(mux, http.MethodGet, assistantwire.UIPlacementsPath, "example-hub", "full", nil), http.StatusOK)
+	if !reflect.DeepEqual(state.Layout.Baseline, legacy) {
+		t.Fatalf("recommendation changed the accepted layout: %+v", state.Layout.Baseline)
+	}
+	for _, bucket := range state.Recommendation.Baseline {
+		for _, entry := range bucket.Entries {
+			if entry.ID == conversationTopics {
+				if bucket.RegionID != ConversationHeader || entry.Visibility != assistantwire.UIPlacementVisibilityMore ||
+					entry.Binding == nil || !slices.Equal(entry.Binding.Hosts, []string{"harmony"}) {
+					t.Fatalf("unexpected Topics placement: %+v in %s", entry, bucket.RegionID)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("the public recommendation did not include the HarmonyOS Topics binding")
+}
+
 func TestUIPlacementsPreserveOpenScopeIDs(t *testing.T) {
 	store := &platformtest.MemStore{}
 	mux := http.NewServeMux()

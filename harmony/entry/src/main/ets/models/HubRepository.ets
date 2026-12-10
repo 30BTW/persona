@@ -57,6 +57,10 @@ export class HubRepository {
     this.activeTransport = transport;
     previous.close();
   }
+  publicUIPlacements(): Promise<Record<string, Object>> {
+    return this.call('/api/v1/navigation/placements');
+  }
+
   private propagateCallFailure(error: Object): Error {
     if (error instanceof HttpFailure) {
       if (error.status !== 409) return error;

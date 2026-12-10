@@ -205,6 +205,36 @@ const {
 const { ClientModel } = await import('../entry/src/main/ets/models/ClientModel.ets');
 const createClient = testFixture(ClientModel, stopClientTimers);
 
+test('the active client opts into placement events and refreshes the public owner while another assistant is shown', async () => {
+  const model = createClient();
+  model.profile.hubId = 'example-hub';
+  model.profile.manager = 'displayed-assistant';
+  const owner = { kind: 'hub_public', hub_scope: 'example-hub', manager_id: 'layout-manager' };
+  let gets = 0;
+  let advertised = [];
+  model.repository = {
+    transport: { hello(features) { advertised = features; } },
+    async publicUIPlacements() {
+      return {
+        layout: { owner, revision: 'layout-' + ++gets, baseline: [], overrides: [] },
+        recommendation: { digest: 'recommendation', baseline: [] },
+      };
+    },
+  };
+  model.reconcileWrites = async () => {};
+  model.hydrateSessionListAfterHello = async () => {};
+  model.flushNotification = async () => {};
+  model.event(JSON.stringify({
+    type: 'hello', hub_id: 'example-hub', features: ['ui_placements_v1'], ui_placements_owner: owner,
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(advertised.includes('ui_placements_v1'));
+  assert.equal(model.publicPlacementRead?.layout.revision, 'layout-1');
+  model.event(JSON.stringify({ type: 'ui_placements_changed', owner, revision: 'layout-2', scopes: ['global'] }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(model.publicPlacementRead?.layout.revision, 'layout-2');
+});
+
 test('HubModules constants and module flag checks align with iOS HubModules.allows', () => {
   assert.equal(HUB_MODULES_MARKER, 'modules');
   assert.equal(HUB_MODULE_PREFIX, 'module.');
