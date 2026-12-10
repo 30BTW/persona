@@ -187,6 +187,10 @@ tracked in #1214; cache-based test substitution is not allowed.
 
 To check the iOS deployment floor (#10261), dispatch **Apple CI** with lane **ios18**
 (`gh workflow run apple-test.yml -f lane=ios18`). The regular CI workflow continues to select `ios`.
+For a focused terminal runtime check, dispatch `gh workflow run apple-test.yml --ref <branch> -f lane=ios-terminal`.
+The manual lane uses Xcode 26.3 and an owned iOS 18.6 iPhone 16 Pro simulator. It builds the real Persona test host
+and runs the five `PersonaTests/TerminalFeedTests` cases. The job checks the selected device, the exact passing cases
+and the test-host log. Download the `apple-ios-terminal-results-*` artifact for the xcresult and console log.
 Selecting `lane=ios` runs the main `apple` job (`scripts/ci/apple.sh ios`, 120-minute limit) and two parallel jobs under
 the same `apple` workflow call, so a failure in any of them blocks **CI required**: `ios-core-only`
 (`scripts/ci/apple.sh ios-core-only`, 60-minute limit, building `PERSONA_CORE_ONLY=YES` without feature modules, #14496)
@@ -729,7 +733,8 @@ example configs and services) and both watcher skills under `.claude/skills/`. T
   every `PersonaTests` source. The explicitly focused `ios-focused` and `ios-ipad-diagnostic` lanes instead pass a
   named source profile: `-only-testing` restricts execution, not Swift target membership, so the generator validates
   and includes their executed suites, the TypeScale/regular-About probes, About shared source and `FakeHub` helper.
-  The iPad diagnostic profile also retains its two later HTML batches. Missing files or moved suite declarations fail
+  The iPad diagnostic profile also retains its two later HTML batches. The `ios-terminal` profile compiles only
+  `TerminalGridTests.swift` in the test target and runs its `TerminalFeedTests` suite. Missing files or moved suite declarations fail
   generation; a reduced project is never produced silently. No profile sets `PERSONA_LEAN_DEV_BUILD`, changes a test
   selector or alters the default, UI-test or About schemes. Device and simulator DerivedData remain separate because
   their SDK, signing, graph and testability settings differ. `scripts/test/test_apple_offline_project.py` checks both

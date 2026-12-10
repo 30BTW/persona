@@ -347,7 +347,7 @@ class AppleReadinessTests(unittest.TestCase):
         helpers += source[source.index("result() {"):source.index('\n  fi', source.index("\ntest_batch() {")) + 8]
         if regression_only:
             helpers += source[source.index("test_batch() {"):source.index('\nif [ "$LANE" = all ]')]
-        settings = source.index('  if [ "$LANE" = ios18 ]; then',
+        settings = source.index('  if [ "$LANE" = ios18 ] || [ "$LANE" = ios-terminal ]; then',
                                 source.index('if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-only ]; then'))
         helpers += source[settings:source.index('  IOS_COMMON=(', settings)]
         helpers += source[source.index('  IOS_COMMON=(', settings):source.index('  # Explicit fixture-only exclusions', settings)]

@@ -181,7 +181,7 @@ sys.exit(37)
                 self.assertIn('build-apple.sh', text)
                 self.assertNotIn('--simulator', text)
 
-    def test_apple_ci_keeps_the_simulator_only_core_in_the_ios18_lane(self):
+    def test_apple_ci_keeps_simulator_only_core_slices_in_simulator_only_lanes(self):
         text = (ROOT / 'scripts/ci/apple.sh').read_text()
         # The block that builds PersonaCore, whichever lane's branch comes first (the vision lane's since #19557).
         found = re.search(r'^if \[ "\$LANE" = [\w-]+ \]; then\n  ci_run \'Build PersonaCore.*?^fi$',
@@ -190,7 +190,7 @@ sys.exit(37)
         block = found.group()
         # Execute the real lane branch, replacing only its build runner with argument capture.
         runner = 'ci_run() { shift 2; printf "%s\\n" "$@"; }\n'
-        for lane in ('all', 'ios', 'ios18', 'packages', 'ios-build', 'ios-core-only', 'vision'):
+        for lane in ('all', 'ios', 'ios18', 'ios-terminal', 'packages', 'ios-build', 'ios-core-only', 'vision'):
             with self.subTest(lane=lane):
                 result = subprocess.run(['bash', '-eu', '-c', runner + block],
                                         env=dict(os.environ, LANE=lane, SOURCE='/fixture'),
@@ -200,7 +200,7 @@ sys.exit(37)
                 expected = []
                 for core in ('app-core', 'terminal-vt'):
                     expected.append(f'/fixture/native/{core}/scripts/build-apple.sh')
-                    if lane in ('ios18', 'vision'):
+                    if lane in ('ios18', 'ios-terminal', 'vision'):
                         expected.append('--simulator')
                 self.assertEqual(result.stdout.splitlines(), expected)
 

@@ -12,7 +12,7 @@ on:
       lane:
         description: Apple platform lane
         type: choice
-        options: [ios, ios18, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic, vision]
+        options: [ios, ios18, ios-terminal, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic, vision]
         default: ios
         required: true
       vision_journey:
@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apple:
-    if: inputs.lane != 'ios18' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'
+    if: inputs.lane != 'ios18' && inputs.lane != 'ios-terminal' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'
     name: ${{ inputs.lane == 'packages' && 'Native package tests (Xcode 26.0)' || inputs.lane == 'ios-focused' && 'Focused iOS and About tests (Xcode 26.0)' || inputs.lane == 'ios-regressions' && 'iOS stack and Live Activity regressions (Xcode 26.0)' || inputs.lane == 'ios-model-picker' && 'iOS Assistant model picker regressions (Xcode 26.0)' || inputs.lane == 'ios-ipad-diagnostic' && 'Regular iPad app-host launch diagnostics (Xcode 26.0)' || 'iOS, Watch and HTML tests (Xcode 26.0)' }}
     runs-on: macos-26
     timeout-minutes: 120
@@ -213,8 +213,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   ios18:
-    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'ios18'
-    name: iOS 18.6 compatibility (Xcode 26.3)
+    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'ios18' || inputs.lane == 'ios-terminal')
+    name: ${{ inputs.lane == 'ios-terminal' && 'TerminalFeedTests on iOS 18.6 (Xcode 26.3)' || 'iOS 18.6 compatibility (Xcode 26.3)' }}
     runs-on: macos-15
     timeout-minutes: 150
     env:
@@ -235,14 +235,30 @@ jobs:
       - name: Install project generation tools
         run: brew install xcodegen
       - name: Run iOS 18.6 simulator suite
+        if: inputs.lane == 'ios18'
         env:
           CI_APPLE_DIAGNOSTICS: ${{ runner.temp }}/persona-ios18-diagnostics
         run: scripts/ci/apple.sh ios18
+      - name: Run TerminalFeedTests on iOS 18.6
+        if: inputs.lane == 'ios-terminal'
+        env:
+          CI_APPLE_DIAGNOSTICS: ${{ runner.temp }}/persona-ios18-diagnostics
+        run: scripts/ci/apple.sh ios-terminal
+      - name: Upload terminal test results
+        if: success() && inputs.lane == 'ios-terminal'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-ios-terminal-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/persona-ios18-diagnostics/ios-unit.xcresult
+            ${{ runner.temp }}/persona-ios18-diagnostics/ios-unit.log
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload compatibility failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: apple-ios18-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: apple-${{ inputs.lane }}-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/persona-ios18-diagnostics
           if-no-files-found: warn
           retention-days: 7
