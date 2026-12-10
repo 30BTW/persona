@@ -32,14 +32,15 @@ type clock struct {
 
 func fakeClock(t *testing.T) *clock {
 	c := &clock{t: time.Date(2026, 11, 2, 19, 43, 0, 0, time.UTC)}
-	oldNow, oldLog := now, logf
+	oldNow, oldLog, oldRand := now, logf, busyJitterRand
 	now = func() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 	logf = func(f string, a ...any) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.logs = append(c.logs, fmt.Sprintf(f, a...))
 	}
-	t.Cleanup(func() { now, logf = oldNow, oldLog })
+	busyJitterRand = zeroInt64N
+	t.Cleanup(func() { now, logf, busyJitterRand = oldNow, oldLog, oldRand })
 	return c
 }
 
@@ -697,5 +698,61 @@ func TestTransient(t *testing.T) {
 		if got := Transient(c.err); got != c.want {
 			t.Errorf("%s: Transient(%v) = %v, want %v", c.name, c.err, got, c.want)
 		}
+	}
+}
+
+func TestBusyBackoffBoundedJitter(t *testing.T) {
+	// Deterministic bounds check with injectable RNG.
+	oldRand := busyJitterRand
+	t.Cleanup(func() { busyJitterRand = oldRand })
+
+	busyJitterRand = zeroInt64N
+	if got := applyBusyJitter(5*time.Second, busyMost); got != 5*time.Second {
+		t.Fatalf("min jitter = %v, want 5s", got)
+	}
+	busyJitterRand = func(n int64) int64 { return n - 1 }
+	if got := applyBusyJitter(5*time.Second, busyMost); got != 6*time.Second {
+		t.Fatalf("max jitter = %v, want 6s", got)
+	}
+	if got := applyBusyJitter(busyMost, busyMost); got != busyMost {
+		t.Fatalf("capped jitter = %v, want %v", got, busyMost)
+	}
+
+	// End-to-end gate test with real production jitter enabled: always in [5s, 6s] and varies.
+	clk := fakeClock(t)
+	busyJitterRand = nil // restore real rand.Int64N for this test
+	seen := map[time.Duration]bool{}
+	for i := range 20 {
+		u := newUpstream(t, answer(503, busyBody))
+		c := u.client(fmt.Sprintf("k-%d", i))
+		if err := call(c); !IsPaused(err) {
+			t.Fatalf("round %d: err = %v, want paused", i, err)
+		}
+		p := Held(c.Config())
+		if p == nil {
+			t.Fatalf("round %d: not held", i)
+		}
+		d := p.Until.Sub(clk.t)
+		if d < busyFirst || d > busyFirst+busyFirst/5 {
+			t.Fatalf("round %d: busy pause %v outside [%v, %v]", i, d, busyFirst, busyFirst+busyFirst/5)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("busy backoff jitter did not vary across runs")
+	}
+
+	// Retry-After on a busy 429 is never shortened and stays capped at afterMost.
+	u := newUpstream(t, answer(429, `{"error":{"type":"rate_limit_error","message":"slow down"}}`, "Retry-After", "120"))
+	c := u.client("k-after")
+	if err := call(c); !IsPaused(err) {
+		t.Fatalf("err = %v, want paused", err)
+	}
+	p := Held(c.Config())
+	if p == nil {
+		t.Fatal("not held")
+	}
+	if d := p.Until.Sub(clk.t); d < 2*time.Minute || d > 2*time.Minute+2*time.Minute/5 {
+		t.Fatalf("busy Retry-After pause %v outside [2m, 2m24s]", d)
 	}
 }

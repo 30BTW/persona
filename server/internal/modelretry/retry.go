@@ -2,6 +2,9 @@
 package modelretry
 
 import (
+	"context"
+	"errors"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -185,4 +188,150 @@ func Ceiling(base time.Duration, attempt int, limited bool) time.Duration {
 		d = min(d, MaxDelay/2) * 2
 	}
 	return min(d, MaxDelay)
+}
+
+// DelayWithHint computes a bounded retry delay for a 0-based attempt, honoring
+// an optional positive retryAfter hint and optional bounded jitter.
+//
+// Exponential backoff grows from base as base * 2^attempt (defaulting base to
+// 15s and maxDelay to MaxDelay when non-positive) and is clamped to
+// [minDelay, maxDelay]. When retryAfter > 0, it is clamped to
+// [computedFloor, maxDelay] so retries never fire earlier than the upstream
+// requested nor stall indefinitely on unbounded hints.
+//
+// When jitter is true:
+//   - Without retryAfter: equal jitter in [max(minDelay, ceiling/2), ceiling],
+//     or when minDelay >= ceiling (floor-preserving backoff), bounded positive
+//     jitter in [ceiling, min(ceiling+ceiling/4, maxDelay)].
+//   - With retryAfter: bounded positive jitter in
+//     [hint, min(max(ceiling, hint+hint/4), maxDelay)].
+func DelayWithHint(base, minDelay, maxDelay time.Duration, attempt int, retryAfter time.Duration, jitter bool) time.Duration {
+	return DelayWithHintRand(base, minDelay, maxDelay, attempt, retryAfter, jitter, rand.Int64N)
+}
+
+// DelayWithHintRand is DelayWithHint with an injectable random source int64n(n)
+// returning a value in [0, n) for deterministic tests. When int64n is nil it
+// uses rand.Int64N.
+func DelayWithHintRand(base, minDelay, maxDelay time.Duration, attempt int, retryAfter time.Duration, jitter bool, int64n func(int64) int64) time.Duration {
+	if base <= 0 {
+		base = 15 * time.Second
+	}
+	if maxDelay <= 0 {
+		maxDelay = MaxDelay
+	}
+	if minDelay < 0 {
+		minDelay = 0
+	}
+	if minDelay > maxDelay {
+		minDelay = maxDelay
+	}
+	ceiling := min(base, maxDelay)
+	for i := 0; i < max(attempt, 0) && ceiling < maxDelay; i++ {
+		ceiling = min(ceiling, maxDelay/2) * 2
+	}
+	ceiling = max(min(ceiling, maxDelay), minDelay)
+
+	if !jitter {
+		if retryAfter > 0 {
+			return min(max(ceiling, retryAfter), maxDelay)
+		}
+		return ceiling
+	}
+	if int64n == nil {
+		int64n = rand.Int64N
+	}
+	var low, high time.Duration
+	if retryAfter > 0 {
+		floor := max(minDelay, ceiling/2)
+		hint := min(max(retryAfter, floor), maxDelay)
+		low = hint
+		spread := hint / 4
+		high = max(ceiling, hint+min(spread, maxDelay-hint))
+	} else if minDelay >= ceiling {
+		low = ceiling
+		spread := ceiling / 4
+		high = ceiling + min(spread, maxDelay-ceiling)
+	} else {
+		low = max(minDelay, ceiling/2)
+		high = ceiling
+	}
+	if high <= low {
+		return low
+	}
+	span := int64(high - low)
+	if span == math.MaxInt64 {
+		return low + time.Duration(int64n(span))
+	}
+	return low + time.Duration(int64n(span+1))
+}
+
+// StartRetryDelay computes a bounded jittered start-retry delay with base as
+// the floor and cap max(base, maxDelay), honoring any positive retryAfter hint.
+// Returns 0 when both base and retryAfter are non-positive.
+func StartRetryDelay(base, maxDelay, retryAfter time.Duration) time.Duration {
+	if base <= 0 && retryAfter <= 0 {
+		return 0
+	}
+	if base <= 0 {
+		base = retryAfter
+	}
+	return DelayWithHint(base, base, max(base, maxDelay), 0, retryAfter, true)
+}
+
+// Wait sleeps for delay unless ctx finishes first, returning true when delay
+// elapsed. Always stops its timer on return.
+func Wait(ctx context.Context, delay time.Duration) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	if ctx == nil {
+		<-timer.C
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// WaitRetry sleeps for delay unless runCtx finishes or callCtx is explicitly
+// canceled (context.Canceled). A per-attempt context.DeadlineExceeded on
+// callCtx does not abort the wait, because the next retry attempt receives a
+// fresh timeout. Always stops its timer on return.
+func WaitRetry(callCtx, runCtx context.Context, delay time.Duration) bool {
+	if (runCtx != nil && runCtx.Err() != nil) || (callCtx != nil && errors.Is(callCtx.Err(), context.Canceled)) {
+		return false
+	}
+	if delay <= 0 {
+		return true
+	}
+	var runDone, callDone <-chan struct{}
+	if runCtx != nil {
+		runDone = runCtx.Done()
+	}
+	if callCtx != nil && callCtx.Err() == nil {
+		callDone = callCtx.Done()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-runDone:
+			return false
+		case <-callDone:
+			if errors.Is(callCtx.Err(), context.Canceled) {
+				return false
+			}
+			callDone = nil
+		case <-timer.C:
+			return true
+		}
+	}
 }

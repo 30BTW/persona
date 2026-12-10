@@ -3004,7 +3004,11 @@ func (c *Component) runTaskAttempt(t Task, due, now time.Time, manual, retried b
 			return c.failTaskRun(fctx, res.task, res.run, res.err, res.unknown)
 		}
 		nextAttempt := attempt + 1
-		delay := retryPolicy.dispatchDelay(nextAttempt)
+		errText := ""
+		if res.err != nil {
+			errText = res.err.Error()
+		}
+		delay := retryPolicy.dispatchDelay(nextAttempt, errText, time.Now(), c.transientJitterRand())
 		c.host.Logf("task %s pre-delivery transient failure (%d/%d), retrying in %s: %v",
 			res.task.ID, nextAttempt, retryPolicy.dispatchMaxRetries, delay.Round(time.Millisecond), res.err)
 		if !waitTransientBackoff(c.host.RunCtx(), delay) || c.host.IsStopping() {
@@ -3769,7 +3773,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		retryPolicy.canRetryWatch(legacyFinalRetry, run.transientAttempt) &&
 		transientTurn {
 		nextAttempt := run.transientAttempt + 1
-		delay := retryPolicy.watchDelay(nextAttempt, c.watchRetryBase())
+		delay := retryPolicy.watchDelay(nextAttempt, c.watchRetryBase(), full, now, c.transientJitterRand())
 		run.transientRetrying = true
 		c.UpdateRun(run, RunFailed, text, true)
 		run.Status, run.Error = RunFailed, text

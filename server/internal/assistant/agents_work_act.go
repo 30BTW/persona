@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -167,7 +168,8 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		if capacityQueued {
 			defaultBase = int(models.AgyCapacityCooldownInitial / time.Second)
 		}
-		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, defaultBase), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
+		ceiling := modelretry.Ceiling(time.Duration(min(cmp0(cfg.RetryBaseSeconds, defaultBase), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
+		after := modelretry.DelayWithHint(ceiling, 0, modelretry.MaxDelay, 0, transcript.ProviderRetryAfter(c.TurnError, now), true)
 		at := now.Add(after).UTC()
 		e.WakeAt, w.WakeAt = &at, at
 		if capacityQueued {

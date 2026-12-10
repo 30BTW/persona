@@ -328,6 +328,8 @@ type Component struct {
 	busyBudget     func(repeat string, everyMinutes int) time.Duration
 	// transientRetry holds optional policy overrides for bounded exponential-backoff retries on transient 401/429/5xx.
 	transientRetry *transientRetryConfig
+	// transientRand overrides the jitter RNG for transient retry backoff in tests; nil uses math/rand/v2.Int64N.
+	transientRand func(int64) int64
 
 	// fleetAutonomyAllowed and fleetAutonomyAudit are wired by schedule_wire.go without widening Host.
 	fleetAutonomyAllowed func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool

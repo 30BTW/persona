@@ -68,6 +68,17 @@ func ProviderRecoveryAt(text string, at time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// ProviderRetryAfter returns the positive wait duration implied by
+// ProviderRecoveryAt(text, at), or 0 when absent, unparseable, or in the past.
+func ProviderRetryAfter(text string, at time.Time) time.Duration {
+	if recoveryAt, ok := ProviderRecoveryAt(text, at); ok {
+		if d := recoveryAt.Sub(at); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 func parseJSONRecoveryTime(text string) (time.Time, bool) {
 	for _, m := range jsonRecoveryTimeRe.FindAllStringSubmatch(text, -1) {
 		raw := strings.TrimSpace(m[1])

@@ -306,6 +306,11 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if limited && !r.Ok && kind != ErrKindUsageLimit {
 		return keep(false)
 	}
+	if !r.Ok && r.Kind == "" && kind == ErrKindOther && isTransientRateLimitError(cleanErr) {
+		out := keep(false)
+		c.host.Logf("launcher health: %s on %s: transient 429 rate limit (%s); keeping current health state", launcher, machine, textfmt.Clip(textfmt.OneLine(cleanErr), 160))
+		return out
+	}
 	if r.Ok && limited {
 		if have := rec.LimitFamilies(); len(limitFamiliesLeft(have, r.Model)) > 0 {
 			left, resets := limitFamiliesLeft(have, r.Model), rec.limitResets()
@@ -615,6 +620,10 @@ func (c *Component) RecordStartFailure(ctx context.Context, machine, launcher st
 	if StartWaitEnded(err) {
 		// A failing record here would stand until someone rechecked by hand, and refuse every fixed-machine start.
 		c.host.Logf("launcher health: %s on %s: start ended without an answer (%v); not counted against the launcher", launcher, machine, err)
+		return
+	}
+	if isTransientRateLimitError(textfmt.LauncherErrorSummary(err.Error(), 400)) {
+		c.host.Logf("launcher health: %s on %s: transient 429 rate limit (%v); not counted against the launcher", launcher, machine, err)
 		return
 	}
 	if TerminalMissing(err) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -34,22 +35,42 @@ const (
 )
 
 var (
-	quotaPause = 30 * time.Minute // without a Retry-After
-	busyFirst  = 5 * time.Second  // the first busy pause; each busy answer in a row doubles it
-	busyMost   = 5 * time.Minute
-	afterMost  = 24 * time.Hour // a Retry-After longer than this is taken as this
-	growAfter  = 10             // successes under a cap before it is raised by one
-	capLift    = 8              // a cap raised past this is lifted
-	now        = time.Now
-	logf       = log.Printf
+	quotaPause     = 30 * time.Minute // without a Retry-After
+	busyFirst      = 5 * time.Second  // the first busy pause; each busy answer in a row doubles it
+	busyMost       = 5 * time.Minute
+	afterMost      = 24 * time.Hour // a Retry-After longer than this is taken as this
+	growAfter      = 10             // successes under a cap before it is raised by one
+	capLift        = 8              // a cap raised past this is lifted
+	busyJitterRand = rand.Int64N    // injectable RNG for bounded busy backoff jitter
+	now            = time.Now
+	logf           = log.Printf
 )
+
+func zeroInt64N(int64) int64 { return 0 }
+
+// applyBusyJitter adds bounded positive jitter (up to +20%, never below pause
+// and never exceeding capDelay) so concurrent callers do not wake in lockstep.
+func applyBusyJitter(pause, capDelay time.Duration) time.Duration {
+	if pause <= 0 || capDelay <= pause {
+		return pause
+	}
+	spread := min(pause/5, capDelay-pause)
+	if spread <= 0 {
+		return pause
+	}
+	fn := busyJitterRand
+	if fn == nil {
+		fn = rand.Int64N
+	}
+	return pause + time.Duration(fn(int64(spread)+1))
+}
 
 // SetBusyPauseForTest makes a busy answer's first pause d instead of five seconds until t ends, for another package's
 // test of what follows a pause.
 func SetBusyPauseForTest(t interface{ Cleanup(func()) }, d time.Duration) {
-	old := busyFirst
-	busyFirst = d
-	t.Cleanup(func() { busyFirst = old })
+	old, oldRand := busyFirst, busyJitterRand
+	busyFirst, busyJitterRand = d, zeroInt64N
+	t.Cleanup(func() { busyFirst, busyJitterRand = old, oldRand })
 }
 
 // backgroundSlotWait is how long a background request (Background) waits for a slot under the cap before it is put off.
@@ -548,6 +569,11 @@ func (g *gate) finish(t turn, probe, answered bool, err error, reason string, af
 			g.fine = 0
 		}
 		pause = max(pause, min(busyFirst<<min(max(g.strikes-1, 0), 16), busyMost))
+		capDelay := busyMost
+		if after > capDelay {
+			capDelay = afterMost
+		}
+		pause = applyBusyJitter(pause, capDelay)
 	}
 	until := now().Add(pause)
 	if !g.held {

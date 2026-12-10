@@ -1,7 +1,9 @@
 package modelretry
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -177,4 +179,158 @@ func TestCapacityUnavailable(t *testing.T) {
 	if allocs := testing.AllocsPerRun(100, func() { _ = CapacityUnavailable(sample) }); allocs != 0 {
 		t.Fatalf("CapacityUnavailable allocated %v per call, want 0", allocs)
 	}
+}
+
+func TestDelayWithHint(t *testing.T) {
+	zeroRand := func(int64) int64 { return 0 }
+	maxRand := func(n int64) int64 { return n - 1 }
+
+	// Without jitter: deterministic exponential growth and Retry-After clamping.
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 0, 0, false); got != 10*time.Second {
+		t.Fatalf("attempt 0 no jitter = %v, want 10s", got)
+	}
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 2, 0, false); got != 40*time.Second {
+		t.Fatalf("attempt 2 no jitter = %v, want 40s", got)
+	}
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 10, 0, false); got != time.Minute {
+		t.Fatalf("attempt 10 capped = %v, want 1m", got)
+	}
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 0, 25*time.Second, false); got != 25*time.Second {
+		t.Fatalf("retryAfter above base = %v, want 25s", got)
+	}
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 0, 3*time.Second, false); got != 10*time.Second {
+		t.Fatalf("retryAfter below base = %v, want 10s", got)
+	}
+	if got := DelayWithHint(10*time.Second, 0, time.Minute, 0, 24*time.Hour, false); got != time.Minute {
+		t.Fatalf("huge retryAfter clamped = %v, want 1m", got)
+	}
+
+	// With jitter and no hint: equal jitter in [ceiling/2, ceiling].
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 0, true, zeroRand); got != 30*time.Second {
+		t.Fatalf("equal jitter min = %v, want 30s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 0, true, maxRand); got != 60*time.Second {
+		t.Fatalf("equal jitter max = %v, want 60s", got)
+	}
+
+	// Floor-preserving jitter (minDelay >= ceiling): [ceiling, min(ceiling+ceiling/4, maxDelay)].
+	if got := DelayWithHintRand(20*time.Second, 20*time.Second, time.Minute, 0, 0, true, zeroRand); got != 20*time.Second {
+		t.Fatalf("floor jitter min = %v, want 20s", got)
+	}
+	if got := DelayWithHintRand(20*time.Second, 20*time.Second, time.Minute, 0, 0, true, maxRand); got != 25*time.Second {
+		t.Fatalf("floor jitter max = %v, want 25s", got)
+	}
+
+	// With Retry-After hint: never earlier than hint (clamped to [floor, maxDelay]), bounded +25% positive jitter.
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 90*time.Second, true, zeroRand); got != 90*time.Second {
+		t.Fatalf("hint jitter min = %v, want 90s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 90*time.Second, true, maxRand); got != 90*time.Second+22500*time.Millisecond {
+		t.Fatalf("hint jitter max = %v, want 1m52.5s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 45*time.Second, true, zeroRand); got != 45*time.Second {
+		t.Fatalf("mid-window hint min = %v, want 45s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 45*time.Second, true, maxRand); got != 60*time.Second {
+		t.Fatalf("mid-window hint max = %v, want 60s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, MaxDelay, 0, 5*time.Second, true, zeroRand); got != 30*time.Second {
+		t.Fatalf("small hint respects computed floor = %v, want 30s", got)
+	}
+	if got := DelayWithHintRand(60*time.Second, 0, 2*time.Minute, 0, 48*time.Hour, true, maxRand); got != 2*time.Minute {
+		t.Fatalf("huge hint clamped to maxDelay = %v, want 2m", got)
+	}
+
+	// Real RNG produces variation within bounds.
+	seen := map[time.Duration]bool{}
+	for range 25 {
+		d := DelayWithHint(15*time.Second, 0, 5*time.Minute, 0, 40*time.Second, true)
+		if d < 40*time.Second || d > 50*time.Second {
+			t.Fatalf("real jitter delay %v outside [40s, 50s]", d)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("DelayWithHint real jitter did not vary")
+	}
+}
+
+func TestStartRetryDelay(t *testing.T) {
+	if got := StartRetryDelay(0, time.Minute, 0); got != 0 {
+		t.Fatalf("zero base and hint = %v, want 0", got)
+	}
+	for range 20 {
+		d := StartRetryDelay(15*time.Second, 5*time.Minute, 0)
+		if d < 15*time.Second || d > 15*time.Second+15*time.Second/4 {
+			t.Fatalf("start delay %v outside [15s, 18.75s]", d)
+		}
+	}
+	for range 20 {
+		d := StartRetryDelay(15*time.Second, 5*time.Minute, 60*time.Second)
+		if d < 60*time.Second || d > 75*time.Second {
+			t.Fatalf("hinted start delay %v outside [60s, 75s]", d)
+		}
+	}
+	if d := StartRetryDelay(15*time.Second, 5*time.Minute, 24*time.Hour); d != 5*time.Minute {
+		t.Fatalf("clamped start delay = %v, want 5m", d)
+	}
+}
+
+func TestWaitAndWaitRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan bool, 1)
+		go func() {
+			done <- Wait(ctx, 10*time.Minute)
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if ok := <-done; ok {
+			t.Fatal("Wait returned true after ctx cancellation")
+		}
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		// WaitRetry must ignore per-attempt DeadlineExceeded on callCtx while honoring runCtx cancel.
+		callCtx, callCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer callCancel()
+		runCtx, runCancel := context.WithCancel(context.Background())
+		defer runCancel()
+
+		start := time.Now()
+		ok := WaitRetry(callCtx, runCtx, 10*time.Second)
+		if !ok {
+			t.Fatal("WaitRetry aborted on per-attempt DeadlineExceeded")
+		}
+		if elapsed := time.Since(start); elapsed != 10*time.Second {
+			t.Fatalf("elapsed = %v, want 10s", elapsed)
+		}
+
+		// Explicit context.Canceled on callCtx aborts immediately.
+		explicitCtx, explicitCancel := context.WithCancel(context.Background())
+		res := make(chan bool, 1)
+		go func() {
+			res <- WaitRetry(explicitCtx, runCtx, 5*time.Minute)
+		}()
+		synctest.Wait()
+		explicitCancel()
+		synctest.Wait()
+		if <-res {
+			t.Fatal("WaitRetry returned true after explicit callCtx cancel")
+		}
+
+		// Hub runCtx cancellation aborts even when callCtx already timed out.
+		expiredCtx, expiredCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer expiredCancel()
+		go func() {
+			res <- WaitRetry(expiredCtx, runCtx, 5*time.Minute)
+		}()
+		synctest.Wait()
+		runCancel()
+		synctest.Wait()
+		if <-res {
+			t.Fatal("WaitRetry returned true after runCtx cancel")
+		}
+	})
 }

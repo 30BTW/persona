@@ -370,3 +370,25 @@ func TestProviderRecoveryAt(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		text string
+		want time.Duration
+	}{
+		{"retry-after header seconds", "HTTP 429 Too Many Requests; Retry-After: 45", 45 * time.Second},
+		{"try again phrase", "Rate limit reached. Please try again in 1m30s.", 90 * time.Second},
+		{"json retry_after_ms", `{"error":{"retry_after_ms":2500}}`, 2500 * time.Millisecond},
+		{"rfc3339 in future", `{"retry_at":"2026-12-10T12:02:00Z"}`, 2 * time.Minute},
+		{"rfc3339 in past", `{"retry_at":"2026-12-10T11:59:00Z"}`, 0},
+		{"absent hint", "API Error: 429 Too Many Requests", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProviderRetryAfter(tc.text, now); got != tc.want {
+				t.Fatalf("ProviderRetryAfter(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}

@@ -181,6 +181,7 @@ func newTransientHarness(t *testing.T, taskID string, runCtx context.Context, se
 	}
 	c := New(h)
 	c.sched.Loaded = true
+	c.setTransientRandForTest(func(int64) int64 { return 0 })
 	return c, h, base
 }
 
@@ -1313,5 +1314,90 @@ func TestWatchScheduledRunDefaultPolicyRescuesTransient401Once(t *testing.T) {
 				t.Fatalf("permanent 401 did not arm deterministic backoff immediately: detFails=%d until=%v", detFails, backoffUntil)
 			}
 		})
+	})
+}
+
+func TestTransientBackoffDelayWithHintAndJitter(t *testing.T) {
+	zeroRand := func(int64) int64 { return 0 }
+	maxRand := func(n int64) int64 { return n - 1 }
+
+	if got := transientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 0, true, zeroRand); got != 5*time.Second {
+		t.Fatalf("min jitter = %v, want 5s", got)
+	}
+	if got := transientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 0, true, maxRand); got != 6250*time.Millisecond {
+		t.Fatalf("max jitter = %v, want 6.25s", got)
+	}
+	if got := transientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 25*time.Second, true, zeroRand); got != 25*time.Second {
+		t.Fatalf("hint lower bound = %v, want 25s", got)
+	}
+	if got := transientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 25*time.Second, true, maxRand); got != 31250*time.Millisecond {
+		t.Fatalf("hint upper bound = %v, want 31.25s", got)
+	}
+	if got := transientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 24*time.Hour, true, maxRand); got != 60*time.Second {
+		t.Fatalf("huge hint clamped = %v, want 60s", got)
+	}
+
+	seen := map[time.Duration]bool{}
+	for range 25 {
+		d := TransientBackoffDelayWithHint(5*time.Second, 60*time.Second, 1, 20*time.Second, true)
+		if d < 20*time.Second || d > 25*time.Second {
+			t.Fatalf("real jitter delay %v outside [20s, 25s]", d)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("TransientBackoffDelayWithHint did not vary with real RNG")
+	}
+
+	cfg := defaultTransientRetryConfig()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if got := cfg.watchDelay(1, 30*time.Second, "API Error: 429 Please try again in 90s", now, zeroRand); got != 90*time.Second {
+		t.Fatalf("watchDelay with hint = %v, want 90s", got)
+	}
+	if got := cfg.watchDelay(1, 30*time.Second, "API Error: 429 Retry-After: 86400", now, maxRand); got != DefaultTransientWatchMaxDelay {
+		t.Fatalf("watchDelay huge hint clamped = %v, want %v", got, DefaultTransientWatchMaxDelay)
+	}
+}
+
+func TestPreDeliveryTransientRetryHonorsRetryAfterAndClamps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		sess := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true}
+		c, h, _ := newTransientHarness(t, "job", runCtx, sess)
+		c.SetTurnPoll(time.Second)
+		c.SetTransientRetryPolicy(3, 0, 5*time.Second, 60*time.Second, time.Minute, 5*time.Minute)
+		// First error asks for 25s; second asks for an unbounded 24h (clamped to 60s max); third succeeds.
+		h.sendErrs = []error{
+			rpc.NotSent(errors.New("HTTP 429 Too Many Requests; Retry-After: 25")),
+			rpc.NotSent(errors.New("HTTP 429 Too Many Requests; Retry-After: 86400")),
+		}
+		h.setItems(proto.Item{ID: "ok-1", Role: "assistant", Kind: proto.KindText, Text: "All good."})
+
+		now := time.Now().UTC()
+		task := Task{
+			ID: "job", Title: "Health check", Prompt: "Check status", Repeat: RepeatInterval,
+			EveryMinutes: 30, At: now.Add(-time.Minute), Enabled: true,
+			MachineID: "mac", SessionID: "chat-1", LastRun: now,
+		}
+		c.sched.Tasks = []Task{task}
+
+		if _, err := c.RunTask(task, now, now, false, false); err != nil {
+			t.Fatalf("RunTask failed despite recovery: %v", err)
+		}
+		times, _ := h.sendRecords()
+		if len(times) != 3 {
+			t.Fatalf("send attempts = %d, want 3", len(times))
+		}
+		if gap1 := times[1].Sub(times[0]); gap1 != 25*time.Second {
+			t.Fatalf("first backoff = %v, want 25s (Retry-After floor)", gap1)
+		}
+		if gap2 := times[2].Sub(times[1]); gap2 != 60*time.Second {
+			t.Fatalf("second backoff = %v, want 60s (clamped Retry-After)", gap2)
+		}
+		<-time.After(4 * time.Second)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
 	})
 }

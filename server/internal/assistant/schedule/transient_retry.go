@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -11,8 +12,10 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 const (
@@ -58,14 +61,14 @@ func (p transientRetryConfig) canRetryWatch(legacyFinalRetry bool, attempt int) 
 	return !legacyFinalRetry && p.watchMaxRetries > 0 && attempt >= 0 && attempt < p.watchMaxRetries
 }
 
-func (p transientRetryConfig) dispatchDelay(retryNumber int) time.Duration {
-	return TransientBackoffDelay(p.dispatchBase, p.dispatchMax, retryNumber)
+func (p transientRetryConfig) dispatchDelay(retryNumber int, errText string, now time.Time, int64n func(int64) int64) time.Duration {
+	return transientBackoffDelayWithHint(p.dispatchBase, p.dispatchMax, retryNumber, transcript.ProviderRetryAfter(errText, now), true, int64n)
 }
 
-func (p transientRetryConfig) watchDelay(retryNumber int, fallbackBase time.Duration) time.Duration {
+func (p transientRetryConfig) watchDelay(retryNumber int, fallbackBase time.Duration, errText string, now time.Time, int64n func(int64) int64) time.Duration {
 	base := cmp.Or(p.watchBase, fallbackBase, RunRetryDelay)
 	maxD := max(cmp.Or(p.watchMax, DefaultTransientWatchMaxDelay), base)
-	return TransientBackoffDelay(base, maxD, retryNumber)
+	return transientBackoffDelayWithHint(base, maxD, retryNumber, transcript.ProviderRetryAfter(errText, now), true, int64n)
 }
 
 // SetTransientRetryPolicy configures bounded exponential-backoff retry parameters for this scheduler component.
@@ -108,6 +111,22 @@ func (c *Component) transientRetryPolicy() transientRetryConfig {
 	return *cfg
 }
 
+func (c *Component) transientJitterRand() func(int64) int64 {
+	c.sched.Mu.Lock()
+	fn := c.transientRand
+	c.sched.Mu.Unlock()
+	if fn != nil {
+		return fn
+	}
+	return rand.Int64N
+}
+
+func (c *Component) setTransientRandForTest(fn func(int64) int64) {
+	c.sched.Mu.Lock()
+	c.transientRand = fn
+	c.sched.Mu.Unlock()
+}
+
 func (c *Component) watchRetryBase() time.Duration {
 	if custom := c.host.RunRetry(); custom > 0 {
 		return custom
@@ -132,6 +151,19 @@ func TransientBackoffDelay(base, maxDelay time.Duration, retryNumber int) time.D
 		d *= 2
 	}
 	return min(d, maxDelay)
+}
+
+// TransientBackoffDelayWithHint extends TransientBackoffDelay by honoring an
+// optional positive retryAfter lower bound (clamped to maxDelay) and applying
+// bounded positive jitter when jitter is true.
+func TransientBackoffDelayWithHint(base, maxDelay time.Duration, retryNumber int, retryAfter time.Duration, jitter bool) time.Duration {
+	return transientBackoffDelayWithHint(base, maxDelay, retryNumber, retryAfter, jitter, rand.Int64N)
+}
+
+func transientBackoffDelayWithHint(base, maxDelay time.Duration, retryNumber int, retryAfter time.Duration, jitter bool, int64n func(int64) int64) time.Duration {
+	exp := TransientBackoffDelay(base, maxDelay, retryNumber)
+	capDelay := max(exp, maxDelay)
+	return modelretry.DelayWithHintRand(exp, exp, capDelay, 0, retryAfter, jitter, int64n)
 }
 
 // waitTransientBackoff waits for delay unless ctx is cancelled first. It returns true when the delay elapsed.

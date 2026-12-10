@@ -12,22 +12,17 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// A task start that fails for a passing reason (the start's wait ran out, a link dropped, the node was busy, an
-// upstream answered 404/429/5xx for a moment) is started again by the hub itself, after a growing wait, up to
-// len(startAutoRetryBackoff) times, before anyone hears of a failure. Before, only a dropped link got one quick retry,
-// and a start whose wait ran out ("context deadline exceeded") failed for good and waited for a conversation to retry
-// it. A failure that says something definite (a missing directory, a refused request, a launcher's key or route, an
-// unknown launcher) is not retried: it goes to the task's supervisor at once (stuck_watch.go).
-//
-// A start whose result is unknown (the wait ran out while the node may still be building the session) is retried only
-// after the machine's own session list shows no session made for this to-do (its creation id): a session that turned
-// up meanwhile is taken as the start, so a retry never opens a second Agent. A list that cannot be read spends the
-// attempt without starting anything.
+// A task start that fails for a passing reason (timeout, dropped link, busy node, transient 404/429/5xx) is retried
+// automatically with jittered, cancellable backoff (honoring Retry-After hints) up to len(startAutoRetryBackoff) times.
+// Definite failures go to the supervisor at once (stuck_watch.go). Starts with unknown results reconcile against the
+// machine's session list first so a retry never opens a duplicate Agent.
 
 // startAutoRetryBackoff is the wait before each automatic retry; its length is how many there are.
 var startAutoRetryBackoff = []time.Duration{15 * time.Second, 45 * time.Second, 120 * time.Second}
@@ -288,11 +283,11 @@ func (s *Service) autoRetryStart(ctx context.Context, t *PlanTask, retry bool, m
 	}
 	n := 0
 	for ; err != nil && n < len(backoff) && autoRetryableStart(err); n++ {
+		delay := modelretry.StartRetryDelay(backoff[n], max(backoff[len(backoff)-1], 5*time.Minute), transcript.ProviderRetryAfter(err.Error(), time.Now()))
 		s.noteStartAutoRetry(context.WithoutCancel(ctx), t.TodoID, n+1, err)
-		s.logf("task %s: start failed for a passing reason (%v); automatic retry %d of %d in %s", t.TodoID, err, n+1, len(backoff), backoff[n])
-		time.Sleep(backoff[n])
-		if !s.autoRetryStillWanted(t.TodoID) {
-			s.logf("task %s: no longer waits for its start; automatic retries stopped", t.TodoID)
+		s.logf("task %s: start failed for a passing reason (%v); automatic retry %d of %d in %s", t.TodoID, err, n+1, len(backoff), delay)
+		if !modelretry.WaitRetry(ctx, s.runCtx(), delay) || !s.autoRetryStillWanted(t.TodoID) {
+			s.logf("task %s: no longer waits for its start or hub stopping; automatic retries stopped", t.TodoID)
 			break
 		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
