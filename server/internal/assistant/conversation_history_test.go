@@ -957,7 +957,7 @@ func TestDurableHistoryOnlineSourceFailureRejectsStaleOrDirtyFallback(t *testing
 		}
 	})
 
-	t.Run("fresh durable page with a clipped item is partial without fallback", func(t *testing.T) {
+	t.Run("fresh durable page with a clipped item has complete coverage", func(t *testing.T) {
 		s, f, st := setup(t)
 		f.setSessions("server", proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100})
 		f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
@@ -976,8 +976,8 @@ func TestDurableHistoryOnlineSourceFailureRejectsStaleOrDirtyFallback(t *testing
 		}
 
 		p := readHistory(t, s, "main-chat", map[string]any{"turns": 1, "lazy_images": true})
-		if !p.Partial || p.Fallback || len(p.Items) != 2 || p.Items[1].Stored == nil || p.Items[1].Stored.Complete {
-			t.Fatalf("expected fresh partial page with an incomplete item: %+v", p)
+		if p.Partial || p.Fallback || len(p.Items) != 2 || p.Items[1].Stored == nil || p.Items[1].Stored.Complete || p.Items[1].FullSize != 100000 {
+			t.Fatalf("expected complete coverage with an incomplete item: %+v", p)
 		}
 	})
 

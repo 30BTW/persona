@@ -180,13 +180,13 @@ func TestDurableHistoryTurnsSliceChecksIncompleteOnlyInFinalWindow(t *testing.T)
 		t.Fatalf("non-lazy 2-turn window failed DB hit or mislabeled partial: %+v", nonLazy)
 	}
 
-	// Including turn 1 (which holds the incomplete image & clipped text) must still report partial=true.
+	// Including turn 1 keeps complete coverage and marks its incomplete image and text individually.
 	allThree := readHistory(t, s, "main-chat", map[string]any{"turns": 3, "fold_work": true, "lazy_images": true})
-	if !allThree.Partial || len(allThree.Items) != 7 {
-		t.Fatalf("window containing incomplete items must report partial=true: %+v", allThree)
+	if allThree.Partial || len(allThree.Items) != 7 || allThree.Items[1].Stored == nil || allThree.Items[1].Stored.Complete || allThree.Items[2].Stored == nil || allThree.Items[2].Stored.Complete {
+		t.Fatalf("complete coverage must preserve per-item incompleteness: %+v", allThree)
 	}
 
-	// An incomplete item inside the latest 2 turns must report partial=true.
+	// An incomplete item inside the latest 2 turns must not make the page partial.
 	itemsWithRecentLazy := append(slices.Clone(items),
 		proto.Item{ID: "u4#0", Seq: 7, Role: "user", Kind: proto.KindText, Text: "recent question with photo"},
 		proto.Item{ID: "u4#1", Seq: 7, Role: "user", Kind: proto.KindImage, Image: &proto.Image{Mime: "image/png", Lazy: true}},
@@ -199,8 +199,8 @@ func TestDurableHistoryTurnsSliceChecksIncompleteOnlyInFinalWindow(t *testing.T)
 		t.Fatal(err)
 	}
 	recentIncomplete := readHistory(t, s, "lead-chat", map[string]any{"turns": 2, "fold_work": true, "lazy_images": true})
-	if !recentIncomplete.Partial || len(recentIncomplete.Items) != 5 || recentIncomplete.Items[0].ID != "u3#0" {
-		t.Fatalf("latest 2 turns with incomplete image must report partial=true: %+v", recentIncomplete)
+	if recentIncomplete.Partial || len(recentIncomplete.Items) != 5 || recentIncomplete.Items[0].ID != "u3#0" || recentIncomplete.Items[3].Stored == nil || recentIncomplete.Items[3].Stored.Complete {
+		t.Fatalf("latest 2 turns must retain complete coverage and the incomplete image: %+v", recentIncomplete)
 	}
 
 	// Coverage gap ([2, 6] without [0, 2]) must still report partial=true even when returned items are complete.
