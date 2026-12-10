@@ -894,6 +894,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		} else {
 			h.todo.Supervision = &v
 		}
+		_ = s.reopenTodo(ctx, h.todo.ID) // #28527 new work leaves user_check; no-op otherwise
 	}
 	if _, err := s.appendFeed(ctx, h.self, feedRouted, h.todo.ID, map[string]string{"text": text, "from": routedFromAssistant,
 		"machine_id": h.run.MachineID, "session_id": h.run.SessionID}); err != nil {
