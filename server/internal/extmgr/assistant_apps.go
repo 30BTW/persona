@@ -63,6 +63,8 @@ func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall)
 		return assistantwire.ExtensionContextResult{Blocks: h.extensions.projectContext(a.Projects)}, nil
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsInboxContext:
 		return h.extensions.inboxContext(), nil
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsMCPServers:
+		return h.extensions.assistantMCPServers(), nil
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsSkillsNeed:
 		// Marked rather than forgotten: a skill with programs sends its files only when marked (extensionSkillsFor),
 		// every other one whenever the digest kept is not its own.

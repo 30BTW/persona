@@ -63,6 +63,11 @@ func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
 		case "assistant.prepare":
 			n.instructions, _ = p["claude_md"].(string)
 			return map[string]any{"cwd": "/home/me/.persona/assistant"}, nil
+		case assistantwire.DeviceCLICapabilities:
+			launcher, _ := p["launcher"].(string)
+			engine := assistantwire.EngineForCLIName(launcher)
+			return assistantwire.CLICapabilities{Launcher: launcher, Engine: engine, Status: assistantwire.CLICapabilitiesReady,
+				Tools: assistantwire.CLIBuiltins(engine), Files: []assistantwire.CLIConfigFile{}, Servers: []assistantwire.LocalMCPServer{}}, nil
 		case "node.configure":
 			n.kept = nil
 			keep, _ := p["keep_sessions"].([]any)

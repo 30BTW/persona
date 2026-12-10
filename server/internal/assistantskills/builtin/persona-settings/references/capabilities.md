@@ -10,4 +10,6 @@ For a model group, list with `{"action":"list","category":"model_config","query"
 
 For a `model_led` request, get `assistant.model_led_bundle` before proposing a change.
 
+Get `assistant.capability_usage` for the last seven days of calls, the always-loaded context budget, and each item's pin or fold recommendation. Get `assistant.capability_pinning` for current overrides. To change one, set that key with `value={"kind":"tool","name":"example_tool","mode":"pinned"}`. Use kind `mcp_server` for a Persona-managed external server or `skill` for a shared skill. Modes are `default`, `pinned`, and `folded`. Omit `scene` for all eligible conversations and for managed external servers. External server overrides apply at Assistant startup or resume. Use `{"reset_all":true}` to clear all overrides. The owner's phone confirms each write. To undo a change, submit the returned `restore` call for approval.
+
 Use a catalog entry's supported `add` or `remove` action for individual items. `remove` uses the item's `id` from `get`. Use the owner's phone card for credential fields and report only the outcome.

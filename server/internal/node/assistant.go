@@ -137,6 +137,7 @@ type assistantProc struct {
 	// reads them only at start, so once the hub rewrites them (new prompts, assistant.prepare) the next idle message
 	// resumes the conversation in a fresh process (instructionsStale).
 	instructions string
+	mcpRevision  string // the prepared MCP configuration read at process startup
 	// noAskSkills and noAsk: the assistant's skills its no-ask rules came from (--allowedTools, assistantTools) and what
 	// those rules were (assistantskills.NoAskKey) when it started: they too are read only at start, so once a granted
 	// skill comes, changes or goes, the next idle message resumes it in a fresh process (instructionsStale).
@@ -1409,20 +1410,21 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	// Pin only a process this send can actually retain. A restart for tools, permissions, instructions, categories or recovery must
 	// use the manager's current revision, never the old process's binding in a new process.
 	categoriesStale := guest == nil && n.categoriesStale(p, cwd)
-	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !p.instructionsStale() && !categoriesStale {
+	instructionsStale := p != nil && (p.instructionsStale() || p.agent == "claude" && p.mcpRevision != n.preparedMCPMounts(cwd).Revision)
+	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale {
 		execution = pinExternalExecution(p, launcher, execution)
 	}
-	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !p.instructionsStale() && !categoriesStale && !n.toolSearchStale(p) {
+	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !n.toolSearchStale(p) {
 		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
 	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution) || n.tuiEffortStale(p, execution))
-	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || p.instructionsStale() || otherTools || n.toolSearchStale(p) || categoriesStale) {
+	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || instructionsStale || otherTools || n.toolSearchStale(p) || categoriesStale) {
 		// What makes it stale, read before anything below stops it: logged only if it is replaced.
 		var stale restartWhy
 		stale.when(!p.alive(), "dead")
 		stale.when(executionChanged, "execution")
 		stale.when(p.needsRestartFor(want), "mode")
-		stale.when(p.instructionsStale(), "instructions")
+		stale.when(instructionsStale, "instructions")
 		stale.when(otherTools, "tools")
 		stale.when(n.toolSearchStale(p), "tool_search")
 		stale.when(categoriesStale, "categories")

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -254,8 +255,13 @@ func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool) []stri
 // own): a supervision round (roundToolSet) mounts only Persona's server, which asks the manager for the round's tools,
 // with no extension or other MCP server (--strict-mcp-config) and only the built-ins roundBuiltinTools.
 func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, toolSet string) []string {
+	flags, _ := n.claudeAssistantMCPFlags(id, cwd, legacyMCP, toolSet, n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(cwd))
+	return flags
+}
+
+func (n *Node) claudeAssistantMCPFlags(id, cwd string, legacyMCP bool, toolSet string, inbox bool, mounts assistantwire.AssistantMCPMounts) ([]string, bool) {
 	if isGuest, _, _, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest { // assistant_guest.go: nothing else of the below
-		return n.guestMCPAndTools(id, guestTools, legacyMCP)
+		return n.guestMCPAndTools(id, guestTools, legacyMCP), false
 	}
 	// Per-process MCP config: the assistant-only tools (ask_user, agents_*, lark_*…) and the conversation they act for.
 	env := assistantMCPEnv(id, n.dir)
@@ -267,16 +273,21 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	}}
 	// The extensions' MCP servers whose command is on this machine (assistant_mcp.go).
 	var allow, deny []string
+	var privateConfig bool
 	builtins := assistantBuiltinTools
-	inbox := toolSet == "" && n.assistantOrigin(id) == originInbox
+	inbox = toolSet == "" && inbox
 	if toolSet == "" {
 		if inbox {
 			builtins = assistantInboxBuiltinTools
 		}
+		extensions := n.assistantLark(context.Background()).MCPServers
 		var extra map[string]any
-		extra, allow, deny = assistantMCPServers(n.assistantLark(context.Background()).MCPServers)
+		extra, allow, deny = assistantMCPServers(extensionMCPMounts(extensions, mounts.ExtensionPins))
 		for name, s := range extra {
 			servers[name] = s
+		}
+		if !inbox {
+			privateConfig = addCustomMCPMounts(servers, mounts.Servers, extensions)
 		}
 	} else {
 		builtins = roundBuiltinTools
@@ -305,7 +316,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	if len(deny) > 0 {
 		toolFlags = append(toolFlags, append([]string{"--disallowedTools"}, deny...)...)
 	}
-	return toolFlags
+	return toolFlags, privateConfig
 }
 
 func claudeShellBuiltins(goos, tools string) string {
@@ -505,7 +516,13 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		noAskSkills = n.assistantSkillsDir()
 		noAsk = assistantskills.NoAskKey(noAskSkills)
 	}
-	args = append(args, n.claudeAssistantMCPAndToolsFor(id, cwd, legacyMCP, round.toolSet)...)
+	procOrigin := execution.Origin
+	if procOrigin == "" && !execution.OriginKnown && id != "" {
+		procOrigin = n.assistantOrigin(id)
+	}
+	mounts := n.preparedMCPMounts(cwd)
+	mcpFlags, privateMCP := n.claudeAssistantMCPFlags(id, cwd, legacyMCP, round.toolSet, procOrigin == originInbox, mounts)
+	args = append(args, mcpFlags...)
 	model := resolvedModel
 	if execution.Model == "" && resume && execution.Fingerprint != "" && !guest {
 		// The model configuration names none: the launcher's default, not the model the session ran on last
@@ -538,10 +555,6 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// Claude Code's own rule that keeps tool search off there, so a gateway gets false (every tool up front), and a
 	// start that cannot tell where its requests go gets nothing: Claude Code decides, as before #7371. A value the
 	// node inherited never reaches claude.
-	procOrigin := execution.Origin
-	if procOrigin == "" && !execution.OriginKnown && id != "" {
-		procOrigin = n.assistantOrigin(id)
-	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
 	if procOrigin == originInbox {
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
@@ -585,7 +598,11 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if err != nil {
 		return nil, err
 	}
-	args, cleanupMCP, err = assistantCLIMCPFlags(args)
+	if privateMCP {
+		args, cleanupMCP, err = privateAssistantMCPFlags(args)
+	} else {
+		args, cleanupMCP, err = assistantCLIMCPFlags(args)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("prepare assistant MCP config: %w", err)
 	}
@@ -654,7 +671,8 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
 		instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
-		round: round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, tuiNote: tuiNote,
+		mcpRevision: mounts.Revision,
+		round:       round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, tuiNote: tuiNote,
 		pidStart: assistantPIDStart(cmd)}
 	startedCacheProxy = true
 	if cacheProxy != nil {

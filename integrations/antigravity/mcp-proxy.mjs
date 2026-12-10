@@ -207,7 +207,6 @@ const ASST_GATE = /_api$/;
 const ASST_CORE = /^(?:ask_user|notify_user|agents_list)$/;
 const ASST_HOT = /^(?:agent_read|todo_list|todo_get|kb_search|kb_get|conversations_list|conversation_read|interaction_answer)$/;
 const ASST_BUDGET = 16e3;
-const LEADER_MARKER = /^leader_progress$/;
 const LEADER_PRIORITY = [
   "supervision_finish", "agent_read", "todo_create", "agent_send",
   "task_plan", "task_review", "leader_progress", "todo_update",
@@ -246,8 +245,8 @@ for (const s of [process.stdin, child.stdin, process.stdout]) s.on("error", () =
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 
 const CATALOG_MAX_BYTES = 8000;
-let names = null;
-let hidden = new Map();
+let names = [];
+const hidden = new Map();
 // Set once an upstream tools/list proves the server already folds (ST2).
 let upstreamFolded = false;
 const pendingLists = new Set();
@@ -276,7 +275,7 @@ function dispatchCatalog(query) {
   const matches = exact ? [exact] : [...hidden.values()].filter((tool) =>
     tool.name.toLowerCase().includes(filter) || (tool.description || "").toLowerCase().includes(filter));
   if (filter && !matches.length) return "No deferred tools match that query.";
-  const intro = filter ? "Matching deferred Persona tools:" : `The Persona tools: ${(names || []).join(", ")}.`;
+  const intro = filter ? "Matching deferred Persona tools:" : `The Persona tools: ${names.join(", ")}.`;
   const details = matches.map((t) => `- ${t.name}: ${t.description || ""} Arguments: ${JSON.stringify(t.inputSchema ?? {})}`);
   const full = details.length ? `${intro}\n\nNot in your tool list (call them through ${DISPATCH}):\n${details.join("\n")}` : intro;
   if (Buffer.byteLength(JSON.stringify(full)) <= CATALOG_MAX_BYTES) return full;
@@ -324,6 +323,7 @@ function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, p
   } else {
     const gate = [];
     const preferred = [];
+    const pinned = [];
     const core = [];
     const hot = [];
     const rest = [];
@@ -331,6 +331,7 @@ function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, p
       if (!kept.has(i) && size(t) > minSize && eligible(t)) {
         if (ASST_GATE.test(t.name)) gate.push(i);
         else if (priority.includes(t.name)) preferred.push(i);
+        else if (t._meta?.["persona/pinned"] === true) pinned.push(i);
         else if (ASST_CORE.test(t.name)) core.push(i);
         else if (ASST_HOT.test(t.name)) hot.push(i);
         else rest.push(i);
@@ -338,7 +339,7 @@ function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, p
     });
     preferred.sort((x, y) => priority.indexOf(all[x].name) - priority.indexOf(all[y].name));
     hot.sort((x, y) => size(all[x]) - size(all[y]));
-    order = [...gate, ...preferred, ...core, ...hot, ...rest];
+    order = [...gate, ...preferred, ...pinned, ...core, ...hot, ...rest];
   }
   for (const i of order) {
     const w = size(all[i]) + 256;
@@ -620,14 +621,14 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
     const tools = msg.result?.tools;
     if (Array.isArray(tools)) {
       const all = tools.map((tool) => ({ ...tool, inputSchema: agyInputSchema(tool.inputSchema) }));
+      hidden.clear();
+      let advertised;
       if (tools.some((t) => t && t.name === FOLD_CALL)) {
         // ST2 folded server: pass compact lists through untouched; trim oversized cores to Agy's budget (#25770).
         upstreamFolded = true;
+        advertised = all;
         const totalW = all.reduce((sum, t) => sum + size(t) + 256, 0);
-        if (totalW <= AGENT_BUDGET) {
-          hidden = new Map();
-          line = JSON.stringify({ ...msg, result: { ...msg.result, tools: all } });
-        } else {
+        if (totalW > AGENT_BUDGET) {
           const kept = new Set();
           let budget = 0;
           let metaMax = 0;
@@ -638,15 +639,13 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
               metaMax = Math.max(metaMax, size(t));
             }
           });
-          const priority = all.some((t) => LEADER_MARKER.test(t.name)) ? LEADER_PRIORITY : ["task_plan", "task_review"];
+          const priority = all.some((t) => t.name === "leader_progress") ? LEADER_PRIORITY : ["task_plan", "task_review"];
           pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true, priority);
-          const advertised = [];
-          hidden = new Map();
-          all.forEach((t, i) => {
-            if (kept.has(i)) advertised.push(t);
-            else hidden.set(t.name, t);
+          advertised = all.filter((t, i) => {
+            if (kept.has(i)) return true;
+            hidden.set(t.name, t);
+            return false;
           });
-          line = JSON.stringify({ ...msg, result: { ...msg.result, tools: advertised } });
         }
       } else {
         // Legacy upstream: budget-trim the list and append the local persona_call dispatcher.
@@ -657,10 +656,11 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
         const hasAlways = !AGENT_MODE && tools.some(alwaysLoaded);
         const cap = hasAlways && !tools.every(alwaysLoaded) ? ASST_BUDGET : AGENT_BUDGET;
         pickIndices(all, DISPATCH_SIZE, (t) => !hasAlways || alwaysLoaded(t), cap, DISPATCH_SIZE + 256, kept, false);
-        const advertised = all.filter((_, i) => kept.has(i));
-        hidden = new Map(tools.filter((_, i) => !kept.has(i)).map((tool) => [tool.name, tool]));
-        line = JSON.stringify({ ...msg, result: { ...msg.result, tools: [...advertised, DISPATCH_TOOL] } });
+        advertised = all.filter((_, i) => kept.has(i));
+        advertised.push(DISPATCH_TOOL);
+        tools.forEach((tool, i) => { if (!kept.has(i)) hidden.set(tool.name, tool); });
       }
+      line = JSON.stringify({ ...msg, result: { ...msg.result, tools: advertised } });
     }
   }
   process.stdout.write(line + "\n");

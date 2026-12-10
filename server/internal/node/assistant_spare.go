@@ -45,7 +45,8 @@ func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *assi
 	}
 	// A Claude start names the profile it resolved (assistantProfileSelection), Persona's own included; a spare warmed in
 	// another one, as before the main chat's profile choice changed, is not it. A Codex one has no profile.
-	if p.agent == "claude" && !sameAssistantProfile(p.model.ConfigDir, executionOption(options).ConfigDir) {
+	if p.agent == "claude" && (!sameAssistantProfile(p.model.ConfigDir, executionOption(options).ConfigDir) ||
+		p.mcpRevision != n.assistantPrepared[assistantPrepareDir(p.cwd)].mcpMounts.Revision || p.instructionsStale()) {
 		return nil
 	}
 	n.spare = nil
@@ -104,7 +105,8 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 	old := n.spare
 	if old != nil && old.alive() && old.launcher == launcher && old.cwd == cwd &&
 		((old.agent != "claude" && old.agent != "codex") || old.personaMCPOnly == n.hubSupportsPersonaContracts()) &&
-		(old.agent != "claude" || sameAssistantProfile(old.model.ConfigDir, execution.ConfigDir)) &&
+		(old.agent != "claude" || sameAssistantProfile(old.model.ConfigDir, execution.ConfigDir) &&
+			old.mcpRevision == n.assistantPrepared[assistantPrepareDir(cwd)].mcpMounts.Revision && !old.instructionsStale()) &&
 		old.fingerprint == n.executionFingerprint(launcher, execution) && time.Since(old.born) < assistantSpareMaxAge/2 &&
 		!n.toolSearchStale(old) && !n.categoriesStaleSpareLocked(old) { // one adoptSpare would refuse: replaced (#10365, #13246)
 		n.mu.Unlock()

@@ -10,6 +10,8 @@ import (
 
 type toolsListedKey struct{}
 
+const pinnedLoadingMeta = "persona/pinned"
+
 type toolSnapshot struct {
 	Tools        []map[string]any
 	WorkGuide    map[string]bool
@@ -30,8 +32,13 @@ func (s toolSnapshot) fingerprint(includeDescription bool) string {
 	items := make([]string, 0, len(s.Tools))
 	for _, tool := range s.Tools {
 		definition := map[string]any{"name": tool["name"], "inputSchema": tool["inputSchema"]}
-		if meta, ok := tool["_meta"].(map[string]any); ok && meta["anthropic/alwaysLoad"] == true {
-			definition["alwaysLoad"] = true
+		if meta, ok := tool["_meta"].(map[string]any); ok {
+			if meta["anthropic/alwaysLoad"] == true {
+				definition["alwaysLoad"] = true
+			}
+			if meta[pinnedLoadingMeta] == true {
+				definition["pinned"] = true
+			}
 		}
 		if includeDescription {
 			definition["description"] = tool["description"]

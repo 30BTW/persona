@@ -364,6 +364,8 @@ Since #1571, prompts and context for Lark `/agent` (in chats / document comments
 
 Go side: `prompts.go` (parsing, template functions), `assistant.go`, `inbox.go`, `kb.go`, `tools.go` (one data structure and `RenderXxx` per prompt; since #1571, lark.go for Lark /agent lives with its prompts in the plugin). `assistant.go` takes no new name: a new assistant prompt's data structure and `RenderXxx` go in a file of their own, `assistant_<topic>.go`, as `assistant_answer_again.go` has them (`docs/server/architecture.md` "Registering a domain's entries").
 
+When the owner pins a Persona shared skill, the Node adds its `SKILL.md` frontmatter description through `assistant/pinned_shared_skills.md`. The common Assistant directory receives the shared choices, and dedicated Space directories apply the Space overrides. The generated section has an 8 KiB budget, including its formatting, with up to 2 KiB per summary. The CLI capability report exposes bytes per skill and marks truncated, unavailable, and over-budget summaries. An empty selection leaves the default instructions byte-for-byte identical.
+
 ## MCP tools
 
 When changing a work-management tool, check its workflow in the built-in `persona-work` skill

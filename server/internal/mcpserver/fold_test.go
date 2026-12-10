@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
@@ -29,14 +30,8 @@ import (
 //
 // The Agy proxy passthrough/fallback matrix lives in integrations/antigravity/test/mcp-proxy-fold.test.js.
 
-// foldNodeTool is one tool in a fake node mcp.tools reply, using the wire json tags of proto.Tool.
-type foldNodeTool struct {
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	InputSchema   json.RawMessage `json:"input_schema"`
-	DeferLoading  bool            `json:"defer_loading,omitempty"`
-	WorkGuideTool bool            `json:"work_guide_tool,omitempty"`
-}
+// foldNodeTool is one tool in a fake node mcp.tools reply.
+type foldNodeTool = proto.Tool
 
 func foldReplyBody(t *testing.T, revision string, folding bool, tools []foldNodeTool) []byte {
 	t.Helper()
@@ -257,6 +252,33 @@ func TestFoldAdvertisesSortedCoreAndMetaToolsStably(t *testing.T) {
 		if _, ok := callSchema.Properties[key]; !ok {
 			t.Errorf("persona_tool_call schema missing %s", key)
 		}
+	}
+}
+
+func TestPinnedLoadingChangesDiscoveryWithoutChangingMembership(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	tools := foldMainLikeTools()
+	installFoldRecorder(t, foldReplyBody(t, "r1", true, tools), nil)
+	before, err := listToolsOnce(t.Context(), toolSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range tools {
+		tools[i].PinnedLoading = tools[i].Name == "kb_search"
+	}
+	installFoldRecorder(t, foldReplyBody(t, "r2", true, tools), nil)
+	after, err := listToolsOnce(t.Context(), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range after.Tools {
+		meta, _ := tool["_meta"].(map[string]any)
+		if (meta[pinnedLoadingMeta] == true) != (tool["name"] == "kb_search") {
+			t.Fatalf("incorrect pin marker for %v", tool["name"])
+		}
+	}
+	if before.fingerprint(false) == after.fingerprint(false) || len(before.Tools) != len(after.Tools) {
+		t.Fatal("pinning an already direct tool must notify discovery without adding or removing declarations")
 	}
 }
 

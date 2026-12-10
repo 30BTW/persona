@@ -38,6 +38,7 @@ func ApplyMarks(tools []proto.Tool, plan toolfold.Plan) []proto.Tool {
 	out := slices.Clone(tools)
 	for i := range out {
 		out[i].WorkGuideTool, out[i].DeferLoading = plan.WorkGuideAt(i), plan.DeferAt(i)
+		out[i].PinnedLoading = plan.PinnedAt(i)
 	}
 	return out
 }

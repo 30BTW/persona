@@ -3652,6 +3652,10 @@ one more MCP server when it starts the **Claude assistant**, with tool names `mc
 - Older hubs do not recognize this extension point; it just has no effect (see the end of "Extension points" above), so there is no need to raise `engines` for it.
 - Example: the Lark extension uses it to attach the upstream personal Agent control tool; the exact tool names and switches are in the extension's own docs.
 
+The full-access Settings API at `/api/v1/assistant/capabilities/mcp-servers` lists eligible extension contributions alongside the selected Manager's custom servers. A `PUT` updates one entry by `source` and `name`. For a custom entry, `transport` is `stdio` or `http`. Set `enabled` to the string `"enabled"` or `"disabled"` to change its state. New entries start enabled by default, and omitted fields preserve saved values. The public reply reports `enabled` as a boolean. A string in the `env` map sets a stdio variable, a `null` value removes it, and `delete: true` removes the custom entry. The public reply shows the executable name or URL hostname, environment key names, and whether environment values are configured. The Manager encrypts the connection configuration before saving it, and the Node supplies it to Claude through a private launch config.
+
+For an extension entry, the same `PUT` accepts `extension_id` and `pin_mode`. `folded` skips automatic mounting on the next Assistant process start. `default` restores the contribution's usual behavior, and `pinned` explicitly keeps it mounted. Disabled custom servers and folded entries are left out of automatic mounting. `/api/v1/assistant/cli-capabilities` reads the selected computer's CLI configuration without running the launcher or contacting a server and reports configuration status alongside the redacted entries.
+
 ## Usage quota
 
 Quota extensions contribute `quota` and answer a launcher's quota (`docs/integrations/launchers.md` ("Quota")). They **never see the launcher's key**:

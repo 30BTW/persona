@@ -205,6 +205,7 @@ type Plan struct {
 	workGuide []string // names flagged WorkGuideTool, in input order
 	deferAt   []bool
 	guideAt   []bool
+	pinAt     []bool
 }
 
 // Fold reports whether the ST1 folding policy is engaged for this reply. False means the output follows the legacy
@@ -226,6 +227,9 @@ func (p Plan) DeferAt(i int) bool { return i >= 0 && i < len(p.deferAt) && p.def
 // WorkGuideAt reports the WorkGuideTool mark for the tool at index i.
 func (p Plan) WorkGuideAt(i int) bool { return i >= 0 && i < len(p.guideAt) && p.guideAt[i] }
 
+// PinnedAt reports an explicit eager choice accepted by this scene after the sensitivity check.
+func (p Plan) PinnedAt(i int) bool { return i >= 0 && i < len(p.pinAt) && p.pinAt[i] }
+
 // Decide computes the loading marks for one reply. With Folding unset it uses the legacy loading policy;
 // with Folding set it applies the scene core sets and the budget/load_all gates (ST1 manager annotation; the protocol
 // meta-tools are ST2).
@@ -243,10 +247,16 @@ func Decide(in Input) Plan {
 		return p
 	}
 	// Folding mode.
+	if len(in.pinOverrides) > 0 {
+		p.pinAt = make([]bool, n)
+	}
 	if in.loadAll {
 		// assistant.load_all_tools forces every tool direct and never folds.
 		for i, name := range in.names {
 			p.record(i, name, false, workGuideMark(name, in))
+			if in.pinOverrides[name] && SensitivityOf(name, in.sensitivity) != SensitivityHigh {
+				p.pinAt[i] = true
+			}
 		}
 		return p
 	}
@@ -277,6 +287,9 @@ func Decide(in Input) Plan {
 		}
 		p.fold = p.fold || !eager
 		p.record(i, name, !eager, workGuideMark(name, in))
+		if eager && in.pinOverrides[name] {
+			p.pinAt[i] = true
+		}
 	}
 	return p
 }

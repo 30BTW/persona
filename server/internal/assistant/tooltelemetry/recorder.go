@@ -38,6 +38,7 @@ type Component struct {
 	managerID string
 	database  func() Database
 	logf      func(string, ...any)
+	observer  sessionObserver
 
 	mu      sync.Mutex
 	pending map[bucketKey]dailyRow
@@ -45,7 +46,7 @@ type Component struct {
 }
 
 func New(managerID string, database func() Database, logf func(string, ...any)) *Component {
-	return &Component{managerID: cmp.Or(managerID, assistantwire.AssistantID), database: database, logf: logf}
+	return &Component{managerID: cmp.Or(managerID, assistantwire.AssistantID), database: database, logf: logf, observer: newSessionObserver(time.Now())}
 }
 
 type bucketKey struct {
@@ -114,9 +115,13 @@ func (c *Component) Start() func() {
 		defer ticker.Stop()
 		for {
 			select {
+			case batch := <-c.observer.queue:
+				c.observeSession(batch, time.Now())
 			case <-ticker.C:
+				c.observer.expire(time.Now())
 				c.flush(false)
 			case <-stop:
+				c.drainObservations()
 				c.flush(true)
 				return
 			}

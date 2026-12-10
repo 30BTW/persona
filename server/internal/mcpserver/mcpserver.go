@@ -711,7 +711,11 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		if isAssistant() && !t.DeferLoading {
 			// Claude Code keeps these loaded up front (#5838); the tools the manager deferred and other MCP servers'
 			// stay behind ToolSearch (#7317).
-			tool["_meta"] = map[string]any{"anthropic/alwaysLoad": true}
+			meta := map[string]any{"anthropic/alwaysLoad": true}
+			if t.PinnedLoading {
+				meta[pinnedLoadingMeta] = true
+			}
+			tool["_meta"] = meta
 		}
 		tools = append(tools, tool)
 	}

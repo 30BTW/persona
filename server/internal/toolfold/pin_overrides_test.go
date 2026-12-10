@@ -22,6 +22,11 @@ func TestPinOverridesAfterCoreAndBeforeSensitivity(t *testing.T) {
 	if want := []string{"task_list", "secret_run", "extension_high"}; !plan.Fold() || !slices.Equal(plan.FoldedNames(), want) {
 		t.Fatalf("folding = %v, folded = %v, want %v", plan.Fold(), plan.FoldedNames(), want)
 	}
+	for i := range names {
+		if plan.PinnedAt(i) != (names[i] == "inbox_move") {
+			t.Errorf("incorrect explicit pin mark for %s", names[i])
+		}
+	}
 }
 
 func TestPinOverridesOnSmallLists(t *testing.T) {

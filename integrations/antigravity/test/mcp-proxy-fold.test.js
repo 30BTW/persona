@@ -330,6 +330,18 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     { name: 'phone_call', group: 'phone', description: 'Check recent phone calls.', inputSchema: { type: 'object', properties: {} } },
   ];
 
+  it('keeps an explicit pin ahead of default eager tools within the declaration budget', async (t) => {
+    const defaultEager = bigTool('kb_search', { description: 'Default schema '.repeat(1200), _meta: { 'anthropic/alwaysLoad': true } });
+    const pinned = bigTool('example_lookup', { description: 'Pinned schema '.repeat(1000), _meta: { 'persona/pinned': true, 'anthropic/alwaysLoad': true } });
+    const smallPin = { name: 'small_pin', inputSchema: { type: 'object' }, _meta: { 'persona/pinned': true } };
+    const upstream = [defaultEager, pinned, smallPin, META_SEARCH, META_CALL];
+    const { call } = proxied(t, upstream);
+    const { result: { tools } } = await call('tools/list', {});
+    assert.deepEqual(tools.map(({ name }) => name), [pinned.name, META_SEARCH.name, META_CALL.name]);
+    assert.ok(tools.reduce((sum, tool) => sum + toolBytes(tool) + 256, 0) <= 26_000);
+    assert.ok(toolBytes(pinned) > Math.max(toolBytes(META_SEARCH), toolBytes(META_CALL)));
+  });
+
   it('keeps task_plan declared in an oversized main conversation without leader tools (#28225)', async (t) => {
     // A large send definition competes with the real planning schema for the declaration budget.
     const agentSend = realAssistantTool('agent_send');

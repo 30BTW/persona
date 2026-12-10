@@ -114,12 +114,55 @@ func TestCapabilityRoutesRequireFullCredentials(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("watch pairing returned %d", status)
 	}
-	for _, route := range []string{assistantwire.RouteCapabilityUsage, assistantwire.RouteCapabilityPins, assistantwire.RouteSetCapabilityPins} {
+	for _, route := range []string{assistantwire.RouteCapabilityUsage, assistantwire.RouteCapabilityPins, assistantwire.RouteSetCapabilityPins,
+		assistantwire.RouteCLICapabilities, assistantwire.RouteCapabilityMCPServers, assistantwire.RouteSetCapabilityMCPServer} {
 		method, path, _ := strings.Cut(route, " ")
 		for _, token := range []string{extensionToken, watch["token"].(string)} {
 			if status, _ := call(t, mux, method, path, token, `{"reset_all":true}`); status != http.StatusForbidden {
 				t.Errorf("%s returned %d with restricted credentials", route, status)
 			}
 		}
+	}
+}
+
+func TestCLICapabilityInventoryAndCustomMCPRelay(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	store := managerDB(t, h)
+	clearAssistantSettings(store)
+	t.Cleanup(func() { clearAssistantSettings(store) })
+	n := newAssistantNode(t, h)
+	n.m.mu.Lock()
+	n.m.info.Home = "/home/example"
+	n.m.online = true
+	n.m.mu.Unlock()
+	requireNoError(t, store.PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server"}))
+	fakeExtOf(h).onApp(assistantwire.AppPlugins, assistantwire.PluginsMCPServers, func(json.RawMessage) (any, error) {
+		return []proto.AssistantMCPServer{{Plugin: "example-extension", ID: "provided", Command: "example-mcp"}}, nil
+	})
+	_ = dialAssistant(t, h, srv.URL, true)
+	mux := h.routes()
+	cli := assistantwire.CLICapabilitiesPath + "?launcher=codex"
+	status, body := call(t, mux, http.MethodGet, cli, h.cfg.Token, "")
+	if status != http.StatusOK || body["status"] != string(assistantwire.CLICapabilitiesReady) || body["engine"] != "codex" {
+		t.Fatalf("online inventory returned %d: %v", status, body)
+	}
+	if tools, ok := body["tools"].([]any); !ok || len(tools) == 0 || tools[0].(map[string]any)["description"] == "" {
+		t.Fatalf("inventory did not return described CLI tools: %v", body)
+	}
+	if status, body := call(t, mux, http.MethodGet, cli+"&machine_id=offline", h.cfg.Token, ""); status != http.StatusOK || body["status"] != "offline" {
+		t.Fatalf("offline inventory returned %d: %v", status, body)
+	}
+	const path = assistantwire.CapabilityMCPServersPath
+	const input = `{"source":"custom","name":"local","transport":"stdio","command":"example-mcp","env":{"EXAMPLE_KEY":"fixture-value"}}`
+	if status, _ := call(t, mux, http.MethodPut, path, h.cfg.Token, input); status != http.StatusOK {
+		t.Fatalf("custom MCP update returned %d", status)
+	}
+	status, body = call(t, mux, http.MethodGet, path, h.cfg.Token, "")
+	var out assistantwire.ManagedMCPServers
+	raw, _ := json.Marshal(body)
+	requireNoError(t, json.Unmarshal(raw, &out))
+	if status != http.StatusOK || len(out.Servers) != 2 || !out.Servers[0].HasSecrets ||
+		out.Servers[1].Source != assistantwire.MCPServerExtension || strings.Contains(string(raw), "fixture-value") {
+		t.Fatal("Hub relay did not aggregate the extension and redacted Manager setting")
 	}
 }

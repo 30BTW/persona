@@ -3828,6 +3828,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return n.gitWrite(ctx, method, params) // the Git panel's writes and pull request (gitwrite.go, gitpr.go)
 	case "skills.import":
 		return n.importSkill(ctx, params)
+	case assistantwire.DeviceCLICapabilities:
+		var in assistantwire.CLICapabilitiesRequest
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		return n.cliCapabilities(in), nil
 	case "skills.list": // the skills the assistant gets on this machine (docs/operations/hub-update.md "Skills move out of the binary")
 		var catalog struct {
 			skillCatalogRequest
@@ -3855,12 +3861,14 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return map[string]any{"skills": assistantskills.List(assistantskills.UserDir(), n.skillSelection(cwd))}, nil
 	case "assistant.prepare":
 		var a struct {
-			Dir               string                      `json:"dir"`
-			ClaudeMD          string                      `json:"claude_md"`
-			WorkGuideMD       string                      `json:"work_guide_md"`
-			WorkGuideFeatures nodeproto.WorkGuideFeatures `json:"work_guide_features"`
-			ViewsGuideMD      string                      `json:"views_guide_md"`
-			SettingsV2        bool                        `json:"settings_v2"`
+			Dir               string                             `json:"dir"`
+			MCPMounts         assistantwire.AssistantMCPMounts   `json:"mcp_mounts"`
+			PinnedSkills      assistantwire.PinnedSkillSelection `json:"pinned_skills"`
+			ClaudeMD          string                             `json:"claude_md"`
+			WorkGuideMD       string                             `json:"work_guide_md"`
+			WorkGuideFeatures nodeproto.WorkGuideFeatures        `json:"work_guide_features"`
+			ViewsGuideMD      string                             `json:"views_guide_md"`
+			SettingsV2        bool                               `json:"settings_v2"`
 			// NonClaude carries runtime-neutral instructions.
 			NonClaude nodeproto.AssistantInstructionVariants `json:"non_claude_instructions"`
 			// ExtensionInstructionsIndex carries opt-in indexed extension instructions and managed reference files.
@@ -3939,7 +3947,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.assistantPrepared = map[string]assistantPrepareState{}
 		}
 		n.assistantPrepared[key] = assistantPrepareState{connectors: a.Connectors, clis: a.CLIs, workGuide: a.WorkGuideMD != "", workGuideFeatures: a.WorkGuideFeatures,
-			settingsV2: a.SettingsV2, trackKind: trackKindValue(a.TrackKind), categories: prepCats, categoriesKnown: prepCatsKnown}
+			settingsV2: a.SettingsV2, trackKind: trackKindValue(a.TrackKind), categories: prepCats, categoriesKnown: prepCatsKnown, mcpMounts: a.MCPMounts}
 		n.mu.Unlock()
 		var need []string
 		if a.PluginSkills != nil {
@@ -3962,6 +3970,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				// Keep the complete view procedure until its own managed skill is ready.
 				a.ClaudeMD = a.WorkGuideMD
 				nonClaudeMD = cmp.Or(a.NonClaude.WorkGuide, nonClaudeMD)
+			}
+		}
+		if section, _ := assistantskills.PinnedSection(a.PinnedSkills); section != "" {
+			for _, instructions := range []*string{&a.ClaudeMD, &fullClaudeMD, &nonClaudeMD, &fullNonClaudeMD} {
+				if *instructions != "" {
+					*instructions += section
+				}
 			}
 		}
 		if a.Space != nil {

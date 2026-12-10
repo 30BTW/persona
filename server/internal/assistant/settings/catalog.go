@@ -17,6 +17,8 @@ const (
 	DiscoveredOptInKey      = "execution.discovered_opt_in"
 	PromptWorkerSlimKey     = "assistant.prompt_worker_slim"
 	ParkWatchAutoApproveKey = "assistant.park_watch_auto_approve"
+	CapabilityPinningKey    = "assistant.capability_pinning"
+	CapabilityUsageKey      = "assistant.capability_usage"
 )
 
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
@@ -224,6 +226,16 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"settings and bound project directories for tasks.trust, then submit the owner's chosen subset in one atomic changes " +
 				"batch card. Switching down to model_led or guided takes effect immediately",
 			Value: "guided, model_led, or autonomous (persona_settings may only set guided or model_led)",
+		},
+		CapabilityPinningKey: {
+			Title: i18n.T(i18n.Default, "assistant-capabilities.pinning_title"),
+			About: "show or change which Persona tools, external MCP servers and skills stay loaded; writes require owner approval and return the exact undo update",
+			Value: `{kind: "tool"|"mcp_server"|"skill", name, mode: "default"|"pinned"|"folded", scene?: "*"|"main"|"leader"|"ordinary"|"space"}; or {updates: [...]}; or {reset_all: true}`,
+		},
+		CapabilityUsageKey: {
+			Title: "Tool and skill usage",
+			About: "seven days of capability calls, always-loaded context budget, and pin or fold recommendations",
+			Value: "read-only (get)",
 		},
 		ModelLedBundleKey: {
 			Title: "Model-led recommended enablement bundle",

@@ -214,12 +214,18 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		}
 	}
 	node, _ := s.device(ctx, machine)
+	var mounts assistantwire.AssistantMCPMounts
+	var skillPins assistantwire.PinnedSkillSelection
+	if nodes, ok := s.physicalDevices().(nodeAnnouncer); ok && nodes.NodeAnnounced(machine, nodeproto.AssistantCapabilitySetup) {
+		mounts = s.fleet.telemetry.MCPMounts(ctx, s.models().OpenKey)
+		skillPins = s.fleet.telemetry.PinnedSkills(ctx, tmpl == trackTemplateSpace, s.lang(ctx).Name())
+	}
 	given := preparedState{md: md, skills: digests, nodeVersion: node.Version, workGuide: assembled.WorkGuideMD() != "", workGuideFeatures: workGuideFeatures,
 		viewsGuide: assembled.ViewsGuideMD() != "", deny: string(denyKey), extGuidesDigest: prepExt.GuidesDigest(),
-		trackKind: kind, categories: strings.Join(prepCats, ","), categoriesKnown: floorKnown}
+		trackKind: kind, categories: strings.Join(prepCats, ","), categoriesKnown: floorKnown, mcpRevision: mounts.Revision, pinnedSkills: len(skillPins.Names) > 0}
 	// A track's instructions end with its SPACE.md, which the node reads (and the user edits there): the node is asked
 	// every time, and what it read is compared after (space_md_digest).
-	if onlyChanged && !files && tmpl != trackTemplateSpace {
+	if onlyChanged && !files && len(skillPins.Names) == 0 && tmpl != trackTemplateSpace {
 		s.preparedMu.Lock()
 		same := s.prepared[key] == given
 		s.preparedMu.Unlock()
@@ -230,6 +236,12 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	params := map[string]any{"dir": dir, "claude_md": md,
 		"connectors": conns.Connectors, "clis": conns.CLIs, "plugin_skills": plugins.Skills, "deny_dirs": deny,
 		"settings_v2": true, // Older nodes need this flag to install the settings skill.
+	}
+	if mounts.Revision != "" {
+		params["mcp_mounts"] = mounts
+	}
+	if len(skillPins.Names) > 0 {
+		params["pinned_skills"] = skillPins
 	}
 	// Older nodes read only claude_md, so they retain every complete instruction. New nodes select each compact
 	// guide only after its managed skill is ready; views_guide_md is the final form when all requested guides are ready.
@@ -293,6 +305,8 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 // The node build identifies when those same instructions may need a fresh built-in skill sync.
 type preparedState struct {
 	md, skills, deny, nodeVersion string
+	mcpRevision                   string
+	pinnedSkills                  bool
 	extGuidesDigest               string
 	workGuide                     bool
 	workGuideFeatures             nodeproto.WorkGuideFeatures

@@ -46,6 +46,7 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 	if event == "session.items" {
 		// Raw runtime items invalidate an existing review before followedItems filters them for other consumers.
 		s.topics().ItemsChanged(machine, params)
+		s.observeToolItems(machine, params, SessionItems{})
 	}
 	if !s.fleetOn() {
 		return true

@@ -1,10 +1,15 @@
 {
   "duplicate_pin": "同一次更新中，每项能力在同一个场景只能修改一次。",
+  "invalid_mcp_server": "请检查服务器名称、连接信息和加载选项。",
   "invalid_pin": "请选择有效的能力、场景和加载选项。",
   "invalid_scene": "请选择全部、主对话、负责人对话、普通对话或空间。",
   "invalid_update": "请提交一项修改、批量修改，或恢复默认设置。",
   "invalid_window": "请选择最近 7 天或 30 天。",
   "owner_only": "只有拥有完整访问权限的设备才能查看能力用量和管理加载选项。",
+  "pinning_change": "更改常驻的工具和技能。",
+  "pinning_reset": "恢复工具和技能的默认加载设置。",
+  "pinning_title": "常驻工具和技能",
+  "pinning_unchanged": "当前加载设置已符合要求。",
   "sensitive_tool": "{name} 是高敏感工具，无法设为常驻。",
   "unavailable": "暂时无法读取能力设置或用量。请重试。",
   "unknown_tool": "{name} 目前不可用。请先启用该工具，再将其设为常驻。"
