@@ -170,11 +170,15 @@ func safeReadonlySegment(words []string, cwd string) bool {
 		return safeReadonlyFold(words[1:], cwd)
 	case "fmt":
 		return safeReadonlyFmt(words[1:], cwd)
+	case "expand":
+		return safeReadonlyExpand(words[1:], cwd)
+	case "unexpand":
+		return safeReadonlyUnexpand(words[1:], cwd)
 	case "stat":
 		return safeReadonlyStat(words[1:], cwd)
 	case "file":
 		return safeReadonlyFile(words[1:], cwd)
-	case "sha256sum", "md5sum":
+	case "sha1sum", "sha256sum", "sha512sum", "md5sum":
 		return safeReadonlyChecksum(words[1:], cwd, false)
 	case "shasum":
 		return safeReadonlyChecksum(words[1:], cwd, true)
@@ -184,6 +188,18 @@ func safeReadonlySegment(words []string, cwd string) bool {
 		return safeReadonlyUname(words[1:])
 	case "whoami", "uptime", "nproc":
 		return safeReadonlySysInfo(words[0], words[1:])
+	case "date":
+		return safeReadonlyDate(words[1:])
+	case "hostname":
+		return safeReadonlyHostname(words[1:])
+	case "id":
+		return safeReadonlyID(words[1:])
+	case "echo":
+		return safeReadonlyEcho(words[1:])
+	case "printf":
+		return safeReadonlyPrintf(words[1:])
+	case "true", "false":
+		return len(words) == 1
 	case "cat":
 		return safeReadonlyFileTool(words[1:], cwd, false, false, false, nil)
 	case "head":
@@ -1405,6 +1421,18 @@ func safeReadonlyFmt(args []string, cwd string) bool {
 	}, nil, -1)
 }
 
+func safeReadonlyExpand(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "i", "t", map[string]bool{
+		"--initial": false, "--tabs": true,
+	}, nil, -1)
+}
+
+func safeReadonlyUnexpand(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "a", "t", map[string]bool{
+		"--all": false, "--first-only": false, "--tabs": true,
+	}, nil, -1)
+}
+
 func safeReadonlyStat(args []string, cwd string) bool {
 	// Rejects -L/--dereference (symlink following) as well as -f and -t (whose arity differs between GNU and BSD/macOS stat).
 	return safeReadonlyStrictFileTool(args, cwd, "xsrln", "c", map[string]bool{
@@ -1601,6 +1629,215 @@ func safeReadonlySysInfo(cmd string, args []string) bool {
 	default:
 		return false
 	}
+}
+
+func safeReadonlyDate(args []string) bool {
+	seenFormat := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.ContainsRune(a, '\x00') {
+			return false
+		}
+		switch {
+		case strings.HasPrefix(a, "+"):
+			if seenFormat {
+				return false
+			}
+			seenFormat = true
+		case a == "-u" || a == "-R" || a == "--utc" || a == "--universal" || a == "--rfc-email":
+		case a == "-I" || a == "--iso-8601":
+		case strings.HasPrefix(a, "-I"):
+			switch strings.TrimPrefix(a, "-I") {
+			case "date", "hours", "minutes", "seconds", "ns":
+			default:
+				return false
+			}
+		case strings.HasPrefix(a, "--iso-8601="):
+			switch strings.TrimPrefix(a, "--iso-8601=") {
+			case "date", "hours", "minutes", "seconds", "ns":
+			default:
+				return false
+			}
+		case strings.HasPrefix(a, "--rfc-3339="):
+			switch strings.TrimPrefix(a, "--rfc-3339=") {
+			case "date", "seconds", "ns":
+			default:
+				return false
+			}
+		case a == "--rfc-3339":
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+			switch args[i] {
+			case "date", "seconds", "ns":
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func safeReadonlyHostname(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if len(args) != 1 {
+		return false
+	}
+	switch args[0] {
+	case "-s", "-f", "-d", "-i", "-I", "-a",
+		"--short", "--fqdn", "--domain", "--ip-address", "--all-ip-addresses", "--alias":
+		return true
+	default:
+		return false
+	}
+}
+
+func safeReadonlyID(args []string) bool {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--user", "--group", "--groups", "--name", "--real":
+			default:
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for j := 1; j < len(arg); j++ {
+				if !strings.ContainsRune("ugGnr", rune(arg[j])) {
+					return false
+				}
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func safeReadonlyEcho(args []string) bool {
+	for _, a := range args {
+		if strings.ContainsRune(a, '\x00') {
+			return false
+		}
+	}
+	return true
+}
+
+func safeReadonlyPrintf(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		if strings.ContainsRune(a, '\x00') {
+			return false
+		}
+	}
+	if args[0] == "--" {
+		args = args[1:]
+		if len(args) == 0 {
+			return false
+		}
+	} else if strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		// Reject any leading option (including bash/zsh -v variable assignment and zsh -s/-u/-p flags).
+		return false
+	}
+	fmtStr := args[0]
+	var specs []byte
+	for i := 0; i < len(fmtStr); i++ {
+		if fmtStr[i] == '\\' {
+			i++
+			if i >= len(fmtStr) {
+				return false
+			}
+			switch fmtStr[i] {
+			case '\\', 'a', 'b', 'f', 'n', 'r', 't', 'v', 'e', 'E', '"', '\'':
+				continue
+			default:
+				// Reject \u, \U, \x, octal \0-\7, \c, etc. (zsh/ksh expand \u0025/\U00000025 to '%' before directive parsing).
+				return false
+			}
+		}
+		if fmtStr[i] != '%' {
+			continue
+		}
+		i++
+		if i >= len(fmtStr) {
+			return false
+		}
+		if fmtStr[i] == '%' {
+			continue
+		}
+		for i < len(fmtStr) && strings.IndexByte("-+ #0", fmtStr[i]) >= 0 {
+			i++
+		}
+		for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+			i++
+		}
+		if i < len(fmtStr) && fmtStr[i] == '.' {
+			i++
+			for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+				i++
+			}
+		}
+		if i >= len(fmtStr) {
+			return false
+		}
+		switch fmtStr[i] {
+		case 's', 'b', 'c', 'q', 'd', 'i', 'o', 'u', 'x', 'X', 'e', 'E', 'f', 'F', 'g', 'G':
+			specs = append(specs, fmtStr[i])
+		default:
+			// Reject %n (variable write/RCE in zsh/ksh), dynamic * width/precision, %m$ positional args, and unknown specifiers.
+			return false
+		}
+	}
+	if len(specs) == 0 {
+		return true
+	}
+	for idx, arg := range args[1:] {
+		switch specs[idx%len(specs)] {
+		case 's', 'b', 'c', 'q':
+		case 'd', 'i', 'o', 'u', 'x', 'X':
+			if !isPlainNumberLiteral(arg, false) {
+				return false
+			}
+		default:
+			if !isPlainNumberLiteral(arg, true) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isPlainNumberLiteral(s string, allowDot bool) bool {
+	if s == "" {
+		return false
+	}
+	i := 0
+	if s[0] == '+' || s[0] == '-' {
+		i++
+	}
+	digits := 0
+	seenDot := false
+	for ; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+			continue
+		}
+		if allowDot && c == '.' && !seenDot {
+			seenDot = true
+			continue
+		}
+		return false
+	}
+	return digits > 0
 }
 
 func normalizeReadonlySlash(p string) string {
