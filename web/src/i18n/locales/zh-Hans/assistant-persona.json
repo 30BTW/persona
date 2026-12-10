@@ -5,6 +5,7 @@
   "no_colors": "无配色",
   "mochi": "团子",
   "default_avatar": "默认形象",
+  "built_in_avatar": "内置形象",
   "avatar": "形象",
   "mochi_default": "团子，默认形象",
   "states_label": "{name} 的五种状态：空闲、思考中、进行中、需要你、离线",

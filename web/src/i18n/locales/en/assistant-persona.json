@@ -5,6 +5,7 @@
   "no_colors": "No colors",
   "mochi": "Mochi",
   "default_avatar": "Default avatar",
+  "built_in_avatar": "Built-in avatar",
   "avatar": "Avatar",
   "mochi_default": "Mochi, the default avatar",
   "states_label": "{name} in five states: idle, thinking, working, needs you, offline",
