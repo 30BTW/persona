@@ -163,7 +163,7 @@ export function below(root: string, path: string): string[] | null {
 
 /** Whether `ref` starts with a Windows drive letter and separator (`C:\…` or `C:/…`). */
 export function isWindowsDrivePath(ref: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(ref.trim());
+  return /^[A-Za-z]:[\\/]/.test(decodeURIComponentSafe(ref.trim()));
 }
 
 /** Whether `ref` is an internal hub API route (`/api/v1/…` or `${BASE}/api/v1/…`), not a local file path. */
@@ -177,21 +177,36 @@ function isHubRoutePath(ref: string): boolean {
   return false;
 }
 
-/** Line number from a Markdown link fragment (`#L12` or `#L12-L20`), or undefined. */
+/** Windows file URIs name files on the target node, never on the browser's computer. */
+export function windowsFilePath(ref: string): string {
+  if (!/^file:\/\//i.test(ref)) return "";
+  try {
+    const url = new URL(ref);
+    if (url.hostname) return "";
+    const path = decodeURIComponent(url.pathname).replace(/^\/(?=[A-Za-z]:[\\/])/, "");
+    return /^[A-Za-z]:[\\/]/.test(path) ? path : "";
+  } catch {
+    return "";
+  }
+}
+
+const REF_LINE = /:(\d{1,7})(?::\d{1,5})?(?:[-–]\d{1,7})?$/;
+
+/** Line number from a source suffix (`:12[:5]`) or Markdown fragment (`#L12[-L20]`). */
 export function linkLine(ref: string): number | undefined {
-  const hash = ref.indexOf("#");
-  if (hash < 0) return undefined;
-  const m = /^#L(\d{1,7})(?:-L?\d{1,7})?$/i.exec(ref.slice(hash).trim());
-  const n = m ? Number(m[1]) : 0;
+  const r = ref.trim().replace(/^<|>$/g, "");
+  const hash = r.indexOf("#");
+  const m = hash < 0 ? null : /^#L(\d{1,7})(?:-L?\d{1,7})?$/i.exec(r.slice(hash));
+  const n = Number((m ?? REF_LINE.exec(r.split(/[?#]/)[0]))?.[1]);
   return n > 0 ? n : undefined;
 }
 
 /** A path a Markdown file refers to (an image, a link), resolved against the file's folder; "" for a web URL / anchor. */
 export function resolveRef(baseDir: string, ref: string): string {
   const trimmed = ref.trim().replace(/^<|>$/g, "");
-  const src = trimmed.split(/[?#]/)[0];
+  const src = trimmed.split(/[?#]/)[0].replace(REF_LINE, "");
   if (!src || !isMachineRef(trimmed)) return "";
-  const path = decodeURIComponentSafe(src);
+  const path = windowsFilePath(src) || decodeURIComponentSafe(src);
   if (WINDOWS_PATH.test(path)) return windowsResolve(path.startsWith("\\\\") ? "\\\\" + path.slice(2).split(/[\\/]+/).slice(0, 2).join("\\") : path.slice(0, 2) + "\\", path.startsWith("\\\\") ? path.slice(2).split(/[\\/]+/).slice(2).join("\\") : path.slice(3));
   if (path.startsWith("~") || path.startsWith("/")) return normalizePath(path);
   if (WINDOWS_PATH.test(baseDir)) return windowsResolve(baseDir, path);
@@ -216,7 +231,7 @@ function windowsResolve(dir: string, rel: string): string {
 export function isMachineRef(ref: string): boolean {
   const r = ref.trim().replace(/^<|>$/g, "");
   if (!r || r.startsWith("#") || r.startsWith("//") || isHubRoutePath(r)) return false;
-  if (isWindowsDrivePath(r)) return true;
+  if (isWindowsDrivePath(r) || windowsFilePath(r)) return true;
   return !/^[a-z][a-z0-9+.-]*:/i.test(r);
 }
 

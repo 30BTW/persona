@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "../i18n";
 import { api, enc, errorText, fileDownloadURL, isAbort } from "../lib/api";
-import { dirName, fileName, resolveRef } from "../lib/files";
+import { dirName, fileName } from "../lib/files";
 import { navigate, type Route } from "../lib/router";
 import { safeApiPath } from "../lib/safe-media-url";
 import { downloadHubFile, signURL } from "../lib/url-sign";
@@ -37,7 +37,8 @@ type Phase =
 
 function validatedTarget(route: FileOpenRoute): { apiURL: string; name: string; inlineNavigate: boolean; machine?: { mid: string; path: string } } | null {
   if (route.mid && route.path) {
-    const resolved = resolveRef(route.cwd ?? "", route.path) || route.path;
+    // The handoff already carries a decoded filename, not a Markdown reference.
+    const resolved = route.path;
     const name = route.fileName || fileName(resolved) || resolved;
     const apiURL = fileDownloadURL(route.mid, resolved, route.cwd, route.inline && !route.download ? { inline: true } : undefined);
     const inlineNavigate = Boolean(route.inline && !route.download && INLINE_PREVIEW_EXT.test(resolved));

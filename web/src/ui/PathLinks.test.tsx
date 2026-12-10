@@ -61,6 +61,8 @@ const there: Record<string, string> = {
   "/tmp/reports/daily.html": "file",
   "/tmp/reports/archive.htm": "dir",
   [String.raw`C:\Work Tree\source\index.ts`]: "file",
+  [String.raw`C:\workspace\src\example.cs`]: "file",
+  "C:/workspace/src/example.cs": "file",
 };
 
 beforeEach(() => {
@@ -331,6 +333,32 @@ describe("links in messages", () => {
       closePanel();
     }
   });
+
+  it.each([String.raw`C:\workspace\src\example.cs:28`, "C:/workspace/src/example.cs:28:5"])(
+    "links detected Windows reference %s only after stat and retains its line", async (path) => {
+      const host = document.createElement("div");
+      const root = createRoot(host);
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      try {
+        for (const text of [`See ${path}`, `See \`${path}\``]) {
+          closePanel();
+          act(() => root.render(<Markdown text={text} mid="windows-node" cwd="C:/workspace/other" />));
+          await act(settle);
+          const link = host.querySelector<HTMLAnchorElement>("a")!;
+          expect(link).not.toBeNull();
+          act(() => link.click());
+          expect(getPanel()).toMatchObject({ mid: "windows-node", path: String.raw`C:\workspace\src\example.cs`, line: 28 });
+        }
+        const paths = api.mock.calls.flatMap(([url]) => new URL(url, "https://example.com").searchParams.get("paths")?.split("\n") ?? []);
+        expect(paths).not.toContain(path);
+        expect(paths).toContain(path.replace(/:28(?::5)?$/, ""));
+      } finally {
+        act(() => root.unmount());
+        vi.unstubAllGlobals();
+        closePanel();
+      }
+    },
+  );
 
   it("opens a path in the file panel at its line; a modified click is the browser's", () => {
     const click = (over: Partial<React.MouseEvent> = {}) => ({ button: 0, defaultPrevented: false, preventDefault: vi.fn(), ...over }) as unknown as React.MouseEvent;

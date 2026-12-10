@@ -125,6 +125,12 @@ describe("FileView Markdown links", () => {
     expect(onOpenPath).toHaveBeenCalledExactlyOnceWith(String.raw`C:\work\x.md`);
   });
 
+  it("keeps the source line when following a Windows file URI inside a preview", async () => {
+    const onOpenPath = await renderMarkdown("[Open](file:///C:/workspace/src/example.cs:28:5)");
+    await act(async () => markdownLink().click());
+    expect(onOpenPath).toHaveBeenCalledExactlyOnceWith(String.raw`C:\workspace\src\example.cs`, 28);
+  });
+
   it("exposes a focusable link that opens with Enter", async () => {
     const onOpenPath = await renderMarkdown("[Open](../x.md)");
     const link = markdownLink();

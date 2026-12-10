@@ -2,7 +2,7 @@
 // Local-path Markdown images and file links in chat (#12288, aligned with iOS PR #12102):
 // - Absolute (/..., ~/..., Windows drive) and cwd-relative paths load via authenticated fileDownloadURL.
 // - Click opens full-screen ImageViewer; error surfaces a clear reason + manual Retry without auto-looping.
-// - Local Markdown file links open in the file panel; http(s), //, file:, data:, blob:, mailto:, custom schemes,
+// - Local Markdown file links open in the file panel; http(s), //, unsupported file:, data:, blob:, mailto:, custom schemes,
 //   and hub /api/v1/... routes stay strictly excluded from machine-file resolution.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -207,6 +207,48 @@ describe("local Markdown images in chat", () => {
 });
 
 describe("local Markdown file links in chat", () => {
+  it.each([
+    String.raw`C:\workspace\src\example.cs:28`,
+    "C:/workspace/src/example.cs:28:5",
+    "file:///C:/workspace/src/example.cs:28:5",
+    String.raw`file:///C:\workspace\src\example.cs#L28`,
+  ])("opens %s at its line with a clean Windows path", async (ref) => {
+    await act(async () => root.render(<Markdown text={`[Source](${ref})`} mid="remote-node" cwd="C:/workspace/other" />));
+    await flush();
+    const link = host.querySelector<HTMLAnchorElement>("a")!;
+    expect(link.getAttribute("href")).toContain("path=C%3A%5Cworkspace%5Csrc%5Cexample.cs");
+    expect(link.getAttribute("href")).not.toContain("%3A28");
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      const event = new MouseEvent("click", { ...modifier, bubbles: true, cancelable: true });
+      await act(async () => { link.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(false);
+      expect(getPanel()).toBeNull();
+    }
+    await act(async () => link.click());
+    expect(getPanel()).toMatchObject({ mid: "remote-node", path: String.raw`C:\workspace\src\example.cs`, line: 28 });
+  });
+
+  it.each(["![Image](file:///C:/workspace/images/example%20image.png)", "Before ![Image](file:///C:/workspace/images/example%20image.png) after."])(
+    "decodes Windows file URI images through the node download route: %s", async (text) => {
+      await act(async () => root.render(<Markdown text={text} mid="remote-node" cwd="C:/workspace/other" />));
+      await until(() => host.querySelector("[data-local-image] img[src]") !== null);
+      const img = host.querySelector<HTMLImageElement>("[data-local-image] img")!;
+      expect(img).not.toBeNull();
+      expect(img.src).toContain("/machines/remote-node/file/download?path=C%3A%5Cworkspace%5Cimages%5Cexample%20image.png");
+      expect(img.src).toContain("sig=v1.test");
+      expect(srcSets.some((src) => src.startsWith("file:"))).toBe(false);
+    },
+  );
+
+  it("does not expose file URIs in unscoped, outward or share-preview Markdown", async () => {
+    const text = "[Source](file:///C:/workspace/src/example.cs:28) ![Image](file:///C:/workspace/images/example.png)";
+    for (const props of [{}, { mid: "remote-node", outward: true }, { mid: "remote-node", sharePreview: true }]) {
+      await act(async () => root.render(<Markdown text={text} {...props} />));
+      await flush();
+      expect(host.querySelector('[href^="file:"], [src^="file:"], [data-local-image]')).toBeNull();
+    }
+  });
+
   it("opens absolute, relative, and Windows local file links in the file panel while keeping web links unchanged", async () => {
     const md = [
       "[Abs](/tmp/report.md)",

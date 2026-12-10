@@ -18,6 +18,18 @@ describe("findPathRefs", () => {
     expect("at src/a.ts:12.".slice(r.start, r.end)).toBe("src/a.ts:12");
   });
 
+  it.each([String.raw`C:\workspace\src\example.cs:28`, "C:/workspace/src/example.cs:28:5"])(
+    "finds Windows drive paths in prose and code: %s", (path) => {
+      for (const text of [`See ${path}.`, `See \`${path}\``]) {
+        const [ref] = findPathRefs(text);
+        expect(ref).toMatchObject({ path: path.replace(/:28(?::5)?$/, ""), line: 28 });
+        expect(ref.col).toBe(path.endsWith(":5") ? 5 : undefined);
+        expect(text.slice(ref.start, ref.end)).toBe(path);
+      }
+      expect(findPathRefs(`https://example.com/${path}`)).toEqual([]);
+    },
+  );
+
   it("ends an ASCII path at Chinese text, full-width punctuation and a sentence's full stop", () => {
     expect(paths("写到 /tmp/a.md里了")).toEqual(["/tmp/a.md"]);
     expect(paths("已写入 /tmp/out/report.md。")).toEqual(["/tmp/out/report.md"]);

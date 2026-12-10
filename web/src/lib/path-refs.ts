@@ -26,7 +26,7 @@ export type PathRef = {
 const SEG = "(?:[A-Za-z0-9_.@+\\-]|(?<!\\.[A-Za-z][A-Za-z0-9]{0,7})(?![A-Za-z0-9])[\\p{L}\\p{M}\\p{N}])+";
 const LINE = String.raw`(?::(\d{1,7})(?::(\d{1,5}))?(?:[-–]\d{1,7})?|#L(\d{1,7})(?:-L?\d{1,7})?)?`;
 const TEXT = new RegExp(
-  String.raw`(?<![A-Za-z0-9_/:.\-~])(~(?:/${SEG})+/?|/${SEG}(?:/${SEG})+/?|[A-Za-z0-9_.@\-]+(?:/${SEG})+\.[A-Za-z][A-Za-z0-9]{0,7})${LINE}(?![A-Za-z0-9_/\-])`,
+  String.raw`(?<![A-Za-z0-9_/:.\\\-~])([A-Za-z]:(?:[\\/]${SEG})+[\\/]?|~(?:/${SEG})+/?|/${SEG}(?:/${SEG})+/?|[A-Za-z0-9_.@\-]+(?:/${SEG})+\.[A-Za-z][A-Za-z0-9]{0,7})${LINE}(?![A-Za-z0-9_/\-])`,
   "gu",
 );
 const CODE_SPAN = /`([^`\n]+)`/g;

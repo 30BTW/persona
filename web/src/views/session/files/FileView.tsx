@@ -13,6 +13,7 @@ import {
   fileName,
   isMachineRef,
   joinPath,
+  linkLine,
   markdownChunks,
   prettyJSON,
   resolveRef,
@@ -277,7 +278,7 @@ export function FileView({
   readOnly?: boolean;
   onBack?: () => void;
   onClose: () => void;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, line?: number) => void;
   /** Show in Files (#5827): the Files panel at the file's folder with the file marked. */
   onShowInFolder?: (path: string) => void;
   /** The file is not on the computer: the caller shows something else instead of a page saying so. */
@@ -1023,7 +1024,7 @@ function blockAt(el: HTMLElement): Spot | undefined {
 }
 
 function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
-  doc: FileDoc; file: FileContent; mid: string; onOpenPath: (p: string) => void; comment?: FileCommentTarget; jump?: MarkdownAnchor; keep?: KeepAt;
+  doc: FileDoc; file: FileContent; mid: string; onOpenPath: (p: string, line?: number) => void; comment?: FileCommentTarget; jump?: MarkdownAnchor; keep?: KeepAt;
 }) {
   const chunks = useMemo(() => markdownChunks(simplifyHTML(doc.text)), [doc.text]);
   const box = useRef<HTMLDivElement>(null);
@@ -1085,7 +1086,11 @@ function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
   const base = dirName(file.path);
   const openFile = useCallback((ref: string) => {
     const path = resolveRef(base, ref);
-    if (path) onOpenPath(path);
+    if (path) {
+      const line = linkLine(ref);
+      if (line) onOpenPath(path, line);
+      else onOpenPath(path);
+    }
   }, [base, onOpenPath]);
 
   // Relative images point at the machine, not at this page: swap them for the bytes read from there before paint.

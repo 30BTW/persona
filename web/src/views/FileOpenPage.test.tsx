@@ -74,6 +74,20 @@ describe("FileOpenPage", () => {
     expect(host.textContent).toContain(t("file-open.invalid_link"));
   });
 
+  it.each(["/workspace/example:28", "/workspace/example%20file.txt", "/workspace/example#28.txt"])(
+    "keeps the already-resolved filename %s when signing a browser handoff", async (path) => {
+      apiMock.mockResolvedValue({ stats: [{ kind: "file" }] });
+      signURLMock.mockResolvedValue("/download?sig=v1.test");
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      await act(async () => root.render(<FileOpenPage route={{ name: "file-open", mid: "remote-node", path, inline: true }} />));
+      await flush();
+      expect(signURLMock).toHaveBeenCalledWith(
+        `/api/v1/machines/remote-node/file/download?path=${encodeURIComponent(path)}&inline=1`,
+        expect.objectContaining({ fresh: true }),
+      );
+    },
+  );
+
   it("redirects directories to the machine files view", async () => {
     apiMock.mockResolvedValue({ stats: [{ kind: "dir" }] });
     await act(async () => {
