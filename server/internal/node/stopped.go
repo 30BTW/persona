@@ -75,7 +75,10 @@ func (n *Node) forkStarted(id string) {
 
 // markStopped makes a stopped agent's row read-only: it can be read and its terminal opened (the shell it left, or
 // Resume when there is none), nothing else.
-func (n *Node) markStopped(s *proto.Session) {
+func (n *Node) markStopped(s *proto.Session) { n.markStoppedIn(s, nil) }
+
+// markStoppedIn is markStopped with the list pass's path resolutions and guest-directory memo (nil for fresh checks).
+func (n *Node) markStoppedIn(s *proto.Session, pass *codexListPass) {
 	if s.SourceKind != "" || s.Assistant || s.Capabilities != nil || s.PaneID != "" || s.AgentSurface == "desktop" {
 		return
 	}
@@ -108,7 +111,7 @@ func (n *Node) markStopped(s *proto.Session) {
 	if _, runtime := engineRuntimes[kind]; runtime || n.hosts.Get(kind) == nil {
 		return
 	}
-	if n.isAssistantSession(s.SessionID) || n.runtimeAssistant(s.SessionID) || n.freshFork(s.SessionID) {
+	if n.isAssistantSessionIn(s.SessionID, pass) || n.runtimeAssistantIn(s.SessionID, pass) || n.freshFork(s.SessionID) {
 		return
 	}
 	n.noteGatewayStop(s)

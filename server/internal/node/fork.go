@@ -46,7 +46,7 @@ func (n *Node) forkableIn(s proto.Session, pass *codexListPass) bool {
 			ok = n.assistantOrigin(s.SessionID) != originInbox
 		} else {
 			t = n.runtimes.transcriptOf(s.SessionID)
-			ok = t != "" && (s.Agent == "" || s.Agent == "claude") && !n.runtimeAssistant(s.SessionID) && n.claudeTranscript(t, false) != ""
+			ok = t != "" && (s.Agent == "" || s.Agent == "claude") && !n.runtimeAssistantIn(s.SessionID, pass) && n.claudeTranscript(t, false) != ""
 		}
 	} else {
 		switch s.SourceKind {
@@ -54,7 +54,7 @@ func (n *Node) forkableIn(s proto.Session, pass *codexListPass) bool {
 		default:
 			return false
 		}
-		if _, codex := n.codexSource(s.SessionID); codex || (s.Agent != "" && s.Agent != "claude") || !validID(s.SessionID) || n.runtimeAssistant(s.SessionID) {
+		if _, codex := n.codexSource(s.SessionID); codex || (s.Agent != "" && s.Agent != "claude") || !validID(s.SessionID) || n.runtimeAssistantIn(s.SessionID, pass) {
 			return false
 		}
 		ok = n.claudeTranscript(s.SessionID, false) != ""

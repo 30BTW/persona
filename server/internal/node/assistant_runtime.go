@@ -88,8 +88,11 @@ func (b *runtimeRegistry) discoveredAgyAssistant() *runtimeConn {
 }
 
 // runtimeAssistant: id is an assistant conversation a runtime runs.
-func (n *Node) runtimeAssistant(id string) bool {
-	return runtimeSessionID(id) && n.isAssistantSession(id)
+func (n *Node) runtimeAssistant(id string) bool { return n.runtimeAssistantIn(id, nil) }
+
+// runtimeAssistantIn is runtimeAssistant with the list pass's path resolutions and guest-directory memo (nil for fresh checks).
+func (n *Node) runtimeAssistantIn(id string, pass *codexListPass) bool {
+	return runtimeSessionID(id) && n.isAssistantSessionIn(id, pass)
 }
 
 func (n *Node) strictRuntimeSession(id string, strict bool) bool {

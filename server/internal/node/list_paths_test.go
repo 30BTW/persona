@@ -2,11 +2,18 @@ package node
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestListHomeAliasRefreshesAfterExpiry(t *testing.T) {
@@ -182,6 +189,232 @@ func TestListPassSharesGuestPathsAcrossSessionChecks(t *testing.T) {
 	}
 	if n.roomStateIn(sessionState{Cwd: roomCwd}, newPass()) || calls[rootLink] != 2 {
 		t.Fatalf("new pass did not follow the retargeted room root, resolutions: %d", calls[rootLink])
+	}
+}
+
+func TestListPassAssistantChecks(t *testing.T) {
+	n, _, home := herdrNode(t)
+	t.Setenv("PERSONA_HOME", n.dir)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "agy"))
+	cwd := mkdir(t, filepath.Join(home, "project"))
+	room := mkdir(t, filepath.Join(n.dir, "guest-meeting", sidB))
+	const oldID, recentID = "agy-" + agyTestID, "agy-" + agyOtherTestID
+	now := time.Now()
+	for _, id := range []string{oldID, recentID} {
+		n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent})
+	}
+	n.modes[recentID] = sessionModes{Mode: proto.ModePlan}
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, agyRuntimeID
+	n.runtimes.setSessions(h, []proto.Session{
+		{SessionID: oldID, Agent: agyAgent, SourceKind: proto.SourceRuntime, Cwd: cwd, Status: proto.StatusDone, UpdatedAt: now.Add(-2 * offlineWindow)},
+		{SessionID: recentID, Agent: agyAgent, SourceKind: proto.SourceRuntime, Cwd: cwd, Status: proto.StatusDone, UpdatedAt: now, PermissionMode: proto.ModeBypass},
+	})
+	writeTranscript(t, home, cwd, sidA, now.Add(-time.Hour), `{"type":"custom-title","customTitle":"Stopped work"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("done ", 600)+`"}]}}`)
+	n.state.put(sidA, sessionState{Cwd: room})
+
+	// A held lock makes a non-assistant row view only. Keep the external process scan out of the fixture.
+	n.agyOutside.at, n.agyOutside.scan = now.Add(time.Hour), map[string]agyHolder{}
+	sweep := agyPresenceLockSweep
+	agyPresenceLockSweep = func(paths []string) []agyLockState {
+		states := make([]agyLockState, len(paths))
+		for i := range states {
+			states[i] = agyLockHeld
+		}
+		return states
+	}
+	t.Cleanup(func() { agyPresenceLockSweep = sweep })
+
+	plain := byID(n.sessionListIn(t.Context(), false, nil))
+	if row := plain[recentID]; plain[oldID].SessionID != oldID || row.PermissionMode != proto.ModeBypass || row.ReadOnlyReason != proto.ReadOnlyAgyTerminal {
+		t.Fatalf("nil pass did not retain the old row and project the recent runtime as view only: old=%+v, recent=%+v", plain[oldID], row)
+	}
+	if row := plain[sidA]; row.Status != proto.StatusOffline || row.ReadOnlyReason != "" || row.Capabilities == nil || row.Capabilities.Terminal {
+		t.Fatalf("nil pass did not treat the offline row as an assistant: %+v", row)
+	}
+
+	pass := newCodexListPass()
+	pass.evalPath = func(path string) (string, error) {
+		if path == cwd {
+			return room, nil
+		}
+		return filepath.EvalSymlinks(path)
+	}
+	// Reverse the answer for the offline row so decorateIn leaves it eligible for markStoppedIn.
+	pass.guestDirs().seen[guestDirKey{name: "guest-meeting", cwd: room}] = false
+	if n.runtimeAssistant(recentID) || !n.runtimeAssistantIn(recentID, pass) {
+		t.Fatal("the runtime row should only be an assistant with the pass")
+	}
+	rows := byID(n.sessionListIn(t.Context(), false, pass))
+	if _, kept := rows[oldID]; kept {
+		t.Error("the old quiet assistant survived the list bound")
+	}
+	if mode := rows[recentID].PermissionMode; mode != proto.ModePlan {
+		t.Errorf("runtime permission mode = %q, want the assistant's mode %q", mode, proto.ModePlan)
+	}
+	if row := rows[recentID]; row.ReadOnlyReason != "" || row.Capabilities != nil {
+		t.Errorf("the exit sweep made the recent assistant view only: %+v", row)
+	}
+	if row := rows[sidA]; row.Status != proto.StatusOffline || row.ReadOnlyReason != stoppedReason || row.Capabilities == nil || !row.Capabilities.Terminal {
+		t.Errorf("the pass's ordinary offline row did not get stopped capabilities: %+v", row)
+	}
+}
+
+func TestListPassAssistantChecksResolvePathsOnce(t *testing.T) {
+	n, home := testNodeBeforePrepareHome(t)
+	n.hosts = herdrHosts(nil)
+	t.Setenv("PERSONA_HOME", n.dir)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "agy"))
+	before, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := t.TempDir()
+	legacy := mkdir(t, filepath.Join(home, compat.StateDir, "guest-meeting"))
+	if err := os.Symlink(before, n.dir); err != nil {
+		t.Fatal(err)
+	}
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, agyRuntimeID
+	now := time.Now()
+	var runtimes, stopped []proto.Session
+	paths := []string{n.dir, filepath.Dir(legacy), legacy, filepath.Join(n.dir, "guest-meeting"), filepath.Join(before, "guest-meeting")}
+	for i := range 3 {
+		id := fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
+		cwd := mkdir(t, filepath.Join(before, "guest-meeting", id))
+		paths = append(paths, cwd)
+		for _, sid := range []string{id, "agy-" + id} {
+			n.state.put(sid, sessionState{Cwd: cwd})
+		}
+		runtimes = append(runtimes, proto.Session{SessionID: "agy-" + id, Agent: agyAgent, Status: proto.StatusDone, UpdatedAt: now})
+		stopped = append(stopped, proto.Session{SessionID: id, Agent: "claude", Status: proto.StatusOffline})
+	}
+	n.runtimes.setSessions(h, runtimes)
+	calls := map[string]int{}
+	newPass := func() *codexListPass {
+		pass := newCodexListPass()
+		pass.evalPath = func(path string) (string, error) {
+			calls[path]++
+			return filepath.EvalSymlinks(path)
+		}
+		return pass
+	}
+	pass := newPass()
+	for range 3 {
+		rows := n.boundQuietAgyAssistantsIn(slices.Clone(runtimes), now, pass)
+		if len(rows) != len(runtimes) {
+			t.Fatalf("the quiet bound kept %d of %d recent runtime rows", len(rows), len(runtimes))
+		}
+		for i := range rows {
+			if !n.runtimeAssistantIn(rows[i].SessionID, pass) {
+				t.Fatalf("%q was not recognized as an assistant", rows[i].SessionID)
+			}
+			row := stopped[i]
+			n.markStoppedIn(&row, pass)
+			if row.Capabilities != nil {
+				t.Errorf("marked the room's offline row stopped: %+v", row)
+			}
+		}
+		n.markAgyExitedIn(rows, pass)
+	}
+	for _, path := range paths {
+		if calls[path] != 1 {
+			t.Errorf("resolved %q %d times in one pass, want once", path, calls[path])
+		}
+	}
+	if err := os.Remove(n.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(after, n.dir); err != nil {
+		t.Fatal(err)
+	}
+	id := runtimes[0].SessionID
+	if !n.runtimeAssistantIn(id, pass) || n.runtimeAssistantIn(id, newPass()) || calls[n.dir] != 2 {
+		t.Fatalf("the new pass did not follow the retargeted state root, resolutions: %d", calls[n.dir])
+	}
+}
+
+func TestListPassAssistantChecksForkableRuntime(t *testing.T) {
+	n, _, home := herdrNode(t)
+	t.Setenv("PERSONA_HOME", n.dir)
+	room := mkdir(t, filepath.Join(n.dir, "guest-meeting", sidB))
+	cwd := mkdir(t, filepath.Join(home, "project"))
+	const id = "paseo-" + sidA
+	now := time.Now()
+	path := writeTranscript(t, home, cwd, sidA, now, `{"type":"custom-title","customTitle":"Runtime work"}`)
+	n.setPath(sidA, path)
+	n.state.put(id, sessionState{Cwd: room})
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, proto.EnginePaseo
+	h.setTranscripts(map[string]string{id: sidA})
+	n.runtimes.setSessions(h, []proto.Session{
+		{SessionID: id, SourceKind: proto.SourceRuntime, Agent: "claude", Cwd: cwd, Status: proto.StatusDone, UpdatedAt: now},
+	})
+
+	if row := byID(n.sessionListIn(t.Context(), false, nil))[id]; row.SessionID != id || row.CanFork {
+		t.Fatalf("nil pass should list the room runtime without fork: %+v", row)
+	}
+	// Make the same pass-local answer visible to the assistant check and the later guest check.
+	pass := newCodexListPass()
+	pass.guestDirs().seen[guestDirKey{name: "guest-meeting", cwd: room}] = false
+	if row := byID(n.sessionListIn(t.Context(), false, pass))[id]; row.SessionID != id || !row.CanFork {
+		t.Fatalf("the pass's ordinary transcript-backed runtime should be forkable: %+v", row)
+	}
+}
+
+func TestListPassAssistantChecksDeletedTranscript(t *testing.T) {
+	n, _, home := herdrNode(t)
+	t.Setenv("PERSONA_HOME", n.dir)
+	cwd := mkdir(t, filepath.Join(n.dir, "assistant"))
+	now := time.Now()
+	path := writeTranscript(t, home, cwd, sidA, now.Add(-time.Hour), `{"type":"custom-title","customTitle":"Assistant work"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("done ", 600)+`"}]}}`)
+	parent := filepath.Dir(path)
+	stamp := func(at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(parent, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp(now.Add(-time.Hour))
+	row := func(pass *codexListPass) proto.Session {
+		t.Helper()
+		s := byID(n.sessionListIn(t.Context(), false, pass))[sidA]
+		if s.Status != proto.StatusOffline {
+			t.Fatalf("expected the cached offline row, got %+v", s)
+		}
+		return s
+	}
+	at := now.Add(time.Hour) // past the directory's settle window, without waiting
+	warm, _ := countedPollExistsPass(t, n, at)
+	if s := row(warm); s.ReadOnlyReason != "" || s.Capabilities == nil || s.Capabilities.Terminal {
+		t.Fatalf("before deletion the row should be an assistant: %+v", s)
+	}
+	hit, calls := countedPollExistsPass(t, n, at)
+	if !transcriptFileExistsIn(path, hit) || calls[path] != 0 {
+		t.Fatalf("expected a warm existence-cache hit, got %d file probes", calls[path])
+	}
+
+	// Keep the offline inventory snapshot in place so the next list still has a stopped row to check.
+	// herdrNode's cleanup resets offlineCache so the timestamp can't leak into other tests.
+	offlineCache.Lock()
+	offlineCache.at = at
+	offlineCache.Unlock()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	stamp(now.Add(-time.Minute))
+	next, calls := countedPollExistsPass(t, n, at.Add(time.Second))
+	got, want := row(next), row(nil)
+	if got.ReadOnlyReason != stoppedReason || got.Capabilities == nil || !got.Capabilities.Terminal || calls[path] != 1 {
+		t.Fatalf("next poll did not mark the stale inventory row stopped after one file probe: row=%+v, probes=%d", got, calls[path])
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("row after deletion differs from the nil-pass list\n got %+v\nwant %+v", got, want)
 	}
 }
 

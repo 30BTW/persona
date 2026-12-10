@@ -37,11 +37,14 @@ import (
 
 // markAgyExited lists the companion's rows whose agy CLI exited as offline, and those an agy in an unknown terminal
 // has open as view only (above).
-func (n *Node) markAgyExited(list []proto.Session) {
-	n.projectAgyExits(list, true)
+func (n *Node) markAgyExited(list []proto.Session) { n.markAgyExitedIn(list, nil) }
+
+// markAgyExitedIn is markAgyExited with the list pass's path resolutions and guest-directory memo (nil for fresh checks).
+func (n *Node) markAgyExitedIn(list []proto.Session, pass *codexListPass) {
+	n.projectAgyExits(list, true, pass)
 }
 
-func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool) {
+func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, pass *codexListPass) {
 	companion := n.runtimes.agyCompanionRows()
 	if len(companion) == 0 {
 		return
@@ -52,7 +55,7 @@ func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool) 
 	var inRoot []bool // the conversation is in agy's default directory, the only one whose exits are marked
 	for i := range list {
 		s := &list[i]
-		if s.PaneID != "" || s.Starting || s.Assistant || n.runtimeAssistant(s.SessionID) {
+		if s.PaneID != "" || s.Starting || s.Assistant || n.runtimeAssistantIn(s.SessionID, pass) {
 			continue
 		}
 		conversation, ok := agyConversationID(s.SessionID)
@@ -130,7 +133,7 @@ func (n *Node) agyRuntimeReadRow(h *runtimeConn, row proto.Session) proto.Sessio
 		return row
 	}
 	rows := [1]proto.Session{row}
-	n.projectAgyExits(rows[:], false)
+	n.projectAgyExits(rows[:], false, nil)
 	return rows[0]
 }
 

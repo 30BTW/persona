@@ -3,12 +3,15 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const pollAgyFirst = `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Check"}` + "\n" +
@@ -438,4 +441,82 @@ func BenchmarkAgyPollTranscriptMetadata(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkListAssistantChecks(b *testing.B) {
+	n, home := testNode(b)
+	n.hosts = herdrHosts(nil)
+	b.Setenv("PERSONA_HOME", n.dir)
+	b.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "agy"))
+	b.Setenv("CLAUDE_CONFIG_DIR", "")
+	now := time.Now()
+	mkdir := func(path string) {
+		b.Helper()
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			b.Fatal(err)
+		}
+	}
+	roomRoot := filepath.Join(home, "rooms")
+	mkdir(roomRoot)
+	if err := os.Symlink(roomRoot, filepath.Join(n.dir, "guest-meeting")); err != nil {
+		b.Fatal(err)
+	}
+	const runtimeCount, stoppedCount = 8, 50
+	var fixture [runtimeCount + stoppedCount]proto.Session
+	for i := range runtimeCount {
+		conversation := fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
+		id := "agy-" + conversation
+		room := filepath.Join(roomRoot, conversation)
+		mkdir(room)
+		n.state.put(id, sessionState{Cwd: room, Launcher: agyAgent})
+		fixture[i] = proto.Session{SessionID: id, Cwd: room, Agent: agyAgent, SourceKind: proto.SourceRuntime, Status: proto.StatusDone, UpdatedAt: now}
+	}
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, agyRuntimeID
+	n.runtimes.setSessions(h, fixture[:runtimeCount])
+	for i := range stoppedCount {
+		id := fmt.Sprintf("22222222-2222-4222-8222-%012d", i)
+		cwd := filepath.Join(home, fmt.Sprintf("project-%d", i%5))
+		mkdir(cwd)
+		projects := filepath.Join(home, ".claude", "projects", projectName(cwd))
+		mkdir(projects)
+		path := filepath.Join(projects, id+".jsonl")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			b.Fatal(err)
+		}
+		n.setPath(id, path)
+		n.state.put(id, sessionState{Cwd: cwd})
+		fixture[runtimeCount+i] = proto.Session{SessionID: id, Cwd: cwd, Agent: "claude", Status: proto.StatusOffline}
+	}
+
+	b.Run("outside_pass", func(b *testing.B) {
+		b.ReportAllocs()
+		rows := fixture
+		for b.Loop() {
+			rows = fixture
+			for _, s := range n.boundQuietAgyAssistants(rows[:runtimeCount], now) {
+				n.runtimeAssistant(s.SessionID)
+			}
+			for i := runtimeCount; i < len(rows); i++ {
+				n.markStopped(&rows[i])
+			}
+			n.markAgyExited(rows[:])
+		}
+	})
+	b.Run("in_pass", func(b *testing.B) {
+		b.ReportAllocs()
+		rows := fixture
+		for b.Loop() {
+			rows = fixture
+			pass := newCodexListPass()
+			for _, s := range n.boundQuietAgyAssistantsIn(rows[:runtimeCount], now, pass) {
+				n.runtimeAssistantIn(s.SessionID, pass)
+			}
+			for i := runtimeCount; i < len(rows); i++ {
+				n.markStoppedIn(&rows[i], pass)
+			}
+			n.markAgyExitedIn(rows[:], pass)
+		}
+	})
 }

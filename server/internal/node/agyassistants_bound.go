@@ -20,12 +20,17 @@ import (
 // flight is not: the row shows its status from before it), not kept, and older than offlineWindow or past the newest
 // maxAssistantOffline quiet ones; every other row stays, in its order.
 func (n *Node) boundQuietAgyAssistants(rows []proto.Session, now time.Time) []proto.Session {
+	return n.boundQuietAgyAssistantsIn(rows, now, nil)
+}
+
+// boundQuietAgyAssistantsIn uses the list pass's path resolutions and guest-directory memo (nil for fresh checks).
+func (n *Node) boundQuietAgyAssistantsIn(rows []proto.Session, now time.Time, pass *codexListPass) []proto.Session {
 	kept := n.keptSessions()
 	var quiet []int
 	for i := range rows {
 		s := &rows[i]
 		if s.Agent == agyAgent && !kept[s.SessionID] && quietAssistantRow(s) && n.runtimes.activeCompaction(s.SessionID) == nil &&
-			n.runtimeAssistant(s.SessionID) {
+			n.runtimeAssistantIn(s.SessionID, pass) {
 			quiet = append(quiet, i)
 		}
 	}
