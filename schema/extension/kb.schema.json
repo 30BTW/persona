@@ -236,6 +236,12 @@
       "enum": ["waiting", "ready", "failed", "cleared"],
       "x-enum": "closed"
     },
+    "KBMinutesState": {
+      "description": "The lifecycle of a recording's minutes or day recap: pending until the round writes it, ready once written, failed when the round gave up.",
+      "type": "string",
+      "enum": ["pending", "ready", "failed"],
+      "x-enum": "closed"
+    },
     "KBSpeakerID": {
       "description": "Hub-assigned speaker identifier within a meeting (s1, s2, ...).",
       "type": "string",
@@ -636,7 +642,7 @@
       "required": ["id", "state"],
       "properties": {
         "id": {"$ref": "#/$defs/KBRecordingID"},
-        "state": {"type": "string", "description": "Always pending: the existing round will write the result and notify clients."}
+        "state": {"$ref": "#/$defs/KBMinutesState", "description": "Always pending: the existing round will write the result and notify clients."}
       }
     },
     "KBPutRecordingParams": {

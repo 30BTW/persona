@@ -7737,6 +7737,28 @@ export function parseKBSpeakerState(raw: string): KBSpeakerState | UnknownKBSpea
 }
 
 /**
+ * The lifecycle of a recording's minutes or day recap: pending until the round writes it, ready once written, failed
+ * when the round gave up.
+ */
+export type KBMinutesState = "pending" | "ready" | "failed";
+export const KBMINUTES_STATES: readonly KBMinutesState[] = ["pending", "ready", "failed"];
+
+/** A KBMinutesState this app does not know, kept as it came. */
+export interface UnknownKBMinutesState {
+  unknown: string;
+}
+
+/** A raw KBMinutesState: one this app knows, or UnknownKBMinutesState with the raw value. */
+export function parseKBMinutesState(raw: string): KBMinutesState | UnknownKBMinutesState {
+  const known = KBMINUTES_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownKBMinutesState = { unknown: raw };
+  return unknown;
+}
+
+/**
  * Hub-assigned speaker identifier within a meeting (s1, s2, ...).
  */
 export type KBSpeakerID = string & { readonly __brand: "KBSpeakerID" };
@@ -8227,7 +8249,7 @@ export interface KBRegenerateRecapParams {
 export interface KBRegenerateRecapResult {
   id: KBRecordingID;
   /** Always pending: the existing round will write the result and notify clients. */
-  state: string;
+  state: KBMinutesState;
 }
 
 /**

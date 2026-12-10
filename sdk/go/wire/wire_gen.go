@@ -7449,6 +7449,29 @@ func (v KBSpeakerState) Valid() bool {
 	return false
 }
 
+// KBMinutesState: the lifecycle of a recording's minutes or day recap: pending until the round writes it, ready once
+// written, failed when the round gave up.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBMinutesState string
+
+const (
+	KBMinutesStatePending KBMinutesState = "pending"
+	KBMinutesStateReady   KBMinutesState = "ready"
+	KBMinutesStateFailed  KBMinutesState = "failed"
+)
+
+// KBMinutesStates are the values of KBMinutesState, in order.
+var KBMinutesStates = []KBMinutesState{KBMinutesStatePending, KBMinutesStateReady, KBMinutesStateFailed}
+
+// Valid reports whether v is one of KBMinutesStates.
+func (v KBMinutesState) Valid() bool {
+	switch v {
+	case KBMinutesStatePending, KBMinutesStateReady, KBMinutesStateFailed:
+		return true
+	}
+	return false
+}
+
 // KBSpeakerID: hub-assigned speaker identifier within a meeting (s1, s2, ...).
 type KBSpeakerID string
 
@@ -7883,7 +7906,7 @@ type KBRegenerateRecapParams struct {
 type KBRegenerateRecapResult struct {
 	ID KBRecordingID `json:"id"`
 	// Always pending: the existing round will write the result and notify clients.
-	State string `json:"state"`
+	State KBMinutesState `json:"state"`
 }
 
 // KBPutRecordingParams: kb.put_recording (kb.write): create or update the extension's own recording with its minutes
