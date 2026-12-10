@@ -401,7 +401,7 @@ func (p *Peer) handle(ctx context.Context, m message) {
 	if p.OnRequest == nil {
 		err = fmt.Errorf("no handler for %s", m.Method)
 	} else {
-		res, err = p.OnRequest(ctx, m.Method, json.RawMessage(m.Params))
+		res, err = p.callRequest(ctx, m.Method, json.RawMessage(m.Params))
 	}
 	send := func(makeLine func() ([]byte, error)) error {
 		_, writeErr := p.sendPrepared(context.Background(), p.replyRoute(m.Method), frameLabel{kind: FrameReply, name: m.Method}, false, makeLine)
@@ -582,6 +582,18 @@ func lineDelivered(err error) bool {
 type writePanic struct{ value any }
 
 func (e writePanic) Error() string { return fmt.Sprintf("rpc: write callback panicked (%T)", e.value) }
+
+// callRequest invokes OnRequest with a panic boundary: the handler runs on its own goroutine, so a panic must
+// answer that frame as an error and leave the peer (and its process) alive instead of killing it, the way
+// net/http recovers its own handler goroutines (#28744).
+func (p *Peer) callRequest(ctx context.Context, method string, params json.RawMessage) (res any, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("rpc: handler %s panicked: %v", method, v)
+		}
+	}()
+	return p.OnRequest(ctx, method, params)
+}
 
 // A callback in a detached worker can only propagate a panic to a caller still waiting for it.
 func catchWritePanic(err *error) {
