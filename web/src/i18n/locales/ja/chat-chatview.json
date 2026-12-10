@@ -126,6 +126,8 @@
   "items_load_timeout": "履歴の読み込みがタイムアウトしました。メッセージは失われていません。",
   "items_load_failed": "履歴を読み込めませんでした。メッセージは失われていません。",
   "items_load_unavailable": "履歴を読み込めませんでした。",
+  "items_load_hint_compose": "これまでのメッセージを読み込めませんでした。下の入力欄からそのままメッセージを送れます。",
+  "items_load_hint": "これまでのメッセージを読み込めませんでした。",
   "items_auto_retrying": "自動で再試行します…",
   "items_retrying": "再試行中…",
   "screen": "画面",

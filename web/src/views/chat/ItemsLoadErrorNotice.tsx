@@ -61,3 +61,26 @@ export function ItemsLoadErrorNotice({
     </div>
   );
 }
+
+/** The middle of a chat whose first page failed to load (#28383): a page left blank under the notice reads as broken,
+ *  so it says what still works, with a Retry where a thumb reaches it on a phone (the notice's is in the top corner). */
+export function ItemsLoadErrorHint({
+  canCompose,
+  retrying = false,
+  onRetry,
+}: {
+  canCompose: boolean;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div data-testid="chat-items-load-hint" className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+      <p className="max-w-[32rem] text-meta leading-relaxed text-ink-3">
+        {t(canCompose ? "chat-chatview.items_load_hint_compose" : "chat-chatview.items_load_hint")}
+      </p>
+      <Button size="sm" tone="secondary" icon="retry" busy={retrying} testId="chat-items-retry-inline" onClick={onRetry}>
+        {t(retrying ? "chat-chatview.items_retrying" : "chat-chatview.retry")}
+      </Button>
+    </div>
+  );
+}

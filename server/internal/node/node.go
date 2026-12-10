@@ -386,6 +386,8 @@ type Node struct {
 
 	// startsBegun: when the latest start of a session that starts does not hold began (transcript_files.go).
 	startsBegun startsBegun
+	// missingTranscripts: live Claudes seen working with no transcript found (transcript_missing.go).
+	missingTranscripts missingTranscripts
 
 	// share: what the node keeps of launcher switches outside the state records, shared by a resident node's Nodes
 	// (switch_share.go, attach.go); nil until the first use when attach set none (switches).
@@ -3456,7 +3458,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					}
 				}
 			}
-			if !p.StrictRead && n.startingSession(p.SessionID) { // nothing written yet: an empty chat; else not_found with its reason
+			// Nothing written yet: an empty chat; else not_found with its reason. A live Claude that has worked for long
+			// with no transcript found is not one that has not written yet (transcript_missing.go).
+			if !p.StrictRead && n.startingSession(p.SessionID) && !n.transcriptOverdue(p.SessionID) {
 				if p.UserInputs {
 					return proto.UserInputIndex{Inputs: []proto.UserInputPosition{}}, nil
 				}

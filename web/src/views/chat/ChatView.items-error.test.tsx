@@ -409,6 +409,42 @@ describe("ChatView /items load error visibility and recovery", () => {
     expect(itemsCalls).toBe(1);
   });
 
+  // #28383: a first page that failed left the page blank under the notice (it read as broken on a phone): the middle
+  // says what still works, with a Retry within a thumb's reach, and no "start a new conversation" state.
+  it("says in the middle of a blank page what still works, with a Retry there", async () => {
+    hub = new FailingItemsHub(syncCase(), "web");
+    FakeSocket.hub = hub;
+    let itemsCalls = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (isNewestPageRead(url)) {
+        itemsCalls++;
+        return new Response(JSON.stringify({ error: "Persona can't find the record of this conversation on the computer it's on.",
+          code: "not_found", reason: "no_transcript" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      return hub.fetch(input, init);
+    });
+
+    feedState.set(SID, feedCards);
+    store.connect();
+    await settle();
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant />));
+    await settle(100);
+
+    const hint = host.querySelector<HTMLElement>('[data-testid="chat-items-load-hint"]');
+    expect(banner()).not.toBeNull();
+    expect(hint).not.toBeNull();
+    expect(hint?.textContent).toContain(t("chat-chatview.items_load_hint_compose"));
+    expect(host.textContent).not.toContain(t("chat-emptystate.new_chat"));
+
+    const inline = host.querySelector<HTMLButtonElement>('[data-testid="chat-items-retry-inline"]');
+    expect(inline).not.toBeNull();
+    await act(async () => inline!.click());
+    await settle(100);
+    expect(itemsCalls).toBe(2);
+  });
+
   it("stops bounded auto-retry after 3 attempts and keeps manual Retry available", async () => {
     hub = new FailingItemsHub(syncCase(), "web");
     FakeSocket.hub = hub;

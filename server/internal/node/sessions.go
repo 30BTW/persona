@@ -78,6 +78,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	n.traexLive = curTraexLive
 	onList := n.onAgentsList // replaced whole with n.agents (setAgentsAt), never changed in place
 	n.mu.Unlock()
+	n.missingTranscripts.keepOnly(func(id string) bool { _, live := agents[id]; return live })
 
 	// Hand the row agents to the pass so per-row transcript lookup can skip the TRAE probe for non-TRAE rows.
 	if pass != nil {
@@ -309,6 +310,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				n.orcaHeads.note(id, m.first, p) // a worker Orca dispatched (orcaworkers.go)
 			}
 		}
+		// A live Claude that worked with no transcript found: once it has for long, its page says so (transcript_missing.go).
+		n.missingTranscripts.observe(id, !onList[id] && claudeWorked(a.Agent, a.AgentStatus) && rolloutPath == "", now)
 		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
 			emitUnavailableCodex()
 			continue

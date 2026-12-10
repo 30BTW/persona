@@ -126,6 +126,8 @@
   "items_load_timeout": "历史消息加载超时，聊天记录未丢失。",
   "items_load_failed": "历史消息加载失败，聊天记录未丢失。",
   "items_load_unavailable": "无法加载历史消息。",
+  "items_load_hint_compose": "之前的消息没有加载出来，你仍可以在下面继续发消息。",
+  "items_load_hint": "之前的消息没有加载出来。",
   "items_auto_retrying": "稍后将自动重试…",
   "items_retrying": "重试中…",
   "screen": "屏幕",

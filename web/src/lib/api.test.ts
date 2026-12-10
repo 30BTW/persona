@@ -72,6 +72,32 @@ describe("readable hub errors", () => {
     expect(errorText(error)).toContain(error.message);
   });
 
+  // #28383: a live Agent whose history its computer can't find: the hub's sentence says why, not "update the app".
+  it("gives the hub's words for a computer's history not found with a reason", () => {
+    const words = "Persona can't find the record of this conversation on the computer it's on.";
+    expect(errorText(new ApiError(404, words, { code: "not_found", reason: "no_transcript", detail: "transcript for session s not found" }))).toBe(words);
+    // only words, never the computer's detail; and without a reason (the hub's own 404) the generic explanation stays
+    expect(errorText(new ApiError(404, "transcript for session s not found", { code: "not_found", detail: "transcript for session s not found" })))
+      .toBe(t("lib-api.not_found", { detail: "HTTP 404: transcript for session s not found" }));
+    expect(errorText(new ApiError(404, "", { code: "not_found", reason: "no_transcript" })))
+      .toBe(t("lib-api.not_found", { detail: "HTTP 404" }));
+  });
+
+  // The hub's sentences for the three reasons (server i18n apierr-apierr: session_no_transcript, session_unknown,
+  // session_unreadable), each with Persona as its one subject (#28383).
+  it.each([
+    ["no_transcript", "Persona can't find the record of this conversation on the computer it's on."],
+    ["unknown_session", "Persona can't find this conversation."],
+    ["session_unreadable", "This conversation can no longer be opened. Start a new conversation to continue."],
+  ])("gives the hub's words for history reason %s", (reason, words) => {
+    expect(errorText(new ApiError(404, words, { code: "not_found", reason }))).toBe(words);
+  });
+
+  it("keeps the generic line for a not_found reason the hub has no sentence of its own for", () => {
+    const error = new ApiError(404, "The requested resource was not found.", { code: "not_found", reason: "some_other_reason" });
+    expect(errorText(error)).toBe(t("lib-api.not_found", { detail: `HTTP 404: ${error.message}` }));
+  });
+
   it("declares client features including counts_view and tool_views on REST requests unless overridden", async () => {
     expect(CLIENT_FEATURES).toContain("counts_view");
     expect(CLIENT_FEATURES).toContain("tool_views");

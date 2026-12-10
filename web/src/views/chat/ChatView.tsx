@@ -132,7 +132,7 @@ import { containsInput } from "../../lib/user-input-index";
 import type { IndexedJump } from "./ChatNavRail";
 import { useChatScrollbar } from "./useChatScrollbar";
 import { ChatLineView, closedRecap, closeRecap, dismissedError, dismissError, ErrorBanner, errorKey, OpenRecapLine } from "./Lines";
-import { ItemsLoadErrorNotice } from "./ItemsLoadErrorNotice";
+import { ItemsLoadErrorHint, ItemsLoadErrorNotice } from "./ItemsLoadErrorNotice";
 import { useTranscript } from "./useTranscript";
 import { DIRECTION_CLEAR_FEATURE, useDirectionClear } from "./useDirectionClear";
 import { useTranscriptWindow } from "./useTranscriptWindow";
@@ -3727,6 +3727,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // Newest-page /items load failure when transcript is empty or not yet anchored to the latest tail page.
   const itemsLoadError = !tr.items.length ? (tr.pageError || tr.error) : tr.anchored === false ? (tr.pageError ?? "") : "";
   const showItemsLoadError = Boolean(itemsLoadError && !detached && !notFound);
+  const itemsRetrying = Boolean(tr.reloading || tr.retrying || tr.loading);
+  const retryItems = () => {
+    if (tr.reloading || tr.retrying || tr.loading) return;
+    tr.reload();
+    onRefresh?.();
+  };
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
   const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && !showItemsLoadError;
   const processing = !hasFeedback && !loadingChat && isAssistantMode && state === "working" && !backgroundOnly && !compactingOnly &&
@@ -4312,13 +4318,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         <ItemsLoadErrorNotice
           error={itemsLoadError}
           kind={tr.pageErrorKind}
-          retrying={Boolean(tr.reloading || tr.retrying || tr.loading)}
+          retrying={itemsRetrying}
           autoRetryPending={Boolean(tr.autoRetryPending)}
-          onRetry={() => {
-            if (tr.reloading || tr.retrying || tr.loading) return;
-            tr.reload();
-            onRefresh?.();
-          }}
+          onRetry={retryItems}
         />
       )}
       {!notFound && (
@@ -4386,6 +4388,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             )}
             <LiveClockContext.Provider value={countClock}>
             <LatestMessageTime.Provider value={latestTime}>
+            {/* a first page that failed leaves the page blank under the notice: say what still works, Retry in reach (#28383) */}
+            {showItemsLoadError && !tr.items.length && !loadingChat && !embedded && !viewingHistory && !displayItems.some((it) => !it.withdrawn) && shownPending.length === 0 && outbox.length === 0 && (
+              <ItemsLoadErrorHint canCompose={canCompose} retrying={itemsRetrying} onRetry={retryItems} />
+            )}
             {!tr.loading && !tr.error && !starting && !embedded && !viewingHistory && !reCtl?.tailRow && !displayItems.some((it) => !it.withdrawn) && !tr.streaming && shownPending.length === 0 && outbox.length === 0 && (!assistant || feed.length === 0) && (
               <LazyChatEmptyState
                 assistant={assistant}
