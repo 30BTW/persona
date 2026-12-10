@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskCardSlots, taskMeter, taskSubtaskMeter, upsertTaskCards, type TaskCardMetadata } from "./task-cards";
+import { taskCardSlots, taskInConversation, taskMeter, taskSubtaskMeter, upsertTaskCards, type TaskCardMetadata } from "./task-cards";
 import type { TaskPlan, FeedItem } from "./feed";
 import type { Todo } from "./todos";
 import type { Session } from "./types";
@@ -96,5 +96,37 @@ describe("task count meters", () => {
     expect(taskSubtaskMeter(todo, [done, failed, cancelled, grandchild, { ...child, id: todo.id }])).toEqual({ value: 1, total: 2, source: "children" });
     expect(taskSubtaskMeter(todo, [failed])).toEqual({ value: 0, total: 1, source: "children" });
     expect(taskSubtaskMeter(todo, [grandchild])).toBeUndefined();
+  });
+});
+
+describe("taskInConversation supervisor membership (#28499)", () => {
+  const supervisedRunning: Todo = {
+    ...todo,
+    origin: "main",
+    supervision: { supervisor: "leader-1", state: "accepted" },
+  };
+
+  it("counts a running supervised task in the current supervisor's tray", () => {
+    expect(taskInConversation(supervisedRunning, "leader-1")).toBe(true);
+  });
+
+  it("keeps the origin conversation's membership", () => {
+    expect(taskInConversation(supervisedRunning, "main")).toBe(true);
+  });
+
+  it("does not show it to an unrelated conversation", () => {
+    expect(taskInConversation(supervisedRunning, "leader-2")).toBe(false);
+  });
+
+  it("moves membership with the supervisor when handed leader to leader", () => {
+    const handed: Todo = { ...todo, origin: "leader-1", supervision: { supervisor: "leader-2", state: "accepted" } };
+    expect(taskInConversation(handed, "leader-2")).toBe(true);
+    expect(taskInConversation(handed, "leader-1")).toBe(true);
+  });
+
+  it("keeps the user_check review gate working and the main everyTodo view", () => {
+    const review: Todo = { ...todo, origin: "main", supervision: { supervisor: "leader-1", state: "user_check" } };
+    expect(taskInConversation(review, "leader-1")).toBe(true);
+    expect(taskInConversation(todo, "main", true)).toBe(true);
   });
 });

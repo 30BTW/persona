@@ -47,11 +47,11 @@ func messageWaits(it *assistantwire.FeedItem) bool {
 	return b.SentAt == "" && b.FiledAt == "" && b.DismissedAt == ""
 }
 
-// inConversation says a task belongs in this conversation's tray: its origin, or a review this conversation
-// supervises; the main conversation has every task (lib/task-cards.ts taskInConversation).
+// inConversation says a task belongs in this conversation's tray: its origin, or a task it currently supervises in
+// any state (a handed-over task is the supervisor's responsibility while it runs, #28499); the main conversation has
+// every task (lib/task-cards.ts taskInConversation).
 func inConversation(t *todo, conversation string, everyTodo bool) bool {
-	supervised := t.Supervision != nil && t.Supervision.Supervisor == conversation &&
-		(reviewState(t) == reviewUserCheck || taskReviewDecisionAsk(t) != nil)
+	supervised := t.Supervision != nil && t.Supervision.Supervisor == conversation
 	return everyTodo || t.Origin == conversation || supervised
 }
 
