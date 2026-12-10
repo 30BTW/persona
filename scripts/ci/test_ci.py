@@ -273,6 +273,8 @@ class ManualWorkflowTests(unittest.TestCase):
             'release.yml': {'push': {'tags': ['v*']}},
             'release-publish.yml': {'workflow_run': {'workflows': ['release-pr'], 'types': ['completed']}},
             'release-schedule.yml': {'schedule': [{'cron': '0 4 * * *'}, {'cron': '0 */2 * * *'}]},
+            # #28097: once a day, the full CI run with the server test shards that release selection requires.
+            'ci-server-tests.yml': {'schedule': [{'cron': '15 1 * * *'}]},
             # #26618/#26617: the Dist budget preflight also runs on PRs touching the budget inputs.
             'budget-check.yml': {'pull_request': {'paths': [
                 'integrations/**',
