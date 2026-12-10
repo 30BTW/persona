@@ -325,16 +325,16 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		s := ft.s
 		setup(ft.f)
 		now := time.Now().UTC().Truncate(time.Second)
-		ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "sess-r", Title: "Morning brief", Assistant: true,
-			Status: proto.StatusDone, LastText: "Brief is ready", UpdatedAt: now})
 		task := schedule.Task{ID: "job-r", Title: "Morning brief", RunMachineID: "mac", RunSessionID: "sess-r"}
-		s.fleetTakeSnapshot(Snapshot{Tasks: []assistantwire.TaskView{{ID: task.ID, Label: task.Title, RunMachineID: "mac", RunSessionID: "sess-r"}}})
 		sc, err := s.schedule().LockedSchedule(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		sc.Tasks = []schedule.Task{task}
 		sc.Mu.Unlock()
+		s.publish(context.Background()) // as the origin backfill does: a list set by hand raced it (#28324)
+		ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "sess-r", Title: "Morning brief", Assistant: true,
+			Status: proto.StatusDone, LastText: "Brief is ready", UpdatedAt: now})
 		tb := s.turnsBook()
 		tb.working("mac/sess-r", now.Add(-time.Minute))
 		gen := tb.ended("mac/sess-r", now.Add(-time.Second), false)
