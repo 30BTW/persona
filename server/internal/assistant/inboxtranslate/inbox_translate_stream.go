@@ -537,6 +537,32 @@ var segOpenTag = lazyre.New(`(?i)<seg\s+id\s*=\s*["']?(\d+)["']?\s*>`)
 
 const segCloseTag = "</seg>"
 
+// indexASCIICase returns the first byte index of lower (an all-lowercase ASCII needle) in s,
+// matching ASCII letters case-insensitively without shifting byte offsets across Unicode characters.
+func indexASCIICase(s, lower string) int {
+	n := len(lower)
+	if n == 0 {
+		return 0
+	}
+	for i := 0; i+n <= len(s); i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 // feed takes the next piece of the answer.
 func (p *segStream) feed(piece string) {
 	p.buf += piece
@@ -556,7 +582,7 @@ func (p *segStream) feed(piece string) {
 			p.buf = p.buf[loc[1]:]
 			continue
 		}
-		closeAt := strings.Index(strings.ToLower(p.buf), segCloseTag)
+		closeAt := indexASCIICase(p.buf, segCloseTag)
 		next := segOpenTag.FindStringIndex(p.buf)
 		if closeAt >= 0 && (next == nil || closeAt <= next[0]) {
 			p.say(p.buf[:closeAt])
