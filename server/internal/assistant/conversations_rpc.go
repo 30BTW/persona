@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -18,11 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // Extension assistant.read: the assistant's own conversations, only the user's and assistant's words; the hub checked the grant (#1288).
@@ -37,8 +33,7 @@ const (
 	messagesNodePage  = 500
 )
 
-// slashCommandRe matches a slash-only instruction (/compact, /clear, /model x…), not the user's words.
-var slashCommandRe = lazyre.New(`^/[A-Za-z][\w:-]*(\s[^\n]*)?$`)
+var slashCommandRe = conversationhistory.SlashCommandRe // a slash-only instruction, not the user's words
 
 // conversationsRequest answers assistant.conversations and assistant.messages; false for any other method.
 func (s *Service) conversationsRequest(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
@@ -311,30 +306,4 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	return out, nil
 }
 
-// extensionMessage keeps user and assistant text only; tools, thinking, notices, injected context and slash commands are left out.
-func extensionMessage(it proto.Item) (assistantwire.AssistantMessage, bool) {
-	if it.Kind != proto.KindText {
-		return assistantwire.AssistantMessage{}, false
-	}
-	msg := assistantwire.AssistantMessage{Seq: it.Seq, At: it.TS, Truncated: it.FullSize > 0}
-	switch it.Role {
-	case "user":
-		if it.From != "" || it.Injected != nil || prompts.ItemSource(it) != nil || it.ClientMsgID == "" && !prompts.UserAuthoredContext(it.Text) && prompts.ParseInjected(it.Text) != nil {
-			return msg, false
-		}
-		text := transcript.StripInjected(it.Text)
-		if text == "" || slashCommandRe.MatchString(text) {
-			return msg, false
-		}
-		msg.Role, msg.Text = "user", text
-	case "assistant":
-		text := strings.TrimSpace(wire.AssistantCardText(it.Text))
-		if text == "" {
-			return msg, false
-		}
-		msg.Role, msg.Text = "assistant", text
-	default:
-		return msg, false
-	}
-	return msg, true
-}
+var extensionMessage = conversationhistory.Message // what assistant.messages gives of an item

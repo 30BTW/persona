@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/pasted"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -69,10 +71,15 @@ type ownerLine struct {
 }
 
 // ownerVerdict is a line's source, why that is known, and the text its row shows; skip: no row (no words, a command).
+// via, spoken, pasted and ownText are the row's marks of how the words came (ownerMarked).
 type ownerVerdict struct {
 	source, why, text string
 	words             string // the words a sender's tool call is looked for in (ownerSourceTyped and ownerSourceRoute)
 	skip              bool
+	via               assistantwire.AssistantMessageVia
+	spoken            []string
+	pasted            []assistantwire.AssistantPastedKind
+	ownText           string
 }
 
 // judgeOwnerLine is what the line itself says about where it came from. A line of the owner's words in an Agent's
@@ -93,6 +100,12 @@ func judgeOwnerLine(l ownerLine) ownerVerdict {
 	if NotOwnerWords(words) {
 		return ownerVerdict{skip: true}
 	}
+	return ownerMarked(judgeOwnerWords(l, words), it.Text, words)
+}
+
+// judgeOwnerWords is where a line of the owner's words (chatsearch.IndexText's) came from, as the line says.
+func judgeOwnerWords(l ownerLine, words string) ownerVerdict {
+	it := l.item
 	text := textfmt.Clip(words, ownerTextMax)
 	if source, why, ok := personaTyped(words); ok && !l.persona {
 		return ownerVerdict{source: source, why: why, text: text}
@@ -106,6 +119,18 @@ func judgeOwnerLine(l ownerLine) ownerVerdict {
 		return ownerVerdict{source: ownerSourceRoute, why: "sent through Persona's message route, with no record that the owner's app sent it", text: text, words: words}
 	}
 	return ownerVerdict{source: ownerSourceTyped, why: "no other sender found: typed at the computer, or sent from the app before Persona recorded app sends", text: text, words: words}
+}
+
+// ownerMarked is v with what the line's text says of the words in it (#28296): a voice call passed it on (raw is the
+// line as it came, with the call's context block and the owner's lines in it), or parts of words look pasted.
+func ownerMarked(v ownerVerdict, raw, words string) ownerVerdict {
+	if spoken, voice := prompts.ParseVoiceMessage(raw); voice {
+		v.via, v.spoken = assistantwire.AssistantMessageViaVoice, spoken
+	}
+	if own, kinds := pasted.Split(words); len(kinds) > 0 {
+		v.pasted, v.ownText = kinds, textfmt.Clip(own, ownerTextMax)
+	}
+	return v
 }
 
 // agentRelays are the strings the manager words the owner's answer in for a task's Agent (a card's option, a reply

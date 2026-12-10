@@ -89,6 +89,12 @@ type ownerRow struct {
 	Source  string `json:"source"`
 	Why     string `json:"why"`
 	Text    string `json:"text"`
+	// Via, Spoken, Pasted and OwnText are what assistant.messages says of a user message's words (#28296): a voice
+	// call passed it on, with the owner's own lines it carries; parts look pasted, and the words without them.
+	Via     assistantwire.AssistantMessageVia   `json:"via,omitempty"`
+	Spoken  []string                            `json:"spoken,omitempty"`
+	Pasted  []assistantwire.AssistantPastedKind `json:"pasted,omitempty"`
+	OwnText string                              `json:"own_text,omitempty"`
 	key     ownerKey
 }
 
@@ -798,7 +804,8 @@ func ownerRowsOf(sc *ownerScan, records ownerRecordBook, prefix *regexp.Regexp, 
 		v = judgeOwnerSender(v, l.line, recorded, &sc.evidence, sc.disk.of(l.line), prefix)
 		at := l.line.item.TS
 		row := ownerRow{At: at.In(loc).Format(time.RFC3339), Machine: l.target.machineName, Session: l.target.session,
-			Title: l.target.title, Link: l.target.link, Source: v.source, Why: v.why, Text: v.text, key: keyOf(l.line)}
+			Title: l.target.title, Link: l.target.link, Source: v.source, Why: v.why, Text: v.text, key: keyOf(l.line),
+			Via: v.via, Spoken: v.spoken, Pasted: v.pasted, OwnText: v.ownText}
 		key := l.line.machine + "\x00" + strconv.FormatInt(at.Unix(), 10) + "\x00" + ownerSquash(v.text)
 		rank := ownerRank(v.source)
 		if i, dup := byKey[key]; dup {

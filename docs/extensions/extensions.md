@@ -1020,7 +1020,7 @@ sends, renames, archives or changes a conversation. The manager, which owns the 
 | Method | Parameters | Returns | Scope |
 | --- | --- | --- | --- |
 | `assistant.conversations` | `{since, until?, include_archived?, limit?, offset?}` | `{items: [{id, title, main?, archived?, space?, project?, origin, started?, updated}], total, next_offset?}` | `assistant.read` |
-| `assistant.messages` | `{id, since?, until?, after_seq?, limit?}` | `{messages: [{seq, at, role, text, truncated?}], next_seq?}` | `assistant.read` |
+| `assistant.messages` | `{id, since?, until?, after_seq?, limit?}` | `{messages: [{seq, at, role, text, truncated?, via?, spoken?, pasted?, own_text?}], next_seq?}` | `assistant.read` |
 | `assistant.session_places` | `{ids}` | `{items: [{id, logical_id, found, main?, space?, project?}]}` | `assistant.read` |
 
 The schema is `schema/extension/assistant.schema.json`; the Go SDK has them as `ext.Hub.AssistantConversations`, `AssistantMessages` and `AssistantSessionPlaces`.
@@ -1058,6 +1058,17 @@ The schema is `schema/extension/assistant.schema.json`; the Go SDK has them as `
   the model (task notices, scheduled runs, wake-ups, follow-ups: `prompts.ParseInjected`), messages from other sessions and messages that
   are only a slash command. The user's text comes without context blocks and system reminders (`transcript.StripInjected`), the
   assistant's view cards as their text. `truncated` marks a message cut for pages.
+- **Words the owner did not write as they stand** (#28296): a user message is marked so a reader of the owner's own words (a style
+  or persona extension) can leave it out, by fixed rules and no model (`conversationhistory.Message`, `ownerwords/pasted`).
+  `via: "voice"`: a voice call passed it on (`voice/delegated`, `voice/agent_message`, known by their templates in every language),
+  so `text` is the voice assistant's wording; `spoken` holds the owner's own lines the call heard just before, as its transcription
+  has them (a call's later messages repeat its earlier lines). `pasted` names the parts that look pasted rather than written:
+  `code` (a fenced block), `quote` (lines starting with `>`), `log` (two or more log, stack-trace or panic lines in a run),
+  and `forward` (a forwarded message's header and what follows); `own_text` is the message without them, absent when nothing else is
+  left. Hand-written code in a fence counts as `code` too, and a paste is known by its shape only: the node's transcript reader drops
+  Claude Code's paste wrapper before the manager reads a line, so plain prose pasted at a computer's terminal stays in `text`. The
+  quotes, forwards and contexts the apps send as context blocks were never part of `text`. The assistant's `owner_messages` tool
+  marks its rows the same way.
 - **Paging**: by `seq`. `limit` is 200 by default, at most 500. One call reads at most 8 of the node's pages (4,000 transcript items):
   a stretch of tool work can end a call with no messages and `next_seq` set. Pass `next_seq` as `after_seq` until it is absent.
   `since` / `until` (RFC 3339) bound the messages' times.

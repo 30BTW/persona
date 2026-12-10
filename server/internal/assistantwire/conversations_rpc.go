@@ -105,6 +105,50 @@ type AssistantMessage struct {
 	Text string    `json:"text"`
 	// Truncated: the text was cut for pages (a very long message).
 	Truncated bool `json:"truncated,omitempty"`
+	// Via says how a user message came when the owner did not write it as it stands (#28296): voice, a voice call
+	// passed it on and Text is the voice assistant's wording. Spoken are then the owner's own lines the call heard
+	// just before, as its transcription has them (a call's later messages repeat its earlier lines).
+	Via    AssistantMessageVia `json:"via,omitempty"`
+	Spoken []string            `json:"spoken,omitempty"`
+	// Pasted names the kinds of text in a user message that look pasted rather than written (#28296); OwnText is the
+	// message without them, absent when nothing else is left. Both absent: nothing in it looked pasted.
+	Pasted  []AssistantPastedKind `json:"pasted,omitempty"`
+	OwnText string                `json:"own_text,omitempty"`
+}
+
+// AssistantMessageVia is how a user message reached the conversation when the owner did not write it as it stands.
+// A value from a newer build that this one does not know stays as it came: Known is false for it.
+type AssistantMessageVia string
+
+// AssistantMessageViaVoice: a voice call passed the message on (voice/delegated, voice/agent_message).
+const AssistantMessageViaVoice AssistantMessageVia = "voice"
+
+// Known says whether this build knows the value.
+func (v AssistantMessageVia) Known() bool { return v == AssistantMessageViaVoice }
+
+// AssistantPastedKind is a kind of text in a user message that looks pasted rather than written by the owner. A value
+// from a newer build that this one does not know stays as it came: Known is false for it.
+type AssistantPastedKind string
+
+const (
+	AssistantPastedCode    AssistantPastedKind = "code"    // a fenced code block
+	AssistantPastedQuote   AssistantPastedKind = "quote"   // lines quoted with ">"
+	AssistantPastedLog     AssistantPastedKind = "log"     // a run of log, stack-trace or panic lines
+	AssistantPastedForward AssistantPastedKind = "forward" // a forwarded message: its header and what follows
+)
+
+// AssistantPastedKinds are the kinds in the order a message lists them.
+var AssistantPastedKinds = []AssistantPastedKind{AssistantPastedCode, AssistantPastedQuote, AssistantPastedLog,
+	AssistantPastedForward}
+
+// Known says whether this build knows the value.
+func (k AssistantPastedKind) Known() bool {
+	for _, x := range AssistantPastedKinds {
+		if k == x {
+			return true
+		}
+	}
+	return false
 }
 
 // AssistantMessagesResult is assistant.messages' result, in time order. NextSeq is set while there is more to read

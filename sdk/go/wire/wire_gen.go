@@ -8733,6 +8733,16 @@ type AssistantMessage struct {
 	Text string    `json:"text"`
 	// The text was cut for pages (a very long message).
 	Truncated bool `json:"truncated,omitempty"`
+	// How a user message came when the owner did not write it as it stands: voice, a voice call passed it on and text is
+	// the voice assistant's wording.
+	Via string `json:"via,omitempty"`
+	// With via voice: the owner's own lines the call heard just before, as its transcription has them (a call's later
+	// messages repeat its earlier lines).
+	Spoken []string `json:"spoken,omitempty"`
+	// The kinds of text in a user message that look pasted rather than written. Absent: nothing looked pasted.
+	Pasted []string `json:"pasted,omitempty"`
+	// With pasted: the message without the pasted parts; absent when nothing else is left.
+	OwnText string `json:"own_text,omitempty"`
 }
 
 // Values of AssistantRole.
@@ -8743,6 +8753,25 @@ const (
 
 // AssistantRoles are the values of AssistantRole, in order.
 var AssistantRoles = []string{"user", "assistant"}
+
+// Values of AssistantMessageVia.
+const (
+	AssistantMessageViaVoice = "voice"
+)
+
+// AssistantMessageVias are the values of AssistantMessageVia, in order.
+var AssistantMessageVias = []string{"voice"}
+
+// Values of AssistantPastedKind.
+const (
+	AssistantPastedKindCode    = "code"
+	AssistantPastedKindQuote   = "quote"
+	AssistantPastedKindLog     = "log"
+	AssistantPastedKindForward = "forward"
+)
+
+// AssistantPastedKinds are the values of AssistantPastedKind, in order.
+var AssistantPastedKinds = []string{"code", "quote", "log", "forward"}
 
 // AssistantMemoryParams: assistant.memory (assistant.memory.read): the assistant's memory entries of its own space
 // (never the health space's), by name. Read-only.

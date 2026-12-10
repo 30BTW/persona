@@ -9094,10 +9094,30 @@ export interface AssistantMessage {
   text: string;
   /** The text was cut for pages (a very long message). */
   truncated?: boolean;
+  /**
+   * How a user message came when the owner did not write it as it stands: voice, a voice call passed it on and text
+   * is the voice assistant's wording.
+   */
+  via?: AssistantMessageVia;
+  /**
+   * With via voice: the owner's own lines the call heard just before, as its transcription has them (a call's later
+   * messages repeat its earlier lines).
+   */
+  spoken?: string[];
+  /** The kinds of text in a user message that look pasted rather than written. Absent: nothing looked pasted. */
+  pasted?: AssistantPastedKind[];
+  /** With pasted: the message without the pasted parts; absent when nothing else is left. */
+  own_text?: string;
 }
 
 export type AssistantRole = "user" | "assistant" | (string & {});
 export const ASSISTANT_ROLES = ["user", "assistant"] as const;
+
+export type AssistantMessageVia = "voice" | (string & {});
+export const ASSISTANT_MESSAGE_VIAS = ["voice"] as const;
+
+export type AssistantPastedKind = "code" | "quote" | "log" | "forward" | (string & {});
+export const ASSISTANT_PASTED_KINDS = ["code", "quote", "log", "forward"] as const;
 
 /**
  * assistant.memory (assistant.memory.read): the assistant's memory entries of its own space (never the health
