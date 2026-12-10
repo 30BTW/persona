@@ -329,7 +329,7 @@ struct AssistantProfileView: View {
             } header: {
                 Text("Settings")
             } footer: {
-                Text("Each chat runs Claude in the background in this directory on \(machineName), outside herdr. Choose the model in Settings › Models › Main Chat; change it for a single chat from that chat's menu.")
+                Text("Each chat runs in the background in this directory on \(machineName) — not as a terminal session you can take over. Transcripts and memory stay on that machine; About Me, scheduled tasks and settings live on the Persona server. Choose the model under Settings › Models › Main Chat. You can change it for a single chat from that chat's menu.")
             }
             Section {
                 Label(machinesLine, systemImage: Theme.Icon.machines)
@@ -458,7 +458,7 @@ struct AssistantProfileView: View {
                         }
                     }
                 }
-                BUIListSection(String(localized: "Settings"), footer: String(localized: "Each chat runs Claude in the background in this directory on \(machineName), outside herdr. Choose the model in Settings › Models › Main Chat; change it for a single chat from that chat's menu.")) {
+                BUIListSection(String(localized: "Settings"), footer: String(localized: "Each chat runs in the background in this directory on \(machineName) — not as a terminal session you can take over. Transcripts and memory stay on that machine; About Me, scheduled tasks and settings live on the Persona server. Choose the model under Settings › Models › Main Chat. You can change it for a single chat from that chat's menu.")) {
                     NavigationLink(value: AssistantProfileRoute.skills) { buiRow("Skills", Theme.Icon.skills, detail: nil) }
                     BUIListRow(String(localized: "Runs On"), value: machineName)
                     BUIListRow(String(localized: "Working Directory"), value: assistantCwd)
