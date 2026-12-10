@@ -294,6 +294,41 @@ func (n *Node) agyIdlePolicyPath() string {
 	return filepath.Join(n.dir, "agy-idle-compaction.json")
 }
 
+var (
+	agyIdleReadFile        = os.ReadFile
+	agyIdleWritePolicyFile = writeAgyIdlePolicyFile
+)
+
+func writeAgyIdlePolicyFile(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".agy-idle-compaction-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func (n *Node) persistAgyIdlePolicy(p assistantwire.AgyIdleCompaction) {
 	path := n.agyIdlePolicyPath()
 	if path == "" {
@@ -306,11 +341,7 @@ func (n *Node) persistAgyIdlePolicy(p assistantwire.AgyIdleCompaction) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	_ = agyIdleWritePolicyFile(path, raw)
 }
 
 func (n *Node) loadPersistedAgyIdlePolicy() *assistantwire.AgyIdleCompaction {
@@ -318,7 +349,7 @@ func (n *Node) loadPersistedAgyIdlePolicy() *assistantwire.AgyIdleCompaction {
 	if path == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := agyIdleReadFile(path)
 	if err != nil {
 		return nil
 	}
@@ -332,6 +363,8 @@ func (n *Node) loadPersistedAgyIdlePolicy() *assistantwire.AgyIdleCompaction {
 
 func (n *Node) setAgyIdleCompaction(p assistantwire.AgyIdleCompaction) {
 	norm := p.Normalize()
+	n.agyIdlePolicyMu.Lock()
+	defer n.agyIdlePolicyMu.Unlock()
 	n.agyIdleMu.Lock()
 	n.agyIdlePolicy = &norm
 	n.agyIdlePolicyLoaded = true
@@ -346,19 +379,33 @@ func (n *Node) agyIdleCompactionPolicy() assistantwire.AgyIdleCompaction {
 		n.agyIdleMu.Unlock()
 		return p
 	}
-	loaded := n.agyIdlePolicyLoaded
-	n.agyIdlePolicyLoaded = true
+	if n.agyIdlePolicyLoaded {
+		n.agyIdleMu.Unlock()
+		return assistantwire.DefaultAgyIdleCompaction()
+	}
 	n.agyIdleMu.Unlock()
-	if !loaded {
-		if persisted := n.loadPersistedAgyIdlePolicy(); persisted != nil {
-			n.agyIdleMu.Lock()
-			if n.agyIdlePolicy == nil {
-				n.agyIdlePolicy = persisted
-			}
-			p := n.agyIdlePolicy.Normalize()
-			n.agyIdleMu.Unlock()
-			return p
-		}
+
+	n.agyIdlePolicyMu.Lock()
+	defer n.agyIdlePolicyMu.Unlock()
+	n.agyIdleMu.Lock()
+	if n.agyIdlePolicy != nil {
+		p := n.agyIdlePolicy.Normalize()
+		n.agyIdleMu.Unlock()
+		return p
+	}
+	if n.agyIdlePolicyLoaded {
+		n.agyIdleMu.Unlock()
+		return assistantwire.DefaultAgyIdleCompaction()
+	}
+	n.agyIdleMu.Unlock()
+
+	persisted := n.loadPersistedAgyIdlePolicy()
+	n.agyIdleMu.Lock()
+	defer n.agyIdleMu.Unlock()
+	n.agyIdlePolicyLoaded = true
+	if persisted != nil {
+		n.agyIdlePolicy = persisted
+		return persisted.Normalize()
 	}
 	return assistantwire.DefaultAgyIdleCompaction()
 }
