@@ -695,10 +695,10 @@ func ownerResultPagePredates(items []proto.Item, after time.Time) bool {
 // ownerResultPageIntegrityOK verifies page-level coverage and freshness: real coverage gaps,
 // offline/fallback snapshots, and external partial responses stay fail-closed.
 func ownerResultPageIntegrityOK(page historyPage, meta *historyPageMeta) bool {
-	if !page.Partial {
-		return true
+	if page.Fallback {
+		return false
 	}
-	return !page.Fallback && meta != nil && meta.observed && !meta.coveragePartial && meta.payloadIncomplete
+	return !page.Partial || meta != nil && meta.observed && !meta.coveragePartial && meta.payloadIncomplete
 }
 
 // ownerResultItemsSafe verifies every incomplete item in items is a truncated payload that
@@ -724,18 +724,10 @@ func ownerResultItemsSafe(items []proto.Item, checkSupervisionTools bool) bool {
 	return true
 }
 
-// ownerResultPageUsable accepts a fresh, coverage-complete durable history page whose
-// Partial flag comes solely from truncated payloads that cannot affect reply, round, or
-// turn-boundary classification. Real coverage gaps, offline/fallback snapshots, external
-// partial responses, and truncated text/boundary/supervision-tool items stay fail-closed.
+// ownerResultPageUsable checks payload safety independently of page coverage: truncated
+// items can affect reply, round, or turn-boundary classification even when Partial is false.
 func ownerResultPageUsable(page historyPage, meta *historyPageMeta, checkSupervisionTools bool) bool {
-	if !page.Partial {
-		return true
-	}
-	if !ownerResultPageIntegrityOK(page, meta) {
-		return false
-	}
-	return ownerResultItemsSafe(page.Items, checkSupervisionTools)
+	return ownerResultPageIntegrityOK(page, meta) && ownerResultItemsSafe(page.Items, checkSupervisionTools)
 }
 
 func ownerResultIncompleteItemSafe(it proto.Item, uses map[string]proto.Item, checkSupervisionTools bool) bool {

@@ -194,6 +194,34 @@ func seedDurableConversationSession(t *testing.T, f *fakeHub, st conversationHis
 }
 
 func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
+	check := func(t *testing.T, s *Service, todo Todo, in conclusionInput, partial, usable bool) {
+		t.Helper()
+		var page historyPage
+		meta := &historyPageMeta{}
+		if err := s.call(withHistoryPageMeta(t.Context(), meta), "server", DeviceSessionItems, map[string]any{
+			"session_id": todo.Origin, "turns": 8, "lazy_images": true,
+		}, &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Partial != partial || !partial && page.Fallback {
+			t.Fatalf("expected partial=%v, got partial=%v fallback=%v", partial, page.Partial, page.Fallback)
+		}
+		if got := ownerResultPageUsable(page, meta, true); got != usable {
+			t.Fatalf("ownerResultPageUsable=%v, want %v", got, usable)
+		}
+		page.Fallback, page.Partial = true, false
+		if ownerResultPageUsable(page, meta, true) {
+			t.Fatal("fallback must refuse even without Partial")
+		}
+		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), in)
+		if usable {
+			if err != nil || delivery == nil || delivery.notice == nil || !strings.Contains(string(delivery.notice.Body), investigationAnswer) || !delivery.current(s, todoNow(s, todo.ID)) {
+				t.Fatalf("safe payloads must allow delivery and its final guard: delivery=%+v err=%v", delivery, err)
+			}
+		} else if delivery != nil || !errors.Is(err, errOwnerResultNeedsReview) {
+			t.Fatalf("expected owner-result refusal, got delivery=%+v err=%v", delivery, err)
+		}
+	}
 	t.Run("truncated non-supervision tool_result in fresh durable window accepts during supervision", func(t *testing.T) {
 		st := newOwnerResultDurableStore()
 		s, f, todo, at := ownerDeliveryTask(t, st)
@@ -209,24 +237,11 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 		}
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 100, 0, 6, items)
 
-		// Verify wire compatibility: historyPage.Partial remains true for clients.
-		var rawPage historyPage
-		if err := s.call(t.Context(), "server", DeviceSessionItems, map[string]any{
-			"session_id": todo.Origin, "turns": 8, "lazy_images": true,
-		}, &rawPage); err != nil {
-			t.Fatal(err)
-		}
-		if !rawPage.Partial || rawPage.Fallback {
-			t.Fatalf("expected wire historyPage.Partial=true fallback=false, got partial=%v fallback=%v", rawPage.Partial, rawPage.Fallback)
-		}
-
-		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{Reason: investigationAnswer})
-		if err != nil || delivery == nil || delivery.notice == nil || !strings.Contains(string(delivery.notice.Body), investigationAnswer) {
-			t.Fatalf("truncated non-supervision tool_result must not block supervision reason/note closure: delivery=%+v err=%v", delivery, err)
-		}
-		if !delivery.current(s, todoNow(s, todo.ID)) {
-			t.Fatal("proven delivery did not pass final guard")
-		}
+		// Truncation does not imply missing coverage; the payload guard still runs.
+		check(t, s, todo, conclusionInput{Reason: investigationAnswer}, false, true)
+		items[2].Wake = true
+		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 101, 0, 6, items)
+		check(t, s, todo, conclusionInput{Reason: investigationAnswer}, false, false)
 	})
 
 	t.Run("truncated non-supervision tool_use, thinking, and lazy image accept during supervision", func(t *testing.T) {
@@ -245,13 +260,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 		}
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 100, 0, 6, items)
 
-		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{Note: investigationAnswer})
-		if err != nil || delivery == nil || delivery.notice == nil || !strings.Contains(string(delivery.notice.Body), investigationAnswer) {
-			t.Fatalf("safe truncated payloads must not block supervision closure: delivery=%+v err=%v", delivery, err)
-		}
-		if !delivery.current(s, todoNow(s, todo.ID)) {
-			t.Fatal("proven delivery did not pass final guard")
-		}
+		check(t, s, todo, conclusionInput{Note: investigationAnswer}, false, true)
 	})
 
 	t.Run("real coverage gap still refuses even when returned items are complete", func(t *testing.T) {
@@ -282,10 +291,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 		lastSeq := items[len(items)-1].Seq
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 100, 2, lastSeq, items)
 
-		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{Reason: investigationAnswer})
-		if delivery != nil || !errors.Is(err, errOwnerResultNeedsReview) {
-			t.Fatalf("real coverage gap must refuse: delivery=%+v err=%v", delivery, err)
-		}
+		check(t, s, todo, conclusionInput{Reason: investigationAnswer}, true, false)
 	})
 
 	t.Run("offline durable fallback still refuses", func(t *testing.T) {
@@ -304,10 +310,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 		f.down["server"] = true
 		f.mu.Unlock()
 
-		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{Reason: investigationAnswer})
-		if delivery != nil || !errors.Is(err, errOwnerResultNeedsReview) {
-			t.Fatalf("offline durable fallback must refuse: delivery=%+v err=%v", delivery, err)
-		}
+		check(t, s, todo, conclusionInput{Reason: investigationAnswer}, true, false)
 	})
 
 	t.Run("external node partial response still refuses", func(t *testing.T) {
@@ -398,10 +401,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 			items := tc.items(at, at.Add(time.Second))
 			seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 100, 0, items[len(items)-1].Seq, items)
 
-			delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{Reason: investigationAnswer})
-			if delivery != nil || !errors.Is(err, errOwnerResultNeedsReview) {
-				t.Fatalf("%s: expected owner-result refusal, got delivery=%+v err=%v", tc.name, delivery, err)
-			}
+			check(t, s, todo, conclusionInput{Reason: investigationAnswer}, false, false)
 		})
 	}
 }
