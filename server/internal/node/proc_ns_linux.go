@@ -13,14 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 )
 
-type pidNSState int
-
-const (
-	pidNSSame    pidNSState = iota // peer is confirmed in this node's own PID namespace
-	pidNSForeign                   // peer is confirmed in a different, inspectable PID namespace (ns != "")
-	pidNSUnknown                   // peer's PID namespace could not be determined (e.g. sibling namespace cred.Pid==0 or unreadable /proc/<peer>/ns/pid)
-)
-
 var (
 	selfPIDNSOnce  sync.Once
 	selfPIDNSValue string

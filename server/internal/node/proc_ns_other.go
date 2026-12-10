@@ -4,14 +4,6 @@ package node
 
 import "github.com/nwverse/persona/server/internal/herdr"
 
-type pidNSState int
-
-const (
-	pidNSSame pidNSState = iota
-	pidNSForeign
-	pidNSUnknown
-)
-
 func procInnerNSPID(int) int { return 0 }
 
 func procPIDNSOf(int) string { return "" }
