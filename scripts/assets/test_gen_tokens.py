@@ -510,6 +510,8 @@ class RepositoryTests(unittest.TestCase):
         for name in ("state", "layout", "expand"):
             kind, duration = re.search(rf'static let {name} = Animation\.(snappy|smooth)\(duration: ([0-9.]+)\)', motion).groups()
             expected[name] = {"duration": round(float(duration) * 1000), "bounce": bounce[kind]}
+        press_down = seconds(r'static let pressDown = Animation\.easeOut\(duration: ([0-9.]+)\)')[0]
+        expected["pressDown"] = {"duration": round(press_down * 1000), "curve": "easeOut"}
         for name, curve in (("reveal", "easeOut"), ("conceal", "easeIn")):
             self.assertIn(f"static let {name} = Animation.{curve}(duration: {name}Time)", motion)
             expected[name] = {"duration": round(seconds(rf'static let {name}Time = ([0-9.]+)\n')[0] * 1000), "curve": curve}

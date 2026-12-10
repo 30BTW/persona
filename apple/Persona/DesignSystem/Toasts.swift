@@ -199,9 +199,10 @@ struct ToastTimer: Equatable {
 /// its own that takes no touches but on its button (`ToastWindow`), so nothing under it ever misses a tap.
 struct ToastOverlay: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var tapToDismiss = true
-    /// The edge it slides in from and out to: the one it sits by.
-    var edge: Edge = .top
+    /// The edge it sits by and enters from.
+    var edge: VerticalEdge = .top
     /// Where the toast's button is (`ToastCapsule.onActionFrame`).
     var onActionFrame: ((CGRect) -> Void)?
     @AccessibilityFocusState private var focus: ToastFocus?
@@ -219,7 +220,7 @@ struct ToastOverlay: View {
                 ToastCapsule(toast: toast, dismiss: { dismiss(toast) },
                              onActionFrame: onActionFrame, focus: $focus)
                     .padding(.horizontal, Theme.Space.xl)
-                    .transition(.move(edge: edge).combined(with: .opacity))
+                    .transition(transition)
                     .onTapGesture { if tapToDismiss { dismiss(toast) } }
                     .accessibilityElement(children: toast.action == nil ? .combine : .contain)
                     .accessibilityIdentifier("toast")
@@ -248,11 +249,21 @@ struct ToastOverlay: View {
                     }
             }
         }
-        .animation(Theme.Motion.standard, value: model.toast)
+        .animation(motion, value: model.toast)
+    }
+
+    private var transition: AnyTransition {
+        let slide = AnyTransition.offset(y: edge == .top ? -Theme.Space.s : Theme.Space.s)
+        return .asymmetric(insertion: reduceMotion ? .identity : slide.combined(with: .opacity), removal: .opacity)
+    }
+
+    private var motion: Animation? {
+        if model.toast == nil { return Theme.Motion.conceal }
+        return reduceMotion ? nil : Theme.Motion.state
     }
 
     private func dismiss(_ toast: Toast) {
         guard model.toast?.id == toast.id else { return }
-        withAnimation(Theme.Motion.standard) { model.toast = nil }
+        model.toast = nil
     }
 }

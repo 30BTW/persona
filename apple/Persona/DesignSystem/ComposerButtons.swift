@@ -110,7 +110,7 @@ struct ComposerRoundButton: View {
     var symbol: String
     var label: String
     var id: String
-    /// Shrinks while pressed (Telegram's send); the others keep the plain button's press.
+    /// Shrinks while pressed (Telegram's send) when Reduce Motion is off.
     var pressScales = false
     var prominent = false
     /// The quieter grey circle with the ink's symbol (the dictation bar's cancel and stop), under the ink one.
@@ -152,7 +152,7 @@ struct ComposerRoundButton: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
         .shellScaled()
-        .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+        .transition(reduceMotion ? .opacity.animation(Theme.Motion.composerSwapFade) : .scale.combined(with: .opacity))
     }
 }
 

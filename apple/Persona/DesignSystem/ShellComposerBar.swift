@@ -699,11 +699,8 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     private var quoteTransition: AnyTransition { telegramMotion && !reduceMotion ? .composerAccessory : .opacity }
 
     private var swapMotion: Animation {
-        #if os(iOS)
-        reduceMotion ? Theme.Motion.state : Theme.Motion.composerSwap
-        #else
-        Theme.Motion.state
-        #endif
+        if reduceMotion { return Theme.Motion.composerSwapFade }
+        return telegramMotion ? Theme.Motion.composerSwap : Theme.Motion.state
     }
 
     /// Speech to text into the field (`ComposerMicButton`, shared with an agent's composer); on the iPhone it can also

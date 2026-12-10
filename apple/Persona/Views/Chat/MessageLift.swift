@@ -604,8 +604,8 @@ extension View {
 }
 
 extension View {
-    /// The chat page under `MessageLiftLayer`: blurred a little while a message is lifted over it. The radius goes to
-    /// zero rather than the modifier away, so the page keeps its identity (and its scroll position).
+    /// The chat page under `MessageLiftLayer`: blurred a little while a message is lifted and Reduce Motion is off.
+    /// Keeping the modifier at a zero radius preserves the page's identity and scroll position.
     func liftBlur(_ menu: MessageMenu?) -> some View { modifier(LiftBlur(menu: menu)) }
 
     /// `liftBlur` for the menu a page's chat hands its `MessageLiftHost`, read here rather than in the page's body: the
@@ -634,10 +634,11 @@ struct MessageLiftHostLayer: View {
 
 private struct LiftBlur: ViewModifier {
     var menu: MessageMenu?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         // Not opaque: the page's background is behind this view, not in it, and an opaque blur fills what is clear with black.
-        content.blur(radius: menu?.raised == true ? Theme.Lift.blur : 0)
+        content.blur(radius: !reduceMotion && menu?.raised == true ? Theme.Lift.blur : 0)
     }
 }
 
@@ -717,6 +718,7 @@ struct LiftLinesReader: ViewModifier {
 /// The dimmed chat, the lifted message and its bar, over the whole chat page while a message is pressed.
 struct MessageLiftLayer: View {
     var menu: MessageMenu
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if menu.raised {
@@ -731,7 +733,7 @@ struct MessageLiftLayer: View {
                 }
             }
             .ignoresSafeArea()
-            .transition(.opacity)
+            .transition(reduceMotion ? .opacity.animation(Theme.Motion.tabFade) : .opacity)
         }
     }
 }
@@ -843,7 +845,8 @@ private struct LiftedMessage: View {
                                  itemWidth: MessageActionBar.itemWidth(barWidth, count: count),
                                  starredAction: star, translate: lift.bar.translate)
                     .position(x: p.bar.midX, y: p.bar.midY)
-                    .transition(.scale(scale: 0.85, anchor: p.below ? .top : .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity.animation(Theme.Motion.tabFade)
+                                : .scale(scale: 0.85, anchor: p.below ? .top : .bottom).combined(with: .opacity))
             }
         }
         .accessibilityAddTraits(.isModal)

@@ -8,9 +8,6 @@
   "Persona\/DesignSystem\/Components.swift" : {
     "padding" : 3
   },
-  "Persona\/DesignSystem\/Styling.swift" : {
-    "animation" : 1
-  },
   "Persona\/DesignSystem\/ThemedIcon.swift" : {
     "rawSymbol" : 2
   },

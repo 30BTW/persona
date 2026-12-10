@@ -269,6 +269,7 @@ private struct DimWhenDisabled: ViewModifier {
 private struct SoftButtonStyle: ButtonStyle {
     var prominent: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -291,8 +292,9 @@ private struct SoftButtonStyle: ButtonStyle {
                         radius: configuration.isPressed ? 2 : 6, y: configuration.isPressed ? 1 : 3)
             }
             .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : configuration.isPressed ? Theme.Motion.pressDown : Theme.Motion.state,
+                       value: configuration.isPressed)
     }
 
     private func labelStyle(_ configuration: Configuration) -> AnyShapeStyle {

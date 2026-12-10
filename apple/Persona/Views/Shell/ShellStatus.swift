@@ -286,6 +286,7 @@ enum ToastWindowLayout {
 /// at the bottom of its column instead, above its search field; the link's pill stays at the top.
 private struct ToastWindowRoot: View {
     @Environment(\.dynamicTypeSize) private var systemTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: AppModel
     let notices: ShellNotices?
     /// The window it lies over (`ToastWindow.over`), where a page may ask for the toast at its bottom.
@@ -307,6 +308,8 @@ private struct ToastWindowRoot: View {
         let toast = model.toast?.id
         let dock = over().flatMap { ToastDock.shared.spot(over: $0) }?.fitted(in: area)
         let spot = place.place(toast, dock: dock)
+        // A new toast starts at its own dock. Only a visible toast follows a moving dock.
+        let followsDock = !reduceMotion && toast != nil && toast == place.toast
         VStack(spacing: Theme.Space.s) {
             if let phase = notices?.pill {
                 ShellLinkPill(phase: phase)
@@ -321,7 +324,7 @@ private struct ToastWindowRoot: View {
                 .padding(.bottom, spot.map { area.maxY - $0.bottom + Theme.Space.s } ?? Theme.Space.flush)
         }
             .animation(Theme.Motion.standard, value: notices?.pill)
-            .animation(Theme.Motion.standard, value: spot)
+            .animation(followsDock ? Theme.Motion.state : nil, value: spot)
             .padding(.top, ToastWindowLayout.topPadding(size: size, verticalBars: barEdge != nil))
             .readsVerticalBarEdge($barEdge)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

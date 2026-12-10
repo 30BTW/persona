@@ -954,6 +954,8 @@ nonisolated enum Theme {
 
     enum Motion {
         static let state = Animation.snappy(duration: 0.25)
+        /// A soft button compresses promptly on contact and releases with `state`.
+        static let pressDown = Animation.easeOut(duration: 0.08)
         static let layout = Animation.smooth(duration: 0.3)
         /// Opening and closing things (a work card, a menu, a section): a state change, 0.25 s (it was the system's
         /// default snappy, 0.5 s, which trailed behind the finger).
