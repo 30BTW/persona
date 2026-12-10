@@ -1,4 +1,6 @@
 {
+  "rendering": "図を描画しています…",
+  "retry": "再試行",
   "show_diagram": "図を表示",
   "show_source": "ソースを表示",
   "zoom": "拡大",

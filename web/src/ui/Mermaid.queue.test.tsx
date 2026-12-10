@@ -6,11 +6,18 @@ import { cachedMermaid, renderMermaid } from "../lib/mermaid";
 import { MermaidBlock } from "./Mermaid";
 
 const engine = vi.hoisted(() => ({
-  initialize: vi.fn(),
   parse: vi.fn(async (_code: string) => {}),
   render: vi.fn(async (_id: string, code: string) => ({ svg: `<svg><title>${code}</title></svg>` })),
 }));
-vi.mock("mermaid", () => ({ default: engine }));
+vi.mock("../lib/mermaid-frame", () => ({
+  openMermaidFrame: () => ({
+    ready: Promise.resolve(async (id: string, code: string) => {
+      await engine.parse(code);
+      return (await engine.render(id, code)).svg;
+    }),
+    dispose: vi.fn(),
+  }),
+}));
 
 it("skips an unmounted queued diagram and still draws for the remaining callers", async () => {
   vi.useFakeTimers();

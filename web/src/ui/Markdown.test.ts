@@ -243,7 +243,8 @@ describe("Mermaid blocks", () => {
   it("errors read in Chinese with the line, Mermaid's text kept", async () => {
     const { mermaidProblem } = await import("../lib/mermaid");
     const raw = "Parse error on line 3:\nflowchart TD A -->\n--------------^\nExpecting 'NODE', got 'EOF'";
-    expect(mermaidProblem(new Error(raw))).toEqual({ summary: "图表存在语法错误（第 3 行）", detail: raw });
+    const error = Object.assign(new Error(raw), { name: "MermaidSyntaxError" });
+    expect(mermaidProblem(error)).toEqual({ summary: "图表存在语法错误（第 3 行）", detail: raw, retryable: false });
     expect(mermaidProblem(new Error("No diagram type detected")).summary).toBe("无法渲染此图表");
   });
 });

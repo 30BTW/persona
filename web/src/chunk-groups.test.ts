@@ -63,6 +63,31 @@ describe("chunk groups", () => {
     expect(groups.has("views/settings-form")).toBe(false);
   });
 
+  it("coalesces only deferred Mermaid internals without grouping the API facade or diagram types", () => {
+    const mermaid = "/node_modules/mermaid/dist/mermaid.core.mjs";
+    const core = "/node_modules/mermaid/dist/chunks/core.mjs";
+    const idleShared = "/node_modules/mermaid/dist/chunks/idle-shared.mjs";
+    const flow = "/node_modules/mermaid/dist/chunks/flowDiagram.mjs";
+    const extended = {
+      ...edges,
+      "views/Palette": [...edges["views/Palette"], idleShared],
+      [mermaid]: [core, idleShared, "lib/vendor"],
+      [core]: [],
+      [idleShared]: [],
+      [flow]: [core],
+      "lib/vendor": [],
+    };
+    const extendedGraph: ModuleGraph = {
+      getModuleInfo: (id) => id in extended ? { importedIds: extended[id as keyof typeof extended] } : null,
+    };
+    const groups = groupOf({ ...plan, mermaid }, extendedGraph);
+    expect(groups.get(core)).toBe("mermaid-runtime");
+    expect(groups.get(idleShared)).toBe("idle-0");
+    expect(groups.has(mermaid)).toBe(false);
+    expect(groups.has(flow)).toBe(false);
+    expect(groups.has("lib/vendor")).toBe(false);
+  });
+
   it("keep the modules-standalone chunk as it was", () => {
     expect(groupOf(plan, graph).get("modules/standalone")).toBe("modules-standalone");
   });

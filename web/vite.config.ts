@@ -346,9 +346,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
     rolldownOptions: {
       // The service worker (src/sw.ts) is its own entry at a fixed /sw.js: its scope is the folder it's served from.
-      input: { main: "index.html", admin: "admin/index.html", sw: "src/sw.ts", fonts: "src/ui/font-startup.ts" },
+      input: { main: "index.html", admin: "admin/index.html", sw: "src/sw.ts", fonts: "src/ui/font-startup.ts", "mermaid-frame": "src/lib/mermaid-render-frame.ts" },
       output: {
-        entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : chunk.name === "admin" ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
+        entryFileNames: (chunk) => {
+          if (chunk.name === "sw" || chunk.name === "mermaid-frame") return "[name].js";
+          return chunk.name === "admin" ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js";
+        },
         chunkFileNames: (chunk) => {
           const tier = /^\0i18n-catalog:(client-early|client-rest):/.exec(chunk.facadeModuleId ?? "")?.[1];
           if (tier) return `assets/${tier}-[hash].js`;
@@ -370,6 +373,7 @@ export default defineConfig({
           app: [src("ui/extension-theme-provider.tsx"), src("App.tsx")],
           idle: IDLE_PAGES,
           standalone: STANDALONE_CHUNK,
+          mermaid: normalizePath(fileURLToPath(import.meta.resolve("mermaid"))),
         }),
         assetFileNames: (asset) => ((asset.names ?? []).some((n) => n.startsWith("admin")) ? "admin/assets/[name]-[hash][extname]" : "assets/[name]-[hash][extname]"),
       },

@@ -34,6 +34,10 @@ describe("service worker routes", () => {
     expect(at("/settings?tab=advanced&shell=builtin", "navigate")).toBe("pass");
   });
 
+  it("keeps the diagram renderer from replacing or falling back to the app shell", () => {
+    expect(at("/mermaid-frame.js", "cors")).toBe("pass");
+  });
+
   it("passes safe UI navigations through even on deep links and after a shell reset", () => {
     expect(at("/?safe_ui=1", "navigate")).toBe("pass");
     expect(at("/kb/team%2Fmeeting?tab=details&safe_ui=1", "navigate")).toBe("pass");

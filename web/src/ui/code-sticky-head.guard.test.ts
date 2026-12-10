@@ -41,7 +41,7 @@ describe("hand-written code bars share the sticky-head contract (#25169)", () =>
     expect(src).toContain("[@media(hover:none)]:opacity-100");
     // the sticky anchor is the first child, before the source <pre>, so sticky travel starts at the block top
     const anchorAt = src.indexOf('data-mermaid-source-head=""');
-    const preAt = src.indexOf("<pre className={cx(!svg && !error");
+    const preAt = src.indexOf('<pre className={cx(pending && "opacity-60")}');
     expect(anchorAt).toBeGreaterThan(0);
     expect(preAt).toBeGreaterThan(anchorAt);
   });

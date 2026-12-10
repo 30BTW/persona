@@ -6,7 +6,8 @@
 //   skipping the modules the service worker loads and those already assigned to `modules-standalone`.
 // - `app-first`: what App (and its theme provider) loads at start beyond what an entry has already loaded;
 // - one chunk per page loaded at idle (lazyPage(…, { idle: true })) for what it loads beyond those;
-// - `modules-standalone`, as before (vite.config.ts STANDALONE_CHUNK).
+// - `modules-standalone`, as before (vite.config.ts STANDALONE_CHUNK);
+// - `mermaid-runtime`: the Mermaid package's static internals, fetched only when drawing a diagram.
 // Each group takes only its assigned modules (includeDependenciesRecursively: false). App and idle groups stop at
 // dependencies already loaded during earlier startup stages.
 // The plan names its roots as the bundler's module ids, which use forward slashes on every platform. A root the graph
@@ -48,10 +49,12 @@ export interface ChunkPlan {
   idle: ReadonlySet<string>;
   /** The modules-standalone chunk's modules. */
   standalone: ReadonlySet<string>;
+  /** The lazy Mermaid package entry. Its dynamically imported diagram types stay independent. */
+  mermaid?: string;
 }
 
 /** Each module's group under `plan` in one graph: "entry-shared", "entry-first", "app-first", "idle-<n>",
- *  "modules-standalone" or none. Throws when one of the plan's roots is not a module of the graph. */
+ *  "modules-standalone", "mermaid-runtime" or none. Throws when one of the plan's roots is not a module of the graph. */
 export function groupOf(plan: ChunkPlan, graph: ModuleGraph): Map<string, string> {
   const entryIds = Object.values(plan.entries);
   const missing = [...entryIds, ...plan.app, ...plan.idle, ...plan.standalone].filter((id) => !graph.getModuleInfo(id));
@@ -74,6 +77,15 @@ export function groupOf(plan: ChunkPlan, graph: ModuleGraph): Map<string, string
   [...plan.idle].sort().forEach((root, i) => {
     for (const id of closure(graph, [root], before)) if (!out.has(id)) out.set(id, `idle-${i}`);
   });
+
+  const mermaid = plan.mermaid;
+  if (mermaid) {
+    const packageDir = mermaid.slice(0, mermaid.lastIndexOf("/") + 1);
+    // Keep the package entry and Vite's lazy import facade separate. Skip dependencies shared with startup and idle.
+    for (const id of closure(graph, [mermaid], before)) {
+      if (id !== mermaid && id.startsWith(packageDir) && !out.has(id)) out.set(id, "mermaid-runtime");
+    }
+  }
   return out;
 }
 
