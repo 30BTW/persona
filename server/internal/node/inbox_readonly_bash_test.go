@@ -1611,3 +1611,125 @@ func TestInboxReadOnlyBashJQEnvFilterFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
+	needsLarkGate(t)
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanRepo := filepath.Join(f.home, "clean_git_inspect_repo")
+	if err := os.MkdirAll(cleanRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		// git tag read-only listing forms
+		{"git tag bare", "git tag"},
+		{"git tag sort without -l", "git tag --sort=-v:refname"},
+		{"git tag format without -l", "git tag --format='%(refname:short)'"},
+		{"git tag -n", "git tag -n"},
+		{"git tag -n5 with pattern", "git tag -n5 'v1.*'"},
+		{"git tag --merged", "git tag --merged"},
+		{"git tag --merged main", "git tag --merged main"},
+		{"git tag --no-merged main", "git tag --no-merged main"},
+		{"git tag --contains default HEAD", "git tag --contains"},
+		{"git tag --contains HEAD", "git tag --contains HEAD"},
+		{"git tag --no-contains HEAD", "git tag --no-contains HEAD"},
+		{"git tag --points-at HEAD", "git tag --points-at HEAD"},
+		{"git tag -l -- pattern", "git tag -l -- v1.0"},
+		// git branch read-only listing filters
+		{"git branch --merged main", "git branch --merged main"},
+		{"git branch --no-merged origin/main", "git branch --no-merged origin/main"},
+		{"git branch --contains default HEAD", "git branch --contains"},
+		{"git branch --contains HEAD with pattern", "git branch --contains HEAD 'feat/*'"},
+		{"git branch --points-at HEAD", "git branch --points-at HEAD"},
+		{"git branch --sort", "git branch --sort=-committerdate"},
+		{"git branch -l -- pattern", "git branch -l -- feat"},
+		// git worktree / stash / reflog / cherry read-only subcommands
+		{"git worktree list", "git worktree list"},
+		{"git worktree list porcelain", "git worktree list --porcelain -z"},
+		{"git worktree list verbose", "git worktree list -v"},
+		{"git stash list", "git stash list"},
+		{"git stash list -n 5", "git stash list --oneline -n 5"},
+		{"git stash show", "git stash show"},
+		{"git stash show -p --stat", "git stash show -p --stat"},
+		{"git stash show ref", "git stash show 'stash@{0}'"},
+		{"git stash show include-untracked", "git stash show --include-untracked --stat"},
+		{"git reflog bare", "git reflog"},
+		{"git reflog -n 5", "git reflog -n 5"},
+		{"git reflog show HEAD", "git reflog show HEAD"},
+		{"git reflog list", "git reflog list"},
+		{"git reflog exists HEAD", "git reflog exists HEAD"},
+		{"git cherry bare", "git cherry"},
+		{"git cherry -v origin/main", "git cherry -v origin/main"},
+		{"git cherry abbrev", "git cherry --abbrev=7 origin/main HEAD"},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			before := len(f.fh.interactions())
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec != "allow" {
+				t.Fatalf("read-only git cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
+			}
+			if len(f.fh.interactions()) != before {
+				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name string
+		cmd  string
+	}{
+		// Tag/branch creation & mutation still blocked
+		{"git tag create", "git tag v1.0"},
+		{"git tag create after --", "git tag -- v1.0"},
+		{"git tag sort with positional", "git tag --sort=-v:refname v1.0"},
+		{"git tag delete with --merged", "git tag --merged -d v1.0"},
+		{"git tag annotate", "git tag -a v1.0 -m release"},
+		{"git branch create", "git branch new-branch"},
+		{"git branch create after --", "git branch -- new-branch"},
+		{"git branch sort with positional", "git branch --sort=-committerdate new-branch"},
+		{"git branch delete with --contains", "git branch --contains -D main"},
+		// Mutating worktree / stash / reflog / cherry / credential operands still blocked
+		{"git worktree bare", "git worktree"},
+		{"git worktree add", "git worktree add ../wt main"},
+		{"git worktree remove", "git worktree remove ../wt"},
+		{"git worktree prune", "git worktree prune"},
+		{"git stash bare", "git stash"},
+		{"git stash push", "git stash push"},
+		{"git stash pop", "git stash pop"},
+		{"git stash apply", "git stash apply"},
+		{"git stash drop", "git stash drop"},
+		{"git stash clear", "git stash clear"},
+		{"git stash show --output", "git stash show --output=/tmp/out"},
+		{"git stash show credential path", "git stash show -- .env"},
+		{"git reflog expire", "git reflog expire --expire=now --all"},
+		{"git reflog delete", "git reflog delete 'HEAD@{0}'"},
+		{"git reflog drop", "git reflog drop main"},
+		{"git reflog write", "git reflog write HEAD abc def msg"},
+		{"git reflog exists credential", "git reflog exists .env"},
+		{"git reflog list extra arg", "git reflog list HEAD"},
+		{"git cherry unknown flag", "git cherry --unknown origin/main"},
+		{"git cherry credential operand", "git cherry .env"},
+		// git remote stays excluded in inbox sessions (could expose credentials in remote URLs)
+		{"git remote -v stays blocked", "git remote -v"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("unsafe git cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+}
