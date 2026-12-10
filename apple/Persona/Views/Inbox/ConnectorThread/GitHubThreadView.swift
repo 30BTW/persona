@@ -354,7 +354,7 @@ struct GitHubCommentCard: View {
         }
         if !words.isEmpty {
             Button {
-                UIPasteboard.general.string = words
+                RichClipboard.copyMarkdown(words)
                 Haptics.success()
             } label: { Label("Copy [Readiness Views d37380]", systemImage: Theme.Icon.copy) }
         }

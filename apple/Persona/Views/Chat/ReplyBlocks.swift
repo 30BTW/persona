@@ -229,10 +229,10 @@ struct ReplyQuote: View {
 
 /// Copying code from a reply: a code block's Copy, a tap on inline code (`CodeCopyURL`, the chat's `openURL`).
 enum CodeCopy {
-    @MainActor static func copy(_ code: String, said: String) {
+    @MainActor static func copy(_ code: String, said: String, to pasteboard: UIPasteboard = .general) {
         var code = code
         while code.hasSuffix("\n") { code.removeLast() }
-        UIPasteboard.general.string = code
+        pasteboard.string = code
         Haptics.success()
         AppModel.shared.toast = Toast(said, style: .success)
     }

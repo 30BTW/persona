@@ -6713,7 +6713,7 @@ struct ChatView: View {
         Task {
             do {
                 let messages = try await ChatExportRenderer.messages(pieces)
-                UIPasteboard.general.string = ExportText.copy(messages)
+                ExportText.copyToClipboard(messages)
                 Haptics.success()
                 model.toast = Toast(String(localized: "Copied [Selected Messages]"), style: .success)
                 withAnimation(Theme.Motion.standard) { pick.end() }

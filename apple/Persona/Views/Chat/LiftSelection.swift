@@ -258,7 +258,10 @@ private struct LiftTextView: UIViewRepresentable {
         }
         v.ended = { menu.endSelection() }
         v.copyWords = { picked in
-            menu.copy(picked)
+            switch words {
+            case .plain: menu.copy(ReplyText.copyText(picked), asMarkdown: false)
+            case .reply: menu.copySelection(picked)
+            }
             menu.close()
         }
         v.begin(select)
@@ -323,7 +326,7 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
     private var picked = false
     var quote: ((String) -> Void)?
     var ended: () -> Void = {}
-    var copyWords: ((String) -> Void)?
+    var copyWords: ((NSAttributedString) -> Void)?
     /// A finger on the words (in the window), where it went down, the selection then, and which end of it the finger
     /// drags: the handle it went down on, or the end a change of the selection moved (a press's, word by word); held at
     /// an edge it scrolls on (`edgeTick`).
@@ -934,7 +937,7 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
     /// The words as the chat shows them; a table in it as its Markdown.
     override func copy(_ sender: Any?) {
         guard selectedRange.length > 0, let copyWords else { return super.copy(sender) }
-        copyWords(ReplyText.copyText(attributedText.attributedSubstring(from: selectedRange)))
+        copyWords(attributedText.attributedSubstring(from: selectedRange))
     }
 }
 
@@ -1014,6 +1017,8 @@ extension NSAttributedString.Key {
     nonisolated static let replyBlock = NSAttributedString.Key("PersonaReplyBlock")
     /// What a picture in the words copies as (a table's Markdown).
     nonisolated static let replySource = NSAttributedString.Key("PersonaReplySource")
+    /// Destination for clipboard export. Links do not handle taps in the text selection overlay.
+    nonisolated static let replyLink = NSAttributedString.Key("PersonaReplyLink")
     /// Which part of an answer drawn in parts a line of its words is in (`AnswerParts.Part`), 0 for one drawn whole.
     nonisolated static let replyPart = NSAttributedString.Key("PersonaReplyPart")
 }
@@ -1267,6 +1272,29 @@ enum ReplyText {
             out += (value as? String) ?? (part.string as NSString).substring(with: range)
         }
         return out
+    }
+
+    /// The selected words with their fonts and paragraph styles, without the overlay's attachments or gaps.
+    static func richCopy(_ part: NSAttributedString) -> NSAttributedString? {
+        let range = NSRange(location: 0, length: part.length)
+        let text = part.string as NSString
+        var hasProse = false
+        part.enumerateAttribute(.replyBlock, in: range) { value, span, stop in
+            if (value as? ReplyBlock)?.kind != .code, text.substring(with: span).contains(where: { !$0.isWhitespace }) {
+                hasProse = true
+                stop.pointee = true
+            }
+        }
+        guard hasProse else { return nil }
+        let copy = NSMutableAttributedString(attributedString: part)
+        part.enumerateAttribute(.replyLink, in: range) { value, span, _ in
+            if let link = value as? URL { copy.addAttribute(.link, value: link, range: span) }
+        }
+        part.enumerateAttribute(.replySource, in: range, options: .reverse) { value, span, _ in
+            if let source = value as? String { copy.replaceCharacters(in: span, with: source) }
+        }
+        copy.removeAttribute(.attachment, range: NSRange(location: 0, length: copy.length))
+        return copy
     }
 
     /// A block's spacing: above and below it (the larger of two neighbours' wins, as in MarkdownUI), and inside its
@@ -1646,6 +1674,7 @@ enum ReplyText {
                         : (line.block == nil ? [.font: tiny] : [.font: look.body]))
                     attrs[.attachment] = nil // a table's line break is not more of its picture
                     attrs[.replySource] = nil
+                    attrs[.replyLink] = nil
                     text.append(NSAttributedString(string: "\n", attributes: attrs))
                 }
                 let style = line.block == nil ? none : line.style
@@ -1709,7 +1738,10 @@ enum ReplyText {
                     f = UIFont(descriptor: d, size: 0)
                 }
                 if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-                if run.link != nil { attrs[.foregroundColor] = look.link } // not followed: a tap here is about the selection
+                if let link = run.link {
+                    attrs[.foregroundColor] = look.link
+                    attrs[.replyLink] = link
+                }
                 attrs[.font] = f
                 out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attrs))
             }

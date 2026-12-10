@@ -524,7 +524,22 @@ enum PickQuestions {
 /// The picked messages as plain text (Copy): who wrote each, then its words, a blank line between them.
 nonisolated enum ExportText {
     static func copy(_ messages: [ExportMessage]) -> String {
-        messages.map { m in String(localized: "\(m.author): [Copied Messages]") + "\n" + m.text }.joined(separator: "\n\n")
+        messages.map { authorLine($0.author) + "\n" + $0.text }.joined(separator: "\n\n")
+    }
+
+    @MainActor static func copyToClipboard(_ messages: [ExportMessage], to board: UIPasteboard = .general) {
+        let html = messages.map { message in
+            let author = RichClipboard.escapeHTML(authorLine(message.author))
+            let body = message.isUser
+                ? "<p>" + RichClipboard.escapeHTML(message.text).replacingOccurrences(of: "\n", with: "<br>") + "</p>"
+                : RichClipboard.markdownHTML(message.text)
+            return "<p><strong>\(author)</strong></p>" + body
+        }.joined()
+        RichClipboard.copy(copy(messages), html: html, to: board)
+    }
+
+    private static func authorLine(_ author: String) -> String {
+        String(localized: "\(author): [Copied Messages]")
     }
 }
 

@@ -84,8 +84,21 @@ final class MessageMenu {
     @ObservationIgnored private var copyToastTask: Task<Void, Never>?
     #endif
 
-    func copy(_ text: String, to pasteboard: UIPasteboard = .general) {
-        pasteboard.string = text
+    func copy(_ text: String, asMarkdown: Bool = true, to pasteboard: UIPasteboard = .general) {
+        if asMarkdown {
+            RichClipboard.copyMarkdown(text, to: pasteboard)
+        } else {
+            pasteboard.string = text
+        }
+        confirmCopy()
+    }
+
+    func copySelection(_ selection: NSAttributedString, to pasteboard: UIPasteboard = .general) {
+        RichClipboard.copy(ReplyText.copyText(selection), formatted: ReplyText.richCopy(selection), to: pasteboard)
+        confirmCopy()
+    }
+
+    private func confirmCopy() {
         Haptics.success()
         #if os(iOS)
         let toast = Toast(String(localized: "Copied to clipboard"), style: .success, duration: .milliseconds(1_200))
@@ -492,7 +505,7 @@ private struct MessageActionBarHost: ViewModifier {
                 .zIndex(menu.selected == id ? 1 : 0)
         } else {
             content.contextMenu {
-                CopyButton(text: text)
+                CopyButton(text: text, asMarkdown: !isUser)
                 if let delete {
                     Button(role: .destructive, action: delete.run) { Label(delete.title, systemImage: Theme.Icon.delete) }
                 }
@@ -664,7 +677,7 @@ struct MessageActionBar: View {
     private var items: [Item] {
         var all = [Item(title: String(localized: "Copy [Message Menu 63d90d]"), symbol: Theme.Icon.copy) {
             // A reply copies what shows: its translation while one does (#20662).
-            menu.copy(isUser ? text : ReplyTranslations.shared.copied(text: text))
+            menu.copy(isUser ? text : ReplyTranslations.shared.copied(text: text), asMarkdown: !isUser)
         }]
         // "Select Text", not "Select": next to Copy a bare Select reads as picking messages (WeChat's multi-select); the
         // Japanese name keeps "text" too (#5019). It selects all of the lifted message's words where they are

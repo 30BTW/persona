@@ -102,7 +102,7 @@ struct AgentSentText: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
-                UIPasteboard.general.string = text
+                RichClipboard.copyMarkdown(text)
                 Haptics.success()
                 copied = true
                 AccessibilityNotification.Announcement(String(localized: "Copied [V N C Pi P Diagnostics 8f6f8d]")).post()

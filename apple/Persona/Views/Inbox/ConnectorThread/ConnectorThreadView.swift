@@ -227,6 +227,9 @@ struct ConnectorThreadRow: View {
 
     private var media: ThreadMedia? { m.media?.first }
     private var words: String { m.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    private var richText: ThreadRichText? {
+        ThreadRichText.of(words, markdown: m.format == "markdown", larkCard: connector == "larkcli", image: String(localized: "[Image]"))
+    }
     private var stamp: String { ThreadLayout.stamp(m) }
 
     /// A picture, sticker or video that ends the message with no words after it: the time goes on it.
@@ -256,7 +259,7 @@ struct ConnectorThreadRow: View {
                         }
                 }
                 if !words.isEmpty {
-                    if let rich = ThreadRichText.of(words, markdown: m.format == "markdown", larkCard: connector == "larkcli", image: String(localized: "[Image]")) {
+                    if let rich = richText {
                         ThreadRichTextView(text: rich, stamp: stamp)
                     } else {
                         StampedText(text: words, stamp: stamp)
@@ -277,7 +280,13 @@ struct ConnectorThreadRow: View {
         }
         if !m.summary.isEmpty {
             Button {
-                UIPasteboard.general.string = m.text?.isEmpty == false ? m.text : m.summary
+                let text = m.text?.isEmpty == false ? m.text ?? m.summary : m.summary
+                if let rich = richText {
+                    let heading = rich.cardTitle.flatMap { $0.isEmpty ? nil : "<h3>\(RichClipboard.escapeHTML($0))</h3>" } ?? ""
+                    RichClipboard.copy(text, html: heading + RichClipboard.markdownHTML(rich.body))
+                } else {
+                    UIPasteboard.general.string = text
+                }
                 Haptics.success()
             } label: { Label("Copy [Readiness Views d37380]", systemImage: Theme.Icon.copy) }
         }

@@ -1157,8 +1157,16 @@ private struct QuietMarkdown: ViewModifier {
 
 struct CopyButton: View {
     var text: String
+    var asMarkdown = false
     var body: some View {
-        Button { UIPasteboard.general.string = text; Haptics.success() } label: { Label("Copy [Readiness Views d37380]", systemImage: Theme.Icon.copy) }
+        Button {
+            if asMarkdown {
+                RichClipboard.copyMarkdown(text)
+            } else {
+                UIPasteboard.general.string = text
+            }
+            Haptics.success()
+        } label: { Label("Copy [Readiness Views d37380]", systemImage: Theme.Icon.copy) }
         ShareLink(item: text) { Label("Share", systemImage: Theme.Icon.share) }
     }
 }
@@ -1576,7 +1584,7 @@ struct RecapCard: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contextMenu { CopyButton(text: newest.text ?? "") }
+        .contextMenu { CopyButton(text: newest.text ?? "", asMarkdown: true) }
         .accessibilityLabel(items.count > 1 ? String(localized: "\(items.count) recaps while you were away, tap to view") : String(localized: "Recap while you were away, tap to view"))
         .sheet(isPresented: $open) { RecapDrawer(items: items) }
         #if DEBUG
@@ -1624,7 +1632,7 @@ struct RecapStrip: View {
             .contentShape(.rect(cornerRadius: Theme.Radius.card))
         }
         .buttonStyle(.plain)
-        .contextMenu { CopyButton(text: item.text ?? "") }
+        .contextMenu { CopyButton(text: item.text ?? "", asMarkdown: true) }
         .accessibilityLabel(String(localized: "Recap while you were away: \(recap). Tap to close"))
         .accessibilityIdentifier("chat.recapStrip")
     }

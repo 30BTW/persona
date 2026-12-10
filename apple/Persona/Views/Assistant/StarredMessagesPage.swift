@@ -129,7 +129,7 @@ private struct StarredMessageRow: View {
             .accessibilityIdentifier("starred-open-original")
         }
         Button {
-            UIPasteboard.general.string = star.text
+            RichClipboard.copyMarkdown(star.text)
             model.toast = Toast(String(localized: "Copied [Selected Messages]"), style: .success)
         } label: { Text("Copy").lineLimit(1) }
         .accessibilityIdentifier("starred-copy")

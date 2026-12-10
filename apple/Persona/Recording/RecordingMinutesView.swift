@@ -586,7 +586,7 @@ struct RecordingMinutesActions: View {
     }
 
     private func copy() {
-        UIPasteboard.general.string = text
+        RichClipboard.copyMarkdown(text)
         Haptics.success()
         AppModel.shared.toast = Toast(String(localized: "Minutes copied"), style: .success)
     }
