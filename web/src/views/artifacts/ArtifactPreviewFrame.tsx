@@ -72,7 +72,7 @@ export function ArtifactPreviewFrame({
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== expectedOrigin) return;
       const frameWin = iframeRef.current?.contentWindow;
-      if (frameWin && e.source && e.source !== frameWin) return;
+      if (!frameWin || e.source !== frameWin) return;
       if (e.data && typeof e.data === "object" && (e.data as { type?: unknown }).type === ARTIFACT_PREVIEW_READY_EVENT) {
         clearGraceTimer();
         setStatusNow("ready");

@@ -121,4 +121,55 @@ describe("ArtifactPreviewFrame", () => {
     expect(host.querySelector('[data-preview-error]')).toBeNull();
     expect(host.querySelector('iframe[data-artifact-preview-frame]')).not.toBeNull();
   });
+
+  it("ignores ready messages with a null source or from a sibling frame while in error state (#28320)", () => {
+    act(() => {
+      root.render(
+        <ArtifactPreviewFrame
+          previewUrl="https://pages.example.com/p/tok_isolated/"
+          title="Isolated Preview"
+          allowDownloads={false}
+        />,
+      );
+    });
+
+    const iframe = host.querySelector<HTMLIFrameElement>('iframe[data-artifact-preview-frame]')!;
+    expect(iframe).not.toBeNull();
+
+    // A null-source message on the publishing origin must not satisfy the handshake.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://pages.example.com",
+          data: { type: ARTIFACT_PREVIEW_READY_EVENT },
+          source: null,
+        }),
+      );
+      iframe.dispatchEvent(new Event("load"));
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(host.querySelector('[data-preview-error]')).not.toBeNull();
+    expect(host.querySelector('iframe[data-artifact-preview-frame]')).toBeNull();
+
+    // While unmounted in error state, another frame on the shared publishing origin must not dismiss the error fallback.
+    const sibling = document.createElement("iframe");
+    document.body.append(sibling);
+    try {
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "https://pages.example.com",
+            data: { type: ARTIFACT_PREVIEW_READY_EVENT },
+            source: sibling.contentWindow,
+          }),
+        );
+      });
+    } finally {
+      sibling.remove();
+    }
+
+    expect(host.querySelector('[data-preview-error]')).not.toBeNull();
+    expect(host.querySelector('iframe[data-artifact-preview-frame]')).toBeNull();
+  });
 });
