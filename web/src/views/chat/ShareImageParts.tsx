@@ -183,16 +183,13 @@ export function ShareBrandFooter({
 
   return (
     <div className="share-card-footer layout-left" data-export-brand-footer data-footer-layout="left">
-      <div className="share-footer-left-stack">
+      <div className="share-footer-left-row min-w-0 flex-1">
         {brandIcon}
-        <div className="share-footer-left-lines">
-          <div className="share-footer-primary-line">
-            <span>Persona</span>
-          </div>
-          <div className="share-footer-sub-line">{subText}</div>
-        </div>
+        <span className="share-footer-left-brand shrink-0">Persona</span>
+        <span className="share-footer-left-sep shrink-0" aria-hidden="true">·</span>
+        <span className="share-footer-left-note min-w-0 truncate">{subText}</span>
       </div>
-      {page && <span className="share-page-tag">{page}</span>}
+      {page && <span className="share-page-tag shrink-0">{page}</span>}
     </div>
   );
 }

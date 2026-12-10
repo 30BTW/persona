@@ -21,6 +21,7 @@ import {
 } from "./ExportImage";
 import { loadSharePrefs, saveSharePrefs, SHARE_IMAGE_PREFS_KEY } from "./share-image-prefs";
 import { openShareImage, openShareMessage, openShareSelection } from "./share-image";
+import { REPO_URL_TEXT, ShareBrandFooter } from "./ShareImageParts";
 
 const toBlobMock = vi.hoisted(() => vi.fn());
 const getFontEmbedCSSMock = vi.hoisted(() => vi.fn());
@@ -218,8 +219,16 @@ describe("Share-Image Studio UI (#26357)", () => {
 
     const footer = sheet.querySelector<HTMLElement>("[data-export-brand-footer]")!;
     expect(footer.dataset.footerLayout).toBe("left");
-    expect(footer.textContent).toContain("Persona");
-    expect(footer.textContent).toContain("github.com/nwverse/persona");
+    expect(footer.querySelector(".share-footer-left-lines")).toBeNull();
+    const leftRow = footer.querySelector<HTMLElement>(".share-footer-left-row")!;
+    expect(leftRow).not.toBeNull();
+    expect(leftRow.classList.contains("min-w-0")).toBe(true);
+    expect(leftRow.classList.contains("flex-1")).toBe(true);
+    expect(leftRow.querySelector(".share-footer-left-brand")?.textContent).toBe("Persona");
+    expect(leftRow.querySelector(".share-footer-left-sep")?.textContent).toBe("·");
+    const leftNote = leftRow.querySelector<HTMLElement>(".share-footer-left-note")!;
+    expect(leftNote.textContent).toBe(REPO_URL_TEXT);
+    expect(leftNote.classList.contains("truncate")).toBe(true);
     expect(footer.textContent).not.toContain("· Asuna");
     const icon = footer.querySelector<HTMLImageElement>("[data-export-brand-icon]")!;
     expect(icon.dataset.exportBrandIcon).toBe("light");
@@ -251,6 +260,69 @@ describe("Share-Image Studio UI (#26357)", () => {
     expect(sheet.querySelector("[data-export-brand-footer]")?.getAttribute("data-footer-layout")).toBe("center");
     act(() => document.querySelector<HTMLButtonElement>('[data-fl="split"]')!.click());
     expect(sheet.querySelector("[data-export-brand-footer]")?.getAttribute("data-footer-layout")).toBe("split");
+  });
+
+  it("renders bottom-left brand footer as a single compact row with truncated long note and right-aligned pagination badge (#28227)", () => {
+    const longNote = "Weekly architecture review digest — shared with design and engineering teams across every workspace";
+    act(() => {
+      root.render(
+        <ShareBrandFooter
+          dark={false}
+          layout="left"
+          note={longNote}
+          page="1 / 3"
+        />,
+      );
+    });
+
+    const footer = host.querySelector<HTMLElement>('[data-export-brand-footer][data-footer-layout="left"]')!;
+    expect(footer).not.toBeNull();
+    expect(footer.querySelector(".share-footer-left-lines, .share-footer-primary-line, .share-footer-sub-line")).toBeNull();
+
+    const row = footer.querySelector<HTMLElement>(".share-footer-left-row")!;
+    expect(row).not.toBeNull();
+    expect(row.classList.contains("min-w-0")).toBe(true);
+    expect(row.classList.contains("flex-1")).toBe(true);
+
+    const icon = row.querySelector<HTMLImageElement>("[data-export-brand-icon]")!;
+    expect(icon.dataset.exportBrandIcon).toBe("light");
+    expect(icon.classList.contains("shrink-0")).toBe(true);
+
+    const brand = row.querySelector<HTMLElement>(".share-footer-left-brand")!;
+    expect(brand.textContent).toBe("Persona");
+    expect(brand.classList.contains("shrink-0")).toBe(true);
+
+    const sep = row.querySelector<HTMLElement>(".share-footer-left-sep")!;
+    expect(sep.textContent).toBe("·");
+    expect(sep.getAttribute("aria-hidden")).toBe("true");
+    expect(sep.classList.contains("shrink-0")).toBe(true);
+
+    const noteEl = row.querySelector<HTMLElement>(".share-footer-left-note")!;
+    expect(noteEl.textContent).toBe(longNote);
+    expect(noteEl.classList.contains("min-w-0")).toBe(true);
+    expect(noteEl.classList.contains("truncate")).toBe(true);
+
+    const pageTag = footer.querySelector<HTMLElement>(":scope > .share-page-tag")!;
+    expect(pageTag).not.toBeNull();
+    expect(pageTag.textContent).toBe("1 / 3");
+    expect(pageTag.classList.contains("shrink-0")).toBe(true);
+    expect(row.contains(pageTag)).toBe(false);
+
+    // Dark mode switches to dark brand icon and falls back to default repo URL when note is blank
+    act(() => {
+      root.render(
+        <ShareBrandFooter
+          dark
+          layout="left"
+          note="   "
+        />,
+      );
+    });
+    const darkFooter = host.querySelector<HTMLElement>('[data-export-brand-footer][data-footer-layout="left"]')!;
+    expect(darkFooter.querySelector<HTMLImageElement>("[data-export-brand-icon]")?.dataset.exportBrandIcon).toBe("dark");
+    expect(darkFooter.querySelector<HTMLImageElement>("[data-export-brand-icon]")?.getAttribute("src")).toContain("app-icon-dark-128.png");
+    expect(darkFooter.querySelector(".share-footer-left-note")?.textContent).toBe(REPO_URL_TEXT);
+    expect(darkFooter.querySelector(".share-page-tag")).toBeNull();
   });
 
   it("syncs 4 surface swatches with resolved light/dark theme, supports bidirectional theme & width switches, and triggers onPickInChat", async () => {
