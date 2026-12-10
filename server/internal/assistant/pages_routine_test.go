@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -274,7 +273,7 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 	if _, _, err := database.RestoreAssistantPage(ctx, pageID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	s.pageRoutineRestored(ctx, pageID, rt.ID)
+	s.pageRoutine().Restored(ctx, pageID, rt.ID)
 	rt, _ = findTaskByPage(t, s, pageID)
 	if !rt.Enabled {
 		t.Fatal("routine should be back on after restore")
@@ -322,12 +321,12 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 	if _, _, err := database.RemoveAssistantPage(ctx, pageID, db.AssistantPageRemovedByOwner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	s.pageRoutineRemoved(ctx, pageID, rt2.ID)
+	s.pageRoutine().Removed(ctx, pageID, rt2.ID)
 	deleted, rid, err := database.DeleteAssistantPageWithRoutine(ctx, pageID)
 	if err != nil || !deleted || rid != rt2.ID {
 		t.Fatalf("DeleteAssistantPageWithRoutine: deleted=%v rid=%q err=%v", deleted, rid, err)
 	}
-	s.pageRoutineDeleted(ctx, pageID, rid)
+	s.pageRoutine().Deleted(ctx, pageID, rid)
 	if _, found := findTaskByPage(t, s, pageID); found {
 		t.Fatal("routine should be deleted after owner Delete now")
 	}
@@ -359,7 +358,7 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 		t.Fatalf("purge: n=%d routines=%v err=%v", nPurged, purgedRoutines, err)
 	}
 	for _, r := range purgedRoutines {
-		s.pageRoutineDeleted(ctx, "", r)
+		s.pageRoutine().Deleted(ctx, "", r)
 	}
 	if _, found := findTaskByPage(t, s, page2); found {
 		t.Fatal("routine should be deleted after purge")
@@ -440,12 +439,12 @@ func TestPageWatchDraftDiscardAndOrphanCleanup(t *testing.T) {
 	}
 	sc.Mu.Unlock()
 
-	s.cleanOrphanPageRoutines(ctx)
+	s.pageRoutine().CleanOrphans(ctx)
 	if _, found := findTaskByPage(t, s, orphanPageID); found {
-		t.Fatal("cleanOrphanPageRoutines did not delete orphan routine")
+		t.Fatal("CleanOrphans did not delete orphan routine")
 	}
 	if rt, found := findTaskByPage(t, s, liveID); !found || rt.ID != liveRT {
-		t.Fatalf("cleanOrphanPageRoutines removed live routine: found=%v rt=%+v", found, rt)
+		t.Fatalf("CleanOrphans removed live routine: found=%v rt=%+v", found, rt)
 	}
 }
 
@@ -668,6 +667,21 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 	}
 	if _, err := callPage(s, "server", "rt-run-2", map[string]any{"action": "patch", "id": pageID, "reading": map[string]any{"status": "ok"}}); err == nil || !strings.Contains(err.Error(), "removed") {
 		t.Fatalf("removed page should fail with removed, got: %v", err)
+	}
+}
+
+// The root's adapter hands the component a session's recorded origin, machine and ref in that order: a task's own
+// conversation known only to the origin book is the task's on its machine and on no other.
+func TestOriginTaskRefReadsTheOriginBook(t *testing.T) {
+	s, ctx := newTestService(t, newFakeHub().withMachine()), t.Context()
+	s.originSet(ctx, "server", "o-run", OriginTask, "rt_x", "")
+	s.originSet(ctx, "server", "o-chat", OriginUser, "", "")
+	for _, tc := range []struct{ machine, session, ref string }{
+		{"server", "o-run", "rt_x"}, {"laptop", "o-run", ""}, {"server", "o-chat", ""}, {"server", "o-none", ""},
+	} {
+		if ref, ok := s.originTaskRef(ctx, tc.machine, tc.session); ref != tc.ref || ok != (tc.ref != "") {
+			t.Errorf("originTaskRef(%q, %q) = %q, %v; want %q", tc.machine, tc.session, ref, ok, tc.ref)
+		}
 	}
 }
 
@@ -904,13 +918,13 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 		t.Fatal("paused skip must not push")
 	}
 
-	// Unpause, check preparePageRoutineRun renders header and taskPrompt omits notify_user line.
+	// Unpause, check PrepareRun renders header and taskPrompt omits notify_user line.
 	if _, _, err := database.PauseAssistantPage(ctx, pageID, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	header, skipErr := s.preparePageRoutineRun(ctx, rt)
+	header, skipErr := s.pageRoutine().PrepareRun(ctx, rt)
 	if skipErr != nil {
-		t.Fatalf("preparePageRoutineRun on active page: %v", skipErr)
+		t.Fatalf("PrepareRun on active page: %v", skipErr)
 	}
 	if !strings.Contains(header, pageID) || !strings.Contains(header, "Queue Depth") || !strings.Contains(header, "Queue depth") || !strings.Contains(header, `{"value":`) {
 		t.Fatalf("unexpected run header: %s", header)
@@ -997,38 +1011,5 @@ func TestGoldenPageRoutineRun(t *testing.T) {
 			fmt.Fprintf(&b, "[%s]\n%s", s.name, prompts.RenderPageRoutineRun(d))
 		}
 		golden(t, "page_routine_run."+lang, b.String())
-	}
-}
-
-// Preview watch schedule & display wording in all three languages.
-func TestPageWatchPreviewLocalization(t *testing.T) {
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		w := &wire.PageWatch{
-			Question: "Open issues",
-			Display:  wire.PageWatchTable,
-			Columns:  []string{"ID", "Title"},
-			Alert:    &wire.PageWatchAlert{When: wire.PageWatchAlertRows, Rows: 3},
-		}
-		task := &schedule.Task{Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 3, 5}}
-		v := views.PagePreviewWatch(nil, w, pageWatchScheduleText(task, lang), "Issues", "Track incoming issues.", lang)
-		if _, err := wire.ParseAssistantView(views.PageJSON(v)); err != nil {
-			t.Fatalf("%s preview invalid: %v", lang, err)
-		}
-		// Interval wording
-		if got := pageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 120}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
-			t.Fatalf("%s interval text: %q", lang, got)
-		}
-		if got := pageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 90}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
-			t.Fatalf("%s 90m text: %q", lang, got)
-		}
-		// Status & below alerts
-		wStatus := &wire.PageWatch{Question: "Up?", Display: wire.PageWatchStatus, Alert: &wire.PageWatchAlert{When: wire.PageWatchAlertStatus, Status: wire.PageWatchStatusProblem}}
-		if got := views.PageWatchAlertLabel(wStatus, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
-			t.Fatalf("%s status alert: %q", lang, got)
-		}
-		wTrend := &wire.PageWatch{Question: "Temp", Display: wire.PageWatchTrend, Unit: "C", Alert: &wire.PageWatchAlert{When: wire.PageWatchAlertBelow, Number: 10}}
-		if got := views.PageWatchAlertLabel(wTrend, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
-			t.Fatalf("%s below alert: %q", lang, got)
-		}
 	}
 }

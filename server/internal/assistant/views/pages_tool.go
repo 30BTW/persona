@@ -621,7 +621,7 @@ func pagePreview(page *wire.View, title, why string, l i18n.Lang) wire.View {
 
 // PagePreviewWatch builds a draft's preview card, adding the watch summary (Checks, How often, Shows) and switches
 // (Alert me when …, Show on Overview) above the three submit choices when watch is non-nil; often is its routine's
-// rule in words (pageRoutineRule).
+// rule in words (pageroutine's Rule).
 func PagePreviewWatch(page *wire.View, watch *wire.PageWatch, often, title, why string, l i18n.Lang) wire.View {
 	v := wire.View{Title: title, Fallback: pagePreviewFallbackWatch(page, watch, title, l)}
 	if page != nil {
@@ -1001,7 +1001,7 @@ func (c *Component) ExpirePageOffers(ctx context.Context, expired []db.Assistant
 	}
 }
 
-// ---- the page routines' words, tool and watch draft preview (pages_routine.go keeps their schedule side) ----
+// ---- the page routines' words, tool and watch draft preview (assistant/pageroutine keeps their schedule side) ----
 
 // Preview card watch section and toggle field names.
 const (
@@ -1054,7 +1054,7 @@ func pageRoutineTool(pageID string) proto.Tool {
 }
 
 // pageWatchPreviewSection builds the read-only summary section (Checks, How often, Shows) shown above a watch draft's
-// switches and choices; often is its routine's rule in words (pageRoutineRule).
+// switches and choices; often is its routine's rule in words (pageroutine's Rule).
 func pageWatchPreviewSection(w *wire.PageWatch, often string, l i18n.Lang) wire.Section {
 	return wire.Section{
 		Key: pageWatchSection,

@@ -69,7 +69,7 @@ type pageRoutine struct {
 	lastRun, nextRun, failedAt time.Time
 }
 
-// pageRoutineView is page routine id as the page shows it (pageRoutineTimes), nil when the schedule has no such task.
+// pageRoutineView is page routine id as the page shows it (PageRoutineTimes), nil when the schedule has no such task.
 func (c *Component) pageRoutineView(ctx context.Context, id string) *pageRoutine {
 	lastRun, nextRun, failedAt, ok := c.host.PageRoutineTimes(ctx, id)
 	if !ok {

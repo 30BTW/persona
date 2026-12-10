@@ -60,7 +60,7 @@ func (h viewsHost) AgentCallerSpace(ctx context.Context, machine string, self st
 }
 
 func (h viewsHost) ArmPageRoutine(ctx context.Context, id string, routineID string, now time.Time) {
-	h.s.armPageRoutine(ctx, id, routineID, now)
+	h.s.pageRoutine().Arm(ctx, id, routineID, now)
 }
 
 func (h viewsHost) AssistantID() string { return h.s.id }
@@ -70,7 +70,7 @@ func (h viewsHost) BroadcastFeedItem(ctx context.Context, conversation string, i
 }
 
 func (h viewsHost) BusyTaskRun(ctx context.Context, id string, err error) (proto.Session, bool) {
-	return h.s.busyTaskRun(ctx, id, err)
+	return h.s.pageRoutine().BusyRun(ctx, id, err)
 }
 
 func (h viewsHost) CanonicalMachine(machine string) string { return h.s.canonicalMachine(machine) }
@@ -146,31 +146,31 @@ func (h viewsHost) OwnerWordsProgress() modapi.OwnerWordsProgressPort {
 }
 
 func (h viewsHost) PageRoutineDeleted(ctx context.Context, id string, routineID string) {
-	h.s.pageRoutineDeleted(ctx, id, routineID)
+	h.s.pageRoutine().Deleted(ctx, id, routineID)
 }
 
 func (h viewsHost) PageRoutineGrant(ctx context.Context, machine string, session string, id string, routinePage string, action string, pageID string, listing bool) (*db.AssistantPageRow, string, string, error) {
-	return h.s.pageRoutineGrant(ctx, machine, session, id, routinePage, action, pageID, listing)
+	return h.s.pageRoutine().Grant(ctx, machine, session, id, routinePage, action, pageID, listing)
 }
 
 func (h viewsHost) PageRoutineOf(ctx context.Context, machine string, session string) (string, string, bool, error) {
-	return h.s.pageRoutineOf(ctx, machine, session)
+	return h.s.pageRoutine().Of(ctx, machine, session)
 }
 
 func (h viewsHost) PageRoutineRemoved(ctx context.Context, id string, routineID string) {
-	h.s.pageRoutineRemoved(ctx, id, routineID)
+	h.s.pageRoutine().Removed(ctx, id, routineID)
 }
 
 func (h viewsHost) PageRoutineRestored(ctx context.Context, id string, routineID string) {
-	h.s.pageRoutineRestored(ctx, id, routineID)
+	h.s.pageRoutine().Restored(ctx, id, routineID)
 }
 
 func (h viewsHost) PageRoutineRule(ctx context.Context, id string, l i18n.Lang) string {
-	return h.s.pageRoutineRule(ctx, id, l)
+	return h.s.pageRoutine().Rule(ctx, id, l)
 }
 
 func (h viewsHost) PageRoutineTimes(ctx context.Context, id string) (time.Time, time.Time, time.Time, bool) {
-	return h.s.pageRoutineTimes(ctx, id)
+	return h.s.pageRoutine().Times(ctx, id)
 }
 
 func (h viewsHost) PendingInteractionsForSession(machine string, session string) []proto.Interaction {
@@ -188,7 +188,7 @@ func (h viewsHost) RedactedNotice(ctx context.Context, l i18n.Lang, space string
 }
 
 func (h viewsHost) RoutineConversation(ctx context.Context, machine string, session string) (bool, error) {
-	return h.s.routineConversation(ctx, machine, session)
+	return h.s.pageRoutine().RoutineConversation(ctx, machine, session)
 }
 
 func (h viewsHost) RunTaskNow(ctx context.Context, id string, now time.Time) (proto.Session, error) {

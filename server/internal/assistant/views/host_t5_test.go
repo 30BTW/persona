@@ -99,8 +99,8 @@ func (h *pagesHost) DashboardsSetting(context.Context) bool {
 	return h.set.Dashboards != nil && *h.set.Dashboards
 }
 
-// The page routines the pages call when a page is removed or deleted (the root's pageRoutineRemoved and
-// pageRoutineDeleted, pages_routine.go) reach the schedule, which a views test does not have. For a page with no
+// The page routines the pages call when a page is removed or deleted (pageroutine's Removed and Deleted,
+// assistant/pageroutine/pages_routine.go) reach the schedule, which a views test does not have. For a page with no
 // routine (routineID "") and no scheduled routine bound to it, which is every page these tests make, the root changes
 // nothing: it reads the schedule, finds no task with the page's id, and neither saves nor deletes one. That is what
 // these answer. A page with a routine needs the schedule and its test stays in the root, so a routine id panics here.

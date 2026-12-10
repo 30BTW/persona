@@ -168,7 +168,7 @@ tap is received within its request, a thousand writes stay within the event budg
 | Phase 2: alerts | `server/internal/assistant/views/pages_alert.go` |
 | Phase 2: Overview cards | `server/internal/assistant/views/pages_overview.go` |
 | Phase 2: `page patch` | `server/internal/assistant/views/pages_patch.go` |
-| Phase 2: the bound routine, its grant and run header | `server/internal/assistant/pages_routine.go`; prompt `server/internal/prompts/assistant/page_routine_run.md` |
+| Phase 2: the bound routine, its grant and run header | `server/internal/assistant/pageroutine/pages_routine.go`; prompt `server/internal/prompts/assistant/page_routine_run.md` |
 
 ## Phase 2: watch pages (#13020)
 

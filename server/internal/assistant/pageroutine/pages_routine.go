@@ -1,4 +1,4 @@
-package assistant
+package pageroutine
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
@@ -29,14 +30,14 @@ const (
 	pageRoutineRunWindow = 2 * time.Hour
 )
 
-// pageRoutineRemoved: page id went to Recently removed; its routine routineID ("" when none) stops.
-func (s *Service) pageRoutineRemoved(ctx context.Context, id, routineID string) {
+// Removed: page id went to Recently removed; its routine routineID ("" when none) stops.
+func (c *Component) Removed(ctx context.Context, id, routineID string) {
 	if id == "" && routineID == "" {
 		return
 	}
-	sc, err := s.schedule().LockedSchedule(ctx)
+	sc, err := c.host.Schedule().LockedSchedule(ctx)
 	if err != nil {
-		s.logf("assistant pages: stop routine %s for removed page %s: %v", routineID, id, err)
+		c.host.Logf("assistant pages: stop routine %s for removed page %s: %v", routineID, id, err)
 		return
 	}
 	now := time.Now()
@@ -54,34 +55,34 @@ func (s *Service) pageRoutineRemoved(ctx context.Context, id, routineID string) 
 		}
 	}
 	if changed {
-		if err := s.schedule().SaveLocked(sc, tasks); err != nil {
-			s.logf("assistant pages: save stopped routine %s for page %s: %v", routineID, id, err)
+		if err := c.host.Schedule().SaveLocked(sc, tasks); err != nil {
+			c.host.Logf("assistant pages: save stopped routine %s for page %s: %v", routineID, id, err)
 			changed = false
 		}
 	}
 	sc.Mu.Unlock()
 	if changed {
-		s.schedule().BroadcastSchedule()
+		c.host.Schedule().BroadcastSchedule()
 	}
 }
 
-// pageRoutineRestored: page id came back from Recently removed; its routine routineID ("" when none) runs again.
-func (s *Service) pageRoutineRestored(ctx context.Context, id, routineID string) {
-	s.enablePageRoutine(ctx, id, routineID, time.Now())
+// Restored: page id came back from Recently removed; its routine routineID ("" when none) runs again.
+func (c *Component) Restored(ctx context.Context, id, routineID string) {
+	c.enablePageRoutine(ctx, id, routineID, time.Now())
 }
 
-// armPageRoutine enables and arms a page's bound routine (used on Keep and on Restore).
-func (s *Service) armPageRoutine(ctx context.Context, id, routineID string, now time.Time) {
-	s.enablePageRoutine(ctx, id, routineID, now)
+// Arm enables and arms a page's bound routine (used on Keep and on Restore).
+func (c *Component) Arm(ctx context.Context, id, routineID string, now time.Time) {
+	c.enablePageRoutine(ctx, id, routineID, now)
 }
 
-func (s *Service) enablePageRoutine(ctx context.Context, id, routineID string, now time.Time) {
+func (c *Component) enablePageRoutine(ctx context.Context, id, routineID string, now time.Time) {
 	if id == "" && routineID == "" {
 		return
 	}
-	sc, err := s.schedule().LockedSchedule(ctx)
+	sc, err := c.host.Schedule().LockedSchedule(ctx)
 	if err != nil {
-		s.logf("assistant pages: arm routine %s for page %s: %v", routineID, id, err)
+		c.host.Logf("assistant pages: arm routine %s for page %s: %v", routineID, id, err)
 		return
 	}
 	tasks := slices.Clone(sc.Tasks)
@@ -101,26 +102,26 @@ func (s *Service) enablePageRoutine(ctx context.Context, id, routineID string, n
 		}
 	}
 	if changed {
-		if err := s.schedule().SaveLocked(sc, tasks); err != nil {
-			s.logf("assistant pages: save armed routine %s for page %s: %v", routineID, id, err)
+		if err := c.host.Schedule().SaveLocked(sc, tasks); err != nil {
+			c.host.Logf("assistant pages: save armed routine %s for page %s: %v", routineID, id, err)
 			changed = false
 		}
 	}
 	sc.Mu.Unlock()
 	if changed {
-		s.schedule().BroadcastSchedule()
+		c.host.Schedule().BroadcastSchedule()
 	}
 }
 
-// pageRoutineDeleted: page id ("" when only the routine is known, as after a purge) is gone for good; its routine
+// Deleted: page id ("" when only the routine is known, as after a purge) is gone for good; its routine
 // routineID ("" when none) goes too.
-func (s *Service) pageRoutineDeleted(ctx context.Context, id, routineID string) {
+func (c *Component) Deleted(ctx context.Context, id, routineID string) {
 	var ids []string
 	if routineID != "" {
 		ids = append(ids, routineID)
 	}
 	if id != "" {
-		if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
+		if sc, err := c.host.Schedule().LockedSchedule(ctx); err == nil {
 			for _, t := range sc.Tasks {
 				if t.PageID == id && !slices.Contains(ids, t.ID) {
 					ids = append(ids, t.ID)
@@ -130,24 +131,24 @@ func (s *Service) pageRoutineDeleted(ctx context.Context, id, routineID string) 
 		}
 	}
 	for _, rid := range ids {
-		if _, err := s.schedule().DeleteTask(ctx, rid); err != nil {
-			s.logf("assistant pages: delete routine %s for page %s: %v", rid, id, err)
+		if _, err := c.host.Schedule().DeleteTask(ctx, rid); err != nil {
+			c.host.Logf("assistant pages: delete routine %s for page %s: %v", rid, id, err)
 		}
 	}
 }
 
-// pageRoutineUnbound clears a page's routine binding and data grant after routineID is deleted from Scheduled tasks.
-func (s *Service) pageRoutineUnbound(ctx context.Context, routineID string) {
-	if routineID == "" || !s.viewsComp().PagesManager() {
+// Unbound clears a page's routine binding and data grant after routineID is deleted from Scheduled tasks.
+func (c *Component) Unbound(ctx context.Context, routineID string) {
+	if routineID == "" || !c.host.Views().PagesManager() {
 		return
 	}
-	st, ok := s.viewsComp().PageStore()
+	st, ok := c.host.Views().PageStore()
 	if !ok {
 		return
 	}
 	p, err := st.UnbindAssistantPageByRoutine(ctx, routineID, time.Now())
 	if err != nil {
-		s.logf("assistant pages: unbind routine %s: %v", routineID, err)
+		c.host.Logf("assistant pages: unbind routine %s: %v", routineID, err)
 		return
 	}
 	if p == nil {
@@ -155,23 +156,23 @@ func (s *Service) pageRoutineUnbound(ctx context.Context, routineID string) {
 	}
 	if p.Status == db.AssistantPageDraft {
 		if full, err := st.AssistantPage(ctx, p.ID); err == nil {
-			s.viewsComp().RedrawPageOffer(ctx, full, nil)
+			c.host.Views().RedrawPageOffer(ctx, full, nil)
 		}
 		return
 	}
-	s.viewsComp().PageChanged(p.ID, views.PageContent)
+	c.host.Views().PageChanged(p.ID, views.PageContent)
 }
 
-// cleanOrphanPageRoutines removes any page-bound routine whose dashboard page no longer exists. Called at hub start-up.
-func (s *Service) cleanOrphanPageRoutines(ctx context.Context) {
-	if !s.viewsComp().PagesManager() {
+// CleanOrphans removes any page-bound routine whose dashboard page no longer exists. Called at hub start-up.
+func (c *Component) CleanOrphans(ctx context.Context) {
+	if !c.host.Views().PagesManager() {
 		return
 	}
-	st, ok := s.viewsComp().PageStore()
+	st, ok := c.host.Views().PageStore()
 	if !ok {
 		return
 	}
-	sc, err := s.schedule().LockedSchedule(ctx)
+	sc, err := c.host.Schedule().LockedSchedule(ctx)
 	if err != nil {
 		return
 	}
@@ -186,21 +187,21 @@ func (s *Service) cleanOrphanPageRoutines(ctx context.Context) {
 	for _, b := range list {
 		_, err := st.AssistantPage(ctx, b.pageID)
 		if errors.Is(err, db.ErrAssistantPageNotFound) {
-			if _, derr := s.schedule().DeleteTask(ctx, b.taskID); derr != nil {
-				s.logf("assistant pages: delete orphan routine %s (missing page %s): %v", b.taskID, b.pageID, derr)
+			if _, derr := c.host.Schedule().DeleteTask(ctx, b.taskID); derr != nil {
+				c.host.Logf("assistant pages: delete orphan routine %s (missing page %s): %v", b.taskID, b.pageID, derr)
 			}
 		} else if err != nil {
-			s.logf("assistant pages: check orphan routine %s page %s: %v", b.taskID, b.pageID, err)
+			c.host.Logf("assistant pages: check orphan routine %s page %s: %v", b.taskID, b.pageID, err)
 		}
 	}
 }
 
-// pageRoutineTask returns a copy of task id from the schedule without triggering legacy migration writes.
-func (s *Service) pageRoutineTask(ctx context.Context, id string) (schedule.Task, bool) {
+// Task returns a copy of task id from the schedule without triggering legacy migration writes.
+func (c *Component) Task(ctx context.Context, id string) (schedule.Task, bool) {
 	if id == "" {
 		return schedule.Task{}, false
 	}
-	tasks, _, _, err := s.schedule().PeekSchedule(ctx)
+	tasks, _, _, err := c.host.Schedule().PeekSchedule(ctx)
 	if err != nil {
 		return schedule.Task{}, false
 	}
@@ -212,10 +213,10 @@ func (s *Service) pageRoutineTask(ctx context.Context, id string) (schedule.Task
 	return schedule.Task{}, false
 }
 
-// pageRoutineTimes is routine id's last and next run as the page shows them (TaskView) and, when its last run failed,
+// Times is routine id's last and next run as the page shows them (TaskView) and, when its last run failed,
 // when that showed (Task.LastShown; zero otherwise); false when the schedule has no such task.
-func (s *Service) pageRoutineTimes(ctx context.Context, id string) (lastRun, nextRun, failedAt time.Time, ok bool) {
-	t, ok := s.schedule().TaskView(ctx, id)
+func (c *Component) Times(ctx context.Context, id string) (lastRun, nextRun, failedAt time.Time, ok bool) {
+	t, ok := c.host.Schedule().TaskView(ctx, id)
 	if !ok {
 		return time.Time{}, time.Time{}, time.Time{}, false
 	}
@@ -225,13 +226,13 @@ func (s *Service) pageRoutineTimes(ctx context.Context, id string) (lastRun, nex
 	return t.LastRun, t.NextRun, failedAt, true
 }
 
-// busyTaskRun is task id's running conversation when err is runTaskNow's refusal because it runs already
+// BusyRun is task id's running conversation when err is the schedule's RunTaskNow refusing because it runs already
 // (schedule.ErrTaskBusy); false for any other err, or while the task names no conversation of its own.
-func (s *Service) busyTaskRun(ctx context.Context, id string, err error) (proto.Session, bool) {
+func (c *Component) BusyRun(ctx context.Context, id string, err error) (proto.Session, bool) {
 	if !errors.Is(err, schedule.ErrTaskBusy) {
 		return proto.Session{}, false
 	}
-	t, ok := s.schedule().TaskView(ctx, id)
+	t, ok := c.host.Schedule().TaskView(ctx, id)
 	if !ok || t.RunSessionID == "" {
 		return proto.Session{}, false
 	}
@@ -248,68 +249,61 @@ func (s *Service) busyTaskRun(ctx context.Context, id string, err error) (proto.
 type pageRoutineCaller struct {
 	machine string
 	session string
-	task    schedule.Task
 	page    *db.AssistantPageRow
 }
 
-// originTaskRef returns the task id recorded in origins when session was started as a scheduled task's own conversation.
-func (s *Service) originTaskRef(ctx context.Context, machine, session string) (ref string, isTask bool) {
+// OriginTaskRef returns the task id recorded in origins when session was started as a scheduled task's own conversation.
+func (c *Component) OriginTaskRef(ctx context.Context, machine, session string) (ref string, isTask bool) {
 	if session == "" {
 		return "", false
 	}
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
+	origin, recorded, ref, ok := c.host.SessionOrigin(ctx, session)
+	if !ok || origin != conversationhistory.OriginTask {
 		return "", false
 	}
-	o := b.m[session]
-	if o == nil || o.Origin != OriginTask {
+	if recorded != "" && machine != "" && !c.host.SameMachine(recorded, machine) {
 		return "", false
 	}
-	if o.MachineID != "" && machine != "" && !s.sameMachine(o.MachineID, machine) {
-		return "", false
-	}
-	return o.Ref, true
+	return ref, true
 }
 
-// routineConversation: session on machine is a scheduled task's own conversation (Task.RunSessionID, non-source
+// RoutineConversation: session on machine is a scheduled task's own conversation (Task.RunSessionID, non-source
 // ScheduleRun, or OriginTask), or the schedule cannot be read.
-func (s *Service) routineConversation(ctx context.Context, machine, session string) (bool, error) {
-	sc, err := s.schedule().LockedSchedule(ctx)
+func (c *Component) RoutineConversation(ctx context.Context, machine, session string) (bool, error) {
+	sc, err := c.host.Schedule().LockedSchedule(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, t := range sc.Tasks {
-		if t.RunSessionID == session && (t.RunMachineID == "" || s.sameMachine(t.RunMachineID, machine)) {
+		if t.RunSessionID == session && (t.RunMachineID == "" || c.host.SameMachine(t.RunMachineID, machine)) {
 			sc.Mu.Unlock()
 			return true, nil
 		}
-		if t.SessionID == "" && t.LastSessionID == session && (t.RunMachineID == "" || s.sameMachine(t.RunMachineID, machine)) {
+		if t.SessionID == "" && t.LastSessionID == session && (t.RunMachineID == "" || c.host.SameMachine(t.RunMachineID, machine)) {
 			sc.Mu.Unlock()
 			return true, nil
 		}
 	}
 	for i := len(sc.Runs) - 1; i >= 0; i-- {
 		r := sc.Runs[i]
-		if r.Conversation != "source" && r.SessionID == session && (r.MachineID == "" || s.sameMachine(r.MachineID, machine)) {
+		if r.Conversation != "source" && r.SessionID == session && (r.MachineID == "" || c.host.SameMachine(r.MachineID, machine)) {
 			sc.Mu.Unlock()
 			return true, nil
 		}
 	}
 	sc.Mu.Unlock()
-	if _, isTask := s.originTaskRef(ctx, machine, session); isTask {
+	if _, isTask := c.OriginTaskRef(ctx, machine, session); isTask {
 		return true, nil
 	}
 	return false, nil
 }
 
 // pageRoutineTaskFor identifies the page-bound routine whose own conversation is (machine, session), if any.
-func (s *Service) pageRoutineTaskFor(ctx context.Context, machine, session string) (schedule.Task, bool, error) {
+func (c *Component) pageRoutineTaskFor(ctx context.Context, machine, session string) (schedule.Task, bool, error) {
 	if session == "" {
 		return schedule.Task{}, false, nil
 	}
-	tasks, runs, _, err := s.schedule().PeekSchedule(ctx)
+	tasks, runs, _, err := c.host.Schedule().PeekSchedule(ctx)
 	if err != nil {
 		return schedule.Task{}, false, err
 	}
@@ -319,10 +313,10 @@ func (s *Service) pageRoutineTaskFor(ctx context.Context, machine, session strin
 			continue
 		}
 		byID[t.ID] = t
-		if t.RunSessionID == session && (t.RunMachineID == "" || machine == "" || s.sameMachine(t.RunMachineID, machine)) {
+		if t.RunSessionID == session && (t.RunMachineID == "" || machine == "" || c.host.SameMachine(t.RunMachineID, machine)) {
 			return t, true, nil
 		}
-		if t.SessionID == "" && t.LastSessionID == session && (t.RunMachineID == "" || machine == "" || s.sameMachine(t.RunMachineID, machine)) {
+		if t.SessionID == "" && t.LastSessionID == session && (t.RunMachineID == "" || machine == "" || c.host.SameMachine(t.RunMachineID, machine)) {
 			return t, true, nil
 		}
 	}
@@ -334,14 +328,14 @@ func (s *Service) pageRoutineTaskFor(ctx context.Context, machine, session strin
 		if r.Conversation == "source" || r.SessionID != session {
 			continue
 		}
-		if r.MachineID != "" && machine != "" && !s.sameMachine(r.MachineID, machine) {
+		if r.MachineID != "" && machine != "" && !c.host.SameMachine(r.MachineID, machine) {
 			continue
 		}
 		if t, ok := byID[r.RefID]; ok {
 			return t, true, nil
 		}
 	}
-	if ref, ok := s.originTaskRef(ctx, machine, session); ok && ref != "" {
+	if ref, ok := c.OriginTaskRef(ctx, machine, session); ok && ref != "" {
 		if t, found := byID[ref]; found {
 			return t, true, nil
 		}
@@ -349,33 +343,33 @@ func (s *Service) pageRoutineTaskFor(ctx context.Context, machine, session strin
 	return schedule.Task{}, false, nil
 }
 
-// pageRoutineOf is pageRoutineTaskFor for the page tool: the id of the page-bound routine whose own conversation is
+// Of is pageRoutineTaskFor for the page tool: the id of the page-bound routine whose own conversation is
 // (machine, session), and its page's id.
-func (s *Service) pageRoutineOf(ctx context.Context, machine, session string) (id, pageID string, ok bool, err error) {
-	t, ok, err := s.pageRoutineTaskFor(ctx, machine, session)
+func (c *Component) Of(ctx context.Context, machine, session string) (id, pageID string, ok bool, err error) {
+	t, ok, err := c.pageRoutineTaskFor(ctx, machine, session)
 	return t.ID, t.PageID, ok, err
 }
 
-// pageRoutineGrant is pageRoutineCallerOf for the page tool: the page the run may read and patch, and the run's
+// Grant is pageRoutineCallerOf for the page tool: the page the run may read and patch, and the run's
 // conversation (its machine canonical).
-func (s *Service) pageRoutineGrant(ctx context.Context, machine, session, id, routinePage, action, pageID string, listing bool) (*db.AssistantPageRow, string, string, error) {
-	rc, err := s.pageRoutineCallerOf(ctx, machine, session, id, routinePage, action, pageID, listing)
+func (c *Component) Grant(ctx context.Context, machine, session, id, routinePage, action, pageID string, listing bool) (*db.AssistantPageRow, string, string, error) {
+	rc, err := c.pageRoutineCallerOf(ctx, machine, session, id, routinePage, action, pageID, listing)
 	return rc.page, rc.machine, rc.session, err
 }
 
-// isPageRoutineConversation reports whether (machine, session) belongs to a page-bound routine's own conversation.
-func (s *Service) isPageRoutineConversation(ctx context.Context, machine, session string) bool {
-	_, ok, err := s.pageRoutineTaskFor(ctx, machine, session)
+// IsConversation reports whether (machine, session) belongs to a page-bound routine's own conversation.
+func (c *Component) IsConversation(ctx context.Context, machine, session string) bool {
+	_, ok, err := c.pageRoutineTaskFor(ctx, machine, session)
 	return err == nil && ok
 }
 
-// isPageRoutineSession reports whether session (on any machine) belongs to a page-bound routine's own conversation.
-func (s *Service) isPageRoutineSession(ctx context.Context, session string) bool {
-	return s.isPageRoutineConversation(ctx, "", session)
+// IsSession reports whether session (on any machine) belongs to a page-bound routine's own conversation.
+func (c *Component) IsSession(ctx context.Context, session string) bool {
+	return c.IsConversation(ctx, "", session)
 }
 
 // latestPageRoutineRun returns the (machine, session, startedAt) of task t's latest started run.
-func (s *Service) latestPageRoutineRun(runs []schedule.ScheduleRun, sending bool, t schedule.Task) (machine, session string, startedAt time.Time, ok bool) {
+func (c *Component) latestPageRoutineRun(runs []schedule.ScheduleRun, sending bool, t schedule.Task) (machine, session string, startedAt time.Time, ok bool) {
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
 		if r.RefID != t.ID || r.Status == schedule.RunSkipped || r.SessionID == "" || r.Conversation == "source" {
@@ -387,7 +381,7 @@ func (s *Service) latestPageRoutineRun(runs []schedule.ScheduleRun, sending bool
 		}
 		// While a resumed run is mid-dispatch, t.LastRun has already advanced ahead of the previous run's history entry.
 		if sending && t.LastRun.After(at) && r.SessionID == t.RunSessionID &&
-			(r.MachineID == "" || t.RunMachineID == "" || s.sameMachine(r.MachineID, t.RunMachineID)) {
+			(r.MachineID == "" || t.RunMachineID == "" || c.host.SameMachine(r.MachineID, t.RunMachineID)) {
 			at = t.LastRun
 		}
 		return cmp.Or(r.MachineID, t.RunMachineID), r.SessionID, at, true
@@ -405,31 +399,31 @@ func (s *Service) latestPageRoutineRun(runs []schedule.ScheduleRun, sending bool
 // own records (never an argument): Dashboards on, built-in manager, not a refused conversation class, action in {get, patch} for its own
 // page (when !listing), caller is the conversation of the routine's latest started run within 2 hours of start, the
 // page's routine_id equals the routine, the page is kept and not paused, and the data grant row exists.
-func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session, id, routinePage, action, pageID string, listing bool) (pageRoutineCaller, error) {
-	if !s.viewsComp().PagesManager() {
+func (c *Component) pageRoutineCallerOf(ctx context.Context, machine, session, id, routinePage, action, pageID string, listing bool) (pageRoutineCaller, error) {
+	if !c.host.Views().PagesManager() {
 		return pageRoutineCaller{}, views.RefusePage("dashboards are the built-in assistant's; conversations of this manager do not use them.")
 	}
-	st, ok := s.viewsComp().PageStore()
+	st, ok := c.host.Views().PageStore()
 	if !ok {
 		return pageRoutineCaller{}, views.RefusePage("dashboards need the assistant's database, which this process does not have.")
 	}
-	if !s.viewsComp().DashboardsOn(ctx) {
+	if !c.host.Views().DashboardsOn(ctx) {
 		return pageRoutineCaller{}, views.RefusePage("Dashboards are off. Only the owner turns them on, in Settings › Assistant.")
 	}
 	if machine == "" || session == "" {
 		return pageRoutineCaller{}, views.RefusePage("only a routine's assistant conversation may refresh a dashboard.")
 	}
-	if _, guest, err := s.guestOf(ctx, machine, session); err != nil || guest {
+	if _, guest, err := c.host.GuestOf(ctx, machine, session); err != nil || guest {
 		return pageRoutineCaller{}, views.RefusePage("a meeting guest does not write dashboards.")
 	}
-	if s.outwardReader(ctx, machine, session) {
+	if c.host.OutwardReader(ctx, machine, session) {
 		return pageRoutineCaller{}, views.RefusePage("a conversation that writes to other people does not write dashboards.")
 	}
-	if s.isBackground(ctx, s.supervisionHoldKey(ctx, session)) {
+	if c.host.IsBackground(ctx, c.host.SupervisionHoldKey(ctx, session)) {
 		return pageRoutineCaller{}, views.RefusePage("the background supervisor does not write dashboards.")
 	}
 	if !listing {
-		if c, ok := s.session(ctx, machine, session); !ok || !c.Assistant {
+		if sess, ok := c.host.Session(ctx, machine, session); !ok || !sess.Assistant {
 			return pageRoutineCaller{}, views.RefusePage("only an assistant conversation may refresh a dashboard.")
 		}
 		if action != "get" && action != "patch" {
@@ -443,7 +437,7 @@ func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session, id,
 		}
 	}
 
-	tasks, runs, sending, err := s.schedule().PeekSchedule(ctx)
+	tasks, runs, sending, err := c.host.Schedule().PeekSchedule(ctx)
 	if err != nil {
 		return pageRoutineCaller{}, err
 	}
@@ -459,10 +453,10 @@ func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session, id,
 	if !found || cur.PageID != routinePage {
 		return pageRoutineCaller{}, errors.New("no_grant: this routine is no longer bound to this page")
 	}
-	runMachine, runSession, startedAt, hasRun := s.latestPageRoutineRun(runs, sending[cur.ID], cur)
+	runMachine, runSession, startedAt, hasRun := c.latestPageRoutineRun(runs, sending[cur.ID], cur)
 
 	now := time.Now()
-	if !hasRun || runSession != session || (runMachine != "" && !s.sameMachine(runMachine, machine)) || startedAt.IsZero() || now.Sub(startedAt) > pageRoutineRunWindow {
+	if !hasRun || runSession != session || (runMachine != "" && !c.host.SameMachine(runMachine, machine)) || startedAt.IsZero() || now.Sub(startedAt) > pageRoutineRunWindow {
 		return pageRoutineCaller{}, errors.New("not_current_run: only the routine's latest run within 2 hours of starting may update this page")
 	}
 
@@ -489,23 +483,22 @@ func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session, id,
 		return pageRoutineCaller{}, errors.New("no_grant: this routine does not have a data grant for this page")
 	}
 	return pageRoutineCaller{
-		machine: s.canonicalMachine(machine),
+		machine: c.host.CanonicalMachine(machine),
 		session: session,
-		task:    cur,
 		page:    p,
 	}, nil
 }
 
 // ---- routine run preparation and skip checks ----
 
-// preparePageRoutineRun checks whether a page-bound routine may run right now and renders its run header.
+// PrepareRun checks whether a page-bound routine may run right now and renders its run header.
 // When the page is a draft, paused, removed, missing, unbound, or lacks a grant, skipErr is non-nil and the run is
 // skipped in history without pushing.
-func (s *Service) preparePageRoutineRun(ctx context.Context, t schedule.Task) (header string, skipErr error) {
-	if !s.viewsComp().PagesManager() {
+func (c *Component) PrepareRun(ctx context.Context, t schedule.Task) (header string, skipErr error) {
+	if !c.host.Views().PagesManager() {
 		return "", i18n.Err("assistant-page-routine.skip_unavailable")
 	}
-	st, ok := s.viewsComp().PageStore()
+	st, ok := c.host.Views().PageStore()
 	if !ok {
 		return "", i18n.Err("assistant-page-routine.skip_unavailable")
 	}
@@ -535,7 +528,7 @@ func (s *Service) preparePageRoutineRun(ctx context.Context, t schedule.Task) (h
 		return "", i18n.Err("assistant-page-routine.skip_no_grant")
 	}
 	data := prompts.PageRoutineRun{
-		Language: string(s.lang(ctx)),
+		Language: string(c.host.Lang(ctx)),
 		PageID:   p.ID,
 		Title:    p.Title,
 		HasView:  views.HasNonNullJSON(p.View) && !bytes.Equal(bytes.TrimSpace(p.View), []byte("{}")),
@@ -553,12 +546,12 @@ func (s *Service) preparePageRoutineRun(ctx context.Context, t schedule.Task) (h
 
 // ---- watch draft preview card helpers ----
 
-// pageRoutineRule is routine id's rule in the owner's words for a watch draft's preview (pageWatchScheduleText); "" or
+// Rule is routine id's rule in the owner's words for a watch draft's preview (pageWatchScheduleText); "" or
 // an id the schedule does not have is no routine.
-func (s *Service) pageRoutineRule(ctx context.Context, id string, l i18n.Lang) string {
+func (c *Component) Rule(ctx context.Context, id string, l i18n.Lang) string {
 	var task *schedule.Task
 	if id != "" {
-		if t, ok := s.pageRoutineTask(ctx, id); ok {
+		if t, ok := c.Task(ctx, id); ok {
 			task = &t
 		}
 	}

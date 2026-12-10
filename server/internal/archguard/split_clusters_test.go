@@ -53,7 +53,8 @@ var movedClusters = []struct {
 		"models_room", "models_routes", "models_run", "models_tier_", "models_via", "capacity.go", "compatibility.go",
 		"profile_trial", "purpose_circuit", "schedule_view_memo", "switch_level", "tier_pick"}, nil},
 	// The views component (#23800): the cards, the pages and the timeline's highlights and importance judge. The pages'
-	// routines (pages_routine.go) and views_wire.go stay in the root and match none of these prefixes.
+	// routines went to assistant/pageroutine (the row below); views_wire.go stays in the root and matches none of these
+	// prefixes.
 	{"assistant", "assistant/views", []string{"pages_actions", "pages_alert", "pages_events", "pages_from_view",
 		"pages_history", "pages_overview", "pages_patch", "pages_tool", "pages_ui", "pages_watch_ui", "timeline_highlights",
 		"timeline_importance", "view_actions", "views.go", "views_inline"}, nil},
@@ -209,6 +210,12 @@ var movedClusters = []struct {
 	// tools.go and service.go call) is the root's side and matches no prefix; the root's integration tests keep their
 	// files' names.
 	{"assistant", "assistant/sessionreview", []string{"agents_session_review"}, nil},
+	// A dashboard page's bound routine (#7891, #13020): the routine following its page, the data grant a routine's run
+	// gets for its own page, the run's header and skip checks, and the routine's rule in the owner's words.
+	// pageroutine_wire.go (the Host, the origin book's read and the forwarders orchestration_policy.go, tools.go,
+	// tool_loading.go and four other root files call) matches no prefix; the root's integration tests keep their files'
+	// names.
+	{"assistant", "assistant/pageroutine", []string{"pages_routine"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
