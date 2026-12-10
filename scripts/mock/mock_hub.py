@@ -1100,10 +1100,14 @@ _WIDGET_SUBAGENTS = ([
 
 # MOCK_BG_MONITOR=1 (#10852): the widget chat also runs a Monitor started a minute ago whose start result names no output
 # file, as a Monitor's does until its first event; GET /mock/monitor_event names it, as that event would (the hub's
-# taskFinished). The background command's and the Monitor's output files have a few lines (FILES).
+# taskFinished). The background command's and the Monitor's output files have a few lines (FILES); a watch command that
+# has printed nothing yet has an empty one (#28980).
 MOCK_BG_MONITOR = os.environ.get("MOCK_BG_MONITOR") == "1"
 BG_MONITOR = {"id": "bm1", "kind": "monitor", "description": "盯小组件构建日志里的报错",
               "command": 'tail -n 0 -f logs/widget-build.log | grep --line-buffered -E "error|warning"', "started_at": ago(minutes=1)}
+# A watch command that prints only when CI goes red: its output file is there and empty (#28980).
+BG_QUIET = {"id": "bq1", "kind": "shell", "description": "盯 CI，变红了才提醒", "command": "./watch-ci.sh --quiet",
+            "output_file": "/tmp/claude/bq1.output", "started_at": ago(minutes=40)}
 
 SESSIONS = [
     sess("macbook", WIDGET, "给天气 App 加主屏幕小组件", "/Users/me/code/weather", "working", "working", "weather", 1, "widget", 1, 0,
@@ -1117,7 +1121,7 @@ SESSIONS = [
          background=[{"id": "b1", "kind": "shell", "description": "跑小组件快照测试",
                       "command": "xcodebuild test -scheme WeatherWidget -only-testing:SnapshotTests",
                       "output_file": "/tmp/claude/b1.output", "started_at": ago(minutes=4)}]
-                    + ([dict(BG_MONITOR)] if MOCK_BG_MONITOR else [])
+                    + ([dict(BG_MONITOR), dict(BG_QUIET)] if MOCK_BG_MONITOR else [])
                     # MOCK_WORKFLOWS=1|legacy (#2935): a background workflow running; legacy: a hub without workflows
                     + ([{"id": "wdemo1", "kind": "workflow", "description": "widget-audit", "run_id": "wf_demo1", "started_at": ago(minutes=14)}]
                        if os.environ.get("MOCK_WORKFLOWS") in ("1", "legacy") else []),
@@ -19766,6 +19770,7 @@ if MOCK_BG_MONITOR:  # the background command's output, and the Monitor's before
                                       b"Test Case 'HourlyTimelineTests.testRainChanceFormat' passed (0.012 seconds)\n"
                                       b"Test Case 'HourlyTimelineTests.testEntryBudget' passed (0.034 seconds)\n")
     FILES["/tmp/claude/bm1.output"] = b"warning: Timeline entries exceed the refresh budget (42 of 40)\n"
+    FILES["/tmp/claude/bq1.output"] = b""
 VIDEO_READS = []
 VIDEO_READ_LOCK = threading.Lock()
 FILE_PAGE = 2 << 20
@@ -28160,14 +28165,15 @@ class H(BaseHTTPRequestHandler):
             if header:
                 match = re.fullmatch(r"bytes=(\d+)-(\d*)", header)
                 suffix = re.fullmatch(r"bytes=-(\d+)", header)  # the last n bytes: a background task's output (#10852)
-                if suffix and int(suffix[1]) and value:
+                if suffix and int(suffix[1]):
+                    # Of an empty file too: 206 with "bytes 0--1/0", as Go's http.ServeContent answers for the hub.
                     start = max(0, len(value) - int(suffix[1]))
                 elif not match or int(match[1]) >= len(value):
                     return self.send_json({"error": "invalid range"}, 416)
                 else:
                     start = int(match[1])
                     end = min(int(match[2]) + 1 if match[2] else len(value), len(value))
-                if end <= start: return self.send_json({"error": "invalid range"}, 416)
+                    if end <= start: return self.send_json({"error": "invalid range"}, 416)
             read = {"start": start, "end": end, "sent": 0, "active": True, "cancelled": False}
             with VIDEO_READ_LOCK: VIDEO_READS.append(read)
             self.send_response(206 if header else 200)
@@ -31367,7 +31373,7 @@ def features():
 
 
 MOCK_HELP.append("MOCK_TASKS_CONTINUED=1|starting  (with MOCK_TASKS=1) One to-do two later plans continued: two released Agents and a running one, each plan's hand-off card its own Agent (#11854); starting: the newest Agent not linked yet")
-MOCK_HELP.append("MOCK_BG_MONITOR=1 The widget chat's Background tasks also list a running Monitor whose output file is not known yet (#10852); GET /mock/monitor_event names it, as its first event would")
+MOCK_HELP.append("MOCK_BG_MONITOR=1 The widget chat's Background tasks also list a running Monitor whose output file is not known yet (#10852); GET /mock/monitor_event names it, as its first event would; a watch command beside them has printed nothing yet (an empty output file, #28980)")
 MOCK_HELP.append("MOCK_SIDEBAR_GROUPS=1  (with MOCK_EXTENSIONS=1 MOCK_EXTENSION_COLUMNS=1) Today, Lark and Calendar name the sidebar group 工作台, Assets 资产 and Home devices 家里 (#9071)")
 MOCK_HELP.append("MOCK_NAVIGATION=off  A hub (or default manager) from before the start page (#9071): GET / PUT /api/v1/navigation answer 404, so the web keeps the choice in the browser")
 MOCK_HELP.append("MOCK_NAVIGATION=no-overview  A default manager from before Overview's card arrangement (#9745): a PUT of only `overview` is 400 and no answer has it, so the web keeps the arrangement in the browser")

@@ -1,5 +1,14 @@
 # Lessons: web UI and interactions
 
+## A suffix Range on an empty file is a malformed 206, not a failure (#28980)
+
+The hub serves files through Go's `http.ServeContent`. For a 0-byte file and `Range: bytes=-N` it answers `206` with
+`Content-Range: bytes 0--1/0`, `Content-Length: 0` and no body. Background tasks read a command's output that way and
+showed "Couldn't load output" for every command that had printed nothing yet. Accept exactly that answer, with no
+body, as empty output; a server that ignores Range and every other malformed range still fail. The mock hub
+answered such a file with `416`, so screenshots and UI tests could not show the bug: make a mock answer what the hub
+answers, not what a range handler ought to.
+
 ## Resolve source references before sending file paths to a node (#28699)
 
 Markdown encodes Windows backslashes as `%5C` before the URL transform runs. Test the rendered link, not only the

@@ -79,6 +79,25 @@ it("distinguishes empty running output from an ended empty read without claiming
   await tick(10_000); expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+// The hub's answer for a 0-byte output file: Go's http.ServeContent gives a suffix Range on it this malformed 206.
+const emptyFile = () => new Response("", { status: 206, headers: {
+  "Content-Type": "application/octet-stream", "Content-Length": "0", "Content-Range": "bytes 0--1/0",
+} });
+
+it.each([
+  ["the hub's 206 for a 0-byte file", emptyFile],
+  ["a 200 with no body", () => new Response("", { headers: { "Content-Type": "text/plain", "Content-Length": "0" } })],
+])("shows an empty output file as no output yet, not a failed read: %s", async (_, answer) => {
+  fetcher.mockImplementation(async () => answer()); draw(); await flush();
+  expect(text()).toBe("chat-activity.output_empty_running"); expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain("chat-activity.output_failed"); expect(host.textContent).not.toContain("chat-activity.output_tail");
+  // A command that prints later is shown on the next read.
+  fetcher.mockImplementation(async () => response("first warning\n")); await tick();
+  expect(text()).toBe("first warning\n"); expect(host.querySelector('[role="alert"]')).toBeNull();
+  fetcher.mockImplementation(async () => answer()); draw({ running: false }); await flush();
+  expect(text()).toBe("chat-activity.output_empty_ended"); expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("polls only when visible and keeps at most one read in flight", async () => {
   // The store re-reads the to-do list when the tab comes back (#24205); count only the output reads.
   const reads = () => fetcher.mock.calls.filter(([url]) => String(url) !== "/api/v1/todos?closed_limit=20&fields=list").length;
@@ -118,7 +137,13 @@ it.each([
   () => new Response("not found", { status: 404 }),
   () => new Response("unavailable", { status: 502 }),
   () => new Response("", { status: 416 }),
+  () => new Response("", { status: 416, headers: { "Content-Range": "bytes */0" } }),
   () => new Response("not empty", { headers: { "Content-Type": "text/plain", "Content-Length": "0" } }),
+  // The empty file's range only with no body, and only exactly as the hub sends it.
+  () => new Response("x", { status: 206, headers: { "Content-Type": "text/plain", "Content-Length": "1", "Content-Range": "bytes 0--1/0" } }),
+  () => new Response("", { status: 206, headers: { "Content-Type": "text/plain", "Content-Range": "bytes 0--1/5" } }),
+  () => new Response("", { status: 206, headers: { "Content-Type": "text/plain", "Content-Range": "bytes */0" } }),
+  () => new Response("", { status: 206, headers: { "Content-Type": "text/plain" } }),
 ])("retains last good output and offers Retry after a real response failure", async bad => {
   draw(); await flush(); fetcher.mockResolvedValueOnce(bad()); await tick();
   expect(text()).toBe("sample output"); expect(host.querySelector('[role="alert"]')).not.toBeNull();
