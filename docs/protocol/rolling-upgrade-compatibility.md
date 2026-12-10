@@ -1008,14 +1008,15 @@ On the independent manager-to-hub hop (#24003), the hub's `manager.hello` answer
 ### The owner's close while an Agent still runs (#25811)
 
 Done or Pass pressed in an app closes the task at once; the manager no longer asks through a permission card in the
-main chat. The success reply carries an optional `still_running` (`TodoStillRunning`) on `PATCH /todos|tasks/{id}`,
-`POST /todos/{id}/accept` and `POST /todos/{id}/asks/{ask}/answer`. No new route or capability.
+main chat. The success reply carries an optional `still_running` (`TodoStillRunning`) on `PATCH /todos|tasks/{id}` and
+`POST /todos/{id}/accept`. No new route or capability.
 
 | Pair | What happens |
 | --- | --- |
 | New client, new manager | The task closes at once; the client says what its Agent still runs, with View and Undo. |
 | New client, older manager | The manager still raises its permission card in the main chat and waits up to 45 s; no reply carries `still_running`, so the client says nothing more than it did. |
 | Older client, new manager | The task closes at once; the older client ignores `still_running` and shows its usual "Done". |
+| Asks answer, any versions (#26342) | No reachable manager state emitted `still_running` on `POST /todos/{id}/asks/{ask}/answer`; #26342 removes the member from `TodoAskAnswered`. An older manager never sent it there either, so every client and manager pairing behaves as before; PATCH and `/accept` keep `still_running`. |
 
 ## Outbound sender selection and `outbound_send`
 

@@ -2506,14 +2506,16 @@ accepting the same stretch of work before an Agent starts a new turn.
 
 **The owner's close while an Agent still runs** (#25811; the owner chose it on 12-08, replacing #15416's permission card
 in the main chat and its 45-second wait). Pressing Done (`PATCH /todos|tasks/{id}` with `done: true`) or Pass
-(`POST …/{id}/accept`, or an answer that passes, `POST …/asks/{ask}/answer`) in an app is the owner's confirmation: the
-task closes at once, whatever its Agent runs. Nothing it runs is stopped; the hub withdraws only its own scheduled wake
-and work card, as for any closed task. When the Agent still runs something, the success reply carries `still_running`
+(`POST …/{id}/accept`) in an app is the owner's confirmation: the task closes at once, whatever its Agent runs.
+Nothing it runs is stopped; the hub withdraws only its own scheduled wake and work card, as for any closed task. When
+the Agent still runs something, the PATCH and `/accept` success replies carry `still_running`
 (`TodoStillRunning`, `schema/wire/todo-view.schema.json`): the Agent's machine, session and title, the kinds it runs
-(`loop`, `background`, `monitor`, `wake`, in that order) and the wake's time. The apps say it once the task closes: "Done:
-“{title}”. Agent “{agent}” is still running {things}" with **View** (that Agent's background tasks) and **Undo** (reopen).
-A model, a supervisor or an extension closing the task is still refused while the Agent runs something, and Accept all
-still skips such tasks (`active_work`), saying so.
+(`loop`, `background`, `monitor`, `wake`, in that order) and the wake's time. The apps say it once the task closes:
+"Done: “{title}”. Agent “{agent}” is still running {things}" with **View** (that Agent's background tasks) and
+**Undo** (reopen). A model, a supervisor or an extension closing the task is still refused while the Agent runs
+something, and Accept all still skips such tasks (`active_work`), saying so. The asks route
+(`POST …/asks/{ask}/answer`) is not one of these closes: its one action on a conclusion that says the work cannot be
+done comes after the review already closed the task, so its reply carries no `still_running` (#26342).
 
 A to-do it makes is the user's own (no `origin`), except a piece of a request it will hand out ("Requests in pieces") or a to-do it opens for a Lark topic ("Opening a to-do from a topic"): work for an agent still goes through `task_plan`. In a health conversation, anything that writes asks first (`confirmOutbound`, `health.md`). The generated CLAUDE.md tells the assistant to use `todo_create` when the user says to note a to-do or to remind them of something.
 

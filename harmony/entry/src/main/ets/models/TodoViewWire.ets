@@ -720,8 +720,6 @@ export interface TodoAskAnswered {
   delivery_ref?: string;
   /** With outcome declined: the receipt outcome undo takes. */
   receipt?: string;
-  /** When the answer passed the task and its Agent still runs something (#25811). */
-  still_running?: TodoStillRunning;
   /**
    * The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do whose
    * row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent when it

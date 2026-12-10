@@ -839,8 +839,6 @@ type TodoAskAnswered struct {
 	DeliveryRef string `json:"delivery_ref,omitempty"`
 	// With outcome declined: the receipt outcome undo takes.
 	Receipt string `json:"receipt,omitempty"`
-	// When the answer passed the task and its Agent still runs something (#25811).
-	StillRunning *TodoStillRunning `json:"still_running,omitempty"`
 	// The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do whose
 	// row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent when it
 	// could not be read.

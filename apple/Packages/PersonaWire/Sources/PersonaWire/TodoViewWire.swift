@@ -1462,20 +1462,17 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
     public var deliveryRef: String?
     /// With outcome declined: the receipt outcome undo takes.
     public var receipt: String?
-    /// When the answer passed the task and its Agent still runs something (#25811).
-    public var stillRunning: TodoStillRunning?
     /// The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do
     /// whose row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent
     /// when it could not be read.
     public var todo: JSONValue?
 
-    public init(ask: String = "", outcome: String = "", delivered: String? = nil, deliveryRef: String? = nil, receipt: String? = nil, stillRunning: TodoStillRunning? = nil, todo: JSONValue? = nil) {
+    public init(ask: String = "", outcome: String = "", delivered: String? = nil, deliveryRef: String? = nil, receipt: String? = nil, todo: JSONValue? = nil) {
         self.ask = ask
         self.outcome = outcome
         self.delivered = delivered
         self.deliveryRef = deliveryRef
         self.receipt = receipt
-        self.stillRunning = stillRunning
         self.todo = todo
     }
 
@@ -1485,7 +1482,6 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
         case delivered
         case deliveryRef = "delivery_ref"
         case receipt
-        case stillRunning = "still_running"
         case todo
     }
 
@@ -1496,7 +1492,6 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
         self.delivered = try? c.decodeIfPresent(String.self, forKey: .delivered)
         self.deliveryRef = try? c.decodeIfPresent(String.self, forKey: .deliveryRef)
         self.receipt = try? c.decodeIfPresent(String.self, forKey: .receipt)
-        self.stillRunning = try? c.decodeIfPresent(TodoStillRunning.self, forKey: .stillRunning)
         self.todo = try? c.decodeIfPresent(JSONValue.self, forKey: .todo)
     }
 }

@@ -299,7 +299,6 @@ func (r acceptResult) answered(out *assistantwire.TodoAskAnswered, ask ownAsk) e
 	case r.undelivered != nil || r.supervisorHandled:
 		out.Delivered = "none"
 	}
-	out.StillRunning = r.stillRunning.stillRunning() // a Pass that closed it while its Agent runs something (#25811)
 	return nil
 }
 
