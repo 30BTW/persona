@@ -104,8 +104,6 @@
     <string name="agents_grouping_app">By App</string>
     <string name="agents_grouping_recent">Recently Used</string>
     <string name="agents_grouping_direction">By pinned</string>
-    <string name="agents_menu_compact">Compact list</string>
-    <string name="agents_menu_detailed">Detailed list</string>
     <string name="agents_menu_display">Display</string>
     <string name="agents_menu_collapse_all">Collapse all</string>
     <string name="agents_menu_expand_all">Expand all</string>

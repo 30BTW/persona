@@ -89,8 +89,6 @@
     <string name="agents_grouping_app">按 App</string>
     <string name="agents_grouping_recent">最近使用</string>
     <string name="agents_grouping_direction">按常驻</string>
-    <string name="agents_menu_compact">细列表</string>
-    <string name="agents_menu_detailed">详细列表</string>
     <string name="agents_menu_display">显示</string>
     <string name="agents_menu_collapse_all">全部折叠</string>
     <string name="agents_menu_expand_all">全部展开</string>
