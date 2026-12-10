@@ -22,7 +22,9 @@ jobs:
     name: Server ${{ matrix.shard }}
     if: inputs.tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # managers and core-managers were cancelled at 20 minutes in every run, so how long they take was never measured;
+    # 60, as the compile-only job (#28119).
+    timeout-minutes: ${{ (matrix.shard == 'managers' || matrix.shard == 'core-managers') && 60 || 20 }}
     strategy:
       fail-fast: false
       max-parallel: 2

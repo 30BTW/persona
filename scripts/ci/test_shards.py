@@ -553,7 +553,8 @@ class ShardTests(unittest.TestCase):
         self.assertIn('ci_run "Server $shard tests with Postgres" "$shard_budget"', script)
         self.assertIn('GOFLAGS="$GOFLAGS -tags=persona_core_only" ci_run "Server $shard tests with Postgres, core only" "$shard_budget"', script)
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
-        self.assertIn("timeout-minutes: 20", workflow)
+        # The hosted job limit: 60 minutes for managers and core-managers, 20 for the other shards (#28119).
+        self.assertIn("timeout-minutes: ${{ (matrix.shard == 'managers' || matrix.shard == 'core-managers') && 60 || 20 }}", workflow)
         # The inner Go timeout, test selection and assertions stay unchanged: a genuinely stuck test still gets 10m.
         shards = (ROOT / "scripts/ci/server-shards.py").read_text()
         self.assertIn('"--", "go", "test", "-json", "-p", str(workers), "-count=1", "-timeout=10m"]', shards)
