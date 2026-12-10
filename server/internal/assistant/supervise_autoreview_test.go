@@ -1290,23 +1290,23 @@ func TestAutoReviewGovernancePR2(t *testing.T) {
 		if _, err := s4.editTodo(ctx, todo4.ID, db.TodoEdit{Done: &doneTrue}); err != nil {
 			t.Fatalf("human editTodo close: %v", err)
 		}
-		waitFor(t, "human close cancels active auto_review", func() bool { return autoReviewOf(s4, todo4.ID).State == autoCancelled })
-		// Copy the violation under the lock and fail only after unlocking: t.Fatalf runs cleanups
-		// (stopSuperviseTimers) that take the same supervise.mu, and the background
-		// dropDoneReportForAutoReview goroutine also needs it; failing while holding the lock
-		// deadlocks the test for the full per-test limit (#26260).
-		var heldPending superviseSignal
-		var foundHeld bool
-		s4.supervise.mu.Lock()
-		for _, g := range s4.supervise.pending {
-			if g.Todo == todo4.ID && g.Kind == sigReport && g.Report == upReportDone {
-				heldPending, foundHeld = g, true
-				break
+		var heldPending *superviseSignal
+		defer func() {
+			if heldPending != nil {
+				t.Logf("cancelled auto-review left held done report pending: %+v", *heldPending)
 			}
-		}
-		s4.supervise.mu.Unlock()
-		if foundHeld {
-			t.Fatalf("cancelled auto-review left held done report pending: %+v", heldPending)
-		}
+		}()
+		waitFor(t, "human close to cancel auto-review and drop held done report", func() bool {
+			s4.supervise.mu.Lock()
+			heldPending = nil
+			for _, g := range s4.supervise.pending {
+				if g.Todo == todo4.ID && g.Kind == sigReport && g.Report == upReportDone {
+					heldPending = &g
+					break
+				}
+			}
+			s4.supervise.mu.Unlock()
+			return heldPending == nil && autoReviewOf(s4, todo4.ID).State == autoCancelled
+		})
 	})
 }
