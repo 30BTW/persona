@@ -108,7 +108,7 @@ func TestUIPlacementsInvalidationFollowsTheOwner(t *testing.T) {
 	capability := map[string]bool{assistantwire.CapabilityUIPlacementsV1: true}
 	full := &client{role: roleFull, out: make(chan []byte, 1), urlFeatures: capability}
 	restricted := &client{role: roleReadOnly, out: make(chan []byte, 1), urlFeatures: capability}
-	h.clients[full], h.clients[restricted] = struct{}{}, struct{}{}
+	addTestClient(h, full, restricted)
 	event := assistantwire.UIPlacementChangedEvent{
 		Type: assistantwire.UIPlacementChangedType,
 		UIPlacementInvalidation: assistantwire.UIPlacementInvalidation{
