@@ -95,12 +95,12 @@ func TestInfoTagFailureCapUsesTrackFloor(t *testing.T) {
 		space, _ := s.conversationSpace(t.Context(), sid)
 		want, _ := s.trackFloor(t.Context(), space)
 		exit := infoTagExitTimeout
-		infoTagExitTimeout = 200 * time.Millisecond
+		infoTagExitTimeout = 50 * time.Millisecond // the short deadline; the model below takes six times as long
 		t.Cleanup(func() { infoTagExitTimeout = exit })
 		f.setSessions("qa-machine", proto.Session{SessionID: sid, Assistant: true, Status: proto.StatusIdle, Space: space})
 		lock := func(body func()) { f.mu.Lock(); body(); f.mu.Unlock() }
 		f.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Tag this turn."}, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Reply."}, proto.Item{ID: "d1", Role: "system", Kind: "turn_duration"})
-		lock(func() { f.infoTag, f.infoTagModelDelay = `{"categories":`, time.Second })
+		lock(func() { f.infoTag, f.infoTagModelDelay = `{"categories":`, 300*time.Millisecond })
 		s.infoTagTurnEnded(t.Context(), sid)
 		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()), "%s: first failure settled", sid)
 		s.infoTagTurnEnded(t.Context(), sid) // duplicate close notification; transcript d1 remains the same logical turn
