@@ -463,6 +463,12 @@ To avoid going to the computer and clicking every time, the plugin is split into
   (guarded by `TestPackagesMatchTheLoader`). Before building personad, run `go generate ./internal/runtimepkg`, which packs these files from `integrations/` and embeds them in the binary
   (gzipped, a directory several packages share stored once; a package is unpacked the first time node needs it)
   (the Dockerfile, `deploy.sh` and `publish.sh` all run it), so node always carries the plugin from the same build as itself. A build that skipped generation carries no package and offers nothing.
+- **Packed without comments** (#28442): `Generate` packs the `.js` and `.mjs` files of the runtime packages (`Packages`, not `Assets`) without their `//` and `/* */` comments
+  (`server/internal/runtimepkg/jscomments.go`). Every line break stays, so line numbers in stack traces still match the files in `integrations/`. A leading `#!` line stays, and so do
+  `/*!` comments, comments naming `@license` or `@preserve`, and HTML-like comments (`<!--`, `-->`, which are code in a module). Each file is parsed before and after with
+  `github.com/tdewolff/parse/v2/js`. If either does not parse, or the two syntax trees differ, the file is packed as it is; `TestRuntimePackagesStripCleanly` fails when a file in
+  `integrations/` would fall back that way. The package hash is computed over the packed files, which is what a loader hashes after unpacking. A runtime started straight from an
+  `integrations/` checkout hashes its commented files, so node offers it its own package once ("Which wins" below).
 - **Flow**: hello carries `package: {name, hash}`; when node carries a package with the same name and a different hash, the reply includes `update: {name, hash, version}`.
   The SDK passes it to `onUpdate`; the loader fetches the files with `runtime.package`, checks paths, sizes and hashes, and writes them to `<store>/<hash>/` (written alongside and then renamed, so there's never a half-written version).
   It then **waits until the phone has no cards from this runtime** (`rt.busy()`, at most 2 hours), stops the old one, imports the new one and starts it. If the new one fails to start, it goes back to the old one

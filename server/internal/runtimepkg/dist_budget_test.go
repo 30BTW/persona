@@ -474,7 +474,10 @@ func TestDistBudget(t *testing.T) {
 	// `integrations/antigravity/lib/desktop.js` (#28698) adds 34 B packed (498,819 B -> 498,853 B).
 	// Looping readSync across short reads in `integrations/antigravity/lib/media-guard.js` (#28767)
 	// adds 50 B packed (498,853 B -> 498,903 B).
-	const budget = 498_903
+	// Packing runtime packages without their JavaScript comments (`jscomments.go`, #28442) brings them from 498,877 B
+	// to 437,677 B (Go 1.27.3, after merging 6c5e4e8bc5). This lowers the budget; it does not loosen it: 440,000 B is
+	// 58,903 B under the 498,903 B before it and leaves 2,323 B (about 0.5 %) for toolchain drift and concurrent merges.
+	const budget = 440_000
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

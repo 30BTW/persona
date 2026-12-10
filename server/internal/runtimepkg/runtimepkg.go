@@ -400,6 +400,9 @@ func Generate(src, out string) (map[string][]File, error) {
 				if err != nil {
 					return nil, err
 				}
+				if _, runtime := Packages[name]; runtime {
+					data = packedJS(rel, data) // without comments (jscomments.go)
+				}
 				files = append(files, File{Path: rel, Data: data})
 				n++
 			}
