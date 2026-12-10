@@ -86,7 +86,9 @@ var (
 	homeDir = lazyre.New(`(?i)(/Users/|/home/|/data\d*/home/|/var/home/|/root\b|[A-Z]:\\Users\\|[A-Z]:/Users/)([^/\\\s"'<>]*)`)
 	// quoted spans: what errors carry of the user's content most often. A quoted body may span lines (a message the
 	// user wrote); only the single-quote form stays on one line, so apostrophes in prose do not pair across lines.
-	quoted = lazyre.New("\"[^\"]*\"|“[^”]*”|「[^」]*」|『[^』]*』|`[^`]*`|'[^'\\n]{2,}'")
+	// Double- and single-quoted forms treat backslash-escaped quotes (Go %q, JSON) as body text, falling back to raw
+	// matching when an unescaped trailing backslash precedes the closing quote.
+	quoted = lazyre.New(`"(?:\\[\s\S]|[^"\\])*"|"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』|` + "`[^`]*`" + `|'(?:\\[^\n]|[^'\\\n]){2,}'|'[^'\n]{2,}'`)
 )
 
 // Text scrubs one string of a report.

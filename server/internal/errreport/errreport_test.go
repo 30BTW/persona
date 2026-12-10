@@ -90,6 +90,84 @@ func TestScrubText(t *testing.T) {
 	}
 }
 
+func TestScrubMessageEscapedQuotes(t *testing.T) {
+	s := NewScrubber()
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "go_percent_q_escaped_double_quotes",
+			in:   `parse "say \"my secret plan\" now" failed`,
+			want: `parse "<redacted>" failed`,
+		},
+		{
+			name: "json_payload_with_escaped_quotes",
+			in:   `decode {"msg":"user wrote \"private note\"","ok":true} failed`,
+			want: `decode {"<redacted>":"<redacted>","<redacted>":true} failed`,
+		},
+		{
+			name: "escaped_backslash_before_closing_double_quote",
+			in:   `path "C:\\dir\\" and "other secret"`,
+			want: `path "<redacted>" and "<redacted>"`,
+		},
+		{
+			name: "escaped_backslash_and_escaped_double_quote",
+			in:   `quote "prefix \\\"inner secret\\\" suffix" failed`,
+			want: `quote "<redacted>" failed`,
+		},
+		{
+			name: "multiline_double_quote_with_escaped_quote",
+			in:   "send \"first \\\"secret line\\\"\nsecond line\" failed",
+			want: `send "<redacted>" failed`,
+		},
+		{
+			name: "raw_double_quote_trailing_backslash_fallback",
+			in:   `open "C:\dir\" failed`,
+			want: `open "<redacted>" failed`,
+		},
+		{
+			name: "single_quoted_escaped_quote",
+			in:   `parse 'can\'t share secret note' failed`,
+			want: `parse "<redacted>" failed`,
+		},
+		{
+			name: "escaped_backslash_before_closing_single_quote",
+			in:   `path 'dir\\' and 'other secret'`,
+			want: `path "<redacted>" and "<redacted>"`,
+		},
+		{
+			name: "raw_single_quote_trailing_backslash_fallback",
+			in:   `open 'C:\dir\' failed`,
+			want: `open "<redacted>" failed`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := s.Message(tc.in); got != tc.want {
+				t.Errorf("Message(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	r := wire.ErrorReport{
+		Message:     `request "tell \"alice secret\"" failed`,
+		Exceptions:  []wire.ErrorException{{Type: "Err", Value: `parse 'don\'t leak body' failed`}},
+		Breadcrumbs: []wire.ErrorBreadcrumb{{Category: "cmd", Message: `arg "a \"hidden token\" b"`}},
+		Tags:        map[string]string{"detail": `tag "inner \"private\""`},
+	}
+	s.Report(&r)
+	for _, leaked := range []string{"alice secret", "leak body", "hidden token", "private"} {
+		if strings.Contains(r.Message, leaked) ||
+			strings.Contains(r.Exceptions[0].Value, leaked) ||
+			strings.Contains(r.Breadcrumbs[0].Message, leaked) ||
+			strings.Contains(r.Tags["detail"], leaked) {
+			t.Fatalf("report leaked %q: %+v", leaked, r)
+		}
+	}
+}
+
 func TestScrubReportLimits(t *testing.T) {
 	r := wire.ErrorReport{Message: strings.Repeat("x", 5000), Tags: map[string]string{"Bad Key": "v", "screen": "inbox"}}
 	for range 8 {
