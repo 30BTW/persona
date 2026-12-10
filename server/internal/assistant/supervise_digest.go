@@ -1205,6 +1205,12 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigReport && g.DeliveryAssociationPR != "" && s.deliveryAssociationResolved(ctx, t, g.DeliveryAssociationPR) {
 		return prompts.SuperviseEntry{}, false
 	}
+	if at, ok := strings.CutPrefix(g.Key, "wait-until-dialog@"); g.Kind == sigReport && ok {
+		when, _ := time.Parse(time.RFC3339Nano, at)
+		if r := agentWaitReviewAt(t, when); r == nil || !r.AgentWait.WakeSentAt.IsZero() || r.AgentWait.LastError == "" {
+			return prompts.SuperviseEntry{}, false
+		}
+	}
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "missing-delivery-pr:") && !s.taskMissingDeliveryPR(ctx, t) {
 		return prompts.SuperviseEntry{}, false
 	}

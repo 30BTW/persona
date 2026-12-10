@@ -12,6 +12,7 @@ import (
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type waitErrStore struct{ failingSupervisionStore }
@@ -129,44 +130,88 @@ func TestWaitUntilRejectsAmbiguousCondition(t *testing.T) {
 	}
 }
 
-func TestWaitUntilHitWakesExactWorkerWithoutSupervisorReview(t *testing.T) {
-	s, f, task := newWaitUntilFixture(t)
-	mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
-		p := &v.Reviews[len(v.Reviews)-1]
-		p.ExternalPR = &externalPRObservation{URL: p.Evidence.URL, State: "merged", CheckedAt: time.Now()}
-		v.State = reviewPending
-		return true
-	})
-	if !s.interceptAgentWaitReview(superviseSignal{Todo: task.ID, Kind: sigReview, Key: "provider-hit"}) {
-		t.Fatal("provider hit was not claimed by the Agent wait")
-	}
-	s.sweepAgentWaits(context.Background(), time.Now())
-	sent := sentWakes(f, "wait_until")
-	if len(sent) != 1 {
-		t.Fatalf("worker wakes = %d, want 1", len(sent))
-	}
-	if msgID, _ := sent[0]["client_msg_id"].(string); msgID == "" {
-		t.Fatal("wake has no idempotency id")
-	}
-	if got := todoNow(s, task.ID); got.WaitingKind != "" || got.Supervision.State == reviewPending {
-		t.Fatalf("hit left review/wait state: state=%q waiting=%q", got.Supervision.State, got.WaitingKind)
-	}
-}
-
-func TestWaitUntilTimeoutWakesWorkerAndKeepsParkedDue(t *testing.T) {
-	s, f, task := newWaitUntilFixture(t)
-	expireWaitUntil(t, s, task.ID)
-	s.sweepAgentWaits(context.Background(), time.Now()) // records timeout
-	s.sweepAgentWaits(context.Background(), time.Now()) // delivers the wake
-	got := todoNow(s, task.ID)
-	if p := got.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || p.AgentWait.WakeSentAt.IsZero() {
-		t.Fatalf("timeout state = %+v", p)
-	}
-	if _, ok := parkedDueSignal(got, time.Now()); !ok {
-		t.Fatal("timeout did not leave parked_due for the supervisor")
-	}
-	if len(sentWakes(f, "")) == 0 {
-		t.Fatal("timeout did not wake the worker")
+func TestWaitUntilDialogRetryKeepsOriginalWake(t *testing.T) {
+	for _, outcome := range []string{agentWaitOutcomeHit, agentWaitOutcomeTimeout} {
+		t.Run(outcome, func(t *testing.T) {
+			s, f, task := newWaitUntilFixture(t)
+			f.setSessions("box", reviewWorker(proto.StatusDone))
+			if outcome == agentWaitOutcomeHit {
+				mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
+					p := &v.Reviews[len(v.Reviews)-1]
+					p.ExternalPR = &externalPRObservation{URL: p.Evidence.URL, State: "merged", CheckedAt: time.Now()}
+					v.State = reviewPending
+					return true
+				})
+				if !s.interceptAgentWaitReview(superviseSignal{Todo: task.ID, Kind: sigReview}) {
+					t.Fatal("provider wake not intercepted")
+				}
+			} else {
+				expireWaitUntil(t, s, task.ID)
+				s.sweepAgentWaits(t.Context(), time.Now())
+			}
+			original := waitUntilMessageID(task.ID, latestAgentWaitReview(todoNow(s, task.ID)))
+			f.mu.Lock()
+			f.failSend = &rpc.Error{Code: "dialog_open", Message: "picker", Data: json.RawMessage(`{"delivered":"none","dialog":"Approaching rate limits"}`)}
+			f.mu.Unlock()
+			for i := 0; i < 2; i++ {
+				s.sweepAgentWaits(t.Context(), time.Now().Add(time.Duration(i)*2*time.Minute))
+			}
+			wait := latestAgentWaitReview(todoNow(s, task.ID)).AgentWait
+			if !wait.DialogNotified || !wait.WakeSentAt.IsZero() || len(sentWakes(f, "")) != 0 {
+				t.Fatalf("pending wake: %+v", wait)
+			}
+			s.supervise.mu.Lock()
+			var notice superviseSignal
+			count := 0
+			for _, g := range s.supervise.pending {
+				if strings.HasPrefix(g.Key, "wait-until-dialog@") {
+					notice = g
+					count++
+				}
+			}
+			s.supervise.mu.Unlock()
+			if count != 1 || !strings.Contains(notice.Detail, "Approaching rate limits") || !strings.Contains(notice.Detail, "s1") {
+				t.Fatalf("pending notices: %d %+v", count, notice)
+			}
+			if _, ok := s.digestEntry(t.Context(), notice, ""); !ok {
+				t.Fatal("pending notice invisible to supervisor")
+			}
+			f.mu.Lock()
+			f.failSend = nil
+			f.mu.Unlock()
+			s.sweepAgentWaits(t.Context(), time.Now().Add(4*time.Minute))
+			s.sweepAgentWaits(t.Context(), time.Now().Add(6*time.Minute))
+			sent := sentWakes(f, "wait_until")
+			if len(sent) != 1 || sent[0]["client_msg_id"] != original {
+				t.Fatalf("confirmed wakes: %v", sent)
+			}
+			got := todoNow(s, task.ID)
+			if _, ok := s.digestEntry(t.Context(), notice, ""); ok {
+				t.Fatal("settled wake left a stale pending notice")
+			}
+			if latestAgentWaitReview(got).AgentWait.WakeSentAt.IsZero() {
+				t.Fatal("receipt did not settle wake")
+			}
+			if outcome == agentWaitOutcomeHit && (got.WaitingKind != "" || got.Supervision.State == reviewPending) {
+				t.Fatal("hit left waiting state")
+			}
+			if outcome == agentWaitOutcomeTimeout {
+				if _, ok := parkedDueSignal(got, time.Now()); !ok {
+					t.Fatal("timeout lost parked_due")
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, call := range f.calls {
+				if call.Method != DeviceSessionSend {
+					continue
+				}
+				var p map[string]any
+				if json.Unmarshal(call.Params, &p) != nil || p["client_msg_id"] != original || p["session_id"] != "s1" {
+					t.Fatalf("retry identity: %s", call.Params)
+				}
+			}
+		})
 	}
 }
 

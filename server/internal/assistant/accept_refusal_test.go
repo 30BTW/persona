@@ -32,7 +32,7 @@ func TestAcceptRouteSaysTheTerminalDialogBlocksIt(t *testing.T) {
 		f.mu.Unlock()
 		asked, _ := json.Marshal(a.AskedAt)
 		status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+todo.ID+"/accept", string(lang), `{"asked_at":`+string(asked)+`}`)
-		want := i18n.T(lang, "rpc-errors.dialog_open")
+		want := i18n.T(lang, "rpc-errors.dialog_open_agent", i18n.Args{"agent": body["session_id"], "dialog": "Approaching rate limits"})
 		if status != http.StatusLocked || body["code"] != "dialog_open" || body["error"] != want ||
 			body["delivered"] != "none" || body["recorded"] != true { // nothing typed, the answer kept (#25289)
 			t.Fatalf("%s: %d %v, want 423 dialog_open %q, recorded, delivered none", lang, status, body, want)
@@ -113,9 +113,9 @@ func TestAcceptRouteRecordsADecisionWhoseAgentCannotTakeIt(t *testing.T) {
 	s.waitWorkEvents()
 }
 
-// rateLimitScreen is Codex 0.169's "Approaching rate limits" picker as session.screen reads it.
+// rateLimitScreen is Codex 0.175's "Approaching rate limits" picker as session.screen reads it.
 func rateLimitScreen(t *testing.T) string {
-	b, err := os.ReadFile(filepath.Join("..", "screen", "testdata", "codex-0.169-rate-limit-picker.txt"))
+	b, err := os.ReadFile(filepath.Join("..", "screen", "testdata", "codex-0.175-rate-limit-picker.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

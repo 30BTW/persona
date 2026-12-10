@@ -203,7 +203,7 @@ func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, 
 		return err
 	}
 	defer unlock()
-	return n.sendLocked(ctx, id, text, images, opts)
+	return n.namedSendRefusal(ctx, id, n.sendLocked(ctx, id, text, images, opts))
 }
 
 // sendLocked sends to the agent with its input lock held.

@@ -55,6 +55,9 @@ func Screen(ix proto.Interaction) string {
 	if d == nil {
 		return "is not a dialog a supervisor can read"
 	}
+	if d.Question == "Approaching rate limits" {
+		return "changes the model or future reminders, which only the user chooses"
+	}
 	for _, o := range d.Options {
 		label := strings.ToLower(strings.TrimSpace(o.Label))
 		trust := label == "yes, i trust this folder" || label == "yes, allow external imports"
@@ -89,7 +92,7 @@ func ScreenClass(ix proto.Interaction) proto.DecisionClass {
 		return ""
 	}
 	d := ix.Dialog
-	if d == nil {
+	if d == nil || d.Question == "Approaching rate limits" {
 		return proto.DecisionInPerson
 	}
 	for _, o := range d.Options {

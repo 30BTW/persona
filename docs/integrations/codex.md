@@ -713,6 +713,8 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
 - Threads joined to app-server ("Sessions on the daemon" above, `joined` in `codex_remote.go`) receive approval and blocking-question cards directly from app-server, not TUI inspection.
   Async questions still come from rollout, with answers sent through app-server.
 
+Resting Herdr Codex panes are also checked for the 0.175 `Approaching rate limits` picker, even when the host calls them done. Its existing Needs You screen card preserves all three choices and their descriptions: switch model, keep it, or keep it and hide future model reminders. Model and reminder choices are owner-only; Persona never dismisses the picker to deliver a message. A refused send names the picker and Agent and states that nothing was delivered. Answers use the node's fresh dialog revision, including the proposed model and option descriptions.
+
 ### Different UI states on the computer
 
 Before answering, the node restores the TUI to an answerable state. If it cannot, it presses nothing and reports the reason to the answering user (same error codes as messaging: `input_draft` / `dialog_open` / `prompt_changed`).

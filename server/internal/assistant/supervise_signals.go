@@ -313,7 +313,7 @@ func (g superviseSignal) id() string {
 	if g.Kind == sigForegroundStalled {
 		return g.Todo + "|" + g.Kind + "@" + g.Machine + "/" + g.Session
 	}
-	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") {
+	if g.Kind == sigReport && (strings.HasPrefix(g.Key, "promise:") || strings.HasPrefix(g.Key, "wait-until-dialog@")) {
 		return g.Todo + "|" + g.Key
 	}
 	if g.Kind == sigMergeTrainTurn && g.MergeTrainTurn != nil {

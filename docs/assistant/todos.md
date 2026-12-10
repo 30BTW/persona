@@ -1715,6 +1715,8 @@ checkable and the request must actually have been sent; drafts and unknown sends
 
 Admission appends an Agent-owned parked review and records both the coarse `waiting_kind=external` field and the structured waiting phase. It does not send a supervisor report or invoke a model. The existing watch leases and provider sweeps perform the checks. Ordinary stalled, no-progress, idle and contact/PR follow-up nudges stay quiet while that round is active; `parked_due` still owns the timeout. A condition hit is recorded once and sends a deterministic, idempotent wake to the exact worker. It does not complete the todo or notify the supervisor. A stopped worker may resume only through the existing non-user-stop policy; an unresumable hit falls back to supervisor review. A timeout wakes the same worker and leaves the parked reminder for the supervisor. Wake attempts retry with the same message identity, and the round is fenced by its review time so a late provider or command result cannot satisfy a newer wait.
 
+A terminal dialog refusal does not end the wake: the supervisor receives one blocked notice for that wait round, including the Agent and picker, while the original message ID remains pending. The minute sweep retries after the user resolves the dialog. A queued response is not delivery; an exact, non-queued transcript receipt or the node's confirmed send settles the wake. A notice still waiting in the supervisor's queue is withdrawn once delivery succeeds. Codex's model and future-reminder choices remain the user's in Needs You.
+
 ### Observable external waits
 
 A non-GitHub external URL is evidence, not a subscription. Parking such a dependency requires an explicit `until`

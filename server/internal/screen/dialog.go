@@ -123,6 +123,9 @@ func dialogLines(plain string) []string {
 
 // ParseDialog reads the dialog at the bottom of a plain screen, or nil when there is none.
 func ParseDialog(plain string) *Dialog {
+	if d := CodexRateLimitPicker(plain); d != nil {
+		return d
+	}
 	lines := dialogLines(plain)
 	if d := heldMessage(lines); d != nil { // before the generic readers: only its two choices, never "always deliver"
 		return d

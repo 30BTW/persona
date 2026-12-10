@@ -13,27 +13,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // agentWaitState is the Agent-owned half of one parked review. The condition itself stays in Evidence; this record
 // names the exact worker and tracks the deterministic wake. It is persisted with the supervision ledger so a hub
 // restart neither loses nor duplicates the wake.
 type agentWaitState struct {
-	ID            string    `json:"id"`
-	Machine       string    `json:"machine"`
-	Session       string    `json:"session"`
-	PreviousKind  string    `json:"previous_kind,omitempty"`
-	PreviousOn    string    `json:"previous_on,omitempty"`
-	Outcome       string    `json:"outcome,omitempty"` // hit, timeout, failed or cancelled
-	Failure       string    `json:"failure,omitempty"`
-	WakeSentAt    time.Time `json:"wake_sent_at,omitzero"`
-	NextAttemptAt time.Time `json:"next_attempt_at,omitzero"`
-	LastError     string    `json:"last_error,omitempty"`
-	Fallback      bool      `json:"fallback,omitempty"`
+	ID             string    `json:"id"`
+	Machine        string    `json:"machine"`
+	Session        string    `json:"session"`
+	PreviousKind   string    `json:"previous_kind,omitempty"`
+	PreviousOn     string    `json:"previous_on,omitempty"`
+	Outcome        string    `json:"outcome,omitempty"` // hit, timeout, failed or cancelled
+	Failure        string    `json:"failure,omitempty"`
+	WakeSentAt     time.Time `json:"wake_sent_at,omitzero"`
+	NextAttemptAt  time.Time `json:"next_attempt_at,omitzero"`
+	LastError      string    `json:"last_error,omitempty"`
+	Fallback       bool      `json:"fallback,omitempty"`
+	DialogNotified bool      `json:"dialog_notified,omitempty"`
 }
 
 const (
@@ -523,6 +528,17 @@ func (s *Service) sweepAgentWaits(ctx context.Context, now time.Time) {
 				}); uerr != nil {
 					s.logf("wait_until: task %s: record wake failure: %v", t.ID, uerr)
 				}
+				var re *rpc.Error
+				if !w.DialogNotified && errors.As(err, &re) && re.Code == screen.DialogOpen {
+					g := superviseSignal{Todo: t.ID, Kind: sigReport, Report: upReportBlocked,
+						Key: "wait-until-dialog@" + r.At.UTC().Format(time.RFC3339Nano), Machine: w.Machine, Session: w.Session,
+						Detail: i18n.T(s.lang(ctx), "assistant-wait_until.dialog_pending", i18n.Args{"agent": w.Session, "outcome": w.Outcome, "detail": re.Message})}
+					if s.signalReplacing(nil, g) {
+						if _, _, uerr := s.updateAgentWait(ctx, t.ID, r.At, func(p *TaskReview) bool { p.AgentWait.DialogNotified = true; return true }); uerr != nil {
+							s.logf("wait_until: task %s: record dialog notice: %v", t.ID, uerr)
+						}
+					}
+				}
 				if fallback {
 					s.agentWaitSupervisorFallback(ctx, t.ID, r.At, err)
 				}
@@ -651,15 +667,8 @@ func (s *Service) sendAgentWaitWake(ctx context.Context, t Todo, r *TaskReview) 
 		if !ok || !am.Reachable {
 			return fmt.Errorf("%w: computer is offline", errAgentWaitTransient)
 		}
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
-		defer cancel()
-		var receipt todoNodeReceipt
-		err := s.call(sctx, am.ID, DeviceSessionSend, map[string]any{"session_id": sid, "text": text, "client_msg_id": msgID}, &receipt)
-		if err != nil {
-			return fmt.Errorf("%w: %v", errAgentWaitTransient, err)
-		}
-		if !receipt.OK && !receipt.queued() {
-			return fmt.Errorf("%w: node did not confirm delivery", errAgentWaitTransient)
+		if err := schedule.SendAgentWaitWake(withLiveHistoryRead(ctx), s, c, msgID, text, w.LastError != ""); err != nil {
+			return fmt.Errorf("%w: %w", errAgentWaitTransient, err)
 		}
 		s.progressMade(w.Machine, sid, time.Now())
 		return nil

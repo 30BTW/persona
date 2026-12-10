@@ -10,6 +10,7 @@
   "failed": "The request could not be completed. Open details for the diagnostic.",
   "input_draft": "There is a draft in the terminal. Resolve it before sending.",
   "dialog_open": "The terminal is waiting for a choice. Resolve it there first.",
+  "dialog_open_agent": "Agent {agent} is blocked by the open terminal picker “{dialog}”. This message was not delivered. Make your choice in Needs You or in that Agent’s terminal, then retry.",
   "dialog_open_notice": "The terminal is showing a notice that Enter dismisses. Dismiss it there, or allow sending to dismiss it first.",
   "not_delivered": "The terminal on the computer didn’t accept this message, and nothing was typed. Try again shortly.",
   "not_delivered_finished": "This agent’s terminal has already ended, so nothing was typed. Reopen or resume it on the computer before sending again.",

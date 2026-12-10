@@ -295,7 +295,7 @@ func restingClaude(a host.Agent, status string) bool {
 	return status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown
 }
 
-// restingCodexPane identifies herdr Codex panes that can show an unreported hook review.
+// restingCodexPane identifies herdr Codex panes that can show an unreported hook review or model suggestion.
 func restingCodexPane(a host.Agent, status string) bool {
 	if a.Agent != "codex" {
 		return false

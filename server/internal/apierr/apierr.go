@@ -663,7 +663,7 @@ func LocalizeErrorJSON(l i18n.Lang, body []byte) []byte {
 				key = notDeliveredKeys[reason]
 			}
 		case "dialog_open":
-			key = "rpc-errors.dialog_open"
+			key, args = dialogOpenWords(m)
 		case "engine_missing":
 			key, args = engineMissingWords(m)
 		case proto.MachineUnhealthy:
@@ -1195,6 +1195,8 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 		default:
 			key = "rpc-errors.modes_partial_failed"
 		}
+	} else if code == "dialog_open" {
+		key, args = dialogOpenWords(body)
 	} else if code == "not_delivered" && body["delivered"] != "unknown" {
 		reason, _ := body["reason"].(string)
 		key = notDeliveredKeys[reason]
