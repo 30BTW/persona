@@ -53,6 +53,8 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   # an interrupted mid-run occurrence at attempt 2 with the same run id, a switched-off category answers muted,
   # uninstall deletes the schedule rows, and start delay / run time / alert handoff are measured into evidence.
   ci_run 'Scheduled job sample' 900 python3 scripts/ci/schedule-sample.py
+  # The previous stable release opens and reads a database migrated by this checkout (docs/operations/n1-compatibility.md).
+  ci_run 'N-1 compatibility' 1200 python3 scripts/ci/n1_compat.py
 fi
 if [ "$lane" = build ]; then exit 0; fi
 # From here, the steps that build internal/assistant's test binary (the five below that test it with a
