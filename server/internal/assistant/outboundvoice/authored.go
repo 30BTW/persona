@@ -2,12 +2,12 @@ package outboundvoice
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -213,15 +213,15 @@ func charPairs(s string) map[[2]rune]bool {
 // end, a forwarded message, the history a mail app's attribution line introduces ("On … wrote:", quoted with ">" or
 // not), and the history an Outlook-style header block opens (a From line followed by Sent, Date, To, Cc or Subject).
 var (
-	quotedLine = regexp.MustCompile(`^ {0,3}>`)
+	quotedLine = lazyre.New(`^ {0,3}>`)
 	// i18n-ignore: the attribution lines mail apps write
-	quoteHeadLine = regexp.MustCompile(`^\s*(?:On\s.+\swrote:|在.+写道[:：]|.+が書きました[:：])\s*$`)
+	quoteHeadLine = lazyre.New(`^\s*(?:On\s.+\swrote:|在.+写道[:：]|.+が書きました[:：])\s*$`)
 	// i18n-ignore: the headers mail apps write
-	forwardLine = regexp.MustCompile(`^\s*(?:-{2,}\s*(?:Forwarded message|Original Message|转发的(?:邮件|消息)|原始邮件|転送されたメッセージ|元のメッセージ)\s*-{2,}|Begin forwarded message:)`)
+	forwardLine = lazyre.New(`^\s*(?:-{2,}\s*(?:Forwarded message|Original Message|转发的(?:邮件|消息)|原始邮件|転送されたメッセージ|元のメッセージ)\s*-{2,}|Begin forwarded message:)`)
 	// i18n-ignore: the header names mail apps write
-	headerFromLine = regexp.MustCompile(`^\s*\**\s*(?:From|发件人|寄件者|差出人)\s*\**\s*[:：]`)
+	headerFromLine = lazyre.New(`^\s*\**\s*(?:From|发件人|寄件者|差出人)\s*\**\s*[:：]`)
 	// i18n-ignore: the header names mail apps write
-	headerFieldLine = regexp.MustCompile(`^\s*\**\s*(?:Sent|Date|To|Cc|Subject|发送时间|发送日期|日期|时间|收件人|收件者|抄送|主题|主旨|寄件日期|送信日時|日時|宛先|件名)\s*\**\s*[:：]`)
+	headerFieldLine = lazyre.New(`^\s*\**\s*(?:Sent|Date|To|Cc|Subject|发送时间|发送日期|日期|时间|收件人|收件者|抄送|主题|主旨|寄件日期|送信日時|日時|宛先|件名)\s*\**\s*[:：]`)
 )
 
 // ownWords is s without what it quotes or forwards, line endings "\n" and the space around it trimmed: two answers to
