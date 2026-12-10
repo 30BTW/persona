@@ -69,6 +69,10 @@ var Word = "hub "
 // `personad hub …`, with the program's name in (helpText).
 var Help string
 
+func init() {
+	hub.RegisterLiveNodeModuleFeature("module.engines-extra")
+}
+
 func helpText() string {
 	if Help != "" {
 		return Help

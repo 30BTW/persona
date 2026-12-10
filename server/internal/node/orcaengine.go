@@ -25,10 +25,11 @@ var orcaEngineEvery = 10 * time.Second
 // orcaEngineWait bounds one ask.
 const orcaEngineWait = 5 * time.Second
 
-// engineReport is the engines node.info said last on this connection, with Orca's row as the node has told since.
+// engineReport is the engines node.info said last on this connection, updated as Orca and the extra engines change.
 type engineReport struct {
-	mu   sync.Mutex
-	list []proto.Engine
+	mu        sync.Mutex
+	list      []proto.Engine
+	extraKick chan struct{} // the hub's module switch changed
 }
 
 // said keeps list as what the hub was told (node.info) and returns it.
@@ -39,21 +40,27 @@ func (r *engineReport) said(list []proto.Engine) []proto.Engine {
 	return list
 }
 
-// replace puts e in place of the row with its id, and returns the engines when that changed them; nil when it did not,
+// replace updates rows by id and returns the engines when that changed them; nil when it did not,
 // or before node.info said any (the hub has none to update then).
-func (r *engineReport) replace(e proto.Engine) []proto.Engine {
+func (r *engineReport) replace(rows ...proto.Engine) []proto.Engine {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i := slices.IndexFunc(r.list, func(x proto.Engine) bool { return x.ID == e.ID })
-	if i < 0 || r.list[i] == e {
+	changed := false
+	for _, e := range rows {
+		i := slices.IndexFunc(r.list, func(x proto.Engine) bool { return x.ID == e.ID })
+		if i >= 0 && r.list[i] != e {
+			r.list[i] = e
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
-	r.list[i] = e
 	return slices.Clone(r.list)
 }
 
-// watchOrcaEngine asks Orca every orcaEngineEvery for as long as the connection lasts (checkOrcaEngine).
-func (n *Node) watchOrcaEngine(ctx context.Context) {
+// watchEngineReports publishes changes in order for as long as the connection lasts.
+func (n *Node) watchEngineReports(ctx context.Context) {
 	t := time.NewTicker(orcaEngineEvery)
 	defer t.Stop()
 	for {
@@ -62,6 +69,8 @@ func (n *Node) watchOrcaEngine(ctx context.Context) {
 			return
 		case <-t.C:
 			n.checkOrcaEngine(ctx)
+		case <-n.engRep.extraKick:
+			n.checkExtraEngineReport(ctx)
 		}
 	}
 }
@@ -74,7 +83,21 @@ func (n *Node) checkOrcaEngine(ctx context.Context) {
 	if ctx.Err() != nil {
 		return // the connection ended meanwhile: what the ask found says nothing about Orca
 	}
-	if list := n.engRep.replace(e); list != nil && n.peer != nil {
+	n.reportEngines(e)
+}
+
+func (n *Node) checkExtraEngineReport(ctx context.Context) {
+	_, on := extraEngines()
+	probe, cancel := context.WithTimeout(ctx, orcaEngineWait)
+	defer cancel()
+	tern, rex := ternEngine(probe), rexEngine(probe)
+	if _, current := extraEngines(); current == on && ctx.Err() == nil {
+		n.reportEngines(tern, rex)
+	}
+}
+
+func (n *Node) reportEngines(rows ...proto.Engine) {
+	if list := n.engRep.replace(rows...); list != nil && n.peer != nil {
 		_ = n.peer.Notify(proto.EventEnginesChanged, proto.EnginesChanged{Engines: list})
 	}
 }

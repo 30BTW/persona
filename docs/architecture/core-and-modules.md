@@ -489,6 +489,12 @@ needs in its own terms:
   `node.info` reports Tern and Rex as unavailable without calling external binaries, selecting Tern or Rex returns an
   error, and core engines keep working.
 
+The hub relays the default manager's effective extra-engine switch to connected computers through `node.configure`.
+Each computer's own manager delivers the call. A computer that reconnects gets the same policy in its handoff.
+Turning the module off removes the Tern and Rex views, watchers and terminal streams while preserving the saved
+engine choice and the other live hosts. Turning it back on restores the selected extra hosts and refreshes the
+engine picker through the existing `engines.changed` event.
+
 Such a module keeps its manager side small: the module's root package (`internal/modules/<id>`) holds only its
 manifest and a `modapi.Module` that registers nothing, and `internal/modules/all` lists it, so a hub announces its flag
 (`module.<id>`) when the manager has it. The node half lives in a sub-package (`internal/modules/<id>/<pkg>`) that only

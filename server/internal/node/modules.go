@@ -1,10 +1,10 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/node/screenport"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/node/screenport"
 )
 
 // hubModules is the run-time module switch as this computer's hub announced it (node.configure's hub_features, by the
@@ -31,6 +31,28 @@ func setHubModules(features []string) {
 	}
 	s := moduleswitch.FromFeatures(features, known)
 	hubModules.Store(&s)
+}
+
+// applyHubModules installs the feature snapshot and updates the extra hosts in one turn with engine.use.
+// Lock order is eng.use, eng.mu, then n.mu. RPC notifications and session refreshes follow after unlock.
+func (n *Node) applyHubModules(features []string) {
+	n.eng.use.Lock()
+	_, wasOn := extraEngines()
+	setHubModules(features)
+	_, on := extraEngines()
+	changed, terms := n.syncExtraEngineHostsLocked(on)
+	n.eng.use.Unlock()
+
+	if wasOn != on {
+		select {
+		case n.engRep.extraKick <- struct{}{}:
+		default:
+		}
+	}
+	n.finishTermStreams(terms, "the machine's terminal engine is unavailable: module engines-extra is switched off")
+	if changed && !n.sessionListingPending.Load() {
+		n.publishSessionsSoon()
+	}
 }
 
 // screenLinks are the screen-share module's sessions (screenport), nil when this build has none or the hub switched

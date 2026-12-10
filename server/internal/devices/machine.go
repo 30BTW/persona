@@ -173,6 +173,7 @@ type Machine struct {
 	eventQueue      *machineEventQueue
 	eventQueueMu    sync.Mutex // guards eventQueue for state.load's flush barrier
 	engineMu        sync.Mutex
+	configureMu     sync.Mutex // orders relayed node.configure calls with the hub's part of the handshake
 	personaFilterMu sync.Mutex // orders live node.configure updates with full handoffs
 	// personaFilterCounts is the node's latest sessions.list accounting of the Persona-only filter
 	// (total/shown/hidden). It is a lock-free atomic pointer so the filter GET never waits on the
@@ -907,7 +908,9 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 			return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "rpc-errors.node_outdated"), Data: data}
 		}
 	}
-	if method == "node.configure" {
+	if method == nodeproto.MethodConfigure {
+		m.configureMu.Lock()
+		defer m.configureMu.Unlock()
 		params = m.withClaudeDirs(ctx, params)
 	}
 	if snapshot != nil {

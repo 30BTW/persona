@@ -370,14 +370,13 @@ func init() {
 	})
 }
 
-// updateManagerStatus commits the update only if this connection still represents the manager. The caller can
-// invalidate the roster after the lock is released.
+// updateManagerStatus commits the update only if this connection still represents the manager.
 func (h *Hub) updateManagerStatus(c *busConn, status assistantwire.ManagerStatus) bool {
 	capabilities, _ := capabilityList(status.Capabilities)
 	modules, _ := capabilityList(status.ModuleFeatures)
 	h.bus.mu.Lock()
-	defer h.bus.mu.Unlock()
 	if h.bus.current[c.ident.ID] != c {
+		h.bus.mu.Unlock()
 		return false
 	}
 	current := c.presence
@@ -391,12 +390,17 @@ func (h *Hub) updateManagerStatus(c *busConn, status assistantwire.ManagerStatus
 		next.Features = replaceModuleFeatures(current.Features, modules)
 	}
 	if current.sameStatus(next) {
+		h.bus.mu.Unlock()
 		return false
 	}
 	c.presence.PendingRestart = next.PendingRestart
 	c.presence.Switch = next.Switch
 	c.presence.Capabilities = next.Capabilities
 	c.presence.Features = next.Features
+	h.bus.mu.Unlock()
+	if !slices.Equal(disabledNodeModules(current.Features), disabledNodeModules(next.Features)) {
+		go h.pushNodeFeatures(c.ident.ID)
+	}
 	return true
 }
 
@@ -741,6 +745,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			}
 		}
 		h.managersChanged()
+		if req.Default != nil {
+			go h.pushNodeFeatures("")
+		}
 		if req.Name != nil || req.Default != nil {
 			h.managerUpdated(id) // its prompts name the assistant (Hello.AssistantName)
 		}

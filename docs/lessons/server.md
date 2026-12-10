@@ -428,6 +428,11 @@ connection (`codexHanded`); the hub keeps such a report only from a connection i
 (`codexInventoryHanded`: `hookedAt` equal to the manager's `ConnectedAt`), which also covers older nodes. Write a test
 of the sequence, not only of each side's storage.
 
+A live feature push can arrive after the hub produced a handshake snapshot. The manager orders the snapshot request
+and its delivery together against live `node.configure` calls. The node changes the switch and detaches the removed
+hosts' state in `eng.use → eng.mu → n.mu` order, then ends their terminal streams and sends notifications after
+releasing those locks.
+
 ## On macOS a process holds inheritable sockets nobody meant to hand on (2026-11-14, #7489)
 
 Sealing what a process was handed (`osproc.SealInherited`, `claimInherited` in `server/internal/hub/listen.go`) does not cover what it makes later, and on macOS two kinds of socket are inheritable without anyone clearing close-on-exec. Go's `accept` there makes the new connection close-on-exec only after the call returns, without `syscall.ForkLock` (`src/internal/poll/sys_cloexec.go` in Go; Linux uses `accept4` with `SOCK_CLOEXEC`): a child started at that moment holds the connection too, and sealing it there keeps it open. The first lookup through the system resolver, Go's default on macOS, leaves a `com.apple.netsrc` kernel control socket open for the life of the process, never close-on-exec: every child started afterwards holds it (`lsof` shows `[ctl com.apple.netsrc …]`).

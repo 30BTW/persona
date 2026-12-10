@@ -285,7 +285,10 @@ func TestFitGivenBackWhenTheEngineSwitches(t *testing.T) {
 	if _, err := n.terminalWatch(context.Background(), fitPane, fitControl(44, 30)); err != nil {
 		t.Fatal(err)
 	}
-	n.endTermStreams("the machine's terminal engine changed")
+	t.Cleanup(n.engLists.Wait)
+	if err := n.useEngine(t.Context(), proto.EngineHerdrCore); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the computer's size back", sizeIs(o, 120, 40))
 	waitFor(t, "the terminal end event", func() bool { return endOf(events()) != nil })
 	if e := endOf(events()); !e.Control {

@@ -237,38 +237,15 @@ func (n *Node) startHostWatchLocked(h host.Host) {
 // isExtraEngine: the host kind comes from the engines-extra module (engineport), not from core.
 func isExtraEngine(kind string) bool { return kind == proto.EngineTern || kind == proto.EngineRex }
 
-// syncExtraEngineHosts brings the registered Tern/Rex hosts in line with the module switch after node.configure
-// changed it (#20028): switched off, the set's Tern/Rex hosts leave the registry, their watchers stop and their
-// agents, layouts and terminal streams go, so nothing calls the module any more while node.info reports it
-// unavailable; switched back on, the hosts the set in use still holds come back, with their watchers. Every other
-// host keeps its instance and its running stream. A set without Tern or Rex is left alone. It takes turns with
-// engine.use (n.eng.use).
-func (n *Node) syncExtraEngineHosts() {
-	n.eng.use.Lock()
-	defer n.eng.use.Unlock()
-	n.syncExtraEngineHostsLocked()
-}
-
-// applyHubModules records the hub's module switch and brings the Tern/Rex hosts in line with it as one step under
-// n.eng.use, so an engine.use cannot check the switch, see it flip and apply a set the switch no longer allows: the
-// switch an engine.use checked is the one in force while it applies its set (#20028). Lock order: n.eng.use, then
-// n.eng.mu, then n.mu.
-func (n *Node) applyHubModules(features []string) {
-	n.eng.use.Lock()
-	defer n.eng.use.Unlock()
-	setHubModules(features)
-	n.syncExtraEngineHostsLocked()
-}
-
-// syncExtraEngineHostsLocked is syncExtraEngineHosts; the caller holds n.eng.use.
-func (n *Node) syncExtraEngineHostsLocked() {
+// syncExtraEngineHostsLocked applies the module switch to the stored engine choice. It retains other host instances
+// and their watchers. The caller holds n.eng.use and ends detached terminal streams after releasing it.
+func (n *Node) syncExtraEngineHostsLocked(on bool) (changed bool, terms map[string]*termStream) {
 	n.eng.mu.Lock()
+	defer n.eng.mu.Unlock()
 	choice := n.engineChoiceLocked()
 	if !slices.ContainsFunc(choice.Hosts, isExtraEngine) || n.hosts == nil {
-		n.eng.mu.Unlock()
-		return
+		return false, nil
 	}
-	_, on := extraEngines()
 	all := n.hosts.All()
 	have := map[string]host.Host{}
 	for _, h := range all {
@@ -294,8 +271,7 @@ func (n *Node) syncExtraEngineHostsLocked() {
 		}
 	}
 	if len(removed) == 0 && len(added) == 0 {
-		n.eng.mu.Unlock()
-		return
+		return false, nil
 	}
 	for _, h := range all {
 		if !slices.Contains(choice.Hosts, h.Kind()) {
@@ -303,9 +279,12 @@ func (n *Node) syncExtraEngineHostsLocked() {
 		}
 	}
 	n.hosts.Set(hs...)
+	if len(removed) > 0 {
+		terms = n.detachHostViews(removed)
+	}
 	sigs := maps.Clone(n.hostSig)
 	if sigs == nil {
-		sigs = map[string]*watcherSignals{}
+		sigs = make(map[string]*watcherSignals)
 	}
 	for _, kind := range removed {
 		if stop := n.eng.hostStop[kind]; stop != nil {
@@ -323,20 +302,18 @@ func (n *Node) syncExtraEngineHostsLocked() {
 	for _, h := range added {
 		n.startHostWatchLocked(h)
 	}
-	n.eng.mu.Unlock()
-	n.logf("engine: module engines-extra switched %s: hosts added %d, removed %v", map[bool]string{true: "on", false: "off"}[on], len(added), removed)
-	if len(removed) == 0 {
-		return // the added hosts' agents come with the next refresh
-	}
-	n.dropHostKinds(removed, "the machine's terminal engine is unavailable: module engines-extra is switched off")
+	n.outsideListGen.Add(1)
+	return true, terms
 }
 
-// dropHostKinds forgets what the given hosts listed: their agents, layouts and terminal streams (terminal.end tells
-// the hub why). A refresh still asking them drops its answer (n.engEpoch), so they do not come back.
-func (n *Node) dropHostKinds(kinds []string, why string) {
+// detachHostViews forgets the removed hosts' agents, layouts and terminal streams. A refresh still asking those
+// hosts drops its answer (n.engEpoch).
+func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 	gone := func(pane string) bool { return slices.Contains(kinds, host.ParsePane(pane).Kind) }
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	n.engEpoch++
+	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	terms := map[string]*termStream{}
 	for id, s := range n.terms {
 		pane, isPane := strings.CutPrefix(id, panePrefix)
@@ -366,16 +343,7 @@ func (n *Node) dropHostKinds(kinds []string, why string) {
 			delete(n.onAgentsList, id)
 		}
 	}
-	n.mu.Unlock()
-	for id, s := range terms {
-		s.mu.Lock()
-		control := s.ctl != nil || s.fit != nil
-		s.mu.Unlock()
-		n.stopTermStream(s)
-		if n.peer != nil {
-			_ = n.peer.Notify("terminal.end", map[string]any{"session_id": id, "error": why, "control": control})
-		}
-	}
+	return terms
 }
 
 // useEngine switches the node to engine: the old host's agents, places and caches go, its change stream stops, the
@@ -399,26 +367,26 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 		return err
 	}
 	n.eng.use.Lock()
-	defer n.eng.use.Unlock()
 	// Checked under n.eng.use: node.configure switches the module under the same lock (applyHubModules), so the switch
-	// cannot flip between this check and the set applied below (#20028).
-	if slices.ContainsFunc(c.Hosts, isExtraEngine) {
+	// cannot flip between this check and the set applied below. The handshake sends the saved choice ahead of
+	// hub_features. Keep that choice even if the previous connection's switch is off, so the current handoff can
+	// restore its extra hosts while retaining its core hosts.
+	if firstExtra := slices.IndexFunc(c.Hosts, isExtraEngine); firstExtra >= 0 && !n.sessionListingPending.Load() {
 		if _, ok := extraEngines(); !ok {
-			for _, kind := range c.Hosts {
-				if isExtraEngine(kind) {
-					return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", kind)
-				}
-			}
+			n.eng.use.Unlock()
+			return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", c.Hosts[firstExtra])
 		}
 	}
 	cur := n.engineChoice()
 	if proto.SameEngineChoice(cur, c) {
+		n.eng.use.Unlock()
 		return nil
 	}
 	if slices.Equal(cur.Hosts, c.Hosts) {
 		n.eng.mu.Lock()
 		n.eng.set, n.eng.name = &c, proto.LegacyEngine(c)
 		n.eng.mu.Unlock()
+		n.eng.use.Unlock()
 		n.logf("engine: default host now %q", c.Default)
 		return nil
 	}
@@ -437,14 +405,17 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	n.hostAgents, n.hostAgyRaw, n.hostLayoutSeq, n.hostAgentsSeq, n.layouts, n.agents, n.panePIDs, n.codexPanePIDs, n.lastList = nil, nil, nil, nil, nil, map[string]host.Agent{}, map[string]panePID{}, nil, ""
 	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil, nil, nil
 	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
+	terms := n.terms
+	n.terms = nil
 	n.mu.Unlock()
 	n.sent.forget() // the new engine's list goes once even when the old one's was the same (sessions_sent.go)
-	n.endTermStreams("the machine's terminal engine changed")
 	traexCache.Lock()
 	traexCache.panes, traexCache.status = map[int]string{}, map[string]traexState{}
 	traexCache.Unlock()
 	n.startWatchLocked()
 	n.eng.mu.Unlock()
+	n.eng.use.Unlock()
+	n.finishTermStreams(terms, "the machine's terminal engine changed")
 	n.logf("engine: now %v (default %q)", c.Hosts, c.Default)
 
 	// The new engine's list goes to the hub when it is ready, not before the reply: building it asks the engine, scans
@@ -467,12 +438,8 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	return nil
 }
 
-// endTermStreams stops every terminal stream and tells the hub why (terminal.end), as when one ends on its own.
-func (n *Node) endTermStreams(why string) {
-	n.mu.Lock()
-	terms := n.terms
-	n.terms = nil
-	n.mu.Unlock()
+// finishTermStreams stops detached streams and tells the hub why. It runs outside the engine and node locks.
+func (n *Node) finishTermStreams(terms map[string]*termStream, why string) {
 	for id, s := range terms {
 		s.mu.Lock()
 		control := s.ctl != nil || s.fit != nil // a fit gives its size back as its drive ends (terminal_fit.go)

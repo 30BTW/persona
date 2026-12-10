@@ -6,6 +6,6 @@
   "title": "Extra terminal engines",
   "categories": ["models_engines"],
   "tier": "advanced",
-  "hot_reload": false,
+  "hot_reload": true,
   "feature": "module.engines-extra"
 }

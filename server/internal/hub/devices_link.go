@@ -89,6 +89,9 @@ type devicesState struct {
 	sent     map[string][]byte      // by manager
 	sentConn map[string]*busConn    // by manager
 	pushMu   map[string]*sync.Mutex // by manager
+	// Node feature pushes take turns and each reads the current default manager before sending.
+	nodeFeaturesMu       sync.Mutex
+	nodeFeaturesDisabled []string
 	// assign: hub.json's machines handed to another manager than the carrier (ownership.go), machine → manager.
 	assign map[string]string
 	// assignRead: assign is what machineOwnersKey holds (read, or nothing to read); a move writes only over a read one.

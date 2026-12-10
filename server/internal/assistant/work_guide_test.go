@@ -66,7 +66,7 @@ func TestWorkGuideFreshChatSettings(t *testing.T) {
 			t.Fatal("the views guide or its legacy fallback did not match the available skills")
 		}
 		if enabled {
-			for _, migrated := range []string{"todo_create", "continues_why", "task_scope", "concern_report"} {
+			for _, migrated := range []string{"待办/提醒用 `todo_create`", "continues_why", "task_scope", "concern_report"} { // i18n-ignore: match the procedure in the legacy prompt
 				if !strings.Contains(full, migrated) || strings.Contains(short, migrated) {
 					t.Errorf("procedure %s", migrated)
 				}

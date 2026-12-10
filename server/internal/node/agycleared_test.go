@@ -375,18 +375,18 @@ func TestAgyClearedUnverifiedFreshEvictionDropHostKindsAndBackToBack(t *testing.
 		t.Fatal("n.agyCleared remained after binding unverified fresh conversation")
 	}
 
-	// dropHostKinds cleans up cleared entries and pre-enrichment raw snapshots for dropped host kinds.
+	// Removing the host cleans up its cleared entries and pre-enrichment raw snapshots.
 	n.mu.Lock()
 	n.addAgyClearedLocked(agyTestPane, agyTestID)
 	n.hostAgyRaw = map[string]map[string]string{host.Herdr: {agyTestPane: agyTestID}}
 	n.mu.Unlock()
-	n.dropHostKinds([]string{host.Herdr}, "disabled")
+	n.detachHostViews([]string{host.Herdr})
 	n.mu.Lock()
 	_, stillCleared = n.agyCleared[agyTestPane]
 	_, stillRaw := n.hostAgyRaw[host.Herdr]
 	n.mu.Unlock()
 	if stillCleared || stillRaw {
-		t.Fatalf("dropHostKinds leaked agyCleared=%v hostAgyRaw=%v", stillCleared, stillRaw)
+		t.Fatalf("removed host kept agyCleared=%v hostAgyRaw=%v", stillCleared, stillRaw)
 	}
 }
 

@@ -131,7 +131,7 @@ func TestOrcaEngineChangeIsToldToTheHub(t *testing.T) {
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		n.watchOrcaEngine(wctx)
+		n.watchEngineReports(wctx)
 	}()
 	t.Cleanup(func() {
 		stop()

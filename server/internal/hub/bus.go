@@ -598,8 +598,10 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	}
 	old := h.bus.current[c.ident.ID]
 	var prevPresence busPresence
+	if old != nil {
+		prevPresence = old.presence
+	}
 	if old == c {
-		prevPresence = c.presence
 		p.Since = prevPresence.Since
 		p.tasksKernel = prevPresence.tasksKernel
 	}
@@ -610,6 +612,9 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 		old.replaced = true
 	}
 	h.bus.mu.Unlock()
+	if p.Role == bus.RoleManager && !slices.Equal(disabledNodeModules(prevPresence.Features), disabledNodeModules(p.Features)) {
+		go h.pushNodeFeatures(p.ID)
+	}
 	c.once.Do(func() { close(c.helloed) })
 	if old != nil && old != c {
 		old.close(bus.CloseReplaced, "replaced by a newer connection")
@@ -675,7 +680,11 @@ func (h *Hub) busEnded(c *busConn) {
 	if current {
 		delete(h.bus.current, c.ident.ID)
 	}
+	features := c.presence.Features
 	h.bus.mu.Unlock()
+	if current && c.ident.Role == bus.RoleManager && len(disabledNodeModules(features)) != 0 {
+		go h.pushNodeFeatures(c.ident.ID)
+	}
 	// Each of its connections, a replaced one too: a token its manager dropped while this one went could not be told.
 	if c.ident.Role != bus.RoleComponent {
 		h.dropLeftManager(c.ident.ID)

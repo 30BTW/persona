@@ -24,7 +24,7 @@ var errHostGone = errors.New("the host left the registry during the refresh")
 
 // hostCurrent reports whether h is still the host registered for its kind. A node without a registry (tests building
 // a bare Node) has nothing to compare and takes h as current. Caller holds n.mu, so a removal that follows bumps
-// n.engEpoch (dropHostKinds) after this answer is written and drops it again.
+// n.engEpoch (detachHostViews) after this answer is written and drops it again.
 func (n *Node) hostCurrent(h host.Host) bool {
 	if n.hosts == nil {
 		return true

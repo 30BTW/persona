@@ -251,7 +251,7 @@ func TestAssistantClaudeMDEvidenceBeforeConclusion(t *testing.T) {
 	}{
 		{
 			locale:   "",
-			fastPath: "先用它回答",
+			fastPath: "先用快照，缺细节再查",
 			mustContain: []string{
 				"历史事实核查", "禁仅凭快照记忆下结论", "充分只读取证", "次数不限",
 			},
@@ -259,7 +259,7 @@ func TestAssistantClaudeMDEvidenceBeforeConclusion(t *testing.T) {
 		},
 		{
 			locale:   "zh-Hans",
-			fastPath: "先用它回答",
+			fastPath: "先用快照，缺细节再查",
 			mustContain: []string{
 				"历史事实核查", "禁仅凭快照记忆下结论", "充分只读取证", "次数不限",
 			},

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/streams"
 )
@@ -672,6 +673,64 @@ func (h *Hub) machineConnected(ctx context.Context, m *Machine, at time.Time) de
 		}
 	}
 	return out
+}
+
+var liveNodeModuleFeatures []string
+
+// RegisterLiveNodeModuleFeature declares a built-in module flag the hub can forward to connected nodes.
+// The hub's program calls it at startup, including in core-only builds that relay to separate nodes.
+func RegisterLiveNodeModuleFeature(feature string) {
+	liveNodeModuleFeatures = append(liveNodeModuleFeatures, feature)
+}
+
+// disabledNodeModules follows the handshake rule: without the modules marker, the node assumes the module is on.
+func disabledNodeModules(features []string) []string {
+	if !slices.Contains(features, managerModulesMarker) {
+		return nil
+	}
+	var disabled []string
+	for _, name := range liveNodeModuleFeatures {
+		if !slices.Contains(features, name) {
+			disabled = append(disabled, name)
+		}
+	}
+	return disabled
+}
+
+// pushNodeFeatures runs outside the bus read loop: it calls the node through its manager, which may be the
+// manager that reported the change. Each push reads the latest features when it takes its turn.
+func (h *Hub) pushNodeFeatures(from string) {
+	d := &h.devices
+	d.nodeFeaturesMu.Lock()
+	defer d.nodeFeaturesMu.Unlock()
+	ctx, cancel := context.WithTimeout(cmp.Or(h.deployCtx, context.Background()), 30*time.Second)
+	defer cancel()
+	id, err := h.defaultOwnerOrErr(ctx)
+	if err != nil || (from != "" && from != id) {
+		return
+	}
+	features := h.features()
+	disabled := disabledNodeModules(features)
+	if slices.Equal(d.nodeFeaturesDisabled, disabled) {
+		return
+	}
+	d.nodeFeaturesDisabled = disabled
+
+	params := struct {
+		HubFeatures []string `json:"hub_features"`
+	}{HubFeatures: features}
+	var sends sync.WaitGroup
+	for _, m := range h.machinesNow() {
+		if !m.isOnline() {
+			continue // the next devices.connected hands over the current features
+		}
+		sends.Go(func() {
+			if err := m.call(ctx, nodeproto.MethodConfigure, params, nil); err != nil {
+				h.logf("[%s] update node hub features: %v", m.cfg.ID, err)
+			}
+		})
+	}
+	sends.Wait()
 }
 
 // updateNodes tells connected managers to check their own computers after
