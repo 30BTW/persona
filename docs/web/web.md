@@ -2958,7 +2958,8 @@ off, so with no module filling a slot every screen is as it was; a module's part
 The **Management** section offers **Hide interface in this browser** for modules registered in this Web build.
 The browser stores hidden module IDs as a JSON array in `localStorage` under `persona.modules.off`
 (`web/src/core/module-switch.ts`). Changes apply across tabs. The capability's settings detail stays reachable and
-restoring visibility puts sidebar entries back. A core-only Web build has no browser visibility controls for modules.
+restoring visibility puts entries back at their existing sidebar placement, including under More.
+A core-only Web build has no browser visibility controls for modules.
 
 **The guard.** `npm run lint` runs a second pass over all of `src` with `web/eslint.modules.config.mjs`:
 `no-restricted-imports` and `no-restricted-syntax` (for `import()`) catch the spelled paths, and the config's own

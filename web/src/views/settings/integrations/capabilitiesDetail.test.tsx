@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  connectModuleHub, MODULES_FEATURE, moduleFeature, registerModule, resetModulesForTest,
+  connectModuleHub, enabledNavItems, MODULES_FEATURE, moduleFeature, registerModule, resetModulesForTest,
   type ModuleDescriptor,
 } from "../../../core/module-host";
 import { forgetModuleSettingsPages } from "../../../core/ModuleSettingsPage";
@@ -18,7 +18,7 @@ import { loadPages } from "../../../lib/lazy-page";
 import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../../lib/manager-choice";
 import { resetRoster, setRoster, type ManagerList } from "../../../lib/managers";
 import type { IntegrationsRoute } from "../../../lib/settings-href";
-import { getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
+import { adoptSidebarPrefs, arrangePages, getSidebarPrefs } from "../../../lib/sidebar-pages";
 import { applyCompleteSessions, getState, reset, subscribe } from "../../../lib/store";
 import type { Session } from "../../../lib/types";
 import { Integrations } from "../Integrations";
@@ -59,7 +59,7 @@ beforeEach(async () => {
   localStorage.clear();
   forgetModuleSwitches();
   forgetModuleSettingsPages();
-  resetSidebarPrefs();
+  adoptSidebarPrefs(null);
   await initI18n("en");
   resetManagerChoice();
   setRosterDefault("assistant");
@@ -101,7 +101,7 @@ afterEach(() => {
   resetModulesForTest();
   forgetModuleSettingsPages();
   forgetModuleSwitches();
-  resetSidebarPrefs();
+  adoptSidebarPrefs(null);
   rosterRef.current = null;
   rosterListeners.clear();
   localStorage.clear();
@@ -671,7 +671,7 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     expect(onSettings).toHaveBeenNthCalledWith(2, "settings/models#settings-execution-zones", "work");
   });
 
-  it("synchronizes per-browser hide toggle (including standalone screen-share) across tabs, restores sidebar page, handles storage failure, and keeps detail reachable", async () => {
+  it("syncs per-browser visibility across tabs, keeps detail reachable, and restores the module without writing shared navigation", async () => {
     registerModule(syntheticWebModule("screen-share", { standalonePages: ["screen"] }));
     registerModule(syntheticWebModule("health", {
       navItems: [{ key: "health", path: "/health", icon: "heart", label: () => "Health", after: "inbox" }],
@@ -682,8 +682,12 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     ]);
     installRoster(roster);
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const navigationWrites: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, "http://hub.example.com");
+      if (url.pathname === "/api/v1/navigation" && init?.method === "PUT") {
+        navigationWrites.push(JSON.parse(String(init.body)));
+      }
       if (url.pathname === "/api/v1/managers") return Response.json(roster);
       if (url.pathname === "/api/v1/assistant/capabilities") return Response.json({ categories: [], items: [], total: 0 });
       const match = /^\/api\/v1\/assistant\/capabilities\/builtin_module\/([^/]+)$/.exec(url.pathname);
@@ -742,7 +746,10 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     expect(moduleSwitchedOff("screen-share")).toBe(false);
     setItemSpy.mockRestore();
 
-    // 2. Re-showing `health` restores its sidebar page into `shown` when not explicitly placed/hidden.
+    // Restoring Health makes it available at its existing place under More.
+    await import("../../../lib/start-page");
+    const layout = { order: ["home", "health"], shown: [], hidden: ["inbox"] };
+    adoptSidebarPrefs(layout);
     await act(async () => root.render(
       <Integrations
         route={{ scope: { kind: "current" }, view: { kind: "builtin_module", id: "health" }, filter: "all" }}
@@ -752,12 +759,16 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     ));
     await settle();
 
-    expect(getSidebarPrefs().shown).not.toContain("health");
     await act(async () => host.querySelector<HTMLButtonElement>('[data-browser-display-preference="health"] [role="switch"]')!.click());
     expect(moduleSwitchedOff("health")).toBe(true);
+    expect(enabledNavItems().some((page) => page.key === "health")).toBe(false);
     await act(async () => host.querySelector<HTMLButtonElement>('[data-browser-display-preference="health"] [role="switch"]')!.click());
     expect(moduleSwitchedOff("health")).toBe(false);
-    expect(getSidebarPrefs().shown).toContain("health");
+    expect(localStorage.getItem(MODULE_SWITCH_KEY)).toBeNull();
+    expect(navigationWrites).toEqual([]);
+    expect(getSidebarPrefs()).toEqual(layout);
+    const available = enabledNavItems().map(({ key }) => ({ k: key }));
+    expect(arrangePages(available, getSidebarPrefs()).more.map(({ k }) => k)).toContain("health");
   });
 
   it("handles dual-manager interleaving, credential switching, older manager fallback, and 403/404/503/foreign-manager detail errors without cross-manager fallback", async () => {

@@ -12,6 +12,7 @@ import {
   extractPublishedModules,
   hasRegisteredPushRoute,
   isHubModuleAllowed,
+  isHubPageHidden,
   parseHiddenHubPages,
   shouldEndLiveViewOnBackground
 } from '../entry/src/main/ets/core/HubModules.ts';
@@ -276,6 +277,17 @@ test('parseHiddenHubPages handles pages.hidden, hidden, hidden_pages, arrays, an
   assert.deepEqual([...parseHiddenHubPages('{"pages":{"hidden_pages":["inbox","todos"]}}')].sort(), ['inbox', 'todos']);
 });
 
+test('Hub page gates recognize both shared and native hidden page IDs', () => {
+  for (const [shared, native] of [['kb', 'knowledge'], ['routines', 'schedules']]) {
+    for (const stored of [shared, native]) {
+      const sidebarConfig = JSON.stringify({ pages: { hidden: [stored] } });
+      assert.equal(isHubPageHidden(native, sidebarConfig), true, `${stored} hides ${native}`);
+      assert.equal(isHubPageHidden(shared, sidebarConfig), true, `${stored} hides ${shared}`);
+      assert.equal(isHubPageHidden(native, sidebarConfig, true), false);
+    }
+  }
+});
+
 test('hasRegisteredPushRoute and shouldEndLiveViewOnBackground mirror iOS #16783 lifecycle without invented feature flags', () => {
   const hubModulesSrc = readFileSync(new URL('../entry/src/main/ets/core/HubModules.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(hubModulesSrc, /HUB_PUSH_ROUTE_FEATURES|hasHubPushRoute|hms_push|live_activity_push|notify_push|live_view_push|push_route/);
@@ -418,6 +430,21 @@ test('ClientModel exposes module, page visibility, push route helpers, and backg
   globalThis.__paritySetForegroundCalls = [];
   await model.background();
   assert.deepEqual(globalThis.__paritySetForegroundCalls, [[false, true, true]]);
+});
+
+test('ClientModel applies Knowledge visibility from both saved Harmony and shared navigation records', () => {
+  const model = createClient();
+  model.sidebarConfig = JSON.stringify({ pages: { hidden: ['knowledge'] } });
+  assert.equal(model.knowledgePageVisible(), false);
+
+  model.applyNavigationConfig({ pages: { hidden: ['kb'] } });
+  assert.equal(model.knowledgePageVisible(), false);
+
+  model.demo = true;
+  assert.equal(model.knowledgePageVisible(), true);
+  model.demo = false;
+  model.applyNavigationConfig({ pages: { hidden: [] } });
+  assert.equal(model.knowledgePageVisible(), true);
 });
 
 test('UI files wire module guards, keep lark extension visible, skip disabled channel/connector Hub loads, and guard openMailCompose', () => {

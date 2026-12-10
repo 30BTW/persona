@@ -10,7 +10,6 @@ import { ApiError, errorText } from "../../../lib/api";
 import type { CapabilityContribution, CapabilityModuleLifecycle } from "../../../lib/capabilities-catalog-wire";
 import { loadRoster, managerOf, useRoster } from "../../../lib/managers";
 import { useManagerModules } from "../../../lib/settings/use-manager-modules";
-import { showTurnedOnPage } from "../../../lib/sidebar-pages";
 import { Button, cx, Pill, Spinner, toast } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
 import { Row, SettingsHint, Switch } from "../SettingsParts";
@@ -518,8 +517,8 @@ export function useBrowserModuleHidden(moduleId: string | undefined): boolean {
 /**
  * Lightweight per-browser visibility toggle inside the bottom Management card.
  * Only rendered for modules with a registered Web descriptor in this build (10 normal + 1 standalone).
- * Reuses `persona.modules.off` with same-tab & cross-tab storage synchronization, error feedback,
- * and automatic sidebar page restoration when shown again.
+ * Writes `persona.modules.off` with same-tab and cross-tab updates. The sidebar projects the saved
+ * layout using the modules visible in this browser.
  */
 export function BrowserDisplayRow({
   descriptor,
@@ -531,17 +530,10 @@ export function BrowserDisplayRow({
 
   const onToggle = (nextHidden: boolean) => {
     setStorageError("");
-    const wasHidden = moduleSwitchedOff(descriptor.id);
     if (!setModuleSwitchedOff(descriptor.id, nextHidden)) {
       const msg = t("settings-labs.save_failed");
       setStorageError(msg);
       toast(msg, "error");
-      return;
-    }
-    if (!nextHidden && wasHidden) {
-      for (const item of descriptor.navItems ?? []) {
-        showTurnedOnPage(item.key);
-      }
     }
   };
 

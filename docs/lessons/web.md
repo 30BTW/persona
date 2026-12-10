@@ -858,6 +858,10 @@ A background wake can reopen an exchange before its recap. Find the live exchang
 
 A paged list can publish rows before its independent source-status request completes. Gate the optional Personal agents section on both results, not merely a loaded count, and keep its subscription mounted while hidden. An `agents` event that says the list changed (`session_ids: []`, which the hub sends when a source is added or removed, when its listing starts or stops failing, and for an extension's keyless `agentsrc.updated`) must reread source status as well as sessions in bounded mode; otherwise enabling a source leaves the entry hidden until a reload. An event naming sessions rereads only the sessions, and the status with them once it is a minute old (#7681): the status read asks every source's extension in turn, and a session's new message does not change it. Cold failures with no conversations stay hidden, while refresh errors for existing conversations retain their retry UI. Regress both result orders and live empty/setup transitions under StrictMode.
 
+## Edit the saved sidebar arrangement by group ID (#28869)
+
+An assistant switch changes the visible groups. Merge its group edits into the saved order by ID so other assistants' groups keep their titles, positions, and assignments. Legacy navigation replaces the whole `pages` object on a write. Carry along unedited fields, including another client's `more: false`, even when the Web sidebar does not use them to render.
+
 ## Report evidence is separate from report prose (#2554)
 
 The supervision feed's `body.evidence` is a separate array, not part of `body.text`. Hide that array only in the report renderer: preserve authored links and newlines in the body, as well as review-checklist evidence. The server also carries report evidence into its supervision prompt and uses it to validate completion handoffs; removing the wire field would change supervision behavior and break compatibility. Check the actual feed renderer, including expanded progress reports, rather than filtering URL-shaped text.

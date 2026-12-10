@@ -161,7 +161,14 @@ import { collaborationCall } from '../core/CollaborationTranscript';
 import { scopeKey, sessionCapabilities, projectToolTurn, TranscriptReducer, projectTranscriptRows, transcriptRecord, displayQuestionReply } from '../core/Domain';
 import type { TranscriptProjectionMemory, TranscriptDisplayRow, SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject, ToolTurnProjection, WorkInspectionStep } from '../core/Domain';
 import { extractPublishedModules, isRecordingModuleAllowed, parseStoredHubModules, serializeStoredHubModules } from '../core/XiaoYiActions';
-import { LARK_MODULE_FEATURE, MAIL_MODULE_FEATURE, hasRegisteredPushRoute, isHubModuleAllowed, parseHiddenHubPages } from '../core/HubModules';
+import {
+  LARK_MODULE_FEATURE,
+  MAIL_MODULE_FEATURE,
+  hasRegisteredPushRoute,
+  isHubModuleAllowed,
+  isHubPageHidden,
+  parseHiddenHubPages
+} from '../core/HubModules';
 import { buildNextSuggestionsPayload, parseAssistantNextSuggestions, resolveAuthoritativeNextSuggestions } from '../core/NextSuggestions';
 import { decodeContinuationState } from '../core/ContinuationState';
 import {
@@ -889,7 +896,7 @@ export class ClientModel {
     return this.demo || (!hidden.has('todos') && !hidden.has('todo'));
   }
   knowledgePageVisible(): boolean {
-    return this.demo || !parseHiddenHubPages(this.sidebarConfig).has('knowledge');
+    return !isHubPageHidden('knowledge', this.sidebarConfig, this.demo);
   }
   /**
    * Whether this device has a registered Hub background push route (#16783, PushHealth).

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The sidebar's pages as arranged in Settings › General › Sidebar pages: the order, the list and More, the defaults for new pages.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { arrangePages, clearPageGroup, EXTENSION_CAP, getSidebarPrefs, inList, movePage, ordered, parsePrefs, resetSidebarPrefs, setPageGroup, setPageOrder, setPageShown, showTurnedOnPage, TOP_PAGES, type SidebarPrefs } from "./sidebar-pages";
+import { adoptSidebarPrefs, arrangePages, clearPageGroup, EXTENSION_CAP, getSidebarPrefs, inList, movePage, ordered, parsePrefs, resetSidebarPrefs, setPageGroup, setPageOrder, setPageShown, showTurnedOnPage, TOP_PAGES, type SidebarPrefs } from "./sidebar-pages";
 
 const NONE: SidebarPrefs = { order: [], shown: [], hidden: [] };
 const pages = (...ks: string[]) => ks.map((k) => ({ k }));
@@ -118,9 +118,11 @@ describe("the stored choices", () => {
     expect(parsePrefs("{not json")).toEqual(NONE);
     expect(parsePrefs(JSON.stringify({ order: [1, "home"], shown: "x" }))).toEqual({ order: ["home"], shown: [], hidden: [] });
   });
-  it("drops a legacy More choice from old browser or hub records", () => {
-    expect(parsePrefs('{"order":[],"shown":[],"hidden":["health"],"more":false}')).toEqual({ order: [], shown: [], hidden: ["health"] });
+  it("keeps an explicit More choice even when it is the only saved preference", () => {
+    adoptSidebarPrefs({ ...NONE, more: false });
+    expect(parsePrefs(localStorage.getItem("sidebar.pages"))).toEqual({ ...NONE, more: false });
     expect(parsePrefs('{"order":[],"shown":[],"hidden":[],"more":"no"}')).toEqual(NONE);
+    resetSidebarPrefs();
     expect(getSidebarPrefs()).not.toHaveProperty("more");
   });
 

@@ -150,7 +150,7 @@ describe("更多 in the sidebar", () => {
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     expect(moreButton()).toBeTruthy();
-    expect(getSidebarPrefs()).not.toHaveProperty("more");
+    expect(getSidebarPrefs().more).toBe(false);
     expect(pageLinks()).not.toContain("收件箱");
     act(() => moreButton()!.click());
     await flush();

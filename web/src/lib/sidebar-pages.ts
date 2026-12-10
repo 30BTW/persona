@@ -31,7 +31,7 @@ export type PageGroup = { id: string; title?: string };
 
 /** What the user chose: an order (keys, the first ones first) and, per key, shown in the list or put under More; the
  *  groups in their order, the group a page was moved to, and the extensions' groups removed. */
-export type SidebarPrefs = { order: string[]; shown: string[]; hidden: string[]; groups?: PageGroup[]; assign?: Record<string, string>; removed?: string[] };
+export type SidebarPrefs = { order: string[]; shown: string[]; hidden: string[]; more?: boolean; groups?: PageGroup[]; assign?: Record<string, string>; removed?: string[] };
 
 const NONE: SidebarPrefs = { order: [], shown: [], hidden: [] };
 
@@ -39,16 +39,34 @@ const isExtensionPage = (k: string) => k.startsWith("p:");
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
 
-/** Choices as stored or as the hub sends them (anything else is none). */
+/** Older Harmony clients saved their native space keys in the shared arrangement. */
+function pageKey(key: string): string {
+  if (key === "knowledge") return "kb";
+  if (key === "schedules") return "routines";
+  return key;
+}
+
+const pageKeys = (v: unknown): string[] => [...new Set(strings(v).map(pageKey))];
+
+/** Choices as stored or as the hub sends them. Preserve fields this client does not edit for the next full pages write. */
 export function readPrefs(v: unknown): SidebarPrefs {
-  if (!v || typeof v !== "object") return NONE;
-  const o = v as Record<string, unknown>;
-  const p: SidebarPrefs = { order: strings(o.order), shown: strings(o.shown), hidden: strings(o.hidden) };
-  const groups = (Array.isArray(o.groups) ? o.groups : []).filter((g): g is PageGroup => typeof g?.id === "string").map((g) => (g.title ? { id: g.id, title: String(g.title) } : { id: g.id }));
-  const assign = Object.entries(o.assign && typeof o.assign === "object" ? o.assign : {}).filter((e): e is [string, string] => typeof e[1] === "string");
-  if (groups.length) p.groups = groups;
-  if (assign.length) p.assign = Object.fromEntries(assign);
-  if (strings(o.removed).length) p.removed = strings(o.removed);
+  if (!v || typeof v !== "object" || Array.isArray(v)) return NONE;
+  const { order, shown, hidden, more, groups, assign, removed, ...other } = v as Record<string, unknown>;
+  const p: SidebarPrefs = { ...other, order: pageKeys(order), shown: pageKeys(shown), hidden: pageKeys(hidden) };
+  const groupList = (Array.isArray(groups) ? groups : [])
+    .filter((g): g is PageGroup => typeof g?.id === "string")
+    .map(({ title, ...group }) => (title ? { ...group, title: String(title) } : group));
+  const assignments = new Map<string, string>();
+  for (const [key, group] of Object.entries(assign && typeof assign === "object" ? assign : {})) {
+    if (typeof group !== "string") continue;
+    const canonical = pageKey(key);
+    if (key === canonical || !assignments.has(canonical)) assignments.set(canonical, group);
+  }
+  const removedIds = strings(removed);
+  if (typeof more === "boolean") p.more = more;
+  if (groupList.length) p.groups = groupList;
+  if (assignments.size) p.assign = Object.fromEntries(assignments);
+  if (removedIds.length) p.removed = removedIds;
   return p;
 }
 
@@ -62,7 +80,9 @@ export function parsePrefs(raw: string | null): SidebarPrefs {
 }
 
 /** Whether `p` holds any choice at all. */
-export const chosen = (p: SidebarPrefs) => Boolean(p.order.length || p.shown.length || p.hidden.length || p.groups?.length || p.removed?.length || Object.keys(p.assign ?? {}).length);
+export function chosen({ order, shown, hidden, groups, assign, removed, ...other }: SidebarPrefs): boolean {
+  return Boolean(order.length || shown.length || hidden.length || groups?.length || removed?.length || Object.keys(assign ?? {}).length || Object.keys(other).length);
+}
 
 /** `keys` in the user's order: the ordered ones as ordered; one the order does not know (a page added since, a new
  *  extension) right before the page that comes after it by default, so a new extension's page lands before Settings as it
@@ -297,18 +317,34 @@ export function undoSidebarReset(before: SidebarPrefs): boolean {
 
 const listed = (ids: readonly string[], p: SidebarPrefs): PageGroup[] => ids.map((id) => p.groups?.find((g) => g.id === id) ?? { id });
 
+/** Fill the saved slots of the visible groups. Groups from other assistants keep their slots and metadata. */
+function savePageGroups(p: SidebarPrefs, visible: PageGroup[]) {
+  const stored = p.groups ?? [];
+  const order = stored.map((g) => g.id);
+  if (!order.includes("")) order.unshift(""); // Pages is first until explicitly moved.
+  const byId = new Map([...stored, ...visible].map((g) => [g.id, g]));
+  const groups = keepAbsent(order, visible.map((g) => g.id)).map((id) => byId.get(id) ?? { id });
+  save({ ...p, groups });
+}
+
 /** Makes a group of the user's own at the end, named `title`; its id. */
 export function addPageGroup(ids: readonly string[], title: string): string {
   const p = getSidebarPrefs();
   const id = `u:${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
-  save({ ...p, groups: [...listed(ids, p), { id, title: title.trim() }] });
+  savePageGroups(p, [...listed(ids, p), { id, title: title.trim() }]);
   return id;
 }
 
 /** Names group `id` `title` (a blank one gives an extension's group its own name back). */
 export function renamePageGroup(ids: readonly string[], id: string, title: string) {
   const p = getSidebarPrefs();
-  save({ ...p, groups: listed(ids, p).map((g) => (g.id === id ? (title.trim() ? { id, title: title.trim() } : { id }) : g)) });
+  const name = title.trim();
+  const groups = listed(ids, p).map((g) => {
+    if (g.id !== id) return g;
+    const { title: _previous, ...group } = g;
+    return name ? { ...group, title: name } : group;
+  });
+  savePageGroups(p, groups);
 }
 
 /** Moves group `id` one place up (-1) or down (+1). */
@@ -319,7 +355,7 @@ export function movePageGroup(ids: readonly string[], id: string, by: -1 | 1) {
   const j = i + by;
   if (i < 0 || j < 0 || j >= groups.length) return;
   [groups[i], groups[j]] = [groups[j], groups[i]];
-  save({ ...p, groups });
+  savePageGroups(p, groups);
 }
 
 /** Removes group `id`: its pages go back to where they would be without it (their extension's group, else Pages). An

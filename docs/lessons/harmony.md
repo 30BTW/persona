@@ -94,6 +94,10 @@ The native page's local confirmation and the Hub's saved-action permission gate 
 
 Disabling a navigation contribution must remove the old form, including loaded code/diff context. Clear that result cache and change the presentation generation so retained native controls cannot restore it under the same component key. Preserve ordinary drafts and captured write outcomes separately. Close known stream sessions before dropping their identifiers; detach pending opens so a late snapshot can be closed. A legacy page must also wait for a fresh render after reauthorization.
 
+## Share navigation IDs across visibility gates (#28869)
+
+Normalize the saved key and the lookup key through the same page ID mapping. Verify a hidden page in the drawer and its other entry points. Knowledge also has deep links, quick commands, an Overview tile, and an inbox chat card.
+
 ## Observe shared state at the rendering boundary
 
 A shared transfer journal is not itself an ArkUI observed array. Read its published `@Trace` mirror before querying shared authoritative records, so the first addition registers a native dependency. Checking only later mutations of an already observed record misses the transition from no task to the first task. Verify that transition on a HAP as well as testing journal ownership and recovery in portable models.

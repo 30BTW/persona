@@ -63,7 +63,8 @@ export struct NavigationOrderSheet {
     if (k === 'home') return tr('overview');
     if (k === 'todos') return tr('todos');
     if (k === 'health') return tr('phone_drawer_health');
-    if (k === 'schedules') return tr('phone_drawer_schedules');
+    if (k === 'routines') return tr('phone_drawer_schedules');
+    if (k === 'kb') return tr('knowledge');
     if (k === 'machines') return tr('resources');
     if (k === 'notifications') return tr('notif_center_title');
     if (k === 'recordings') return tr('knowledge_kind_meetings');
@@ -103,7 +104,8 @@ export struct NavigationOrderSheet {
       more: prev.more,
       groups: prev.groups,
       assign: prev.assign,
-      removed: prev.removed
+      removed: prev.removed,
+      otherFields: prev.otherFields
     };
     const patch: NavigationPatchOptions = { pages: updated };
     void this.model.saveNavigationPatch(patch);
@@ -127,7 +129,8 @@ export struct NavigationOrderSheet {
       more: prev.more,
       groups: prev.groups,
       assign: prev.assign,
-      removed: prev.removed
+      removed: prev.removed,
+      otherFields: prev.otherFields
     };
     const patch: NavigationPatchOptions = { pages: updated };
     void this.model.saveNavigationPatch(patch);
