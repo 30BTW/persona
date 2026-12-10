@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -17,52 +18,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-type logicalConversationStore interface {
-	LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error)
-	LogicalConversations(context.Context) ([]db.LogicalConversation, error)
-	AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error
-	// Execution authority (#18578): short transactions only, never a callback held open across I/O.
-	AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error)
-	RenewConversationLease(context.Context, *db.ConversationLease, time.Duration) (time.Time, error)
-	ReleaseConversationLease(context.Context, *db.ConversationLease) error
-	CheckConversationEpoch(context.Context, string, string, int64) (*db.LogicalConversation, error)
-	BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error
-	PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error
-	ActivateConversationSegment(context.Context, string, string, string, int64) error
-	ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error)
-	ObserveConversationSource(context.Context, string, string, string) error
-	ObserveConversationRevision(context.Context, string, string, int64) error
-	ConversationSegmentClosed(context.Context, string) error
-	EnqueueConversationInput(context.Context, string, string, string, int64, json.RawMessage) error
-	ConversationInputReceipt(context.Context, string, string, string, json.RawMessage) (string, error)
-	ClaimConversationInput(context.Context, string, string, int64) (*db.ConversationInput, error)
-	ResolveConversationInput(context.Context, string, string, string, string) error
-}
-
-type logicalSwitchStore interface {
-	ResolveConversationDelivery(context.Context, string, string, string, int64, string, string) error
-	RequeueConversationInput(context.Context, string, string, string, int64, string) error
-	RecordConversationPreparedCandidate(context.Context, db.ConversationPreparedCandidate) error
-	ConversationPreparedCandidates(context.Context) ([]db.ConversationPreparedCandidate, error)
-	ConversationPreparedCandidateDone(context.Context, string, string) error
-	logicalConversationStore
-	PutConversationHandoff(context.Context, string, string, string, json.RawMessage) error
-	ConversationPreparation(context.Context, string, string, string) (json.RawMessage, bool, error)
-	ConversationPendingHandoff(context.Context, string, string, string) (json.RawMessage, error)
-	ClearConversationPreparedSupervision(context.Context, string, string, string) error
-	ClaimConversationPreparation(context.Context, string, string, string, string) (bool, error)
-	ConversationPreparedSession(context.Context, string, string, string, string, int64) (string, error)
-	ResolveConversationPreparation(context.Context, string, string, string, string, string) error
-	ConversationUnresolvedInput(context.Context, string, string) (*db.ConversationInput, error)
-	ConversationInputPending(context.Context, string, string) (bool, error)
-	// ConversationsWithPendingInput is ConversationInputPending for every conversation at once (logicalSweep, #22290).
-	ConversationsWithPendingInput(context.Context) (map[[2]string]bool, error)
-	AcceptIdleConversationSwitch(context.Context, string, string, string, int64) (bool, error)
-	CancelConversationSwitch(context.Context, string, string, string, int64, string) (bool, error)
-	NoteConversationSwitchError(context.Context, string, string, string, string) error
-	ConversationClosures(context.Context) ([][2]string, error)
-	ConversationClosureDone(context.Context, string, string) error
-}
+// The store's logical conversations; a component names them from internal/assistant/ports.
+type (
+	logicalConversationStore = ports.LogicalConversationStore
+	logicalSwitchStore       = ports.LogicalSwitchStore
+)
 
 type logicalModesStore interface {
 	SetConversationSegmentModes(context.Context, string, string, int64, string, *string, *string, *string) error

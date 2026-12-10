@@ -282,7 +282,7 @@ All assistant business logic lives in `server/internal/assistant`, which doesn't
 Inbox (moved from hub 2026-11-04: items and states, triage, event synthesis, muting, AI twin, item translation and generic translation API, all `/api/v1/inbox…` and `/api/v1/translate*` routes; hub handles only sources, `docs/assistant/inbox.md` ("Ownership: the manager owns the Inbox")),
 and knowledge base (moved from hub 2026-11-04: engine, loops, files in the data directory and index tables, `kb_*`, all `/api/v1/kb…` routes; hub handles only sources, `docs/assistant/knowledge.md` ("Who owns what")).
 
-**The assistant accesses hub through one interface**, `assistant.Hub` (`assistant/hub.go`), implemented by bus client `assistant.BusHub` (`assistant/bus.go`). Every method corresponds to a bus method:
+**The assistant accesses hub through one interface**, `assistant.Hub` (`ports.Hub` in `assistant/ports/ports.go`, which `assistant/hub.go` aliases), implemented by bus client `assistant.BusHub` (`assistant/bus.go`). Every method corresponds to a bus method:
 
 | Method | Parameters → result | How hub answers (`assistantLink` in `hub/assistant_link.go`) |
 | --- | --- | --- |

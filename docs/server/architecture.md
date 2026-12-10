@@ -1404,6 +1404,14 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   log lines it recorded), so a component's tests need no fake of the root package. The root keeps
   `type Store = platform.Store` in `aliases_platform.go`, whose alias list only shrinks: nothing new goes there, and a
   type a component needs is named from its own package.
+- **The ports** (`server/internal/assistant/ports`, #7891) are what the assistant takes from the parts around it,
+  interfaces the root once declared itself: `Hub` (the hub's bus, which `BusHub` implements), `Devices` (the manager's
+  own connections to the computers, `internal/devices`) and the store's logical conversations
+  (`LogicalConversationStore` and `LogicalSwitchStore`, which `internal/db` implements). The root names them through
+  aliases where it declared them (`hub.go`, `devices.go`, `logical_devices.go`), so its code and its tests read as
+  before; a component that needs one names it from `ports`, so no root type is in its `Host`, and an alias goes once no
+  root file names it. They are not ports in the platform's sense: the platform's are what the assistant gives its
+  components, and the root's `*Service` implements them.
 - **The first component** is `assistant/knowledge` (#22547): the knowledge base, 27 files moved out of the root with
   the codemod `server/scripts/assistant_extract` (a `report`, `host` and `rewrite` mode over `go/types`; its doc
   comment says how to replay a move). The root builds it with `knowledge.New(host, options)` (`newKnowledge` in
