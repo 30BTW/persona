@@ -477,6 +477,23 @@ func (r *Registry) List() []*Extension {
 func (r *Registry) Snapshots() []*Extension {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.snapshotsLocked()
+}
+
+// CatalogSnapshots includes the installed packages whose module switch currently holds their settings dormant.
+func (r *Registry) CatalogSnapshots() ([]*Extension, []Record) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var dormant []Record
+	for _, row := range r.dormant {
+		if row.Source == SourceInstalled && r.extensions[row.ID] == nil {
+			dormant = append(dormant, snapshotExtension(&Extension{Record: row}).Record)
+		}
+	}
+	return r.snapshotsLocked(), dormant
+}
+
+func (r *Registry) snapshotsLocked() []*Extension {
 	out := make([]*Extension, 0, len(r.extensions))
 	for _, p := range r.extensions {
 		out = append(out, snapshotExtension(p))

@@ -93,6 +93,10 @@ func TestNoVoiceWithoutItsModule(t *testing.T) {
 	if p := h.extensions.reg.Get("talk"); p == nil || p.Record.Source == extension.SourceBuiltin {
 		t.Fatalf("hub.json's entry: %+v", p)
 	}
+	row := capabilityExtensionAt(t, h, "talk")
+	if row.Origin != "configured_extension" || !row.ReadOnly || (row.Provider.Module == "voice") != built {
+		t.Fatalf("stopped configured voice lost its registration: %+v", row)
+	}
 	// Both addresses are still read without the module (the official package's keys follow them, #16264).
 	if h.extensions.voiceID != "" || takesOverVoice(h.modules(), voiceEntry("talk")) ||
 		voiceURL(h.modules(), json.RawMessage(`{"url":"wss://x/v1/live"}`)) != "wss://x/v1/live" ||
@@ -294,6 +298,16 @@ func TestVoiceTakesOverTheHubJSONEntry(t *testing.T) {
 		}
 		if q := reg.Get("node-voice"); q == nil || q.Record.Source != extension.SourceHubJSON {
 			t.Fatal("another program stays hub.json's")
+		}
+
+		if row := capabilityExtensionAt(t, h, "talk"); row.Origin != "builtin_extension" || row.Provider.Module != "voice" {
+			t.Fatalf("catalog did not use the configured voice id: %+v", row)
+		}
+		if row := capabilityExtensionAt(t, h, "talk2"); row.Origin != "configured_extension" || row.Provider.Module != "" {
+			t.Fatalf("catalog gave the module to a second voice extension: %+v", row)
+		}
+		if channel, ok := h.voiceChannel(t.Context()); !ok || channel.Plugin != "talk" {
+			t.Fatalf("voice channel has no registered configuration owner: %+v", channel)
 		}
 
 		env := envOf(t, h, "talk")

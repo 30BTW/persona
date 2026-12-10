@@ -46,7 +46,7 @@ func (h *Manager) extensionChannels() []extensionChannel {
 		return nil
 	}
 	var out []extensionChannel
-	for _, p := range h.extensions.reg.List() {
+	for _, p := range h.extensions.reg.Snapshots() {
 		for _, it := range p.Manifest.Channels() {
 			out = append(out, extensionChannel{item: it, extension: p})
 		}
@@ -282,7 +282,7 @@ func (h *Manager) voiceChannel(ctx context.Context) (channel.View, bool) {
 	if h.extensions == nil {
 		return channel.View{}, false
 	}
-	list := h.extensions.reg.List()
+	list := h.extensions.reg.Snapshots()
 	// The built-in voice is there, off, on every hub: one that is on goes first.
 	on := slices.DeleteFunc(slices.Clone(list), func(p *extension.Extension) bool { return !p.Record.Enabled })
 	for _, p := range append(on, list...) {

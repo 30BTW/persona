@@ -6,6 +6,8 @@
   "devices_infra": "デバイスとインフラ",
   "governance_ops": "権限とシステム診断",
   "invalid_slug": "カテゴリ {slug} は無効です。小文字の英字で始め、英小文字、数字、アンダースコア、ハイフンを使って 2〜32 文字で指定してください。",
+  "module_from_extension": "このビルドでは、インストール済みの拡張機能がこの機能を提供します。",
+  "module_load_failed": "アシスタントはこの組み込み機能を読み込めませんでした。",
   "models_engines": "モデルとエンジン",
   "skills_tools": "スキルとツール",
   "voice_media": "音声とメディア"

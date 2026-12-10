@@ -189,6 +189,8 @@ type CapabilityModuleLifecycle struct {
 	Enabled bool `json:"enabled"`
 	// Whether the module is effective in the running manager.
 	Loaded bool `json:"loaded"`
+	// Whether the built-in module is present in this build. An installed provider can supply it independently.
+	Compiled bool `json:"compiled"`
 	// Whether restarting the manager will apply the saved setting for this module.
 	RestartRequired bool `json:"restart_required"`
 	// Whether the manager supports applying changes to this module while running.
@@ -213,17 +215,41 @@ type CapabilityContribution struct {
 	Names []string `json:"names,omitempty"`
 }
 
+// CapabilityRelationshipIssue is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type CapabilityRelationshipIssue string
+
+const (
+	CapabilityRelationshipIssueAmbiguousOwner   CapabilityRelationshipIssue = "ambiguous_owner"
+	CapabilityRelationshipIssueOwnerConflict    CapabilityRelationshipIssue = "owner_conflict"
+	CapabilityRelationshipIssueOwnerMissing     CapabilityRelationshipIssue = "owner_missing"
+	CapabilityRelationshipIssueOwnerUnavailable CapabilityRelationshipIssue = "owner_unavailable"
+)
+
+// CapabilityRelationshipIssues are the values of CapabilityRelationshipIssue, in order.
+var CapabilityRelationshipIssues = []CapabilityRelationshipIssue{CapabilityRelationshipIssueAmbiguousOwner, CapabilityRelationshipIssueOwnerConflict, CapabilityRelationshipIssueOwnerMissing, CapabilityRelationshipIssueOwnerUnavailable}
+
+// Valid reports whether v is one of CapabilityRelationshipIssues.
+func (v CapabilityRelationshipIssue) Valid() bool {
+	switch v {
+	case CapabilityRelationshipIssueAmbiguousOwner, CapabilityRelationshipIssueOwnerConflict, CapabilityRelationshipIssueOwnerMissing, CapabilityRelationshipIssueOwnerUnavailable:
+		return true
+	}
+	return false
+}
+
 type CapabilityCatalogItem struct {
 	Ref         CapabilityRef    `json:"ref"`
 	Name        string           `json:"name"`
 	Description string           `json:"description,omitempty"`
 	Origin      CapabilityOrigin `json:"origin"`
 	// Category IDs in primary-first order.
-	Categories      []IntegrationCategoryID    `json:"categories"`
-	Tier            CapabilityTier             `json:"tier"`
-	Availability    CapabilityAvailability     `json:"availability"`
-	ModuleLifecycle *CapabilityModuleLifecycle `json:"module_lifecycle,omitempty"`
-	Contributions   []CapabilityContribution   `json:"contributions,omitempty"`
+	Categories        []IntegrationCategoryID     `json:"categories"`
+	Tier              CapabilityTier              `json:"tier"`
+	Availability      CapabilityAvailability      `json:"availability"`
+	RelationshipIssue CapabilityRelationshipIssue `json:"relationship_issue,omitempty"`
+	ModuleLifecycle   *CapabilityModuleLifecycle  `json:"module_lifecycle,omitempty"`
+	Contributions     []CapabilityContribution    `json:"contributions,omitempty"`
 }
 
 type CapabilityCatalog struct {

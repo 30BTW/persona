@@ -303,6 +303,7 @@ type extensions struct {
 	// once registered, "" when there is none (voice_extension.go).
 	voice            *ExtensionConfig
 	voiceID          string
+	voiceConfigID    string // accepted config entry for the built-in program, even with the module off
 	voiceGatewaySent string
 	// voiceVolcSent is the Volcengine upstream the built-in voice extension was last started with (voiceVolcSpec).
 	voiceVolcSent string
@@ -354,6 +355,9 @@ func newExtensionsWith(dir string, cfgs []ExtensionConfig, logf func(string, ...
 				logf("plugin %q: skipped (duplicate id)", c.ID)
 				continue
 			}
+		}
+		if ps.voiceConfigID == "" && takesOverVoice(moduleswitch.Set{}, c) {
+			ps.voiceConfigID = c.ID
 		}
 		// Known before it runs: its socket (the model settings ask a voice plugin for its models through it).
 		hp := &hubExtension{id: c.ID, kind: kind, socket: socket, status: host.StateStarting, pending: true, stats: ps.stats.of(c.ID)}

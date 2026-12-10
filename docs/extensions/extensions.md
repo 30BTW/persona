@@ -2317,6 +2317,36 @@ Clients use the existing settings routes for writes and for reading the settings
 The wire contract is generated from `schema/wire/integrations-projection.schema.json`. The reads require no new
 setting or migration, and `integrations_v2` continues to control the client entry.
 
+### Capability catalog
+
+The catalog serves people who manage an assistant's connections and built-in capabilities. Select one assistant
+from `GET /api/v1/managers`. When its entry advertises `capabilities_catalog_v1: true`, use
+`GET /api/v1/assistant/capabilities` and `GET /api/v1/assistant/capabilities/{kind}/{id}` with full access.
+Both routes accept `manager` and `lang`. The language query takes precedence over `Accept-Language`.
+An older assistant uses the Integrations and Modules reads for that same assistant. The hub preserves the selected
+assistant's refusals and unavailable responses.
+
+- `items` contains canonical roots. Registered child addresses, such as the Feishu channel or the Messages
+  connector, resolve to their root in detail. Unrelated extensions keep their registrations and settings. The
+  catalog gives no domain settings edit access when it cannot establish a resource's owner.
+- `total` counts each root once. Each category counts its members once independently. A row's first category is
+  primary. A fused root starts with the compiled manifest's categories and then appends the root's extension
+  categories in declaration or inference order, skipping duplicates. The nine standard labels follow the request
+  language. Custom slugs follow in lexical order and display with spaces in place of separators and an uppercase
+  first letter.
+- `module_lifecycle` reports the saved module choice, the running admission state, build inclusion, and whether a
+  cold switch is pending. A compiled module that is off keeps its canonical address and can be enabled through
+  the existing Modules settings API. An approved package retains the extension's identity and domain settings
+  permissions. A dormant address shows its module switch while its extension settings are held.
+- `contributions` describes declarations and reports names only in detail. The detail's section references
+  identify the settings that own connection, routing and configuration. All writes go through those settings.
+- A collection read that cannot produce complete catalog counts answers 503. A detail can still open when an
+  unrelated source fails. A missing detail whose source failed answers 503, and a known absent detail answers 404.
+
+The extension guest-conversation probe still answers at the catalog path for scoped callers that already had
+access. The schemas for the full-access catalog and detail are in
+[`schema/wire/capabilities-catalog.schema.json`](../../schema/wire/capabilities-catalog.schema.json).
+
 ### Host CLI integrations
 
 `tools` installs a program for an extension. `host_integrations` instead names a command-line integration that the owner has already configured on the manager. It is not an alternative way to write an executable or a shell command: the closed integration ID is resolved by the manager, and the extension gets no binary path, profile, configuration or credential.

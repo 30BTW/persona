@@ -471,6 +471,8 @@ public nonisolated struct CapabilityModuleLifecycle: Codable, Hashable, Sendable
     public var enabled: Bool
     /// Whether the module is effective in the running manager.
     public var loaded: Bool
+    /// Whether the built-in module is present in this build. An installed provider can supply it independently.
+    public var compiled: Bool
     /// Whether restarting the manager will apply the saved setting for this module.
     public var restartRequired: Bool
     /// Whether the manager supports applying changes to this module while running.
@@ -478,10 +480,11 @@ public nonisolated struct CapabilityModuleLifecycle: Codable, Hashable, Sendable
     /// Optional explanation in the requested language.
     public var reason: CapabilityLifecycleReason?
 
-    public init(moduleId: CapabilityModuleID = CapabilityModuleID(""), enabled: Bool = false, loaded: Bool = false, restartRequired: Bool = false, hotReload: Bool = false, reason: CapabilityLifecycleReason? = nil) {
+    public init(moduleId: CapabilityModuleID = CapabilityModuleID(""), enabled: Bool = false, loaded: Bool = false, compiled: Bool = false, restartRequired: Bool = false, hotReload: Bool = false, reason: CapabilityLifecycleReason? = nil) {
         self.moduleId = moduleId
         self.enabled = enabled
         self.loaded = loaded
+        self.compiled = compiled
         self.restartRequired = restartRequired
         self.hotReload = hotReload
         self.reason = reason
@@ -491,6 +494,7 @@ public nonisolated struct CapabilityModuleLifecycle: Codable, Hashable, Sendable
         case moduleId = "module_id"
         case enabled
         case loaded
+        case compiled
         case restartRequired = "restart_required"
         case hotReload = "hot_reload"
         case reason
@@ -501,6 +505,7 @@ public nonisolated struct CapabilityModuleLifecycle: Codable, Hashable, Sendable
         self.moduleId = try c.decode(CapabilityModuleID.self, forKey: .moduleId)
         self.enabled = try c.decode(Bool.self, forKey: .enabled)
         self.loaded = try c.decode(Bool.self, forKey: .loaded)
+        self.compiled = try c.decode(Bool.self, forKey: .compiled)
         self.restartRequired = try c.decode(Bool.self, forKey: .restartRequired)
         self.hotReload = try c.decode(Bool.self, forKey: .hotReload)
         self.reason = try c.decodeIfPresent(CapabilityLifecycleReason.self, forKey: .reason)
@@ -561,6 +566,49 @@ public nonisolated struct CapabilityContribution: Codable, Hashable, Sendable {
     }
 }
 
+/// CapabilityRelationshipIssue: a closed set of values.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CapabilityRelationshipIssue: Codable, Hashable, Sendable {
+    case ambiguousOwner
+    case ownerConflict
+    case ownerMissing
+    case ownerUnavailable
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CapabilityRelationshipIssue] = [.ambiguousOwner, .ownerConflict, .ownerMissing, .ownerUnavailable]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "ambiguous_owner": self = .ambiguousOwner
+        case "owner_conflict": self = .ownerConflict
+        case "owner_missing": self = .ownerMissing
+        case "owner_unavailable": self = .ownerUnavailable
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .ambiguousOwner: "ambiguous_owner"
+        case .ownerConflict: "owner_conflict"
+        case .ownerMissing: "owner_missing"
+        case .ownerUnavailable: "owner_unavailable"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
     public var ref: CapabilityRef
     public var name: String
@@ -570,10 +618,11 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
     public var categories: [IntegrationCategoryID]
     public var tier: CapabilityTier
     public var availability: CapabilityAvailability
+    public var relationshipIssue: CapabilityRelationshipIssue?
     public var moduleLifecycle: CapabilityModuleLifecycle?
     public var contributions: [CapabilityContribution]?
 
-    public init(ref: CapabilityRef = CapabilityRef(), name: String = "", description: String? = nil, origin: CapabilityOrigin = .unknown(""), categories: [IntegrationCategoryID] = [], tier: CapabilityTier = .unknown(""), availability: CapabilityAvailability = CapabilityAvailability(), moduleLifecycle: CapabilityModuleLifecycle? = nil, contributions: [CapabilityContribution]? = nil) {
+    public init(ref: CapabilityRef = CapabilityRef(), name: String = "", description: String? = nil, origin: CapabilityOrigin = .unknown(""), categories: [IntegrationCategoryID] = [], tier: CapabilityTier = .unknown(""), availability: CapabilityAvailability = CapabilityAvailability(), relationshipIssue: CapabilityRelationshipIssue? = nil, moduleLifecycle: CapabilityModuleLifecycle? = nil, contributions: [CapabilityContribution]? = nil) {
         self.ref = ref
         self.name = name
         self.description = description
@@ -581,6 +630,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         self.categories = categories
         self.tier = tier
         self.availability = availability
+        self.relationshipIssue = relationshipIssue
         self.moduleLifecycle = moduleLifecycle
         self.contributions = contributions
     }
@@ -593,6 +643,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         case categories
         case tier
         case availability
+        case relationshipIssue = "relationship_issue"
         case moduleLifecycle = "module_lifecycle"
         case contributions
     }
@@ -606,6 +657,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         self.categories = try c.decode([IntegrationCategoryID].self, forKey: .categories)
         self.tier = try c.decode(CapabilityTier.self, forKey: .tier)
         self.availability = try c.decode(CapabilityAvailability.self, forKey: .availability)
+        self.relationshipIssue = try c.decodeIfPresent(CapabilityRelationshipIssue.self, forKey: .relationshipIssue)
         self.moduleLifecycle = try c.decodeIfPresent(CapabilityModuleLifecycle.self, forKey: .moduleLifecycle)
         self.contributions = try c.decodeIfPresent([CapabilityContribution].self, forKey: .contributions)
     }

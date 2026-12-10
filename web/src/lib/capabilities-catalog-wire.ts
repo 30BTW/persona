@@ -163,6 +163,8 @@ export interface CapabilityModuleLifecycle {
   enabled: boolean;
   /** Whether the module is effective in the running manager. */
   loaded: boolean;
+  /** Whether the built-in module is present in this build. An installed provider can supply it independently. */
+  compiled: boolean;
   /** Whether restarting the manager will apply the saved setting for this module. */
   restart_required: boolean;
   /** Whether the manager supports applying changes to this module while running. */
@@ -192,6 +194,24 @@ export interface CapabilityContribution {
   names?: string[];
 }
 
+export type CapabilityRelationshipIssue = "ambiguous_owner" | "owner_conflict" | "owner_missing" | "owner_unavailable";
+export const CAPABILITY_RELATIONSHIP_ISSUES: readonly CapabilityRelationshipIssue[] = ["ambiguous_owner", "owner_conflict", "owner_missing", "owner_unavailable"];
+
+/** A CapabilityRelationshipIssue this app does not know, kept as it came. */
+export interface UnknownCapabilityRelationshipIssue {
+  unknown: string;
+}
+
+/** A raw CapabilityRelationshipIssue: one this app knows, or UnknownCapabilityRelationshipIssue with the raw value. */
+export function parseCapabilityRelationshipIssue(raw: string): CapabilityRelationshipIssue | UnknownCapabilityRelationshipIssue {
+  const known = CAPABILITY_RELATIONSHIP_ISSUES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCapabilityRelationshipIssue = { unknown: raw };
+  return unknown;
+}
+
 export interface CapabilityCatalogItem {
   ref: CapabilityRef;
   name: string;
@@ -201,6 +221,7 @@ export interface CapabilityCatalogItem {
   categories: IntegrationCategoryID[];
   tier: CapabilityTier;
   availability: CapabilityAvailability;
+  relationship_issue?: CapabilityRelationshipIssue;
   module_lifecycle?: CapabilityModuleLifecycle;
   contributions?: CapabilityContribution[];
 }

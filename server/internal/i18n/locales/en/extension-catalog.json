@@ -6,6 +6,8 @@
   "devices_infra": "Devices & Infrastructure",
   "governance_ops": "Governance & Ops",
   "invalid_slug": "Invalid category {slug}. Use 2–32 lowercase letters, digits, underscores, or hyphens, starting with a letter.",
+  "module_from_extension": "An installed extension provides this capability in this build.",
+  "module_load_failed": "The manager could not load this built-in capability.",
   "models_engines": "Models & Engines",
   "skills_tools": "Skills & Tools",
   "voice_media": "Voice & Media"

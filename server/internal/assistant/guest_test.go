@@ -279,7 +279,9 @@ func TestGuestConversationContextAndSends(t *testing.T) {
 func TestAssistantCapabilities(t *testing.T) {
 	_, s, _ := guestService(t)
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/capabilities", nil))
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/capabilities", nil)
+	r.Header.Set(RoleHeader, roleExtension)
+	s.ServeHTTP(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"guest_conversations":true`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

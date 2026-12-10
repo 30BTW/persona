@@ -1457,11 +1457,6 @@ func (s *Service) startRoutes() {
 			return s.reconcileAppConversationStart(rctx, lang, p, opID)
 		})
 	})
-	// What this hub's assistant can do that an extension asks before relying on it: an older hub answers 404 and
-	// would ignore what it does not know (a guest conversation started as an ordinary one).
-	s.handle("GET /api/v1/assistant/capabilities", func(w http.ResponseWriter, r *http.Request) {
-		apierr.WriteJSON(w, map[string]any{"guest_conversations": true})
-	})
 	s.handle("POST /api/v1/assistant/conversations/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			MachineID string `json:"machine_id"` // "" is the assistant's machine

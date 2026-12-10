@@ -56,7 +56,7 @@ var readOnlyAllowedRoutes = map[string]bool{
 
 	// B. Core views — assistant
 	"GET /api/v1/assistant":                         true,
-	"GET /api/v1/assistant/capabilities":            true,
+	"GET /api/v1/assistant/capabilities":            true, // The legacy guest probe only.
 	"GET /api/v1/assistant/availability":            true,
 	"GET /api/v1/assistant/attention":               true,
 	"GET /api/v1/assistant/conversations/{id}/feed": true,

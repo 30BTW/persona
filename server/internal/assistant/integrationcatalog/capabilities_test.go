@@ -1,0 +1,268 @@
+package integrationcatalog
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
+)
+
+func manifestFor(t *testing.T, module string) modapi.Info {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "modules", module, "module.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info modapi.Info
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+func capabilityDetail(t *testing.T, catalog *Capabilities, kind assistantwire.IntegrationKind, id assistantwire.IntegrationResourceID) assistantwire.CapabilityDetail {
+	t.Helper()
+	root, ok := catalog.Root(Resource(kind, id))
+	if !ok {
+		t.Fatalf("no detail for %s/%s", kind, id)
+	}
+	return catalog.Detail(root, []string{"advanced"}, nil)
+}
+
+func TestCapabilityCatalogProjectHosts(t *testing.T) {
+	ext := func(id assistantwire.IntegrationResourceID, module assistantwire.CapabilityModuleID) assistantwire.IntegrationExtensionRead {
+		return assistantwire.IntegrationExtensionRead{ID: id, Origin: assistantwire.IntegrationOriginBuiltinExtension,
+			Availability: integrationAvailable(), Provider: assistantwire.IntegrationModuleProvider{Module: module}}
+	}
+	input := NewInput(Read([]assistantwire.IntegrationExtensionRead{
+		ext("imessage", "imessage"), ext("iphone", "phone-extra"), ext("custom-voice", "voice"), ext("volc", "volc"), ext("cache-monitor", "cache-monitor"),
+	}, nil), Read([]channel.View{{ID: "voice", Source: channel.SourcePlugin, Plugin: "custom-voice", State: channel.StateConnected}}, nil),
+		Read([]assistantwire.IntegrationConnectorRead{
+			{ID: "imessage", OwnerExtension: "imessage", Availability: integrationAvailable()},
+			{ID: "larkcli", Module: "lark", Builtin: true, Availability: integrationAvailable()},
+			{ID: "mail", Module: "mail", Builtin: true, StoresData: true, Availability: integrationAvailable()},
+			{ID: "github", Module: "github", Builtin: true, StoresData: true, Availability: integrationAvailable()},
+		}, nil), Source[assistantwire.IntegrationSubscriptionRead]{}, []assistantwire.IntegrationServiceRead{
+			{ID: "feishu-bot", ModuleFeature: "module.lark", Channel: channel.Feishu, Connector: "larkcli",
+				Availability: integrationAvailable(), CredentialsReadOnly: true, Capability: assistantwire.IntegrationFilterCapabilityChannels},
+			{ID: "lark", Connector: "lark", Availability: integrationAvailable(), LegacyConnectorAlias: true, Capability: assistantwire.IntegrationFilterCapabilityData},
+			{ID: "mail", ModuleFeature: "module.mail", Connector: "mail", Availability: integrationAvailable(), Capability: assistantwire.IntegrationFilterCapabilityData},
+		})
+	hosts := []struct {
+		module string
+		kind   assistantwire.IntegrationKind
+		id     assistantwire.IntegrationResourceID
+	}{
+		{"lark", "service", "feishu-bot"}, {"imessage", "extension", "imessage"}, {"mail", "service", "mail"},
+		{"github", "connector", "github"}, {"phone-extra", "extension", "iphone"}, {"voice", "extension", "custom-voice"},
+		{"volc", "extension", "volc"}, {"cache-monitor", "extension", "cache-monitor"}, {"recording", builtinModuleKind, "recording"},
+	}
+	var modules []ModuleState
+	for _, host := range hosts {
+		modules = append(modules, NewModuleState(manifestFor(t, host.module), true, true, false, false))
+	}
+	c := NewCapabilities("m-example", input, modules, nil, i18n.En)
+	list := c.Catalog()
+	if list.Total != len(hosts)+1 || len(list.Categories) != 9 {
+		t.Fatalf("catalog counts include aliases: %+v", list)
+	}
+	for _, host := range hosts {
+		detail := capabilityDetail(t, c, host.kind, host.id)
+		lifecycle := detail.Item.ModuleLifecycle
+		if lifecycle == nil || lifecycle.ModuleID.String() != host.module || !lifecycle.Compiled || !lifecycle.Loaded || !lifecycle.Enabled || lifecycle.RestartRequired {
+			t.Errorf("%s/%s lifecycle = %+v", host.kind, host.id, lifecycle)
+		}
+		i := slices.IndexFunc(list.Items, func(item assistantwire.CapabilityCatalogItem) bool { return item.Ref == detail.Item.Ref })
+		if i < 0 || detail.Item.Ref.Manager != "m-example" || list.Items[i].Name != detail.Item.Name || !slices.Equal(list.Items[i].Categories, detail.Item.Categories) {
+			t.Errorf("canonical detail differs from catalog: %+v", detail.Item)
+		}
+	}
+	for _, alias := range []struct {
+		kind assistantwire.IntegrationKind
+		id   assistantwire.IntegrationResourceID
+		root assistantwire.CapabilityResourceID
+	}{
+		{"channel", "feishu", "feishu-bot"}, {"connector", "larkcli", "feishu-bot"}, {"connector", "lark", "lark"},
+		{"connector", "imessage", "imessage"}, {"connector", "mail", "mail"}, {"channel", "voice", "custom-voice"},
+	} {
+		if item := capabilityDetail(t, c, alias.kind, alias.id).Item; item.Ref.ID != alias.root {
+			t.Errorf("%s/%s resolved to %+v", alias.kind, alias.id, item.Ref)
+		}
+	}
+	noMac := input
+	noMac.connectors.values = slices.DeleteFunc(slices.Clone(input.connectors.values), func(c assistantwire.IntegrationConnectorRead) bool {
+		return c.ID == "imessage"
+	})
+	waiting := NewCapabilities("m-example", noMac, modules, nil, i18n.En)
+	if setup := capabilityDetail(t, waiting, "extension", "imessage"); setup.Item.ModuleLifecycle == nil || len(setup.Sections) == 0 {
+		t.Fatalf("Messages has no setup entry before the Mac is selected: %+v", setup)
+	}
+	if _, ok := waiting.Root(Resource("connector", "imessage")); ok {
+		t.Fatal("Messages exposes a connector before a Mac has been selected")
+	}
+	bot := capabilityDetail(t, c, "service", "feishu-bot")
+	if !slices.ContainsFunc(bot.Sections, func(s assistantwire.CapabilitySection) bool {
+		return s.Kind == assistantwire.CapabilitySectionKindConnection && s.Ref == bot.Item.Ref &&
+			s.Edit == assistantwire.CapabilitySectionEditSettings && s.CredentialsEdit == assistantwire.CapabilitySectionEditReadOnly
+	}) {
+		t.Fatalf("bot sections lost file-managed credentials: %+v", bot.Sections)
+	}
+	if gateway := capabilityDetail(t, c, "service", "lark").Item; gateway.ModuleLifecycle != nil {
+		t.Fatalf("gateway incorrectly owns bot lifecycle: %+v", gateway)
+	}
+}
+
+func TestCapabilityCatalogVoiceFollowsTheRegisteredChannel(t *testing.T) {
+	input := Input{
+		extensions: Read([]assistantwire.IntegrationExtensionRead{
+			{ID: "talk", Origin: assistantwire.IntegrationOriginBuiltinExtension, Availability: integrationAvailable(),
+				Provider: assistantwire.IntegrationModuleProvider{Module: "voice"}},
+			{ID: "voice", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(),
+				Provider: assistantwire.IntegrationModuleProvider{Module: "voice", Official: true, Loaded: true}},
+		}, nil),
+	}
+	modules := []ModuleState{NewModuleState(manifestFor(t, "voice"), true, true, false, false)}
+	for _, owner := range []string{"talk", "voice"} {
+		input.channels = Read([]channel.View{{ID: "voice", Source: channel.SourcePlugin, Plugin: owner, State: channel.StateConnected}}, nil)
+		c := NewCapabilities("assistant", input, modules, nil, i18n.En)
+		alias := capabilityDetail(t, c, "channel", "voice").Item
+		if alias.Ref.ID.String() != owner || alias.ModuleLifecycle == nil {
+			t.Errorf("channel owned by %s resolves to %+v", owner, alias)
+		}
+		withLifecycle := 0
+		for _, item := range c.Catalog().Items {
+			if item.ModuleLifecycle != nil {
+				withLifecycle++
+			}
+		}
+		if withLifecycle != 1 {
+			t.Errorf("voice appears under %d module controls", withLifecycle)
+		}
+	}
+}
+
+func TestCapabilityCatalogKeepsIndependentOwners(t *testing.T) {
+	manifest := extension.Manifest{Categories: []assistantwire.IntegrationCategoryID{"study_notes", "data", "study_notes"}}
+	input := NewInput(Read([]assistantwire.IntegrationExtensionRead{
+		{ID: "imessage", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(),
+			Categories: manifest.CatalogCategories(), Contributions: map[string][]string{"mcp_tools": {"notes", "notes", "find"}}},
+		{ID: "github", Origin: assistantwire.IntegrationOriginConfiguredExtension, Availability: integrationAvailable(),
+			ReadOnly: true, Contributions: map[string][]string{"connectors": {"github"}}},
+	}, nil), Source[channel.View]{}, Read([]assistantwire.IntegrationConnectorRead{
+		{ID: "github", OwnerExtension: "github", Availability: integrationAvailable()},
+		{ID: "imessage", Availability: integrationAvailable()},
+		{ID: "mail", OwnerExtension: "imessage", Availability: integrationAvailable(), StoresData: true},
+	}, nil), Source[assistantwire.IntegrationSubscriptionRead]{}, []assistantwire.IntegrationServiceRead{
+		{ID: "mail", ModuleFeature: "module.mail", Connector: "mail", Availability: integrationAvailable()},
+	})
+	c := NewCapabilities("assistant", input, []ModuleState{
+		NewModuleState(manifestFor(t, "github"), true, true, false, false),
+		NewModuleState(manifestFor(t, "imessage"), false, false, true, false),
+		NewModuleState(manifestFor(t, "mail"), false, true, false, false),
+	}, []string{"imessage", "mail"}, i18n.Ja)
+	github := capabilityDetail(t, c, "connector", "github")
+	if github.Item.Origin != assistantwire.CapabilityOriginConfiguredExtension || github.Item.ModuleLifecycle != nil || github.Item.Ref.Kind != "extension" {
+		t.Fatalf("configured GitHub was replaced by a module: %+v", github.Item)
+	}
+	if slices.ContainsFunc(github.Sections, func(s assistantwire.CapabilitySection) bool {
+		return s.Edit != assistantwire.CapabilitySectionEditReadOnly
+	}) {
+		t.Fatalf("configured extension has an editable section: %+v", github.Sections)
+	}
+	if item := capabilityDetail(t, c, "connector", "imessage").Item; item.Ref.Kind != "connector" ||
+		item.RelationshipIssue != assistantwire.CapabilityRelationshipIssueOwnerMissing || item.ModuleLifecycle != nil {
+		t.Fatalf("connector guessed a same-name owner: %+v", item)
+	}
+	notes := capabilityDetail(t, c, "connector", "mail")
+	if notes.Item.Ref.ID != "imessage" || notes.Item.ModuleLifecycle != nil || !slices.Equal(notes.Item.Categories, []assistantwire.IntegrationCategoryID{"study_notes", "data"}) ||
+		len(notes.Item.Contributions) != 1 || !slices.Equal(notes.Item.Contributions[0].Names, []string{"find", "notes"}) {
+		t.Fatalf("extension-owned mail did not keep its owner: %+v", notes.Item)
+	}
+	if item := capabilityDetail(t, c, "service", "mail").Item; item.ModuleLifecycle == nil || !item.ModuleLifecycle.RestartRequired {
+		t.Fatalf("mail lost its pending disable: %+v", item)
+	}
+	cat := c.Catalog()
+	for _, item := range cat.Items {
+		if item.Ref == notes.Item.Ref && (len(item.Contributions) != 1 || item.Contributions[0].Count != 2 || len(item.Contributions[0].Names) != 0) {
+			t.Fatalf("list should carry only the declaration count: %+v", item)
+		}
+	}
+	if got := cat.Categories[9]; got.ID != "study_notes" || got.Count != 1 || got.Label != "Study notes" ||
+		cat.Categories[0].Label != i18n.T(i18n.Ja, "extension-catalog.channels") {
+		t.Fatalf("catalog categories %+v", cat.Categories)
+	}
+}
+
+func TestCapabilityCatalogDormantAndUncompiled(t *testing.T) {
+	input := Input{services: []assistantwire.IntegrationServiceRead{
+		{ID: "mail", ModuleFeature: "module.mail", Availability: assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateModuleOff}},
+	}}
+	mods := []ModuleState{
+		NewModuleState(manifestFor(t, "mail"), true, false, true, false),
+		NewModuleState(manifestFor(t, "github"), false, false, true, false),
+		NewModuleState(manifestFor(t, "cache-monitor"), false, false, true, false),
+	}
+	c := NewCapabilities("assistant", input, mods, []string{"cache-monitor", "github"}, i18n.En)
+	for _, target := range []struct {
+		kind    assistantwire.IntegrationKind
+		id      assistantwire.IntegrationResourceID
+		restart bool
+	}{{"service", "mail", true}, {"extension", "cache-monitor", false}, {"connector", "github", false}} {
+		detail := capabilityDetail(t, c, target.kind, target.id)
+		if m := detail.Item.ModuleLifecycle; m == nil || m.Enabled != target.restart || m.Loaded || m.RestartRequired != target.restart ||
+			detail.Item.Availability.State != assistantwire.CapabilityStateModuleOff || len(detail.Sections) != 0 {
+			t.Fatalf("dormant %s/%s: %+v, sections %+v", target.kind, target.id, m, detail.Sections)
+		}
+	}
+	input.extensions = Read([]assistantwire.IntegrationExtensionRead{
+		{ID: "imessage", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(),
+			Provider: assistantwire.IntegrationModuleProvider{Module: "imessage", Official: true, Loaded: true}},
+		{ID: "iphone", Origin: assistantwire.IntegrationOriginBuiltinExtension, Availability: integrationAvailable()},
+	}, nil)
+	failed := NewCapabilities("assistant", input, []ModuleState{
+		NewModuleState(manifestFor(t, "recording"), true, false, false, true),
+	}, nil, i18n.En)
+	if item := capabilityDetail(t, failed, builtinModuleKind, "recording").Item; item.ModuleLifecycle == nil ||
+		item.ModuleLifecycle.RestartRequired || item.ModuleLifecycle.Reason == "" || item.Availability.State != "unavailable" {
+		t.Fatalf("a failed registration was treated as a pending switch: %+v", item)
+	}
+	core := NewCapabilities("assistant", input, nil, nil, i18n.En)
+	if list := core.Catalog(); list.Total != 2 {
+		t.Fatalf("build exclusion invented built-in objects: %+v", list)
+	}
+	provider := capabilityDetail(t, core, "extension", "imessage").Item
+	if got := provider.ModuleLifecycle; got == nil || got.Compiled || !got.Loaded || got.RestartRequired || got.Reason == "" ||
+		provider.Origin != assistantwire.CapabilityOriginInstalledExtension {
+		t.Fatalf("official provider in a build without the module: %+v", provider)
+	}
+}
+
+func TestCapabilityCatalogReadFailurePreservesOwnershipBoundary(t *testing.T) {
+	input := Input{
+		extensions: Read[assistantwire.IntegrationExtensionRead](nil, errors.New("registry unavailable")),
+		connectors: Read([]assistantwire.IntegrationConnectorRead{
+			{ID: "imessage", OwnerExtension: "imessage", Availability: integrationAvailable()},
+		}, nil),
+	}
+	c := NewCapabilities("assistant", input, []ModuleState{
+		NewModuleState(manifestFor(t, "imessage"), true, true, false, false),
+	}, nil, i18n.En)
+	key := Resource("extension", "imessage")
+	if _, ok := c.Root(key); ok || !c.Incomplete() || !c.MissingSourceFailed(key) {
+		t.Fatal("failed extension read must not fabricate a root or a catalog count")
+	}
+	detail := capabilityDetail(t, c, "connector", "imessage")
+	want := assistantwire.CapabilityAvailability{State: assistantwire.CapabilityStateUnavailable, Reason: assistantwire.CapabilityAvailabilityReasonReadFailed}
+	if detail.Item.Availability != want || detail.Item.RelationshipIssue != assistantwire.CapabilityRelationshipIssueOwnerUnavailable ||
+		detail.Item.ModuleLifecycle != nil || len(detail.Sections) == 0 || detail.Sections[0].Edit != assistantwire.CapabilitySectionEditReadOnly {
+		t.Fatalf("unread owner gained settings: %+v", detail)
+	}
+}

@@ -71,8 +71,11 @@ func served(info modapi.Info) error {
 	return fmt.Errorf("declares slots this host does not serve yet: %v", names)
 }
 
+const switchedOffReason = "switched off"
+
 // Kernel is an immutable index of the loaded modules and what they added.
 type Kernel struct {
+	manifests  []modapi.Info
 	loaded     []LoadedModule
 	optIn      []string // ids of valid built-in modules handed to NewWithOptions with "default": "off"
 	hot        []string
@@ -130,7 +133,7 @@ func (l *Loader) Load(off func(string) bool, check Check) *Kernel {
 	k := &Kernel{skipped: map[string]string{}, settings: map[string]modapi.Setting{}, routes: map[string]http.HandlerFunc{}, tools: map[string]*modapi.MCPTool{}, jobs: map[string]modapi.BackgroundJob{}, ports: l.ports}
 	skip := func(id, why string) {
 		k.skipped[id] = why
-		if why != "switched off" {
+		if why != switchedOffReason {
 			logf("module %s not loaded: %s", id, why)
 		}
 	}
@@ -158,6 +161,7 @@ func (l *Loader) Load(off func(string) bool, check Check) *Kernel {
 			why = fmt.Sprintf("default %q: must be %q or %q", info.Default, modapi.DefaultOn, modapi.DefaultOff)
 		}
 		seen[info.ID] = true
+		k.manifests = append(k.manifests, info)
 		if why == "" && info.DefaultOff() {
 			k.optIn = append(k.optIn, info.ID)
 		}
@@ -165,7 +169,7 @@ func (l *Loader) Load(off func(string) bool, check Check) *Kernel {
 			k.hot = append(k.hot, info.ID)
 		}
 		if why == "" && off != nil && off(info.ID) {
-			why = "switched off"
+			why = switchedOffReason
 		}
 		if why == "" {
 			if err := served(info); err != nil {
@@ -287,6 +291,17 @@ func (k *Kernel) Modules() []LoadedModule {
 		return nil
 	}
 	return slices.Clone(k.loaded)
+}
+
+// Manifests returns the compiled manifests, including modules left out of the running kernel.
+func (k *Kernel) Manifests() []modapi.Info {
+	return slices.Clone(k.manifests)
+}
+
+// Rejected reports that loading this module failed for a reason beyond its switch.
+func (k *Kernel) Rejected(id string) bool {
+	why := k.Skipped(id)
+	return why != "" && why != switchedOffReason
 }
 
 // ColdMatchesSwitch reports whether the desired switch matches the cold modules in this build.

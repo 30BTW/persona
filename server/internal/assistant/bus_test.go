@@ -173,6 +173,16 @@ func TestBusHubUncompressedOnTheHubsMachine(t *testing.T) {
 	}
 }
 
+func TestIntegrationProjectionCapabilityInHello(t *testing.T) {
+	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:18660", Token: "test-token"})
+	params := b.client.HelloParams().(map[string]any)
+	for _, capability := range []string{assistantwire.CapabilityIntegrationsProjection, assistantwire.CapabilityCatalogV1, assistantwire.CapabilityNavigationTabs} {
+		if !slices.Contains(params["capabilities"].([]string), capability) {
+			t.Fatalf("manager.hello does not advertise %s", capability)
+		}
+	}
+}
+
 // BusHub sends the host's machine_uid in manager.hello, omits pending_restart when false, sends manager.status live on
 // SetPendingRestart changes, and carries pending_restart: true in manager.hello across reconnects.
 func TestBusHubHelloMachineUIDAndPendingRestart(t *testing.T) {

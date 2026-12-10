@@ -442,7 +442,12 @@ items:
     clients:
       server:
         status: shipped
-        note: Per-assistant `integrations_projection_v1` reads and `expected_revision` writes. GA managers apply saved channel routing and report `integrations_v2` as true. The stored Labs preference is retained for rollback.
+        note: >-
+          Per-assistant `integrations_projection_v1` reads and `expected_revision` writes. The negotiated
+          `capabilities_catalog_v1` API adds open categories, canonical hosts and built-in module lifecycle.
+          [Issue #28451](https://github.com/nwverse/persona/issues/28451) tracks client adoption.
+          GA managers apply saved channel routing and report `integrations_v2` as true.
+          The stored Labs preference is retained for rollback.
       web:
         status: shipped
         note: Unified Integrations & Extensions is on by default with per-assistant isolation, projection reads, and revision-checked writes. Web GA and page retirement follow the server change.
@@ -457,9 +462,10 @@ items:
         note: "`IntegrationsV2.ts`, `IntegrationsV2Page.ets`, `ManagementModel.ets`, `SettingsPage.ets`, and `LabsSettingsPage.ets` consume per-assistant `integrations_projection_v1`, wire the `expected_integrations_v2` Labs toggle, and enforce `expected_revision` optimistic locking with draft-preserving conflict recovery and legacy fallback."
     exit_bar: Native clients scope integration reads and writes to the assistant, preserve drafts on `expected_revision` conflicts, and consume the Server projection contract.
     evidence:
-      issues: [14802, 22476, 18024]
+      issues: [14802, 22476, 18024, 28451]
       paths:
         - server/internal/assistant/integrations_compat.go
+        - server/internal/assistant/capability_routes.go
         - server/internal/assistant/channels_revision_test.go
         - server/internal/extmgr/extension_compat.go
         - web/src/lib/integrations-projection.ts

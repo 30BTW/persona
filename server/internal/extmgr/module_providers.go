@@ -132,6 +132,10 @@ func moduleProviderOn(m modapi.ExtensionModule, rec extension.Record, sw modules
 func (h *Manager) marketSpec(id string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
 	defer cancel()
+	return h.marketSpecFor(ctx, id)
+}
+
+func (h *Manager) marketSpecFor(ctx context.Context, id string) (string, bool) {
 	if h.marketsLoad(ctx) != nil {
 		return "", false
 	}

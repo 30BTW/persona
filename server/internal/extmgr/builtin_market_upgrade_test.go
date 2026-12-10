@@ -120,6 +120,10 @@ func TestVolcBuiltinMarketHandoff(t *testing.T) {
 	if current == nil || current.Record.Source != extension.SourceInstalled || !current.Record.BuiltinPredecessor || current.Record.Enabled || isVolc(h.modules(), current) {
 		t.Fatalf("installed record %+v", current)
 	}
+	if row := capabilityExtensionAt(t, h, v.ExtensionID); row.Origin != "installed_extension" ||
+		row.Provider.Module != "volc" || !row.Provider.Official || row.ReadOnly || row.Provider.Loaded {
+		t.Fatalf("the catalog lost the disabled Volcengine package: %+v", row)
+	}
 	if !h.IsTranscriptionContribution(ref) || h.TranscriptionInstall(ref) != pinned {
 		t.Fatal("stable transcription reference no longer resolves")
 	}

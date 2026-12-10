@@ -1,17 +1,23 @@
-package assistant
+package integrationcatalog
 
 import (
 	"cmp"
-	"context"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func (b *integrationBook) sections(ctx context.Context, node *integrationNode, reads integrationReads) []assistantwire.IntegrationSection {
+// LegacyDetail renders the old settings response for an already resolved root.
+func (b *Book) LegacyDetail(root Key, sources uint8, groups []string, configErr error) assistantwire.IntegrationDetail {
+	node := b.nodes[root]
+	return assistantwire.IntegrationDetail{Item: b.displayItem(node), Sections: b.sections(node, groups, configErr),
+		Availability: b.detailAvailability(node, sources)}
+}
+
+func (b *Book) sections(node *integrationNode, groups []string, configErr error) []assistantwire.IntegrationSection {
 	out := []assistantwire.IntegrationSection{}
 	if node.key.kind == assistantwire.IntegrationKindExtension {
-		out = append(out, integrationExtensionSections(ctx, node, reads)...)
+		out = append(out, integrationExtensionSections(node, groups, configErr)...)
 	}
 	for _, n := range append([]*integrationNode{node}, node.children...) {
 		state := n.item.Availability
@@ -47,16 +53,13 @@ func (b *integrationBook) sections(ctx context.Context, node *integrationNode, r
 	return out
 }
 
-func integrationExtensionSections(ctx context.Context, node *integrationNode, reads integrationReads) []assistantwire.IntegrationSection {
+func integrationExtensionSections(node *integrationNode, groups []string, configErr error) []assistantwire.IntegrationSection {
 	state := node.item.Availability
 	out := []assistantwire.IntegrationSection{
 		node.section(assistantwire.IntegrationSectionKindInformationAccess, integrationAvailable(), false),
 		node.section(assistantwire.IntegrationSectionKindLifecycle, state, node.readOnly),
 	}
-	ctx, cancel := context.WithTimeout(ctx, integrationReadTimeout)
-	defer cancel()
-	groups, err := reads.IntegrationConfiguration(ctx, string(node.key.id))
-	if err != nil {
+	if configErr != nil {
 		return append(out, node.section(assistantwire.IntegrationSectionKindExtensionConfiguration,
 			integrationUnavailable(assistantwire.IntegrationReasonReadFailed), true))
 	}

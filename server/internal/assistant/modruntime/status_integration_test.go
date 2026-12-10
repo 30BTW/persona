@@ -93,3 +93,40 @@ func TestManagerStatusFollowsPublishedModuleSwitch(t *testing.T) {
 		t.Fatalf("module flag changed unrelated capabilities: before %v, after %v", before.Capabilities, after.Capabilities)
 	}
 }
+
+func TestCapabilityCatalogFollowsPublishedModuleSwitch(t *testing.T) {
+	const manager = "status-manager"
+	st := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{ID: manager, Store: func() assistant.Store { return st },
+		Modules: []modapi.Module{statusModule{}}})
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		r.Header.Set(assistantwire.ManagerHeader, manager)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, w.Code, w.Body)
+		}
+		return w
+	}
+	check := func(on bool, want assistantwire.CapabilityState) {
+		t.Helper()
+		path := assistantwire.CapabilitiesCatalogPath + "/builtin_module/status-test"
+		var detail assistantwire.CapabilityDetail
+		if err := json.Unmarshal(request(http.MethodGet, path, "").Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		lifecycle := detail.Item.ModuleLifecycle
+		if lifecycle == nil || lifecycle.ModuleID != "status-test" || !lifecycle.Compiled || !lifecycle.HotReload ||
+			lifecycle.Enabled != on || lifecycle.Loaded != on || lifecycle.RestartRequired ||
+			detail.Item.Availability.State != want {
+			t.Fatalf("catalog availability = %s, lifecycle = %+v, want %s and enabled/loaded %t",
+				detail.Item.Availability.State, lifecycle, want, on)
+		}
+	}
+	check(true, assistantwire.CapabilityStateAvailable)
+	request(http.MethodPut, assistantwire.ModulesPath, `{"module":"status-test","state":"disabled"}`)
+	check(false, assistantwire.CapabilityStateModuleOff)
+	request(http.MethodPut, assistantwire.ModulesPath, `{"module":"status-test","state":"enabled"}`)
+	check(true, assistantwire.CapabilityStateAvailable)
+}

@@ -561,6 +561,10 @@ func TestIMessageHandoffRollback(t *testing.T) {
 	if cur := reg.SnapshotExact(imessageExtensionID); cur == nil || cur.Record.Source != extension.SourceInstalled {
 		t.Fatalf("precondition: the package owns the row: %+v", cur)
 	}
+	if row := capabilityExtensionAt(t, h, imessageExtensionID); row.Origin != "installed_extension" ||
+		row.Provider.Module != "imessage" || !row.Provider.Official || row.ReadOnly {
+		t.Fatalf("the catalog lost the official Messages owner: %+v", row)
+	}
 	code, out := call(t, h.routes(), "POST", "/api/v1/extensions/imessage/-/rollback", phone, `{}`)
 	if code != 200 {
 		t.Fatalf("rollback %d %+v", code, out)
@@ -584,6 +588,10 @@ func TestIMessageHandoffRollback(t *testing.T) {
 	}
 	if !reg.CanHandoffBuiltin(imessageExtensionID) {
 		t.Fatal("the restored built-in must be hand-off eligible again")
+	}
+	if row := capabilityExtensionAt(t, h, imessageExtensionID); row.Origin != "builtin_extension" ||
+		row.Provider.Module != "imessage" || row.Provider.Official {
+		t.Fatalf("the catalog lost the restored Messages owner: %+v", row)
 	}
 	if r := h.imessage(); r == nil || r.Machine() != "mac" {
 		t.Fatalf("the restored module Remote machine = %v, want mac", r)
@@ -755,6 +763,10 @@ func TestIMessageModulesOffHoldsInstalledProvider(t *testing.T) {
 	h.applyIMessage() // the startup reconciliation startConnectors runs after attachExtensions
 	if reg.Get(imessageExtensionID) != nil || reg.SnapshotExact(imessageExtensionID) != nil || h.extensions.get(imessageExtensionID) != nil {
 		t.Fatal("a modules-switched-off imessage provider is listed or running")
+	}
+	if row := capabilityExtensionAt(t, h, imessageExtensionID); row.Origin != "installed_extension" ||
+		!row.Dormant || !row.Provider.Official || row.Provider.Loaded || row.Availability.State != "module_off" {
+		t.Fatalf("the catalog lost the dormant Messages package: %+v", row)
 	}
 	for _, m := range h.reportModules() {
 		if m.ID == "imessage" {

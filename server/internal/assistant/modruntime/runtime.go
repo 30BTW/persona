@@ -100,6 +100,9 @@ func (s *Snapshot) Features() []string {
 	return slices.Clone(s.features)
 }
 
+// SwitchedOff reports whether the module choice applied in this snapshot is off.
+func (s *Snapshot) SwitchedOff(id string) bool { return slices.Contains(s.off, id) }
+
 // RestartRequired reports whether cold built-ins or startup-only provider and client choices are out of sync.
 func (s *Snapshot) RestartRequired(sw settings.ModuleSwitch) bool {
 	off := sw.OffFor(settings.ModuleOptIns(s.kernel.OptIn()))
@@ -108,7 +111,7 @@ func (s *Snapshot) RestartRequired(sw settings.ModuleSwitch) bool {
 	}
 	hot := s.kernel.HotModules()
 	pending := func(id string) bool {
-		return !slices.Contains(hot, id) && slices.Contains(s.off, id) != slices.Contains(off, id)
+		return !slices.Contains(hot, id) && s.SwitchedOff(id) != slices.Contains(off, id)
 	}
 	for _, provider := range modapi.ExtensionModules() {
 		if pending(string(provider.ID)) {

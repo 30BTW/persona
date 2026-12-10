@@ -1,39 +1,61 @@
-package assistant
+// Package integrationcatalog projects one manager's settings into catalog items and details.
+//
+//persona:layer library
+package integrationcatalog
 
 import (
 	"cmp"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
-var errIntegrationRead = errors.New("integration settings unavailable")
+var ErrRead = errors.New("integration settings unavailable")
 
-type integrationInput struct {
-	extensions       []assistantwire.IntegrationExtensionRead
-	channels         []channel.View
-	connectors       []assistantwire.IntegrationConnectorRead
-	subscriptions    []assistantwire.IntegrationSubscriptionRead
-	services         []assistantwire.IntegrationServiceRead
-	extensionsErr    error
-	channelsErr      error
-	connectorsErr    error
-	subscriptionsErr error
+// Source captures a collection read, including whether it was unavailable.
+type Source[T any] struct {
+	values []T
+	err    error
 }
 
-type integrationKey struct {
+func Read[T any](values []T, err error) Source[T] { return Source[T]{values: values, err: err} }
+
+// Input contains the independent settings reads for one manager.
+type Input struct {
+	extensions    Source[assistantwire.IntegrationExtensionRead]
+	channels      Source[channel.View]
+	connectors    Source[assistantwire.IntegrationConnectorRead]
+	subscriptions Source[assistantwire.IntegrationSubscriptionRead]
+	services      []assistantwire.IntegrationServiceRead
+}
+
+func NewInput(
+	extensions Source[assistantwire.IntegrationExtensionRead],
+	channels Source[channel.View],
+	connectors Source[assistantwire.IntegrationConnectorRead],
+	subscriptions Source[assistantwire.IntegrationSubscriptionRead],
+	services []assistantwire.IntegrationServiceRead,
+) Input {
+	return Input{extensions: extensions, channels: channels, connectors: connectors, subscriptions: subscriptions, services: services}
+}
+
+type Key struct {
 	kind assistantwire.IntegrationKind
 	id   assistantwire.IntegrationResourceID
 }
 
-func integrationResource(kind assistantwire.IntegrationKind, id assistantwire.IntegrationResourceID) integrationKey {
-	return integrationKey{kind: kind, id: id}
+func Resource(kind assistantwire.IntegrationKind, id assistantwire.IntegrationResourceID) Key {
+	return Key{kind: kind, id: id}
 }
 
+func (k Key) Kind() assistantwire.IntegrationKind     { return k.kind }
+func (k Key) ID() assistantwire.IntegrationResourceID { return k.id }
+
 type integrationNode struct {
-	key                 integrationKey
+	key                 Key
 	item                assistantwire.IntegrationCatalogItem
 	children            []*integrationNode
 	readOnly            bool
@@ -41,56 +63,63 @@ type integrationNode struct {
 	externalSources     bool
 	storesData          bool
 	serviceHasChannel   bool
+	module              assistantwire.CapabilityModuleID
+	catalogOnly         bool
 }
 
 // All keys in the book belong to one assistant. Producer ids have meaning only with their resource kind.
-type integrationBook struct {
+type Book struct {
 	manager                assistantwire.IntegrationManagerID
-	nodes                  map[integrationKey]*integrationNode
-	owners                 map[integrationKey]integrationKey
-	declared               map[integrationKey][]integrationKey
-	declaresKind           map[integrationKey]map[assistantwire.IntegrationKind]bool
-	serviceConnector       map[integrationKey]integrationKey
+	nodes                  map[Key]*integrationNode
+	owners                 map[Key]Key
+	declared               map[Key][]Key
+	declaresKind           map[Key]map[assistantwire.IntegrationKind]bool
+	serviceConnector       map[Key]Key
 	availability           []assistantwire.IntegrationSourceAvailability
 	readFailed             map[assistantwire.IntegrationSource]bool
+	strictOwnership        bool // the capability catalog requires recorded ownership
 	usesExtensionOwnership bool // a projected attachment depends on the extension snapshot
 }
 
-func newIntegrationBook(manager assistantwire.IntegrationManagerID, input integrationInput) *integrationBook {
-	b := &integrationBook{
-		manager: manager, nodes: make(map[integrationKey]*integrationNode), owners: make(map[integrationKey]integrationKey),
-		declared: make(map[integrationKey][]integrationKey), declaresKind: make(map[integrationKey]map[assistantwire.IntegrationKind]bool),
-		serviceConnector: make(map[integrationKey]integrationKey), readFailed: make(map[assistantwire.IntegrationSource]bool),
+func NewBook(manager assistantwire.IntegrationManagerID, input Input) *Book {
+	return newBook(manager, input, false)
+}
+
+func newBook(manager assistantwire.IntegrationManagerID, input Input, strictOwnership bool) *Book {
+	b := &Book{
+		manager: manager, strictOwnership: strictOwnership, nodes: make(map[Key]*integrationNode), owners: make(map[Key]Key),
+		declared: make(map[Key][]Key), declaresKind: make(map[Key]map[assistantwire.IntegrationKind]bool),
+		serviceConnector: make(map[Key]Key), readFailed: make(map[assistantwire.IntegrationSource]bool),
 	}
-	b.recordRead(assistantwire.IntegrationSourceExtensions, input.extensionsErr)
-	b.recordRead(assistantwire.IntegrationSourceChannels, input.channelsErr)
-	b.recordRead(assistantwire.IntegrationSourceConnectors, input.connectorsErr)
-	b.recordRead(assistantwire.IntegrationSourceSubscriptions, input.subscriptionsErr)
+	b.recordRead(assistantwire.IntegrationSourceExtensions, input.extensions.err)
+	b.recordRead(assistantwire.IntegrationSourceChannels, input.channels.err)
+	b.recordRead(assistantwire.IntegrationSourceConnectors, input.connectors.err)
+	b.recordRead(assistantwire.IntegrationSourceSubscriptions, input.subscriptions.err)
 	for _, v := range input.services {
 		b.addService(v)
 	}
-	if input.extensionsErr == nil {
-		for _, v := range input.extensions {
+	if input.extensions.err == nil {
+		for _, v := range input.extensions.values {
 			b.addExtension(v)
 		}
 	}
-	if input.channelsErr == nil {
-		b.addChannels(input.channels)
+	if input.channels.err == nil {
+		b.addChannels(input.channels.values)
 	}
-	if input.connectorsErr == nil {
-		for _, v := range input.connectors {
+	if input.connectors.err == nil {
+		for _, v := range input.connectors.values {
 			b.addConnector(v)
 		}
 	}
-	if input.subscriptionsErr == nil {
-		for _, v := range input.subscriptions {
+	if input.subscriptions.err == nil {
+		for _, v := range input.subscriptions.values {
 			b.addSubscription(v)
 		}
 	}
 	return b
 }
 
-func (b *integrationBook) recordRead(source assistantwire.IntegrationSource, err error) {
+func (b *Book) recordRead(source assistantwire.IntegrationSource, err error) {
 	state := integrationAvailable()
 	if err != nil {
 		b.readFailed[source] = true
@@ -99,7 +128,7 @@ func (b *integrationBook) recordRead(source assistantwire.IntegrationSource, err
 	b.availability = append(b.availability, assistantwire.IntegrationSourceAvailability{Source: source, Availability: state})
 }
 
-func (b *integrationBook) failed(kind assistantwire.IntegrationKind) bool {
+func (b *Book) Failed(kind assistantwire.IntegrationKind) bool {
 	switch kind {
 	case assistantwire.IntegrationKindExtension:
 		return b.readFailed[assistantwire.IntegrationSourceExtensions]
@@ -114,7 +143,7 @@ func (b *integrationBook) failed(kind assistantwire.IntegrationKind) bool {
 	}
 }
 
-func (b *integrationBook) add(key integrationKey, name string, origin assistantwire.IntegrationOrigin, availability assistantwire.IntegrationAvailability, caps ...assistantwire.IntegrationFilterCapability) *integrationNode {
+func (b *Book) add(key Key, name string, origin assistantwire.IntegrationOrigin, availability assistantwire.IntegrationAvailability, caps ...assistantwire.IntegrationFilterCapability) *integrationNode {
 	if name == "" {
 		name = string(key.id)
 	}
@@ -133,14 +162,23 @@ func (n *integrationNode) addCapabilities(caps ...assistantwire.IntegrationFilte
 	}
 }
 
-func (b *integrationBook) canonical(key integrationKey) integrationKey {
+// Root returns the canonical address for a resource present in the book.
+func (b *Book) Root(key Key) (Key, bool) {
+	root := b.canonical(key)
+	return root, b.nodes[root] != nil
+}
+
+// UsesExtensionOwnership reports whether the request's projected relationships consulted the extension snapshot.
+func (b *Book) UsesExtensionOwnership() bool { return b.usesExtensionOwnership }
+
+func (b *Book) canonical(key Key) Key {
 	if owner, ok := b.owners[key]; ok {
 		return owner
 	}
 	return key
 }
 
-func (b *integrationBook) attach(n *integrationNode, owner integrationKey) {
+func (b *Book) attach(n *integrationNode, owner Key) {
 	owner = b.canonical(owner)
 	root := b.nodes[owner]
 	if root == nil || root == n {
@@ -171,16 +209,17 @@ func (n *integrationNode) addSubscriptionAlert(alert *assistantwire.IntegrationS
 	current.Count = count
 }
 
-func (b *integrationBook) addService(v assistantwire.IntegrationServiceRead) {
-	key := integrationResource(assistantwire.IntegrationKindService, v.ID)
+func (b *Book) addService(v assistantwire.IntegrationServiceRead) {
+	key := Resource(assistantwire.IntegrationKindService, v.ID)
 	n := b.add(key, v.Name, assistantwire.IntegrationOriginBuiltinService, v.Availability, v.Capability)
 	n.credentialsReadOnly = v.CredentialsReadOnly
+	n.module = assistantwire.CapabilityModuleID(strings.TrimPrefix(v.ModuleFeature, "module."))
 	n.storesData, n.externalSources = v.InboxAndSync, v.ExternalSources
 	b.availability = append(b.availability, assistantwire.IntegrationSourceAvailability{
 		Source: assistantwire.IntegrationSourceService, Ref: &n.item.Ref, ModuleFeature: v.ModuleFeature, Availability: v.Availability,
 	})
 	if v.Connector != "" {
-		connectorKey := integrationResource(assistantwire.IntegrationKindConnector, v.Connector)
+		connectorKey := Resource(assistantwire.IntegrationKindConnector, v.Connector)
 		b.serviceConnector[connectorKey] = key
 		if v.LegacyConnectorAlias {
 			alias := b.add(connectorKey, v.Name, assistantwire.IntegrationOriginBuiltinService, v.Availability, v.Capability)
@@ -189,17 +228,18 @@ func (b *integrationBook) addService(v assistantwire.IntegrationServiceRead) {
 	}
 	if v.Channel != "" && v.Availability.State != assistantwire.IntegrationStateModuleOff {
 		n.serviceHasChannel = true
-		channelKey := integrationResource(assistantwire.IntegrationKindChannel, v.Channel)
+		channelKey := Resource(assistantwire.IntegrationKindChannel, v.Channel)
 		child := b.add(channelKey, v.Name, assistantwire.IntegrationOriginBuiltinService, v.Availability, assistantwire.IntegrationFilterCapabilityChannels)
 		child.externalSources = true
 		b.attach(child, key)
 	}
 }
 
-func (b *integrationBook) addExtension(v assistantwire.IntegrationExtensionRead) {
-	key := integrationResource(assistantwire.IntegrationKindExtension, v.ID)
+func (b *Book) addExtension(v assistantwire.IntegrationExtensionRead) {
+	key := Resource(assistantwire.IntegrationKindExtension, v.ID)
 	n := b.add(key, v.Name, v.Origin, v.Availability)
 	n.readOnly = v.ReadOnly
+	n.module, n.catalogOnly = v.Provider.Module, v.Dormant
 	if v.ReadOnly && n.item.Availability.State == assistantwire.IntegrationStateAvailable {
 		n.item.Availability = integrationReadOnly()
 	}
@@ -229,20 +269,20 @@ func (b *integrationBook) addExtension(v assistantwire.IntegrationExtensionRead)
 	}
 }
 
-func (b *integrationBook) declare(owner integrationKey, kind assistantwire.IntegrationKind, ids []string) {
+func (b *Book) declare(owner Key, kind assistantwire.IntegrationKind, ids []string) {
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
 		b.declaresKind[owner][kind] = true
-		key := integrationResource(kind, assistantwire.IntegrationResourceID(id))
+		key := Resource(kind, assistantwire.IntegrationResourceID(id))
 		if !slices.Contains(b.declared[key], owner) {
 			b.declared[key] = append(b.declared[key], owner)
 		}
 	}
 }
 
-func (b *integrationBook) addChannels(list []channel.View) {
+func (b *Book) addChannels(list []channel.View) {
 	occurrences := make(map[string]int)
 	for _, v := range list {
 		if v.Source != channel.SourceMarket {
@@ -250,7 +290,7 @@ func (b *integrationBook) addChannels(list []channel.View) {
 		}
 	}
 	for _, v := range list {
-		key := integrationResource(assistantwire.IntegrationKindChannel, assistantwire.IntegrationResourceID(v.ID))
+		key := Resource(assistantwire.IntegrationKindChannel, assistantwire.IntegrationResourceID(v.ID))
 		if v.ID == "" || v.Source == channel.SourceMarket || b.nodes[key] != nil {
 			continue
 		}
@@ -272,13 +312,16 @@ func (b *integrationBook) addChannels(list []channel.View) {
 	}
 }
 
-func (b *integrationBook) addConnector(v assistantwire.IntegrationConnectorRead) {
-	key := integrationResource(assistantwire.IntegrationKindConnector, v.ID)
+func (b *Book) addConnector(v assistantwire.IntegrationConnectorRead) {
+	key := Resource(assistantwire.IntegrationKindConnector, v.ID)
 	if b.nodes[key] != nil { // A registered service owns this legacy connector address.
 		return
 	}
 	service, serviceOwned := b.serviceConnector[key]
 	serviceOwned = serviceOwned && v.Builtin && v.OwnerExtension == ""
+	if serviceOwned && b.strictOwnership {
+		serviceOwned = v.Module != "" && b.nodes[service].module == v.Module
+	}
 	if serviceOwned && b.nodes[service].item.Availability.State == assistantwire.IntegrationStateModuleOff {
 		return
 	}
@@ -291,7 +334,7 @@ func (b *integrationBook) addConnector(v assistantwire.IntegrationConnectorRead)
 		capability = assistantwire.IntegrationFilterCapabilityData
 	}
 	n := b.add(key, v.Name, origin, v.Availability, capability)
-	n.storesData = v.StoresData
+	n.storesData, n.module = v.StoresData, v.Module
 	n.externalSources = true
 	if v.OwnerExtension != "" || !v.Builtin {
 		b.attachExtension(n, key, v.OwnerExtension)
@@ -301,12 +344,12 @@ func (b *integrationBook) addConnector(v assistantwire.IntegrationConnectorRead)
 	}
 }
 
-func (b *integrationBook) addSubscription(v assistantwire.IntegrationSubscriptionRead) {
+func (b *Book) addSubscription(v assistantwire.IntegrationSubscriptionRead) {
 	kind, origin := assistantwire.IntegrationKindSubscription, assistantwire.IntegrationOriginStandaloneSubscription
 	if v.Push {
 		kind, origin = assistantwire.IntegrationKindPushSource, assistantwire.IntegrationOriginStandalonePushSource
 	}
-	n := b.add(integrationResource(kind, v.ID), v.Name, origin, v.Availability, assistantwire.IntegrationFilterCapabilityData)
+	n := b.add(Resource(kind, v.ID), v.Name, origin, v.Availability, assistantwire.IntegrationFilterCapabilityData)
 	if v.AlertState.Valid() {
 		n.item.SubscriptionAlert = &assistantwire.IntegrationSubscriptionAlert{
 			Count: 1, State: v.AlertState, Label: v.Name, Message: v.AlertMessage,
@@ -315,11 +358,17 @@ func (b *integrationBook) addSubscription(v assistantwire.IntegrationSubscriptio
 	if v.Push {
 		return
 	}
-	connector := integrationResource(assistantwire.IntegrationKindConnector, v.Connector)
+	connector := Resource(assistantwire.IntegrationKindConnector, v.Connector)
 	if v.Extension != "" {
-		owner := integrationResource(assistantwire.IntegrationKindExtension, v.Extension)
+		owner := Resource(assistantwire.IntegrationKindExtension, v.Extension)
+		bound := b.nodes[connector]
+		if b.strictOwnership && bound != nil && bound.item.RelationshipIssue != "" {
+			n.item.RelationshipIssue = bound.item.RelationshipIssue
+			return
+		}
 		if registered := b.canonical(connector); registered != owner &&
-			(registered.kind == assistantwire.IntegrationKindService || registered.kind == assistantwire.IntegrationKindExtension) {
+			(registered.kind == assistantwire.IntegrationKindService || registered.kind == assistantwire.IntegrationKindExtension ||
+				b.strictOwnership && bound != nil) {
 			n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerConflict
 			return
 		}
@@ -328,21 +377,21 @@ func (b *integrationBook) addSubscription(v assistantwire.IntegrationSubscriptio
 		b.attach(n, connector)
 	} else if owner, ok := b.serviceConnector[connector]; ok {
 		b.attach(n, owner)
-	} else if b.failed(assistantwire.IntegrationKindConnector) {
+	} else if b.Failed(assistantwire.IntegrationKindConnector) {
 		n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerUnavailable
 	} else if v.Connector != "" {
 		b.attachExtension(n, connector, "")
 	}
 }
 
-func (b *integrationBook) attachExtension(n *integrationNode, resource integrationKey, registered assistantwire.IntegrationResourceID) {
+func (b *Book) attachExtension(n *integrationNode, resource Key, registered assistantwire.IntegrationResourceID) {
 	b.usesExtensionOwnership = true
-	if b.failed(assistantwire.IntegrationKindExtension) {
+	if b.Failed(assistantwire.IntegrationKindExtension) {
 		n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerUnavailable
 		return
 	}
 	if registered != "" {
-		owner := integrationResource(assistantwire.IntegrationKindExtension, registered)
+		owner := Resource(assistantwire.IntegrationKindExtension, registered)
 		if b.nodes[owner] == nil {
 			n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerMissing
 			return
@@ -352,20 +401,28 @@ func (b *integrationBook) attachExtension(n *integrationNode, resource integrati
 	}
 	switch candidates := b.declared[resource]; len(candidates) {
 	case 0:
+		if b.strictOwnership {
+			n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerMissing
+			return
+		}
 		// Older producers used the extension id for a resource of the same type. Any declaration
 		// for that type takes the producer out of the legacy fallback.
-		legacy := integrationKey{kind: assistantwire.IntegrationKindExtension, id: resource.id}
+		legacy := Key{kind: assistantwire.IntegrationKindExtension, id: resource.id}
 		if b.nodes[legacy] != nil && !b.declaresKind[legacy][resource.kind] {
 			b.attach(n, legacy)
 		}
 	case 1:
+		if b.strictOwnership {
+			n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerMissing
+			return
+		}
 		b.attach(n, candidates[0])
 	default:
 		n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueAmbiguousOwner
 	}
 }
 
-func (b *integrationBook) catalog() assistantwire.IntegrationCatalog {
+func (b *Book) LegacyCatalog() assistantwire.IntegrationCatalog {
 	out := assistantwire.IntegrationCatalog{Items: []assistantwire.IntegrationCatalogItem{}, Availability: b.availability}
 	for key, n := range b.nodes {
 		if b.canonical(key) != key || n.item.Availability.State == assistantwire.IntegrationStateModuleOff {
@@ -391,22 +448,22 @@ func (b *integrationBook) catalog() assistantwire.IntegrationCatalog {
 	return out
 }
 
-func (b *integrationBook) detailAvailability(node *integrationNode, sources uint8) []assistantwire.IntegrationSourceAvailability {
+func (b *Book) detailAvailability(node *integrationNode, sources uint8) []assistantwire.IntegrationSourceAvailability {
 	out := []assistantwire.IntegrationSourceAvailability{}
 	for _, entry := range b.availability {
 		var source uint8
 		switch entry.Source {
 		case assistantwire.IntegrationSourceExtensions:
-			source = readIntegrationExtensions
+			source = ReadExtensions
 		case assistantwire.IntegrationSourceChannels:
-			source = readIntegrationChannels
+			source = ReadChannels
 		case assistantwire.IntegrationSourceConnectors:
-			source = readIntegrationConnectors
+			source = ReadConnectors
 		case assistantwire.IntegrationSourceSubscriptions:
-			source = readIntegrationSubscriptions
+			source = ReadSubscriptions
 		case assistantwire.IntegrationSourceService:
 			if entry.Ref != nil && *entry.Ref == node.item.Ref {
-				source = readIntegrationServiceStatus
+				source = ReadServiceStatus
 			}
 		}
 		if sources&source != 0 {
@@ -416,7 +473,7 @@ func (b *integrationBook) detailAvailability(node *integrationNode, sources uint
 	return out
 }
 
-func (b *integrationBook) displayItem(n *integrationNode) assistantwire.IntegrationCatalogItem {
+func (b *Book) displayItem(n *integrationNode) assistantwire.IntegrationCatalogItem {
 	item := n.item
 	item.Capabilities = slices.Clone(item.Capabilities)
 	slices.Sort(item.Capabilities)
@@ -433,10 +490,10 @@ func (b *integrationBook) displayItem(n *integrationNode) assistantwire.Integrat
 			record(cap, child.item.Availability)
 		}
 	}
-	if b.declaresKind[n.key][assistantwire.IntegrationKindChannel] && b.failed(assistantwire.IntegrationKindChannel) {
+	if b.declaresKind[n.key][assistantwire.IntegrationKindChannel] && b.Failed(assistantwire.IntegrationKindChannel) {
 		record(assistantwire.IntegrationFilterCapabilityChannels, integrationUnavailable(assistantwire.IntegrationReasonReadFailed))
 	}
-	if b.declaresKind[n.key][assistantwire.IntegrationKindConnector] && b.failed(assistantwire.IntegrationKindConnector) {
+	if b.declaresKind[n.key][assistantwire.IntegrationKindConnector] && b.Failed(assistantwire.IntegrationKindConnector) {
 		record(assistantwire.IntegrationFilterCapabilityData, integrationUnavailable(assistantwire.IntegrationReasonReadFailed))
 	}
 	for _, cap := range item.Capabilities {
@@ -489,3 +546,13 @@ func channelIntegrationState(v channel.View) assistantwire.IntegrationAvailabili
 		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError)
 	}
 }
+
+const (
+	ReadExtensions uint8 = 1 << iota
+	ReadChannels
+	ReadConnectors
+	ReadSubscriptions
+	ReadServiceRegistrations
+	ReadServiceStatus
+	CollectionReads = ReadExtensions | ReadChannels | ReadConnectors | ReadSubscriptions
+)

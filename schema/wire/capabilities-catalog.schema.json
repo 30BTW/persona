@@ -72,11 +72,12 @@
     "CapabilityModuleLifecycle": {
       "type": "object",
       "description": "The manager's read-only module state, including for built-in modules attached to an existing resource.",
-      "required": ["module_id", "enabled", "loaded", "restart_required", "hot_reload"],
+      "required": ["module_id", "enabled", "loaded", "compiled", "restart_required", "hot_reload"],
       "properties": {
         "module_id": { "$ref": "#/$defs/CapabilityModuleID" },
         "enabled": { "type": "boolean", "description": "The saved module setting." },
         "loaded": { "type": "boolean", "description": "Whether the module is effective in the running manager." },
+        "compiled": { "type": "boolean", "description": "Whether the built-in module is present in this build. An installed provider can supply it independently." },
         "restart_required": { "type": "boolean", "description": "Whether restarting the manager will apply the saved setting for this module." },
         "hot_reload": { "type": "boolean", "description": "Whether the manager supports applying changes to this module while running." },
         "reason": { "$ref": "#/$defs/CapabilityLifecycleReason", "description": "Optional explanation in the requested language." }
@@ -93,6 +94,11 @@
         "names": { "type": "array", "items": { "type": "string" }, "description": "Public contribution names in a detail response when available." }
       }
     },
+    "CapabilityRelationshipIssue": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["ambiguous_owner", "owner_conflict", "owner_missing", "owner_unavailable"]
+    },
     "CapabilityCatalogItem": {
       "type": "object",
       "required": ["ref", "name", "origin", "categories", "tier", "availability"],
@@ -104,6 +110,7 @@
         "categories": { "type": "array", "items": { "$ref": "#/$defs/IntegrationCategoryID" }, "minItems": 1, "uniqueItems": true, "description": "Category IDs in primary-first order." },
         "tier": { "$ref": "#/$defs/CapabilityTier" },
         "availability": { "$ref": "#/$defs/CapabilityAvailability" },
+        "relationship_issue": { "$ref": "#/$defs/CapabilityRelationshipIssue" },
         "module_lifecycle": { "$ref": "#/$defs/CapabilityModuleLifecycle" },
         "contributions": { "type": "array", "items": { "$ref": "#/$defs/CapabilityContribution" } }
       }

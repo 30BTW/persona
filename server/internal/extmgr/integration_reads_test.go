@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/subscriptions"
@@ -229,5 +230,69 @@ func TestConnectorIntegrationStateNeverConfiguredOnly(t *testing.T) {
 				t.Fatalf("connectorIntegrationState(%+v) = %+v, want %+v", tc.st, got, tc.want)
 			}
 		})
+	}
+}
+
+func capabilityExtensionAt(t *testing.T, h *Manager, id string) assistantwire.IntegrationExtensionRead {
+	t.Helper()
+	rows, err := h.CapabilityExtensions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if string(row.ID) == id {
+			return row
+		}
+	}
+	t.Fatalf("capability projection did not read extension %q", id)
+	return assistantwire.IntegrationExtensionRead{}
+}
+
+func TestCapabilityCatalogRegistryFailure(t *testing.T) {
+	h := newTestManager(t)
+	h.store = newExtensionStore()
+	startTestExtensions(t, h)
+	h.extensions.loadFailed.Store(true)
+	if rows, err := h.CapabilityExtensions(t.Context()); err == nil || len(rows) != 0 {
+		t.Fatalf("partial registry returned as catalog truth: %+v, %v", rows, err)
+	}
+	if rows, err := h.IntegrationExtensions(t.Context()); err != nil || len(rows) == 0 {
+		t.Fatalf("legacy read lost the existing registrations: %+v, %v", rows, err)
+	}
+}
+
+type identifiedCatalogConnector struct{ toolConnector }
+
+func (identifiedCatalogConnector) ExtensionIdentity() (connector.ExtensionIdentity, bool) {
+	return connector.ExtensionIdentity{Extension: "example-provider", Source: extension.SourceHubJSON}, true
+}
+
+func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
+	h := newTestManager(t)
+	startTestExtensions(t, h)
+	readGitHub := func() assistantwire.IntegrationConnectorRead {
+		t.Helper()
+		rows, err := h.CapabilityConnectors(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == "github" {
+				return row
+			}
+		}
+		t.Fatal("GitHub connector is absent")
+		return assistantwire.IntegrationConnectorRead{}
+	}
+	if h.githubConnector() != nil {
+		if row := readGitHub(); !row.Builtin || row.OwnerExtension != "" || row.Module != "github" {
+			t.Fatalf("built-in GitHub was not recognized: %+v", row)
+		}
+	}
+	if err := h.replaceConnector(identifiedCatalogConnector{toolConnector{id: "github"}}); err != nil {
+		t.Fatal(err)
+	}
+	if row := readGitHub(); row.OwnerExtension != "example-provider" || row.Module != "" || row.Builtin {
+		t.Fatalf("the live extension registration was mistaken for the built-in: %+v", row)
 	}
 }

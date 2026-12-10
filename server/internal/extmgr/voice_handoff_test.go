@@ -277,6 +277,10 @@ func TestVoiceBuiltinMarketHandoff(t *testing.T) {
 	if info, err := h.TranscriptionInfo(ctx, ""); err != nil || info.Protocol != 1 {
 		t.Fatalf("the default transcription's info: %+v %v", info, err)
 	}
+	if row := capabilityExtensionAt(t, h, voiceExtensionID); row.Origin != "installed_extension" || row.ReadOnly ||
+		row.Provider.Module != "voice" || !row.Provider.Official || !row.Provider.Loaded {
+		t.Fatalf("the catalog lost the active voice package: %+v", row)
+	}
 	if got := h.reportModules(); !slices.Contains(got, extwire.ModuleProvider{ID: "voice", On: true}) {
 		t.Fatalf("report modules %+v", got)
 	}
@@ -302,6 +306,10 @@ func TestVoiceSuccessorKeepsYieldedBuiltinAfterRestart(t *testing.T) {
 	}
 	if code, out := call(t, h.routes(), "POST", "/api/v1/extensions/voice/-/rollback", phone, `{}`); code != 200 {
 		t.Fatalf("rollback %d %+v", code, out)
+	}
+	if row := capabilityExtensionAt(t, h, voiceExtensionID); row.Origin != "builtin_extension" ||
+		row.Provider.Module != "voice" || row.Provider.Official {
+		t.Fatalf("the catalog did not restore the built-in voice owner: %+v", row)
 	}
 	cur := reg.SnapshotExact(voiceExtensionID)
 	if cur == nil || !h.extensions.isVoice(cur) || !sameValue(reg.SavedConfig(cur), before.Config) || !reg.SecretsSet(ctx, cur)[voiceSecretKey] ||
