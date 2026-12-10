@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -11,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +16,7 @@ import (
 // quotaTestService builds an assistant Service on the fake hub with machine "server" advertising the given raw
 // launchers.list snapshot. The list includes runtime-bridge sources (e.g. "orca") that launcherViews omits, exactly
 // as the node reports them for the Orca bridge.
-func quotaTestService(t *testing.T, launchers ...proto.Launcher) (*Service, *fakeHub) {
+func quotaTestService(t *testing.T, launchers ...proto.Launcher) (*Component, *serviceHost) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.zshrc = map[string][]proto.Launcher{"server": launchers}
@@ -59,11 +56,11 @@ func TestLauncherQuotaKnownGatewaylessLaunchersReturnUnsupported(t *testing.T) {
 	ctx := context.Background()
 	for _, name := range []string{"claude", "orca-claude", "orca-codex", "orca-antigravity"} {
 		t.Run(name, func(t *testing.T) {
-			e, err := s.models().LauncherQuota(ctx, name, "server", false)
+			e, err := s.LauncherQuota(ctx, name, "server", false)
 			if err != nil {
 				t.Fatalf("launcherQuota: %v", err)
 			}
-			if !errors.Is(e.Cause, models.ErrNoGateway) {
+			if !errors.Is(e.Cause, ErrNoGateway) {
 				t.Fatalf("cause = %v, want errNoGateway", e.Cause)
 			}
 
@@ -152,7 +149,7 @@ func TestLauncherQuotaNodeEmptyMetadataMapsToUnsupportedAndCaches(t *testing.T) 
 // unsupported answer (it already returned CodeNoGateway from models_hub.go).
 func TestLauncherQuotaManagedEmptyGatewayUnsupported(t *testing.T) {
 	s, _ := quotaTestService(t)
-	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-official"}})
+	putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed-official"}})
 
 	rec := request(s, http.MethodGet, "/api/v1/launchers/managed-official/quota", "")
 	if rec.Code != http.StatusOK {
@@ -170,7 +167,7 @@ func TestLauncherQuotaManagedEmptyGatewayUnsupported(t *testing.T) {
 func TestLauncherQuotaUnknownNameStillNoLauncher(t *testing.T) {
 	s, _ := quotaTestService(t, proto.Launcher{Name: "orca-claude", Source: "orca"})
 	ctx := context.Background()
-	if _, err := s.models().LauncherQuota(ctx, "ghost-launcher", "server", false); !errors.Is(err, models.ErrNoLauncher) {
+	if _, err := s.LauncherQuota(ctx, "ghost-launcher", "server", false); !errors.Is(err, ErrNoLauncher) {
 		t.Fatalf("launcherQuota err = %v, want errNoLauncher", err)
 	}
 	rec := request(s, http.MethodGet, "/api/v1/launchers/ghost-launcher/quota?machine=server", "")

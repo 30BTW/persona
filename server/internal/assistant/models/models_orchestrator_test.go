@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -9,7 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,13 +14,13 @@ import (
 func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "agy", Agent: "agy"}, AgentType: "agy"}},
 	}
 	f.zshrc = map[string][]proto.Launcher{
 		"server": {{Name: "agy", Agent: "agy", Source: "zshrc"}},
 	}
-	putLaunchers(t, s, models.StoredLauncher{
+	putLaunchers(t, s, StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "claude-gw", Kind: "launcher", BaseURL: "https://example.invalid"},
 	})
 
@@ -67,15 +64,15 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 		}, nil
 	})
 
-	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.new"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("agent.new"), ModelRecord{
 		Revision: 0,
-		Binding:  ModelBinding{Provider: "launcher.agy", Model: "gemini-pro-orchestrator-neon"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.agy", Model: "gemini-pro-orchestrator-neon"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.delegate"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("agent.delegate"), ModelRecord{
 		Revision: 0,
-		Binding: ModelBinding{
+		Binding: assistantwire.ModelBinding{
 			Provider:     "launcher.agy",
 			Model:        "gemini-pro-orchestrator-neon",
 			Orchestrator: proto.OrchestratorConfig{Planner: "gemini-4-argon-xhigh"},
@@ -140,7 +137,7 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 
 	// applyModel forwards orchestrator and drops effort for Orchestrator model.
 	params := map[string]any{"effort": "high"}
-	if err := s.models().ApplyModel(ctx, "agent.new", params); err != nil {
+	if err := s.ApplyModel(ctx, "agent.new", params); err != nil {
 		t.Fatalf("applyModel: %v", err)
 	}
 	if _, hasEffort := params["effort"]; hasEffort {
@@ -153,7 +150,7 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 
 	// Switching to a non-Orchestrator model clears orchestrator on apply and on save.
 	switchParams := map[string]any{"model": "gemini-4-neon-high"}
-	if err := s.models().ApplyModel(ctx, "agent.new", switchParams); err != nil {
+	if err := s.ApplyModel(ctx, "agent.new", switchParams); err != nil {
 		t.Fatalf("applyModel switch: %v", err)
 	}
 	if _, hasOrch := switchParams["orchestrator"]; hasOrch {
@@ -165,40 +162,40 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 	if clearPut.Code != http.StatusOK {
 		t.Fatalf("PUT non-orchestrator model = %d %s", clearPut.Code, clearPut.Body.String())
 	}
-	if rec, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || !(&rec.Binding.Orchestrator).Empty() {
+	if rec, err := s.ModelRecord(ctx, "agent.new"); err != nil || !(&rec.Binding.Orchestrator).Empty() {
 		t.Fatalf("expected orchestrator cleared in record, got %+v err=%v", rec.Binding, err)
 	}
 
 	// Profile tier validation + applyStartTier + resolveProfileTierBinding.
-	tiers := map[string]models.ModelTier{
+	tiers := map[string]ModelTier{
 		"orch": {
 			Launcher:     "agy",
 			Model:        "gemini-pro-orchestrator-neon",
 			Orchestrator: proto.OrchestratorConfig{Planner: "gemini-4-neon-xhigh", Executor: "gemini-4-hydrogen-high"},
 		},
 	}
-	if err := models.CheckModelTiers(tiers); err != nil {
+	if err := CheckModelTiers(tiers); err != nil {
 		t.Fatalf("checkModelTiers valid: %v", err)
 	}
-	badTiers := map[string]models.ModelTier{
+	badTiers := map[string]ModelTier{
 		"bad": {
 			Launcher: "agy",
 			Model:    "gemini-pro-orchestrator-neon",
 			Effort:   "high",
 		},
 	}
-	if err := models.CheckModelTiers(badTiers); err == nil {
+	if err := CheckModelTiers(badTiers); err == nil {
 		t.Fatal("expected checkModelTiers to reject effort on Orchestrator tier")
 	}
-	storeProfiles(t, st, models.ModelProfile{
+	storeProfiles(t, st, ModelProfile{
 		ID:    "orch-profile",
 		Name:  "Orch Profile",
 		Tiers: tiers,
 	})
-	if _, err := s.models().ApplyModelProfile(ctx, "orch-profile", models.ProfileActor{}); err != nil {
+	if _, err := s.ApplyModelProfile(ctx, "orch-profile", ProfileActor{}); err != nil {
 		t.Fatalf("applyModelProfile: %v", err)
 	}
-	pick, err := s.models().PickTierCandidate(ctx, "orch", models.TierFacts{})
+	pick, err := s.PickTierCandidate(ctx, "orch", TierFacts{})
 	if err != nil {
 		t.Fatalf("pickTierCandidate: %v", err)
 	}
@@ -207,9 +204,9 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 	}
 
 	// pin_resolved freezes concrete orchestrator on capture.
-	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("assistant"), ModelRecord{
 		Revision: 0,
-		Binding:  ModelBinding{Provider: "launcher.agy", Model: "gemini-pro-orchestrator-neon"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.agy", Model: "gemini-pro-orchestrator-neon"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +215,7 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 		t.Fatalf("capture pin_resolved = %d %s", capRes.Code, capRes.Body.String())
 	}
 	profs := profilesOf(t, s)
-	idx := slices.IndexFunc(profs.Profiles, func(p models.ModelProfileView) bool { return p.ID == "pinned-orch" })
+	idx := slices.IndexFunc(profs.Profiles, func(p ModelProfileView) bool { return p.ID == "pinned-orch" })
 	if idx < 0 {
 		t.Fatal("pinned-orch profile missing")
 	}
@@ -228,7 +225,7 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 	}
 
 	// API purpose running on launcher.agy forwards orchestrator through apiConfig -> ModelRunParams.
-	apiCfg, err := s.models().ApiConfig(ctx, ModelBinding{
+	apiCfg, err := s.ApiConfig(ctx, assistantwire.ModelBinding{
 		Provider:     "launcher.agy",
 		Model:        "gemini-pro-orchestrator-neon",
 		Effort:       "high",
@@ -245,7 +242,7 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 func TestOrchestratorColdProbeAgySettings(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "agy", Agent: "agy"}, AgentType: "agy"}},
 	}
 	f.zshrc = map[string][]proto.Launcher{
@@ -260,9 +257,9 @@ func TestOrchestratorColdProbeAgySettings(t *testing.T) {
 			},
 		}, nil
 	})
-	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.new"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("agent.new"), ModelRecord{
 		Revision: 0,
-		Binding:  ModelBinding{Provider: "launcher.agy"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.agy"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +280,8 @@ func TestOrchestratorColdProbeAgySettings(t *testing.T) {
 func TestOrchestratorBuiltInClaudeAPIAndMultiAgy(t *testing.T) {
 	s, _, _ := modelService(t)
 	putLaunchers(t, s,
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "launcher", Name: "agy-work", Agent: "agy", BaseURL: "https://agy.example.invalid"}},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-provider", API: "messages", Model: "api-default", BaseURL: "https://api.example.invalid"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "launcher", Name: "agy-work", Agent: "agy", BaseURL: "https://agy.example.invalid"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: "api-provider", API: "messages", Model: "api-default", BaseURL: "https://api.example.invalid"}},
 	)
 
 	// Unmanaged built-in launcher.claude rejects orchestrator on PATCH/PUT.

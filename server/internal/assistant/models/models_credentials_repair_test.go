@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -11,10 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func corruptProviderCredential(t *testing.T, st *memStore, index int, field string) []models.StoredLauncher {
+func corruptProviderCredential(t *testing.T, st *platformtest.MemStore, index int, field string) []StoredLauncher {
 	t.Helper()
 	list := storedProviders(t, st)
 	switch field {
@@ -27,7 +26,7 @@ func corruptProviderCredential(t *testing.T, st *memStore, index int, field stri
 	default:
 		t.Fatalf("unknown credential field %s", field)
 	}
-	if err := st.PutSetting(context.Background(), models.LaunchersManagedKey, list); err != nil {
+	if err := st.PutSetting(context.Background(), LaunchersManagedKey, list); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -45,13 +44,13 @@ func TestProviderCredentialRepairPreservesSealedRecords(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, st := providerReadFixture(t)
-			before := corruptProviderCredential(t, st.memStore, tc.index, tc.field)
+			before := corruptProviderCredential(t, st.MemStore, tc.index, tc.field)
 			pushes := len(providerPushes(f))
 			r := request(s, "PUT", "/api/v1/launchers/"+before[tc.index].Name, tc.body)
 			if r.Code != http.StatusOK {
 				t.Fatalf("explicit credential repair: %d %s", r.Code, r.Body)
 			}
-			after := storedProviders(t, st.memStore)
+			after := storedProviders(t, st.MemStore)
 			if len(after) != len(before) {
 				t.Fatal("repair lost a provider")
 			}
@@ -69,7 +68,7 @@ func TestProviderCredentialRepairPreservesSealedRecords(t *testing.T) {
 				sealed = after[tc.index].EnvSealed
 				want.EnvSealed = sealed
 			}
-			if plain, err := s.models().OpenKey(sealed); err != nil || plain != tc.plain {
+			if plain, err := s.OpenKey(sealed); err != nil || plain != tc.plain {
 				t.Fatalf("replacement credential was not sealed: %v", err)
 			}
 			if !reflect.DeepEqual(want, after[tc.index]) || !reflect.DeepEqual(before[1-tc.index], after[1-tc.index]) {
@@ -88,18 +87,18 @@ func TestProviderCredentialRemovalPreservesHealthyProvider(t *testing.T) {
 			s, f, st := providerReadFixture(t)
 			if index == 1 {
 				for _, id := range []string{"kb", "inbox.triage"} {
-					if err := st.memStore.PutSetting(context.Background(), models.ModelRecordKey(id), models.ModelRecord{Binding: ModelBinding{Provider: "launcher.old_api"}}); err != nil {
+					if err := st.MemStore.PutSetting(context.Background(), ModelRecordKey(id), ModelRecord{Binding: assistantwire.ModelBinding{Provider: "launcher.old_api"}}); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			before := corruptProviderCredential(t, st.memStore, index, "key")
+			before := corruptProviderCredential(t, st.MemStore, index, "key")
 			count := len(providerPushes(f))
 			r := request(s, "DELETE", "/api/v1/launchers/"+before[index].Name, "")
 			if r.Code != http.StatusOK {
 				t.Fatalf("remove unused corrupt provider: %d %s", r.Code, r.Body)
 			}
-			after := storedProviders(t, st.memStore)
+			after := storedProviders(t, st.MemStore)
 			if len(after) != 1 || !reflect.DeepEqual(before[1-index], after[0]) {
 				t.Fatal("removal changed the complete surviving record")
 			}
@@ -114,21 +113,21 @@ func TestProviderCredentialFailureRetainsRecordsAndNodeConfiguration(t *testing.
 	for _, field := range []string{"key", "headers", "environment"} {
 		t.Run(field, func(t *testing.T) {
 			s, f, st := providerReadFixture(t)
-			before := corruptProviderCredential(t, st.memStore, 1, field)
+			before := corruptProviderCredential(t, st.MemStore, 1, field)
 			count := len(providerPushes(f))
 			r := request(s, "PUT", "/api/v1/launchers/old_api", providerEditBody)
 			if r.Code != http.StatusOK {
 				t.Fatalf("edit another readable record: %d %s", r.Code, r.Body)
 			}
-			got := storedProviders(t, st.memStore)
+			got := storedProviders(t, st.MemStore)
 			want := before[0]
 			want.Updated, want.Model = got[0].Updated, "edited"
 			if !reflect.DeepEqual(want, got[0]) || !reflect.DeepEqual(before[1], got[1]) {
 				t.Fatal("unrelated edit changed the corrupt sealed record")
 			}
-			s.models().PushManaged(context.Background(), "")
-			s.models().PushManaged(context.Background(), "server") // the newly trusted computer's publication path
-			if calls := s.models().ManagedNodeCalls(context.Background(), "server"); len(calls) != 0 {
+			s.PushManaged(context.Background(), "")
+			s.PushManaged(context.Background(), "server") // the newly trusted computer's publication path
+			if calls := s.ManagedNodeCalls(context.Background(), "server"); len(calls) != 0 {
 				t.Fatal("credential failure produced reconnect configuration")
 			}
 			if len(providerPushes(f)) != count {
@@ -159,8 +158,8 @@ func TestProviderCredentialImportKeepsHeadersAndEnvironmentOpaque(t *testing.T) 
 	for _, field := range []string{"key", "headers", "environment"} {
 		t.Run(field, func(t *testing.T) {
 			s, f, st := providerReadFixture(t)
-			before := corruptProviderCredential(t, st.memStore, 1, field)
-			settings, writes := providerSettings(st.memStore)
+			before := corruptProviderCredential(t, st.MemStore, 1, field)
+			settings, writes := providerSettings(st.MemStore)
 			pushes := providerPushes(f)
 			preview := request(s, "GET", "/api/v1/launchers/import?machine=server", "")
 			commit := request(s, "POST", "/api/v1/launchers/import", providerImportBody)
@@ -168,7 +167,7 @@ func TestProviderCredentialImportKeepsHeadersAndEnvironmentOpaque(t *testing.T) 
 				if preview.Code < 500 || commit.Code < 500 {
 					t.Fatal("import silently discarded an unreadable matching key")
 				}
-				after, n := providerSettings(st.memStore)
+				after, n := providerSettings(st.MemStore)
 				if writes != n || !reflect.DeepEqual(settings, after) {
 					t.Fatal("failed key matching changed durable records")
 				}
@@ -179,7 +178,7 @@ func TestProviderCredentialImportKeepsHeadersAndEnvironmentOpaque(t *testing.T) 
 				if !strings.Contains(preview.Body.String(), `"existing":"old_launcher"`) {
 					t.Fatal("readable key did not match the existing provider")
 				}
-				after := storedProviders(t, st.memStore)
+				after := storedProviders(t, st.MemStore)
 				if len(after) != 3 {
 					t.Fatalf("import retained %d providers, want three", len(after))
 				}
@@ -198,20 +197,20 @@ func TestProviderCredentialImportKeepsHeadersAndEnvironmentOpaque(t *testing.T) 
 
 func TestProviderCredentialProfilePreservesOpaqueRecords(t *testing.T) {
 	s, f, st := providerReadFixture(t)
-	before := corruptProviderCredential(t, st.memStore, 1, "key")
+	before := corruptProviderCredential(t, st.MemStore, 1, "key")
 	pushes := providerPushes(f)
-	_, err := s.models().SaveModelProfile(context.Background(), nil, "synthetic", models.ProfileActor{}, func(p *models.ModelProfile, _ bool) error {
+	_, err := s.SaveModelProfile(context.Background(), nil, "synthetic", ProfileActor{}, func(p *ModelProfile, _ bool) error {
 		p.Name = "Synthetic profile"
-		p.Launchers = map[string]models.LauncherModels{"old_launcher": {Model: models.ProfileValue("profile-model")}}
+		p.Launchers = map[string]LauncherModels{"old_launcher": {Model: ProfileValue("profile-model")}}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.models().ApplyModelProfile(context.Background(), "synthetic", models.ProfileActor{}); err != nil {
+	if _, err := s.ApplyModelProfile(context.Background(), "synthetic", ProfileActor{}); err != nil {
 		t.Fatal(err)
 	}
-	after := storedProviders(t, st.memStore)
+	after := storedProviders(t, st.MemStore)
 	want := before[1]
 	want.Model, want.Updated = "profile-model", after[1].Updated
 	if !reflect.DeepEqual(before[0], after[0]) || !reflect.DeepEqual(want, after[1]) {
@@ -220,10 +219,10 @@ func TestProviderCredentialProfilePreservesOpaqueRecords(t *testing.T) {
 	if !reflect.DeepEqual(pushes, providerPushes(f)) {
 		t.Fatal("profile notification published broken credentials")
 	}
-	if _, err := s.models().RollbackModelProfile(context.Background(), models.ProfileActor{}); err != nil {
+	if _, err := s.RollbackModelProfile(context.Background(), ProfileActor{}); err != nil {
 		t.Fatal(err)
 	}
-	rolled := storedProviders(t, st.memStore)
+	rolled := storedProviders(t, st.MemStore)
 	want.Model, want.Updated = before[1].Model, rolled[1].Updated
 	if !reflect.DeepEqual(before[0], rolled[0]) || !reflect.DeepEqual(want, rolled[1]) || !reflect.DeepEqual(pushes, providerPushes(f)) {
 		t.Fatal("profile rollback changed opaque credentials or node configuration")

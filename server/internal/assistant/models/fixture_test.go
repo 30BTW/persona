@@ -74,10 +74,6 @@ func reasonCodes(v ExecVerdict) []proto.CombinationReasonCode {
 	return out
 }
 
-const pasteKeyA = "sk-example-paste-a"
-
-const pasteKeyB = "sk-example-paste-b"
-
 func importRequest(mux http.Handler, method, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRecorder()
 	mux.ServeHTTP(r, httptest.NewRequest(method, "/api/v1/launchers/import?machine=m1", strings.NewReader(body)))

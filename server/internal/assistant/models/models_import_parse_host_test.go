@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -10,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +18,7 @@ const (
 	pasteKeyB = "sk-example-paste-b"
 )
 
-func pasteRequest(s *Service, body string) *httptest.ResponseRecorder {
+func pasteRequest(s *Component, body string) *httptest.ResponseRecorder {
 	return request(s, "POST", "/api/v1/launchers/import/parse", body)
 }
 
@@ -54,21 +51,21 @@ func TestParsePasteRouteMatchesAndNames(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
 	seal := func(key string) string {
-		sealed, err := s.models().SealKey(key)
+		sealed, err := s.SealKey(key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return sealed
 	}
 	ref := extension.SealedReference("op://vault/item/key")
-	stored := []models.StoredLauncher{
+	stored := []StoredLauncher{
 		{KeySealed: seal(pasteKeyB), ManagedLauncher: proto.ManagedLauncher{Name: "other_key", BaseURL: "https://gw.example.com", Model: "x"}},
 		{KeySealed: seal(ref), ManagedLauncher: proto.ManagedLauncher{Name: "by_ref", BaseURL: "https://gw.example.com", Model: "x"}},
 		{KeySealed: seal(pasteKeyA), DisplayName: "Team gateway", ManagedLauncher: proto.ManagedLauncher{Name: "kimi", BaseURL: "https://gw.example.com/v1", Model: "x"}},
 		{KeySealed: seal(pasteKeyA), ManagedLauncher: proto.ManagedLauncher{Name: "elsewhere", BaseURL: "https://other.example.com", Model: "x"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "keyless", BaseURL: "https://gw.example.com", Model: "x"}},
 	}
-	if err := s.models().PutSetting(ctx, models.LaunchersManagedKey, stored); err != nil {
+	if err := s.PutSetting(ctx, LaunchersManagedKey, stored); err != nil {
 		t.Fatal(err)
 	}
 	text := "alias kimi='ANTHROPIC_BASE_URL=https://gw.example.com ANTHROPIC_AUTH_TOKEN=" + pasteKeyA + " claude'\n" +
@@ -78,17 +75,17 @@ func TestParsePasteRouteMatchesAndNames(t *testing.T) {
 	for _, c := range []struct {
 		text  string
 		names []string
-		want  [][]models.PasteMatch
+		want  [][]PasteMatch
 	}{
-		{text, []string{"kimi-2", "kimi_2"}, [][]models.PasteMatch{
+		{text, []string{"kimi-2", "kimi_2"}, [][]PasteMatch{
 			{{Name: "kimi", DisplayName: "Team gateway", SameKey: true}, {Name: "other_key"}, {Name: "by_ref"}, {Name: "keyless"}},
 			{{Name: "other_key"}, {Name: "by_ref"}, {Name: "kimi", DisplayName: "Team gateway"}, {Name: "keyless"}},
 		}},
-		{cindy, []string{""}, [][]models.PasteMatch{{{Name: "other_key"}, {Name: "by_ref"}, {Name: "kimi", DisplayName: "Team gateway"}, {Name: "keyless"}}}},
+		{cindy, []string{""}, [][]PasteMatch{{{Name: "other_key"}, {Name: "by_ref"}, {Name: "kimi", DisplayName: "Team gateway"}, {Name: "keyless"}}}},
 	} {
 		body, _ := json.Marshal(map[string]string{"text": c.text})
 		r := pasteRequest(s, string(body))
-		var out models.PasteResult
+		var out PasteResult
 		if err := json.Unmarshal(r.Body.Bytes(), &out); r.Code != 200 || err != nil || len(out.Drafts) != len(c.want) {
 			t.Fatalf("%d %s", r.Code, r.Body.String())
 		}
@@ -135,12 +132,12 @@ func TestParsePasteRouteKeepsSecrets(t *testing.T) {
 // alias on the import reads only that alias of the machine: one it does not have previews nothing and imports nothing.
 func TestLauncherImportOneAlias(t *testing.T) {
 	s, mux := importTestHub(t, importAliases, nil)
-	get := func(alias string) []models.ImportedProvider {
+	get := func(alias string) []ImportedProvider {
 		t.Helper()
 		r := httptest.NewRecorder()
 		mux.ServeHTTP(r, httptest.NewRequest("GET", "/api/v1/launchers/import?machine=m1&alias="+alias, nil))
 		var out struct {
-			Providers []models.ImportedProvider `json:"providers"`
+			Providers []ImportedProvider `json:"providers"`
 		}
 		if err := json.Unmarshal(r.Body.Bytes(), &out); r.Code != 200 || err != nil || out.Providers == nil {
 			t.Fatalf("%d %s", r.Code, r.Body.String())
@@ -163,7 +160,7 @@ func TestLauncherImportOneAlias(t *testing.T) {
 	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != `{"created":["gcc2"],"updated":[],"hidden":[],"kept":[]}` {
 		t.Fatalf("%d %s", r.Code, r.Body.String())
 	}
-	if list := s.models().StoredLaunchers(context.Background()); len(list) != 1 || len(list[0].Models) != 1 || list[0].Models[0].ID != "glm-air" {
+	if list := s.StoredLaunchers(context.Background()); len(list) != 1 || len(list[0].Models) != 1 || list[0].Models[0].ID != "glm-air" {
 		t.Fatalf("%+v", list)
 	}
 }

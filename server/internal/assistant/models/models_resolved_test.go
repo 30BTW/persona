@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -11,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,15 +16,15 @@ import (
 func TestModelsResolvedChainWarningsAndDeduplicatedProbe(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "codex", Agent: "codex"}, AgentType: "codex"}},
 	}
 	f.zshrc = map[string][]proto.Launcher{
 		"server": {{Name: "codex", Agent: "codex", Source: "zshrc"}},
 	}
-	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("assistant"), ModelRecord{
 		Revision: 0,
-		Binding:  ModelBinding{Provider: "launcher.codex"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.codex"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +71,12 @@ func TestModelsResolvedChainWarningsAndDeduplicatedProbe(t *testing.T) {
 		t.Fatalf("GET /model-config = %d %s", r.Code, r.Body.String())
 	}
 	var catalog struct {
-		Purposes []models.ModelPurpose `json:"purposes"`
+		Purposes []ModelPurpose `json:"purposes"`
 	}
 	if err := json.Unmarshal(r.Body.Bytes(), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	var assistantPurpose models.ModelPurpose
+	var assistantPurpose ModelPurpose
 	for _, p := range catalog.Purposes {
 		if p.ID == "assistant" {
 			assistantPurpose = p
@@ -105,17 +102,17 @@ func TestModelsResolvedChainWarningsAndDeduplicatedProbe(t *testing.T) {
 		lrec := httptest.NewRecorder()
 		lreq := httptest.NewRequest(http.MethodGet, "/api/v1/model-config", nil)
 		lreq.Header.Set("Accept-Language", tc.lang)
-		s.ServeHTTP(lrec, withRequestLang(lreq))
+		s.host.(*serviceHost).ServeHTTP(lrec, withRequestLang(lreq))
 		if lrec.Code != http.StatusOK {
 			t.Fatalf("%s GET /model-config = %d %s", tc.lang, lrec.Code, lrec.Body.String())
 		}
 		var lcat struct {
-			Purposes []models.ModelPurpose `json:"purposes"`
+			Purposes []ModelPurpose `json:"purposes"`
 		}
 		if err := json.Unmarshal(lrec.Body.Bytes(), &lcat); err != nil {
 			t.Fatal(err)
 		}
-		var localizedAssistant models.ModelPurpose
+		var localizedAssistant ModelPurpose
 		for _, p := range lcat.Purposes {
 			if p.ID == "assistant" {
 				localizedAssistant = p
@@ -137,10 +134,10 @@ func TestModelsResolvedChainWarningsAndDeduplicatedProbe(t *testing.T) {
 	}
 
 	// Once launchers.models populates the cache with a clean LocalDefault & model rows, model_efforts & model_name resolve cleanly.
-	s.models().ModelsConfigState().CacheMu.Lock()
-	s.models().ModelsConfigState().LocalDefaults = nil
-	s.models().ModelsConfigState().LocalDefaultsAt = nil
-	s.models().ModelsConfigState().CacheMu.Unlock()
+	s.models.CacheMu.Lock()
+	s.models.LocalDefaults = nil
+	s.models.LocalDefaultsAt = nil
+	s.models.CacheMu.Unlock()
 	mr := request(s, http.MethodGet, "/api/v1/model-config/providers/launcher.codex/models", "")
 	if mr.Code != http.StatusOK {
 		t.Fatalf("GET provider models = %d %s", mr.Code, mr.Body.String())
@@ -156,11 +153,11 @@ func TestModelsResolvedChainWarningsAndDeduplicatedProbe(t *testing.T) {
 func TestModelsResolvedManagedProviderAndProfilesPinResolved(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	sealed, err := s.models().SealKey("sk-test")
+	sealed, err := s.SealKey("sk-test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putLaunchers(t, s, models.StoredLauncher{
+	putLaunchers(t, s, StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{
 			Name:   "fast",
 			Kind:   "api",
@@ -172,8 +169,8 @@ func TestModelsResolvedManagedProviderAndProfilesPinResolved(t *testing.T) {
 		KeySealed: sealed,
 	})
 	for _, purpose := range []string{"assistant", "agent.new"} {
-		if err := st.PutSetting(ctx, models.ModelRecordKey(purpose), models.ModelRecord{
-			Revision: 1, Binding: ModelBinding{Provider: "launcher.fast"},
+		if err := st.PutSetting(ctx, ModelRecordKey(purpose), ModelRecord{
+			Revision: 1, Binding: assistantwire.ModelBinding{Provider: "launcher.fast"},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +213,7 @@ func TestModelsResolvedManagedProviderAndProfilesPinResolved(t *testing.T) {
 func TestModelsResolvedAgyModelEffortIgnoresLocalDefaultFromOtherModel(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "agy", Agent: "agy", Assistant: true, BuiltinCompanion: true}, AgentType: "agy"}},
 	}
 	f.zshrc = map[string][]proto.Launcher{
@@ -229,9 +226,9 @@ func TestModelsResolvedAgyModelEffortIgnoresLocalDefaultFromOtherModel(t *testin
 		"meeting.minutes":     "gemini-4-carbon-high",
 		"inbox.triage":        "gemini-4-carbon-low",
 	} {
-		if err := st.PutSetting(ctx, models.ModelRecordKey(id), models.ModelRecord{
+		if err := st.PutSetting(ctx, ModelRecordKey(id), ModelRecord{
 			Revision: 1,
-			Binding:  ModelBinding{Provider: "launcher.agy", Model: model},
+			Binding:  assistantwire.ModelBinding{Provider: "launcher.agy", Model: model},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -291,17 +288,17 @@ func TestModelsResolvedAgyModelEffortIgnoresLocalDefaultFromOtherModel(t *testin
 		"meeting.minutes":     "high",
 	} {
 		p := purposeOf(t, s, id)
-		_, gotEffort := s.models().ResolveConcreteModelAndEffort(ctx, p.Effective, true, nil)
+		_, gotEffort := s.ResolveConcreteModelAndEffort(ctx, p.Effective, true, nil)
 		if gotEffort != want {
 			t.Fatalf("resolveConcreteModelAndEffort(%s): want %q, got %q", id, want, gotEffort)
 		}
 	}
 
 	// Cold model-row cache: agy model suffix still wins over local.Model's xhigh effort.
-	s.models().ModelsConfigState().CacheMu.Lock()
-	s.models().ModelsConfigState().Rows = nil
-	s.models().ModelsConfigState().RowsAt = nil
-	s.models().ModelsConfigState().CacheMu.Unlock()
+	s.models.CacheMu.Lock()
+	s.models.Rows = nil
+	s.models.RowsAt = nil
+	s.models.CacheMu.Unlock()
 	for id, want := range wantEfforts {
 		p := purposeOf(t, s, id)
 		if p.EffectiveResolved == nil || p.EffectiveResolved.Effort != want {
@@ -313,21 +310,21 @@ func TestModelsResolvedAgyModelEffortIgnoresLocalDefaultFromOtherModel(t *testin
 func TestModelsResolvedCodexLocalEffortRespectsModelSupportedEfforts(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "codex", Agent: "codex"}, AgentType: "codex"}},
 	}
 	f.zshrc = map[string][]proto.Launcher{
 		"server": {{Name: "codex", Agent: "codex", Source: "zshrc"}},
 	}
-	if err := st.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("assistant"), ModelRecord{
 		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.codex", Model: "gpt-6.2-astra"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.codex", Model: "gpt-6.2-astra"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(ctx, models.ModelRecordKey("kb"), models.ModelRecord{
+	if err := st.PutSetting(ctx, ModelRecordKey("kb"), ModelRecord{
 		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.codex", Model: "gpt-6.2-mini"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.codex", Model: "gpt-6.2-mini"},
 	}); err != nil {
 		t.Fatal(err)
 	}
