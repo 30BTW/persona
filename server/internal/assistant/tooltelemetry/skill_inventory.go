@@ -27,7 +27,8 @@ type Inventory struct {
 	model           func(context.Context, string, string, map[string]any, i18n.Lang) error
 	requestLanguage func(context.Context) i18n.Lang
 	pins            func(context.Context, bool) assistantwire.PinnedSkillSelection
-	owner           string
+	// owner is read on every call: routes are registered once, and the manager's id is its state, not a copy.
+	owner func() string
 }
 
 func NewInventory(device func(context.Context, string) (assistantwire.Device, bool),
@@ -35,7 +36,7 @@ func NewInventory(device func(context.Context, string) (assistantwire.Device, bo
 	isGuest func(context.Context, string, string) bool, call func(context.Context, string, string, any, any) error,
 	profile func(context.Context) assistantwire.Profile, model func(context.Context, string, string, map[string]any, i18n.Lang) error,
 	requestLanguage func(context.Context) i18n.Lang,
-	pins func(context.Context, bool) assistantwire.PinnedSkillSelection, owner string) Inventory {
+	pins func(context.Context, bool) assistantwire.PinnedSkillSelection, owner func() string) Inventory {
 	return Inventory{device: device, session: session, cwd: cwd, isGuest: isGuest, call: call, profile: profile, model: model,
 		requestLanguage: requestLanguage, pins: pins, owner: owner}
 }
@@ -65,7 +66,7 @@ func (s Inventory) SkillCatalog(ctx context.Context, machine, sid string, params
 			return assistantskills.Catalog{}, errors.New("skill selection is unavailable for this conversation")
 		}
 	}
-	request := map[string]any{"catalog": true, "cwd": cwd, "session_id": sid, "machine_id": machine, "skill_owner": s.owner}
+	request := map[string]any{"catalog": true, "cwd": cwd, "session_id": sid, "machine_id": machine, "skill_owner": s.owner()}
 	for _, key := range []string{"launcher", "config_dir"} {
 		if value, ok := params[key]; ok {
 			request[key] = value
@@ -171,7 +172,7 @@ func (s Inventory) ValidateSkillSelections(ctx context.Context, machine, sid str
 	if _, err := assistantskills.Resolve(text, catalog.Skills); err != nil {
 		return skillReferenceError()
 	}
-	params["skill_owner"] = s.owner
+	params["skill_owner"] = s.owner()
 	return nil
 }
 

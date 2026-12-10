@@ -40,7 +40,7 @@ func (s Inventory) inspectSkill(ctx context.Context, machine string, in assistan
 		}
 		in.Launcher, _ = params["launcher"].(string)
 		in.ConfigDir, _ = params["config_dir"].(string)
-		in.Owner, in.Machine = s.owner, wireids.MachineID(machine)
+		in.Owner, in.Machine = s.owner(), wireids.MachineID(machine)
 	}
 	var out assistantwire.SkillInspection
 	if err := s.call(ctx, machine, assistantwire.DeviceSkillInspect, in, &out); err == nil && out.Status.Valid() {

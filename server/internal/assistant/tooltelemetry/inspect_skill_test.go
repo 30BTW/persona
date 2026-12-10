@@ -24,7 +24,7 @@ func TestInspectSkillResolvesManagerOwnedEnvironment(t *testing.T) {
 			return assistantwire.Device{Online: true}, true
 		},
 		cwd:   func(assistantwire.Device) string { return cwd },
-		owner: "manager",
+		owner: func() string { return "manager" },
 		model: func(_ context.Context, target, sid string, params map[string]any, _ i18n.Lang) error {
 			if target != "cli-computer" || sid != "" || params["launcher"] != "claude" {
 				t.Fatalf("CLI skill discovery received %q, %q, %v", target, sid, params)
