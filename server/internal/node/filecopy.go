@@ -56,7 +56,7 @@ func (n *Node) copyFiles(ctx context.Context, paths []string, cwd, dir, conflict
 		if !info.IsDir() && info.Mode()&fs.ModeSymlink == 0 && !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("%s can't be copied", filepath.Base(real))
 		}
-		if info.IsDir() && (realDir == real || strings.HasPrefix(realDir, real+string(filepath.Separator))) {
+		if info.IsDir() && dirIsSameOrSubdir(realDir, real, info) {
 			return nil, fmt.Errorf("%s can't be copied into itself", p)
 		}
 		name := filepath.Base(real)
@@ -165,7 +165,7 @@ func (n *Node) copyOne(ctx context.Context, real string, info os.FileInfo, dir, 
 	if st, err := dstParent.Lstat(name); err == nil {
 		switch conflict {
 		case proto.UploadConflictReplace:
-			if st.IsDir() || info.IsDir() || to == real {
+			if st.IsDir() || info.IsDir() || to == real || (sameRealDir(filepath.Dir(real), dir) && os.SameFile(st, info)) {
 				return "", errExists(name)
 			}
 			replaced, err = n.toTrash(to, to)

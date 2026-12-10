@@ -288,3 +288,149 @@ func TestCopyOneDoesNotDestroyPreExistingDestinationOnCollision(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyAndMoveSameInodeCaseInsensitiveSelfGuards(t *testing.T) {
+	skipOnRecycleBin(t)
+	n, home := writeNode(t)
+
+	// Probe whether the test filesystem is case-insensitive (macOS APFS, Windows NTFS, etc.).
+	upperDir := filepath.Join(home, "CaseProj")
+	makeFile(t, filepath.Join(upperDir, "Sub", "a.txt"), "hello")
+	lowerDir := filepath.Join(home, "caseproj")
+	stUpper, errU := os.Stat(upperDir)
+	stLower, errL := os.Stat(lowerDir)
+	if errU != nil || errL != nil || !os.SameFile(stUpper, stLower) {
+		t.Skip("filesystem is case-sensitive")
+	}
+
+	// 1. file.copy must refuse copying ~/caseproj into ~/CaseProj/Sub (descendant with different casing).
+	if _, err := makeCall(t, n, "file.copy", map[string]any{
+		"paths": []string{"~/caseproj"},
+		"dir":   "~/CaseProj/Sub",
+	}); err == nil || !strings.Contains(err.Error(), "can't be copied into itself") {
+		t.Fatalf("expected self-copy refusal for case-mismatched descendant, got: %v", err)
+	}
+
+	// 2. file.copy must refuse copying ~/caseproj into ~/CaseProj (same dir with different casing, even with conflict=keep).
+	if _, err := makeCall(t, n, "file.copy", map[string]any{
+		"paths":    []string{"~/caseproj"},
+		"dir":      "~/CaseProj",
+		"conflict": proto.UploadConflictKeep,
+	}); err == nil || !strings.Contains(err.Error(), "can't be copied into itself") {
+		t.Fatalf("expected self-copy refusal for case-mismatched same dir, got: %v", err)
+	}
+
+	// 3. file.copy with conflict=replace on ~/CaseProj/Sub/a.txt into ~/caseproj/sub must return CodeExists
+	// without trashing or disturbing the source file.
+	_, err := makeCall(t, n, "file.copy", map[string]any{
+		"paths":    []string{"~/CaseProj/Sub/a.txt"},
+		"dir":      "~/caseproj/sub",
+		"conflict": proto.UploadConflictReplace,
+	})
+	wantCode(t, err, proto.CodeExists)
+	if got, rerr := os.ReadFile(filepath.Join(upperDir, "Sub", "a.txt")); rerr != nil || string(got) != "hello" {
+		t.Fatalf("self-replace copy damaged source file: got=%q err=%v", string(got), rerr)
+	}
+
+	// 4. file.move must refuse moving ~/caseproj into ~/CaseProj/Sub (descendant with different casing).
+	if _, err := editCall(t, n, "file.move", map[string]any{
+		"paths": []string{"~/caseproj"},
+		"dir":   "~/CaseProj/Sub",
+	}); err == nil || !strings.Contains(err.Error(), "can't be moved into itself") {
+		t.Fatalf("expected self-move refusal for case-mismatched descendant, got: %v", err)
+	}
+
+	// 5. file.move of ~/CaseProj/Sub/a.txt into ~/caseproj/sub (same directory with different casing)
+	// must be treated as an already-there no-op for both default conflict and conflict=replace.
+	if _, err := editCall(t, n, "file.move", map[string]any{
+		"paths": []string{"~/CaseProj/Sub/a.txt"},
+		"dir":   "~/caseproj/sub",
+	}); err != nil {
+		t.Fatalf("same-dir case-mismatched move (default conflict) failed: %v", err)
+	}
+	if _, err := editCall(t, n, "file.move", map[string]any{
+		"paths":    []string{"~/CaseProj/Sub/a.txt"},
+		"dir":      "~/caseproj/sub",
+		"conflict": proto.UploadConflictReplace,
+	}); err != nil {
+		t.Fatalf("same-dir case-mismatched move (conflict=replace) failed: %v", err)
+	}
+	if got, rerr := os.ReadFile(filepath.Join(upperDir, "Sub", "a.txt")); rerr != nil || string(got) != "hello" {
+		t.Fatalf("same-dir case-mismatched move damaged source file: got=%q err=%v", string(got), rerr)
+	}
+}
+
+func TestDirIsSameOrSubdirAndSameDir(t *testing.T) {
+	base := t.TempDir()
+	proj := filepath.Join(base, "proj")
+	sub := filepath.Join(proj, "sub", "deep")
+	sibling := filepath.Join(base, "proj2")
+	for _, d := range []string{sub, sibling} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projInfo, err := os.Lstat(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !dirIsSameOrSubdir(proj, proj, projInfo) {
+		t.Fatal("expected dirIsSameOrSubdir to match exact directory")
+	}
+	if !dirIsSameOrSubdir(sub, proj, projInfo) {
+		t.Fatal("expected dirIsSameOrSubdir to match nested descendant")
+	}
+	if dirIsSameOrSubdir(sibling, proj, projInfo) {
+		t.Fatal("expected dirIsSameOrSubdir to reject prefix-sharing sibling directory")
+	}
+	if !isSameOrSubdir(`C:\Users\sub`, `C:\`, '\\') {
+		t.Fatal("expected isSameOrSubdir to match Windows drive root")
+	}
+	if !sameRealDir(proj, proj) || sameRealDir(proj, sibling) {
+		t.Fatal("sameRealDir failed basic directory equality check")
+	}
+
+	// Symlink alias exercises the os.SameFile path even on case-sensitive Linux filesystems.
+	if runtime.GOOS != "windows" {
+		alias := filepath.Join(base, "alias")
+		if err := os.Symlink(proj, alias); err != nil {
+			t.Fatal(err)
+		}
+		if !sameRealDir(proj, alias) {
+			t.Fatal("expected sameRealDir to recognize symlinked directory alias via os.SameFile")
+		}
+		if !dirIsSameOrSubdir(filepath.Join(alias, "sub", "deep"), proj, projInfo) {
+			t.Fatal("expected dirIsSameOrSubdir to recognize descendant reached via aliased ancestor")
+		}
+	}
+
+	// Cross-directory hard-link copy with conflict=replace must remain allowed (only same-dir self-replace is blocked).
+	if runtime.GOOS != "windows" {
+		skipOnRecycleBin(t)
+		n, home := writeNode(t)
+		src := filepath.Join(home, "dirA", "shared.txt")
+		dstDir := filepath.Join(home, "dirB")
+		makeFile(t, src, "hardlink-body")
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(dstDir, "shared.txt")
+		if err := os.Link(src, dst); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := makeCall(t, n, "file.copy", map[string]any{
+			"paths":    []string{"~/dirA/shared.txt"},
+			"dir":      "~/dirB",
+			"conflict": proto.UploadConflictReplace,
+		}); err != nil {
+			t.Fatalf("cross-directory hard-link replace copy unexpectedly failed: %v", err)
+		}
+		if got, rerr := os.ReadFile(dst); rerr != nil || string(got) != "hardlink-body" {
+			t.Fatalf("replaced hard-link destination mismatch: got=%q err=%v", string(got), rerr)
+		}
+		if got, rerr := os.ReadFile(src); rerr != nil || string(got) != "hardlink-body" {
+			t.Fatalf("source hard-link damaged: got=%q err=%v", string(got), rerr)
+		}
+	}
+}
