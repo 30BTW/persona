@@ -16,6 +16,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// The assistant the hub runs itself.
     var builtin: Bool = false
     var host: String?
+    var machineUID: String?
     var os: String?
     var arch: String?
     /// How it runs, as it reported: "child" (the hub's own), "service", "docker", "external"…
@@ -52,6 +53,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, online, builtin, host, os, arch, deploy, version, since, installing, hide, hidden
         case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you"
+        case machineUID = "machine_uid"
         case countsView = "counts_view"
         case tasksInbox = "tasks_inbox_v1"
         case tasksContracts = "tasks_contracts_v1"
@@ -76,6 +78,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         builtin = try c.decodeIfPresent(Bool.self, forKey: .builtin) ?? false
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        machineUID = try c.decodeIfPresent(String.self, forKey: .machineUID)
         os = try c.decodeIfPresent(String.self, forKey: .os)
         arch = try c.decodeIfPresent(String.self, forKey: .arch)
         deploy = try c.decodeIfPresent(String.self, forKey: .deploy)
@@ -150,6 +153,43 @@ extension APIClient {
     }
 }
 
+/// Paired computer names for one hub. A hostname can match older peers when either side lacks a machine UID.
+nonisolated struct ManagerComputerNames: Equatable {
+    private var byUID: [String: String] = [:]
+    private var byHost: [String: String] = [:]
+    private var byHostWithoutUID: [String: String] = [:]
+
+    static func grouped(_ machines: [Machine]) -> [String: Self] {
+        var groups: [String: Self] = [:]
+        for machine in machines where !machine.isPending {
+            groups[machine.group, default: Self()].add(machine)
+        }
+        return groups
+    }
+
+    private mutating func add(_ machine: Machine) {
+        let uid = Self.key(machine.machineUID)
+        let hostname = Self.key(machine.hostname)
+        let host = hostname.isEmpty ? Self.key(machine.id) : hostname
+        let name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !uid.isEmpty, byUID[uid] == nil { byUID[uid] = name }
+        guard !host.isEmpty else { return }
+        if byHost[host] == nil { byHost[host] = name }
+        if uid.isEmpty, byHostWithoutUID[host] == nil { byHostWithoutUID[host] = name }
+    }
+
+    func name(for manager: HubManager) -> String? {
+        let uid = Self.key(manager.machineUID)
+        let host = Self.key(manager.host)
+        let name = uid.isEmpty ? byHost[host] : (byUID[uid] ?? byHostWithoutUID[host])
+        return name.flatMap { $0.isEmpty ? nil : $0 } ?? manager.host
+    }
+
+    private static func key(_ value: String?) -> String {
+        value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    }
+}
+
 /// The page's words, kept apart from the views to test.
 enum ManagersText {
     /// Names are 1–40 characters (hub/managers.go managerName).
@@ -182,9 +222,9 @@ enum ManagersText {
         }
     }
 
-    /// Where it runs: host · OS · how. Empty for one not installed yet.
-    static func whereItRuns(_ m: HubManager) -> String {
-        [m.host ?? "", os(m.os), deploy(m)].filter { !$0.isEmpty }.joined(separator: " · ")
+    /// Where it runs: computer name · OS · how. Empty for one not installed yet.
+    static func whereItRuns(_ m: HubManager, computerNames: ManagerComputerNames = .init()) -> String {
+        [computerNames.name(for: m) ?? "", os(m.os), deploy(m)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// Minutes an install code has left (to the nearest, at least 1 while it lasts: a fresh code says 10), 0 once it ran out.

@@ -84,6 +84,53 @@ struct ManagersModelTests {
         #expect(ManagersText.minutesLeft(now.addingTimeInterval(10), now: now) == 1)
     }
 
+    @Test func assistantLocationsFollowPairedComputerNamesInTheCurrentHub() throws {
+        let manager = try JSON.decoder.decode(HubManager.self, from: Data(
+            #"{"id":"assistant","name":"Example","online":true,"host":"old-host","machine_uid":"uid-main","os":"linux"}"#.utf8))
+        let hub = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        let legacy = Machine(id: "legacy", name: "Legacy", kind: "link", online: true, hostname: "old-host")
+        let pending = Machine(id: "pending", name: "Pending", kind: "link", online: true, machineUID: "uid-main", trust: "pending")
+        let foreign = Machine(id: "foreign", name: "Other Hub", kind: "link", online: true, machineUID: "uid-main")
+        var paired = Machine(id: "main", name: "  Studio Computer  ", kind: "link", online: true,
+                             hostname: "new-host", machineUID: "UID-MAIN")
+        model.replaceMachines("", [legacy, pending, paired])
+
+        #expect(ManagersText.whereItRuns(manager, computerNames: model.managerComputerNames) == "Studio Computer · Linux")
+        #expect(AssistantSwitcherText.line(manager, now: Self.start, computerNames: model.managerComputerNames) == "在线 · Studio Computer")
+        paired.name = "Renamed Computer"
+        model.applyMachine(paired)
+        #expect(ManagersText.whereItRuns(manager, computerNames: model.managerComputerNames) == "Renamed Computer · Linux")
+        #expect(AssistantSwitcherText.spokenHeader(manager, now: Self.start, othersWaiting: false,
+                                                 computerNames: model.managerComputerNames).contains("Renamed Computer"))
+
+        model.replaceMachines("", [legacy, pending])
+        model.replaceMachines("another", [foreign])
+        #expect(ManagersText.whereItRuns(manager, computerNames: model.managerComputerNames) == "Legacy · Linux")
+    }
+
+    @Test func olderAssistantsCanMatchHostNamesAndOtherLocationsFallBack() throws {
+        let paired = Machine(id: "example-node", name: "Example Computer", kind: "link", online: true, machineUID: "uid-main")
+        let pending = Machine(id: "pending", name: "Pending", kind: "link", online: true, hostname: "example-node", trust: "pending")
+        let names = try #require(ManagerComputerNames.grouped([pending, paired])[""])
+        var manager = HubManager(id: "assistant", name: "Example", online: true, host: "EXAMPLE-NODE")
+
+        #expect(ManagersText.whereItRuns(manager, computerNames: names) == "Example Computer")
+        manager.machineUID = "uid-other"
+        #expect(ManagersText.whereItRuns(manager, computerNames: names) == "EXAMPLE-NODE")
+        manager.machineUID = "uid-main"
+        manager.host = nil
+        #expect(AssistantSwitcherText.line(manager, now: Self.start, computerNames: names) == "在线 · Example Computer")
+
+        var unnamed = paired
+        unnamed.name = "  "
+        let unnamedNames = try #require(ManagerComputerNames.grouped([unnamed])[""])
+        manager.host = "example-node"
+        #expect(ManagersText.whereItRuns(manager, computerNames: unnamedNames) == "example-node")
+    }
+
     @Test func deleteIsOffForTheHubsOwnAndTheDefault() {
         #expect(ManagersText.deleteBlocked(HubManager(id: "a", name: "a", online: true, isDefault: true, builtin: true)) == "hub 自己运行的助手不能删除")
         #expect(ManagersText.deleteBlocked(HubManager(id: "b", name: "b", online: true, isDefault: true)) == "默认助手不能删除，先把别的设为默认")
