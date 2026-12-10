@@ -183,9 +183,7 @@ func TestKBProviderCheckpointCoreOwnedWithoutModule(t *testing.T) {
 	}
 	// The module seam is present (a non-nil fake; no methods are called), the approval matches and the day has the
 	// line the host marked.
-	h.f.mu.Lock()
-	h.f.ui = stubUI{}
-	h.f.mu.Unlock()
+	h.s.ui = stubUI{}
 	out, err = h.rpc(assistantwire.MethodKBProviderSentMarkers, params)
 	if err != nil {
 		t.Fatalf("sent markers: %v", err)

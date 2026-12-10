@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -13,7 +14,7 @@ import (
 var agentKnowledgeToolNames = []string{assistantwire.KBAgentSearch, assistantwire.KBAgentRead}
 
 func isPrivateKnowledgeTool(name string) bool {
-	return isKnowledgeFolderTool(name) || slices.Contains(agentKnowledgeToolNames, name)
+	return knowledge.IsFolderTool(name) || slices.Contains(agentKnowledgeToolNames, name)
 }
 
 // Discovery and direct calls both require a manager-tracked task link. Work machines

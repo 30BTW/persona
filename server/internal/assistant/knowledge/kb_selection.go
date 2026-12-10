@@ -350,13 +350,13 @@ func (s *Component) getKBSelectionCandidates(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	out := selectionCandidates{Source: source, Chats: []selectionCandidate{}}
-	if s.host.UI() == nil { // without the knowledge-history module no source offers its history here
+	if s.ui == nil { // without the knowledge-history module no source offers its history here
 		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-kb_selection.no_history", i18n.Args{"source": source}))
 		return
 	}
-	chats, listedAt, cached, err := s.host.UI().Chats(ctx, e.Store.Dir, source)
+	chats, listedAt, cached, err := s.ui.Chats(ctx, e.Store.Dir, source)
 	if err != nil {
-		switch problem, text := s.host.UI().ChatsProblem(err, s.host.RequestCtxLang(ctx)); problem {
+		switch problem, text := s.ui.ChatsProblem(err, s.host.RequestCtxLang(ctx)); problem {
 		case "no_history":
 			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-kb_selection.no_history", i18n.Args{"source": source}))
 		case "stopped":
@@ -382,7 +382,7 @@ func (s *Component) getKBSelectionCandidates(w http.ResponseWriter, r *http.Requ
 			cp := *it
 			cand.Item = &cp
 		}
-		switch need := s.host.UI().Need(sel, ret, source, c); {
+		switch need := s.ui.Need(sel, ret, source, c); {
 		case need.Whole:
 			cand.Read, cand.Days = "whole", need.Days
 		case need.Read:
@@ -437,7 +437,7 @@ func (c *Component) getKBSelectionSources(w http.ResponseWriter, r *http.Request
 		}
 	}
 	out := selectionSources{Available: false, Reason: selectionSourcesReasonHistoryUnavailable, Sources: []kbSelectionSource{}}
-	if c.host.UI() == nil { // without the knowledge-history module no source offers its history import here
+	if c.ui == nil { // without the knowledge-history module no source offers its history import here
 		apierr.WriteJSON(w, out)
 		return
 	}

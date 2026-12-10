@@ -56,7 +56,6 @@ type fakeHub struct {
 	grants   map[string]DocGrant                                                // ExtensionGrant by extension; none: nil, every sensitive document hidden
 	openWork []string                                                           // OpenTodoProjects: the projects unfinished to-dos are filed under
 	workErr  error                                                              // OpenTodoProjects fails with it (the to-dos cannot be read)
-	ui       knowledgeuihost.Layer                                              // UI: the knowledge-history module's layer; nil without the module
 	daySent  func(assistantwire.KBDayParams) (assistantwire.KBDayResult, error) // DaySent; nil: no recording module
 	// sentMarks: DaySent is the root's own (rootDayHub), the day with the owner's sends marked from the store's ledger.
 	sentMarks bool
@@ -280,10 +279,10 @@ func (f *fakeHub) RecordingTextDaysNow() int                                    
 func (f *fakeHub) RecordingWait(time.Duration)                                          {}
 func (f *fakeHub) TranscriptionReadyCached() bool                                       { return false }
 func (f *fakeHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.Engine) {}
-func (f *fakeHub) UI() knowledgeuihost.Layer {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.ui
+
+// HistoryNotice pushes the notice through the fake base (Pushes), as the root pushes it with the import's card.
+func (f *fakeHub) HistoryNotice(ctx context.Context, title, body string) {
+	f.Push(ctx, assistantwire.Notification{Subtitle: "Persona", Title: title, Body: body})
 }
 
 // settingsDown: the saved settings cannot be read, the database (a kbStore) being down.
@@ -422,8 +421,8 @@ func newComponent(t *testing.T, h interface {
 
 func (f *fakeHub) fake() *fakeHub { return f }
 
-// rootDayHub is a hub whose DaySent is what the root's is (knowledge_ui.go's Service.kbDaySent): kbsent.Day over the
-// assistant's store, with the day starting as the root's dayStart has it (feedwindow.DayStart).
+// rootDayHub is a hub whose DaySent is what the root's is (knowledge_wire.go's knowledgeHost.DaySent): kbsent.Day
+// over the assistant's store, with the day starting as the root's dayStart has it (feedwindow.DayStart).
 func rootDayHub() *fakeHub {
 	f := newFakeHub()
 	f.sentMarks = true

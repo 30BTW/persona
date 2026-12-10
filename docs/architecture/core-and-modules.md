@@ -877,18 +877,18 @@ both core data, and the evolution guide keeps reading existing data in the core.
 - **The seam**: `server/internal/knowledgeuihost`, as recording's (`Layer`: core -> module; `Host`: module -> core,
   in the standard library's, the knowledge base's and the contracts' types). `server/internal/modules/all/knowledgehistory.go`
   provides it under `!persona_without_knowledge_history && !persona_without_knowledge_ui && !persona_core_only` (the
-  old tag still leaves it out), through a `moduleswitch.Port`; the assistant makes one layer per manager
-  (`internal/assistant/knowledge_ui.go`, `loadKnowledgeUI`) unless the `modules` row switches it off. The module
-  declares its four assistant tools (`kb_history_plan`, `kb_history_status`, `kb_history_stop`,
+  old tag still leaves it out), through a `moduleswitch.Port`; the assistant's knowledge component makes one layer
+  per manager (`internal/assistant/knowledge/knowledge_ui.go`, `LoadUI`) unless the `modules` row switches it off.
+  The module declares its four assistant tools (`kb_history_plan`, `kb_history_status`, `kb_history_stop`,
   `kb_history_resume`) in its `module.json` `mcp_tools`; the composition root passes those names to
   `knowledgeuihost.Provide`, and the core lists their unchanged prompt definitions through
-  `knowledgeuihost.Tools(switch)` in `assistant/tools.go` and routes each call to the layer via
-  `historyTool` (the space `NoKBWrite` guard runs first and still refuses the three writes). `Tools` is static per
-  build and switch and needs no layer, so tool discovery before `New` builds the layer lists the tools exactly as the
-  switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The layer keeps
-  the import's shared state (one call in flight, the source running, the process's instance); the core keeps the
-  loop that wakes it on the knowledge base's schedule (`kbhistory_service.go`), the selection itself and its
-  candidates route, which asks the layer for the chats and what each would be read as.
+  `knowledgeuihost.Tools(switch)` in `assistant/tools.go` and routes each call to the layer via the knowledge
+  component's `HistoryTool` (the space `NoKBWrite` guard runs first and still refuses the three writes). `Tools` is
+  static per build and switch and needs no layer, so tool discovery before `New` builds the layer lists the tools
+  exactly as the switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The layer keeps
+  the import's shared state (one call in flight, the source running, the process's instance); the core keeps the loop
+  that wakes it on the knowledge base's schedule (`kbhistory_service.go`), the selection itself and its candidates
+  route, which asks the layer for the chats and what each would be read as.
 - **The switch**: `disabled: ["knowledge-history"]` switches off the import alone. `disabled: ["knowledge-ui"]`, what an
   owner wrote before the split, keeps switching off both the pages' flag and the import (`modapi.ImpliedOff`); the
   stored row is not rewritten (`TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport`). A row a newer manager saved

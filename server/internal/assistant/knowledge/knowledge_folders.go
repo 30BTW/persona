@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"context"
@@ -12,34 +12,41 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// The remote knowledge folders' tools: a folder on one of the owner's computers (the knowledge base's settings'
+// remote_folders), searched and read through its node (devicewire.KnowledgeSearch, KnowledgeRead). The root lists
+// them with the assistant's tools and routes their calls here, in private sessions only (tools.go).
 const (
-	knowledgeSearchTool = "kb_folder_search"
-	knowledgeReadTool   = "kb_folder_read"
+	FolderSearchTool = "kb_folder_search"
+	FolderReadTool   = "kb_folder_read"
 )
 
-func isKnowledgeFolderTool(name string) bool {
-	return name == knowledgeSearchTool || name == knowledgeReadTool
+// IsFolderTool says whether name is one of the remote knowledge folders' tools.
+func IsFolderTool(name string) bool {
+	return name == FolderSearchTool || name == FolderReadTool
 }
 
-func (s *Service) remoteKnowledgeFolders(ctx context.Context) []assistantwire.KBRemoteFolder {
-	if set := s.knowledge.Settings(ctx); set != nil && !set.Off {
+func (c *Component) remoteKnowledgeFolders(ctx context.Context) []assistantwire.KBRemoteFolder {
+	if set := c.Settings(ctx); set != nil && !set.Off {
 		return set.RemoteFolders
 	}
 	return nil
 }
 
-func (s *Service) knowledgeFolderTools(ctx context.Context) []proto.Tool {
-	if len(s.remoteKnowledgeFolders(ctx)) == 0 {
+// FolderTools are the folders' tools as prompts/mcp has them, while the knowledge base is on and names a folder.
+func (c *Component) FolderTools(ctx context.Context) []proto.Tool {
+	if len(c.remoteKnowledgeFolders(ctx)) == 0 {
 		return nil
 	}
-	return toolsNamed([]string{knowledgeSearchTool, knowledgeReadTool})
+	return prompts.WireTools([]string{FolderSearchTool, FolderReadTool}, false)
 }
 
-func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args json.RawMessage) (string, error) {
+// FolderTool runs one of the folders' tools: kb_folder_search with no source or query lists the folders' names.
+func (c *Component) FolderTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	var a struct {
 		Source string `json:"source"`
 		Query  string `json:"query"`
@@ -49,11 +56,11 @@ func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args jso
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
-	folders := s.remoteKnowledgeFolders(ctx)
+	folders := c.remoteKnowledgeFolders(ctx)
 	if len(folders) == 0 {
 		return "", errors.New("no remote knowledge folders are configured")
 	}
-	if name == knowledgeSearchTool && a.Source == "" && a.Query == "" {
+	if name == FolderSearchTool && a.Source == "" && a.Query == "" {
 		names := make([]string, 0, len(folders))
 		for _, folder := range folders {
 			names = append(names, folder.Name)
@@ -71,9 +78,9 @@ func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args jso
 		}
 	}
 	if folder == nil {
-		return "", fmt.Errorf("unknown knowledge folder %q; call %s with no arguments to list sources", a.Source, knowledgeSearchTool)
+		return "", fmt.Errorf("unknown knowledge folder %q; call %s with no arguments to list sources", a.Source, FolderSearchTool)
 	}
-	if folder.Machine == "" || folder.Machine == DeviceAll || folder.Path == "" {
+	if folder.Machine == "" || folder.Machine == assistantwire.DeviceAll || folder.Path == "" {
 		return "", fmt.Errorf("knowledge folder %q needs a computer and folder path", a.Source)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -82,7 +89,7 @@ func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args jso
 	var result any
 	action := "be read"
 	switch name {
-	case knowledgeSearchTool:
+	case FolderSearchTool:
 		action = "be searched"
 		if strings.TrimSpace(a.Query) == "" {
 			return "", errors.New("knowledge folder search needs a query")
@@ -92,15 +99,15 @@ func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args jso
 		}
 		request := devicewire.KnowledgeSearchRequest{KnowledgeFolder: folder.KnowledgeFolder, Query: a.Query, Limit: a.Limit}
 		var out devicewire.KnowledgeSearchResult
-		err = s.call(ctx, folder.Machine, devicewire.KnowledgeSearch, request, &out)
+		err = c.host.Call(ctx, folder.Machine, devicewire.KnowledgeSearch, request, &out)
 		result = out
-	case knowledgeReadTool:
+	case FolderReadTool:
 		request := devicewire.KnowledgeReadRequest{KnowledgeFolder: folder.KnowledgeFolder, Path: a.Path}
 		var out devicewire.KnowledgeReadResult
-		err = s.call(ctx, folder.Machine, devicewire.KnowledgeRead, request, &out)
+		err = c.host.Call(ctx, folder.Machine, devicewire.KnowledgeRead, request, &out)
 		result = out
 	}
-	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, ErrNoDevice) ||
+	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, assistantwire.ErrNoDevice) ||
 		errors.Is(err, devices.ErrNoMachine) || errors.Is(err, context.DeadlineExceeded) {
 		return "", fmt.Errorf("knowledge folder %q is unreachable; check that its computer is connected", a.Source)
 	}

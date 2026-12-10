@@ -80,8 +80,9 @@ type Host interface {
 	// TaskLessonRoutes serves the task lessons' routes over the knowledge base (task_lessons.go).
 	TaskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine)
 
-	// UI is the knowledge-history module's layer; nil without the module.
-	UI() knowledgeuihost.Layer
+	// HistoryNotice pushes the knowledge history import's notice to the owner, counted as the import's card
+	// (knowledge_ui.go; the root's card_layers.go).
+	HistoryNotice(ctx context.Context, title, body string)
 }
 
 // EventPublisher publishes the typed kb events (assistantwire.EventKBChanged, EventKBForgotten) to the hub; they never
@@ -107,7 +108,7 @@ type Options struct {
 }
 
 // Component is the assistant's knowledge base: its engine, loop, routes and bus methods, with the state that was the
-// Service's (kb and kbDisk).
+// Service's (kb, kbDisk and the history import's layer).
 type Component struct {
 	host Host
 	// kernel is what the assistant's kernel registered this component through (module.go): its routes go through
@@ -115,6 +116,10 @@ type Component struct {
 	kernel *seam.Kernel
 	kb     kbState
 	kbDisk kbDiskUse
+	// ui is the knowledge history import's module's layer (knowledge_ui.go): nil without the module, set once by
+	// LoadUI as the assistant starts, before its loops run, so it is read without a lock; a test that sets it runs no
+	// loop that reads it.
+	ui knowledgeuihost.Layer
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).

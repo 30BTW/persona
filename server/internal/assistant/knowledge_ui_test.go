@@ -150,7 +150,7 @@ func readHistoryStatus(t *testing.T, data string) map[string]historyStatusLine {
 // historyIndexedNow: the knowledge base the module reaches through its host is open on data and has the search
 // index (what the import of data waits for).
 func historyIndexedNow(s *Service, data string) bool {
-	e := knowledgeUIHost{s}.Current()
+	e := s.knowledge.Current()
 	return e != nil && e.Store.Dir == data && e.Store.SearchIndexReady()
 }
 
@@ -187,8 +187,8 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 			st := &kbSentLedgerStore{kbStore: newKBStore()}
 			s := New(Options{Hub: f, Store: func() Store { return st }, Logf: t.Logf, KB: &knowledge.Options{Dir: t.TempDir()}, ModulesOff: c.off})
 			t.Cleanup(s.knowledge.End)
-			if (s.ui != nil) != c.on {
-				t.Fatalf("history import layer %v, want %v", s.ui != nil, c.on)
+			if _, err := s.knowledge.HistoryTool(context.Background(), "kb_history_status", nil); (err == nil || err.Error() != "unknown tool kb_history_status") != c.on {
+				t.Fatalf("history import layer %v, want %v: %v", !c.on, c.on, err)
 			}
 			flags := s.moduleFeatures()
 			if slices.Contains(flags, "module."+knowledgeuihost.ModuleID) != c.on || slices.Contains(flags, "module."+knowledgeuihost.PagesModuleID) != c.pages {
@@ -261,12 +261,11 @@ func TestKnowledgeUIToolsFollowTheModuleSwitchBeforeTheLayerStarts(t *testing.T)
 }
 
 // What an import wrote stays the knowledge base's: with the knowledge-ui module absent (built out or switched off,
-// s.ui nil) the imported lines read through kb.day as any other, the chat's import state is still there for an
+// as here) the imported lines read through kb.day as any other, the chat's import state is still there for an
 // importer to resume from, and a page written again adds nothing.
 func TestImportedHistoryStaysReadableWithoutTheModule(t *testing.T) {
-	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), nil)
+	s := kbServiceOnOpts(t, newFakeHub(), newKBStore(), t.TempDir(), nil, Options{ModulesOff: []string{knowledgeuihost.ModuleID}})
 	e := kbEng(t, s)
-	s.ui = nil
 	y := time.Now().In(e.Store.Zone()).AddDate(0, 0, -1)
 	start := time.Date(y.Year(), y.Month(), y.Day(), 9, 0, 0, 0, e.Store.Zone())
 	page := make([]kb.SourceMessage, 6)
@@ -344,11 +343,11 @@ func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 		if _, err := st.Setting(ctx, modulesKey, &stored); err != nil || !slices.Equal(stored.Disabled, c.disabled) {
 			t.Errorf("the stored row changed: %+v (%v), want disabled %v", stored, err, c.disabled)
 		}
-		if s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: t.Logf, KB: &knowledge.Options{Dir: t.TempDir()}, ModulesOff: off}); s.ui != nil {
-			t.Errorf("disabled %v: the history import still runs", c.disabled)
-		} else {
-			s.knowledge.End()
+		s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: t.Logf, KB: &knowledge.Options{Dir: t.TempDir()}, ModulesOff: off})
+		if _, err := s.knowledge.HistoryTool(ctx, "kb_history_status", nil); err == nil || err.Error() != "unknown tool kb_history_status" {
+			t.Errorf("disabled %v: the history import still runs (%v)", c.disabled, err)
 		}
+		s.knowledge.End()
 	}
 }
 

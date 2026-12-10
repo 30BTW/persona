@@ -1828,6 +1828,15 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `fleet_sessions.go` compile unchanged through two one-line forwarders in the wire file. The root's integration tests
   run the live content through a whole `Service` and reach it through `hooks.go`; the builds' and the summary's own
   tests and the oracle, which need no root production code, are the component's.
+- **The knowledge component's second move** (#7891): the knowledge history import's layer (`knowledge_ui.go`: making
+  it, its `kb_history_*` tools and the module's host) and the remote knowledge folders' tools (`knowledge_folders.go`)
+  moved into `assistant/knowledge` with the codemod (`server/scripts/assistant_extract/knowledgeleft.map` has the
+  replay command and the hand edits). The layer is the component's state, so the `Service` loses its `ui` field and
+  the component's `Host` its `UI` method; the import's notice goes through `Host.HistoryNotice`, which the root
+  answers with the push tagged as the import's card (`card_layers.go`), so the `Host` does not widen. The root's
+  integration tests of both files build a whole `Service` and stay in the root; they ask the component's `HistoryTool`
+  whether the layer is there, so `hooks.go` gains nothing. The component's own tests of the moved code run on the fake
+  base.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

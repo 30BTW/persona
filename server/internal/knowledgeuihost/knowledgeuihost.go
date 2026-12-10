@@ -100,7 +100,7 @@ func InBuild(s moduleswitch.Set) bool { return port.On(s) }
 
 // Tools are the assistant tool names the layer answers (the module.json mcp_tools Provide stored), known without making
 // one: nil when the module is not in this build (nothing provided) or s switches it off. The core appends their
-// definitions from prompts/mcp and routes calls to the layer through historyTool.
+// definitions from prompts/mcp and routes calls to the layer through the knowledge component's HistoryTool.
 func Tools(s moduleswitch.Set) []string {
 	if !port.On(s) {
 		return nil

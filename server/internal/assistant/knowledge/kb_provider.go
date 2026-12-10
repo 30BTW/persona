@@ -55,7 +55,7 @@ func (c *Component) kbProviderSentMarkersRPC(ctx context.Context, req assistantw
 	b, history, ok := c.ProviderBinding(ctx, req)
 	// Sent markers are an installed importer's data call: while the built-in driver module is the importer, its
 	// presence is required (K0); the core-owned checkpoint itself answers without it after K2.
-	if !ok || c.host.UI() == nil {
+	if !ok || c.ui == nil {
 		return nil, kbProviderDenied()
 	}
 	query := req.Params

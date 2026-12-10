@@ -65,7 +65,7 @@ func TestRemoteKnowledgeTools(t *testing.T) {
 	t.Cleanup(s.knowledge.End)
 	for _, assistant := range []bool{true, false} {
 		tools := s.mcpTools(ctx, assistant)
-		for _, name := range []string{knowledgeSearchTool, knowledgeReadTool} {
+		for _, name := range []string{knowledge.FolderSearchTool, knowledge.FolderReadTool} {
 			if !slices.ContainsFunc(tools, func(tool proto.Tool) bool { return tool.Name == name }) {
 				t.Fatalf("assistant=%v: missing %s", assistant, name)
 			}
@@ -85,28 +85,28 @@ func TestRemoteKnowledgeTools(t *testing.T) {
 	}
 	search := json.RawMessage(`{"source":"notes","query":"synthesis","path":"~/outside"}`)
 	finishStart := s.beginAssistantStart("mac")
-	if got := call("", knowledgeSearchTool, true, search); got.IsError || !strings.Contains(got.Content[0].Text, "reference.md") {
+	if got := call("", knowledge.FolderSearchTool, true, search); got.IsError || !strings.Contains(got.Content[0].Text, "reference.md") {
 		t.Fatalf("assistant search: %+v", got)
 	}
 	finishStart()
 	read := json.RawMessage(`{"source":"notes","path":"reference.md"}`)
-	if got := call("", knowledgeReadTool, false, read); got.IsError || !strings.Contains(got.Content[0].Text, "synthetic notes") {
+	if got := call("", knowledge.FolderReadTool, false, read); got.IsError || !strings.Contains(got.Content[0].Text, "synthetic notes") {
 		t.Fatalf("Agent read: %+v", got)
 	}
-	if err := s.guestSet(ctx, "mac", "guest", []string{knowledgeReadTool}); err != nil {
+	if err := s.guestSet(ctx, "mac", "guest", []string{knowledge.FolderReadTool}); err != nil {
 		t.Fatal(err)
 	}
-	if got := call("guest", knowledgeReadTool, false, read); !got.IsError {
+	if got := call("guest", knowledge.FolderReadTool, false, read); !got.IsError {
 		t.Fatal("guest could read the folder")
 	}
-	if _, err := s.runTool(withOutwardReader(ctx), "", "", knowledgeReadTool, read); err == nil {
+	if _, err := s.runTool(withOutwardReader(ctx), "", "", knowledge.FolderReadTool, read); err == nil {
 		t.Fatal("outward conversation could read the folder")
 	}
 	if h.remoteCalls != 2 {
 		t.Fatalf("expected two node calls, got %d", h.remoteCalls)
 	}
 	h.offline = true
-	if got := call("", knowledgeSearchTool, false, search); !got.IsError || !strings.Contains(got.Content[0].Text, "unreachable") {
+	if got := call("", knowledge.FolderSearchTool, false, search); !got.IsError || !strings.Contains(got.Content[0].Text, "unreachable") {
 		t.Fatalf("offline search: %+v", got)
 	}
 }

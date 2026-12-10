@@ -225,7 +225,6 @@ func TestKBSelectionStopgapPrunesNothing(t *testing.T) {
 // without the importer layer the manager says unavailable instead of letting clients guess.
 func TestKBSelectionSourcesAdvertisesHistorySources(t *testing.T) {
 	f := newFakeHub()
-	f.ui = stubUI{} // the module present: the advertisement asks it nothing
 	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsArchives, func(json.RawMessage) (any, error) {
 		return assistantwire.Archives{Archives: []assistantwire.ArchiveSource{
 			{ID: "zebra", History: true},
@@ -235,6 +234,7 @@ func TestKBSelectionSourcesAdvertisesHistorySources(t *testing.T) {
 		}}, nil
 	})
 	s := kbServiceOn(t, f, newKBStore(), t.TempDir(), nil)
+	s.ui = stubUI{} // the module present: the advertisement asks it nothing
 
 	w := selectionCall(s, "GET", "/api/v1/kb/selection/sources", "", "full")
 	if w.Code != 200 {

@@ -32,7 +32,7 @@ func (c *Component) HistoryWake() {
 // historyLoop runs the import while ctx lasts, looking every minute (at once when woken). Without the knowledge-history
 // module there is no import and it returns at once.
 func (c *Component) historyLoop(ctx context.Context) {
-	if c.kb.dir == "" || c.host.UI() == nil {
+	if c.kb.dir == "" || c.ui == nil {
 		return
 	}
 	t := time.NewTicker(kbHistoryPoll)
@@ -61,7 +61,7 @@ func (c *Component) kbHistoryRound(ctx context.Context) {
 	if err != nil || e.Store.ReadOnly() {
 		return
 	}
-	if err := c.host.UI().RunOnce(ctx, e.Store.Dir); err != nil && !errors.Is(err, context.Canceled) {
+	if err := c.ui.RunOnce(ctx, e.Store.Dir); err != nil && !errors.Is(err, context.Canceled) {
 		c.host.Logf("kb history: %v", err)
 	}
 }

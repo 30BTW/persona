@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
@@ -79,8 +80,8 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 	}
 	tools := prompts.WireTools(toolNames, cfg.collaborationRolesOn())
 	// The knowledge-history module's four kb_history_* tools are declared in its module.json mcp_tools and listed
-	// through its provider seam (knowledgeuihost.Tools, knowledge_ui.go): static per build and switch, so discovery
-	// before the layer is built lists them exactly as the switch says.
+	// through its provider seam (knowledgeuihost.Tools, knowledge/knowledge_ui.go): static per build and switch, so
+	// discovery before the layer is built lists them exactly as the switch says.
 	tools = append(tools, toolsNamed(knowledgeuihost.Tools(s.moduleSwitch))...)
 	// A bare Service has no settings store and is used by registry tests. With no
 	// store the opt-in is false; do not call the nil store function just to hide it.
@@ -93,7 +94,7 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 		tools = append(tools, toolsNamed([]string{"urgent_call"})...)
 	}
 	tools = append(tools, s.moduleTools(ctx)...)
-	return localizedMCPTools(append(tools, s.knowledgeFolderTools(ctx)...), s.toolLanguage(ctx))
+	return localizedMCPTools(append(tools, s.knowledge.FolderTools(ctx)...), s.toolLanguage(ctx))
 }
 
 // toolsNamed are the MCP tools of these names, as prompts/mcp has them.
@@ -210,10 +211,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 	}
 	// The knowledge-history module's four tools are declared in its module.json mcp_tools and routed through its
-	// provider seam (knowledge_ui.go); the NoKBWrite guard above still refuses the three writes before this. When the
-	// module is built out or switched off, Tools is empty and the name falls through to the unknown-tool error.
+	// provider seam (knowledge/knowledge_ui.go); the NoKBWrite guard above still refuses the three writes first. When
+	// the module is built out or switched off, Tools is empty and the name falls through to the unknown-tool error.
 	if slices.Contains(knowledgeuihost.Tools(s.moduleSwitch), name) {
-		return s.historyTool(ctx, name, args) // the knowledge-history module (knowledge_ui.go)
+		return s.knowledge.HistoryTool(ctx, name, args) // the knowledge-history module (knowledge/knowledge_ui.go)
 	}
 	switch name {
 	case "decision_record", "decisions_query":
@@ -295,12 +296,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.toolLeaderProgress(ctx, self, args)
 	case "concern_report":
 		return s.toolConcernReport(ctx, machine, self, args) // concerns.go
-	case knowledgeSearchTool, knowledgeReadTool:
+	case knowledge.FolderSearchTool, knowledge.FolderReadTool:
 		_, guest, err := s.guestOf(ctx, machine, self)
 		if err != nil || guest || isOutwardReader(ctx) {
 			return "", errors.New("remote knowledge folders are only available in private sessions")
 		}
-		return s.toolKnowledgeFolder(ctx, name, args)
+		return s.knowledge.FolderTool(ctx, name, args)
 	case "kb_search", "kb_list", "kb_get", "kb_update":
 		// What kb_update writes carries its own categories (info_use.go exitPolicy): a sensitive text is not written
 		// either, judged once the update is valid and about to be written.
