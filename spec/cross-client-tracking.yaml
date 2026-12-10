@@ -278,7 +278,7 @@ items:
       paths:
         - server/internal/assistant/profile.go
         - server/internal/assistant/profile_write.go
-        - server/internal/assistant/settings/mcp_tools_integration_test.go
+        - server/internal/assistant/settings/integration/mcp_tools_integration_test.go
         - web/src/views/Settings.tsx
         - web/src/views/settings-v2/SettingsV2Entry.tsx
         - web/src/views/settings-v2/registry.ts
