@@ -92,9 +92,10 @@ func scanLines(s string) []textLine {
 
 func extractHandoffCoreSummary(s string) (core string, coreStart int, ok bool) {
 	lines := scanLines(s)
+	fenced := closedFencedLines(s, lines)
 
-	xmlStart, xmlEnd, xmlFound := findLastSummaryXMLBlock(s, lines)
-	headStart, headEnd, headFound := findLastPreviousSessionSummaryBlock(s, lines)
+	xmlStart, xmlEnd, xmlFound := findLastSummaryXMLBlock(s, lines, fenced)
+	headStart, headEnd, headFound := findLastPreviousSessionSummaryBlock(s, lines, fenced)
 
 	// Prefer whichever core summary section occurs later in the checkpoint so a quoted
 	// example inside "# User Requests" never shadows the real summary section.
@@ -106,7 +107,7 @@ func extractHandoffCoreSummary(s string) (core string, coreStart int, ok bool) {
 	}
 	if xmlFound {
 		start := xmlStart
-		if prevIdx := prevNonBlankLine(lines, lineIndexAt(lines, xmlStart)); prevIdx >= 0 && isPreviousSessionSummaryHeading(lines[prevIdx].trimmed) {
+		if prevIdx := prevNonBlankLine(lines, lineIndexAt(lines, xmlStart)); prevIdx >= 0 && !fenced[prevIdx] && isPreviousSessionSummaryHeading(lines[prevIdx].trimmed) {
 			start = lines[prevIdx].start
 		}
 		core = strings.TrimSpace(s[start:xmlEnd])
@@ -117,12 +118,91 @@ func extractHandoffCoreSummary(s string) (core string, coreStart int, ok bool) {
 	return "", 0, false
 }
 
-func findLastSummaryXMLBlock(s string, lines []textLine) (start, end int, ok bool) {
+func closedFencedLines(s string, lines []textLine) []bool {
+	fenced := make([]bool, len(lines))
+	openIdx := -1
+	var fenceChar byte
+	fenceLen := 0
+	for i, ln := range lines {
+		raw := s[ln.start:ln.end]
+		if openIdx < 0 {
+			if ch, n, ok := parseFenceOpen(raw); ok {
+				openIdx, fenceChar, fenceLen = i, ch, n
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(ln.trimmed), "<truncated ") {
+			openIdx = -1
+			continue
+		}
+		if isFenceClose(raw, fenceChar, fenceLen) {
+			for k := openIdx; k <= i; k++ {
+				fenced[k] = true
+			}
+			openIdx = -1
+		}
+	}
+	return fenced
+}
+
+func stripFenceIndent(raw string) (string, bool) {
+	spaces := 0
+	for spaces < len(raw) && raw[spaces] == ' ' {
+		spaces++
+		if spaces > 3 {
+			return "", false
+		}
+	}
+	if spaces < len(raw) && raw[spaces] == '\t' {
+		return "", false
+	}
+	return strings.TrimRight(raw[spaces:], " \t"), true
+}
+
+func parseFenceOpen(raw string) (byte, int, bool) {
+	line, ok := stripFenceIndent(raw)
+	if !ok || len(line) < 3 {
+		return 0, 0, false
+	}
+	ch := line[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(line) && line[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.IndexByte(line[n:], '`') >= 0 {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isFenceClose(raw string, ch byte, minLen int) bool {
+	line, ok := stripFenceIndent(raw)
+	if !ok || len(line) < minLen {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] != ch {
+			return false
+		}
+	}
+	return true
+}
+
+func findLastSummaryXMLBlock(s string, lines []textLine, fenced []bool) (start, end int, ok bool) {
 	inDetails := false
 	inTaskNotif := false
 	openLine := -1
 
 	for i, ln := range lines {
+		if fenced[i] {
+			continue
+		}
 		t := ln.trimmed
 		low := strings.ToLower(t)
 
@@ -163,7 +243,7 @@ func findLastSummaryXMLBlock(s string, lines []textLine) (start, end int, ok boo
 
 	// Unclosed standalone <summary>: carry through the end of the summary section.
 	if openLine >= 0 {
-		blockEnd := trailingSectionBoundary(s, lines, openLine+1)
+		blockEnd := trailingSectionBoundary(s, lines, fenced, openLine+1)
 		inner := strings.TrimSpace(s[lines[openLine].end:blockEnd])
 		if inner != "" {
 			start, end, ok = lines[openLine].start, blockEnd, true
@@ -172,12 +252,12 @@ func findLastSummaryXMLBlock(s string, lines []textLine) (start, end int, ok boo
 	return start, end, ok
 }
 
-func findLastPreviousSessionSummaryBlock(s string, lines []textLine) (start, end int, ok bool) {
+func findLastPreviousSessionSummaryBlock(s string, lines []textLine, fenced []bool) (start, end int, ok bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
-		if !isPreviousSessionSummaryHeading(lines[i].trimmed) {
+		if fenced[i] || !isPreviousSessionSummaryHeading(lines[i].trimmed) {
 			continue
 		}
-		blockEnd := trailingSectionBoundary(s, lines, i+1)
+		blockEnd := trailingSectionBoundary(s, lines, fenced, i+1)
 		body := strings.TrimSpace(s[lines[i].end:blockEnd])
 		if body == "" {
 			continue
@@ -187,8 +267,11 @@ func findLastPreviousSessionSummaryBlock(s string, lines []textLine) (start, end
 	return 0, 0, false
 }
 
-func trailingSectionBoundary(s string, lines []textLine, fromLine int) int {
+func trailingSectionBoundary(s string, lines []textLine, fenced []bool, fromLine int) int {
 	for i := fromLine; i < len(lines); i++ {
+		if fenced[i] {
+			continue
+		}
 		if isTrailingMetadataMarker(lines[i].trimmed) {
 			return lines[i].start
 		}
@@ -197,18 +280,37 @@ func trailingSectionBoundary(s string, lines []textLine, fromLine int) int {
 }
 
 func updateTagState(cur bool, low, openPrefix, closeTag string) bool {
-	openIdx := strings.Index(low, openPrefix)
-	closeIdx := strings.Index(low, closeTag)
-	if openIdx >= 0 && isTagBoundary(low, openIdx+len(openPrefix)) {
-		if closeIdx < 0 || closeIdx < openIdx {
-			return true
+	state := cur
+	for pos := 0; pos < len(low); {
+		openRel := -1
+		for search := pos; search < len(low); {
+			idx := strings.Index(low[search:], openPrefix)
+			if idx < 0 {
+				break
+			}
+			cand := search + idx
+			if isTagBoundary(low, cand+len(openPrefix)) {
+				openRel = cand
+				break
+			}
+			search = cand + len(openPrefix)
 		}
-		return false
+		closeRel := -1
+		if idx := strings.Index(low[pos:], closeTag); idx >= 0 {
+			closeRel = pos + idx
+		}
+		switch {
+		case openRel < 0 && closeRel < 0:
+			return state
+		case openRel >= 0 && (closeRel < 0 || openRel < closeRel):
+			state = true
+			pos = openRel + len(openPrefix)
+		default:
+			state = false
+			pos = closeRel + len(closeTag)
+		}
 	}
-	if closeIdx >= 0 {
-		return false
-	}
-	return cur
+	return state
 }
 
 func isTagBoundary(s string, idx int) bool {
@@ -278,7 +380,11 @@ func isTrailingMetadataMarker(trimmed string) bool {
 
 func extractUserRequestsSection(prefix string) string {
 	lines := scanLines(prefix)
+	fenced := closedFencedLines(prefix, lines)
 	for i, ln := range lines {
+		if fenced[i] {
+			continue
+		}
 		if isUserRequestsHeading(ln.trimmed) {
 			if strings.TrimSpace(prefix[ln.end:]) == "" {
 				return ""
@@ -307,17 +413,22 @@ func compactUserRequests(section string, budget int) string {
 	for bodyStartLine < len(lines) && lines[bodyStartLine].trimmed == "" {
 		bodyStartLine++
 	}
-	if bodyStartLine < len(lines) && strings.HasPrefix(strings.ToLower(lines[bodyStartLine].trimmed), "the following were user requests") {
-		bodyStartLine++
-		for bodyStartLine < len(lines) && lines[bodyStartLine].trimmed == "" {
+	if bodyStartLine < len(lines) {
+		lowIntro := strings.ToLower(lines[bodyStartLine].trimmed)
+		if strings.HasPrefix(lowIntro, "the following were user requests") ||
+			strings.HasPrefix(lowIntro, "the following were the most recent user requests") {
 			bodyStartLine++
+			for bodyStartLine < len(lines) && lines[bodyStartLine].trimmed == "" {
+				bodyStartLine++
+			}
 		}
 	}
 	if bodyStartLine >= len(lines) {
 		return ""
 	}
 
-	entries := splitNumberedUserRequests(section, lines[bodyStartLine:])
+	fenced := closedFencedLines(section, lines)
+	entries := splitNumberedUserRequests(section, lines[bodyStartLine:], fenced[bodyStartLine:])
 	if len(entries) > 0 {
 		keptStart := len(entries)
 		used := 0
@@ -351,11 +462,14 @@ func compactUserRequests(section string, budget int) string {
 	return header + clipped
 }
 
-func splitNumberedUserRequests(section string, lines []textLine) []string {
+func splitNumberedUserRequests(section string, lines []textLine, fenced []bool) []string {
 	var starts []int
 	expected := 1
 	for i, ln := range lines {
-		num, ok := numberedItemPrefix(ln.trimmed)
+		if fenced[i] {
+			continue
+		}
+		num, ok := numberedItemPrefix(section[ln.start:ln.end])
 		if !ok {
 			continue
 		}

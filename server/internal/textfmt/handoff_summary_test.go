@@ -308,3 +308,85 @@ func TestClipHandoffSummaryBytesOversizedMultibyteCoreMonotonicBoundaries(t *tes
 		t.Fatal("oversized core should spend the whole budget on its leading section")
 	}
 }
+
+func TestClipHandoffSummaryBytesIgnoresFencedSummaryTagsAndHeadings(t *testing.T) {
+	req := "# User Requests\n1. " + strings.Repeat("background context ", 60) + "\n\n"
+	core := "<summary>\n## Decisions\nHandle summary tags like:\n```xml\n<summary>\nexample\n</summary>\n```\n\n## Active Tasks\n- CRITICAL_AFTER_FENCE\n</summary>"
+	trailingFenced := "\n\n# Conversation Logs\n```markdown\n# Previous Session Summary:\nFake trailing example\n```\n"
+	full := req + core + trailingFenced
+
+	got := ClipHandoffSummaryBytes(full, 400)
+	if !strings.HasPrefix(got, core) {
+		t.Fatalf("fenced </summary> or trailing fenced heading broke core extraction:\ngot:  %q\nwant prefix: %q", got, core)
+	}
+	if !strings.Contains(got, "CRITICAL_AFTER_FENCE") {
+		t.Fatalf("content after fenced </summary> was lost: %q", got)
+	}
+
+	// An unclosed code fence left in # User Requests must not hide the real summary.
+	unclosed := "# User Requests\n1. Broken fence:\n```go\n" + strings.Repeat("x ", 200) + "\n\n<summary>\nReal summary after unclosed fence.\n</summary>"
+	gotUnclosed := ClipHandoffSummaryBytes(unclosed, 160)
+	if !strings.HasPrefix(gotUnclosed, "<summary>\nReal summary after unclosed fence.\n</summary>") {
+		t.Fatalf("unclosed fence hid real summary: %q", gotUnclosed)
+	}
+
+	// A 4-space-indented closing fence inside an open fence does not close it early.
+	indentedClose := req + "<summary>\n```xml\n    ```\n</summary>\n```\n- AFTER_INDENTED_FENCE\n</summary>"
+	gotIndented := ClipHandoffSummaryBytes(indentedClose, 400)
+	if !strings.Contains(gotIndented, "AFTER_INDENTED_FENCE") {
+		t.Fatalf("4-space indented fence closed outer fence early: %q", gotIndented)
+	}
+}
+
+func TestClipHandoffSummaryBytesIgnoresIndentedSublistsAndFencedNumbersInUserRequests(t *testing.T) {
+	req := "# User Requests\n" +
+		"The following were the most recent user requests in chronological order:\n" +
+		"1. First request with checklist:\n" +
+		"   1. sub item one " + strings.Repeat("pad ", 40) + "\n" +
+		"   2. sub item two " + strings.Repeat("pad ", 40) + "\n" +
+		"```txt\n2. fenced line two\n```\n" +
+		"2. FINAL_TOP_LEVEL_REQUEST\n\n"
+	core := "<summary>\nCore summary.\n</summary>"
+	full := req + core
+
+	got := ClipHandoffSummaryBytes(full, 220)
+	if len(got) > 220 || !utf8.ValidString(got) {
+		t.Fatalf("invalid output: len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	want := core + "\n\n# User Requests\n2. FINAL_TOP_LEVEL_REQUEST"
+	if got != want {
+		t.Fatalf("indented sublist corrupted user request splitting:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+func TestClipHandoffSummaryBytesStripsMostRecentUserRequestsIntroLine(t *testing.T) {
+	req := "# User Requests\n" +
+		"The following were the most recent user requests in chronological order:\n" +
+		"Unnumbered user request payload " + strings.Repeat("details ", 40) + "\n\n"
+	core := "<summary>\nCore summary.\n</summary>"
+	full := req + core
+
+	got := ClipHandoffSummaryBytes(full, 180)
+	if len(got) > 180 || !utf8.ValidString(got) {
+		t.Fatalf("invalid output: len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	if strings.Contains(got, "most recent user requests") {
+		t.Fatalf("expected boilerplate intro line to be stripped, got %q", got)
+	}
+	if !strings.Contains(got, "Unnumbered user request payload") {
+		t.Fatalf("expected user request body to survive, got %q", got)
+	}
+}
+
+func TestClipHandoffSummaryBytesTracksSameLineReopenedDetailsTag(t *testing.T) {
+	plain := strings.Repeat("Lead text ", 40) + "\n" +
+		"<details><summary>A</summary></details> <details>\n" +
+		"<summary>Nested inside reopened details</summary>\n" +
+		"Hidden body.\n</details>\n" +
+		strings.Repeat("Trailing text ", 40)
+
+	got := ClipHandoffSummaryBytes(plain, 200)
+	if want := ClipBytes(plain, 200); got != want {
+		t.Fatalf("same-line reopened <details> should still suppress nested <summary>:\ngot:  %q\nwant: %q", got, want)
+	}
+}
