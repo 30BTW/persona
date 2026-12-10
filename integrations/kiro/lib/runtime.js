@@ -317,10 +317,16 @@ export function createKiroRuntime({
     return s.content.items
   }
 
+  // Pages and pushes carry image placeholders; the original bytes come from
+  // session.item or session.image on demand.
+  const placeholder = (i) => i.image
+    ? { ...i, image: { mime: i.image.mime, data: '', lazy: true, size: Buffer.from(i.image.data, 'base64').length } }
+    : i
+
   async function items(params) {
     const s = await requireSession(params.session_id)
     const all = await content(s)
-    return page(all, params, { history: s.history, toSeq: all.length })
+    return page(all.map(placeholder), params, { history: s.history, toSeq: all.length })
   }
 
   async function item(params) {
@@ -345,7 +351,7 @@ export function createKiroRuntime({
     const toSeq = s.content.items.length
     s.rev++
     rt.append(s.id, {
-      items: s.content.items.slice(fromSeq).map(light), fromSeq, toSeq, history: s.history,
+      items: s.content.items.slice(fromSeq).map((i) => light(placeholder(i))), fromSeq, toSeq, history: s.history,
     })
     rt.sessionsChanged()
   }

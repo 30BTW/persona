@@ -1094,6 +1094,75 @@ test('a companion restart reloads the image item from the Kiro transcript', asyn
   const items = await read()
   const image = items.find((item) => item.role === 'user' && item.kind === 'image')
   assert.ok(image, 'the replayed transcript must keep the image item')
-  assert.deepEqual(image.image, { mime: 'image/png', data: 'AA==' })
+  assert.deepEqual(image.image, { mime: 'image/png', data: '', lazy: true, size: 1 })
+  assert.deepEqual(await call('session.image', { session_id, item_id: image.id }), { mime: 'image/png', data: 'AA==' })
   assert.equal(items.find((item) => item.role === 'user' && item.kind === 'text')?.text, 'remember this')
+})
+
+test('image items in pages and pushes are placeholders served by session.item and session.image', async (t) => {
+  const { node, cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  const session_id = session.session_id
+  const data = 'iVBORw0KGgo='
+  const read = async () => (await call('session.items', { session_id })).items
+  await call('session.watch', { session_id, since_seq: 0 })
+  await call('session.send', {
+    session_id, text: 'look at this',
+    images: [{ data, media_type: 'image/png' }],
+  })
+  await until('image reply', async () => (await read()).some((item) => item.text === 'images: 1 image/png'))
+  const pushed = node.all('session.items').flatMap((batch) => batch.items)
+    .filter((item) => item.role === 'user' && item.kind === 'image')
+  assert.ok(pushed.length > 0, 'the image push must be recorded')
+  const listed = (await read()).find((item) => item.role === 'user' && item.kind === 'image')
+  for (const image of [pushed[0], listed]) {
+    assert.equal(image.image.data, '')
+    assert.equal(image.image.lazy, true)
+    assert.equal(image.image.size, 8)
+    assert.equal(image.image.mime, 'image/png')
+  }
+  const full = await call('session.item', { session_id, item_id: listed.id })
+  assert.deepEqual(full.image, { mime: 'image/png', data })
+  assert.deepEqual(await call('session.image', { session_id, item_id: listed.id }), full.image)
+})
+
+test('an image turn Kiro saved before a worker disconnect is restored once with its client ID', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await call('session.send', {
+    session_id, text: 'saved disconnect', client_msg_id: 'saved-image-turn',
+    images: [{ data: 'AA==', media_type: 'image/png' }],
+  })
+  await until('crash notice', async () => (await read()).at(-1)?.kind === 'notice')
+  await call('session.send', { session_id, text: 'continue image' })
+  await until('reply after image reload', async () => (await read()).at(-1)?.text === 'echo: continue image')
+  const items = await read()
+  const inputs = items.filter((item) => item.role === 'user' && item.kind === 'text')
+  const images = items.filter((item) => item.role === 'user' && item.kind === 'image')
+  assert.deepEqual(inputs.map((item) => item.text), ['saved disconnect', 'continue image'])
+  assert.equal(images.length, 1)
+  assert.equal(inputs[0].client_msg_id, 'saved-image-turn')
+})
+
+test('an image turn lost before Kiro saved it is kept once after reload', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd, prompt: 'save first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('saved reply', async () => (await read()).at(-1)?.text === 'echo: save first')
+  await call('session.send', {
+    session_id, text: 'disconnect', client_msg_id: 'lost-image-turn',
+    images: [{ data: 'AA==', media_type: 'image/png' }],
+  })
+  await until('crash notice', async () => (await read()).at(-1)?.kind === 'notice')
+  await call('session.send', { session_id, text: 'after lost image' })
+  await until('reply after lost image', async () => (await read()).at(-1)?.text === 'echo: after lost image')
+  const items = await read()
+  const inputs = items.filter((item) => item.role === 'user' && item.kind === 'text')
+  const images = items.filter((item) => item.role === 'user' && item.kind === 'image')
+  assert.deepEqual(inputs.map((item) => item.text), ['save first', 'disconnect', 'after lost image'])
+  assert.equal(images.length, 1)
+  assert.equal(images[0].client_msg_id, 'lost-image-turn')
 })

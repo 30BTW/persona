@@ -43,7 +43,8 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 
 ## Limits
 
-- Supports text and image input.
+- Supports text and image input. Pages and pushes carry image placeholders; clients fetch the original
+  bytes with `session.image` when they need them.
 - A Kiro session has one writer at a time. If another `kiro-cli` process still holds the session (for example a
   chat left open in a terminal), Kiro refuses `session/load`; close that terminal session and then reopen the
   conversation in Persona.
