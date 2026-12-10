@@ -556,6 +556,11 @@ func sessionTurnErrorCode(c proto.Session) string {
 	if code == "" && runtimeStepDesync(c) {
 		return proto.TurnErrorRuntimeStepDesync
 	}
+	// Preserve the runtime's own upstream_invalid_argument over whatever the words of a 400 suggest: the runtime saw
+	// no cause in the service's answer (turn_error_desync.go).
+	if upstreamInvalidArgument(c) {
+		return proto.TurnErrorUpstreamInvalidArgument
+	}
 	// Preserve structured capacity_unavailable (#26409), including on a 503 whose words also
 	// matched model_route, while keeping auth, sign-in, 429 and tool-search codes ahead of it.
 	if c.TurnErrorCode == proto.TurnErrorCapacityUnavailable &&

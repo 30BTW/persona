@@ -30,6 +30,8 @@
   "upstream_unavailable_stopped": "Model service unavailable, stopped: {error}",
   "runtime_step_desync_retrying": "The agent runtime cancelled its own tool steps, continuing once",
   "runtime_step_desync_stopped": "The agent runtime cancelled its own tool steps again, stopped: {error}",
+  "upstream_invalid_argument_stopped": "The model service refused the request, stopped: {error}",
+  "upstream_invalid_argument_ask": "The model service refused the last request with a generic error before any planned tool call ran: {error}. Switch the model or retry in the chat.",
   "upstream_unavailable_streak_retrying": "Model service unavailable ({n} failed turns in a row, retrying): {error}",
   "upstream_unavailable_streak_stopped": "Model service unavailable ({n} failed turns in a row, stopped): {error}",
   "model_error": "Model service error: {error}",

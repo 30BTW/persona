@@ -606,6 +606,14 @@ const (
 	// and the error follows the turn's last input, with TurnErrorKind transient: the cancelled steps never ran, so the
 	// manager continues the conversation once per input (docs/assistant/agent-work.md "Runtime step desync").
 	TurnErrorRuntimeStepDesync = "runtime_step_desync"
+	// TurnErrorUpstreamInvalidArgument: the model service answered the turn with its bare generic HTTP 400 ("Request
+	// contains an invalid argument." and nothing naming a cause: no reason, no field violation, no other words), after
+	// which none of the turn's planned tool calls ran. The runtime sets it with TurnErrorKind transient: it is nothing
+	// the user set up wrong, and the same conversation usually goes on when asked again. The code wins over the
+	// permanent words of a 400; readiness ignores it and it never selects a backup launcher. No tier continues it by
+	// itself: the turn stops and the apps offer switching the model and retrying (docs/assistant/agent-work.md
+	// "Upstream invalid argument").
+	TurnErrorUpstreamInvalidArgument = "upstream_invalid_argument"
 )
 
 // Codes a call refuses with when the assistant's conversation cannot start on a machine (docs/assistant/onboarding.md 4.6, 5.2):

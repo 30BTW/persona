@@ -8,16 +8,21 @@ const VERIFICATION_REQUIRED_TEXT_RE = /^(?:⚠\uFE0F?\s*)?Verification Required\
 const CANCELLED_STATUSES = ["CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"] as const;
 const AUTH_REQUIRED_RE = /\bauth(?:entication)?[ _-]required\b/i;
 const CAPACITY_UNAVAILABLE_RE = /\b(?:no capacity(?:\s+available)?|at capacity|capacity\s+(?:is\s+)?(?:temporarily\s+)?unavailable)\b/i;
+// The model service's bare HTTP 400: its whole generic message and nothing that names a cause (no ErrorInfo reason, no
+// BadRequest field violation, no other words). Seen ending a turn that planned tool calls none of which ran; the same
+// conversation usually goes on when asked again, so it is not the user's to fix like a 400 that names its cause.
+const BARE_INVALID_ARGUMENT_RE = /^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.?$/;
 
 export interface TurnErrorInfo {
   turn_error: string;
   turn_error_kind?: "usage_limit" | "transient" | "user";
-  turn_error_code?: "rate_limited" | "runtime_step_desync" | "capacity_unavailable";
+  turn_error_code?: "rate_limited" | "runtime_step_desync" | "capacity_unavailable" | "upstream_invalid_argument";
   turn_error_resets_at?: string;
 }
 
 export interface ErrorDetailEntry {
   reason?: unknown;
+  fieldViolations?: unknown;
   metadata?: {
     quotaResetTimeStamp?: unknown;
   };
@@ -84,11 +89,33 @@ function isInterruptedErrorStep(step: { type?: unknown; error?: unknown; content
   return step?.type === "ERROR_MESSAGE" && isInterruptedErrorText(step.error || step.content);
 }
 
+// bareInvalidArgument: the words are the service's generic 400 and nothing more. Any detail that names a cause (a
+// reason, a field violation, an entry that is not an object), or a provider message other than the generic one, keeps
+// the error the user's to fix.
+function bareInvalidArgument(text: string, details: readonly ErrorDetailEntry[], providerMessage?: unknown): boolean {
+  if (!BARE_INVALID_ARGUMENT_RE.test(text.trim())) return false;
+  if (providerMessage !== undefined && !(typeof providerMessage === "string" && BARE_INVALID_ARGUMENT_RE.test(providerMessage.trim()))) {
+    return false;
+  }
+  return details.every(
+    (entry) =>
+      isObjectRecord(entry) &&
+      !(typeof entry.reason === "string" && entry.reason) &&
+      (Array.isArray(entry.fieldViolations) ? entry.fieldViolations.length === 0 : entry.fieldViolations == null),
+  );
+}
+
 function applyHttpErrorClassification(
   out: TurnErrorInfo,
   errorCode: number,
   details: readonly ErrorDetailEntry[] = [],
+  providerMessage?: unknown,
 ): void {
+  if (errorCode === 400 && !out.turn_error_kind && !out.turn_error_code && bareInvalidArgument(out.turn_error, details, providerMessage)) {
+    out.turn_error_kind = "transient";
+    out.turn_error_code = "upstream_invalid_argument";
+    return;
+  }
   if (errorCode === 429) {
     out.turn_error_code = "rate_limited";
   }
@@ -151,7 +178,12 @@ function nativeErrorStep(
   } else if (VERIFICATION_REQUIRED_TEXT_RE.test(turnError.turn_error)) {
     turnError.turn_error_kind = "user";
   }
-  applyHttpErrorClassification(turnError, Number(err.errorCode), detailEntries);
+  applyHttpErrorClassification(turnError, Number(err.errorCode), detailEntries, errorContainer?.message);
+  // Name the planned tool steps the runtime cancelled after the refusal, only when the caller vouches for them as it
+  // does for a desync (the turn's own steps, not a cancel by the user or the companion).
+  if (recoverOpts?.recover && recoverOpts.tools?.length && turnError.turn_error_code === "upstream_invalid_argument") {
+    turnError.turn_error += ` (not run: ${recoverOpts.tools.join(", ")})`;
+  }
   if (recoverOpts?.recover && STEP_DESYNC_RE.test(turnError.turn_error)) {
     if (recoverOpts.tools?.length && /CANCELL?ED$/.test(turnError.turn_error)) {
       turnError.turn_error += ` (not run: ${recoverOpts.tools.join(", ")})`;

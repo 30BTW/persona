@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -333,8 +334,8 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		e.Retries++
 		text, kind = continueText, "continued"
 		if runtimeStepDesync(c) {
-			text = prompts.RenderRuntimeStepDesyncContinue(answerLanguage(s.hello(ctx).Locale), desyncTools(c.TurnError),
-				desyncCollision(c.TurnError))
+			text = prompts.RenderRuntimeStepDesyncContinue(answerLanguage(s.hello(ctx).Locale),
+				turnrecovery.DesyncTools(c.TurnError), turnrecovery.DesyncCollision(c.TurnError))
 		}
 		s.logf("work %s/%s: auto-continue: sending %q after a transient model error (attempt %d)", k[0], short(k[1]), text,
 			e.Retries)

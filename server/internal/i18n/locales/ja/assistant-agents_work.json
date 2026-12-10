@@ -30,6 +30,8 @@
   "upstream_unavailable_stopped": "モデルサービスが利用できません（停止中）：{error}",
   "runtime_step_desync_retrying": "エージェントのランタイムが自身のツール手順を取り消しました。1 回だけ自動で続行します",
   "runtime_step_desync_stopped": "エージェントのランタイムが再び自身のツール手順を取り消しました（停止中）：{error}",
+  "upstream_invalid_argument_stopped": "モデルサービスがリクエストを拒否したため停止しました：{error}",
+  "upstream_invalid_argument_ask": "モデルサービスが前のリクエストを汎用エラーで拒否し、予定していたツール呼び出しはまだ実行されていません：{error}。チャットでモデルを切り替えるか、再試行してください。",
   "upstream_unavailable_streak_retrying": "モデルサービスが利用できません（{n}回連続で失敗、再試行中）：{error}",
   "upstream_unavailable_streak_stopped": "モデルサービスが利用できません（{n}回連続で失敗、停止中）：{error}",
   "model_error": "モデルサービスのエラー：{error}",

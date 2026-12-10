@@ -711,8 +711,9 @@ func sessionResumableAfterOutage(c proto.Session) bool {
 	if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 {
 		return false
 	}
-	if c.TurnError != "" && c.TurnErrorKind != proto.TurnErrorTransient && !proto.SilentTurnKind(c.TurnErrorKind) {
-		return false
+	if c.TurnError != "" && (c.TurnErrorKind != proto.TurnErrorTransient || upstreamInvalidArgument(c)) &&
+		!proto.SilentTurnKind(c.TurnErrorKind) {
+		return false // a bare 400 is transient, but no automatic wake continues it (turn_error_desync.go)
 	}
 	return true
 }

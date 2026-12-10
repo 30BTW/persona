@@ -227,6 +227,22 @@ func TestReadinessModelErrorNamesLauncher(t *testing.T) {
 	}
 }
 
+// The service refused one turn with its bare 400 (upstream_invalid_argument), or the runtime cancelled its own steps:
+// nothing about the model's setup, even though the words say 400. The same words without the runtime's code stay as before.
+func TestReadinessIgnoresRuntimeVouchedTurnErrors(t *testing.T) {
+	const bare = "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)"
+	for _, tc := range []struct{ code, text string }{
+		{proto.TurnErrorUpstreamInvalidArgument, bare},
+		{proto.TurnErrorRuntimeStepDesync, "agent executor error: expected pending tool step at index 7, got status CORTEX_STEP_STATUS_CANCELED"},
+	} {
+		_, s, _ := readyMachineRD1(t, proto.Session{SessionID: "m1", State: proto.StateIdle, TurnError: tc.text,
+			TurnErrorKind: proto.TurnErrorTransient, TurnErrorCode: tc.code, UpdatedAt: time.Now()})
+		if m := readinessStepRD1(t, getReadinessRD1(t, s, "", "en"), StepModel); m.State == StepProblem || m.Code != "model_unverified" {
+			t.Fatalf("%s: model step = %+v, want it unverified, not a problem", tc.code, m)
+		}
+	}
+}
+
 // An answer in the main conversation: all ready, and the first message stays done after a later failure.
 func TestReadinessAnswered(t *testing.T) {
 	f, s, _ := readyMachineRD1(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "你好，我是 Persona。",

@@ -307,6 +307,7 @@ export function useAssistantTurnFix(session: Session | undefined, on: boolean): 
   if (!fix || !session || fix.action !== "pick_model") return fix;
   const { machine_id: mid, session_id: sid } = session;
   fix.onPickModel = () => requestModelPicker(assistantPickerKey(mid, sid));
+  if (fix.retry) return fix; // a refusal that may pass (upstream_invalid_argument): Switch model and Retry, nothing to undo
   if (kept) {
     // the four dimensions' last working setup (#17368); the hub says when it keeps none
     fix.restore = {

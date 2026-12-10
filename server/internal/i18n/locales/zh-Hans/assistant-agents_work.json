@@ -30,6 +30,8 @@
   "upstream_unavailable_stopped": "上游模型服务暂不可用（已停下）：{error}",
   "runtime_step_desync_retrying": "Agent 运行时取消了自己的工具步骤，自动续一次",
   "runtime_step_desync_stopped": "Agent 运行时又取消了自己的工具步骤，已停下：{error}",
+  "upstream_invalid_argument_stopped": "模型服务拒绝了这次请求，已停下：{error}",
+  "upstream_invalid_argument_ask": "模型服务以通用错误拒绝了上一个请求，计划中的工具调用尚未执行：{error}。可以在对话里换个模型或重试。",
   "upstream_unavailable_streak_retrying": "上游模型服务持续不可用（连续 {n} 轮失败，仍在重试）：{error}",
   "upstream_unavailable_streak_stopped": "上游模型服务持续不可用（连续 {n} 轮失败，已停下）：{error}",
   "model_error": "模型服务出错：{error}",

@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -807,6 +808,11 @@ func sessionTurnErrorCodeRD1(c proto.Session) string {
 	// Preserve the runtime's own runtime_step_desync (#18239): its words match no other code.
 	if code == "" && runtimeStepDesyncRD1(c) {
 		return proto.TurnErrorRuntimeStepDesync
+	}
+	// turn_error_desync.go's upstreamInvalidArgument: the runtime's bare 400 keeps its code over a 400's words.
+	if c.TurnErrorCode == proto.TurnErrorUpstreamInvalidArgument && c.TurnErrorKind == proto.TurnErrorTransient &&
+		turnrecovery.InvalidArgumentWords(c.TurnError) {
+		return proto.TurnErrorUpstreamInvalidArgument
 	}
 	// Preserve structured capacity_unavailable (#26409), including on a 503 whose words also
 	// matched model_route, while keeping auth, sign-in, 429 and tool-search codes ahead of it.

@@ -588,10 +588,12 @@ func (c *Component) readinessModel(ctx context.Context, lang i18n.Lang, d assist
 	}
 	if newest != nil {
 		code := newest.code
-		if code == proto.TurnErrorRuntimeStepDesync {
-			code = "" // the runtime cancelled its own tool steps: nothing about the model's setup (#18239)
+		if code == proto.TurnErrorRuntimeStepDesync || code == proto.TurnErrorUpstreamInvalidArgument {
+			// The runtime cancelled its own tool steps (#18239), or the service refused one request with its bare 400:
+			// nothing about the model's setup. A 400's words say nothing more about it either.
+			code = ""
 		}
-		if code == "" {
+		if code == "" && newest.code != proto.TurnErrorUpstreamInvalidArgument {
 			code = c.host.TurnErrorCode(newest.text)
 		}
 		if code != "" {

@@ -25,5 +25,8 @@
   "turn_model_route": "Model not connected: this model isn't available",
   "turn_model_route_detail": "The model name is wrong or the model isn't available now. Try another one.",
   "turn_tool_search_unsupported": "Model not connected: this gateway can't load tools on demand",
-  "turn_tool_search_unsupported_detail": "Try again."
+  "turn_tool_search_unsupported_detail": "Try again.",
+  "turn_upstream_invalid_argument": "The model service refused this request",
+  "turn_upstream_invalid_argument_detail": "Nothing in your setup is wrong, and the planned steps haven't run. Switch to another model or try again.",
+  "turn_upstream_invalid_argument_switch": "Switch model"
 }

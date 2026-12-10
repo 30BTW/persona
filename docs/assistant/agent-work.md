@@ -251,6 +251,7 @@ Apply in order; on a match, do not call the model:
    - A subscription's usage limit (`usage_limit`) → an `external` wait for its reset, or a card when the reset is not known ("Usage limits" below); never `transient`;
    - Transient (408, 429, 500, 502, 503, 504, 529, `overloaded`, `Connection error`, `Connection lost mid-response`, `timed out`, `socket hang up`, `ECONNRESET`, `ECONNREFUSED`, `fetch failed`, `no eligible upstream`, `upstream`) → `transient`, subject to the automatic continuation policy below;
    - Other errors (`Failed to authenticate`, `OAuth token has expired`, `Invalid API key`, `Not logged in · Please run /login`—Claude Code's synthetic reply when not logged in—400 / 401 / 403 / 413, `invalid_request_error`, a prompt or context too long, selected model unavailable, `Request was aborted` after a user interrupt) → `blocked · user`, with a card "The model service needs your attention: <original text>" and options "Fixed, continue" / "Leave it for now". These words win when an error also has transient ones (`transientError`).
+   - The model service's bare generic 400 its runtime vouches for (`upstream_invalid_argument`) → `blocked · user` in every tier, with its own card ("Upstream invalid argument" below); never `transient`.
 
    **Codex error types** (`transcript/codex_error.go`; `server_overloaded` in rollout and `serverOverloaded` in app-server mean the same thing):
 
@@ -455,7 +456,7 @@ later without sending.
   another kind do not use up the one continue.
 - Two agy processes running one conversation give two more variants: `expected pending tool step at index N, got status
   CORTEX_STEP_STATUS_DONE` (the other executor already ran the step) and `expected tool step at index N, got
-  CORTEX_STEP_TYPE_PLANNER_RESPONSE` (a planner response took its place). The companion and `desyncError` match every
+  CORTEX_STEP_TYPE_PLANNER_RESPONSE` (a planner response took its place). The companion and `turnrecovery.DesyncWords` match every
   `expected (pending )?tool step at index N, got status CORTEX_STEP_STATUS_* | got CORTEX_STEP_TYPE_*` under the same conditions,
   but only the cancelled variant names tools as not run: a step marked cancelled by one executor may have run in the other. For
   the other variants the continuation says some steps may have run twice or out of order and asks the Agent to check the actual
@@ -463,6 +464,29 @@ later without sending.
 - Starting a fresh `agy acp` is what revives a running conversation (agy 1.5.19 resumes conversations it reads as interrupted by a
   server restart). Besides deferring `agy models` refreshes while a turn runs, the companion never cold-starts a worker just to
   read quota while any conversation is natively running or a turn is busy; it reads quota from a live worker or waits.
+
+### Upstream invalid argument
+
+- The model service can answer a turn that planned tool calls with its bare generic HTTP 400: `INVALID_ARGUMENT (code 400):
+  Request contains an invalid argument.`, a provider error of `{"code": 400, "message": "Request contains an invalid
+  argument.", "status": "INVALID_ARGUMENT"}` with no `details` (no `ErrorInfo` reason, no `BadRequest` field violation). None
+  of the planned calls ran, and the same conversation usually goes on when asked again. The companion published every 4xx
+  as `turn_error_kind: "user"` (#11742) and the word `400` is permanent for `modelretry.Permanent`, so the card read as a
+  setup problem to fix and readiness could blame the model's setup.
+- The Antigravity companion (`integrations/antigravity/src/errors.ts`) marks only that bare shape `turn_error_kind:
+  "transient"` with `turn_error_code: "upstream_invalid_argument"`, on HTTP 400 alone: no reason, no field violation, a
+  provider message that is the generic one, and no other words. A reason or field violation (such as `INVALID_MEDIA`), a
+  provider message that says more, other words (a context or token limit, a picture, a sign-in, a cancel), another status,
+  a quota refusal and Verification Required all keep their classification. When it vouches for the turn as it does for a
+  desync, it appends the tool steps cancelled after the refusal: `(not run: name, name)`.
+- The hub (`upstreamInvalidArgument`, words in `assistant/turnrecovery`) keeps the structured code ahead of the text classes
+  and `modelretry.Permanent`; the same words without the code stay as before. Readiness ignores it, and it never selects a
+  backup launcher (`assistant.limit_fallbacks`): a handoff carries only a summary, so a call that already ran could run again.
+- No tier continues it by itself: `turnErrorTransient` is false for it, the triage stops on a `blocked · user` card
+  (`upstream_invalid_argument_stopped`, `upstream_invalid_argument_ask`) in guided, model_led and autonomous alike, and a
+  node outage does not wake it. Persona chats on the web show the code as its own card with "Switch model" (the chat's own
+  model panel) beside Retry, never model_route's "Fix it". An older client does not know the code and shows its generic
+  model-error card.
 
 ### Placeholder-only turns of a supervised task (#18675)
 
