@@ -361,6 +361,27 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 	return s.finishDeletedConversation(ctx, machine, id)
 }
 
+// finishDeletedConversation is what a deletion takes along once its tombstone is committed: the conversation's chat
+// search index entries, the owner's queued lines, its tags and direction filing. A retry finishes it too.
+func (s *Service) finishDeletedConversation(ctx context.Context, machine, id string) error {
+	s.clearConversationOriginDevice(id)
+	s.logicalChanged()
+	s.historyWake()
+	if err := errors.Join(s.searchIndex().Drop(ctx, machine, id), s.ownerWords().DropConversation(ctx, machine, id)); err != nil {
+		return err
+	}
+	// A deleted conversation takes its user-defined tags and direction filing with it; a missing record is fine.
+	if err := s.dropConversationTags(ctx, id); err != nil {
+		return err
+	}
+	if err := s.dropDirectionSession(ctx, machine, id); err != nil {
+		return err
+	}
+	s.sessionsChanged(machine)
+	s.publish(ctx)
+	return nil
+}
+
 // A pin racing with deletion must either protect this chat or see its tombstone.
 func (s *Service) commitConversationDeletion(ctx context.Context, row deletedConversation) error {
 	s.prefs.change.Lock()

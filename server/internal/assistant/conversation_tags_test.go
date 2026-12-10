@@ -120,7 +120,7 @@ func TestConversationTagsRouteGuards(t *testing.T) {
 	}
 }
 
-// Deleting a conversation takes its tag record with it (search_deleted.go's finishDeletedConversation).
+// Deleting a conversation takes its tag record with it (conversation_delete.go's finishDeletedConversation).
 func TestConversationTagsDeletedWithConversation(t *testing.T) {
 	ctx := context.Background()
 	ft := tagsFleet(t)

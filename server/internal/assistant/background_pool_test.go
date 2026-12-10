@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
+	"github.com/nwverse/persona/server/internal/assistant/searchindex"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type poolSearchStore struct {
-	searchStore
+	searchindex.IndexStore
 	roles *pooltest.Roles
 }
 
@@ -22,37 +23,36 @@ func (s poolSearchStore) SearchReset(ctx context.Context) (int64, error) {
 	if err := s.roles.Record(ctx, "SearchReset"); err != nil {
 		return 0, err
 	}
-	return s.searchStore.SearchReset(ctx)
+	return s.IndexStore.SearchReset(ctx)
 }
 
 func (s poolSearchStore) SearchCursors(ctx context.Context) ([]db.SearchCursorRow, error) {
 	if err := s.roles.Record(ctx, "SearchCursors"); err != nil {
 		return nil, err
 	}
-	return s.searchStore.SearchCursors(ctx)
+	return s.IndexStore.SearchCursors(ctx)
 }
 
 func (s poolSearchStore) PutSearchItems(ctx context.Context, machine, session, history string, after int, rows []db.SearchItemRow, reset bool) error {
 	if err := s.roles.Record(ctx, "PutSearchItems"); err != nil {
 		return err
 	}
-	return s.searchStore.PutSearchItems(ctx, machine, session, history, after, rows, reset)
+	return s.IndexStore.PutSearchItems(ctx, machine, session, history, after, rows, reset)
 }
 
 func (s poolSearchStore) SearchAssistantItems(ctx context.Context, machines, sessions, words []string, per int) ([]db.SearchHitRow, error) {
 	if err := s.roles.Record(ctx, "SearchAssistantItems"); err != nil {
 		return nil, err
 	}
-	return s.searchStore.SearchAssistantItems(ctx, machines, sessions, words, per)
+	return s.IndexStore.SearchAssistantItems(ctx, machines, sessions, words, per)
 }
 
-func backgroundSearchService(t *testing.T, st Store, index searchStore) *Service {
+func backgroundSearchService(t *testing.T, st Store, index searchindex.IndexStore) *Service {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "chat", Assistant: true, Rev: 1, Status: proto.StatusIdle, UpdatedAt: time.Now()})
 	s := newServiceOn(t, f, st)
-	s.search.store = index
-	s.search.fetch = (&chatFeed{items: map[string][]proto.Item{"chat": {msg(1, "user", "hello background pool")}}}).fetch
+	s.searchIndex().UseIndexFakes((&chatFeed{items: map[string][]proto.Item{"chat": {msg(1, "user", "hello background pool")}}}).fetch, index)
 	return s
 }
 
@@ -61,14 +61,14 @@ func TestSearchLoopUsesBackgroundPoolWhenForegroundSaturated(t *testing.T) {
 		store := newMemSearch()
 		roles := pooltest.NewRoles()
 		s := backgroundSearchService(t, nil, poolSearchStore{store, roles})
-		pooltest.StartLoop(t, s.searchLoop)
+		pooltest.StartLoop(t, s.searchIndex().Loop)
 		waitFor(t, "background index write", func() bool {
 			rows, err := store.SearchCursors(t.Context())
 			return err == nil && len(rows) == 1
 		})
 		roles.Require(t, db.PoolBackground, "SearchReset", "SearchCursors", "PutSearchItems")
 		roles.AllowForeground()
-		if ans := s.searchChats(db.WithRole(t.Context(), db.PoolForeground), "hello", searchLimit); len(ans.Results) != 1 {
+		if ans := s.searchIndex().AnswerQuery(db.WithRole(t.Context(), db.PoolForeground), "hello"); len(ans.Results) != 1 {
 			t.Fatalf("foreground search results = %+v", ans.Results)
 		}
 		roles.Require(t, db.PoolForeground, "SearchAssistantItems")
@@ -79,7 +79,7 @@ func TestSearchLoopUsesBackgroundPoolWhenForegroundSaturated(t *testing.T) {
 		s := backgroundSearchService(t, database, database)
 		s.logical.index.SetReadTimeout(50 * time.Millisecond) // the sweep's logical index read waits out the held foreground pool, 2 s
 		pooltest.HoldForeground(t, database)
-		pooltest.StartLoop(t, s.searchLoop)
+		pooltest.StartLoop(t, s.searchIndex().Loop)
 		waitFor(t, "committed background index entry", func() bool {
 			hits, err := database.SearchAssistantItems(db.Background(t.Context()), []string{"server"}, []string{"chat"}, []string{"hello"}, 5)
 			return err == nil && len(hits) == 1

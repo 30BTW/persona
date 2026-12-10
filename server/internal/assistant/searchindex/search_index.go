@@ -1,4 +1,4 @@
-package assistant
+package searchindex
 
 import (
 	"context"
@@ -9,12 +9,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The chat search index (#6282, docs/design/proposals/assistant-search.md "Keeping it current"): every assistant
-// conversation's messages (searchConversations), read after each one's cursor into db.SearchItemRow. A sweep reads the
+// conversation's messages (Conversations), read after each one's cursor into db.SearchItemRow. A sweep reads the
 // ones whose rev moved (a working one at most every searchWorkingEvery, new ones newest first); a rewritten transcript
 // is read from the start, a failed read waits searchRetryAfter, one gone for searchGoneAfter leaves, a reset rereads.
 
@@ -41,8 +42,10 @@ const (
 	searchCallTimeout  = 30 * time.Second
 )
 
+// searchKey is one conversation, by its computer and its id.
 type searchKey struct{ machine, session string }
 
+// searchCursor is how far the index has read a conversation: its history and the last seq read.
 type searchCursor struct {
 	history  string
 	afterSeq int
@@ -61,11 +64,11 @@ type searchIndex struct {
 	loaded  bool
 	reset   int64 // the resets' count its cursors are from (db.SearchReset)
 	cursors map[searchKey]searchCursor
-	readRev map[searchKey]int64                           // each conversation's searchVersion when it was last read through
-	readAt  map[searchKey]time.Time                       // when it was last read
-	retry   map[searchKey]time.Time                       // a failed read waits until then
-	gone    map[searchKey]time.Time                       // since when it has been missing from the list
-	book    conversationhistory.Book[deletedConversation] // the manager's own past the live list's week (#25046)
+	readRev map[searchKey]int64                // each conversation's searchVersion when it was last read through
+	readAt  map[searchKey]time.Time            // when it was last read
+	retry   map[searchKey]time.Time            // a failed read waits until then
+	gone    map[searchKey]time.Time            // since when it has been missing from the list
+	book    conversationhistory.Book[struct{}] // the manager's own past the live list's week (#25046)
 	wake    chan struct{}
 	// For tests: the page reader and the store, instead of the node and the database.
 	fetch func(ctx context.Context, machine, session string, afterSeq int) (searchPage, error)
@@ -83,41 +86,41 @@ func (x *searchIndex) init() {
 }
 
 // searchDB is the index's store, nil when there is none.
-func (s *Service) searchDB() searchStore {
-	if s.search.store != nil {
-		return s.search.store
+func (c *Component) searchDB() searchStore {
+	if c.search.store != nil {
+		return c.search.store
 	}
-	if s.todoDB() == nil {
+	if !c.host.StoreDurable() {
 		return nil
 	}
-	st, _ := s.store().(searchStore)
+	st, _ := c.host.Store().(searchStore)
 	return st
 }
 
-// searchWake asks for a sweep (the nodes' session lists changed); it never blocks.
-func (s *Service) searchWake() {
-	s.search.mu.Lock()
-	s.search.init()
-	wake := s.search.wake
-	s.search.mu.Unlock()
+// Wake asks for a sweep (the nodes' session lists changed); it never blocks.
+func (c *Component) Wake() {
+	c.search.mu.Lock()
+	c.search.init()
+	wake := c.search.wake
+	c.search.mu.Unlock()
 	select {
 	case wake <- struct{}{}:
 	default:
 	}
 }
 
-// searchLoop keeps the index current until ctx ends.
-func (s *Service) searchLoop(ctx context.Context) {
+// Loop keeps the index current until ctx ends.
+func (c *Component) Loop(ctx context.Context) {
 	ctx = db.Background(ctx)
-	if s.searchDB() == nil {
+	if c.searchDB() == nil {
 		return
 	}
-	s.search.mu.Lock()
-	s.search.init()
-	wake := s.search.wake
-	s.search.mu.Unlock()
+	c.search.mu.Lock()
+	c.search.init()
+	wake := c.search.wake
+	c.search.mu.Unlock()
 	for {
-		next := s.searchSweep(ctx)
+		next := c.searchSweep(ctx)
 		t := time.NewTimer(min(next, searchIdle))
 		select {
 		case <-ctx.Done():
@@ -138,16 +141,16 @@ func (s *Service) searchLoop(ctx context.Context) {
 // searchLoad reads the cursors once, and after that the resets' count at each sweep: when the index was reset under
 // it, it lets go of what it holds and reads every conversation again from the start. False while the database cannot
 // be read.
-func (s *Service) searchLoad(ctx context.Context, st searchStore) bool {
+func (c *Component) searchLoad(ctx context.Context, st searchStore) bool {
 	// The count before the cursors: a reset between the two is seen at the next sweep.
 	reset, err := st.SearchReset(ctx)
 	if err != nil {
-		s.logf("assistant: search index: read the resets: %v", err)
+		c.host.Logf("assistant: search index: read the resets: %v", err)
 		return false
 	}
-	s.search.mu.Lock()
-	loaded, was := s.search.loaded, s.search.reset
-	s.search.mu.Unlock()
+	c.search.mu.Lock()
+	loaded, was := c.search.loaded, c.search.reset
+	c.search.mu.Unlock()
 	if loaded && reset == was {
 		return true
 	}
@@ -155,50 +158,50 @@ func (s *Service) searchLoad(ctx context.Context, st searchStore) bool {
 		// What it wrote since the reset went on from cursors from before it: that goes too, or those conversations
 		// would keep a cursor past messages the index no longer has.
 		if err := st.PurgeSearch(ctx); err != nil {
-			s.logf("assistant: search index: empty it after a reset: %v", err)
+			c.host.Logf("assistant: search index: empty it after a reset: %v", err)
 			return false
 		}
-		s.logf("assistant: search index: emptied (search-reindex): reading every conversation again")
+		c.host.Logf("assistant: search index: emptied (search-reindex): reading every conversation again")
 	}
 	rows, err := st.SearchCursors(ctx) // none after a reset
 	if err != nil {
-		s.logf("assistant: search index: read cursors: %v", err)
+		c.host.Logf("assistant: search index: read cursors: %v", err)
 		return false
 	}
 	for _, r := range rows {
-		_, deleted, err := s.deletedConversation(ctx, r.MachineID, r.SessionID)
+		deleted, err := c.host.ConversationDeleted(ctx, r.MachineID, r.SessionID)
 		if err != nil {
 			return false
 		}
 		if deleted {
-			if err := s.dropSearchIndex(ctx, st, r.MachineID, r.SessionID); err != nil {
+			if err := c.dropSearchIndex(ctx, st, r.MachineID, r.SessionID); err != nil {
 				return false
 			}
 		}
 	}
-	s.conversationWrites.RLock()
-	defer s.conversationWrites.RUnlock()
-	s.search.mu.Lock()
-	defer s.search.mu.Unlock()
-	s.search.cursors, s.search.readRev, s.search.readAt, s.search.retry, s.search.gone = nil, nil, nil, nil, nil
-	s.search.init()
+	c.host.DeletionFence().Lock()
+	defer c.host.DeletionFence().Unlock()
+	c.search.mu.Lock()
+	defer c.search.mu.Unlock()
+	c.search.cursors, c.search.readRev, c.search.readAt, c.search.retry, c.search.gone = nil, nil, nil, nil, nil
+	c.search.init()
 	for _, r := range rows {
-		if s.conversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
+		if c.host.ConversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
 			continue
 		}
-		s.search.cursors[searchKey{r.MachineID, r.SessionID}] = searchCursor{history: r.History, afterSeq: r.AfterSeq}
+		c.search.cursors[searchKey{r.MachineID, r.SessionID}] = searchCursor{history: r.History, afterSeq: r.AfterSeq}
 	}
-	s.search.loaded, s.search.reset = true, reset
+	c.search.loaded, c.search.reset = true, reset
 	return true
 }
 
 // searchSweep reads the conversations that changed and says how soon to look again.
-func (s *Service) searchSweep(ctx context.Context) time.Duration {
+func (s *Component) searchSweep(ctx context.Context) time.Duration {
 	st := s.searchDB()
 	if st == nil || !s.searchLoad(ctx, st) {
 		return searchRetryAfter
 	}
-	list, _ := s.searchConversations(ctx)
+	list, _ := s.Conversations(ctx)
 	now := time.Now()
 	type due struct {
 		c      proto.Session
@@ -266,7 +269,7 @@ func (s *Service) searchSweep(ctx context.Context) time.Duration {
 
 	for _, k := range drop {
 		if err := s.dropSearchIndex(ctx, st, k.machine, k.session); err != nil {
-			s.logf("assistant: search index: drop a conversation: %v", err)
+			s.host.Logf("assistant: search index: drop a conversation: %v", err)
 			continue
 		}
 	}
@@ -283,9 +286,9 @@ func (s *Service) searchSweep(ctx context.Context) time.Duration {
 		}
 		k := searchKey{d.c.MachineID, d.c.SessionID}
 		cur, done, err := s.searchRead(ctx, st, d.c, d.cur, d.backup)
-		s.conversationWrites.RLock()
-		if s.conversationAvailable(ctx, k.machine, k.session) != nil {
-			s.conversationWrites.RUnlock()
+		s.host.DeletionFence().Lock()
+		if s.host.ConversationAvailable(ctx, k.machine, k.session) != nil {
+			s.host.DeletionFence().Unlock()
 			continue
 		}
 		s.search.mu.Lock()
@@ -296,7 +299,7 @@ func (s *Service) searchSweep(ctx context.Context) time.Duration {
 			s.search.cursors[k], s.search.readRev[k] = cur, searchVersion(d.c)
 		} else if err != nil {
 			s.search.retry[k] = time.Now().Add(searchRetryAfter)
-			s.logf("assistant: search index: read a conversation on %s: %v", d.c.MachineID, err)
+			s.host.Logf("assistant: search index: read a conversation on %s: %v", d.c.MachineID, err)
 		} else {
 			delete(s.search.retry, k)
 			s.search.readAt[k] = time.Now()
@@ -305,7 +308,7 @@ func (s *Service) searchSweep(ctx context.Context) time.Duration {
 			}
 		}
 		s.search.mu.Unlock()
-		s.conversationWrites.RUnlock()
+		s.host.DeletionFence().Unlock()
 		if err == nil && !done {
 			next = 0 // more to read: come back at once
 		}
@@ -314,41 +317,32 @@ func (s *Service) searchSweep(ctx context.Context) time.Duration {
 }
 
 // deletedSearchKeys resolves which snapshot cursor keys appear in the cached
-// deletion ledger without holding s.search.mu or issuing per-cursor DB queries.
-func (s *Service) deletedSearchKeys(ctx context.Context, keys []searchKey) map[searchKey]bool {
+// deletion ledger without holding c.search.mu or issuing per-cursor DB queries.
+func (c *Component) deletedSearchKeys(ctx context.Context, keys []searchKey) map[searchKey]bool {
 	if len(keys) == 0 {
 		return nil
 	}
-	rows, err := s.deletedConversationsSnapshot(ctx)
-	if err != nil || len(rows) == 0 {
+	deletedNow := c.host.DeletionLedger(ctx)
+	if deletedNow == nil {
 		return nil
 	}
-	aliasesByMachine := map[string][]string{}
 	var deleted map[searchKey]bool
 	for _, k := range keys {
-		aliases, ok := aliasesByMachine[k.machine]
-		if !ok {
-			aliases = s.physicalAliases(k.machine)
-			aliasesByMachine[k.machine] = aliases
-		}
-		for _, alias := range aliases {
-			if _, found := lookupRuntimeListID(rows, alias, k.session); found {
-				if deleted == nil {
-					deleted = map[searchKey]bool{}
-				}
-				deleted[k] = true
-				break
+		if deletedNow(k.machine, k.session) {
+			if deleted == nil {
+				deleted = map[searchKey]bool{}
 			}
+			deleted[k] = true
 		}
 	}
 	return deleted
 }
 
 // searchRead reads a conversation's messages after its cursor into the index, page by page; done: it reached the end.
-func (s *Service) searchRead(ctx context.Context, st searchStore, c proto.Session, cur searchCursor, backfill bool) (searchCursor, bool, error) {
+func (s *Component) searchRead(ctx context.Context, st searchStore, c proto.Session, cur searchCursor, backfill bool) (searchCursor, bool, error) {
 	reset := false
 	for range searchPagesPerRun {
-		if err := s.conversationAvailable(ctx, c.MachineID, c.SessionID); err != nil {
+		if err := s.host.ConversationAvailable(ctx, c.MachineID, c.SessionID); err != nil {
 			return cur, false, err
 		}
 		page, err := s.searchFetch(ctx, c.MachineID, c.SessionID, cur.afterSeq)
@@ -371,16 +365,16 @@ func (s *Service) searchRead(ctx context.Context, st searchStore, c proto.Sessio
 		if history == "" {
 			history = cur.history
 		}
-		s.conversationWrites.RLock()
-		err = s.conversationAvailable(ctx, c.MachineID, c.SessionID)
+		s.host.DeletionFence().Lock()
+		err = s.host.ConversationAvailable(ctx, c.MachineID, c.SessionID)
 		if err == nil {
 			writeCtx, cancel := context.WithTimeout(ctx, searchCallTimeout)
 			if err = st.PutSearchItems(writeCtx, c.MachineID, c.SessionID, history, after, rows, reset); err == nil { // the owner's lines join their queue under the same fence
-				s.ownerWords().ConversationLines(writeCtx, c, func() string { return conversationName(c, s.settings(writeCtx).Main) }, rows, page.Items, time.Now().Add(-workKeep))
+				s.host.OwnerLines(writeCtx, c, rows, page.Items)
 			}
 			cancel()
 		}
-		s.conversationWrites.RUnlock()
+		s.host.DeletionFence().Unlock()
 		if err != nil {
 			return cur, false, err
 		}
@@ -400,29 +394,35 @@ func (s *Service) searchRead(ctx context.Context, st searchStore, c proto.Sessio
 }
 
 // searchFetch is one page of a conversation's items after a seq: unfolded, without image data.
-func (s *Service) searchFetch(ctx context.Context, machine, session string, afterSeq int) (searchPage, error) {
-	if f := s.search.fetch; f != nil {
+func (c *Component) searchFetch(ctx context.Context, machine, session string, afterSeq int) (searchPage, error) {
+	if f := c.search.fetch; f != nil {
 		return f(ctx, machine, session, afterSeq)
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchCallTimeout)
 	defer cancel()
 	var p searchPage
-	err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "after_seq": afterSeq, "lazy_images": true}, &p)
+	err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": session, "after_seq": afterSeq, "lazy_images": true}, &p)
 	return p, err
 }
 
 func searchVersion(c proto.Session) int64 { return aisearch.SessionVersion(c) }
 
-// searchConversations: what the index reads and a search looks in, "All chats" and the manager's older ones (#25046).
-func (s *Service) searchConversations(ctx context.Context) ([]proto.Session, string) {
-	list, main := s.conversations(ctx, true, "")
-	aisearch.FillMachineID(list, s.settings(ctx).MachineID)
-	st, _ := s.store().(conversationhistory.BookStore)
-	return s.search.book.Sessions(ctx, st, list, s.deletedConversation), main
+// Conversations: what the index reads and a search looks in, "All chats" and the manager's older ones (#25046).
+func (c *Component) Conversations(ctx context.Context) ([]proto.Session, string) {
+	list, main := c.host.Conversations(ctx)
+	aisearch.FillMachineID(list, c.host.MachineID(ctx))
+	st, _ := c.host.Store().(conversationhistory.BookStore)
+	return c.search.book.Sessions(ctx, st, list, c.searchDeletedEntry), main
+}
+
+// searchDeletedEntry is searchDeleted as the book asks it.
+func (c *Component) searchDeletedEntry(ctx context.Context, machine, id string) (struct{}, bool, error) {
+	deleted, err := c.host.ConversationDeleted(ctx, machine, id)
+	return struct{}{}, deleted, err
 }
 
 // searchProgress is how many of list are indexed (read at least once).
-func (s *Service) searchProgress(list []proto.Session) int {
+func (s *Component) searchProgress(list []proto.Session) int {
 	s.search.mu.Lock()
 	defer s.search.mu.Unlock()
 	n := 0

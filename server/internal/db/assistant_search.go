@@ -122,7 +122,7 @@ const searchResetKey = "assistant_search.reset"
 
 // ResetSearch empties the index (`assistant search-reindex`, #6340) and counts one more reset, in one transaction. A
 // manager that runs meanwhile still holds the cursors it read before: seeing the count move (SearchReset), it lets
-// go of them and reads every conversation again from the start (assistant/search_index.go).
+// go of them and reads every conversation again from the start (assistant/searchindex/search_index.go).
 func (d *DB) ResetSearch(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		b := &pgx.Batch{}

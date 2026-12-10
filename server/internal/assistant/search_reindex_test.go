@@ -64,7 +64,7 @@ func TestSearchReindexFindsTheBuiltinManagersDatabase(t *testing.T) {
 }
 
 // `assistant search-reindex` on a hub whose built-in manager has not moved: the index in the hub's database is
-// emptied and the reset counted (a running manager reads its chats again, search_index.go); a database without the
+// emptied and the reset counted (a running manager reads its chats again, searchindex); a database without the
 // index (a manager from before chat search) is refused and left as it is.
 func TestSearchReindexEmptiesTheIndex(t *testing.T) {
 	ctx := context.Background()

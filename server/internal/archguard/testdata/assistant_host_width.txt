@@ -29,6 +29,7 @@ platform.Store        14   # the assistant's durable state, the store interface 
 agentnaming           12   # embeds platform.Base, platform.Routes, platform.SessionLookup
 durablehistory        9    # embeds platform.Base, platform.Routes
 ownerwords/progress   8    # embeds triage.Host
+searchindex           8    # embeds platform.Base, platform.Routes
 ownerstyle            6    # embeds platform.Base, platform.Routes
 segmentrotate         6    # embeds nothing
 inboxtranslate        5    # embeds platform.Base, platform.Routes

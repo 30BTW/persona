@@ -120,6 +120,10 @@ var movedClusters = []struct {
 	// machine_fallback.go, auto_fresh_segment.go, models_lark_agent_existing.go) match no prefix; the root's
 	// conversations_switch_*_test.go integration tests are tests, which this check does not read.
 	{"assistant", "assistant/convswitch", []string{"conversations_switch"}, nil},
+	// The chat search index (#7891): the index, its sweep and reads, the dropped conversations' rows and the search
+	// route. The root keeps search_reindex.go (emptying the index from the command line) and
+	// searchindex_wire.go, which match none of these prefixes; the root's integration tests keep their files' names.
+	{"assistant", "assistant/searchindex", []string{"search_deleted", "search_index", "search_routes"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

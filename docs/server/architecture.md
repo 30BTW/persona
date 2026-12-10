@@ -1665,6 +1665,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   through a `Service`, running a batch or an item and reading the saved state through `hooks.go`; the tests that need
   no root production code (the tool's `fresh_segment` schema, a fallback's due and pending times, the epoch a switch
   leaves) are the component's own, beside `TestNewTakesNoService` on a `platformtest.FakeBase`.
+- **The chat search component** is `assistant/searchindex` (#7891): the index of every assistant conversation's
+  messages in the manager's database, the sweep that keeps it current, a deleted conversation's way out of it and
+  `GET /api/v1/assistant/search`, three files moved with the codemod (`server/scripts/assistant_extract/searchindex.map`
+  has the replay command). Its state (the cursors, the retries, and the store and the reads a test fakes) is the
+  component's, so the `Service`'s field holds one atomic pointer where it held the index; the root reaches it through
+  `s.searchIndex()` (`searchindex_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it
+  on first use, also for a `Service` a test builds as a literal. The `Host` asks for values (the conversations,
+  whether one is available or deleted, the deletion ledger read once per sweep, the machine, whether the store is
+  durable) and for the read side of the lock a deletion takes, not for the settings or the store's to-dos. The root
+  keeps what a deletion takes along besides the index (`finishDeletedConversation` in `conversation_delete.go`),
+  emptying the index from the command line (`search_reindex.go`, which reads `hub.json`), and the `searchKey` and
+  `searchTitleOf` that `supervise_owner_result.go` and `investigation_findings.go`, which #19908's lane owns, read
+  unchanged. The root's integration tests of the index stay in the root while they build a `Service`, and take its
+  fakes, sweeps, reads, cursors, retries and lock through `hooks.go`; the tests that need no root production code are
+  the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

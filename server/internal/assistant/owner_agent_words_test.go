@@ -24,8 +24,8 @@ func TestTheOwnersWordsReachTheirQueue(t *testing.T) {
 		*ownerwordstest.Store
 	}{&memStore{}, &ownerwordstest.Store{}}
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
-	s.search.fetch, s.search.store = (&chatFeed{items: map[string][]proto.Item{"main": {msg(1, "user", "Book the dentist.", func(it *proto.Item) { it.TS = now })}}, history: map[string]string{}}).fetch, newMemSearch()
-	s.searchSweep(ctx) // before the fleet below, which would hide the fake hub's main conversation
+	s.searchIndex().UseIndexFakes((&chatFeed{items: map[string][]proto.Item{"main": {msg(1, "user", "Book the dentist.", func(it *proto.Item) { it.TS = now })}}, history: map[string]string{}}).fetch, newMemSearch())
+	s.searchIndex().SweepIndex(ctx) // before the fleet below, which would hide the fake hub's main conversation
 	s.devs = newFleetDevs()
 	s.devs.(*fleetDevs).add("mbp", "MacBook").sessions = []proto.Session{{MachineID: "mbp", SessionID: "a-1", Title: "Fix the login", Cwd: "/w", SlotName: "fix-login", SpaceKind: "herdr", TabID: "t1"}}
 	s.noteOwnerAgentInput(SessionRef{MachineID: "mbp", SessionID: "a-1"}, " Make the button obvious. ", assistantwire.OwnerInputApp, "c-9", now)

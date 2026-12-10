@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/searchindex"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,13 +46,13 @@ func TestSearchIndexStartsOverWhenAgyRenumbersASwitchedConversation(t *testing.T
 	x := agyTurnFixture(t)
 	ctx := t.Context()
 	chat := proto.Session{MachineID: "server", SessionID: "side-chat"}
-	cur, done, err := x.s.searchRead(ctx, x.d, chat, searchCursor{}, false)
-	if err != nil || !done || cur.afterSeq != 14 || x.searchHits(t, "LiveDraftWord") != 1 {
+	cur, done, err := x.s.searchIndex().ReadIntoIndex(ctx, x.d, chat, searchindex.IndexCursor{}, false)
+	if err != nil || !done || cur.IndexAfterSeq() != 14 || x.searchHits(t, "LiveDraftWord") != 1 {
 		t.Fatalf("indexing the live turn: %+v done %v: %v", cur, done, err)
 	}
 	x.renumber()
-	next, done, err := x.s.searchRead(ctx, x.d, chat, cur, false)
-	if err != nil || !done || next.history == cur.history || next.afterSeq != 11 {
+	next, done, err := x.s.searchIndex().ReadIntoIndex(ctx, x.d, chat, cur, false)
+	if err != nil || !done || next.IndexHistory() == cur.IndexHistory() || next.IndexAfterSeq() != 11 {
 		t.Fatalf("after the export: %+v done %v: %v", next, done, err)
 	}
 	if x.searchHits(t, "ExportWord") != 1 || x.searchHits(t, "LiveDraftWord") != 0 {

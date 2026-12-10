@@ -404,7 +404,7 @@ type Service struct {
 	preempt          preemptBook            // owner_preempt.go
 	tbriefs          taskBriefBook          // task_brief.go
 	handoffs         todoHandoffRecordStore // test store, used only when the manager has no database
-	search           searchIndex            // search_index.go
+	search           searchIndexRef         // searchindex_wire.go: the chat search index (internal/assistant/searchindex)
 	// knowledge is the knowledge base (internal/assistant/knowledge; knowledge_wire.go). Only New builds one, and
 	// only through it is a Service's knowledge base reachable: a test that builds a zero-value Service{} and takes a
 	// path that reads the knowledge base (any kbGet, kbDir or kbWritable caller) wraps it in withKnowledge first
@@ -741,7 +741,7 @@ func New(o Options) *Service {
 	s.loadRecording()
 	s.loadKnowledgeUI()                            // the knowledge history import's module (knowledge_ui.go)
 	reg.Register(knowledge.NewModule(s.knowledge)) // the knowledge base's entries, through its own Kernel
-	s.searchRoutes()
+	s.searchIndex().Routes()
 	s.historyRoutes()
 	reg.Register(newInboxModule(s)) // the Inbox's routes, bus methods, hooks and snapshot part (inbox_module.go)
 	s.models().ModelConfigRoutes()
@@ -1757,7 +1757,7 @@ func registerAiSearch(reg *seam.Registry, s *Service) {
 					emit(dev.ID, dev.Name, row, false)
 				}
 			}
-			chats, _ := s.searchConversations(ctx)
+			chats, _ := s.searchIndex().Conversations(ctx)
 			for _, c := range chats {
 				emit(c.MachineID, "", c, true)
 			}

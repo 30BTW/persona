@@ -1,4 +1,4 @@
-package assistant
+package searchindex
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -62,22 +63,21 @@ type searchAnswer struct {
 	} `json:"indexed"`
 }
 
-func (s *Service) searchRoutes() {
-	s.handle("GET /api/v1/assistant/search", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+// Routes serves GET /api/v1/assistant/search on the Host's routes.
+func (c *Component) Routes() {
+	c.host.Handle("GET /api/v1/assistant/search", func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-search.forbidden"))
 			return
 		}
 		limit := aisearch.ParseLimit(r.URL.Query().Get("limit"), searchLimit, searchMaxLimit)
-		s.writeSearchAnswer(r.Context(), w, s.searchChats(r.Context(), r.URL.Query().Get("q"), limit))
+		c.writeSearchAnswer(r.Context(), w, c.searchChats(r.Context(), r.URL.Query().Get("q"), limit))
 	})
 }
 
-func searchTitleOf(c proto.Session, main string) string { return aisearch.SessionTitle(c, main) }
-
-func (s *Service) searchChats(ctx context.Context, q string, limit int) searchAnswer {
+func (s *Component) searchChats(ctx context.Context, q string, limit int) searchAnswer {
 	ans := searchAnswer{Results: []searchResult{}}
-	list, main := s.searchConversations(ctx)
+	list, main := s.Conversations(ctx)
 	ans.candidates = list
 	ans.Indexed.Total = len(list)
 	ans.Indexed.Done = s.searchProgress(list)
@@ -100,7 +100,7 @@ func (s *Service) searchChats(ctx context.Context, q string, limit int) searchAn
 		rows, err := st.SearchAssistantItems(qctx, machines, sessions, words, searchPerChat)
 		cancel()
 		if err != nil {
-			s.logf("assistant: search: %v", err) // never the query itself
+			s.host.Logf("assistant: search: %v", err) // never the query itself
 			ans.Partial = true
 		}
 		for _, row := range rows {
