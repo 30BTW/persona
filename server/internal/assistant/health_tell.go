@@ -264,14 +264,7 @@ func (s *Service) deliverHealthTell(ctx context.Context, st healthTellStore, r d
 		if healthTellOffline(err) {
 			return false, false
 		}
-		claude := trackdispatch.IsClaudeStart(s.spaceConversationDispatch(ctx, SpaceHealth), func(launcher string) string {
-			return s.models().LauncherAgent(ctx, machine, launcher)
-		}, func() string {
-			if b, berr := s.models().ResolveModel(ctx, "assistant"); berr == nil {
-				return strings.TrimPrefix(b.Provider, "launcher.")
-			}
-			return ""
-		})
+		claude := trackdispatch.IsClaudeHealthStart(ctx, s.models(), machine, s.spaceConversationDispatch(ctx, SpaceHealth))
 		return s.healthTellAttempt(ctx, st, r, err, sendUnknown(err) && !claude)
 	}
 	ref := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}

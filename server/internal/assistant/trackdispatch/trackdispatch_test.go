@@ -221,31 +221,185 @@ func TestReadBuiltinSanitizesStoredFields(t *testing.T) {
 
 func TestIsClaudeStart(t *testing.T) {
 	agentOf := func(l string) string {
-		if l == "claude" || l == "gw-claude" {
+		switch l {
+		case "claude", "gw-claude", "work-claude":
 			return "claude"
+		case "codex", "gw-codex", "codex-wrap":
+			return "codex"
+		default:
+			return ""
 		}
-		return "codex"
 	}
 	fallbackClaude := func() string { return "claude" }
 	fallbackCodex := func() string { return "codex" }
+	projectCatalog := func(p assistantwire.StartParams) (assistantwire.StartParams, error) {
+		switch p.Channel {
+		case "anthropic-catalog":
+			p.Runtime = "claude"
+			p.Launcher = "claude-via-catalog"
+			return p, nil
+		case "openai-catalog":
+			p.Runtime = "codex"
+			p.Launcher = "codex-via-catalog"
+			return p, nil
+		case proto.NativeChannel("claude"):
+			p.Runtime = "claude"
+			p.Launcher = "claude"
+			return p, nil
+		case proto.NativeChannel("codex"):
+			p.Runtime = "codex"
+			p.Launcher = "codex"
+			return p, nil
+		default:
+			return p, errors.New("unmapped")
+		}
+	}
 
-	if !IsClaudeStart(nil, agentOf, fallbackClaude) {
-		t.Fatal("nil dispatch with claude fallback should be claude")
+	cases := []struct {
+		name     string
+		dp       *assistantwire.TrackDispatchDefaults
+		project  func(assistantwire.StartParams) (assistantwire.StartParams, error)
+		fallback func() string
+		want     bool
+	}{
+		{
+			name:     "nil dispatch claude fallback",
+			dp:       nil,
+			fallback: fallbackClaude,
+			want:     true,
+		},
+		{
+			name:     "nil dispatch codex fallback",
+			dp:       nil,
+			fallback: fallbackCodex,
+			want:     false,
+		},
+		{
+			name:     "effort-only falls back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Effort: "high"},
+			fallback: fallbackClaude,
+			want:     true,
+		},
+		{
+			name:     "effort-only falls back to codex",
+			dp:       &assistantwire.TrackDispatchDefaults{Effort: "high"},
+			fallback: fallbackCodex,
+			want:     false,
+		},
+		{
+			name:     "codex launcher overrides claude fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Launcher: "codex"},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "gw-claude launcher overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Launcher: "gw-claude"},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "codex runtime overrides claude fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Runtime: "codex"},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "claude runtime overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Runtime: "claude"},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only native claude without projector overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("claude")},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only native claude with projector overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("claude")},
+			project:  projectCatalog,
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only native codex without projector does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("codex")},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "channel-only native agy without projector does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("agy")},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "channel-only shell claude overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.ShellChannel("work-claude")},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only shell codex does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.ShellChannel("codex-wrap")},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "channel-only single-launcher managed claude overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: "gw-claude"},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only single-launcher managed codex does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: "gw-codex"},
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "channel-only catalog claude resolved via project overrides codex fallback",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: "anthropic-catalog"},
+			project:  projectCatalog,
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "channel-only catalog codex resolved via project does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: "openai-catalog"},
+			project:  projectCatalog,
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "channel-only unknown channel does not fall back to claude",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: "custom-non-claude"},
+			project:  projectCatalog,
+			fallback: fallbackClaude,
+			want:     false,
+		},
+		{
+			name:     "native claude channel takes precedence over stale codex launcher",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("claude"), Launcher: "codex"},
+			fallback: fallbackCodex,
+			want:     true,
+		},
+		{
+			name:     "native codex channel takes precedence over stale claude launcher",
+			dp:       &assistantwire.TrackDispatchDefaults{Channel: proto.NativeChannel("codex"), Launcher: "claude"},
+			fallback: fallbackClaude,
+			want:     false,
+		},
 	}
-	if IsClaudeStart(nil, agentOf, fallbackCodex) {
-		t.Fatal("nil dispatch with codex fallback should not be claude")
-	}
-	if IsClaudeStart(&assistantwire.TrackDispatchDefaults{Launcher: "codex"}, agentOf, fallbackClaude) {
-		t.Fatal("codex launcher override should not be claude")
-	}
-	if !IsClaudeStart(&assistantwire.TrackDispatchDefaults{Launcher: "gw-claude"}, agentOf, fallbackCodex) {
-		t.Fatal("gw-claude launcher override should be claude")
-	}
-	if IsClaudeStart(&assistantwire.TrackDispatchDefaults{Runtime: "codex"}, agentOf, fallbackClaude) {
-		t.Fatal("codex runtime override should not be claude")
-	}
-	if !IsClaudeStart(&assistantwire.TrackDispatchDefaults{Runtime: "claude"}, agentOf, fallbackCodex) {
-		t.Fatal("claude runtime override should be claude")
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsClaudeStart(tc.dp, tc.project, agentOf, tc.fallback); got != tc.want {
+				t.Fatalf("IsClaudeStart(%+v) = %v, want %v", tc.dp, got, tc.want)
+			}
+		})
 	}
 }
 

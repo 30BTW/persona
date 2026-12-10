@@ -114,17 +114,82 @@ func LaunchDefaults(dp *assistantwire.TrackDispatchDefaults) assistantwire.Launc
 }
 
 // IsClaudeStart reports whether a Health start using dp (or fallback launcher) targets a Claude agent.
-func IsClaudeStart(dp *assistantwire.TrackDispatchDefaults, launcherAgent func(string) string, fallbackLauncher func() string) bool {
-	if dp != nil {
-		if rt := strings.TrimSpace(dp.Runtime); rt != "" {
-			return rt == "claude"
+// When dp specifies a Runtime or Channel, project (if non-nil) resolves the route the same way
+// conversation start does before falling back to channel and launcher heuristics.
+func IsClaudeStart(
+	dp *assistantwire.TrackDispatchDefaults,
+	project func(assistantwire.StartParams) (assistantwire.StartParams, error),
+	launcherAgent func(string) string,
+	fallbackLauncher func() string,
+) bool {
+	agentOf := func(l string) string {
+		if launcherAgent == nil {
+			return ""
 		}
-		if l := strings.TrimSpace(dp.Launcher); l != "" {
-			return launcherAgent(l) == "claude"
+		return strings.TrimSpace(launcherAgent(l))
+	}
+	if dp != nil {
+		rt := strings.TrimSpace(dp.Runtime)
+		ch := strings.TrimSpace(dp.Channel)
+		l := strings.TrimSpace(dp.Launcher)
+		if rt != "" || ch != "" {
+			if project != nil {
+				if projected, err := project(assistantwire.StartParams{
+					Launcher: l, Runtime: rt, Channel: ch,
+					Model: strings.TrimSpace(dp.Model), Effort: strings.TrimSpace(dp.Effort),
+				}); err == nil {
+					if prt := strings.TrimSpace(projected.Runtime); prt != "" {
+						return prt == "claude"
+					}
+					if pl := strings.TrimSpace(projected.Launcher); pl != "" {
+						return agentOf(pl) == "claude"
+					}
+				}
+			}
+			if rt != "" {
+				return rt == "claude"
+			}
+			if nativeRt, ok := proto.NativeChannelRuntime(ch); ok {
+				return nativeRt == "claude"
+			}
+			if shellLauncher, ok := proto.ShellChannelLauncher(ch); ok {
+				return agentOf(shellLauncher) == "claude"
+			}
+			if agent := agentOf(ch); agent != "" {
+				return agent == "claude"
+			}
+			if l != "" {
+				return agentOf(l) == "claude"
+			}
+			return false
+		}
+		if l != "" {
+			return agentOf(l) == "claude"
 		}
 	}
+	if fallbackLauncher == nil {
+		return false
+	}
 	l := strings.TrimSpace(fallbackLauncher())
-	return l != "" && launcherAgent(l) == "claude"
+	return l != "" && agentOf(l) == "claude"
+}
+
+// IsClaudeHealthStart reports whether a Health start on machine using dp (or the global assistant binding)
+// targets a Claude agent.
+func IsClaudeHealthStart(ctx context.Context, m *models.Component, machine string, dp *assistantwire.TrackDispatchDefaults) bool {
+	if m == nil {
+		return IsClaudeStart(dp, nil, nil, nil)
+	}
+	return IsClaudeStart(dp, func(p assistantwire.StartParams) (assistantwire.StartParams, error) {
+		return m.ProjectConversationStart(ctx, machine, p)
+	}, func(launcher string) string {
+		return m.LauncherAgent(ctx, machine, launcher)
+	}, func() string {
+		if b, err := m.ResolveModel(ctx, "assistant"); err == nil {
+			return strings.TrimPrefix(b.Provider, "launcher.")
+		}
+		return ""
+	})
 }
 
 // ReadBuiltin loads the persisted dispatch override and revision for a built-in track slug.
