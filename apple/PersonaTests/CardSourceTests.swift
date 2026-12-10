@@ -48,6 +48,19 @@ struct CardSourceTests {
         #expect(CardSource.item(for: card("Something else?"), in: items) == "2#0")
     }
 
+    @Test func aFoldedPersonaQuestionUsesItsInnerArgumentsToFindTheSource() {
+        let input = JSONValue.object(["name": .string("ask_user"), "arguments": asking("Which release?")])
+        let items = [
+            item(1, "user", .text, "Prepare the release."),
+            item(2, "assistant", .text, "Two releases are ready."),
+            item(3, "assistant", .toolUse, tool: "mcp__persona__persona_tool_call", input: input),
+            item(4, "assistant", .text, "An unrelated tool is running."),
+            item(5, "assistant", .toolUse, tool: "mcp__example__ask_user", input: asking("Which release?")),
+        ]
+        #expect(CardSource.item(for: card("Which release?"), in: items) == "2#0")
+        #expect(CardSource.source(for: card("Which release?"), in: items) == "2#0")
+    }
+
     @Test func aCallWithNoWordsBeforeItGoesToTheTurnsMessage() {
         let items = [
             item(1, "user", .text, "Pick one for me"),

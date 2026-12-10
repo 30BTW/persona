@@ -13,8 +13,11 @@ nonisolated struct ToolCall: Identifiable, Hashable, Sendable {
     var toolViews: [ExtensionView] = []
 
     var id: String { use.id }
-    var name: String { use.toolName ?? "tool" }
-    var input: JSONValue { use.toolInput ?? .object([:]) }
+    var name: String { folded?.name ?? use.toolName ?? "tool" }
+    var input: JSONValue { folded?.input ?? use.toolInput ?? .object([:]) }
+    private var folded: (name: String, input: JSONValue)? {
+        HubNaming.foldedPersonaTool(use.toolName, input: use.toolInput)
+    }
     var isRunning: Bool {
         if let agentStatus { return !SubagentDelivery.isTerminal(agentStatus) }
         return result == nil

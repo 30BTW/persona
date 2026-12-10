@@ -21,7 +21,7 @@ struct AgentSentLine: View {
     var body: some View {
         let text = item.text ?? ""
         VStack(alignment: .leading, spacing: 0) {
-            header(first: ExchangeText.plain(SentToAgents.firstLine(text)))
+            header(first: item.inboxForwardStatus == nil ? ExchangeText.plain(SentToAgents.firstLine(text)) : "")
             if open {
                 AgentSentText(text: text)
                     .padding(.horizontal, Theme.Space.m)
@@ -44,14 +44,16 @@ struct AgentSentLine: View {
     }
 
     private func header(first: String) -> some View {
-        HStack(spacing: Theme.Space.s) {
+        let title = item.inboxForwardStatus == nil ? Self.title(taskTitle, interrupted: item.interrupted)
+            : MessageSource.inboxForwardLabel(taskTitle)
+        return HStack(spacing: Theme.Space.s) {
             ThemedIcon(item.interrupted ? Theme.Icon.interrupt : Theme.Icon.routeToTask).font(Theme.Font.labelStrong)
             HStack(spacing: Theme.Space.xs) {
                 if let id = item.ref, store.todos[id] != nil {
-                    Button { store.detailTask = id } label: { Text(Self.title(taskTitle, interrupted: item.interrupted)).lineLimit(1) }
+                    Button { store.detailTask = id } label: { Text(title).lineLimit(1) }
                         .buttonStyle(.plain)
                 } else {
-                    Text(Self.title(taskTitle, interrupted: item.interrupted)).lineLimit(1)
+                    Text(title).lineLimit(1)
                 }
                 if !first.isEmpty { Text("· \(first)").lineLimit(1) }
             }

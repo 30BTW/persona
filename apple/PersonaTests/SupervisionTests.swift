@@ -388,7 +388,7 @@ struct ChatSupervisionTests {
     }
 
     @Test func canonicalToolNamespacesMatchTheWebExactly() {
-        for bare in ["notify_user", "ask_user", "supervision_finish", "task_review"] {
+        for bare in ["notify_user", "ask_user", "supervision_finish", "task_review", "ask_escalate"] {
             for prefix in ["", "mcp__persona__", "mcp__plugin_persona__", "mcp__\(LegacyNames.product)__", "mcp__plugin_\(LegacyNames.product)__",
                            "mcp_persona_", "mcp_persona_0c671287_", "mcp_\(LegacyNames.product)_", "mcp_\(LegacyNames.product)_55a1c59d_"] {
                 #expect(Supervision.tool(prefix + bare) == bare)
@@ -410,6 +410,63 @@ struct ChatSupervisionTests {
         }
         let unrelated = call(2, "mcp__fictional__notify_user")
         #expect(!visible([input(1), unrelated, result(3, unrelated)]))
+    }
+
+    @Test(arguments: ["persona_tool_call", "mcp_persona_0c671287_persona_call", "mcp__plugin_persona__persona_call", "persona.persona_call"])
+    func foldedCallsUseTheInnerToolAndItsArguments(wrapper: String) {
+        func folded(_ name: String, _ arguments: [String: JSONValue]) -> Item {
+            call(2, wrapper, input: .object(["name": .string(name), "arguments": .object(arguments)]))
+        }
+        #expect(visible([input(1), folded("ask_user", [:])], live: true))
+        let review = folded("task_review", ["verdict": .string("accepted")])
+        #expect(visible([input(1), review, result(3, review)]))
+        let finish = folded("supervision_finish", ["visibility": .string("silent")])
+        let receipt = result(3, finish, text: #"{"visibility":"silent"}"#)
+        #expect(Supervision.completedSilent([input(1), finish, receipt], results: ["call2": receipt], live: false))
+    }
+
+    @Test func malformedAndThirdPartyDispatchesDoNotPromote() {
+        let names = ["mcp__fictional__persona_tool_call", "mcp__persona__persona_tool_call"]
+        let valid = JSONValue.object(["name": .string("ask_user"), "arguments": .object([:])])
+        #expect(!visible([input(1), call(2, names[0], input: valid)], live: true))
+        for malformed: JSONValue in [
+            .array([valid]), .object(["name": .bool(true)]), .object(["name": .string(" ")]),
+            .object(["name": .string("ask_user"), "arguments": .string("{}")]),
+            .object(["name": .string("ask_user"), "arguments": .array([])]),
+            .object(["name": .string("ask_user"), "verdict": .string("accepted")]),
+            .object(["name": .string("mcp__fictional__ask_user"), "arguments": .object([:])]),
+            .object(["name": .string("persona_call"), "arguments": valid]),
+        ] {
+            #expect(!visible([input(1), call(2, names[1], input: malformed)], live: true))
+        }
+    }
+
+    @Test func foldedRemindersOpenAsTheRealToolWithTheirArguments() {
+        let inner = JSONValue.object(["prompt": .string("Check the release.")])
+        let use = call(2, "mcp__persona__persona_tool_call",
+                       input: .object(["name": .string("schedule_followup"), "arguments": inner]))
+        let wrapped = ToolCall(use: use, result: nil)
+        #expect(ToolNaming.tableName(wrapped.name) == "schedule_followup")
+        #expect(wrapped.input == inner)
+        #expect(wrapped.use == use)
+
+        for input: JSONValue in [.object(["name": .string("ask_user")]),
+                                 .object(["name": .string("ask_user"), "arguments": .null])] {
+            #expect(visible([self.input(1), call(2, "persona_tool_call", input: input)], live: true))
+        }
+    }
+
+    @Test func escalationPromotesOnlyWhenItReachesTheOwner() {
+        let direct = call(2, "mcp__persona__ask_escalate")
+        let wrapped = call(2, "persona_tool_call", input: .object([
+            "name": .string("ask_escalate"), "arguments": .object([:]),
+        ]))
+        for use in [direct, wrapped] {
+            #expect(visible([input(1), use], live: true))
+            #expect(visible([input(1), use, result(3, use, text: #"{"background":false}"#)]))
+            #expect(!visible([input(1), use, result(3, use, text: #"{"background":true}"#)]))
+            #expect(!visible([input(1), use, result(3, use, error: true)], live: true))
+        }
     }
 
     @Test func onlyLivePendingQuestionsPromoteBeforeTheirResult() {

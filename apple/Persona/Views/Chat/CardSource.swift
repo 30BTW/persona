@@ -25,7 +25,7 @@ nonisolated enum CardSource {
         if let id = ix.toolUseID, !id.isEmpty {
             call = items[floor...].lastIndex { $0.kind == .toolUse && $0.toolUseID == id }
         } else {
-            call = items[floor...].lastIndex { $0.kind == .toolUse && isQuestionCall($0.toolName) }
+            call = items[floor...].lastIndex(where: isQuestionCall)
         }
         return call.flatMap { message(before: $0, in: items) }
     }
@@ -88,9 +88,10 @@ nonisolated enum CardSource {
 
     /// A tool call that asks the owner a question: Claude Code's AskUserQuestion, Persona's `ask_user`, Codex's
     /// `request_user_input`.
-    static func isQuestionCall(_ name: String?) -> Bool {
-        guard let name else { return false }
-        return name == "AskUserQuestion" || name == "ask_user" || name.hasSuffix("__ask_user") || name == "request_user_input"
+    private static func isQuestionCall(_ use: Item) -> Bool {
+        guard use.kind == .toolUse, let name = use.toolName else { return false }
+        return name == "AskUserQuestion" || name == "request_user_input" ||
+            Supervision.tool(name, input: use.toolInput) == "ask_user"
     }
 
     /// The agent's last words before the call at `call` in its turn, or the message that started the turn.
@@ -117,8 +118,8 @@ nonisolated enum CardSource {
         }
         guard let first = ix.questions?.first?.question, !first.isEmpty else { return nil }
         return items[floor...].lastIndex { it in
-            guard it.kind == .toolUse, let name = it.toolName, name == "ask_user" || name.hasSuffix("__ask_user") else { return false }
-            guard case .array(let qs)? = it.toolInput?["questions"], let q = qs.first?["question"]?.string else { return false }
+            guard it.kind == .toolUse, let call = Supervision.call(it.toolName, input: it.toolInput), call.name == "ask_user",
+                  case .array(let qs)? = call.input?["questions"], let q = qs.first?["question"]?.string else { return false }
             return q == first
         }
     }

@@ -553,6 +553,8 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     /// `routed`: Persona wrote it to the task's agent (agent_send with a task, agent_interrupt's then, a rework; #1542), so
     /// it is drawn folded as Persona's (`AgentSentLine`), never as the user's bubble. What the user sent has no `from`.
     var sentByPersona: Bool { kind == .routed && string("from") == "assistant" }
+    var inboxForwardStatus: String? { sentByPersona ? string("todo_forward_status") : nil }
+    var inboxForwardItemID: String? { string("inbox_item") }
 
     /// `routed`: the hub relayed an answer of the user's to the task's agent (a decision option, a recommendation, or a
     /// reply to a card; #3804, #19825), rather than words the user typed directly to the task. Drawn as a compact

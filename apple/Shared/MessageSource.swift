@@ -25,6 +25,7 @@ nonisolated struct MessageSource: Hashable, Sendable {
         case "scheduled_task": return String(localized: "Sent by a scheduled task")
         case "supervision": return String(localized: "Supervision [Message Source]")
         case "notice": return String(localized: "Task Notifications")
+        case "extension": return String(localized: "Extension [Integrations]")
         // A batch from a recorded meeting the session attends (#2981); its title is the meeting's name when it has one.
         case "meeting": return String(localized: "Meeting [Message Source]")
         default: return String(localized: "System [Message Source]")
@@ -38,6 +39,50 @@ nonisolated struct MessageSource: Hashable, Sendable {
     var origin: String? {
         guard kind == "conversation", let title, !title.isEmpty else { return nil }
         return String(localized: "From conversation “\(title)” [Message Source]")
+    }
+
+    /// The compact header for a source that reaches the main conversation's timeline.
+    func compactLabel(_ item: Item) -> String? {
+        switch kind {
+        case "notice":
+            if inboxForwardFallback(item) != nil {
+                let task = name.hasPrefix("Task ") ? String(name.dropFirst("Task ".count)) : name
+                return Self.inboxForwardLabel(task)
+            }
+            return displayLabel
+        case "patrol", "extension": return displayLabel
+        case "followup":
+            let state = Injected.of(item)?.state
+            // These inputs resume the owner's own turn.
+            return state == "limit_continue" || state == "wake" ? nil : displayLabel
+        default: return nil
+        }
+    }
+
+    static func inboxForwardLabel(_ task: String) -> String {
+        String(localized: "Inbox") + " · " + task
+    }
+
+    struct InboxForwardFallback {
+        var taskID: String
+        var inboxItemID: String?
+    }
+
+    /// The hub's fallback transcript and feed audit describe the same event. The task and Inbox IDs occur in
+    /// the hub-written header, above the external payload. Compacted events can omit the Inbox ID.
+    func inboxForwardFallback(_ item: Item) -> InboxForwardFallback? {
+        let prefix = "Inbox auto-forward fallback for task \""
+        guard kind == "notice", let raw = item.text, raw.contains(prefix) else { return nil }
+        let lines = HubNaming.stripLeadingContextBlocks(raw).prefix(4096).split(separator: "\n", omittingEmptySubsequences: false)
+        guard let header = lines.first, header.hasPrefix(prefix), header.hasSuffix(")"),
+              let taskStart = header.range(of: "\" (", options: .backwards) else { return nil }
+        let taskID = header[taskStart.upperBound...].dropLast()
+        guard !taskID.isEmpty, !taskID.contains(where: \.isWhitespace) else { return nil }
+        let idPrefix = "inbox_item_id: "
+        let fields = lines.drop(while: { $0 != "<persona-untrusted-inbox-event>" }).dropFirst()
+        let idField = fields.first?.hasPrefix("source: ") == true ? fields.dropFirst().first : nil
+        let id = idField.flatMap { $0.hasPrefix(idPrefix) ? Self.clean(String($0.dropFirst(idPrefix.count))) : nil }
+        return InboxForwardFallback(taskID: String(taskID), inboxItemID: id)
     }
 
     static func of(_ item: Item) -> MessageSource? {

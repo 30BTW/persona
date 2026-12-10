@@ -20,12 +20,15 @@ struct ChatLines {
 
     /// Group only adjacent provenance rows after feed/date insertion. A reply, work line, genuine user input or
     /// date separator starts a new run even when the next relay has the same title.
-    static func sourceRuns(_ lines: [ChatLine]) -> [ChatLine] {
+    static func sourceRuns(_ lines: [ChatLine], compactBackgroundSources: Bool = false) -> [ChatLine] {
         var previous: String?
         return lines.map { original in
             var line = original
             let source: MessageSource?
-            if case .row(.user(let item)) = line.content { source = MessageSource.of(item) } else { source = nil }
+            if case .row(.user(let item)) = line.content {
+                source = MessageSource.of(item)
+                if compactBackgroundSources, !line.inFoldedRound { line.compactSourceLabel = source?.compactLabel(item) }
+            } else { source = nil }
             line.showsSource = source == nil || source?.identity != previous
             previous = source?.identity
             return line
@@ -378,18 +381,19 @@ struct ChatLines {
 
         var review: String?
         for use in items.reversed() where use.kind == .toolUse {
+            guard let call = Supervision.call(use.toolName, input: use.toolInput) else { continue }
             let result = use.toolUseID.flatMap { results[$0] }
             guard result?.isError != true else { continue }
             let receipt = Supervision.receipt(result)
-            switch Supervision.tool(use.toolName) {
+            switch call.name {
             case "supervision_finish":
-                if let summary = prose(receipt?["summary"]?.string) ?? prose(use.toolInput?["summary"]?.string) {
+                if let summary = prose(receipt?["summary"]?.string) ?? prose(call.input?["summary"]?.string) {
                     return summary
                 }
             case "task_review":
-                if review == nil, result != nil, let verdict = use.toolInput?["verdict"]?.string,
-                   let title = prose(receipt?["task_title"]?.string ?? receipt?["title"]?.string ?? use.toolInput?["task_title"]?.string) {
-                    let round = receipt?["round"]?.int ?? use.toolInput?["round"]?.int
+                if review == nil, result != nil, let verdict = call.input?["verdict"]?.string,
+                   let title = prose(receipt?["task_title"]?.string ?? receipt?["title"]?.string ?? call.input?["task_title"]?.string) {
+                    let round = receipt?["round"]?.int ?? call.input?["round"]?.int
                     let label = verdict == "rework" && (round ?? 0) < 1
                         ? String(localized: "Changes requested")
                         : ReviewText.verdict(verdict, round: round)
@@ -1110,8 +1114,10 @@ extension ChatLines {
     /// `earliest`: while older transcript pages are still unloaded (`hasMore`), the time of the oldest loaded item
     /// (`loadedFrom`); older historical feed cards wait for the page that covers them instead of piling up above the
     /// newest window.
-    static func mergeFeed(_ lines: [ChatLine], _ feed: [FeedItem], earliest: Date? = nil) -> [ChatLine] {
-        let shown = earliest.map { cutoff in feed.filter { $0.at >= cutoff } } ?? feed
+    static func mergeFeed(_ lines: [ChatLine], _ feed: [FeedItem], earliest: Date? = nil,
+                          compactBackgroundSources: Bool = false) -> [ChatLine] {
+        let window = earliest.map { cutoff in feed.filter { $0.at >= cutoff } } ?? feed
+        let shown = compactBackgroundSources ? withoutDuplicateInboxForwards(window, in: lines) : window
         guard !shown.isEmpty else { return lines }
         var out: [ChatLine] = []
         out.reserveCapacity(lines.count + shown.count)
@@ -1130,6 +1136,19 @@ extension ChatLines {
             next += 1
         }
         return out
+    }
+
+    private static func withoutDuplicateInboxForwards(_ feed: [FeedItem], in lines: [ChatLine]) -> [FeedItem] {
+        let receipts = Dictionary(grouping: feed.filter { $0.inboxForwardStatus == "fallback" }, by: \.ref)
+        guard !receipts.isEmpty else { return feed }
+        var duplicates = Set<String>()
+        for line in lines {
+            guard !line.inFoldedRound, case .row(.user(let item)) = line.content,
+                  let fallback = MessageSource.of(item)?.inboxForwardFallback(item),
+                  let id = fallback.inboxItemID, let candidates = receipts[fallback.taskID] else { continue }
+            duplicates.formUnion(candidates.lazy.filter { $0.inboxForwardItemID == id }.map(\.id))
+        }
+        return duplicates.isEmpty ? feed : feed.filter { !duplicates.contains($0.id) }
     }
 
     /// The hidden rounds and their feed cards in transcript order. A quiet header has no top-level user input for

@@ -707,7 +707,11 @@ struct FeedLine: View {
             // (#1666): "Persona → @task" folded in Persona's box, the user's own "Me → @task" in the user's box.
             // Hub-relayed answers to decision/conclusion/acceptance cards render as a compact expandable capsule (#19825).
             if item.sentByPersona {
-                if layout.on { RoutedExchange(item: item, taskTitle: taskTitle, layout: layout) } else { AgentSentLine(item: item, taskTitle: taskTitle) }
+                if layout.on, item.inboxForwardStatus == nil {
+                    RoutedExchange(item: item, taskTitle: taskTitle, layout: layout)
+                } else {
+                    AgentSentLine(item: item, taskTitle: taskTitle)
+                }
             } else if item.relayedAnswer {
                 AnsweredLine(item: item, taskTitle: taskTitle)
             } else if layout.on {

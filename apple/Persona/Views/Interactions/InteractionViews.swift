@@ -40,7 +40,7 @@ extension Interaction {
                 : String(localized: "Publish Web Page [Web Publishing]")
         }
         if isSessionReview { return String(localized: "Independent Review") }
-        if toolName == "ask_user" { return String(localized: "Persona Has a Question") }
+        if Supervision.tool(toolName, input: toolInput) == "ask_user" { return String(localized: "Persona Has a Question") }
         if isSecretRun { return secretRunTitle }
         if isSecretHandoff {
             let request = SecretHandoffRequest(toolInput)

@@ -57,7 +57,7 @@ nonisolated enum CardActions {
             return AgentCard(
                 skip: question && ix.canCancel == true && !localOnly ? Drawn() : nil,
                 // Persona's own question (`ask_user`) has no terminal to go back to.
-                handBack: ix.toolName != "ask_user" && ix.noHandBack != true && !held ? Drawn() : nil,
+                handBack: Supervision.tool(ix.toolName, input: ix.toolInput) != "ask_user" && ix.noHandBack != true && !held ? Drawn() : nil,
                 // The tool-loop check takes only its options and Skip: a typed answer is refused there.
                 writeOther: question && !localOnly && ix.toolName != Self.toolLoop ? Drawn() : nil)
         }

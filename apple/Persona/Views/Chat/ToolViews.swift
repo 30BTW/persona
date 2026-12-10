@@ -821,13 +821,14 @@ nonisolated enum ToolTextMemo {
 
     /// An unknown tool's input as its detail lists it (`ToolArgumentsDetail`), once per call, keyed as `input`.
     static func arguments(_ item: Item, scope: String) -> [ToolNaming.Argument] {
-        argumentRows(RowMemo.key(scope, item.id)) { _ in ToolNaming.arguments(item.toolInput ?? .object([:])) }
+        argumentRows(RowMemo.key(scope, item.id)) { _ in ToolNaming.arguments(ToolCall(use: item, result: nil).input) }
     }
 
     static func prewarm(_ item: Item, scope: String) {
         if item.kind == .toolResult { _ = codeLines(item.cutText); return }
-        let input = item.toolInput ?? .object([:])
-        let name = item.toolName ?? ""
+        let call = ToolCall(use: item, result: nil)
+        let input = call.input
+        let name = call.name
         switch ToolNaming.tableName(name) {
         case "Bash", "PowerShell", "Monitor": _ = codeLines(ToolNaming.commandLine(name, input) ?? "")
         case "NotebookEdit": _ = codeLines(input["new_source"]?.string ?? "")

@@ -6,19 +6,16 @@ import PersonaWire
 nonisolated enum Supervision {
     /// Only these bare tools or tools in Persona's exact MCP namespaces count, never unrelated servers with the same
     /// suffix. Plugin namespaces and the compatibility server id follow the web's `supervisionTool` contract.
-    static func tool(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        var name = HubNaming.canonicalMCPTool(raw)
-        if name.hasPrefix("mcp__") {
-            let rest = String(name.dropFirst(5))
-            guard let separator = rest.range(of: "__", options: .backwards) else { return nil }
-            var server = String(rest[..<separator.lowerBound])
-            if server.hasPrefix("plugin_") { server = String(server.dropFirst(7)) }
-            guard server == "persona" || server == LegacyNames.product else { return nil }
-            name = String(rest[separator.upperBound...])
-        }
+    static func tool(_ raw: String?, input: JSONValue? = nil) -> String? {
+        call(raw, input: input)?.name
+    }
+
+    static func call(_ raw: String?, input: JSONValue?) -> (name: String, input: JSONValue?)? {
+        let folded = HubNaming.foldedPersonaTool(raw, input: input)
+        guard let name = HubNaming.barePersonaTool(folded?.name ?? raw) else { return nil }
         switch name {
-        case "notify_user", "ask_user", "supervision_finish", "task_review": return name
+        case "notify_user", "ask_user", "supervision_finish", "task_review", "ask_escalate":
+            return (name, folded?.input ?? input)
         default: return nil
         }
     }
@@ -30,7 +27,7 @@ nonisolated enum Supervision {
                                 showReply: (Item) -> Bool = { _ in true },
                                 needsAttention: (Item) -> Bool = { _ in false }) -> Bool {
         guard !live, !visible(items, results: results, live: live, showReply: showReply, needsAttention: needsAttention) else { return false }
-        for use in items where use.kind == .toolUse && tool(use.toolName) == "supervision_finish" {
+        for use in items where use.kind == .toolUse && tool(use.toolName, input: use.toolInput) == "supervision_finish" {
             guard let result = use.toolUseID.flatMap({ results[$0] }), result.isError != true,
                   finishVisibility(result) == "silent" else { continue }
             return true
@@ -51,16 +48,22 @@ nonisolated enum Supervision {
         }) { return true }
         var silent = false
         for use in items where use.kind == .toolUse {
-            guard let name = tool(use.toolName) else { continue }
-            guard let result = use.toolUseID.flatMap({ results[$0] }) else {
-                // ask_user needs the person before it can return; only a live pending question is visible.
-                if name == "ask_user", live { return true }
+            guard let call = Self.call(use.toolName, input: use.toolInput) else { continue }
+            let result = use.toolUseID.flatMap { results[$0] }
+            guard result?.isError != true else { continue }
+            if call.name == "ask_escalate" {
+                // An escalation to another supervisor leaves the card with that supervisor.
+                if receipt(result)?["background"]?.bool != true { return true }
                 continue
             }
-            guard result.isError != true else { continue }
-            if name == "task_review" {
-                if case .string(let verdict)? = use.toolInput?["verdict"], verdict == "accepted" || verdict == "needs_user" { return true }
-            } else if name != "supervision_finish" {
+            guard let result else {
+                // ask_user needs the person before it can return; only a live pending question is visible.
+                if call.name == "ask_user", live { return true }
+                continue
+            }
+            if call.name == "task_review" {
+                if case .string(let verdict)? = call.input?["verdict"], verdict == "accepted" || verdict == "needs_user" { return true }
+            } else if call.name != "supervision_finish" {
                 return true
             } else if let disposition = finishVisibility(result) {
                 if disposition == "user" { return true }

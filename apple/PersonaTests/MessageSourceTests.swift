@@ -100,6 +100,19 @@ struct MessageSourceTests {
         #expect(separated.last?.showsSource == true)
     }
 
+    @Test(arguments: ["notice", "patrol", "followup", "extension", "conversation"])
+    func promotedBackgroundSourcesUseCompactHeadersInTheMainTimeline(kind: String) {
+        let message = item("Model-facing details.", source: metadata(kind))
+        let row = ChatLine.row(.user(message))
+        let shown = ChatLines.sourceRuns([row], compactBackgroundSources: true)
+        #expect(shown.first?.compactSourceLabel == (kind == "conversation" ? nil : "Release review"))
+        #expect(ChatLines.sourceRuns([row]).first?.compactSourceLabel == nil)
+
+        var child = row
+        child.inFoldedRound = true
+        #expect(ChatLines.sourceRuns([child], compactBackgroundSources: true).first?.compactSourceLabel == nil)
+    }
+
     @Test func watchPreservesProvenanceAndStripsTheModelEnvelope() {
         let result = WatchMessage.latest([item(relay())])
         #expect(result.first?.source?.kind == "conversation")
