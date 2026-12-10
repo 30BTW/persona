@@ -743,3 +743,69 @@ func TestReadonlyCmdGitImplicitListsWorktreeReflogAndGH(t *testing.T) {
 		})
 	}
 }
+
+func TestReadonlyCmdGHSearchRepoLabelStatusGitCherryAndGrepDevices(t *testing.T) {
+	cwd := "/code/app"
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"gh repo list bare", `gh repo list`},
+		{"gh repo list org with flags", `gh repo list nwverse -L 20 -l go --json name,url -q '.[].name'`},
+		{"gh label list", `gh label list -R owner/repo -L 50 -S bug --json name`},
+		{"gh search code", `gh search code ReadOnly -R owner/repo -L 10 --json path,repository`},
+		{"gh search commits", `gh search commits fix -R owner/repo --limit 10`},
+		{"gh search issues", `gh search issues bug -R owner/repo --state open -L 20`},
+		{"gh search prs", `gh search prs fix -R owner/repo -B main -H feature --json number,title`},
+		{"gh search repos", `gh search repos persona -L 10 --json fullName`},
+		{"gh status bare", `gh status`},
+		{"gh status org and exclude", `gh status -o nwverse -e nwverse/archive`},
+		{"gh status long flags", `gh status --org=nwverse --exclude nwverse/archive`},
+		{"git cherry bare", `git cherry`},
+		{"git cherry verbose refs", `git cherry -v origin/main HEAD`},
+		{"grep --devices space-separated", `grep --devices skip '.env' src/config.go`},
+		{"egrep --devices space-separated", `egrep --devices read '../secret' src/config.go`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, cwd) {
+				t.Fatalf("expected safe readonly command to be allowed: %q", tc.cmd)
+			}
+		})
+	}
+
+	blocked := []struct {
+		name string
+		cmd  string
+	}{
+		{"gh repo create", `gh repo create myrepo`},
+		{"gh repo delete", `gh repo delete owner/repo`},
+		{"gh repo clone", `gh repo clone owner/repo`},
+		{"gh repo list -L missing value", `gh repo list -L`},
+		{"gh label create", `gh label create bug`},
+		{"gh label delete", `gh label delete bug`},
+		{"gh label list --web", `gh label list --web`},
+		{"gh label list -w", `gh label list -w`},
+		{"gh search bare", `gh search`},
+		{"gh search unknown", `gh search users foo`},
+		{"gh search prs --web", `gh search prs fix --web`},
+		{"gh search prs -w", `gh search prs fix -w`},
+		{"gh search code -w", `gh search code foo -w`},
+		{"gh search issues -R missing value", `gh search issues -R`},
+		{"gh status positional arg", `gh status extra`},
+		{"gh status missing org value", `gh status -o`},
+		{"gh status unknown flag", `gh status --web`},
+		{"git cherry secret ref", `git cherry -v origin/main '../.env'`},
+		{"grep --devices missing value", `grep --devices`},
+		{"grep --devices secret file", `grep --devices skip pattern .env`},
+	}
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, cwd) {
+				t.Fatalf("expected unsafe command to be blocked: %q", tc.cmd)
+			}
+		})
+	}
+}

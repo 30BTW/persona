@@ -271,7 +271,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 		return safeReadonlyGitWorktree(args[i+1:])
 	case "reflog":
 		return safeReadonlyGitReflog(args[i+1:], curCwd)
-	case "show", "diff", "diff-tree", "diff-index", "diff-files", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref":
+	case "show", "diff", "diff-tree", "diff-index", "diff-files", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
 	default:
 		return false
 	}
@@ -839,6 +839,14 @@ func ghShortValueFlags(cmd, sub string) string {
 		return "RqtAalLSsm"
 	case "repo view":
 		return "qtb"
+	case "repo list":
+		return "qlLt"
+	case "label list":
+		return "RqLSt"
+	case "search code", "search commits", "search issues", "search repos":
+		return "RqLt"
+	case "search prs":
+		return "RqLBHt"
 	case "run view":
 		return "Rqtaj"
 	case "run list":
@@ -856,7 +864,31 @@ func ghShortValueFlags(cmd, sub string) string {
 	}
 }
 
+func safeReadonlyGHStatus(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-e" || a == "-o" || a == "--exclude" || a == "--org":
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+		case strings.HasPrefix(a, "--exclude=") || strings.HasPrefix(a, "--org="):
+		case (strings.HasPrefix(a, "-e") || strings.HasPrefix(a, "-o")) && len(a) > 2:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func safeReadonlyGH(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "status" {
+		return safeReadonlyGHStatus(args[1:])
+	}
 	if len(args) < 2 {
 		return false
 	}
@@ -874,7 +906,19 @@ func safeReadonlyGH(args []string) bool {
 			return false
 		}
 	case "repo":
-		if args[1] != "view" {
+		switch args[1] {
+		case "view", "list":
+		default:
+			return false
+		}
+	case "label":
+		if args[1] != "list" {
+			return false
+		}
+	case "search":
+		switch args[1] {
+		case "code", "commits", "issues", "prs", "repos":
+		default:
 			return false
 		}
 	case "run", "release", "workflow":
@@ -953,7 +997,7 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 			shortValueFlags[ch] = true
 		}
 	} else {
-		for _, f := range []string{"--include", "--exclude", "--exclude-dir"} {
+		for _, f := range []string{"--include", "--exclude", "--exclude-dir", "--devices"} {
 			valueFlags[f] = true
 		}
 		shortValueFlags['D'] = true
