@@ -56,7 +56,7 @@ export function Thumb({ item, mid, sid, size = 132 }: { item: Item; mid: string;
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="block overflow-hidden rounded-[10px] bg-field shadow-hairline transition-transform duration-150 active:scale-[0.98]"
+        className="block overflow-hidden rounded-control bg-field shadow-hairline transition-transform duration-150 active:scale-[0.98]"
         style={{ width, maxWidth: "100%", aspectRatio: ratio }}
         aria-label={t("chat-steps.view_image")}
       >

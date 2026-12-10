@@ -327,10 +327,21 @@ describe("quiet supervision rendering", () => {
     expect(header.textContent).not.toContain("Current conversation");
   });
 
-  it("keeps thumbnails available when the supervision input only has images", () => {
-    act(() => root.render(<SupervisionInput items={[{ ...u, text: " " }, image]} mid="fictional-machine" sid="fictional-chat" />));
+  it("keeps thumbnails available when the supervision input only has images", async () => {
+    const picture: Item = { ...image, image: { mime: "image/png", data: "cGljdHVyZQ==" } };
+    await act(async () => {
+      root.render(<SupervisionInput items={[{ ...u, text: " " }, picture]} mid="fictional-machine" sid="fictional-chat" />);
+    });
+    // Thumb loads on demand through LazyPhotos, outside the first-screen bundle.
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(host.querySelector("[data-supervision-input] button img")).not.toBeNull();
     expect(host.querySelector("[data-supervision-input] pre")).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-supervision-input] button")!.click();
+    });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe("data:image/png;base64,cGljdHVyZQ==");
   });
 
   it("uses a canonical task link for an unsafe URL and omits an ambiguous Agent target and the internal source title", async () => {

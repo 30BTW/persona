@@ -445,7 +445,7 @@ export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttft
   onPriced?: (priced: boolean | undefined) => void;
   translation?: ReplyTranslation;
 }) {
-  const button = "touch-hit flex size-6 items-center justify-center rounded-[6px] text-ink-3";
+  const button = "touch-hit flex size-6 items-center justify-center rounded-chip text-ink-3";
   return (
     <div data-reply-touch-bar className="mt-1 flex h-6 items-center gap-5">
       <button type="button" aria-label={t("chat-messageactions.copy_reply")} title={t("chat-messageactions.copy")} onClick={copy} className={button}>
