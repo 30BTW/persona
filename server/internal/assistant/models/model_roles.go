@@ -281,8 +281,9 @@ func (c *Component) RoleSnapshot(ctx context.Context) (*ModelProfile, error) {
 		return nil, err
 	}
 	stored := c.StoredLaunchers(ctx)
+	decl := c.ExecDecl(ctx)
 	for id, role := range profile.Tiers {
-		profile.Tiers[id] = c.resolveTierCandidatesDisplay(ctx, "", role, stored)
+		profile.Tiers[id] = c.resolveTierCandidatesDisplay(ctx, "", role, stored, decl)
 	}
 	return profile, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -34,6 +35,7 @@ type intTestHub struct {
 	sessions  map[string][]proto.Session
 	launchers map[string][]proto.Launcher
 	starts    chan string
+	lastStart json.RawMessage
 }
 
 func newIntTestHub() *intTestHub {
@@ -88,6 +90,7 @@ func (h *intTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (j
 	case assistant.DeviceLaunchersList:
 		return json.Marshal(map[string]any{"launchers": h.launchers[call.Device]})
 	case "session.create", "session.start":
+		h.lastStart = call.Params
 		h.starts <- call.Device
 		return json.RawMessage(`{"session_id":"worker-1","ok":true}`), nil
 	case "fs.stat":
@@ -694,6 +697,110 @@ func TestAutomaticPlacementPrefersHealthyDiskAndRecordsConcreteReason(t *testing
 	}
 }
 
+func TestTaskPlanTierWithExplicitExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name, tier, fields, effort string
+		preset                     models.ModelTier
+		refuse                     bool
+	}{
+		{
+			name: "codex-primary-with-claude-fallback", tier: "core",
+			fields: `"runtime":"codex"`, effort: "high",
+			preset: models.ModelTier{Candidates: []models.TierCandidate{
+				{Launcher: "codex", Model: "example/gpt", Effort: "high"},
+				{Launcher: "claude", Model: "example/sonnet", Effort: "high"},
+			}},
+		},
+		{
+			name: "explicit-codex-overrides-claude-tier", tier: "review",
+			fields: `"runtime":"codex","model":"example/gpt","effort":"medium"`, effort: "medium",
+			preset: models.ModelTier{Launcher: "claude", Model: "example/sonnet", Effort: "high"},
+		},
+		{
+			name: "explicit-channel-selects-fallback", tier: "core",
+			fields: `"runtime":"codex","channel":"native:codex","model":"example/gpt","effort":"medium"`, effort: "medium",
+			preset: models.ModelTier{Candidates: []models.TierCandidate{
+				{Launcher: "claude", Model: "example/sonnet", Effort: "high"},
+				{Launcher: "codex", Model: "example/default", Effort: "high"},
+			}},
+		},
+		{
+			name: "incompatible-explicit-pair-is-refused", tier: "core",
+			fields: `"runtime":"codex","channel":"native:claude","model":"example/gpt"`,
+			preset: models.ModelTier{Launcher: "claude", Model: "example/sonnet"},
+			refuse: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, hub, _, st := newIntegrationService(t, nil)
+			hub.mu.Lock()
+			hub.launchers["healthy-disk"] = []proto.Launcher{
+				{Name: "codex", Agent: "codex", Source: "path"},
+				{Name: "claude", Agent: "claude", Source: "path"},
+			}
+			hub.mu.Unlock()
+			if len(tc.preset.Candidates) > 0 {
+				tc.preset.SetFirst(tc.preset.Candidates[0])
+			}
+			ctx := t.Context()
+			profiles := models.ModelProfiles{Profiles: []models.ModelProfile{
+				{ID: "test", Name: "Test", Tiers: map[string]models.ModelTier{tc.tier: tc.preset}},
+			}}
+			if err := st.PutSetting(ctx, models.ModelProfilesKey, profiles); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			res := svc.Tool(ctx, assistant.ToolCall{
+				MachineID: "hub-box", SessionID: "main-sess", Name: "task_plan",
+				Arguments: json.RawMessage(`{"tasks":[{"title":"Ping","permission":"bypassPermissions","prompt":"Reply with pong","machine":"healthy-disk","cwd":"/home/dev/repo","goal":"Check task dispatch","user_requested":true,"tier":"` + tc.tier + `",` + tc.fields + `}]}`),
+			})
+			if tc.refuse {
+				if !res.IsError || !strings.Contains(fmt.Sprint(res), "channel_unavailable: incompatible") {
+					t.Fatalf("plan result = %+v, want incompatible", res)
+				}
+				select {
+				case <-hub.starts:
+					t.Fatal("incompatible plan started")
+				default:
+				}
+				return
+			}
+			if res.IsError {
+				t.Fatalf("task_plan failed: %+v", res)
+			}
+			select {
+			case machine := <-hub.starts:
+				if machine != "healthy-disk" {
+					t.Fatalf("started on %q, want healthy-disk", machine)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("timed out waiting for task start")
+			}
+
+			hub.mu.Lock()
+			raw := hub.lastStart
+			hub.mu.Unlock()
+			var start struct {
+				Launcher string `json:"launcher"`
+				Model    string `json:"model"`
+				Effort   string `json:"effort"`
+				Exec     struct {
+					Spec proto.ExecutionSpec `json:"spec"`
+				} `json:"exec"`
+			}
+			if err := json.Unmarshal(raw, &start); err != nil {
+				t.Fatal(err)
+			}
+			if start.Launcher != "codex" || start.Model != "example/gpt" || start.Effort != tc.effort ||
+				start.Exec.Spec.Runtime != "codex" || start.Exec.Spec.Channel != "native:codex" {
+				t.Fatalf("start = %+v, want codex / native:codex / example/gpt / %s", start, tc.effort)
+			}
+		})
+	}
+}
+
 func TestTierViewsAndSnapshotDisplayConcreteResolvedModelNames(t *testing.T) {
 	svc, _, _, st := newIntegrationService(t, map[string]any{"enabled": true})
 	ctx := context.Background()
@@ -798,7 +905,7 @@ func TestTierViewsAndSnapshotDisplayConcreteResolvedModelNames(t *testing.T) {
 
 	// 4. Assistant context snapshot (with lookup tool present) shows concrete resolved model + effort + fallback chain.
 	snap := svc.Context(ctx, assistant.ContextParams{MachineID: "hub-box", SessionID: "main-sess"}).Text
-	if !strings.Contains(snap, "dev (gpt-6.2-sol · high / claude-sonnet-4-6 · medium)") {
+	if !strings.Contains(snap, "dev (codex · gpt-6.2-sol · high / claude · claude-sonnet-4-6 · medium)") {
 		t.Fatalf("assistant snapshot missing concrete tier->model mapping:\n%s", snap)
 	}
 }

@@ -170,6 +170,15 @@ func (c *Component) PreflightTaskDraft(ctx context.Context, req LaunchResolveReq
 	}
 	req.DraftFn, req.TaskDispatch = launchadapt.DraftFromTaskPlan, true
 	wire, _, err := c.ResolveLaunch(ctx, req)
+	if err != nil && req.Draft.Preset != "" {
+		_, pickErr := c.PickTierCandidate(ctx, req.Draft.Preset, TierFacts{
+			Launcher: strings.TrimSpace(req.Draft.Launcher), Model: strings.TrimSpace(req.Draft.Model), TaskDispatch: true,
+			runtimeOverride: strings.TrimSpace(req.Draft.Runtime), channelOverride: strings.TrimSpace(req.Draft.Channel),
+		})
+		if pickErr != nil {
+			return pickErr
+		}
+	}
 	var readonly *rpc.Error
 	if strings.TrimSpace(req.Draft.Launcher) != "" && errors.As(err, &readonly) && readonly.Code == "readonly_unsupported" {
 		return err
@@ -534,13 +543,11 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 		facts := TierFacts{
 			Machine: targetMachine, Launcher: strings.TrimSpace(draftIn.Launcher), Model: strings.TrimSpace(draftIn.Model), Keep: req.Keep, TaskDispatch: req.TaskDispatch,
 			effectiveDefault: useDefaultRole, legacyLaunch: !rolesEnabled,
+			runtimeOverride: strings.TrimSpace(draftIn.Runtime), channelOverride: strings.TrimSpace(draftIn.Channel),
 		}
-		if rolesEnabled {
-			facts.runtimeOverride, facts.channelOverride = strings.TrimSpace(draftIn.Runtime), strings.TrimSpace(draftIn.Channel)
-			if (useDefaultRole || req.retryDefaultRole) && !hasLaunchSelection(facts.Launcher, facts.runtimeOverride, facts.channelOverride) {
-				facts.Launcher = strings.TrimSpace(spaceDefs.Launcher)
-				facts.runtimeOverride, facts.channelOverride = strings.TrimSpace(spaceDefs.Runtime), strings.TrimSpace(spaceDefs.Channel)
-			}
+		if rolesEnabled && (useDefaultRole || req.retryDefaultRole) && !hasLaunchSelection(facts.Launcher, facts.runtimeOverride, facts.channelOverride) {
+			facts.Launcher = strings.TrimSpace(spaceDefs.Launcher)
+			facts.runtimeOverride, facts.channelOverride = strings.TrimSpace(spaceDefs.Runtime), strings.TrimSpace(spaceDefs.Channel)
 		}
 		picked, err := c.PickTierCandidate(ctx, draftIn.Preset, facts)
 		if err != nil {
@@ -598,9 +605,13 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	if strings.TrimSpace(draftIn.Runtime) != "" && selLauncher == "" {
 		aliases = append(aliases, draftIn.Runtime)
 	}
-	if rolesEnabled && selLauncher == "" {
-		aliases = append(aliases, strings.TrimSpace(spaceDefs.Runtime))
-		for _, channel := range []string{draftIn.Channel, spaceDefs.Channel} {
+	if selLauncher == "" {
+		channels := []string{draftIn.Channel}
+		if rolesEnabled {
+			aliases = append(aliases, strings.TrimSpace(spaceDefs.Runtime))
+			channels = append(channels, spaceDefs.Channel)
+		}
+		for _, channel := range channels {
 			channel = strings.TrimSpace(channel)
 			if runtime, ok := proto.NativeChannelRuntime(channel); ok {
 				aliases = append(aliases, runtime)

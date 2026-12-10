@@ -31,6 +31,9 @@ func snapshotFallbackModels(cands []assistantwire.TierCandidate, includeExecutio
 			}
 			fields := []string{launcher, label, c.Effort}
 			label = strings.Join(slices.DeleteFunc(fields, func(s string) bool { return s == "" }), " · ")
+		} else if c.Runtime != "" {
+			fields := []string{textfmt.Clip(textfmt.OneLine(c.Runtime), 32), label, c.Effort}
+			label = strings.Join(slices.DeleteFunc(fields, func(s string) bool { return s == "" }), " · ")
 		} else if label != "" {
 			if c.Effort != "" {
 				label += " · " + c.Effort
@@ -87,7 +90,7 @@ func ModelProfileSnapshot(p *assistantwire.ModelProfile, active string, err erro
 		t := p.Tiers[name]
 		list := t.List()
 		first := t.First()
-		out.Tiers = append(out.Tiers, SnapshotTier{Name: name, Launcher: first.Launcher, Model: first.Model, Effort: first.Effort, Speed: first.Speed,
+		out.Tiers = append(out.Tiers, SnapshotTier{Name: name, Launcher: first.Launcher, Runtime: first.Runtime, Model: first.Model, Effort: first.Effort, Speed: first.Speed,
 			PermissionMode: first.PermissionMode, Description: t.Description, More: len(list) - 1, FallbackModels: snapshotFallbackModels(list, false), Aliases: t.Aliases})
 	}
 	return out

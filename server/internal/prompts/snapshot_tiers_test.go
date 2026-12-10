@@ -15,16 +15,18 @@ func TestModelProfileSnapshotIncludesConcreteModelAndFallbacks(t *testing.T) {
 		Tiers: map[string]assistantwire.ModelTier{
 			"dev": {
 				Launcher: "fast",
+				Runtime:  "claude",
 				Model:    "claude-sonnet-4-6",
 				Effort:   "high",
 				Candidates: []assistantwire.TierCandidate{
-					{Launcher: "fast", Model: "claude-sonnet-4-6", Effort: "high"},
-					{Launcher: "backup", Model: "gpt-5.4", Effort: "medium"},
+					{Launcher: "fast", Runtime: "claude", Model: "claude-sonnet-4-6", Effort: "high"},
+					{Launcher: "backup", Runtime: "codex", Model: "gpt-5.4", Effort: "medium"},
 				},
 				Description: "Everyday engineering work",
 			},
 			"quick": {
 				Launcher:    "claude",
+				Runtime:     "claude",
 				Model:       "claude-haiku-4-5",
 				Description: "Quick lookups",
 			},
@@ -37,7 +39,7 @@ func TestModelProfileSnapshotIncludesConcreteModelAndFallbacks(t *testing.T) {
 	}
 
 	// With a lookup tool available, the compact snapshot still surfaces concrete model names, efforts, and fallbacks
-	// without leaking long descriptions or launcher names.
+	// without including long descriptions.
 	sp.Lookup = "model_profiles_list"
 	withLookup := RenderSnapshot(Snapshot{
 		Now:          time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
@@ -45,8 +47,8 @@ func TestModelProfileSnapshotIncludesConcreteModelAndFallbacks(t *testing.T) {
 		ModelProfile: sp,
 	})
 	for _, want := range []string{
-		"dev (claude-sonnet-4-6 · high / gpt-5.4 · medium)",
-		"quick (claude-haiku-4-5)",
+		"dev (claude · claude-sonnet-4-6 · high / codex · gpt-5.4 · medium)",
+		"quick (claude · claude-haiku-4-5)",
 		"model_profiles_list",
 	} {
 		if !strings.Contains(withLookup, want) {
@@ -67,7 +69,7 @@ func TestModelProfileSnapshotIncludesConcreteModelAndFallbacks(t *testing.T) {
 		ModelProfile: sp,
 	})
 	for _, want := range []string{
-		"dev = fast · claude-sonnet-4-6 · high，备选 gpt-5.4 · medium（Everyday engineering work）",
+		"dev = claude · claude-sonnet-4-6 · high，备选 codex · gpt-5.4 · medium（Everyday engineering work）",
 		"quick = claude · claude-haiku-4-5（Quick lookups）",
 	} {
 		if !strings.Contains(withoutLookup, want) {

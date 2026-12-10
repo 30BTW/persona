@@ -1381,6 +1381,13 @@ Building a gateway's model catalog resolves inherited model bindings. If resolvi
 again to check the launcher's capabilities, a model-only delegate override can overflow the manager's stack. Read the
 managed and discovered launcher snapshots for that check. Only the outer catalog read needs to reconcile model bindings.
 
+## Filter tier candidates before ranking explicit task launches (#28341)
+
+A tier with a Codex candidate and a Claude fallback could pass the fallback's channel into an explicit Codex launch.
+Match the request's runtime and channel before ranking or keeping a candidate. When none match, resolve the explicit
+request through the usual machine and model checks. Exercise both plan creation and dispatch so the node receives the
+same execution choices the plan accepted.
+
 ## A CLI that ends normally may have answered with its own error (#18444)
 
 Reply translation on an Antigravity launcher failed with a generic 502 while the connection test said the launcher

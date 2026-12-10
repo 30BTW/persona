@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -186,19 +187,33 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	}
 	list := slices.Clone(configured)
 	pick := TierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.Policy(), Of: len(list), Reason: TierReasonOnly}
-	if rolesEnabled && hasLaunchSelection(facts.Launcher, facts.runtimeOverride, facts.channelOverride) {
+	if !rolesEnabled && facts.Launcher != "" && facts.Launcher != list[0].Launcher {
+		pick.Candidate, pick.Bypass = -1, true
+		return pick, nil
+	}
+	explicitExecution := facts.runtimeOverride != "" || facts.channelOverride != ""
+	if explicitExecution || rolesEnabled && facts.Launcher != "" {
+		var decl ExecDecl
+		if explicitExecution {
+			decl = s.ExecDecl(ctx)
+		}
+		live := sync.OnceValue(func() []proto.Launcher {
+			if facts.Machine == "" {
+				return nil
+			}
+			list, _ := s.LaunchersHere(ctx, facts.Machine)
+			return list
+		})
 		pick.executionMatches = make([]bool, len(list))
 		for i, candidate := range list {
-			pick.executionMatches[i] = (facts.Launcher == "" || facts.Launcher == candidate.Launcher) && s.tierCandidateMatchesExecution(ctx, candidate, facts)
+			pick.executionMatches[i] = (facts.Launcher == "" || facts.Launcher == candidate.Launcher) &&
+				tierCandidateMatchesExecution(candidate, facts, decl, live)
 		}
 		if !slices.Contains(pick.executionMatches, true) {
 			pick.Candidate, pick.Bypass, pick.Reason = -1, true, TierReasonOverride
 			pick.Tier = t.On(TierCandidate{})
 			return pick, nil
 		}
-	} else if !rolesEnabled && (facts.Launcher != "" && facts.Launcher != list[0].Launcher || !s.tierCandidateMatchesExecution(ctx, list[0], facts)) {
-		pick.Candidate, pick.Bypass = -1, true
-		return pick, nil
 	}
 	if facts.Model != "" {
 		for i := range list {
@@ -238,10 +253,6 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 		pick.Args["capacity_switched"] = true
 	}
 	c := list[pick.Candidate]
-	if !rolesEnabled && pick.Candidate != 0 && !s.tierCandidateMatchesExecution(ctx, c, facts) {
-		pick.Candidate, pick.Bypass = -1, true
-		return pick, nil
-	}
 	if proto.IsExternalLauncher(c.Launcher) {
 		return TierPick{}, i18n.Err("external-adapter.purpose_unsupported")
 	}
@@ -253,14 +264,21 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	return pick, nil
 }
 
-func (s *Component) tierCandidateMatchesExecution(ctx context.Context, candidate TierCandidate, facts TierFacts) bool {
+func tierCandidateMatchesExecution(candidate TierCandidate, facts TierFacts, decl ExecDecl, live func() []proto.Launcher) bool {
 	if facts.runtimeOverride == "" && facts.channelOverride == "" {
 		return true
 	}
 	runtime, channel := candidate.Runtime, candidate.Channel
 	if runtime == "" || channel == "" {
-		if alias, ok := s.ExecDecl(ctx).Alias(candidate.Launcher); ok {
+		if alias, ok := decl.Alias(candidate.Launcher); ok {
 			runtime, channel = cmp.Or(runtime, alias.Spec.Runtime), cmp.Or(channel, alias.Spec.Channel)
+		} else {
+			launchers := live()
+			if i := slices.IndexFunc(launchers, func(l proto.Launcher) bool { return l.Name == candidate.Launcher }); i >= 0 {
+				rt := snapshotRuntime(launchers[i])
+				ch, _ := snapshotChannel(launchers[i], rt)
+				runtime, channel = cmp.Or(runtime, rt), cmp.Or(channel, ch)
+			}
 		}
 	}
 	return (facts.runtimeOverride == "" || runtime == facts.runtimeOverride) && (facts.channelOverride == "" || channel == facts.channelOverride)
