@@ -298,6 +298,7 @@ go server/internal/assistant/todocategory core
 go server/internal/assistant/tododir core
 go server/internal/assistant/todohandoff core
 go server/internal/assistant/todolist core
+go server/internal/assistant/topics core
 go server/internal/assistant/topicsnapshot core
 go server/internal/assistant/translatesegment core
 go server/internal/assistant/tray core

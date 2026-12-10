@@ -109,6 +109,7 @@ internal/assistant/todo/timeline core-test-package 1
 internal/assistant/todo/timeline core-type-param 1
 internal/assistant/todo/timeline core-zero-doc 16
 internal/assistant/todo/timeline out-literal 6
+internal/assistant/topics app-exported-record 7
 internal/assistant/urgentcall app-exported-record 3
 internal/assistant/views app-exported-record 6
 internal/assistant/views app-named-primitive 1

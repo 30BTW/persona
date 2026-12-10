@@ -17,6 +17,7 @@ schedule              126  # embeds platform.Base, platform.Routes, platform.Ses
 models                59   # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
 views                 53   # embeds platform.Base, platform.Routes, platform.SessionLookup
 knowledge             30   # embeds platform.Base
+topics                28   # embeds platform.Base, platform.Routes
 urgentcall            17   # embeds platform.Base, platform.Routes
 availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
 platform.Base         16   # the shared base every component's Host embeds (internal/assistant/platform)

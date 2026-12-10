@@ -1,4 +1,4 @@
-package assistant
+package topics
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -60,13 +61,13 @@ func parseConversationSendReceipt(res proto.Item) (delivered, queued bool, targe
 	return true, false, ""
 }
 
-func (s *Service) resolveConversationTopicTarget(ctx context.Context, resolved conversationTopicResolved, rawID string) (proto.Session, bool) {
+func (c *Component) resolveConversationTopicTarget(ctx context.Context, resolved ConversationTopicResolved, rawID string) (proto.Session, bool) {
 	rawID = strings.TrimSpace(rawID)
-	if rawID == "" || resolved.key.MachineID == "" {
+	if rawID == "" || resolved.Key.MachineID == "" {
 		return proto.Session{}, false
 	}
-	space := resolved.key.Space
-	target, err := s.spaceConversationOnMachine(ctx, resolved.key.MachineID, rawID, &space)
+	space := resolved.Key.Space
+	target, err := c.host.SpaceConversationOnMachine(ctx, resolved.Key.MachineID, rawID, &space)
 	if err != nil || target.SessionID == "" {
 		return proto.Session{}, false
 	}
@@ -84,12 +85,12 @@ func conversationTopicTargetMatches(rawID, fullID string) bool {
 
 // normalizeConversationTopicTarget resolves a target conversation ID (including an 8+ character prefix) to its full
 // canonical session ID using the owning space's session registry or the matching conversation_send receipt.
-func (s *Service) normalizeConversationTopicTarget(ctx context.Context, resolved conversationTopicResolved, rawTarget, sourceItemID string, items []proto.Item) string {
+func (c *Component) normalizeConversationTopicTarget(ctx context.Context, resolved ConversationTopicResolved, rawTarget, sourceItemID string, items []proto.Item) string {
 	rawTarget = strings.TrimSpace(rawTarget)
 	if rawTarget == "" {
 		return ""
 	}
-	if target, ok := s.resolveConversationTopicTarget(ctx, resolved, rawTarget); ok {
+	if target, ok := c.resolveConversationTopicTarget(ctx, resolved, rawTarget); ok {
 		return target.SessionID
 	}
 	if sourceItemID != "" {
@@ -106,7 +107,7 @@ func (s *Service) normalizeConversationTopicTarget(ctx context.Context, resolved
 				ID string `json:"id"`
 			}
 			if json.Unmarshal(item.ToolInput, &call) == nil {
-				if target, ok := s.resolveConversationTopicTarget(ctx, resolved, call.ID); ok && conversationTopicTargetMatches(rawTarget, target.SessionID) {
+				if target, ok := c.resolveConversationTopicTarget(ctx, resolved, call.ID); ok && conversationTopicTargetMatches(rawTarget, target.SessionID) {
 					return target.SessionID
 				}
 			}
@@ -116,8 +117,8 @@ func (s *Service) normalizeConversationTopicTarget(ctx context.Context, resolved
 	return rawTarget
 }
 
-func (s *Service) conversationTopicProofItems(ctx context.Context, resolved conversationTopicResolved, sourceItemID string) []proto.Item {
-	page, err := s.logicalHistoryPage(ctx, resolved.store, resolved.logical, historyParams{SessionID: resolved.logical.SessionID, Turns: 6, LazyImages: true})
+func (c *Component) conversationTopicProofItems(ctx context.Context, resolved ConversationTopicResolved, sourceItemID string) []proto.Item {
+	page, err := c.host.LogicalHistoryPage(ctx, resolved.Store, resolved.Logical, durablehistory.Params{SessionID: resolved.Logical.SessionID, Turns: 6, LazyImages: true})
 	if err != nil {
 		return nil
 	}
@@ -129,7 +130,7 @@ func (s *Service) conversationTopicProofItems(ctx context.Context, resolved conv
 			return page.Items
 		}
 	}
-	raw, err := s.logicalFullItem(ctx, resolved.logical, "session.item", historyParams{SessionID: resolved.logical.SessionID, ItemID: sourceItemID, LazyImages: true})
+	raw, err := c.host.LogicalFullItem(ctx, resolved.Logical, "session.item", durablehistory.Params{SessionID: resolved.Logical.SessionID, ItemID: sourceItemID, LazyImages: true})
 	if err != nil {
 		return page.Items
 	}
@@ -138,8 +139,8 @@ func (s *Service) conversationTopicProofItems(ctx context.Context, resolved conv
 		return page.Items
 	}
 	from, through := source.Seq, source.Seq+10
-	scoped, err := s.logicalHistoryPage(ctx, resolved.store, resolved.logical, historyParams{
-		SessionID: resolved.logical.SessionID, From: &from, Through: &through, LazyImages: true,
+	scoped, err := c.host.LogicalHistoryPage(ctx, resolved.Store, resolved.Logical, durablehistory.Params{
+		SessionID: resolved.Logical.SessionID, From: &from, Through: &through, LazyImages: true,
 	})
 	if err != nil {
 		return page.Items
@@ -147,16 +148,16 @@ func (s *Service) conversationTopicProofItems(ctx context.Context, resolved conv
 	return scoped.Items
 }
 
-func (s *Service) conversationTopicProof(ctx context.Context, resolved conversationTopicResolved,
+func (c *Component) conversationTopicProof(ctx context.Context, resolved ConversationTopicResolved,
 	current *db.AssistantConversationTopicSnapshot, topic db.AssistantConversationTopicRow) (string, error) {
 	if topic.Status != "handed_off" {
 		return "none", nil
 	}
-	items := s.conversationTopicProofItems(ctx, resolved, topic.SourceItemID)
-	return s.conversationTopicProofFromItems(ctx, resolved, current, topic, items), nil
+	items := c.conversationTopicProofItems(ctx, resolved, topic.SourceItemID)
+	return c.conversationTopicProofFromItems(ctx, resolved, current, topic, items), nil
 }
 
-func (s *Service) conversationTopicProofFromItems(ctx context.Context, resolved conversationTopicResolved,
+func (c *Component) conversationTopicProofFromItems(ctx context.Context, resolved ConversationTopicResolved,
 	current *db.AssistantConversationTopicSnapshot, topic db.AssistantConversationTopicRow, items []proto.Item) string {
 	if topic.Status != "handed_off" {
 		return "none"
@@ -176,14 +177,10 @@ func (s *Service) conversationTopicProofFromItems(ctx context.Context, resolved 
 			}
 		}
 	}
-	if topic.TodoID != "" {
-		if err := s.ensureTodosLoaded(ctx); err == nil {
-			if todo, ok := s.todoNow(topic.TodoID); ok && todo.MergedInto == "" && todo.CancelledAt == nil {
-				return "todo"
-			}
-		}
+	if topic.TodoID != "" && c.host.TodoOpen(ctx, topic.TodoID) {
+		return "todo"
 	}
-	topicTargetID := s.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, items)
+	topicTargetID := c.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, items)
 	if topicTargetID == "" {
 		return "none"
 	}
@@ -213,7 +210,7 @@ func (s *Service) conversationTopicProofFromItems(ctx context.Context, resolved 
 		if !delivered {
 			return "none"
 		}
-		callTarget, callOK := s.resolveConversationTopicTarget(ctx, resolved, call.ID)
+		callTarget, callOK := c.resolveConversationTopicTarget(ctx, resolved, call.ID)
 		if callOK && receiptTargetID != "" && callTarget.SessionID != receiptTargetID {
 			return "none"
 		}

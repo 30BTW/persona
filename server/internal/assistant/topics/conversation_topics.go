@@ -1,4 +1,4 @@
-package assistant
+package topics
 
 import (
 	"errors"
@@ -29,7 +29,7 @@ func conversationTopicStoredRow(record conversationtopicsadapt.Record) db.Assist
 }
 
 type conversationTopicReconcileResult struct {
-	topics []db.AssistantConversationTopicRow
+	Topics []db.AssistantConversationTopicRow `json:"-"`
 	pruned []string
 }
 
@@ -40,7 +40,7 @@ func reconcileConversationTopics(current, proposed []db.AssistantConversationTop
 	if err != nil {
 		return nil, err
 	}
-	return res.topics, nil
+	return res.Topics, nil
 }
 
 // reconcileConversationTopicsWithRemovals merges one automatic proposal and optional model-requested removals into the
@@ -170,7 +170,7 @@ func reconcileConversationTopicsWithRemovals(current, proposed []db.AssistantCon
 		}
 		out = kept
 	}
-	return conversationTopicReconcileResult{topics: out, pruned: pruned}, nil
+	return conversationTopicReconcileResult{Topics: out, pruned: pruned}, nil
 }
 
 // conversationTopicEvictionRank orders pre-existing automatic topics from most-evictable to least-evictable when a

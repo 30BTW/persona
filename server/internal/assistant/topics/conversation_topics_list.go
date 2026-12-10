@@ -1,4 +1,4 @@
-package assistant
+package topics
 
 import (
 	"cmp"
@@ -9,17 +9,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const conversationTopicsFilterNeedsAction = "needs_action"
+const FilterNeedsAction = "needs_action"
 
 type conversationTopicSummaryStore interface {
 	AssistantConversationTopicSummaries(ctx context.Context, machineIDs []string, space string, conversationIDs []string) ([]db.AssistantConversationTopicSummaryRow, error)
 }
 
-// attachConversationTopicSummaries enriches assistant conversation list rows with optional topic_summary rollups
+// AttachSummaries enriches assistant conversation list rows with optional topic_summary rollups
 // in one batched read. Returns available=false when the current store cannot serve topic summaries, and leaves every
 // row's TopicSummary nil on unavailability or error so unknown/older state never turns into a fake zero.
-func (s *Service) attachConversationTopicSummaries(ctx context.Context, defaultMachine, space string, convs []proto.Session) (available bool, err error) {
-	st, ok := s.store().(conversationTopicSummaryStore)
+func (s *Component) AttachSummaries(ctx context.Context, defaultMachine, space string, convs []proto.Session) (available bool, err error) {
+	st, ok := s.host.Store().(conversationTopicSummaryStore)
 	if !ok {
 		return false, nil
 	}
@@ -42,7 +42,7 @@ func (s *Service) attachConversationTopicSummaries(ctx context.Context, defaultM
 		if mid == "" {
 			continue
 		}
-		for _, alias := range s.physicalAliases(mid) {
+		for _, alias := range s.host.PhysicalAliases(mid) {
 			if alias != "" && !seenMachines[alias] {
 				seenMachines[alias] = true
 				machineIDs = append(machineIDs, alias)
@@ -73,7 +73,7 @@ func (s *Service) attachConversationTopicSummaries(ctx context.Context, defaultM
 		ambiguous := false
 		for j := range candidates {
 			cand := &candidates[j]
-			if cand.Space != convs[i].Space || !s.physicalSameMachine(cand.MachineID, effectiveMachine) {
+			if cand.Space != convs[i].Space || !s.host.PhysicalSameMachine(cand.MachineID, effectiveMachine) {
 				continue
 			}
 			if matched != nil {
@@ -97,8 +97,8 @@ func (s *Service) attachConversationTopicSummaries(ctx context.Context, defaultM
 	return true, nil
 }
 
-func filterConversationsByTopics(convs []proto.Session, filter string) []proto.Session {
-	if filter != conversationTopicsFilterNeedsAction {
+func FilterConversations(convs []proto.Session, filter string) []proto.Session {
+	if filter != FilterNeedsAction {
 		return convs
 	}
 	return slices.DeleteFunc(convs, func(c proto.Session) bool {

@@ -100,6 +100,12 @@ var movedClusters = []struct {
 	// tone adaptation. ownerstyle_wire.go is the root's side (the Host over the inbox's visibility rules and config)
 	// and matches neither prefix; the root's integration tests of both keep their files' names.
 	{"assistant", "assistant/ownerstyle", []string{"owner_style_samples", "outbound_tone"}, nil},
+	// The conversation topics (#7891): the board, its organization after settled turns, its routes and events, the
+	// context section, the recovery entry and the list's summaries. The root keeps the topics' reads of the to-do and
+	// direction state (conversation_topics_todo_*.go) and topics_wire.go, which match none of these prefixes.
+	{"assistant", "assistant/topics", []string{"conversation_topics.go", "conversation_topics_context",
+		"conversation_topics_evidence", "conversation_topics_list", "conversation_topics_routes",
+		"conversation_topics_worker"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

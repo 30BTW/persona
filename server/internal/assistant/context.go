@@ -58,7 +58,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 				if text != "" {
 					text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
 					text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
-					text = appendSnapshotSection(text, s.conversationTopicsSection(ctx, p.MachineID, p.SessionID, track))
+					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))
 				}
 			}
 			s.live.turnRecall.BeginTurn(p.SessionID, dedup)
@@ -71,7 +71,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		snapshot = appendSnapshotSection(snapshot, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
 		snapshot = s.withLeaderMemoryWith(ctx, p.MachineID, p.SessionID, snapshot, dedup)
 		if !background && mainKnown {
-			snapshot = appendSnapshotSection(snapshot, s.conversationTopicsSection(ctx, p.MachineID, p.SessionID, ""))
+			snapshot = appendSnapshotSection(snapshot, s.topics().Section(ctx, p.MachineID, p.SessionID, ""))
 		}
 	}
 	s.live.turnRecall.BeginTurn(p.SessionID, dedup)

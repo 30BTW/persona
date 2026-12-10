@@ -1587,6 +1587,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   root while they build a `Service`, setting the tone model and the lookup's timeout and reading the samples' bounds and
   the tone's model purpose through `hooks.go`; the tone route's own tests, which need no root production code, are the
   component's.
+- **The conversation topics component** is `assistant/topics` (#7891): a conversation's topic board, its organization
+  by the model after settled turns, the owner's own topics and corrections, a topic's handoff proof, the board's
+  routes and change events, the topics' section of `<persona-context>` and their compaction recovery entry, and the
+  topic summaries of the conversation list, six files moved with the codemod
+  (`server/scripts/assistant_extract/topics.map` has the replay command). Its state (the change events waiting to be
+  told, the organization's jobs and backoffs, and the model a test supplies) is the component's, so the `Service`
+  loses three fields for one atomic pointer; the root reaches it through `s.topics()` (`topics_wire.go`, with its
+  `Host` over `platform.Base` and `platform.Routes`), which makes it on first use, also for a `Service` a test builds
+  as a literal. What the topics read of the to-do clusters' and the direction's state stays in the root beside that
+  state (`conversation_topics_todo_routes.go`, `conversation_topics_todo_worker.go`,
+  `conversation_topics_todo_context.go`), and the `Host` asks it for values (a request's machine, whether a board
+  outlives its conversation, a linked to-do's view, journey and whether it is open, a recovery hook's track), not for
+  the settings or the to-dos themselves. The `Host`'s history reads take the component's `LogicalStore`, the root's
+  logical conversation store method for method, until that interface moves to a package both can name.
+  `profile.go` (Settings v2) compiles unchanged through five one-line forwarders in `topics_wire.go`. The root's
+  integration tests of the topics stay in the root while they build a `Service`. They set the worker book and the
+  model, run the organization's steps and backoffs and read its limits through `hooks.go`; outside that file the
+  component exports no function or constant only those tests use. The tests that need no root production code are
+  the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
