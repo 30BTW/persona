@@ -603,4 +603,65 @@ describe("captureSelectionSnapshot (#26108)", () => {
     expect([...tableDom.querySelectorAll("table thead th")].map((th) => th.textContent)).toEqual(["Name", "Status"]);
     expect([...tableDom.querySelectorAll("table tbody td")].map((td) => td.textContent)).toEqual(["Sync", "Ready"]);
   });
+
+  it("blocks SVG <style> HTML breakout, CSS escape/comment/image-set bypasses, <template> payloads, and data:image/svg+xml URLs (#28261)", () => {
+    const box = makeBox(`
+      <div data-mermaid="">
+        <div data-mermaid-diagram="">
+          <svg id="persona-mermaid-xss" viewBox="0 0 100 100">
+            <style>.safe { stroke: #333; }</style>
+            <line style="background: \\75 rl(https://evil.example/a.png);"></line>
+            <rect style="background: u/*x*/rl(https://evil.example/b.png);"></rect>
+            <circle style="background-image: image-set('https://evil.example/c.png' 1x);"></circle>
+            <animate attributeName="href" to="javascript:alert(1)"></animate>
+            <text>Diagram text</text>
+          </svg>
+        </div>
+        <template><script>alert("tpl")</script><img src="x" onerror="alert(1)"></template>
+        <p>
+          <a href="data:image/svg+xml,<svg onload=alert(1)>">svg link</a>
+          <a href="file:///etc/passwd">file link</a>
+          <img src="data:image/svg+xml;base64,PHN2Zy8+" srcset="javascript:alert(1) 1x, data:image/svg+xml;base64,PHN2Zy8+ 2x" alt="svg img">
+          <img src="data:image/png;base64,iVBORw0KGgo=" alt="png img">
+        </p>
+      </div>
+    `);
+    const svg = box.querySelector("svg")!;
+    const fo = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+    const htmlBreakoutStyle = document.createElement("style");
+    htmlBreakoutStyle.textContent = ".a{}</style><img src=x onerror=alert(1)>";
+    fo.appendChild(htmlBreakoutStyle);
+    svg.appendChild(fo);
+    const svgBreakoutStyle = document.createElementNS("http://www.w3.org/2000/svg", "style");
+    svgBreakoutStyle.textContent = ".b{}</style><img src=y onerror=alert(2)>";
+    svg.appendChild(svgBreakoutStyle);
+    const escapedImportStyle = document.createElementNS("http://www.w3.org/2000/svg", "style");
+    escapedImportStyle.textContent = "@\\69 mport 'https://evil.example/x.css';";
+    svg.appendChild(escapedImportStyle);
+
+    const range = document.createRange();
+    range.selectNode(box.querySelector("[data-mermaid]")!);
+    const snap = captureSelectionSnapshot(range, { boundary: box })!;
+    expect(snap).not.toBeNull();
+
+    const dom = parseHtml(snap.html);
+    // Breakout <img> must never materialize when re-parsed into HTML (ExportImage dangerouslySetInnerHTML).
+    expect(dom.querySelector("img[onerror]")).toBeNull();
+    expect(dom.querySelector("template, script, animate")).toBeNull();
+    const styles = [...dom.querySelectorAll("svg style")].map((s) => s.textContent ?? "");
+    expect(styles).toHaveLength(1);
+    expect(styles[0]).toContain(".safe");
+    expect(dom.querySelector("svg line")?.hasAttribute("style")).toBe(false);
+    expect(dom.querySelector("svg rect")?.hasAttribute("style")).toBe(false);
+    expect(dom.querySelector("svg circle")?.hasAttribute("style")).toBe(false);
+
+    const links = dom.querySelectorAll("a");
+    expect(links[0]?.hasAttribute("href")).toBe(false);
+    expect(links[1]?.hasAttribute("href")).toBe(false);
+    const imgs = dom.querySelectorAll("img");
+    expect(imgs[0]?.hasAttribute("src")).toBe(false);
+    expect(imgs[0]?.hasAttribute("srcset")).toBe(false);
+    expect(imgs[1]?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(snap.html).not.toMatch(/onerror|evil\.example|<template|<script|data:image\/svg\+xml/i);
+  });
 });

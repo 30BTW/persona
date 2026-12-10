@@ -35,9 +35,25 @@ const NON_CONTENT_SELECTOR = [
   "script",
   "style",
   "noscript",
+  "template",
   "iframe",
   "object",
   "embed",
+  "applet",
+  "base",
+  "meta",
+  "link",
+  "frame",
+  "frameset",
+  "xmp",
+  "noembed",
+  "noframes",
+  "plaintext",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "discard",
   "form",
   "textarea",
   "select",
@@ -61,24 +77,50 @@ const NON_CONTENT_SELECTOR = [
   "[data-html-floating-bar]",
 ].join(", ");
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const ELLIPSIS_SKIP_TAGS = new Set(["PRE", "TABLE", "HR", "IMG", "SVG"]);
 const BLOCK_WRAP_TAGS = new Set(["OL", "UL", "LI", "BLOCKQUOTE", "DIV", "SECTION", "ARTICLE", "P", "H1", "H2", "H3", "H4", "H5", "H6"]);
-const UNSAFE_CSS_PATTERN = /url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding/i;
-const UNSAFE_CSS_DIRECTIVES = /expression\s*\(|@import|behavior\s*:|-moz-binding/i;
+const UNSAFE_CSS_DIRECTIVES =
+  /expression\s*\(|@(?:import|font-face|namespace)\b|behavior\s*:|-moz-binding|javascript\s*:|(?:image-set|-webkit-image-set|image|cross-fade|element|src)\s*\(/i;
+const UNSAFE_CSS_PATTERN =
+  /url\s*\(|expression\s*\(|@(?:import|font-face|namespace)\b|behavior\s*:|-moz-binding|javascript\s*:|(?:image-set|-webkit-image-set|image|cross-fade|element|src)\s*\(/i;
 const CSS_URL_CALL = /url\s*\(([^)]*)\)/gi;
 // SVG/Mermaid styles may reference intra-document markers/gradients via url(#id) but never external/data/script URLs.
 const SAFE_LOCAL_FRAGMENT_URL = /^\s*(?:#[\w.:-]+|"#[\w.:-]+"|'#[\w.:-]+')\s*$/;
+const SAFE_DATA_IMAGE_URL = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[^,]*)?,/i;
+const URL_SCHEME_PREFIX = /^([a-z][a-z0-9+.-]*):/i;
+const SRCSET_DESCRIPTOR = /^\d+(?:\.\d+)?[wx]$/i;
 
-function hasUnsafeSvgCss(raw: string): boolean {
-  if (UNSAFE_CSS_DIRECTIVES.test(raw)) return true;
+/** Strip CSS comments and decode backslash escapes before scanning for unsafe directives or URLs. */
+function normalizeCssForSafety(raw: string): string {
+  return raw
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+    .replace(/\\(?:\r\n|[\r\n\f])/g, "")
+    .replace(/\\([0-9a-fA-F]{1,6})[\t\n\f\r ]?/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+    })
+    .replace(/\\([\s\S])/g, "$1");
+}
+
+function hasUnsafeCssUrl(css: string): boolean {
   CSS_URL_CALL.lastIndex = 0;
   let closed = 0;
-  for (let m = CSS_URL_CALL.exec(raw); m; m = CSS_URL_CALL.exec(raw)) {
+  for (let m = CSS_URL_CALL.exec(css); m; m = CSS_URL_CALL.exec(css)) {
     closed++;
     if (!SAFE_LOCAL_FRAGMENT_URL.test(m[1] ?? "")) return true;
   }
-  const opened = (raw.match(/url\s*\(/gi) ?? []).length;
+  const opened = (css.match(/url\s*\(/gi) ?? []).length;
   return opened !== closed;
+}
+
+function hasUnsafeSvgCss(raw: string): boolean {
+  // Reject `<` so serialized <style> blocks can never break out via `</style>` when re-parsed into HTML.
+  if (raw.includes("<")) return true;
+  const normalized = normalizeCssForSafety(raw);
+  if (normalized.includes("<")) return true;
+  if (UNSAFE_CSS_DIRECTIVES.test(raw) || UNSAFE_CSS_DIRECTIVES.test(normalized)) return true;
+  return hasUnsafeCssUrl(raw) || hasUnsafeCssUrl(normalized);
 }
 
 /** Returns the selected element when `range` wraps exactly one whole rich block (e.g. `range.selectNode(block)`). */
@@ -639,18 +681,46 @@ function lastMeaningfulElement(parent: Element): Element | null {
 
 /** Check whether a URL attribute value is safe for exported local HTML. */
 function isSafeUrl(raw: string): boolean {
-  const cleaned = raw.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
-  if (!cleaned) return false;
-  if (cleaned.startsWith("javascript:") || cleaned.startsWith("vbscript:")) return false;
-  if (cleaned.startsWith("data:")) return cleaned.startsWith("data:image/");
-  return true;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  const cleaned = trimmed.replace(/\s+/g, "");
+  const schemeMatch = URL_SCHEME_PREFIX.exec(cleaned);
+  if (!schemeMatch) {
+    return !cleaned.startsWith("//");
+  }
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "blob") {
+    return true;
+  }
+  if (scheme === "data") {
+    return SAFE_DATA_IMAGE_URL.test(cleaned);
+  }
+  return false;
+}
+
+/** Filter a responsive image srcset down to safe URL candidates only. */
+function sanitizeSrcset(raw: string): string | null {
+  const candidates: string[] = [];
+  let rest = raw.trim();
+  while (rest.length > 0) {
+    const match = /^(data:[^\s,]*,[^\s,]+|[^\s,]+)(?:\s+([^,]+))?(?:\s*,\s*|$)/i.exec(rest);
+    if (!match) return null;
+    const url = match[1];
+    const descriptor = match[2]?.trim();
+    if (isSafeUrl(url) && (!descriptor || SRCSET_DESCRIPTOR.test(descriptor))) {
+      candidates.push(descriptor ? `${url} ${descriptor}` : url);
+    }
+    rest = rest.slice(match[0].length);
+  }
+  return candidates.length > 0 ? candidates.join(", ") : null;
 }
 
 /** Filter inline style strings to safe presentation properties only (needed for KaTeX layout & table alignment). */
 function sanitizeStyle(raw: string, allowKatexOrSvg: boolean, allowTextAlign: boolean): string | null {
   if (!raw.trim()) return null;
   if (allowKatexOrSvg) return hasUnsafeSvgCss(raw) ? null : raw;
-  if (UNSAFE_CSS_PATTERN.test(raw)) return null;
+  const normalized = normalizeCssForSafety(raw);
+  if (UNSAFE_CSS_PATTERN.test(raw) || UNSAFE_CSS_PATTERN.test(normalized)) return null;
   if (allowTextAlign) {
     const match = /(?:^|;)\s*text-align\s*:\s*(left|right|center|justify)\b/i.exec(raw);
     return match ? `text-align: ${match[1].toLowerCase()}` : null;
@@ -660,10 +730,11 @@ function sanitizeStyle(raw: string, allowKatexOrSvg: boolean, allowTextAlign: bo
 
 /** Sanitize cloned DOM in place: remove non-content chrome, unwrap <mark>, strip unsafe attributes/URLs, prune empties. */
 function sanitizeTree(root: HTMLElement): void {
-  // 1. Remove interactive / unsafe / comment chrome nodes, preserving safe SVG-scoped <style> blocks (e.g. Mermaid).
+  // 1. Remove interactive / unsafe / comment chrome nodes, preserving safe SVG-namespace <style> blocks (e.g. Mermaid).
   root.querySelectorAll(NON_CONTENT_SELECTOR).forEach((el) => {
     if (
       el.tagName.toUpperCase() === "STYLE" &&
+      el.namespaceURI === SVG_NAMESPACE &&
       el.closest("svg") &&
       !hasUnsafeSvgCss(el.textContent ?? "")
     ) {
@@ -707,6 +778,9 @@ function sanitizeTree(root: HTMLElement): void {
         name === "srcdoc" ||
         name === "formaction" ||
         name === "action" ||
+        name === "ping" ||
+        name === "dynsrc" ||
+        name === "lowsrc" ||
         name === "tabindex" ||
         name === "contenteditable" ||
         name === "draggable" ||
@@ -721,8 +795,15 @@ function sanitizeTree(root: HTMLElement): void {
         continue;
       }
 
-      if (name === "href" || name === "src" || name === "xlink:href") {
+      if (name === "href" || name === "src" || name === "xlink:href" || name === "poster" || name === "background") {
         if (!isSafeUrl(val)) el.removeAttribute(attr.name);
+        continue;
+      }
+
+      if (name === "srcset") {
+        const safeSrcset = sanitizeSrcset(val);
+        if (safeSrcset) el.setAttribute(attr.name, safeSrcset);
+        else el.removeAttribute(attr.name);
         continue;
       }
 
