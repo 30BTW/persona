@@ -564,7 +564,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		},
 		Lang:     func() i18n.Lang { return svc.lang(context.Background()) },
 		Timezone: func() string { return svc.userTZ() },
-		Pages:    pages})
+		Pages:    pages, LegacyUIPlaces: legacyUIPlacementFeed})
 	o.Errors.ext.Store(ext)
 	var stopForRestart func()
 	if managerRestartSupervised(o.ID, deploy, os.Getpid()) {

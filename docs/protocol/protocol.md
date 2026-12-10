@@ -393,6 +393,9 @@ The authenticated WS `hello.features` lists server capabilities. Trusted `/healt
   - `health_tell` only while the default manager is connected and names it in `manager.hello`; extension reports cannot enable it. The core keeps it available without the Health data module. See "Tell Health".
   - `health_items` only while the default manager names it in its hello: ordered health items and revisions (see "Health items"). Extension reports cannot enable it.
   - `navigation_tabs` only while the default manager names it in its `manager.hello` capabilities (an extension's report cannot add it): navigation's `tabs`, the pages pinned to a phone's tab bar (see "Navigation", #24479). Without it a client keeps its pins on the device.
+  - `ui_placements_v1` when the Hub can route placement edits and the connected public layout owner supports them.
+    The full-access WebSocket hello supplies `ui_placements_owner` even when the owner is away. Each connected
+    Manager's `ui_placements_v1` in the roster independently advertises support for its private route.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `starred_messages` means the hub relays the starred-message routes. Clients load the index only after seeing the feature. A selected assistant from before those routes answers 404.
@@ -4168,6 +4171,7 @@ Server → client:
 | `workspace_board_settings` | `enabled`: the board switch changed (`PUT /api/v1/workspace-board/settings`); clients show or hide the entry accordingly |
 | `read_settings` | `manual`: Manual mark as read was turned on or off (`PUT /api/v1/read-settings`, #7356); clients stop or resume marking what they open as seen |
 | `navigation` | `start`, `pages`, `overview` and / or `tabs`, whichever changed (`PUT /api/v1/navigation`, "Navigation"): clients keep the start page for their next opening and draw the sidebar's arrangement, Overview's cards and sections and a phone's pinned tabs |
+| `ui_placements_changed` | `owner`, `revision`, `scopes` from `UIPlacementInvalidation` after a committed placement edit. Clients with full access opt in with `ui_placements_v1` and reread the named owner, including when a different assistant is displayed. A global edit can affect both form factors. |
 | `urgent_call` | `{id, state, conversation}`: an urgent call moved on (answered, declined, missed, ended, cancelled when its card was answered elsewhere); a phone still ringing for it ends the call (`docs/assistant/urgent-call.md`) |
 | `live_calls` | `end?`: the calls going on now changed (a call started, ended, moved to another conversation or is being ended; never on a heartbeat); clients re-read `GET /api/v1/assistant/live-calls`. `end` names the calls another device asked to end: the device or the voice extension carrying one hangs up (#21320). An older hub drops the type and the apps show no call elsewhere |
 | `kb_selection` | —: the knowledge base's selection was saved (`PUT /api/v1/kb/selection`, or a per-item change from the assistant); clients re-read `GET /api/v1/kb/selection` |
@@ -8176,7 +8180,7 @@ The web shows a prefs change at once and then PUTs it. When the PUT fails (other
 ## Navigation
 
 The page the apps open on (#9071), the sidebar's arrangement and Overview's (its extension cards, #9745, and its own sections, #10905): `GET /api/v1/navigation` / `PUT /api/v1/navigation`, answered by the default manager
-(`server/internal/assistant/navigation_route.go`, the record's shape and checks in `server/internal/assistant/navprefs`,
+(`server/internal/assistant/uiplacements_compat.go`, the record's shape and checks in `server/internal/assistant/navprefs`,
 relayed by the hub like the other `assistantwire.Routes`) and kept in its
 settings table under the key `navigation`, `{"start":"<page>"}`. A hub has one owner, so this is the user's choice and
 every device of theirs follows it.
@@ -8244,6 +8248,30 @@ every device of theirs follows it.
   (`overview: "" / "" is not an extension's card`): the web then sends the list's cards on their own, at once and with each
   change, keeps the sections' order in the browser (laid over the cards the hub sends by `keepSections`' rule), says so, and
   asks again with the sections at each hello until the manager takes them. iOS and Android do not read the record yet.
+
+### Optional UI placements
+
+`GET` and `PATCH /api/v1/navigation/placements` serve the Hub's shared layout (#28869).
+The Hub always sends them to its configured public owner. Use
+`GET` and `PATCH /api/v1/managers/{id}/navigation/placements` for the named assistant's private layout.
+Both resources require full access, use `Cache-Control: private, no-store`, and identify the owner in the wire body by
+`kind`, `hub_scope` and `manager_id`. A device can use the public owner's cached layout while that owner is offline.
+The Hub returns 503 `assistant_offline` when it cannot reach the owner and 503 `ui_placements_unavailable` when
+the current Manager cannot serve the contract.
+
+- GET returns `layout` (the accepted baseline, explicit overrides and opaque revision), `recommendation` (including
+  its digest), and `effective` buckets computed by the Manager. The first GET initializes the owner's missing row.
+  The shared form-factor projections also serve clients without a client-specific bucket. The response includes
+  projectable client scopes named in the layout or recommendation. Unrecognized scopes remain in the stored layout.
+- PATCH takes a `UIPlacementPatch` with the owner's reference, the revision read by the client and up to 64 named
+  operations. The server accepts at most 256 confirmed leaves per batch, a 64 KiB request, and a 256 KiB JSON record.
+  `adopt_recommendation` also checks the preview revision and recommendation digest inside the transaction.
+  A success returns a `UIPlacementReceipt` with the committed layout and emits `ui_placements_changed`.
+  A 409 `UIPlacementRejection` directs the client to reread. An absent row also needs a GET before a PATCH can succeed.
+- Start page, sidebar arrangement, Overview arrangement and phone tabs still use `/api/v1/navigation`.
+  The compatibility adapter freezes the shipped Web conversation action's default on first read, outside the old
+  setting. The original Overview and sidebar discovery feeds exclude entries annotated as default-hidden. Read
+  placements again after reconnect and match invalidations to the full owner reference.
 
 ## Tags in messages (parsed by clients)
 

@@ -1,7 +1,6 @@
 // Package navprefs is the shape of the user's navigation record: the page the apps open on, how the sidebar's pages
 // are arranged and how Overview is (docs/protocol/protocol.md "Navigation"). It is the shape alone — the types the
-// record decodes into and what the manager checks before it stores one — and computes nothing of its own; the route
-// that reads and writes it is the assistant's navigation_route.go.
+// record decodes into and what the manager checks before it stores one. Its HTTP adapter is navprefshttp.
 //
 //persona:layer library
 package navprefs
@@ -74,17 +73,14 @@ func (r Record) Check() error {
 	return nil
 }
 
-// Apply takes into r the fields body carries and writes each of them into ev, the event the apps are told: only those
-// fields, so an app holding an unsent change of another keeps it. Its caller gives ev its event type, which the hub's
-// TestBroadcastTypes reads at the send. Overview keeps the sections a list of only cards does not name (KeepSections).
-func (r *Record) Apply(body Record, ev map[string]any) {
+// Apply stores the fields supplied by the writer and returns those fields for the broadcast. Overview keeps the
+// sections a list of only cards does not name (KeepSections).
+func (r *Record) Apply(body Record) Record {
 	if body.Start != nil {
 		r.Start = body.Start
-		ev["start"] = *r.Start
 	}
 	if body.Pages != nil {
 		r.Pages = body.Pages
-		ev["pages"] = r.Pages
 	}
 	if body.Overview != nil {
 		var stored []OverviewPlace
@@ -92,13 +88,13 @@ func (r *Record) Apply(body Record, ev map[string]any) {
 			stored = *r.Overview
 		}
 		kept := KeepSections(stored, *body.Overview)
-		r.Overview = &kept
-		ev["overview"] = kept
+		body.Overview = &kept
+		r.Overview = body.Overview
 	}
 	if body.Tabs != nil {
 		r.Tabs = body.Tabs
-		ev["tabs"] = *r.Tabs
 	}
+	return body
 }
 
 // OverviewPlace is one of Overview's cards (an extension's overview_card, docs/extensions/extensions.md "UI slots") as

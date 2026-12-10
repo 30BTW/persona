@@ -192,6 +192,8 @@ type Config struct {
 	Machines []MachineConfig `json:"machines"`
 	// DevicesOwner carries machines that have no explicit manager. Empty uses the built-in Assistant identity.
 	DevicesOwner string `json:"devices_owner,omitempty"`
+	// UIPlacementsOwner carries this hub's public layout settings. Empty uses the built-in Assistant identity.
+	UIPlacementsOwner string `json:"ui_placements_owner,omitempty"`
 	// Assistant personalizes the chat tab's assistant (its CLAUDE.md): whose assistant it is and anything it should
 	// know about them and their setup (where code lives, which skills reach work data, machines to stay out of).
 	Assistant AssistantProfile `json:"assistant"`

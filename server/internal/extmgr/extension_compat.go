@@ -176,10 +176,11 @@ type legacyUIPlace struct {
 	// Group as on the new path: an app old enough for these keys reads no group and ignores it
 	Group *extension.UIGroup `json:"group,omitempty"`
 	// IconColor as on the new path; such an app ignores it too
-	IconColor  string                  `json:"icon_color,omitempty"`
-	NavIconURL string                  `json:"nav_icon_url,omitempty"`
-	WebBundle  *extwire.WebBundlePlace `json:"-"`
-	FallbackUI string                  `json:"-"`
+	IconColor     string                  `json:"icon_color,omitempty"`
+	NavIconURL    string                  `json:"nav_icon_url,omitempty"`
+	WebBundle     *extwire.WebBundlePlace `json:"-"`
+	FallbackUI    string                  `json:"-"`
+	DefaultHidden bool                    `json:"-"`
 }
 
 func legacyUIPlaces(us []UIPlace) []legacyUIPlace {

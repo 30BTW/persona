@@ -1,0 +1,47 @@
+package uiplacementshttp
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+// ConversationHeader is the region carrying the first registered Web conversation entry.
+const ConversationHeader assistantwire.UIPlacementRegionID = "core/conversation.header"
+
+// ConversationTasks is the stable ID shared with the Web header.
+const ConversationTasks assistantwire.UIPlacementID = "core/conversation.tasks"
+
+const privateComposer assistantwire.UIPlacementRegionID = "core/composer.saved-prompts"
+
+func publicRecommendation() assistantwire.UIPlacementRecommendation {
+	return recommendation([]assistantwire.UIPlacementBucket{
+		{
+			Scope: "global", RegionID: ConversationHeader,
+			Entries: []assistantwire.UIPlacementEntry{{
+				ID: ConversationTasks, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"web"}},
+				Visibility: assistantwire.UIPlacementVisibilityPinned,
+			}},
+		},
+		{
+			Scope: "compact", RegionID: ConversationHeader,
+			Entries: []assistantwire.UIPlacementEntry{{ID: ConversationTasks, Visibility: assistantwire.UIPlacementVisibilityMore}},
+		},
+	})
+}
+
+func privateRecommendation() assistantwire.UIPlacementRecommendation {
+	// The private region admits a per-assistant limit. Saved Prompt entry registration and draft actions arrive with
+	// the private Composer host. The layout record never contains a prompt's body or display name.
+	return recommendation([]assistantwire.UIPlacementBucket{{Scope: "global", RegionID: privateComposer}})
+}
+
+func recommendation(baseline []assistantwire.UIPlacementBucket) assistantwire.UIPlacementRecommendation {
+	rec := assistantwire.UIPlacementRecommendation{Baseline: baseline}
+	encoded, _ := json.Marshal(rec)
+	digest := sha256.Sum256(encoded)
+	rec.Digest = hex.EncodeToString(digest[:])
+	return rec
+}

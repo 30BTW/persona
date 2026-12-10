@@ -790,7 +790,7 @@ items:
     clients:
       server:
         status: shipped
-        note: "`navigation_route.go` stores and broadcasts cross-device `/api/v1/navigation` sidebar preferences that `navprefs` validates."
+        note: "The compatibility adapter binds `/api/v1/navigation` to the original settings store and broadcast contract."
       web:
         status: shipped
         note: "`sidebar-api.ts` reads, edits, and live-syncs full sidebar page order and visibility through `/api/v1/navigation`."
@@ -807,7 +807,8 @@ items:
     evidence:
       issues: [18026, 23392]
       paths:
-        - server/internal/assistant/navigation_route.go
+        - server/internal/assistant/uiplacements_compat.go
+        - server/internal/assistant/navprefs/navprefshttp/routes.go
         - server/internal/assistant/navprefs/navprefs.go
         - web/src/lib/sidebar-api.ts
         - apple/Packages/PersonaNavigationSchedules/Sources/PersonaNavigationSchedules/NavigationStore.swift

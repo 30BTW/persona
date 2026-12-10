@@ -33,12 +33,11 @@ func TestPlacementFixtureLegacyNavigationWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	navigation := c.Input.RetiredNavigation
-	changed := map[string]any{}
-	navigation.Apply(c.Input.LegacyWrite, changed)
+	changed := navigation.Apply(c.Input.LegacyWrite)
 	if want := c.Expected.LegacyNavigation; !reflect.DeepEqual(navigation, want) {
 		t.Fatalf("navigation after reconnect = %+v, want %+v", navigation, want)
 	}
-	if len(changed) != 2 || changed["pages"] == nil || changed["overview"] == nil {
+	if changed.Pages == nil || changed.Overview == nil || changed.Start != nil || changed.Tabs != nil {
 		t.Fatalf("reconnect must only write pages and overview: %+v", changed)
 	}
 	if navigation.Tabs == nil || len(*navigation.Tabs) != 0 {

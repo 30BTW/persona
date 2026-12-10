@@ -1,10 +1,11 @@
-package assistant
+package navprefshttp
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -12,48 +13,53 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 )
 
-// navigationHub keeps what the service broadcasts, whole.
-type navigationHub struct {
-	*fakeHub
-	mu   sync.Mutex
-	sent []map[string]any
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+
+const roleFull, roleAnswer = "full", "answer"
+
+type navigationEvents struct{ sent []map[string]any }
+
+func (e *navigationEvents) take() []map[string]any {
+	sent := e.sent
+	e.sent = nil
+	return sent
 }
 
-func (h *navigationHub) Broadcast(ctx context.Context, b Broadcast) {
-	var m map[string]any
-	_ = json.Unmarshal(b.Message, &m)
-	h.mu.Lock()
-	h.sent = append(h.sent, m)
-	h.mu.Unlock()
-	h.fakeHub.Broadcast(ctx, b)
-}
-
-func (h *navigationHub) take() []map[string]any {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := h.sent
-	h.sent = nil
-	return out
-}
-
-func navigationService(t *testing.T, st Store) (*Service, *navigationHub) {
+func navigationService(t *testing.T, st Store) (*http.ServeMux, *navigationEvents) {
 	t.Helper()
-	h := &navigationHub{fakeHub: &fakeHub{}}
-	o := Options{Hub: h, Logf: testLogf(t)}
-	if st != nil {
-		o.Store = func() Store { return st }
-	}
-	return New(o), h
+	mux, events := http.NewServeMux(), &navigationEvents{}
+	Routes(func(pattern string, handler http.HandlerFunc) { mux.Handle(pattern, handler) },
+		func() Store { return st }, &sync.Mutex{}, func(_ context.Context, event navprefs.Record) {
+			t.Helper()
+			data, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(data, &m); err != nil {
+				t.Fatal(err)
+			}
+			events.sent = append(events.sent, m)
+		})
+	return mux, events
 }
 
-func navigationCall(t *testing.T, s *Service, method, body, role string) (int, map[string]any) {
+func navigationCall(t *testing.T, s http.Handler, method, body, role string) (int, map[string]any) {
 	t.Helper()
-	w := boardCall(s, method, "/api/v1/navigation", body, role)
+	r := httptest.NewRequest(method, "/api/v1/navigation", strings.NewReader(body))
+	r.Header.Set(assistantwire.RoleHeader, role)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
 	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("HTTP status %d with invalid JSON: %v", w.Code, err)
+	}
 	return w.Code, out
 }
 
@@ -62,7 +68,7 @@ func navigationCall(t *testing.T, s *Service, method, body, role string) (int, m
 // another browser's older copy come back); a key of the wrong shape, a body without start, or a device that may only
 // answer changes nothing and tells no one.
 func TestNavigationStartPage(t *testing.T) {
-	s, hub := navigationService(t, newSettingsBoardStore())
+	s, hub := navigationService(t, &platformtest.MemStore{})
 	if code, got := navigationCall(t, s, "GET", "", roleFull); code != http.StatusOK || len(got) != 0 {
 		t.Fatalf("never chosen: %d %v, want 200 {}", code, got)
 	}
@@ -71,7 +77,7 @@ func TestNavigationStartPage(t *testing.T) {
 		if code != http.StatusOK || got["start"] != start {
 			t.Fatalf("PUT %q: %d %v", start, code, got)
 		}
-		if sent := hub.take(); len(sent) != 1 || sent[0]["type"] != "navigation" || sent[0]["start"] != start {
+		if sent := hub.take(); len(sent) != 1 || sent[0]["start"] != start {
 			t.Fatalf("PUT %q told the apps %v", start, sent)
 		}
 		if code, got := navigationCall(t, s, "GET", "", roleAnswer); code != http.StatusOK || got["start"] != start {
@@ -114,7 +120,7 @@ func TestNavigationWithoutStore(t *testing.T) {
 
 // On the manager's database the record is a key of its settings like any other, and another service on it reads it.
 func TestNavigationOnDatabase(t *testing.T) {
-	dsn := os.Getenv("PERSONA_TEST_DATABASE_URL")
+	dsn := os.Getenv(dbtest.Env)
 	if dsn == "" {
 		t.Skip("PERSONA_TEST_DATABASE_URL not set")
 	}
@@ -126,15 +132,15 @@ func TestNavigationOnDatabase(t *testing.T) {
 	}
 	t.Cleanup(store.Close)
 	var before json.RawMessage
-	had, err := store.Setting(ctx, navigationKey, &before)
+	had, err := store.Setting(ctx, Key, &before)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { // the lane's database is shared: put back what was there
 		if had {
-			_ = store.PutSetting(context.Background(), navigationKey, before)
+			_ = store.PutSetting(context.Background(), Key, before)
 		} else {
-			_ = store.PutSetting(context.Background(), navigationKey, map[string]any{})
+			_ = store.PutSetting(context.Background(), Key, map[string]any{})
 		}
 	})
 	s, _ := navigationService(t, store)
@@ -150,7 +156,7 @@ func TestNavigationOnDatabase(t *testing.T) {
 // The sidebar's arrangement (#9071 groups) is kept beside the start page: a PUT of one leaves the other, the apps are
 // told only what changed, and an arrangement of another shape changes nothing.
 func TestNavigationSidebarPages(t *testing.T) {
-	s, hub := navigationService(t, newSettingsBoardStore())
+	s, hub := navigationService(t, &platformtest.MemStore{})
 	pages := `{"order":["p:example-today/today","home"],"shown":[],"hidden":["kb"],"more":false,` +
 		`"groups":[{"id":"workbench","title":"Work"},{"id":""},{"id":"u:a1b2","title":"生活"}],` +
 		`"assign":{"p:example-today/today":"workbench","routines":"u:a1b2","inbox":""},"removed":["assets"]}`
@@ -161,7 +167,7 @@ func TestNavigationSidebarPages(t *testing.T) {
 		t.Fatalf("PUT pages: %d %v", code, got)
 	}
 	sent := hub.take()
-	if len(sent) != 1 || sent[0]["type"] != "navigation" || sent[0]["pages"] == nil {
+	if len(sent) != 1 || sent[0]["pages"] == nil {
 		t.Fatalf("told %v", sent)
 	}
 	if _, has := sent[0]["start"]; has {
@@ -193,7 +199,7 @@ func TestNavigationSidebarPages(t *testing.T) {
 // The pages pinned to a phone's tab bar (#24479) through the route: only the tabs told to the apps and `full` only
 // (left out until stored: `TestNavigationStartPage`; shape and merging: navprefs'; the capability: integrations').
 func TestNavigationTabs(t *testing.T) {
-	s, hub := navigationService(t, newSettingsBoardStore())
+	s, hub := navigationService(t, &platformtest.MemStore{})
 	if code, got := navigationCall(t, s, "PUT", `{"tabs":["inbox"]}`, roleFull); code != http.StatusOK || fmt.Sprint(got["tabs"]) != "[inbox]" {
 		t.Fatalf("PUT tabs: %d %v", code, got)
 	}
@@ -211,7 +217,7 @@ func TestNavigationTabs(t *testing.T) {
 // others, the apps are told only what changed, an empty list is kept as the default chosen (not left out as never
 // chosen), and a list of another shape changes nothing and tells no one.
 func TestNavigationOverview(t *testing.T) {
-	s, hub := navigationService(t, newSettingsBoardStore())
+	s, hub := navigationService(t, &platformtest.MemStore{})
 	navigationCall(t, s, "PUT", `{"start":"home","pages":{"order":["home"],"shown":[],"hidden":[]}}`, roleFull)
 	hub.take()
 	overview := `[{"extension":"example-quota","id":"left","span":"full"},{"extension":"example-gateway","id":"today"},` +
@@ -222,7 +228,7 @@ func TestNavigationOverview(t *testing.T) {
 		t.Fatalf("PUT overview: %d %v", code, got)
 	}
 	sent := hub.take()
-	if len(sent) != 1 || sent[0]["type"] != "navigation" || len(sent[0]["overview"].([]any)) != 3 {
+	if len(sent) != 1 || len(sent[0]["overview"].([]any)) != 3 {
 		t.Fatalf("told %v", sent)
 	}
 	for _, other := range []string{"start", "pages"} {
@@ -294,7 +300,7 @@ func TestNavigationOverview(t *testing.T) {
 // the apps write them, of their own shape; a list of only cards from an app that does not know them (#9745's web)
 // leaves them where they are, and Reset ([]) takes them back to the default with the cards.
 func TestNavigationOverviewSections(t *testing.T) {
-	s, hub := navigationService(t, newSettingsBoardStore())
+	s, hub := navigationService(t, &platformtest.MemStore{})
 	keys := func(v any) string {
 		var out []string
 		for _, e := range v.([]any) {

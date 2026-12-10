@@ -63,9 +63,9 @@ swift test --package-path apple/Packages/PersonaNavigationSchedules -Xswiftc -wa
 
 ## Contract sources
 
-- Navigation route, partial updates and fixtures in [navigation_route.go](../../../server/internal/assistant/navigation_route.go),
+- Navigation route, partial updates and fixtures in [routes.go](../../../server/internal/assistant/navprefs/navprefshttp/routes.go),
   [navprefs.go](../../../server/internal/assistant/navprefs/navprefs.go)
-  and [navigation_test.go](../../../server/internal/assistant/navigation_test.go), plus Web's
+  and [routes_test.go](../../../server/internal/assistant/navprefs/navprefshttp/routes_test.go), plus Web's
   [sidebar-pages.ts](../../../web/src/lib/sidebar-pages.ts) and [start-page.ts](../../../web/src/lib/start-page.ts).
 - Cron field grammar, minimum gap and day matching in [cronrule.go](../../../server/internal/cronrule/cronrule.go)
   and [cronrule_test.go](../../../server/internal/cronrule/cronrule_test.go), plus Web's

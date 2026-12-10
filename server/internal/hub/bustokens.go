@@ -51,7 +51,7 @@ func PeerToken(ctx context.Context, role, id, name string, out io.Writer) error 
 		return err
 	}
 	req := peerTokenRequest{Role: role, ID: id, Name: name}
-	if err := req.validate(cfg.DevicesOwner); err != nil {
+	if err := req.validate(cfg); err != nil {
 		return err
 	}
 	var res peerTokenResult
@@ -69,12 +69,14 @@ func PeerToken(ctx context.Context, role, id, name string, out io.Writer) error 
 	return err
 }
 
-func (req peerTokenRequest) validate(devicesOwner string) error {
+func (req peerTokenRequest) validate(cfg *Config) error {
 	if !ValidPeerTokenID(req.ID) || req.Role != bus.RoleComponent && req.Role != bus.RoleManager {
 		return errors.New("invalid peer bus identity")
 	}
-	if req.Role == bus.RoleComponent && req.ID == devicesOwner {
-		return fmt.Errorf("devices_owner %q requires a manager identity", req.ID)
+	if req.Role == bus.RoleComponent {
+		if field := cfg.fixedManagerRole(req.ID); field != "" {
+			return fmt.Errorf("%s %q requires a manager identity", field, req.ID)
+		}
 	}
 	return nil
 }
@@ -117,7 +119,7 @@ func (h *Hub) peerTokenRoutes(open *http.ServeMux) {
 		if !readAdminJSON(w, r, &req) {
 			return
 		}
-		if err := req.validate(h.devicesOwner()); err != nil {
+		if err := req.validate(h.cfg); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}

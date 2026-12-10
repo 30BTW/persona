@@ -28,9 +28,10 @@ var managerMessageTypes = map[string]bool{
 	"model_profile": true, "navigation": true, "task_plan": true, "todos": true, "workspace_board": true, "workspace_board_settings": true, "conversation_topics": true,
 	"resources": true, "meeting_live": true, "urgent_call": true, "health_intake": true, "health_strength": true,
 	"health_items": true, "assistant_pages": true, "assistant_labs_seen": true, "assistant_settings": true, "assistant_notifications": true, "assistant_watches": true,
-	"timeline_highlights": true,
-	"assistant_tray":      true, // a conversation's tray changed (assistant conversation_tray.go, #25810)
-	"live_calls":          true, // the calls going on now changed (assistant live_calls.go, #21320)
+	"timeline_highlights":   true,
+	"ui_placements_changed": true,
+	"assistant_tray":        true, // a conversation's tray changed (assistant conversation_tray.go, #25810)
+	"live_calls":            true, // the calls going on now changed (assistant live_calls.go, #21320)
 	// its extensions' manager
 	"agents": true, "agents.prefs": true, "inbox": true, "mail_accounts": true, "messaging": true,
 	"extension_auth": true, "extension_operation": true, "extension_ui": true, "plugin_ui": true,
@@ -84,6 +85,9 @@ func (h *Hub) relayBroadcastFrom(from string, message json.RawMessage) error {
 func (h *Hub) deliverManagerBroadcast(parent context.Context, from string, event managerBroadcast) {
 	typ, out := event.typ, event.data
 	switch typ {
+	case assistantwire.UIPlacementChangedType:
+		h.toFullWanting(assistantwire.CapabilityUIPlacementsV1, out)
+		return
 	case extensionOperationEvent:
 		h.toWanting(extensionOperationsFeature, out)
 		return
@@ -193,6 +197,11 @@ func (h *Hub) rewriteMessageWith(from string, raw []byte, allow func(string) boo
 	}
 	if !allow(d.typ) {
 		return "", nil, fmt.Errorf("%q is not a manager's message: dropped", clip(d.typ, 64))
+	}
+	if d.typ == assistantwire.UIPlacementChangedType {
+		if err := h.checkUIPlacementInvalidation(from, buf.Bytes()); err != nil {
+			return "", nil, err
+		}
 	}
 	for _, ref := range d.refs {
 		if !h.ownsRef(from, ref[0], ref[1]) || !h.ownsRef(from, "", ref[2]) {

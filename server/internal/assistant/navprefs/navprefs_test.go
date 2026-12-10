@@ -123,22 +123,20 @@ func TestRecordCheckAndApply(t *testing.T) {
 	}
 	kept := navprefs.Pages{Order: []string{"kb"}}
 	n := navprefs.Record{Start: &start, Pages: &kept}
-	ev := map[string]any{"type": "navigation"}
-	n.Apply(navprefs.Record{Tabs: &tabs}, ev)
+	changed := n.Apply(navprefs.Record{Tabs: &tabs})
 	if n.Start != &start || n.Pages != &kept || n.Tabs == nil || (*n.Tabs)[0] != "inbox" {
 		t.Fatalf("applying the tabs changed another field: %+v", n)
 	}
-	if ev["tabs"] == nil || ev["start"] != nil || ev["pages"] != nil || ev["type"] != "navigation" {
-		t.Fatalf("applying the tabs says %v, want the tabs alone", ev)
+	if changed.Tabs == nil || changed.Start != nil || changed.Pages != nil {
+		t.Fatalf("applying the tabs says %v, want the tabs alone", changed)
 	}
 	sections := []navprefs.OverviewPlace{{Section: "needs_you"}, {Extension: "example", ID: "a"}}
 	n.Overview = &sections
-	ev = map[string]any{"type": "navigation"}
-	n.Apply(navprefs.Record{Overview: &[]navprefs.OverviewPlace{{Extension: "example", ID: "b"}}}, ev)
+	changed = n.Apply(navprefs.Record{Overview: &[]navprefs.OverviewPlace{{Extension: "example", ID: "b"}}})
 	if got := *n.Overview; len(got) != 2 || got[0].Section != "needs_you" || got[1].ID != "b" {
 		t.Fatalf("a list of only cards lost the sections: %+v", got)
 	}
-	if ev["overview"] == nil || ev["tabs"] != nil {
-		t.Fatalf("applying Overview says %v, want Overview alone", ev)
+	if changed.Overview == nil || changed.Tabs != nil {
+		t.Fatalf("applying Overview says %v, want Overview alone", changed)
 	}
 }

@@ -398,6 +398,9 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	if err := h.validateDevicesOwner(ctx); err != nil {
 		return err
 	}
+	if err := h.validateFixedManager(ctx, "ui_placements_owner", h.cfg.UIPlacementsOwner); err != nil {
+		return err
+	}
 	h.startHelloWriters()
 	go func() {
 		select {

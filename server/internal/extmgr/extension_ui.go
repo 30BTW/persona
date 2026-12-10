@@ -68,6 +68,8 @@ type UIPlace struct {
 	NavIconURL string                  `json:"nav_icon_url,omitempty"`
 	WebBundle  *extwire.WebBundlePlace `json:"web_bundle,omitempty"`
 	FallbackUI string                  `json:"fallback_ui,omitempty"`
+	// DefaultHidden is a producer annotation for new entries that are discovered through the placement protocol.
+	DefaultHidden bool `json:"-"`
 }
 
 // uiPlaces are the plugins' UI of placement (every slot's but launcher sections' when it is empty); for launcher
@@ -707,6 +709,9 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(placement, base, discoveryUIPlatform(r)))
 		pagesOverview := r.URL.Query().Get("pages_overview") == "1"
 		places = append(places, h.pagesPlaces(r, placement, pagesOverview)...) // the assistant's pages, after the extensions' own (pages_hook.go)
+		if h.opts.LegacyUIPlaces != nil {
+			places = h.opts.LegacyUIPlaces(places)
+		}
 		writeJSON(w, map[string]any{"ui": uiPlacesOut(r, places)})
 	})
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/ui/{ui}", func(w http.ResponseWriter, r *http.Request) {

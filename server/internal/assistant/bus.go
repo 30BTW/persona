@@ -260,6 +260,9 @@ func NewBusHub(o BusOptions) *BusHub {
 			features = svc.moduleFeatures()
 		}
 		caps := withHealth(withRecording(withPools(slices.Clone(capabilities), svc), svc), svc)
+		if svc != nil && svc.uiPlacementsStore() != nil {
+			caps = append(caps, assistantwire.CapabilityUIPlacementsV1)
+		}
 		return views.WithPages(caps, id, pages), features
 	})
 	return b
