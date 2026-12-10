@@ -356,15 +356,17 @@ func linkImported(r *Recording, it *Item) {
 	r.Items = addUnique(r.Items, it.Kind+"/"+it.ID)
 }
 
-// matchCalendar is the calendar item r overlaps: one starting at most minutesCalendarAhead before r and before r
-// ends, the closest start winning, an event (the scheduled one) before a meeting (the video call held).
+// matchCalendar is the calendar item r overlaps: one starting at most recordingwire.CalendarAhead before r and before
+// r ends (recordingwire.InMatchWindow), the closest start winning, an event (the scheduled one) before a meeting (the
+// video call held). An app that lists a meeting once per join has the other joins folded into r's row by the Meetings
+// list (the knowledge base's meetingFold), not linked here.
 func matchCalendar(r *Recording, kinds ...[]*Item) *Item {
-	start, end := r.StartedAt, recordingEnd(r)
+	start := r.StartedAt
 	for _, items := range kinds {
 		var best *Item
 		var gap time.Duration
 		for _, it := range items {
-			if it.At.IsZero() || strings.TrimSpace(it.Title) == "" || it.At.Before(start.Add(-minutesCalendarAhead)) || !it.At.Before(end) {
+			if it.At.IsZero() || strings.TrimSpace(it.Title) == "" || !recordingwire.InMatchWindow(r, it.At) {
 				continue
 			}
 			g := it.At.Sub(start)

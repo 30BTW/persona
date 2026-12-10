@@ -64,10 +64,7 @@ func (s *Component) routes() {
 		// The tags offered are this kind's (all of them, not only the filtered list's): a tag from another kind
 		// filtered to nothing.
 		all := e.List(kind, "")
-		list := all
-		if tag := r.URL.Query().Get("tag"); tag != "" {
-			list = e.List(kind, tag)
-		}
+		list := kb.Tagged(all, r.URL.Query().Get("tag"))
 		if kind == kb.KindDoc && r.Header.Get(assistantwire.RoleHeader) == roleExtension {
 			grant := s.host.ExtensionGrant(r.Context(), r.Header.Get(assistantwire.ExtensionHeader))
 			all = slices.DeleteFunc(slices.Clone(all), func(en kb.Entry) bool {

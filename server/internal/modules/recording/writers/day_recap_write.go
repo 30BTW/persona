@@ -715,7 +715,7 @@ func chunkNotes(a dayAnswer, c dayChunk) recapChunkNote {
 
 // dayMeeting is a meeting the hub knows of on a day recording's day (a hint for the merge): one of the user's meeting
 // recordings overlapping it (Kind recordings, From and To its span), or a meetings / events item starting that day
-// (To zero).
+// (To zero) that is not another join entry of a recorded meeting (Folded, #28748).
 type dayMeeting struct {
 	Ref      MeetingRef
 	From, To time.Time
@@ -735,7 +735,7 @@ func (e *engine) dayMeetings(r *Recording, zone *time.Location, now time.Time) [
 	if start, end, ok := dayStart(r.Day, zone); ok {
 		for _, kind := range []string{KindMeeting, KindEvent} {
 			for _, it := range e.Store.Items(kind) {
-				if t := oneLine(it.Title); t != "" && !it.At.Before(start) && it.At.Before(end) {
+				if t := oneLine(it.Title); t != "" && !it.Folded && !it.At.Before(start) && it.At.Before(end) {
 					out = append(out, dayMeeting{Ref: MeetingRef{Kind: recordingwire.MeetingRefKind(kind), ID: recordingwire.ItemID(it.ID), Name: t}, From: it.At})
 				}
 			}

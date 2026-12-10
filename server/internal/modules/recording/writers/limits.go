@@ -8,8 +8,7 @@ import (
 
 // The minutes' limits. Those the knowledge base's planners and readers apply too are recordingwire's.
 const (
-	minutesTries         = recordingwire.MinutesTries // unusable answers for one revision before the minutes are failed
-	minutesCalendarAhead = 15 * time.Minute
+	minutesTries = recordingwire.MinutesTries // unusable answers for one revision before the minutes are failed
 	// minutesMatchWait: a recording no calendar item matched is looked at again until this long after it ended, the
 	// calendar items being collected every half hour (a meeting's video call is listed once it has been held).
 	minutesMatchWait = time.Hour

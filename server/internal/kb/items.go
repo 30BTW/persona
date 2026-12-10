@@ -576,6 +576,7 @@ type searcher struct {
 	hits      []Hit
 	skip      []func(line string) bool // lines never to give (Search's skip)
 	skipPath  func(rel string) bool    // archive-relative paths skipped before reading
+	folded    func(rel string) bool    // a folded meeting's item, which List leaves out (foldedMeetingFiles)
 	// filter is the search index asked this query (search_index.go); nil without one, and every file is read.
 	filter *searchFilter
 }
@@ -590,7 +591,7 @@ func (e *Engine) newSearcher(query string, limit int, recordings bool) *searcher
 	if match == nil || limit <= 0 {
 		return nil
 	}
-	s := &searcher{e: e, match: match, ws: words(query), limit: limit}
+	s := &searcher{e: e, match: match, ws: words(query), limit: limit, folded: e.foldedMeetingFiles()}
 	if recordings {
 		s.recording = e.Store.recordingSearchView()
 	}
@@ -605,7 +606,7 @@ func (e *Engine) newSearcher(query string, limit int, recordings bool) *searcher
 // filling the limit, then the files left of it are scanned in order. A query no file has costs the stats alone.
 func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 	want := func(d *dirEnt) bool {
-		if s.skipPath != nil && s.skipPath(d.rel) {
+		if s.skipPath != nil && s.skipPath(d.rel) || s.folded(d.rel) {
 			return false
 		}
 		return len(keep) == 0 || keep[0](d)
@@ -708,7 +709,8 @@ func Rank(list []Entry) {
 	})
 }
 
-// List returns the entities of a kind as ranked entries; tag filters to those carrying it.
+// List returns the entities of a kind as ranked entries; tag filters to those carrying it. The meetings leave out the
+// other join entries of a meeting a recording carries (meetingFold), so every list shows that meeting once.
 func (e *Engine) List(kind, tag string) []Entry {
 	var out []Entry
 	has := func(t []string) bool {
@@ -745,8 +747,13 @@ func (e *Engine) List(kind, tag string) []Entry {
 			}
 		}
 	case KindDoc, KindMeeting, KindEvent:
-		for _, it := range e.Store.Items(kind) {
-			if has(it.Tags) && it.Title != "" {
+		items := e.Store.Items(kind)
+		var fold meetingFold
+		if kind == KindMeeting { // a meeting its app lists once per join is one entry, its recording's (#28748)
+			fold = e.meetingFold(items)
+		}
+		for _, it := range items {
+			if has(it.Tags) && it.Title != "" && (fold == nil || fold[SafeID(it.ID)] == nil) {
 				out = append(out, itemEntry(kind, it))
 			}
 		}
@@ -760,6 +767,21 @@ func (e *Engine) List(kind, tag string) []Entry {
 		return e.listTopics(has) // the biggest first: topics carry no importance of their own
 	}
 	Rank(out)
+	return out
+}
+
+// Tagged is entries, one kind's List, less those that do not carry tag, in their order: what List(kind, tag) returns,
+// without reading the kind again (an entry carries its entity's tags, and List ranks stably). Entries for no tag.
+func Tagged(entries []Entry, tag string) []Entry {
+	if tag == "" {
+		return entries
+	}
+	var out []Entry
+	for _, en := range entries {
+		if slices.Contains(en.Tags, tag) {
+			out = append(out, en)
+		}
+	}
 	return out
 }
 

@@ -257,12 +257,15 @@ type ProjectSlug string
 // ItemID is a calendar entry's id in the knowledge base.
 type ItemID string
 
-// CalendarItem is a calendar entry of the knowledge base as a recording is matched to it.
+// CalendarItem is a calendar entry of the knowledge base as a recording is matched to it. Folded: an imported meeting's
+// other join entry, which the knowledge base shows as a recording's row (#28748): matched as any other, left out where
+// the day's meetings are listed.
 type CalendarItem struct {
-	Kind  CalendarKind
-	ID    ItemID
-	Title string
-	At    time.Time
+	Kind   CalendarKind
+	ID     ItemID
+	Title  string
+	At     time.Time
+	Folded bool
 }
 
 // IndexEntry is a recording as the entry index lists it.

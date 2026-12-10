@@ -149,6 +149,7 @@ func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps f
 	skipPath func(rel string) bool, skips []func(line string) bool,
 ) []tieredHit {
 	recording := e.Store.recordingSearchView()
+	folded := e.foldedMeetingFiles() // a folded meeting's item, which List leaves out
 	gen := e.find.begin()
 	o := e.searchFiles()
 	ordered := slices.Clone(o.files)
@@ -175,7 +176,7 @@ func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps f
 		if kindFilter != "" && !strings.HasPrefix(rel, kindFilter+"/") {
 			return
 		}
-		if skipPath != nil && skipPath(rel) {
+		if skipPath != nil && skipPath(rel) || inStore && folded(rel) {
 			return
 		}
 		layer := searchLayerOf(rel)
@@ -277,7 +278,7 @@ func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps f
 					skipMask[i] = true
 					return
 				}
-				if skipPath != nil && skipPath(d.rel) {
+				if skipPath != nil && skipPath(d.rel) || folded(d.rel) {
 					skipMask[i] = true
 					return
 				}

@@ -289,11 +289,15 @@ func (e *Engine) resolveItemID(kind, raw, candidate string, allowDoc func(id str
 		}
 	}
 	items := e.Store.Items(kind)
+	var fold meetingFold
+	if kind == KindMeeting { // a folded meeting's other entries are its recording's, not another meeting (#28748)
+		fold = e.meetingFold(items)
+	}
 	qNorm := normName(candidate)
 	var byTitle []*Item
 	var cands []string
 	for _, it := range items {
-		if strings.TrimSpace(it.Title) == "" {
+		if strings.TrimSpace(it.Title) == "" || fold != nil && fold[SafeID(it.ID)] != nil {
 			continue
 		}
 		if kind == KindDoc && allowDoc != nil && !allowDoc(it.ID) {

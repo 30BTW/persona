@@ -31,6 +31,9 @@ const (
 	MinutesMinCalendar = 5 * 60
 	// MinutesLineRunes: a transcript line, or a photo's text, longer than this is cut where the model reads it.
 	MinutesLineRunes = 4000
+	// CalendarAhead is how long before a recording a calendar item or imported meeting may start and still be the one
+	// it recorded (InMatchWindow).
+	CalendarAhead = 15 * time.Minute
 	// MinutesHubWait is how long a hub-mode meeting's minutes wait for its final transcript after the complete upload.
 	MinutesHubWait = 45 * time.Minute
 	// SpeakersFinalWait is the minimum wait for speaker separation after the final transcript was stored (#17674).
@@ -83,6 +86,24 @@ func RecordingEnd(r *Recording) time.Time {
 		end = r.StartedAt.Add(time.Minute)
 	}
 	return end
+}
+
+// MatchWindow is when a calendar item or imported meeting starts that can be the one r recorded: from CalendarAhead
+// before r started (included) until r ended (excluded, RecordingEnd). The writers match a recording in it
+// (matchCalendar), and the knowledge base folds an imported meeting's other join entries in it (kb meetingFold). False
+// for no recording or one with no start, which a stored recording always has: a damaged one matches nothing rather
+// than everything since the year 1.
+func MatchWindow(r *Recording) (from, to time.Time, ok bool) {
+	if r == nil || r.StartedAt.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	return r.StartedAt.Add(-CalendarAhead), RecordingEnd(r), true
+}
+
+// InMatchWindow reports whether a calendar item or imported meeting starting at at is in r's MatchWindow.
+func InMatchWindow(r *Recording, at time.Time) bool {
+	from, to, ok := MatchWindow(r)
+	return ok && !at.Before(from) && at.Before(to)
 }
 
 // MinutesSpan is the recording's start and end in the user's zone, to the second: the span minutes are about.

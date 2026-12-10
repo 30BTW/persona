@@ -5050,7 +5050,8 @@ to press; impromptu talks are meetings too (principles 1 and 4).
   after the meeting, has one row more under the facts: **Lark Meeting Notes** (another app's, **Original Meeting Notes**),
   which opens them in this app (`KBImportedNotesButton`, `kb-imported-notes`). Two recordings of one meeting both stay,
   the imported row goes; a recording naming a meeting the list doesn't have stays as it is (principle 4: one meeting,
-  one row).
+  one row). A meeting its app lists once per join (Feishu keeps an entry each time someone joins) is still one row: the
+  hub leaves the meeting's other entries out of the meetings list (#28748), so no client merges more than one.
 - **Hand to Agent after a meeting** (#8852): the meeting's page after it (the iPhone's **⋯**, the web's button beside
   Rename, Android's **Hand to Agent** toolbar action) offers **Hand to Agent…** only once the meeting is over and has
   something to hand, and only to someone with an Agent that can take it (principle 2: someone who only uses the assistant

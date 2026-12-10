@@ -212,10 +212,7 @@ func (c *Component) kbListRPC(ctx context.Context, list assistantwire.KBListPara
 		return nil, kbRPCError(err)
 	}
 	all := e.List(list.Kind.String(), "")
-	items := all
-	if list.Tag != "" {
-		items = e.List(list.Kind.String(), list.Tag)
-	}
+	items := kb.Tagged(all, list.Tag)
 	if list.Kind == kb.KindDoc {
 		grant := c.kbRPCReaderGrant(ctx)
 		all = slices.DeleteFunc(slices.Clone(all), func(en kb.Entry) bool {

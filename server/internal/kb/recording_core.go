@@ -108,9 +108,14 @@ func (c recordingCore) RenderTranscript(r *Recording, segs []RecordingSegment) s
 }
 func (c recordingCore) CalendarItems(kind recordingwire.CalendarKind) []recordingwire.CalendarItem {
 	items := c.e.Store.Items(string(kind))
+	var fold meetingFold
+	if kind == recordingwire.CalendarMeetings {
+		fold = c.e.meetingFold(items)
+	}
 	out := make([]recordingwire.CalendarItem, len(items))
 	for i, it := range items {
-		out[i] = recordingwire.CalendarItem{Kind: recordingwire.CalendarKind(it.Kind), ID: recordingwire.ItemID(it.ID), Title: it.Title, At: it.At}
+		out[i] = recordingwire.CalendarItem{Kind: recordingwire.CalendarKind(it.Kind), ID: recordingwire.ItemID(it.ID), Title: it.Title, At: it.At,
+			Folded: fold != nil && fold[SafeID(it.ID)] != nil}
 	}
 	return out
 }
