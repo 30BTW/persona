@@ -102,6 +102,22 @@ func TestDecideFoldingTaskToolsRespectVisibility(t *testing.T) {
 	}
 }
 
+func TestDecideFoldingConversationSendRespectsVisibility(t *testing.T) {
+	for _, scene := range []Scene{SceneMain, SceneLeader, SceneOrdinary, SceneSpace} {
+		t.Run(scene.Name(), func(t *testing.T) {
+			for _, want := range [][]string{{"conversation_send"}, nil} {
+				names := namesWithExtras(want, "conversation_new")
+				plan := Decide(NewInput(scene, names, WithFolding(true),
+					WithSizes(sizesMap(names, SceneBudget(scene)+1))))
+				if !plan.Fold() || !slices.Equal(plan.EagerNames(), want) {
+					t.Errorf("permitted %v: folding = %v, eager = %v, want folding with eager %v",
+						names, plan.Fold(), plan.EagerNames(), want)
+				}
+			}
+		})
+	}
+}
+
 // TestDecideFoldingAgentScenes marks the Agent core direct for both Agent and AgentLeader and folds the rest,
 // including on the non-assistant path where the legacy rule never deferred anything.
 func TestDecideFoldingAgentScenes(t *testing.T) {

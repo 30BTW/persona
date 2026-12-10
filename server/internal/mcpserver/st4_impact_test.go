@@ -316,6 +316,62 @@ func TestST4AssistantTaskToolsStayDirect(t *testing.T) {
 	}
 }
 
+func TestST4AssistantConversationRelayTools(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	catalog := st4BaseCatalog(t)
+	for _, scene := range []toolfold.Scene{toolfold.SceneMain, toolfold.SceneLeader, toolfold.SceneOrdinary, toolfold.SceneSpace} {
+		t.Run(scene.Name(), func(t *testing.T) {
+			for _, override := range []struct {
+				label  string
+				folded []string
+			}{
+				{label: "default"},
+				{label: "explicit fold", folded: []string{"conversation_send"}},
+			} {
+				t.Run(override.label, func(t *testing.T) {
+					reply, _ := st4BuildManagerReply(t, scene, catalog, nil, toolfold.SensitiveModeExclude, nil,
+						toolfold.WithPinOverrides(nil, override.folded))
+					body := foldReplyBody(t, "st4-conversation-relay", true, reply)
+					_, advertised := st4ListBytes(t, body)
+					for _, name := range []string{"conversation_send", "conversation_new", "ask_escalate", foldSearchTool, foldCallTool} {
+						want := name == foldSearchTool || name == foldCallTool || (name == "conversation_send" && len(override.folded) == 0)
+						got := slices.ContainsFunc(advertised, func(tool map[string]any) bool { return tool["name"] == name })
+						if got != want {
+							t.Errorf("%s advertised directly = %v, want %v", name, got, want)
+						}
+					}
+					res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool,
+						map[string]any{"names": []string{"ask_escalate", "conversation_new", "conversation_send"}}))
+					if rerr != nil {
+						t.Fatalf("search: %+v", rerr)
+					}
+					text, isError := foldResultText(t, res)
+					if isError {
+						t.Fatalf("search error: %s", text)
+					}
+					var found struct {
+						Tools []struct {
+							Name string `json:"name"`
+						} `json:"tools"`
+					}
+					if err := json.Unmarshal([]byte(text), &found); err != nil {
+						t.Fatalf("decode search reply: %v", err)
+					}
+					want := append([]string{"ask_escalate", "conversation_new"}, override.folded...)
+					var names []string
+					for _, tool := range found.Tools {
+						names = append(names, tool.Name)
+					}
+					slices.Sort(names)
+					if !slices.Equal(names, want) {
+						t.Errorf("discovery returned %v, want %v", names, want)
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestST4S2SearchAndCallMatrix drives the meta-tools against manager-shaped replies for the ST4 scenes: excluded
 // scenes expose no S2 in search and reject an S2 meta-call at the fold edge; Main discovers and dispatches S2; an
 // explicit allowlist grant restores search/call without putting S2 in the core; fold mode keeps S2 discoverable.

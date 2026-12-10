@@ -1327,9 +1327,9 @@ func TestFoldingMainFixtureByteReduction(t *testing.T) {
 	cut := 1 - float64(onBytes)/float64(offBytes)
 	t.Logf("Main fixture: catalog=%d (repo prompts + %d phone); Folding=false tools/list=%d bytes; Folding=true=%d bytes; reduction=%.2f%%",
 		len(catalog), len(phone), offBytes, onBytes, cut*100)
-	// #28419 adds task_review. Against the 392,142 B full list, the folded list grows from 37,850 B
-	// (90.3479% reduction) to 45,140 B (88.4889%). Round the new reduction down to two decimal places.
-	const minReduction = 0.8848
+	// #28851 adds conversation_send to the core. The 392,115 B full list folds to 46,311 B, including
+	// the sender's declaration and alwaysLoad metadata. Round the reduction down to two decimal places.
+	const minReduction = 0.8818
 	if cut < minReduction {
 		t.Fatalf("Main fixture byte reduction %.2f%% is below the required %.2f%% (OFF=%d ON=%d)", cut*100, minReduction*100, offBytes, onBytes)
 	}

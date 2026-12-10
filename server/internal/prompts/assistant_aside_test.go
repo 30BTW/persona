@@ -45,3 +45,23 @@ func TestAssistantAsideGolden(t *testing.T) {
 		t.Fatalf("assistant side chat prompt changed; rerun with UPDATE_GOLDEN=1 and read the diff:\n%s", got)
 	}
 }
+
+func TestAssistantConversationRelayToolGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"assistant", RenderAssistantClaudeMD(AssistantClaudeMD{})},
+		{"space", RenderAssistantSpaceClaudeMD(AssistantSpaceClaudeMD{})},
+		{"aside", RenderAssistantAside(AssistantAside{SourceID: "source-main"})},
+		{"kept notice", RenderRelayKept(RelayKept{})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, name := range []string{"`conversation_send`", "`persona_tools_search`", "`persona_tool_call`", "`send_message`"} {
+				if !strings.Contains(tc.text, name) {
+					t.Errorf("relay instructions omit %s", name)
+				}
+			}
+		})
+	}
+}

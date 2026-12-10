@@ -13,23 +13,23 @@ import (
 func TestSceneCoreListsPinned(t *testing.T) {
 	want := map[Scene][]string{
 		SceneMain: {
-			"agent_read", "agent_send", "agents_list", "ask_user", "conversation_read",
+			"agent_read", "agent_send", "agents_list", "ask_user", "conversation_read", "conversation_send",
 			"conversations_list", "interaction_answer", "kb_get", "kb_search", "list_followups",
 			"notify_user", "schedule_followup", "supervision_finish", "task_plan", "task_review",
 			"todo_get", "todo_list", "todo_update",
 		},
 		SceneLeader: {
-			"agent_read", "agent_send", "agent_start", "agents_list", "ask_user", "conversation_read",
+			"agent_read", "agent_send", "agent_start", "agents_list", "ask_user", "conversation_read", "conversation_send",
 			"conversations_list", "interaction_answer", "kb_get", "kb_search", "leader_progress",
 			"list_followups", "notify_user", "schedule_followup", "supervision_finish", "task_plan",
 			"task_review", "todo_create", "todo_get", "todo_list", "todo_update",
 		},
 		SceneOrdinary: {
-			"ask_user", "conversation_read", "kb_get", "kb_search", "notify_user",
+			"ask_user", "conversation_read", "conversation_send", "kb_get", "kb_search", "notify_user",
 			"schedule_followup", "task_plan", "task_review", "todo_get", "todo_list",
 		},
 		SceneSpace: {
-			"ask_user", "conversation_read", "kb_get", "kb_search", "notify_user",
+			"ask_user", "conversation_read", "conversation_send", "kb_get", "kb_search", "notify_user",
 			"schedule_followup", "space_state_update", "task_plan", "task_review", "todo_get", "todo_list",
 		},
 		SceneAgent: {
@@ -82,10 +82,10 @@ func TestSceneCoreByteBudgets(t *testing.T) {
 		budget  int
 		wantMax int // reviewed measurement bound in bytes, independent of the runtime cap
 	}{
-		{SceneMain, MainCoreBudget, 42_292},
+		{SceneMain, MainCoreBudget, 43_424},
 		{SceneLeader, LeaderCoreBudget, 58_000},
-		{SceneOrdinary, OrdinaryCoreBudget, 28_922},
-		{SceneSpace, SpaceCoreBudget, 30_160},
+		{SceneOrdinary, OrdinaryCoreBudget, 30_054},
+		{SceneSpace, SpaceCoreBudget, 31_292},
 		{SceneAgent, AgentCoreBudget, 13_200},
 		// agent_communication measures 27,545 B with the leader tools at this head. The 28,000 B review bound is
 		// the same #22464 one-off exception as the Agent hard cap; AgentLeader's 28 KiB hard cap is unchanged.
