@@ -775,3 +775,143 @@ func TestThreadPaginatedListsDoNotLeakPageOneFields(t *testing.T) {
 		t.Errorf("r200.Text = %q, leaked page-1 review body", r200.Text)
 	}
 }
+
+func TestThreadForgetDropsStaleInFlightRead(t *testing.T) {
+	for _, conditional := range []bool{false, true} {
+		name := "unconditional"
+		if conditional {
+			name = "conditional-304"
+		}
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			comments := []map[string]any{{
+				"id":         1,
+				"user":       map[string]string{"login": "alice"},
+				"body":       "Initial comment",
+				"created_at": "2026-02-01T00:00:01Z",
+				"updated_at": "2026-02-01T00:00:01Z",
+			}}
+			var commentGets atomic.Int32
+			var hold atomic.Bool
+			captured := make(chan struct{})
+			release := make(chan struct{})
+			var capOnce, relOnce sync.Once
+			finish := func() { relOnce.Do(func() { close(release) }) }
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == tailIssue:
+					w.Header().Set("ETag", `"issue-v1"`)
+					fmt.Fprint(w, `{"title":"Synthetic PR","state":"open","user":{"login":"example-user"},"pull_request":{}}`)
+				case r.Method == http.MethodGet && r.URL.Path == tailPull:
+					w.Header().Set("ETag", `"pull-v1"`)
+					fmt.Fprint(w, `{"head":{"ref":"topic"},"base":{"ref":"main"}}`)
+				case r.Method == http.MethodPost && r.URL.Path == tailIssue+"/comments":
+					mu.Lock()
+					comments = append(comments, map[string]any{
+						"id":         2,
+						"user":       map[string]string{"login": "example-user"},
+						"body":       "Fresh reply",
+						"created_at": "2026-02-01T00:00:02Z",
+						"updated_at": "2026-02-01T00:00:02Z",
+					})
+					mu.Unlock()
+					w.WriteHeader(http.StatusCreated)
+					fmt.Fprint(w, `{"id":2}`)
+				case r.Method == http.MethodGet && r.URL.Path == tailIssue+"/comments":
+					commentGets.Add(1)
+					mu.Lock()
+					body, _ := json.Marshal(comments)
+					mu.Unlock()
+					tag := fmt.Sprintf(`"%x"`, sha256.Sum256(body))
+					notMod := r.Header.Get("If-None-Match") == tag
+					if hold.CompareAndSwap(true, false) {
+						capOnce.Do(func() { close(captured) })
+						<-release
+					}
+					w.Header().Set("ETag", tag)
+					w.Header().Set("Link", `<https://api.example.com/comments?page=1&per_page=100>; rel="last"`)
+					if notMod {
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+					_, _ = w.Write(body)
+				case r.Method == http.MethodGet && (r.URL.Path == tailIssue+"/events" || r.URL.Path == tailPull+"/reviews" || r.URL.Path == tailPull+"/comments"):
+					w.Header().Set("ETag", `"empty"`)
+					fmt.Fprint(w, `[]`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			defer finish()
+
+			c := New(Config{}, "", nil)
+			c.api = srv.URL
+			signedInAs(c, "synthetic-token")
+			c.status = connectorwire.Status{State: connectorwire.StateOK, Account: "example-user"}
+			ctx := context.Background()
+
+			if conditional {
+				if _, err := c.Thread(ctx, "example-org/example-repo#7", "", 10); err != nil {
+					t.Fatalf("prime Thread: %v", err)
+				}
+				expireThreadCache(c)
+			}
+
+			hold.Store(true)
+			firstDone := make(chan error, 1)
+			go func() {
+				_, err := c.Thread(ctx, "example-org/example-repo#7", "", 10)
+				firstDone <- err
+			}()
+			select {
+			case <-captured:
+			case <-time.After(5 * time.Second):
+				t.Fatal("in-flight comments GET was not captured")
+			}
+
+			c.inbox.mu.Lock()
+			epoch := c.inbox.epoch
+			c.inbox.mu.Unlock()
+			if err := c.Reply(ctx, connectorwire.InboxReply{
+				Thread: "example-org/example-repo#7",
+				Last:   markLast("1", epoch),
+				Text:   "Fresh reply",
+			}); err != nil {
+				t.Fatalf("Reply: %v", err)
+			}
+
+			finish()
+			select {
+			case err := <-firstDone:
+				if err != nil {
+					t.Fatalf("in-flight Thread: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("in-flight Thread did not finish")
+			}
+
+			page, err := c.Thread(ctx, "example-org/example-repo#7", "", 10)
+			if err != nil {
+				t.Fatalf("reload Thread: %v", err)
+			}
+			if got, want := tailIDs(page.Messages), []string{"c1", "c2"}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("messages after Reply = %v, want %v (stale in-flight read repopulated cache)", got, want)
+			}
+
+			// A post-forget read must still populate the fresh cache normally.
+			getsAfterReload := commentGets.Load()
+			page2, err := c.Thread(ctx, "example-org/example-repo#7", "", 10)
+			if err != nil {
+				t.Fatalf("cached Thread: %v", err)
+			}
+			if got, want := tailIDs(page2.Messages), []string{"c1", "c2"}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("cached messages = %v, want %v", got, want)
+			}
+			if got := commentGets.Load(); got != getsAfterReload {
+				t.Errorf("post-forget cache missed: comments GET count rose from %d to %d", getsAfterReload, got)
+			}
+		})
+	}
+}

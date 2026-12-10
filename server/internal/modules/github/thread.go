@@ -36,10 +36,12 @@ const (
 
 // etagCache keeps GitHub's answers by path with their ETag, the least recently used going first.
 type etagCache struct {
-	mu    sync.Mutex
-	m     map[string]*etagEntry
-	reads uint64           // request admission order, shared by discovery and tail pages
-	logs  map[int64]string // failed checks' log tails, by job id (a finished job's log does not change)
+	mu          sync.Mutex
+	m           map[string]*etagEntry
+	reads       uint64            // request admission order, shared by discovery, tail pages and forget
+	forgotten   map[string]uint64 // per-thread prefix invalidated at cut; reads admitted before cut cannot repopulate m
+	forgotFloor uint64            // highest cut evicted from forgotten so bounded eviction never lets stale reads back in
+	logs        map[int64]string  // failed checks' log tails, by job id (a finished job's log does not change)
 	// avatars: a login's avatar URL, as the lists gave it, for Media, bounded by avatarKeep (LRU).
 	avatars   map[string]avatarEntry
 	avatarSeq uint64
@@ -60,7 +62,7 @@ type avatarEntry struct {
 func (e *etagCache) reset(epoch uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.m, e.logs, e.avatars, e.avatarSeq, e.epoch = nil, nil, nil, 0, epoch
+	e.m, e.forgotten, e.forgotFloor, e.logs, e.avatars, e.avatarSeq, e.epoch = nil, nil, 0, nil, nil, 0, epoch
 }
 
 // putAvatar keeps login's avatar URL for Media under epoch, evicting the least recently used login past avatarKeep.
@@ -205,26 +207,44 @@ func (c *Connector) cachedPageSince(ctx context.Context, path string, out any, d
 	if e.m == nil {
 		e.m = map[string]*etagEntry{}
 	}
-	// Never let an older in-flight response overwrite a newer representation.
-	if current := e.m[path]; current == nil || current.read <= read {
-		if tag != "" {
-			e.m[path] = &etagEntry{etag: tag, link: link, body: body, at: at, used: at, read: read}
-			if len(e.m) > etagKeep {
-				oldest := ""
-				for k, v := range e.m {
-					if oldest == "" || v.used.Before(e.m[oldest].used) {
-						oldest = k
+	// Never let an older or pre-forget in-flight response overwrite or repopulate the cache.
+	if !e.wasForgottenLocked(path, read) {
+		if current := e.m[path]; current == nil || current.read <= read {
+			if tag != "" {
+				e.m[path] = &etagEntry{etag: tag, link: link, body: body, at: at, used: at, read: read}
+				if len(e.m) > etagKeep {
+					oldest := ""
+					for k, v := range e.m {
+						if oldest == "" || v.used.Before(e.m[oldest].used) {
+							oldest = k
+						}
 					}
+					delete(e.m, oldest)
 				}
-				delete(e.m, oldest)
+			} else {
+				// A new response without an ETag must not leave an older tagged body fresh.
+				delete(e.m, path)
 			}
-		} else {
-			// A new response without an ETag must not leave an older tagged body fresh.
-			delete(e.m, path)
 		}
 	}
 	e.mu.Unlock()
 	return link, read, decodeBody(path, body, out)
+}
+
+func hasThreadCachePrefix(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/") || strings.HasPrefix(path, prefix+"?")
+}
+
+func (e *etagCache) wasForgottenLocked(path string, read uint64) bool {
+	if read < e.forgotFloor {
+		return true
+	}
+	for p, cut := range e.forgotten {
+		if read < cut && hasThreadCachePrefix(path, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // forget drops what is kept for repo's PR / issue number: a comment was just posted, the page reads it again.
@@ -232,11 +252,31 @@ func (c *Connector) forget(repo string, number int) {
 	e := &c.etags
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.forgotten == nil {
+		e.forgotten = map[string]uint64{}
+	}
+	e.reads++
+	cut := e.reads
 	for _, p := range []string{fmt.Sprintf("/repos/%s/issues/%d", repo, number), fmt.Sprintf("/repos/%s/pulls/%d", repo, number)} {
 		for k := range e.m {
-			if k == p || strings.HasPrefix(k, p+"/") || strings.HasPrefix(k, p+"?") {
+			if hasThreadCachePrefix(k, p) {
 				delete(e.m, k)
 			}
+		}
+		e.forgotten[p] = cut
+	}
+	for len(e.forgotten) > etagKeep {
+		var oldest string
+		var oldestCut uint64
+		hasOldest := false
+		for p, cut := range e.forgotten {
+			if !hasOldest || cut < oldestCut {
+				oldest, oldestCut, hasOldest = p, cut, true
+			}
+		}
+		delete(e.forgotten, oldest)
+		if oldestCut > e.forgotFloor {
+			e.forgotFloor = oldestCut
 		}
 	}
 }
