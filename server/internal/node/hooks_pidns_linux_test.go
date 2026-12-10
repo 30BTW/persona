@@ -24,6 +24,9 @@ func TestHookConnVerifiesPIDNamespace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, _, _ := herdrNode(t)
+			// New wires a hookTurns store; the shared test Node leaves it nil, which is safe for callers but drops
+			// every recorded identity. Install the same store construction uses so the translated identity is stored.
+			n.hooks = &hookTurns{}
 			oldPeer, oldArgv := hookPeerPID, processArgv
 			hookPeerPID = func(net.Conn) (int, error) { return tc.peer, tc.err }
 			reads := 0
