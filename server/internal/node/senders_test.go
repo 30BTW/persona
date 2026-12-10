@@ -382,3 +382,38 @@ func TestSendersThroughAWrapperScript(t *testing.T) {
 		}
 	}
 }
+
+// A lane that writes its message with one call and passes the file to its wrapper script in another is the sender of
+// that message (#28461). The owner's own line is never taken for it: words that match no file the call sends stay the
+// owner's, and a file passed to a script that sends nothing sends nothing.
+func TestSendersReadAMessageFilePassedToAWrapper(t *testing.T) {
+	home := t.TempDir()
+	projects := filepath.Join(home, "projects")
+	roots := senderRoots{claude: []string{projects}}
+	lane := filepath.Join(home, "lane")
+	sendersWrite(t, filepath.Join(lane, ".lane", "tmp", "send-main.sh"), "#!/bin/bash\npane=$(herdr agent list | pick)\nherdr agent prompt \"$pane\" \"$(cat \"$1\")\"\n")
+	sendersWrite(t, filepath.Join(lane, "notify.sh"), "#!/bin/bash\ncat \"$1\" >> notes.log\n")
+	sent := "Lane cards: the second batch is done, screenshots on the draft PR, waiting for your answer before merging."
+	kept := "Lane cards: a note kept for myself only, appended to a log and never sent to anyone."
+	owner := "Please hold the merge until tomorrow morning, I want to look at the screenshots on my phone first."
+	sendersWrite(t, filepath.Join(projects, "-lane", "lane-a.jsonl"),
+		claudeToolLine(t, sendersT0.Add(-50*time.Second), lane, "Write", map[string]any{"file_path": filepath.Join(lane, ".lane", "tmp", "msg.md"), "content": sent}),
+		claudeToolLine(t, sendersT0.Add(-40*time.Second), lane, "Bash", map[string]any{"command": "cd " + lane + " && .lane/tmp/send-main.sh .lane/tmp/msg.md"}),
+		claudeToolLine(t, sendersT0.Add(-30*time.Second), lane, "Write", map[string]any{"file_path": filepath.Join(lane, "note.md"), "content": kept}),
+		claudeToolLine(t, sendersT0.Add(-20*time.Second), lane, "Bash", map[string]any{"command": "./notify.sh note.md"}),
+	)
+	q := func(key, words string) proto.SenderQuery {
+		return proto.SenderQuery{Key: key, At: sendersT0, Session: "main", Windows: []string{sendersWindow(words)}, Lookback: 1800}
+	}
+	var x senderIndex
+	res := sendersQuery(t, &x, roots, q("sent", sent), q("kept", kept), q("owner", owner))
+	if got, ok := senderOf(res, "sent"); !ok || got.Session != "lane-a" || got.Tool != "Bash" {
+		t.Errorf("a message file passed to a wrapper: got %+v (found %v), want lane-a's Bash call", got, ok)
+	}
+	if got, ok := senderOf(res, "owner"); ok {
+		t.Errorf("the owner's own words matched a file the lane sent: %+v", got)
+	}
+	if got, ok := senderOf(res, "kept"); ok {
+		t.Errorf("a file passed to a script that sends nothing is a sender: %+v", got)
+	}
+}

@@ -52,7 +52,7 @@ const (
 	sendersWriteKeep = time.Hour           // a write older than this is not kept on disk: sends follow their file within minutes
 	sendersSeekLeast = 1 << 20             // a file smaller than this is read whole
 	sendersProbeMax  = 16 << 20            // bytes one timestamp probe reads at most
-	sendersCacheVer  = 2                   // 2: wrapper scripts count as sends (#25394), so the calls are read again
+	sendersCacheVer  = 3                   // 2: wrapper scripts count as sends (#25394); 3: and a file passed to one (#28461)
 )
 
 // sendersCacheFile is where the sending calls are kept, under the node's directory: a rebuildable cache.
@@ -655,7 +655,8 @@ func (f *senderFile) call(at time.Time, tool string, input json.RawMessage) {
 	agentSend := strings.HasSuffix(tool, "agent_send") || strings.HasSuffix(tool, "a2a_send")
 	direct := (strings.Contains(text, "herdr") || strings.Contains(text, "tmux") || strings.Contains(text, "agent-messages")) &&
 		senderVerbRe.Regexp().MatchString(text)
-	if !agentSend && !direct && !f.runsSender(text) {
+	script := !agentSend && !direct && f.runsSender(text)
+	if !agentSend && !direct && !script {
 		return
 	}
 	if f.Cwd != "" && identity.InSpace(f.Cwd) {
@@ -671,6 +672,11 @@ func (f *senderFile) call(at time.Time, tool string, input json.RawMessage) {
 		pane = "" // a variable: not known here
 	}
 	words := text
+	if script {
+		for _, content := range f.argumentFiles(text) {
+			words += "\n" + content
+		}
+	}
 	for _, m := range senderReadRe.Regexp().FindAllStringSubmatch(text, -1) {
 		for _, p := range m[1:] {
 			if p == "" {
@@ -811,6 +817,25 @@ func (f *senderFile) wrote(at time.Time, path, content string) {
 	if len(f.Writes) > sendersWrites {
 		f.Writes = f.Writes[len(f.Writes)-sendersWrites:]
 	}
+}
+
+// argumentFiles is what the session last wrote to the files a command names as plain arguments. A wrapper script that
+// sends a message file (send-main.sh msg.md, the script reading "$(cat "$1")") sends that file's words, which neither
+// call carries when the file was written by an earlier one (#28461). A line still counts as sent only when its words
+// match the content; one that matches nothing stays the owner's.
+func (f *senderFile) argumentFiles(text string) []string {
+	var out []string
+	for _, arg := range strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";&|()<>'\"`", r)
+	}) {
+		if strings.HasSuffix(arg, ".sh") || strings.Contains(arg, "$") || !strings.ContainsAny(arg, "./") {
+			continue
+		}
+		if content, ok := f.written(arg); ok {
+			out = append(out, content)
+		}
+	}
+	return out
 }
 
 // written is what the session last wrote to path.
