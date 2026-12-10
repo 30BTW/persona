@@ -51,10 +51,9 @@ var listedDrops = map[string]string{
 	"rejected_reply_draft":    "#11901: rejected on-demand exact-text provenance, not a client draft",
 	"rejected_reply_drafts":   "#11901: every rejected on-demand exact text, not client drafts",
 	"title_by":                "who wrote the title (inbox_follow.go): kept, not listed",
-	// Kept so that Undo of a merge puts the title back (inbox_merge_title.go).
-	"pre_merge_title":    "kept for Undo of a merge",
-	"pre_merge_title_by": "kept for Undo of a merge",
-	"merge_title":        "kept for Undo of a merge",
+	"pre_merge_title":         "kept so that Undo of a merge puts the title back (inbox_merge_title.go)",
+	"pre_merge_title_by":      "kept for Undo of a merge",
+	"merge_title":             "kept for Undo of a merge",
 	// The current suggestion's own bookkeeping (inbox_handling.go: InboxSuggestion).
 	"suggestion.cwd":                       "where an agent suggestion's Agent starts",
 	"suggestion.mail_target":               "the reply's internal conflict check, not a client's target to choose",
@@ -65,6 +64,7 @@ var listedDrops = map[string]string{
 	"suggestion.reply_publication_pending": "#11901: internal two-phase durable-publication marker",
 	"suggestion.reply_instruction":         "#11901: binds authorization to the exact instructed generated text",
 	"suggestion.reply_publication_failed":  "#11901: fail-closed unpublished-model-text tombstone, not client content",
+	"suggestion.telemetry_lint_report":     "#28372: the voice gate's raw report for sent_as_user.lint_hits telemetry; clients get lint_report",
 	// A send attempt's identity and frozen payload (inbox_suggestion_attempt.go: listedSuggestionAttempts).
 	"suggestion_attempts[].client_id":       "the attempt's send identity",
 	"suggestion_attempts[].target":          "the attempt's frozen target",
