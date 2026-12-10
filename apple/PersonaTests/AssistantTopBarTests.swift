@@ -5,6 +5,17 @@ import UIKit
 import PersonaWire
 
 struct AssistantTopBarTests {
+    @MainActor @Test func workingSubtitleRequiresAnOnlineWorkingConversation() {
+        #expect(AssistantTopBar.showsWorkingSubtitle(state: .working, connection: .online))
+        #expect(!AssistantTopBar.showsWorkingSubtitle(state: nil, connection: .online))
+        for state in AgentState.allCases where state != .working {
+            #expect(!AssistantTopBar.showsWorkingSubtitle(state: state, connection: .online))
+        }
+        for phase in [ConnectionStatus.Phase.waitingForNetwork, .connecting, .updating, .rejected] {
+            #expect(!AssistantTopBar.showsWorkingSubtitle(state: .working, connection: phase))
+        }
+    }
+
     @Test func sessionActionsKeepStableIdentifiersAndFollowAvailability() {
         let full = AssistantSessionAction.available(hasCompactionEndpoint: true, takesContextCommands: true, canInterrupt: true)
         #expect(full == [.switchModel, .compact, .viewContext, .interrupt, .info, .copyID])

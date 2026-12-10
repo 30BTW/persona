@@ -64689,6 +64689,28 @@
       },
       "extractionState": "manual"
     },
+    "Copied to clipboard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied to clipboard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードにコピーしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制到剪贴板"
+          }
+        }
+      }
+    },
     "Copied “%@” to %@": {
       "extractionState": "manual",
       "localizations": {
@@ -282809,6 +282831,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Working… [Assistant Top Bar]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中…"
+          }
+        }
+      }
     },
     "Workout report": {
       "extractionState": "manual",

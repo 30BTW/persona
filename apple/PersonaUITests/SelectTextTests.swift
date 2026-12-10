@@ -132,6 +132,9 @@ final class SelectTextTests: XCTestCase {
         XCTAssertTrue(copy.waitForExistence(timeout: 3), "no edit menu after a double tap:\n\(app.debugDescription)")
         shot("selected")
         copy.tap()
+        // XCTest's wait polls after a second, which can miss the short confirmation after the edit menu closes.
+        XCTAssertTrue(app.descendants(matching: .any)["message-copy-toast"].firstMatch.exists,
+                      "The selection copy did not show its confirmation")
         sleep(1)
         XCTAssertEqual(pasted(), word)
         XCTAssertTrue(page.waitForNonExistence(timeout: 3), "拷贝 did not put the message back")

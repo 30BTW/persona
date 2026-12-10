@@ -257,7 +257,10 @@ private struct LiftTextView: UIViewRepresentable {
             v.quote = nil
         }
         v.ended = { menu.endSelection() }
-        v.copied = { menu.close() }
+        v.copyWords = { picked in
+            menu.copy(picked)
+            menu.close()
+        }
         v.begin(select)
     }
 
@@ -320,7 +323,7 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
     private var picked = false
     var quote: ((String) -> Void)?
     var ended: () -> Void = {}
-    var copied: () -> Void = {}
+    var copyWords: ((String) -> Void)?
     /// A finger on the words (in the window), where it went down, the selection then, and which end of it the finger
     /// drags: the handle it went down on, or the end a change of the selection moved (a press's, word by word); held at
     /// an edge it scrolls on (`edgeTick`).
@@ -930,10 +933,8 @@ final class LiftUITextView: UITextView, UITextViewDelegate, UIEditMenuInteractio
 
     /// The words as the chat shows them; a table in it as its Markdown.
     override func copy(_ sender: Any?) {
-        guard selectedRange.length > 0 else { return super.copy(sender) }
-        UIPasteboard.general.string = ReplyText.copyText(attributedText.attributedSubstring(from: selectedRange))
-        Haptics.success()
-        copied()
+        guard selectedRange.length > 0, let copyWords else { return super.copy(sender) }
+        copyWords(ReplyText.copyText(attributedText.attributedSubstring(from: selectedRange)))
     }
 }
 

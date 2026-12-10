@@ -79,6 +79,34 @@ final class MessageMenu {
     static let row = "message-menu-row"
     @ObservationIgnored private var pressing = false
     @ObservationIgnored private var pressEnded = Date.distantPast
+    #if os(iOS)
+    private(set) var copyToast: Toast?
+    @ObservationIgnored private var copyToastTask: Task<Void, Never>?
+    #endif
+
+    func copy(_ text: String, to pasteboard: UIPasteboard = .general) {
+        pasteboard.string = text
+        Haptics.success()
+        #if os(iOS)
+        let toast = Toast(String(localized: "Copied to clipboard"), style: .success, duration: .milliseconds(1_200))
+        copyToastTask?.cancel()
+        copyToast = toast
+        AccessibilityNotification.Announcement(toast.message).post()
+        copyToastTask = Task { [weak self] in
+            try? await Task.sleep(for: ToastCapsule.shown(toast))
+            guard !Task.isCancelled else { return }
+            self?.clearCopyToast()
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    func clearCopyToast() {
+        copyToastTask?.cancel()
+        copyToastTask = nil
+        copyToast = nil
+    }
+    #endif
 
     func shareMessage(text: String, isUser: Bool, date: Date?) -> ShareMessage {
         let session = session()
@@ -126,6 +154,31 @@ final class MessageMenu {
         withAnimation(Theme.Motion.conceal) { inPlace = nil }
     }
 }
+
+#if os(iOS)
+/// The chat footer owns the anchor so the toast follows the composer and keyboard without moving either.
+struct MessageCopyToast: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let menu: MessageMenu
+
+    var body: some View {
+        ZStack {
+            if let toast = menu.copyToast {
+                ToastCapsule(toast: toast)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("message-copy-toast")
+                    .transition(.opacity)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.bottom, Theme.Space.s)
+        .alignmentGuide(.top) { $0[.bottom] }
+        .allowsHitTesting(false)
+        .animation(reduceMotion ? nil : Theme.Motion.standard, value: menu.copyToast != nil)
+    }
+}
+#endif
 
 struct RewindAsk: Identifiable, Equatable {
     var id: String
@@ -611,8 +664,7 @@ struct MessageActionBar: View {
     private var items: [Item] {
         var all = [Item(title: String(localized: "Copy [Message Menu 63d90d]"), symbol: Theme.Icon.copy) {
             // A reply copies what shows: its translation while one does (#20662).
-            UIPasteboard.general.string = isUser ? text : ReplyTranslations.shared.copied(text: text)
-            Haptics.success()
+            menu.copy(isUser ? text : ReplyTranslations.shared.copied(text: text))
         }]
         // "Select Text", not "Select": next to Copy a bare Select reads as picking messages (WeChat's multi-select); the
         // Japanese name keeps "text" too (#5019). It selects all of the lifted message's words where they are

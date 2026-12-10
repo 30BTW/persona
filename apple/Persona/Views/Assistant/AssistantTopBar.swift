@@ -74,7 +74,7 @@ struct AssistantTopBar: View {
     @State private var launchers: [Launcher] = []
     /// Each launcher's /model list, fetched when the bar appears (the menu's model submenus).
     @State private var modelOptions: [String: [AgentModelOption]] = [:]
-    /// A copy's confirmation, in the name pill for a moment (a toast would sit right on the face).
+    /// Confirmation for the bar's own conversation commands.
     @State private var hint: String?
     /// The launcher whose "Other Model…" is open (#1644): a model ID typed by hand for the next message.
     @State private var typingFor: String?
@@ -214,6 +214,10 @@ struct AssistantTopBar: View {
     }
 
     #if os(iOS)
+    static func showsWorkingSubtitle(state: AgentState?, connection: ConnectionStatus.Phase) -> Bool {
+        connection == .online && state == .working
+    }
+
     /// The Sidebar layout's bar on a phone (#6332), the shell's without the switch: the persona's face opens the drawer
     /// (the inbox's mark on it, how many Agents need the user at its corner), the conversation's name in the middle with
     /// the face's menu (Knowledge, details, copy…), New Chat.
@@ -239,6 +243,7 @@ struct AssistantTopBar: View {
             .accessibilityHint("Knowledge, details, copy directory and chat info")
             .accessibilityIdentifier("persona-avatar")
             .connectionDetails($showLink)
+            .overlay(alignment: .bottom) { AssistantWorkingSubtitle(key: key, connection: link) }
             Spacer(minLength: Theme.Space.s)
             HStack(spacing: Theme.Space.s) {
                 if canShare {
@@ -311,6 +316,9 @@ struct AssistantTopBar: View {
             sidebarFace
             Spacer(minLength: Theme.Space.s)
             ShellSwitch(tab: $model.selectedTab) { menuItems(link) }
+                #if os(iOS)
+                .overlay(alignment: .bottom) { AssistantWorkingSubtitle(key: key, connection: link) }
+                #endif
             Spacer(minLength: Theme.Space.s)
             HStack(spacing: Theme.Space.s) {
                 if canShare {
@@ -449,6 +457,11 @@ struct AssistantTopBar: View {
             .accessibilityHint("Knowledge, details, copy directory and chat info")
             .accessibilityIdentifier("persona-avatar")
             .connectionDetails($showLink)
+            #if os(iOS)
+            .overlay(alignment: .bottom) {
+                if hint == nil { AssistantWorkingSubtitle(key: key, connection: link) }
+            }
+            #endif
         }
         .animation(Theme.Motion.standard, value: hint)
         .task(id: hint) { await clearHint() }
@@ -472,6 +485,11 @@ struct AssistantTopBar: View {
             menu
             if let hint { hintPill(hint) }
         }
+        #if os(iOS)
+        .overlay(alignment: .bottom) {
+            if hint == nil { AssistantWorkingSubtitle(key: key, connection: model.connection.shown) }
+        }
+        #endif
         .animation(Theme.Motion.standard, value: hint)
         .task(id: hint) { await clearHint() }
     }
@@ -938,6 +956,37 @@ nonisolated enum AssistantCopyText {
         return lines.joined(separator: "\n")
     }
 }
+
+#if os(iOS)
+/// The subtitle observes just this conversation. Its overlay keeps the title and bar in place as it fades.
+private struct AssistantWorkingSubtitle: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let key: SessionKey?
+    let connection: ConnectionStatus.Phase
+
+    var body: some View {
+        let state = key.flatMap { model.session($0)?.state }
+        let shown = AssistantTopBar.showsWorkingSubtitle(state: state, connection: connection)
+        ZStack {
+            if shown {
+                Text("Working… [Assistant Top Bar]")
+                    .font(Theme.Font.label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityIdentifier("assistant-working-subtitle")
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, Theme.Space.xxs)
+        .alignmentGuide(.bottom) { $0[.top] }
+        .allowsHitTesting(false)
+        .animation(reduceMotion || connection != .online ? nil : Theme.Motion.standard, value: shown)
+    }
+}
+#endif
 
 /// The face in the bar, in its own view: what it shows reads the machines, the session and its last item, all of which
 /// every hub push replaces; read in the bar itself, each push rebuilt the bar and its menu (an open menu with it).
