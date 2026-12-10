@@ -3,7 +3,7 @@ import { conversationDeletionScope, deletedConversationID, onConversationDeleted
 // Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md, iOS TasksStore / Shared/Tasks.swift): the plans,
 // each conversation's feed (what the hub inserted into it), where those go among the chat's lines, the day lines and
 // the quick results. A task is a todo whose `origin` is the conversation; its state is the todo's (lib/todos.ts).
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type ReactElement } from "react";
 import { api, enc } from "./api";
 import { formatDate, t } from "../i18n";
 import { parseAPIError } from "./api-errors";
@@ -1129,7 +1129,8 @@ export type DisplayLine =
   | { kind: "chat"; id: string; line: ChatLine }
   | { kind: "feed"; id: string; item: FeedItem }
   | { kind: "quick"; id: string; result: QuickResult }
-  | { kind: "day"; id: string; date: Date };
+  | { kind: "day"; id: string; date: Date }
+  | { kind: "auto_section"; id: string; divider: ReactElement };
 
 /** When the user sent the line's message (feed items go before the first message sent after them). */
 function inputTime(line: ChatLine): number | undefined {

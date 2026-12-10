@@ -31,6 +31,8 @@ export interface ConversationSwitchState {
   direction_clear?: boolean;
   switch?: { phase: string } | null;
   last_auto_fresh_segment?: number;
+  /** Inclusive end of the preceding section in the logical transcript. */
+  last_auto_fresh_segment_after_seq?: number;
 }
 export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">, signal?: AbortSignal, manager?: string): Promise<ConversationSwitchState> => api(
   `${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`,

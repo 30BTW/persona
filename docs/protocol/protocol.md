@@ -9096,6 +9096,11 @@ create a second operation. Registered runtime identity is part of a segment's
 opaque engine identity, so two runtimes embedding the same engine are distinct
 execution paths. Unknown engine kinds or identity suffixes are rejected.
 
+For the most recent accepted automatic section since the chat was cleared, the same response can include
+`last_auto_fresh_segment` (the section ordinal) and `last_auto_fresh_segment_after_seq` (the logical sequence
+boundary). Messages in the new section have a sequence greater than that boundary. Web shows the section number
+at that point in the transcript. The boundary is optional for compatibility with older managers.
+
 ### Direction conversation clearing
 
 A full-access client sends `POST /api/v1/assistant/conversations/{id}/clear` with `{machine_id, operation_id,

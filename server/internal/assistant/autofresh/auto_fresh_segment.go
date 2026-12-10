@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -345,10 +346,21 @@ type autoFreshSegmentReceiptStore interface {
 	LastAutoFreshSegment(context.Context, string, string, int, int, []string) (int, error)
 }
 
-// LastSegment is the ordinal of conversation c's last automatic fresh segment past its clear floor, from the
-// switch receipts (and the operation ids of batches saved before receipts named them); 0 when there is none or the
-// owner's settings do not rotate it.
-func (s *Component) LastSegment(ctx context.Context, c *db.LogicalConversation) int {
+// LastSegment returns the last accepted automatic segment after the clear floor, even after a later manual switch.
+func (s *Component) LastSegment(ctx context.Context, c *db.LogicalConversation) (conversationlog.Segment, bool) {
+	if ordinal := s.lastSegmentOrdinal(ctx, c); ordinal > 1 {
+		for _, seg := range c.Segments {
+			if seg.Ordinal == ordinal && (seg.State == "active" || seg.State == "retired") {
+				return seg, true
+			}
+		}
+	}
+	var none conversationlog.Segment
+	return none, false
+}
+
+// Older receipts can be matched by the operation IDs of the automatic batches that produced them.
+func (s *Component) lastSegmentOrdinal(ctx context.Context, c *db.LogicalConversation) int {
 	st, ok := s.host.Store().(autoFreshSegmentReceiptStore)
 	a, active := c.Active()
 	if !ok || !active || a.Ordinal <= max(1, c.ClearFloorOrdinal) || !s.host.Rotates(ctx, c.MachineID, c.SessionID) {

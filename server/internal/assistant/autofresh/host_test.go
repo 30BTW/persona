@@ -82,8 +82,8 @@ func TestNewTakesNoService(t *testing.T) {
 	if c.Ready(t.Context()) {
 		t.Fatal("a store that switches no logical conversation must leave the sweep not ready")
 	}
-	if got := c.LastSegment(t.Context(), &db.LogicalConversation{}); got != 0 {
-		t.Fatalf("a store without the switch receipts must show no last rotation, got %d", got)
+	if got, ok := c.LastSegment(t.Context(), &db.LogicalConversation{}); ok {
+		t.Fatalf("a store without the switch receipts must show no last rotation, got %+v", got)
 	}
 }
 
@@ -105,7 +105,7 @@ func (r *receiptStore) LastAutoFreshSegment(_ context.Context, machine, sid stri
 // ratchet counts the literals of conversationlog's types across the packages that import it).
 func segment(ordinal int, state string) conversationlog.Segment {
 	var s conversationlog.Segment
-	s.Ordinal, s.State = ordinal, state
+	s.Ordinal, s.Offset, s.State = ordinal, ordinal*100, state
 	return s
 }
 
@@ -116,7 +116,7 @@ func segment(ordinal int, state string) conversationlog.Segment {
 func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 	conversation := func(floor, active int) *db.LogicalConversation {
 		return &db.LogicalConversation{MachineID: "mac", SessionID: "main", ClearFloorOrdinal: floor,
-			Segments: []conversationlog.Segment{segment(active-1, "closed"), segment(active, "active")}}
+			Segments: []conversationlog.Segment{segment(active-1, "retired"), segment(active, "active")}}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -126,13 +126,15 @@ func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 		want    int
 		asked   []string
 	}{
-		{name: "rotated", rotates: true, c: conversation(1, 4), want: 3,
+		{name: "confirmed rotation followed by a manual switch", rotates: true, c: conversation(1, 4), want: 3,
 			asked: []string{"mac/main floor 1 active 4 operations []"}},
+		{name: "rotation is the active segment", rotates: true, c: conversation(1, 3), want: 3,
+			asked: []string{"mac/main floor 1 active 3 operations []"}},
 		{name: "not rotated by the settings", c: conversation(1, 4)},
 		{name: "first segment", rotates: true, c: conversation(0, 1)},
 		{name: "at the clear floor", rotates: true, c: conversation(4, 4)},
 		{name: "no active segment", rotates: true, c: &db.LogicalConversation{MachineID: "mac", SessionID: "main",
-			Segments: []conversationlog.Segment{segment(3, "closed")}}},
+			Segments: []conversationlog.Segment{segment(3, "retired")}}},
 		{name: "receipts unreadable", rotates: true, c: conversation(1, 4), err: errors.New("receipts down"),
 			asked: []string{"mac/main floor 1 active 4 operations []"}},
 	} {
@@ -144,8 +146,8 @@ func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 			}
 			base.SetStore(store)
 			c := New(fakeHost{FakeBase: base, rotates: map[string]bool{"mac/main": tc.rotates}})
-			if got := c.LastSegment(t.Context(), tc.c); got != tc.want {
-				t.Fatalf("last segment %d, want %d", got, tc.want)
+			if got, ok := c.LastSegment(t.Context(), tc.c); ok != (tc.want > 0) || got.Ordinal != tc.want || got.Offset != tc.want*100 {
+				t.Fatalf("last segment %d at %d (found %v), want %d at %d", got.Ordinal, got.Offset, ok, tc.want, tc.want*100)
 			}
 			if !slices.Equal(store.asked, tc.asked) {
 				t.Fatalf("receipt reads %q, want %q", store.asked, tc.asked)

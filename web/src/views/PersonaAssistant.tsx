@@ -28,8 +28,7 @@ import { Icon } from "../ui/icons";
 import { warmMarkdown } from "../ui/MarkdownOnDemand";
 import { whenIdle } from "../ui/stream/idle";
 import { ChatView, Header } from "./chat/ChatView";
-import { MainRotationNotice } from "./assistant/MainRotationNotice";
-import { MainRuntimeSlot } from "./assistant/MainRuntimeSlot";
+import { MainRotationSlot, MainRuntimeSlot } from "./assistant/MainRuntimeSlot";
 import { UserBubble } from "./chat/SegmentView";
 import { Composer, type Outgoing } from "./chat/Composer";
 import { collaborationRolesEnabled } from "./chat/chat-context";
@@ -466,7 +465,7 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
       </header>
       )}
       {main ? <MainRuntimeSlot starting={Boolean(main && sending)} /> : <NewChatStatus />}
-      {main && <MainRotationNotice manager={manager} />}
+      {main && <MainRotationSlot manager={manager} />}
       <div className={docked ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
         <div className={docked ? "contents" : "w-full max-w-[640px]"} style={docked ? undefined : { animation: `fade-up 450ms ${EASE} backwards` }}>
           {sending ? (

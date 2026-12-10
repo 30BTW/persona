@@ -1,112 +1,122 @@
 // @vitest-environment jsdom
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initI18n } from "../../i18n";
 import { ApiError } from "../../lib/api";
-import { AutoFreshSegmentNotice } from "./AutoFreshSegmentNotice";
+import type { ItemsEvent } from "../../lib/store";
+import { watchAutoFreshSegment, type AutoFreshSection } from "./AutoFreshSegmentNotice";
 
-const { read } = vi.hoisted(() => ({ read: vi.fn() }));
+const { read, listen } = vi.hoisted(() => ({ read: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/conversation-switch", () => ({ conversationSwitchState: read }));
+vi.mock("../../lib/store", () => ({ listenSession: listen }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-let root: Root;
-let host: HTMLDivElement;
+const section = { enabled: true, epoch: 3, last_auto_fresh_segment: 3, last_auto_fresh_segment_after_seq: 30 };
+const switching = { ...section, switch: { phase: "active" } };
+let result: AutoFreshSection | undefined;
+let controller: AbortController;
+const unlisten = vi.fn();
 
-beforeEach(async () => {
-  await initI18n("en");
+beforeEach(() => {
   read.mockReset();
-  host = document.createElement("div");
-  root = createRoot(host);
+  listen.mockReset().mockReturnValue(unlisten);
+  unlisten.mockClear();
+  controller = new AbortController();
+  result = undefined;
 });
 
-afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); });
+afterEach(() => {
+  controller.abort();
+  vi.useRealTimers();
+});
 
-const show = async (history: string, sid = "main", manager = "assistant", clearFloorSeq?: number) => {
-  await act(async () => root.render(
-    <AutoFreshSegmentNotice mid="demo" sid={sid} manager={manager} history={history} clearFloorSeq={clearFloorSeq} />,
-  ));
+const watch = async () => {
+  watchAutoFreshSegment({ mid: "demo", sid: "main", manager: "personal", scope: "main" }, controller.signal,
+    (value) => { result = value; });
+  await Promise.resolve();
 };
 
-it("only shows the server's confirmed section, with a route scoped to its assistant", async () => {
-  read.mockResolvedValueOnce({ enabled: true, epoch: 9 }); // a manual switch can also increase the epoch
-  await show("one");
-  expect(host.textContent).toBe("");
-  read.mockResolvedValueOnce({ enabled: true, epoch: 10, last_auto_fresh_segment: 3 });
-  await show("two");
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("Section 3 started automatically. Scroll up for earlier messages.");
-  expect(read).toHaveBeenLastCalledWith({ session_id: "main", machine_id: "demo" }, expect.any(AbortSignal), "assistant");
-  read.mockResolvedValueOnce({ enabled: false, epoch: 10, last_auto_fresh_segment: 3 });
-  await show("two", "lead", "other");
-  expect(host.textContent).toBe("");
-  expect(read).toHaveBeenLastCalledWith({ session_id: "lead", machine_id: "demo" }, expect.any(AbortSignal), "other");
+it("only exposes a confirmed section with a valid boundary and scopes the read to its assistant", async () => {
+  read.mockResolvedValueOnce({ enabled: true, epoch: 2, last_auto_fresh_segment: 2 });
+  await watch();
+  expect(result).toBeUndefined();
+  expect(read).toHaveBeenLastCalledWith({ session_id: "main", machine_id: "demo" }, expect.any(AbortSignal), "personal");
+
+  const { reconnected } = listen.mock.calls[0]![2];
+  read.mockResolvedValueOnce(section);
+  reconnected();
+  await Promise.resolve();
+  expect(result).toMatchObject({ ordinal: 3, afterSeq: 30 });
+
+  read.mockResolvedValueOnce({ ...section, enabled: false });
+  reconnected();
+  await Promise.resolve();
+  expect(result).toBeUndefined();
 });
 
-it("waits for an activated switch to be accepted before announcing it", async () => {
+it("refreshes an empty-section bridge under the same history and waits for acceptance", async () => {
   vi.useFakeTimers();
-  read.mockResolvedValueOnce({ enabled: true, epoch: 2, switch: { phase: "active" } });
-  await show("new-history");
-  expect(host.textContent).toBe("");
-  read.mockResolvedValueOnce({ enabled: true, epoch: 2, last_auto_fresh_segment: 2 });
-  await act(async () => vi.advanceTimersToNextTimerAsync());
-  expect(host.textContent).toContain("Section 2 started automatically.");
-  expect(read).toHaveBeenCalledTimes(2);
+  const active = { enabled: true, epoch: 3, switch: { phase: "active" } };
+  read.mockResolvedValueOnce({ enabled: true, epoch: 2 }).mockResolvedValueOnce(active).mockResolvedValueOnce(section);
+  await watch();
+  const receive: (event: ItemsEvent) => void = listen.mock.calls[0]![2].items;
+  receive({ machine_id: "demo", session_id: "main", history: "chat", items: [], from_seq: 29, to_seq: 30 });
+  expect(read).toHaveBeenCalledTimes(1);
+  receive({ machine_id: "demo", session_id: "main", history: "chat", items: [], from_seq: 30, to_seq: 30 });
+  await Promise.resolve();
+  expect(result).toBeUndefined();
+  await vi.advanceTimersToNextTimerAsync();
+  expect(result).toMatchObject({ ordinal: 3, afterSeq: 30 });
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 it("backs off and stops reading a switch that stays active", async () => {
   vi.useFakeTimers();
   read.mockResolvedValue({ enabled: true, epoch: 2, switch: { phase: "active" } });
-  await show("new-history");
+  await watch();
 
   for (const [index, delay] of [2_000, 4_000, 8_000, 16_000].entries()) {
-    await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+    await vi.advanceTimersByTimeAsync(delay - 1);
     expect(read).toHaveBeenCalledTimes(index + 1);
-    await act(async () => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
     expect(read).toHaveBeenCalledTimes(index + 2);
   }
-  await act(async () => vi.advanceTimersByTimeAsync(120_000));
+  await vi.advanceTimersByTimeAsync(120_000);
   expect(read).toHaveBeenCalledTimes(5);
 });
 
-it("keeps the confirmed section visible through a failed read and updates it when the switch settles", async () => {
+it("keeps the confirmed section through a failed read and updates it when the switch settles", async () => {
   vi.useFakeTimers();
-  read
-    .mockResolvedValueOnce({ enabled: true, epoch: 4, switch: { phase: "active" }, last_auto_fresh_segment: 3 })
+  read.mockResolvedValueOnce(switching)
     .mockRejectedValueOnce(new TypeError("Network unavailable"))
-    .mockResolvedValueOnce({ enabled: true, epoch: 4, last_auto_fresh_segment: 4 });
-  await show("previous-history");
+    .mockResolvedValueOnce({ ...section, last_auto_fresh_segment: 4, last_auto_fresh_segment_after_seq: 40 });
+  await watch();
 
-  await act(async () => vi.advanceTimersByTimeAsync(2_000));
-  expect(host.textContent).toContain("Section 3 started automatically.");
-  await act(async () => vi.advanceTimersByTimeAsync(4_000));
-  expect(host.textContent).toContain("Section 4 started automatically.");
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(result).toMatchObject({ ordinal: 3, afterSeq: 30 });
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(result).toMatchObject({ ordinal: 4, afterSeq: 40 });
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(read).toHaveBeenCalledTimes(3);
 });
 
-it("keeps a section through a failed history refresh and drops it after a clear", async () => {
+it("clears the confirmed section and stops retrying when access is refused", async () => {
   vi.useFakeTimers();
-  read.mockResolvedValueOnce({ enabled: true, epoch: 3, last_auto_fresh_segment: 3 });
-  await show("first-history");
+  read.mockResolvedValueOnce(switching)
+    .mockRejectedValueOnce(new ApiError(403, "Forbidden", { code: "forbidden" }));
+  await watch();
 
-  read.mockRejectedValueOnce(new TypeError("Network unavailable"));
-  await show("refreshed-history");
-  expect(host.textContent).toContain("Section 3 started automatically.");
-
-  read.mockRejectedValueOnce(new TypeError("Network unavailable"));
-  await show("cleared-history", "main", "assistant", 42);
-  expect(host.textContent).toBe("");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
-it("clears the notice and stops retrying when access is refused", async () => {
-  vi.useFakeTimers();
-  read
-    .mockResolvedValueOnce({ enabled: true, epoch: 4, switch: { phase: "active" }, last_auto_fresh_segment: 3 })
-    .mockRejectedValueOnce(new ApiError(403, "Forbidden", { code: "forbidden" }));
-  await show("new-history");
-
-  await act(async () => vi.advanceTimersByTimeAsync(2_000));
-  expect(host.textContent).toBe("");
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
-  expect(read).toHaveBeenCalledTimes(2);
+it("cancels a pending read and unsubscribes when the conversation changes", async () => {
+  let resolve!: (value: typeof section) => void;
+  read.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+  await watch();
+  controller.abort();
+  resolve(section);
+  await Promise.resolve();
+  expect(result).toBeUndefined();
+  expect(read.mock.calls[0]![1].aborted).toBe(true);
+  expect(unlisten).toHaveBeenCalledOnce();
 });

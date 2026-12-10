@@ -184,8 +184,9 @@ func (s *Service) logicalSwitchRoutes() {
 			"supervision_required": role, "blocked_input": s.logicalBlockedInput(ctx, st, c),
 			"direction_clear": enabled && s.directionClearEligible(ctx, id) && s.supportsDirectionClear(physicalMachine)}
 		if enabled && c != nil {
-			if ordinal := s.autoFresh().LastSegment(ctx, c); ordinal > 0 {
-				view["last_auto_fresh_segment"] = ordinal
+			if segment, ok := s.autoFresh().LastSegment(ctx, c); ok {
+				view["last_auto_fresh_segment"] = segment.Ordinal
+				view["last_auto_fresh_segment_after_seq"] = segment.Offset
 			}
 		}
 		apierr.WriteJSON(w, view)
