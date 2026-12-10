@@ -124,6 +124,8 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `*.log` | [Local services](../../server/internal/node/machine_storage.go) | No | No | Top-level service logs are operational diagnostics. |
 | `*.log.*` | [Local services](../../server/internal/node/machine_storage.go) | No | No | Rotated copies of top-level service logs. |
 | `*.sock` | [Node and local runtimes](../../server/internal/nodeclient/nodeclient.go) | No | No | Top-level Unix sockets and their filesystem placeholders. |
+| `runtime.pipe` | [Windows Node](../../server/internal/node/runtimeendpoint_windows.go), read by the Runtime SDK | No | No | User-only discovery record for the running node's random pipe; recreated on startup, not restored during rollback. |
+| `runtime.pipe.tmp-*` | [Windows Node](../../server/internal/node/runtimeendpoint_windows.go) | No | No | Empty or user-only temporary records for atomic endpoint publication. |
 | `*.lock` | [Local services](../../server/cmd/persona-link/nodeswitch.go) | No | No | Top-level process locks belong to the running installation. |
 | `*.run` | [Local services](../../server/internal/link/local.go) | No | No | Top-level running-service markers are local process state. |
 | `node-attach.*` | [Resident Node](../../server/internal/node/attach.go) | No | No | Resident Node's attach socket, locks, and log files. |

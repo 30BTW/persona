@@ -166,7 +166,7 @@ func ClearRuntimePipeHandover(handoverDir string) {
 // the Unix socket at rh.path (connect EACCES), so a companion the node starts (agybridge.go, opencodebridge.go,
 // paseobridge.go) never connected and its launcher stayed the plain CLI's. Runtimes are told the pipe (dialPath).
 //
-// The name is random for each fresh run and handed only to processes the node starts, after the node owns the pipe:
+// The name is random for each fresh run and published to this account only after the node owns the pipe:
 // another account cannot create it first and wait for a runtime to dial it. Across a Windows Spawn handover, the new
 // node may reclaim the previous node's private pipe name (read from the protected handover directory) once the old
 // process closes its handle, using go-winio's FILE_FLAG_FIRST_PIPE_INSTANCE so a squatted pipe is never joined. Only
@@ -204,10 +204,17 @@ func (rh *RuntimeHost) listenPipe(ctx context.Context) {
 		}
 	}
 	rh.pipe = name
+	endpoint := filepath.Join(filepath.Dir(rh.path), "runtime.pipe")
+	if err := publishRuntimePipe(endpoint, name); err != nil {
+		rh.logger.Printf("runtime pipe discovery %s: %v", endpoint, err)
+	}
 	rh.bgWG.Add(2)
 	go func() {
 		defer rh.bgWG.Done()
 		<-ctx.Done()
+		if err := clearRuntimePipe(endpoint, name); err != nil {
+			rh.logger.Printf("runtime pipe discovery cleanup %s: %v", endpoint, err)
+		}
 		_ = ln.Close()
 	}()
 	go func() {
