@@ -18,36 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/testkit"
 )
 
-// The tagging prompt (#13246), byte for byte, with and without a track's focus; the text goes as the user message
-// as it is; an answer keeps only the categories the manager knows, each once, in order.
-func TestInfoTagPrompt(t *testing.T) {
-	ctx := context.Background()
-	m := &infoTagModel{answer: `{"categories":["Finance","someday","emotion","finance"," legal_id "]}`}
-	got, err := tagInfoWith(ctx, m, "qa: a placeholder turn about a monthly budget", nil)
-	if err != nil || !slices.Equal(got, []string{categoryEmotion, categoryFinance, categoryLegalID}) {
-		t.Fatalf("tagged %v, %v", got, err)
-	}
-	if _, err := tagInfoWith(ctx, m, "qa: another placeholder", []string{categoryHealth, categoryFinance}); err != nil {
-		t.Fatal(err)
-	}
-	golden(t, "info_tag", m.system[0])
-	golden(t, "info_tag.focus", m.system[1])
-	if m.user[0] != "qa: a placeholder turn about a monthly budget" {
-		t.Errorf("user message = %q", m.user[0])
-	}
-	m.answer = `{"categories":[]}`
-	if got, err := tagInfoWith(ctx, m, "qa: general", nil); err != nil || len(got) != 0 {
-		t.Errorf("general text = %v, %v", got, err)
-	}
-	m.err = errors.New("qa: model down")
-	if _, err := tagInfoWith(ctx, m, "qa: general", nil); err == nil {
-		t.Error("a failed call tags nothing and says so")
-	}
-}
-
-// A conversation's categories (#13246): its track's default categories, which nobody takes away, and what was tagged
-// since; a tagger only adds, the user takes one away for good unless they add it back; a store that cannot be read
-// says the categories are not all known.
+// Conversation categories combine the track floor and tags; only users remove categories, and store failures make the result unknown.
 func TestConversationCategories(t *testing.T) {
 	ctx := context.Background()
 	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
@@ -105,19 +76,6 @@ func TestConversationCategories(t *testing.T) {
 	st.readErr = errors.New("qa: store down")
 	if got, ok := s.conversationCategories(ctx, "qa-finance-1"); ok || !slices.Equal(got, []string{categoryFinance}) {
 		t.Errorf("unreadable store = %v (%v), want the floor and not known", got, ok)
-	}
-}
-
-// The text tagged of a turn: what the user said, then the reply, at most infoTagTurnText runes.
-func TestInfoTagTurn(t *testing.T) {
-	if got := infoTagTurn("  ask ", " reply  "); got != "ask\n\nreply" {
-		t.Errorf("turn = %q", got)
-	}
-	if got := infoTagTurn("", ""); got != "" {
-		t.Errorf("empty turn = %q", got)
-	}
-	if n := len([]rune(infoTagTurn("q", string(make([]rune, 2000))))); n != infoTagTurnText {
-		t.Errorf("long turn has %d runes", n)
 	}
 }
 

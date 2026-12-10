@@ -2,21 +2,17 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/infotagcap"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // Tagging information with categories (#13246, docs/assistant/health.md "Information categories"). Collecting is not
@@ -55,19 +51,7 @@ const (
 // normalCategories are cats as the manager keeps them: known ones only, each once, in order. ok is false when one was
 // not a known category (it is left out).
 func normalCategories(cats []string) (out []string, ok bool) {
-	ok = true
-	for _, c := range cats {
-		c = strings.TrimSpace(strings.ToLower(c))
-		if !slices.Contains(infoCategories, c) {
-			ok = false
-			continue
-		}
-		if !slices.Contains(out, c) {
-			out = append(out, c)
-		}
-	}
-	slices.Sort(out)
-	return out, ok
+	return infotagcap.Normalize(cats, infoCategories)
 }
 
 // conversationCategories are the information categories of conversation sid (a session id, on whichever computer it
@@ -149,20 +133,70 @@ func (s *Service) infoTagLatest(machine, sid string, timeout time.Duration) func
 		if sess.Status == proto.StatusWorking {
 			return false // a newer turn: tagged when it ends
 		}
-		ask, answer, err := turnread.LastOf(ctx, s, machine, sid)
+		ask, answer, turnItems, err := turnread.Last(ctx, s, machine, sid)
 		if err != nil {
 			return false
 		}
-		text := infoTagTurn(ask, answer)
+		text := infotagcap.TurnText(ask, answer, infoTagTurnText)
 		if text == "" {
 			return true
 		}
-		cats, err := s.infoTag(ctx, text, s.infoTagFocus(ctx, spaceOf(sess)), timeout)
+		// Native transcript close only: a pre-read session status must not invent a turn identity.
+		turnID, _ := transcript.LastTurnEnd(turnItems)
+		focus := s.infoTagFocus(ctx, spaceOf(sess))
+		fp, fpErr := s.models().ModelFingerprint(ctx, models.PurposeInfoTag)
+		capKey := ""
+		if fpErr == nil {
+			capKey = infotagcap.Key(infoCategoriesVersion, fp, strings.Join(focus, ","), text)
+			if cached, ok := s.infoTags.Get(capKey); ok {
+				s.infoTags.RecordSuccess(sid)
+				if err := s.keepTurnTags(ctx, sid, cached); err != nil {
+					s.logf("info categories: tag %s: %v", sid, err)
+					return false
+				}
+				return true // consume a successful local answer even if this sid was capped
+			}
+			now := time.Now()
+			allowed := false
+			if timeout < infoTagTurnTimeout {
+				allowed = s.infoTags.BeforeShort(sid, fp, capKey, now)
+			} else {
+				allowed = s.infoTags.Before(sid, fp, capKey, now)
+			}
+			if !allowed {
+				if turnID == "" {
+					return false // no native closing identity: never turn a suppressed probe into a known floor
+				}
+				fails := s.infoTags.Failures(sid)
+				s.logf("info tag %s: failure cap after %d attempts; using the deterministic track floor", sid, fails)
+				return true // settle the waiter; categoryStateIn merges the floor without a fake model-none row
+			}
+		}
+		var cats []string
+		if fpErr != nil {
+			err = fpErr // one fingerprint snapshot; never do a second, differently-attributed model call
+		} else {
+			cats, err = s.infoTagResolved(ctx, text, focus, timeout, fp, capKey)
+		}
 		if err != nil && !modelUnconfigured(err) {
+			shortDeadline := errors.Is(err, context.DeadlineExceeded) && timeout < infoTagTurnTimeout
+			if fpErr == nil && !shortDeadline {
+				record := s.infoTags.RecordFailure
+				if timeout < infoTagTurnTimeout {
+					record = s.infoTags.RecordShortFailure
+				}
+				if record(sid, fp, capKey, turnID, time.Now()) {
+					s.logf("info tag %s: consecutive failure cap reached across turns", sid)
+					return true // the cap-reaching failure itself settles the waiter with the track floor
+				}
+			}
 			s.logf("info tag %s: %v", sid, infoTagFailure(err))
 			return false
 		}
 		if err == nil {
+			if fpErr == nil {
+				s.infoTags.RecordSuccess(sid)
+			}
 			if err := s.keepTurnTags(ctx, sid, cats); err != nil {
 				s.logf("info categories: tag %s: %v", sid, err)
 				return false
@@ -186,15 +220,6 @@ func (s *Service) keepTurnTags(ctx context.Context, sid string, cats []string) e
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), infoCategoryStoreTimeout)
 	defer cancel()
 	return st.AddInfoCategories(wctx, db.InfoCategoryConversation, sid, []string{infoNoneTagged}, infoTaggedByModel, "")
-}
-
-// infoTagTurn is the text tagged of a turn: what the user said, then the reply, clipped to infoTagTurnText runes.
-func infoTagTurn(ask, answer string) string {
-	text := strings.TrimSpace(strings.TrimSpace(ask) + "\n\n" + strings.TrimSpace(answer))
-	if utf8.RuneCountInString(text) > infoTagTurnText {
-		text = string([]rune(text)[:infoTagTurnText])
-	}
-	return text
 }
 
 // infoTagFocus are the categories a track's tagging looks for especially (InfoTag.Focus): its effective tag_focus
@@ -227,13 +252,22 @@ func infoTagFailure(err error) string {
 // call alone, not reading which model it is. Answers are kept by the text, the focus and the model, so the same text
 // is tagged once.
 func (s *Service) infoTag(ctx context.Context, text string, focus []string, timeout time.Duration) ([]string, error) {
+	return s.infoTagResolved(ctx, text, focus, timeout, "", "")
+}
+
+func (s *Service) infoTagResolved(ctx context.Context, text string, focus []string, timeout time.Duration, fp, key string) ([]string, error) {
 	focus, _ = normalCategories(focus)
-	fp, err := s.models().ModelFingerprint(ctx, models.PurposeInfoTag)
-	if err != nil {
-		return nil, err
+	var err error
+	if fp == "" {
+		fp, err = s.models().ModelFingerprint(ctx, models.PurposeInfoTag)
+		if err != nil {
+			return nil, err
+		}
 	}
-	key := infoTagKey(fp, strings.Join(focus, ","), text)
-	if cats, ok := s.infoTags.get(key); ok {
+	if key == "" {
+		key = infotagcap.Key(infoCategoriesVersion, fp, strings.Join(focus, ","), text)
+	}
+	if cats, ok := s.infoTags.Get(key); ok {
 		return cats, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -242,47 +276,12 @@ func (s *Service) infoTag(ctx context.Context, text string, focus []string, time
 	if err != nil {
 		return nil, err
 	}
-	s.infoTags.put(key, cats)
+	s.infoTags.Put(key, cats, infoTagCacheMax)
 	return cats, nil
 }
 
 // tagInfoWith asks m for text's categories. An answer naming a category the manager does not know keeps the known
 // ones.
 func tagInfoWith(ctx context.Context, m jsonModel, text string, focus []string) ([]string, error) {
-	var out struct {
-		Categories []string `json:"categories"`
-	}
-	if err := m.JSON(ctx, prompts.RenderInfoTag(prompts.InfoTag{Focus: focus}), text, &out); err != nil {
-		return nil, err
-	}
-	cats, _ := normalCategories(out.Categories)
-	return cats, nil
-}
-
-// infoTagCache keeps tagging answers, crudely bounded like inboxtranslate's translation cache.
-type infoTagCache struct {
-	mu sync.Mutex
-	m  map[string][]string
-}
-
-func (c *infoTagCache) get(k string) ([]string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	v, ok := c.m[k]
-	return slices.Clone(v), ok
-}
-
-func (c *infoTagCache) put(k string, v []string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil || len(c.m) >= infoTagCacheMax {
-		c.m = map[string][]string{}
-	}
-	c.m[k] = slices.Clone(v)
-}
-
-// infoTagKey keys an answer by the categories' version, the model and the input.
-func infoTagKey(parts ...string) string {
-	sum := sha1.Sum([]byte(strconv.Itoa(infoCategoriesVersion) + "\x00" + strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:])
+	return infotagcap.TagInfoWith(ctx, m, text, focus, infoCategories)
 }

@@ -17,27 +17,24 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A text on its way out (#13246; scenes 3, 4, 5 and 7) carries its own tags and its track's default categories, never
-// its conversation's accumulated ones: a general text from a conversation once tagged finance goes as general. A
-// track sensitive by default, or one the registry does not know, asks no model; a text that cannot be tagged takes
-// its conversation's categories when the conversation was tagged, else it is sensitive.
+// Outbound text carries its own tags and track floor, never accumulated conversation categories; failures use the registered floor and sensitive defaults.
 func TestExitUse(t *testing.T) {
 	ctx := context.Background()
 	s, f, st := infoUseService(t)
 	if !s.infoTagConfigured(ctx) {
 		t.Fatal("info.tag has no model")
 	}
-	if got := s.exitPolicy(ctx, "qa: a step count", "qa-health-1", SpaceHealth); got != strictPolicy || len(f.infoTagAsked) != 0 {
-		t.Errorf("health = %+v after %d calls, want strict without a call", got, len(f.infoTagAsked))
+	if got := s.exitPolicy(ctx, "qa: a step count", "qa-health-1", SpaceHealth); got != strictPolicy || f.infoTagCalls() != 0 {
+		t.Errorf("health = %+v after %d calls, want strict without a call", got, f.infoTagCalls())
 	}
-	if got := s.exitPolicy(ctx, "qa: anything", "qa-x", "qa-unknown"); got != strictPolicy || len(f.infoTagAsked) != 0 {
-		t.Errorf("an unknown track = %+v after %d calls, want strict without a call", got, len(f.infoTagAsked))
+	if got := s.exitPolicy(ctx, "qa: anything", "qa-x", "qa-unknown"); got != strictPolicy || f.infoTagCalls() != 0 {
+		t.Errorf("an unknown track = %+v after %d calls, want strict without a call", got, f.infoTagCalls())
 	}
 	if err := s.tagConversation(ctx, "qa-main", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.exitPolicy(ctx, "qa: the build passed", "qa-main", ""); got != (TrackPolicy{}) || len(f.infoTagAsked) != 1 {
-		t.Errorf("a general text from a conversation tagged finance = %+v (%d calls), want all off", got, len(f.infoTagAsked))
+	if got := s.exitPolicy(ctx, "qa: the build passed", "qa-main", ""); got != (TrackPolicy{}) || f.infoTagCalls() != 1 {
+		t.Errorf("a general text from a conversation tagged finance = %+v (%d calls), want all off", got, f.infoTagCalls())
 	}
 	if f.infoTagAsked[0].User != "qa: the build passed" {
 		t.Errorf("tagged %q", f.infoTagAsked[0].User)
@@ -46,11 +43,11 @@ func TestExitUse(t *testing.T) {
 	f.infoTag = `{"categories":["legal_id"]}`
 	f.mu.Unlock()
 	ix := proto.Interaction{SessionID: "qa-main", ContextView: []byte(`{"title":"Identity comparison","fallback":"Sample identity data","sections":[{"items":[{"type":"text","text":"qa: a placeholder passport number"}]}]}`)}
-	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 2 || !strings.Contains(f.infoTagAsked[1].User, "qa: a placeholder passport number") {
+	if !s.ixSensitive(ctx, ix) || f.infoTagCalls() != 2 || !strings.Contains(f.infoTagAsked[1].User, "qa: a placeholder passport number") {
 		t.Fatalf("visual evidence was not tagged as sensitive: %+v", f.infoTagAsked)
 	}
 	ix.Summary = strings.Repeat("x", infoTagTurnText)
-	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 2 {
+	if !s.ixSensitive(ctx, ix) || f.infoTagCalls() != 2 {
 		t.Fatal("a question whose evidence falls outside the tagging budget must not be broadcast")
 	}
 	if got := s.exitPolicy(ctx, "qa: the build passed", "qa-main", ""); got != (TrackPolicy{}) {
@@ -92,6 +89,64 @@ func TestExitUse(t *testing.T) {
 		t.Errorf("failed in sensitive-default space = %+v, want strict", got)
 	}
 }
+func TestInfoTagFailureCapUsesTrackFloor(t *testing.T) {
+	for _, sid := range []string{"qa-main", "qa-health-1"} {
+		s, f, st := infoUseService(t)
+		space, _ := s.conversationSpace(t.Context(), sid)
+		want, _ := s.trackFloor(t.Context(), space)
+		exit := infoTagExitTimeout
+		infoTagExitTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { infoTagExitTimeout = exit })
+		f.setSessions("qa-machine", proto.Session{SessionID: sid, Assistant: true, Status: proto.StatusIdle, Space: space})
+		lock := func(body func()) { f.mu.Lock(); body(); f.mu.Unlock() }
+		f.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Tag this turn."}, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Reply."}, proto.Item{ID: "d1", Role: "system", Kind: "turn_duration"})
+		lock(func() { f.infoTag, f.infoTagModelDelay = `{"categories":`, time.Second })
+		s.infoTagTurnEnded(t.Context(), sid)
+		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()), "%s: first failure settled", sid)
+		s.infoTagTurnEnded(t.Context(), sid) // duplicate close notification; transcript d1 remains the same logical turn
+		f.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Tag this turn."}, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Reply."}, proto.Item{ID: "tr1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1", Text: "late tool result"}, proto.Item{ID: "d1", Role: "system", Kind: "turn_duration"})
+		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()) && !s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()), "%s: duplicate close/late tool result created a second turn and reached the cap", sid)
+		s.infoTags.RecordSuccess(sid)
+		f.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Tag this turn."}, proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Reply."}, proto.Item{ID: "d1", Role: "system", Kind: "turn_duration"})
+		s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context())
+		f.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Next turn."}, proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText, Text: "Next reply."}, proto.Item{ID: "d2", Role: "system", Kind: "turn_duration"})
+		s.infoTagTurnEnded(t.Context(), sid) // answer-again reuses the user item, but has a new transcript turn end
+		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()) && s.infoTags.Failures(sid) == 2, "%s: second turn did not retain two failures", sid)
+		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagExitTimeout)(t.Context()) && s.infoTags.Failures(sid) == 2 && f.infoTagCalls() == 6, "%s: short deadline advanced the failure streak", sid)
+		p := map[string]any{}
+		s.putConversationCategories(t.Context(), "qa-machine", sid, p)
+		s.infoTagWaiting.Resolve(t.Context(), sid, 10*time.Second, func(context.Context) bool { return false }) // join the short flight without another model call
+		infoTagCheck(t, p["categories_unknown"] == true && p["categories"] == nil && s.infoTags.Failures(sid) == 2 && f.infoTagCalls() == 7 && len(st.rows[db.InfoCategoryConversation+"/"+sid]) == 0, "%s: short deadline payload=%v failures=%d", sid, p, s.infoTags.Failures(sid))
+		infoTagCheck(t, s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()) && f.infoTagCalls() == 8, "%s: third failure across two transcript turn ends did not settle", sid)
+		s.putConversationCategories(t.Context(), "qa-machine", sid, p)
+		got, ok := p["categories"].([]string)
+		infoTagCheck(t, p["categories_unknown"] == nil && ok && slices.Equal(got, want) && !s.infoTagWaiting.Has(sid) && f.infoTagCalls() == 8 && len(st.rows[db.InfoCategoryConversation+"/"+sid]) == 0, "%s: floor payload=%v", sid, p)
+		f.setItems(proto.Item{ID: "u3", Role: "user", Kind: proto.KindText, Text: "New content."}, proto.Item{ID: "a3", Role: "assistant", Kind: proto.KindText, Text: "New reply."}, proto.Item{ID: "d3", Role: "system", Kind: "turn_duration"})
+		s.infoTagTurnEnded(t.Context(), sid)
+		infoTagCheck(t, !s.infoTagLatest("qa-machine", sid, infoTagExitTimeout)(t.Context()) && s.infoTags.Failures(sid) == 3 && f.infoTagCalls() == 9, "%s: capped new content did not get a real short deadline attempt", sid)
+		f.setItems(proto.Item{ID: "u3", Role: "user", Kind: proto.KindText, Text: "New content."}, proto.Item{ID: "a3", Role: "assistant", Kind: proto.KindText, Text: "New reply."}, proto.Item{ID: "d3", Role: "system", Kind: "turn_duration"}, proto.Item{ID: "tr3", Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu3", Text: "after the native close"})
+		s.putConversationCategories(t.Context(), "qa-machine", sid, p)
+		infoTagCheck(t, p["categories_unknown"] == true && p["categories"] == nil && s.infoTagWaiting.Has(sid) && f.infoTagCalls() == 9, "%s: suppressed probe without a native close used the floor: %v", sid, p)
+		f.setItems(proto.Item{ID: "u3", Role: "user", Kind: proto.KindText, Text: "New content."}, proto.Item{ID: "a3", Role: "assistant", Kind: proto.KindText, Text: "New reply."}, proto.Item{ID: "d3", Role: "system", Kind: "turn_duration"})
+		infoTagCheck(t, s.infoTagLatest("qa-machine", sid, infoTagExitTimeout)(t.Context()) && f.infoTagCalls() == 9, "%s: repeated short send was not bounded", sid)
+		infoTagCheck(t, s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()) && f.infoTagCalls() == 10, "%s: short attempt consumed the full-length recovery", sid)
+		f.setItems(proto.Item{ID: "u4", Role: "user", Kind: proto.KindText, Text: "Final content."}, proto.Item{ID: "a4", Role: "assistant", Kind: proto.KindText, Text: "Final reply."}, proto.Item{ID: "d4", Role: "system", Kind: "turn_duration"})
+		s.infoTagTurnEnded(t.Context(), sid)
+		lock(func() { f.infoTagFails, f.infoTagModelDelay = true, 0 })
+		infoTagCheck(t, s.infoTagLatest("qa-machine", sid, infoTagExitTimeout)(t.Context()) && f.infoTagCalls() == 11, "%s: capped non-deadline short failure did not settle", sid)
+		infoTagCheck(t, s.infoTagLatest("qa-machine", sid, infoTagTurnTimeout)(t.Context()) && f.infoTagCalls() == 12, "%s: non-deadline short failure consumed the full-length recovery", sid)
+		lock(func() { f.infoTagFails, f.infoTag = false, `{"categories":["finance"]}` })
+		_, err := s.infoTag(t.Context(), "Final content.\n\nFinal reply.", s.infoTagFocus(t.Context(), space), infoTagTurnTimeout)
+		s.putConversationCategories(t.Context(), "qa-machine", sid, p)
+		infoTagCheck(t, err == nil && slices.Contains(p["categories"].([]string), categoryFinance) && !s.infoTagWaiting.Has(sid) && s.infoTags.Failures(sid) == 0 && f.infoTagCalls() == 13, "%s: cached success was not consumed: %v (%v)", sid, err, p)
+	}
+}
+func infoTagCheck(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
+}
 
 func TestQuestionBodyIsCoveredByChannelSensitivity(t *testing.T) {
 	ctx := context.Background()
@@ -102,18 +157,16 @@ func TestQuestionBodyIsCoveredByChannelSensitivity(t *testing.T) {
 	const body = "A sample identity number is part of the draft."
 	ix := proto.Interaction{Kind: proto.IxQuestion, SessionID: "qa-main",
 		Questions: []proto.Question{{Question: "Approve the draft?", Body: body}}}
-	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 1 || !strings.Contains(f.infoTagAsked[0].User, body) {
+	if !s.ixSensitive(ctx, ix) || f.infoTagCalls() != 1 || !strings.Contains(f.infoTagAsked[0].User, body) {
 		t.Fatalf("question body was not included in channel sensitivity tagging: %+v", f.infoTagAsked)
 	}
 	ix.Questions[0].Body = strings.Repeat("x", infoTagTurnText) + body
-	if !s.ixSensitive(ctx, ix) || len(f.infoTagAsked) != 1 {
+	if !s.ixSensitive(ctx, ix) || f.infoTagCalls() != 1 {
 		t.Fatal("a question whose body exceeds the tagging budget must not be broadcast")
 	}
 }
 
-// In the main space when info.tag uses a CLI launcher (route=cli), exitUse skips the 3-second
-// synchronous model.run call and returns the same fallback as on timeout, while non-main tracks
-// and direct-API routes keep synchronous exit tagging.
+// Main-space CLI exitUse skips the synchronous call and uses the timeout fallback; other tracks and direct APIs still tag synchronously.
 func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 	ctx := context.Background()
 	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
@@ -166,8 +219,7 @@ func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 	}
 }
 
-// A conversation as a whole (scenes 6 and 2) carries its accumulated categories: its track's floor and its tags; while
-// a turn of it waits to be tagged they are not known.
+// Conversation uses carry floor plus accumulated categories, but are unknown while a turn waits for tagging.
 func TestConversationUse(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := infoUseService(t)
@@ -195,10 +247,7 @@ func TestConversationUse(t *testing.T) {
 	}
 }
 
-// Outside the health space a text is judged by what it says (#13246): a notify_user from the main space whose words
-// are tagged sensitive reaches the lock screen as news without its words (a notice that names no space), and an
-// agent_send whose words are tagged sensitive is confirmed on the phone with a card that names no space; general words
-// go out as before.
+// Outside health, sensitive outbound text is redacted or phone-confirmed without naming a space; general text remains unchanged.
 func TestSensitiveTextOutsideHealth(t *testing.T) {
 	f := healthHub()
 	f.infoTagModel = true
@@ -236,8 +285,7 @@ func TestSensitiveTextOutsideHealth(t *testing.T) {
 	}
 }
 
-// Exercise the outbound classifier prompt and the approval decision through agent_send. The fake model supplies
-// categories, so this checks the prompt and gate together without relying on live model responses.
+// Exercise the outbound classifier prompt and approval together through fake agent_send responses.
 func TestAgentSendPrivacyClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -275,7 +323,7 @@ func TestAgentSendPrivacyClassification(t *testing.T) {
 				!private && (len(f.agentSent) != 1 || agentWords(f.agentSent[0]) != tc.text) {
 				t.Fatalf("agent_send = %q (error %v), sends = %v", out, isErr, f.agentSent)
 			}
-			if len(f.infoTagAsked) != 1 || f.infoTagAsked[0].User != tc.text {
+			if f.infoTagCalls() != 1 || f.infoTagAsked[0].User != tc.text {
 				t.Fatalf("outbound classifier calls = %+v", f.infoTagAsked)
 			}
 			jsonOnly := strings.TrimSpace(prompts.RenderJSONOnly(""))
@@ -284,8 +332,7 @@ func TestAgentSendPrivacyClassification(t *testing.T) {
 	}
 }
 
-// A connector call says where it comes from (#13246): the conversation's track ("main" for the main track), its
-// kind, and its categories as a whole; none for a conversation the manager cannot place.
+// Connector calls carry track, kind and whole-conversation categories; unplaced conversations carry none.
 func TestConnectorCallContext(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := infoUseService(t)
@@ -339,8 +386,7 @@ func TestTaggingTimeoutUsesSourceSpaceDefaultCategories(t *testing.T) {
 	}
 }
 
-// assistant.send carries conversation categories for PERSONA_CATEGORIES (#13246): general [], accumulated tags,
-// track floor + tags, and categories_unknown when a turn waits to be tagged or the store cannot be read.
+// assistant.send attests general, accumulated and track-floor categories, or categories_unknown for pending/unreadable/unplaced conversations.
 func TestPutConversationCategories(t *testing.T) {
 	ctx := context.Background()
 	s, f, st := infoUseService(t)
@@ -393,8 +439,7 @@ func TestPutConversationCategories(t *testing.T) {
 	}
 }
 
-// SendParams attaches manager-attested categories to session.send for assistant conversations (#13246) and strips any
-// client-supplied categories or categories_unknown fields.
+// SendParams uses manager-attested categories and strips client-supplied category fields.
 func TestSendParamsAttestsConversationCategories(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := infoUseService(t)
@@ -421,8 +466,8 @@ func TestSendParamsAttestsConversationCategories(t *testing.T) {
 	f.items, f.infoTag = []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "qa: an invoice"}, {Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "qa: noted"}}, `{"categories":["emotion"]}`
 	s.infoTagTurnEnded(ctx, "qa-main")
 	p, err = s.SendParams(ctx, SendParams{MachineID: "qa-machine", SessionID: "qa-main", Params: map[string]any{"text": "while waiting", "categories": []string{}}})
-	if err != nil || s.infoTagWaiting.Has("qa-main") || len(f.infoTagAsked) == 0 {
-		t.Fatalf("SendParams waiting: %v, still waiting %v, %d tag calls", err, s.infoTagWaiting.Has("qa-main"), len(f.infoTagAsked))
+	if err != nil || s.infoTagWaiting.Has("qa-main") || f.infoTagCalls() == 0 {
+		t.Fatalf("SendParams waiting: %v, still waiting %v, %d tag calls", err, s.infoTagWaiting.Has("qa-main"), f.infoTagCalls())
 	}
 	if cats, ok := p["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryEmotion, categoryFinance}) || p["categories_unknown"] != nil {
 		t.Fatalf("SendParams waiting categories: %#v", p)
@@ -441,9 +486,7 @@ func TestSendParamsAttestsConversationCategories(t *testing.T) {
 	}
 }
 
-// A turn's end starts its tagging at once (infoTagTurnStart): the owner's follow-up within the done delay finds the turn
-// tagged and asks the model nothing on its own path. A turn still shown as working is left waiting for the settle timer,
-// and a conversation that waits for nothing starts no run.
+// Turn end starts tagging for the follow-up; a working turn stays pending and a conversation without a wait starts no run.
 func TestInfoTagTurnStartTagsBeforeTheFollowUp(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := infoUseService(t)
@@ -457,22 +500,22 @@ func TestInfoTagTurnStartTagsBeforeTheFollowUp(t *testing.T) {
 
 	s.infoTagTurnStart(ctx, "qa-machine", "qa-main")
 	join("qa-main")
-	if len(f.infoTagAsked) != 0 {
-		t.Fatalf("a conversation waiting for nothing was tagged: %d calls", len(f.infoTagAsked))
+	if f.infoTagCalls() != 0 {
+		t.Fatalf("a conversation waiting for nothing was tagged: %d calls", f.infoTagCalls())
 	}
 
 	s.infoTagTurnEnded(ctx, "qa-main")
 	s.infoTagTurnStart(ctx, "qa-machine", "qa-main")
 	join("qa-main")
-	if s.infoTagWaiting.Has("qa-main") || len(f.infoTagAsked) != 1 {
-		t.Fatalf("turn end: still waiting %v, %d tag calls", s.infoTagWaiting.Has("qa-main"), len(f.infoTagAsked))
+	if s.infoTagWaiting.Has("qa-main") || f.infoTagCalls() != 1 {
+		t.Fatalf("turn end: still waiting %v, %d tag calls", s.infoTagWaiting.Has("qa-main"), f.infoTagCalls())
 	}
 	p, err := s.SendParams(ctx, SendParams{MachineID: "qa-machine", SessionID: "qa-main", Params: map[string]any{"text": "follow up"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.infoTagAsked) != 1 {
-		t.Fatalf("the follow-up asked the model again: %d tag calls", len(f.infoTagAsked))
+	if f.infoTagCalls() != 1 {
+		t.Fatalf("the follow-up asked the model again: %d tag calls", f.infoTagCalls())
 	}
 	if cats, ok := p["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryEmotion}) || p["categories_unknown"] != nil {
 		t.Fatalf("follow-up categories: %#v", p)
