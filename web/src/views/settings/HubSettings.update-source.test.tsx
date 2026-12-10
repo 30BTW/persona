@@ -77,7 +77,7 @@ describe("Settings › Hub update source", () => {
     await act(async () => finish({ ...offer, latest: { ...offer.latest!, commit: "c".repeat(40) } }));
     expect(host.textContent).toContain("cccccccccccc");
     current = { ...offer, state: "resolving" };
-    await act(async () => button("Update hub")!.click());
+    await act(async () => button("Update Persona server")!.click());
     expect(updateApi).toHaveBeenCalledWith("/hub/update", { method: "POST", json: { target: "latest" } });
     expect(host.textContent).toContain("Checking the latest version before updating");
     expect(host.querySelector('[aria-label="Update pipeline"]')).toBeNull();
@@ -107,7 +107,7 @@ describe("Settings › Hub update source", () => {
     expect(updateCard().textContent).toContain("Downgrades aren't supported to protect database and state compatibility.");
     expect(updateCard().textContent).toContain("Keep this source selected to update automatically or manually once a newer official release is published.");
     expect(updateCard().textContent).not.toContain("Up to date");
-    expect(button("Update hub")).toBeUndefined();
+    expect(button("Update Persona server")).toBeUndefined();
     expect(button("Check for updates")?.disabled).toBe(false);
   });
 
@@ -192,7 +192,7 @@ describe("Settings › Hub update source", () => {
     expect(card.textContent).toContain(`New version ${latest.version}`);
     expect(card.querySelector("time")?.getAttribute("datetime")).toBe(released);
     expect(card.textContent).toContain("Release notes");
-    expect(button("Update hub")?.disabled).toBe(false);
+    expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
   it("shows the stopped source callout in place of Up to date", async () => {
@@ -228,7 +228,7 @@ describe("Settings › Hub update source", () => {
         latest: undefined,
         last_check: undefined,
       },
-      expectedNextStep: "restart the hub to enable update checks",
+      expectedNextStep: "restart the Persona server to enable update checks",
     },
     {
       label: "bad_source",
@@ -251,7 +251,7 @@ describe("Settings › Hub update source", () => {
         latest: undefined,
         last_check: undefined,
       },
-      expectedNextStep: "Install an official release build on the hub machine",
+      expectedNextStep: "Install an official release build on the computer running the Persona server",
     },
   ])("shows structured cannot-update guidance and disables Check for $label", async ({ override, expectedNextStep }) => {
     await mount(status(override));

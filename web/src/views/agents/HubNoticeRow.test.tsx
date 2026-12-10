@@ -23,7 +23,7 @@ describe("the hub line", () => {
   it("has 更新 and × for a newer version", () => {
     const html = draw({ kind: "available", version: "v2", build: 2 });
     expect(ids(html)).toEqual(["hub-notice-update", "hub-notice-dismiss"]);
-    expect(html).toContain("hub 有新版本 v2");
+    expect(html).toContain("Persona 服务器有新版本 v2");
   });
   it("only closes a rollback or a new image", () => {
     expect(ids(draw({ kind: "rolled_back", why: "x", build: 2 }))).toEqual(["hub-notice-dismiss"]);

@@ -76,7 +76,7 @@ describe("Extension isolation", () => {
       act(() => root.render(<SandboxGroup s={blocked} id="rsshub" name="RSSHub" client={client} />));
       expect(host.querySelector("[data-sandbox-blocked] button")).toBeNull();
       const elsewhere = host.querySelector("[data-sandbox-admin-elsewhere]");
-      expect(elsewhere?.textContent).toContain("hub 所在的电脑");
+      expect(elsewhere?.textContent).toContain("Persona 服务器的电脑");
       expect(elsewhere?.textContent).toContain("扩展 › RSSHub › 网络与隔离");
       expect(host.textContent).toContain("rss.example.org:443");
     } finally {

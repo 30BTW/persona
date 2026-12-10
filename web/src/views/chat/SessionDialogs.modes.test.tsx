@@ -47,5 +47,5 @@ it("ends an unconfirmed model write with a reason without rolling back a change 
   await vi.advanceTimersByTimeAsync(1);
   expect(result).toBe(false);
   expect(getSession("m", "s")?.model).toBe("new-model");
-  expect(toast).toHaveBeenCalledWith("The hub didn't confirm the change within 95 seconds. It may have been applied; check the current settings before trying again.", "error");
+  expect(toast).toHaveBeenCalledWith("The Persona server didn't confirm the change within 95 seconds. It may have been applied; check the current settings before trying again.", "error");
 });

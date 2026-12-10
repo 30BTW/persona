@@ -108,7 +108,7 @@ describe("extension Automatic runs", () => {
     const section = host.querySelector('[data-disclosure-row="schedules"]');
     expect(section).toBeTruthy();
     expect(section?.querySelector("button")?.textContent).toContain("自动运行");
-    expect(text()).toContain("这些会在 hub 所在的机器上自动运行");
+    expect(text()).toContain("这些会在运行 Persona 服务器的电脑上自动运行");
 
     for (const view of views) expect(text(), `title ${view.id}`).toContain(view.title);
     // The server's rule words are drawn verbatim; the client never formats the rule.

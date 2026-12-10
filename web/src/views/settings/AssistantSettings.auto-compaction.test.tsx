@@ -131,7 +131,7 @@ it("uses Hub defaults when unset and leaves omitted legacy controls read-only", 
   expect(toggle("agy").getAttribute("aria-checked")).toBe("true");
   expect(toggle("agy").disabled && input("agy").disabled && input("agy", 1).disabled).toBe(true);
   expect(input("main").disabled).toBe(false);
-  expect(panel().textContent).toContain("Update your Hub");
+  expect(panel().textContent).toContain("Update your Persona server");
   expect(writes).toEqual([]);
 });
 
@@ -227,7 +227,7 @@ it("keeps the confirmed subset when an older Hub ignores the main-chat window", 
   await edit(input("release"), "25");
   await click(save());
   expect(status()).not.toBe("Saved");
-  expect(error()).toContain("The Hub did not confirm every change");
+  expect(error()).toContain("The Persona server did not confirm every change");
   expect(input("main").disabled).toBe(true);
   expect(input("main").valueAsNumber).toBe(400_000);
   expect(input("release").valueAsNumber).toBe(25);
@@ -265,7 +265,7 @@ it("guards against same-tick double-submit, malformed replies, and unmount while
   answer = () => json(null);
   await edit(input("main"), "500000");
   await click(save());
-  expect(error()).toContain("The Hub did not confirm every change");
+  expect(error()).toContain("The Persona server did not confirm every change");
   expect(input("main").disabled).toBe(false);
 
   // Unmounting while a PUT is in flight does not throw or warn on late settlement.

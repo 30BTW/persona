@@ -106,7 +106,7 @@ describe("the knowledge list's first paint", () => {
     expect(tablist()).not.toBeNull();
     expect(tablist()?.querySelector('a[href="/kb/people"]')).not.toBeNull();
     expect(filter()).not.toBeNull();
-    expect(host.textContent).toContain("无法连接 hub");
+    expect(host.textContent).toContain("无法连接 Persona 服务器");
     expect(host.textContent).not.toContain("暂无文档");
 
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "重试")!;
@@ -117,7 +117,7 @@ describe("the knowledge list's first paint", () => {
     await answer(requests[1], { items: [entry], tags: [] });
     expect(selectedTab()?.textContent).toBe("文档");
     expect(host.textContent).toContain(entry.name);
-    expect(host.textContent).not.toContain("无法连接 hub");
+    expect(host.textContent).not.toContain("无法连接 Persona 服务器");
   });
 
   it("allows search before the list arrives and resumes loading when search is cleared", async () => {

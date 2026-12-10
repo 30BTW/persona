@@ -336,7 +336,7 @@ describe("Devices sharing owner enrollment", () => {
     await act(async () => root.render(<Devices />));
     await flush();
 
-    expect(host.textContent).toContain("中心 hub");
+    expect(host.textContent).toContain("中心服务器");
     expect(host.textContent).toContain("允许分享");
     expect(findButton(host, "允许分享")).toBeUndefined();
   });

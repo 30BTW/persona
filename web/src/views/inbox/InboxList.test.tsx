@@ -145,7 +145,7 @@ describe("收件箱：首次加载失败", () => {
     await flush();
     const failed = host.querySelector("[data-inbox-failed]");
     expect(failed?.textContent).toContain("无法加载收件箱");
-    expect(failed?.textContent).toContain("无法连接 hub");
+    expect(failed?.textContent).toContain("无法连接 Persona 服务器");
     expect(host.textContent).not.toContain("已全部处理完毕");
     expect(host.querySelector("p.text-red")).toBeNull(); // the reason is in the empty state, not a red line over it
 
@@ -181,7 +181,7 @@ describe("收件箱：首次加载失败", () => {
     try {
       act(() => root.render(<InboxList />));
       await flush();
-      expect(host.querySelector("p.text-red")?.textContent).toContain("无法连接 hub");
+      expect(host.querySelector("p.text-red")?.textContent).toContain("无法连接 Persona 服务器");
       expect(host.querySelector("[data-inbox-failed]")).toBeNull();
       expect(host.textContent).toContain("改登录页");
       expect(host.textContent).not.toContain("已全部处理完毕");

@@ -170,7 +170,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     onGetUpdate = getStatus;
 
     await mount(status);
-    expect(host.textContent).toContain("This hub is too old to check and update its version here.");
+    expect(host.textContent).toContain("This Persona server is too old to check and update its version here.");
     expect(button("Check for updates")).toBeUndefined();
 
     if (trigger === "reconnect") {
@@ -184,22 +184,22 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     }
 
     expect(getStatus).toHaveBeenCalledTimes(2);
-    expect(host.textContent).not.toContain("This hub is too old to check and update its version here.");
+    expect(host.textContent).not.toContain("This Persona server is too old to check and update its version here.");
     expect(button("Check for updates")?.disabled).toBe(false);
-    expect(button("Update hub")?.disabled).toBe(false);
+    expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
   it("renders zero extra DOM for legacy Hubs without upgrade and for empty upgrade snapshots", async () => {
     await mount(baseStatus({ upgrade: undefined }));
     expect(updateCard().querySelector("[data-upgrade-status]")).toBeNull();
     expect(updateCard().querySelector("[data-upgrade-gate-reason]")).toBeNull();
-    expect(button("Update hub")?.disabled).toBe(false);
+    expect(button("Update Persona server")?.disabled).toBe(false);
     expect(button("Check for updates")?.disabled).toBe(false);
 
     await pushHubUpdate(baseStatus({ upgrade: { epoch: EPOCH, revision: 1, checks: [] } }), false);
     expect(updateCard().querySelector("[data-upgrade-status]")).toBeNull();
     expect(updateCard().querySelector("[data-upgrade-gate-reason]")).toBeNull();
-    expect(button("Update hub")?.disabled).toBe(false);
+    expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
   it("renders tiered blocking, warning, and info checks across all five categories and gates Update hub", async () => {
@@ -276,12 +276,12 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     expect(panel.textContent).toContain("Clients");
     expect(panel.textContent).toContain("API & MCP");
     expect(panel.textContent).toContain("Configuration");
-    expect(panel.textContent).toContain("Affected: Hub database, Assistant database");
+    expect(panel.textContent).toContain("Affected: Persona server database, Assistant database");
     expect(panel.textContent).toContain("Affected: Active clients, Offline clients");
-    expect(panel.textContent).toContain("Affected: Hub API, MCP tools");
+    expect(panel.textContent).toContain("Affected: Persona server API, MCP tools");
     expect(panel.textContent).toContain("Check backup storage, permissions, and free disk space before retrying.");
 
-    const updateBtn = button("Update hub")!;
+    const updateBtn = button("Update Persona server")!;
     expect(updateBtn.disabled).toBe(true);
     const gateReason = updateCard().querySelector("[data-upgrade-gate-reason]")!;
     expect(gateReason.textContent).toContain("Resolve 2 blocking issues above before updating.");
@@ -299,7 +299,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     onCheck = () => baseStatus({ upgrade: { epoch: EPOCH, revision: 2, candidate_id: CANDIDATE, checks: [] } });
     await act(async () => checkBtn.click());
     expect(updateCard().querySelector("[data-upgrade-status]")).toBeNull();
-    expect(button("Update hub")?.disabled).toBe(false);
+    expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
   it("keeps Update hub enabled when only warning and info checks are present", async () => {
@@ -317,7 +317,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
 
     expect(updateCard().querySelector("[data-upgrade-status]")).not.toBeNull();
     expect(updateCard().querySelector("[data-upgrade-gate-reason]")).toBeNull();
-    const updateBtn = button("Update hub")!;
+    const updateBtn = button("Update Persona server")!;
     expect(updateBtn.disabled).toBe(false);
 
     await act(async () => updateBtn.click());
@@ -409,11 +409,11 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     expect(recoveryAlert.getAttribute("role")).toBe("alert");
     expect(recoveryAlert.textContent).toContain("Automatic rollback is blocked");
     expect(recoveryAlert.textContent).toContain("Do not force a downgrade.");
-    expect(recoveryAlert.textContent).toContain("Inspect the local recovery checklist on the hub machine.");
-    expect(button("Update hub")?.disabled).toBe(true);
+    expect(recoveryAlert.textContent).toContain("Inspect the local recovery checklist on the computer running the Persona server.");
+    expect(button("Update Persona server")?.disabled).toBe(true);
     expect(button("Check for updates")?.disabled).toBe(false);
     expect(updateCard().querySelector("[data-upgrade-gate-reason]")?.textContent).toContain(
-      "Updating is disabled until recovery is completed on the hub machine.",
+      "Updating is disabled until recovery is completed on the computer running the Persona server.",
     );
   });
 
@@ -464,7 +464,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
         expect(updateCard().querySelector("[data-upgrade-status]")).not.toBeNull();
       }
       if (sample.name === "candidate checks" || sample.name === "recovery") {
-        expect(button("Update hub")?.disabled).toBe(true);
+        expect(button("Update Persona server")?.disabled).toBe(true);
         expect(button("Check for updates")?.disabled).toBe(false);
       }
     }
@@ -551,7 +551,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     expect(folderInput.value).toBe("/srv/private-backups");
     expect(updateCard().textContent).toContain("Authorized candidate release notes");
     expect(updateCard().querySelector('[data-upgrade-category="db"]')).not.toBeNull();
-    expect(button("Update hub")?.disabled).toBe(true);
+    expect(button("Update Persona server")?.disabled).toBe(true);
 
     // A newer push overtakes the in-flight GET refresh; when the stale GET resolves later it must not revert the UI.
     const staleResolve = resolveRefresh;

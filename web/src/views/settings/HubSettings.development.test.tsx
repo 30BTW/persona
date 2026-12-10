@@ -458,14 +458,14 @@ it("selects Web development with independent computers and shows each assistant�
   await act(async () => { source.value = "web-dev"; source.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(saved).toEqual([{ source: "web-dev" }]);
   expect(source.value).toBe("web-dev");
-  expect(host.textContent).toContain("Once the hub confirms that commit, independent assistants update when idle.");
+  expect(host.textContent).toContain("Once the Persona server confirms that commit, independent assistants update when idle.");
   expect(host.textContent).toContain("it restores its previous program");
   expect(host.textContent).toContain("the assistant needs Git and Go on its own computer to build the confirmed commit");
   expect(host.querySelector('[role="switch"][aria-label="Update computers automatically"]')?.getAttribute("aria-checked")).toBe("false");
 
   const rows = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-group="hub-nodes"] button')];
   expect(rows).toHaveLength(3);
-  expect(rows[0].textContent).toContain("Managed by Home · Package from hub");
+  expect(rows[0].textContent).toContain("Managed by Home · Package from the Persona server");
   expect(rows[0].textContent).toContain("desk-build");
   expect(rows[0].textContent).toContain("Transferring");
   expect(rows[1].textContent).toContain("Managed by Studio · Built locally by the assistant");
@@ -729,7 +729,7 @@ it("refreshes backups when an update finishes without a changed build or receipt
 it.each(["building", "backing_up", "applying_backup"])("keeps channel and duplicate actions disabled while %s", async state => {
   await mount(state);
   expect((host.querySelector("select") as HTMLSelectElement).disabled).toBe(true);
-  expect([...host.querySelectorAll("button")].some(button => button.textContent === "Update hub")).toBe(false);
+  expect([...host.querySelectorAll("button")].some(button => button.textContent === "Update Persona server")).toBe(false);
   expect(host.textContent).toContain(state === "building" ? "Building" : state === "backing_up" ? "Backing up" : "Preparing backup");
   if (state === "applying_backup") {
     const version = host.querySelector('select[aria-label="Update version"]') as HTMLSelectElement;
@@ -760,7 +760,7 @@ it("keeps the folder label, hint and full-width field together and the snapshot 
   expect(folder.value).toBe("");
   const quiesceHint = document.getElementById(retain.getAttribute("aria-describedby")!);
   expect(retainBlock.contains(quiesceHint)).toBe(true);
-  expect(quiesceHint?.textContent).toContain("The hub pauses its own writers");
+  expect(quiesceHint?.textContent).toContain("The Persona server pauses its own writers");
 
   const buttons = () => [...group.querySelectorAll("button")].map(button => button.textContent);
   const save = () => [...group.querySelectorAll("button")].find(button => button.textContent === "Save")!;
@@ -875,7 +875,7 @@ it("confirms cancellation, follows the backup receipt and permits another update
   history = [{ ...releaseHistory(1)[0], result: "cancelled" }];
   await pushUpdate({ state: "idle", can_cancel: false, cancelling: false });
   expect(historyGroup()?.textContent).toContain("Cancelled");
-  expect(button(host, "Update hub")!.disabled).toBe(false);
+  expect(button(host, "Update Persona server")!.disabled).toBe(false);
 });
 
 it("uses the hub cancellation permission through resolution and adoption", async () => {

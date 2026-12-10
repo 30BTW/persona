@@ -182,7 +182,7 @@ describe("the line under a card", () => {
     expect(line()!.querySelector("[data-rule-creates]")!.textContent).toBe("Always stores no rule and turns nothing on: it only puts this suggestion away for 30 days.");
     await press("Always");
     expect(result()!.textContent).toContain("No rule was stored and nothing was turned on.");
-    expect(result()!.textContent).toContain("the assistant's configuration file on the hub's computer (agents.delegate)");
+    expect(result()!.textContent).toContain("the assistant's configuration file on the computer running the Persona server (agents.delegate)");
     expect(result()!.querySelector("button")).toBeNull();
   });
 

@@ -197,7 +197,7 @@ try {
       const page = await ctx.newPage();
       await page.goto(`${base}/shell`);
       if (mode === "old") {
-        await page.getByText("Update the hub to use Terminal").waitFor();
+        await page.getByText("Update the Persona server to use Terminal").waitFor();
         assert.equal(await page.locator("[data-shell-bar], [data-shell-switcher]").count(), 0, "no computer to switch to");
         await shot(page, `${tag}-page`);
         await page.goto(`${base}/`);

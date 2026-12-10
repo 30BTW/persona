@@ -517,7 +517,7 @@ describe("Settings v2 System & Integrations pages", () => {
 
     expect(host.querySelector('[data-settings-v2-page="hub-recovery"]')).not.toBeNull();
     expect(host.querySelector("[data-recovery-page]")).not.toBeNull();
-    expect(host.querySelector("[data-settings-subpage-back]")?.textContent).toContain("Hub");
+    expect(host.querySelector("[data-settings-subpage-back]")?.textContent).toContain("Persona server");
 
     // Return to Hub overview.
     await act(async () => {
