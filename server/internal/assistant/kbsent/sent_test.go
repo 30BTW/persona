@@ -9,6 +9,11 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
+// kbMarkSent marks lines of chat, paired with no other, by rows.
+func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUser) {
+	newKBSentChat(chat, nil).mark(lines, rows)
+}
+
 func TestKBMarkSent(t *testing.T) {
 	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	chat := &kb.Chat{Source: "example", SourceID: "thread"}

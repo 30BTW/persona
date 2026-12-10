@@ -181,10 +181,13 @@ type InboxItem struct {
 	ReplyContextTruncated bool     `json:"reply_context_truncated,omitempty"`
 	// ReplyInstruction preserves an outstanding owner rewrite instruction even when merge resequences and trims the
 	// display chain. RejectedReplyDraft is the legacy last-rejected value; RejectedReplyDrafts retains every exact
-	// rejected on-demand text so rejecting a replacement cannot make an older card sendable. None is listed.
+	// rejected on-demand text so rejecting a replacement cannot make an older card sendable. HandedDrafts are the last
+	// drafts POST /draft handed the composer outside reply-policy scope since the item's last send (HandDraft, noteSent):
+	// the next "Send" of one, as it was or edited, is kept in the sent-as-user ledger as the model's (#28305). Not listed.
 	ReplyInstruction     *InboxChainEntry `json:"reply_instruction,omitempty"`
 	RejectedReplyDraft   string           `json:"rejected_reply_draft,omitempty"`
 	RejectedReplyDrafts  []string         `json:"rejected_reply_drafts,omitempty"`
+	HandedDrafts         []string         `json:"handed_drafts,omitempty"`
 	replyClassifySerial  uint64
 	receivedInCollection bool
 	// RuleOf is Last when a rule tier stands while later passes retry the model (inbox_triage.go, #8298).
@@ -297,6 +300,26 @@ func (it *InboxItem) shown() InboxItem {
 	return c
 }
 
+// sourceCopy is a copy of it whose source fields (Lark, Mail with its UIDs, Doc, Moment, Connector) are its own, for a
+// reply to read while collection rewrites them. Under b.mu.
+func (it *InboxItem) sourceCopy() InboxItem {
+	c := *it
+	c.Lark, c.Doc, c.Moment, c.Connector = ownCopy(it.Lark), ownCopy(it.Doc), ownCopy(it.Moment), ownCopy(it.Connector)
+	if c.Mail = ownCopy(it.Mail); c.Mail != nil {
+		c.Mail.UIDs = slices.Clone(it.Mail.UIDs)
+	}
+	return c
+}
+
+// ownCopy is a copy of *p of its own; nil for nil.
+func ownCopy[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	return &c
+}
+
 // listed is the item as the list shows it (no context).
 func (it *InboxItem) listed() InboxItem {
 	c := *it
@@ -322,7 +345,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.ReplyApproval = nil
 	c.ReplyPolicy = nil
 	c.ReplyContentSources, c.ReplyContextTruncated, c.MailBodyTruncated = nil, false, nil
-	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts = nil, "", nil
+	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts, c.HandedDrafts = nil, "", nil, nil
 	c.Status = it.status()
 	c.Now, c.TitleBy = it.nowKey(), ""
 	if it.DoneBy == "replied" && it.DoneAt != nil && it.hasChainEventAt(ChainSelfReplied, *it.DoneAt) {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -161,6 +162,8 @@ func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
 	}
 	row.LetThrough = mustJSON(through)
 	row.OriginKind = connectorwire.SentOriginAPI
+	// A gated call is a conversation's tool call, its arguments the model's; a connector's card cannot edit them.
+	row.Authored = proto.SentAuthoredModel
 	if trace != nil && trace.by.machine != "" {
 		row.NodeID = wireids.MachineID(trace.by.machine)
 	}
@@ -397,6 +400,10 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 	if err != nil {
 		return nil, &rpc.Error{Code: "invalid_params", Message: "sent.record: " + err.Error()}
 	}
+	authored, err := recordedAuthorship(p.Authored, p.ToneCard, p.ToneCardVersion)
+	if err != nil {
+		return nil, &rpc.Error{Code: "invalid_params", Message: "sent.record: " + err.Error()}
+	}
 	var st sentStore
 	if ps.h != nil {
 		st, _ = ps.h.store.(sentStore)
@@ -423,7 +430,10 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 	row := db.SentAsUser{At: time.Now(), Connector: p.Contribution, Action: sentRecordAction, Target: mustJSON(target),
 		Text: cutRunes(cleanText(*p.Text), connector.SentTextMost), Summary: cutRunes(strings.TrimSpace(summary), sentSummaryMost),
 		Origin: mustJSON(origin), LetThrough: mustJSON(through), MessageRef: proto.CleanMessageRef(p.MessageRef),
-		OriginKind: connectorwire.SentOriginAPI}
+		OriginKind: connectorwire.SentOriginAPI, Authored: authored, ToneCard: p.ToneCard}
+	if p.ToneCardVersion != nil {
+		row.ToneCardVersion = *p.ToneCardVersion
+	}
 	if v := shortValue(p.MachineID); v != "" {
 		row.NodeID = wireids.MachineID(v)
 	}
@@ -464,6 +474,25 @@ func recordedTarget(fields map[string]any) (map[string]any, string, error) {
 		brief = append(brief, name+" "+fmt.Sprint(v))
 	}
 	return target, strings.Join(brief, ", "), nil
+}
+
+// recordedAuthorship is who wrote a recorded send's text (#28305), the extension's word: model when it says nothing,
+// an error for a value outside the closed set; and an error for a tone card id the ledger cannot keep, or a version
+// that is not 1 to proto.ToneCardVersionMost or comes without its card.
+func recordedAuthorship(authored proto.SentAuthored, card proto.ToneCardID, version *proto.ToneCardVersion) (proto.SentAuthored, error) {
+	if authored == "" {
+		authored = proto.SentAuthoredModel
+	}
+	if !authored.Valid() {
+		return "", fmt.Errorf("authored: one of model, model_edited, owner, not %q", authored)
+	}
+	if card != "" && !card.Valid() {
+		return "", fmt.Errorf("tone_card: 1 to %d characters, no space at either end and no control, format or line-separator characters", proto.ToneCardIDMost)
+	}
+	if version != nil && (!version.Valid() || card == "") {
+		return "", fmt.Errorf("tone_card_version: an integer from 1 to %d, and only with tone_card", proto.ToneCardVersionMost)
+	}
+	return authored, nil
 }
 
 // RecordNodeSent answers a node's lark.sent (proto.MethodLarkSent, node/gateproxy.go): its gate proxy forwarded a write
@@ -563,6 +592,13 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 			row.EditReason = attestedEditReason
 		}
 	}
+	// Who wrote it (#28305): the conversation's model, model_edited when the card the owner allowed it on says the text
+	// was something else before (edited_from, the node's word like the rest of the row).
+	draft := ""
+	if p.LetThrough.Kind == proto.LarkThroughCard {
+		draft = cutRunes(cleanText(p.LetThrough.EditedFrom), connector.SentTextMost)
+	}
+	row.Authored = outboundvoice.AuthoredBy("", "", draft, row.Text)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := st.RecordSentAsUser(ctx, row); err != nil {

@@ -80,6 +80,11 @@ type SentRecordParams struct {
 	MachineID    string         `json:"machine_id,omitempty"`  // the computer it ran on, when it names one (the extension's word)
 	MessageRef   string         `json:"message_ref,omitempty"` // the sent message's id on the other side
 	Setting      string         `json:"setting,omitempty"`     // the extension's setting that let it send without asking
+	// Authored is who wrote the text, the extension's word ("": model); ToneCard the tone card it was composed with and
+	// ToneCardVersion its version, allowed only beside it (#28305; nil: not said, as a hub before the field ignores it).
+	Authored        proto.SentAuthored     `json:"authored,omitempty"`
+	ToneCard        proto.ToneCardID       `json:"tone_card,omitempty"`
+	ToneCardVersion *proto.ToneCardVersion `json:"tone_card_version,omitempty"`
 }
 
 // writtenText is the words a write puts out, as its arguments say them (proto.WrittenText, which the node's gate

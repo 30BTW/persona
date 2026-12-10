@@ -1028,6 +1028,7 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		Origin:     marshal(origin),
 		LetThrough: marshal(through),
 		OriginKind: connectorwire.SentOriginDesktop,
+		Authored:   proto.SentAuthoredOwner, // typed in the composer by the owner (#28305)
 	}
 	if strings.TrimSpace(auditText) != "" {
 		sentRow.Lang = voicelint.DetectLanguage(auditText)

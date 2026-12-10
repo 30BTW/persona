@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -44,17 +45,20 @@ func TestKBProviderMarkerPagination(t *testing.T) {
 	for n := 1; n <= 203; n++ {
 		line := kb.DayMessage{N: n, Text: "archived data", SentLedgerID: 41}
 		if n%2 == 0 {
-			line.SentBy = "assistant"
+			line.SentBy, line.Authored = "assistant", proto.SentAuthoredModel
+		}
+		if n == 202 {
+			line.Authored, line.ToneCard, line.ToneCardVersion = proto.SentAuthoredModelEdited, "warm-brief", 3
 		}
 		rows = append(rows, line)
 	}
 	first := kbMarkerPage(rows, 0)
-	if len(first.Markers) != 100 || first.NextAfter != 200 || first.Markers[0].N != 2 || first.Markers[99].N != 200 {
+	if len(first.Markers) != 100 || first.NextAfter != 200 || first.Markers[0].N != 2 || first.Markers[99].N != 200 || first.Markers[0].Authored != "model" {
 		t.Fatalf("first page %+v", first)
 	}
 	last := kbMarkerPage(rows, first.NextAfter)
 	got, err := json.Marshal(last)
-	if err != nil || string(got) != `{"markers":[{"n":202,"sent_by":"assistant"}]}` {
+	if err != nil || string(got) != `{"markers":[{"n":202,"sent_by":"assistant","authored":"model_edited","tone_card":"warm-brief","tone_card_version":3}]}` {
 		t.Fatalf("last page %s (%v)", got, err)
 	}
 	exact := kbMarkerPage(rows[:201], 0)

@@ -10,7 +10,8 @@ import (
 )
 
 // The ledger of what was written as the user (docs/extensions/connectors.md "Sent as the user"), as the manager's
-// store keeps it (internal/db, migrations/0420_sent_as_user.sql and 20261209154643_sent_as_user_voice_gate.sql).
+// store keeps it (internal/db, migrations/0420_sent_as_user.sql, 20261209154643_sent_as_user_voice_gate.sql and
+// 20261210045601_sent_as_user_authored.sql).
 
 // SentVoicePipelineVersion tags rows produced under the deterministic outbound voice gate.
 const SentVoicePipelineVersion = "e4.1"
@@ -107,6 +108,12 @@ type SentAsUser struct {
 	PipelineVersion string                    `json:"pipeline_version,omitempty"`
 	LintHits        *proto.VoiceLintReport    `json:"lint_hits,omitempty"`
 	EditReason      proto.VoiceLintEditReason `json:"edit_reason,omitempty"`
+	// Authored is who wrote the text, ToneCard the tone card the composing path used and ToneCardVersion that card's
+	// version (#28305); all empty on a row written before they existed, ToneCard also when no card was used, and
+	// ToneCardVersion also when the version was not known.
+	Authored        proto.SentAuthored    `json:"authored,omitempty"`
+	ToneCard        proto.ToneCardID      `json:"tone_card,omitempty"`
+	ToneCardVersion proto.ToneCardVersion `json:"tone_card_version,omitempty"`
 }
 
 // NodeSentContext carries manager-attested provenance and voice-gate metadata from the assistant

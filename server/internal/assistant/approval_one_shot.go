@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	outboundApprovalCompositeOneShot = "composite_one_shot"
+	outboundApprovalCompositeOneShot = outboundvoice.KindCompositeOneShot
 	compositeOneShotTTL              = 30 * time.Minute
 	compositeOneShotMaxGrants        = 256
 )

@@ -626,36 +626,26 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		return false, errInboxItemDone
 	}
 	excluded := inboxVisibilityWithMembersExcludedLocked(b, live, inboxCfg.Visibility)
-	liveCopy := *live
-	if live.Lark != nil {
-		l := *live.Lark
-		liveCopy.Lark = &l
-	}
-	if live.Connector != nil {
-		k := *live.Connector
-		liveCopy.Connector = &k
-	}
-	if live.Mail != nil {
-		m := *live.Mail
-		liveCopy.Mail = &m
-	}
-	if live.Doc != nil {
-		d := *live.Doc
-		liveCopy.Doc = &d
-	}
-	if live.Moment != nil {
-		m := *live.Moment
-		liveCopy.Moment = &m
-	}
-	var machine, session string
+	liveCopy := live.sourceCopy()
+	var machine, session, draft, handed string // draft: the model's text the owner saw, against which the sent text tells an edit; handed: a draft the reply box was handed (#28305)
 	var lintReport *proto.VoiceLintReport
 	if live.Agent != nil {
 		machine, session = live.Agent.MachineID, live.Agent.SessionID
 	}
-	if sel.surface == inboxSurfaceSuggestion {
+	switch sent, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft); sel.surface {
+	case inboxSurfaceSuggestion, inboxSurfaceHandoff: // a handoff card's is its conversation's suggestion
 		if g := currentSuggestion(live); g != nil {
-			lintReport = outboundvoice.TelemetryLintReport(g.TelemetryLintReport, g.LintReport)
+			lintReport, draft = outboundvoice.TelemetryLintReport(g.TelemetryLintReport, g.LintReport), g.Text
 		}
+	case inboxSurfaceTaskDraft:
+		draft = sent.Text() // the message card's (sentDraft)
+	case inboxSurfaceReply: // a confirmed suggestion names its draft; else only enough shared text says one was used
+		if a, _ := ctx.Value(suggestionReplyOnly{}).(*InboxSuggestionAttempt); a != nil && a.Proposal != nil {
+			handed = a.Proposal.Text
+		} else {
+			handed = outboundvoice.MadeFrom(replyModelDrafts(live), r.text).Text()
+		}
+		draft = handed
 	}
 	repeated := !suggestionSendOnly(ctx) && r.once.repeated(live, r.sendID)
 	b.mu.Unlock()
@@ -733,6 +723,8 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		Thread:         spec.thread,
 		SelectedSender: string(chosen.Key),
 		LintReport:     lintReport,
+		EditedFrom:     outboundvoice.EditedDraft(draft, r.text),
+		Draft:          outboundvoice.HandedDraftSent(handed, r.text, auditText),
 	}
 
 	sendReplyTo := spec.replyTo

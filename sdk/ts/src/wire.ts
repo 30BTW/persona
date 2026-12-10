@@ -7160,6 +7160,25 @@ export interface ConnectorSentRecordParams {
    * The extension's setting (config key) that let it send without asking, when there is one; cut to 200 characters.
    */
   setting?: string;
+  /**
+   * Who wrote the text (#28305): model (a model wrote it and it went out as written), model_edited (the owner changed
+   * the model's text before it went out) or owner (the owner typed it). Without it the hub records model. The
+   * extension's own word, which the hub cannot check; a value outside the list is invalid_params.
+   */
+  authored?: string;
+  /**
+   * The id of the tone (style) card the text was composed with, when one was (#28305): a tone card's id as
+   * style.current gives it (StyleCardID), or the extension's own, as long at most. Opaque to the hub; one it cannot
+   * keep (empty, longer than 64 characters, space at either end, control, format or line-separator characters such as
+   * a bidi override) is invalid_params.
+   */
+  tone_card?: string;
+  /**
+   * The version of that tone card, when the extension knows it (#28305), as style.current numbers a card's versions:
+   * tone cards change, so the id alone does not say which wording was used. Only with tone_card; one below 1, above
+   * 9007199254740991 or without tone_card is invalid_params. A hub from before the field ignores it.
+   */
+  tone_card_version?: number;
 }
 
 export interface ConnectorGhToken {
@@ -7502,6 +7521,15 @@ export interface KBSentMarker {
   n: number;
   sent_by: string;
   recalled_at?: string;
+  /**
+   * Who wrote the marked line (#28305): model (it went out as the model wrote it) or model_edited (the owner changed
+   * the model's text before it went out).
+   */
+  authored?: string;
+  /** The tone card the marked line was written with, when its ledger row names one. */
+  tone_card?: string;
+  /** That tone card's version, when its ledger row knows it. */
+  tone_card_version?: number;
 }
 
 export interface KBSentMarkersResult {
@@ -8012,12 +8040,25 @@ export interface KBDayMessage {
   /** The message's first line in the day's file, from 1. */
   n: number;
   text: string;
-  /** Present only for a unique match in the sent-as-user ledger, with sent.read. */
+  /**
+   * Present only for a unique match in the sent-as-user ledger of a message a model wrote and Persona sent from the
+   * owner's account, with sent.read. A line the owner typed through Persona is not marked.
+   */
   sent_by?: string;
   /** The matching ledger row. */
   sent_ledger_id?: number;
   /** When this matched send was recalled; the archive may still contain its text. */
   recalled_at?: string;
+  /**
+   * Who wrote a marked line (#28305): model (it went out as the model wrote it) or model_edited (the owner changed
+   * the model's text before it went out). For a ledger row written before the field existed it is derived from how
+   * the row was let through.
+   */
+  authored?: string;
+  /** The tone card a marked line was written with, when its ledger row names one. */
+  tone_card?: string;
+  /** That tone card's version, when its ledger row knows it. */
+  tone_card_version?: number;
 }
 
 /**

@@ -50,6 +50,7 @@ var listedDrops = map[string]string{
 	"reply_instruction":       "#11901: durable owner rewrite provenance, not another client-visible chain entry",
 	"rejected_reply_draft":    "#11901: rejected on-demand exact-text provenance, not a client draft",
 	"rejected_reply_drafts":   "#11901: every rejected on-demand exact text, not client drafts",
+	"handed_drafts":           "#28305: the drafts POST /draft handed the composer, for the sent-as-user ledger",
 	"title_by":                "who wrote the title (inbox_follow.go): kept, not listed",
 	"pre_merge_title":         "kept so that Undo of a merge puts the title back (inbox_merge_title.go)",
 	"pre_merge_title_by":      "kept for Undo of a merge",

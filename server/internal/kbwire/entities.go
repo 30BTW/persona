@@ -5,15 +5,23 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// DayMessage is one message of a day page.
+// DayMessage is one message of a day page. The sent fields are set only on a line a model wrote and Persona sent from
+// the owner's account (docs/extensions/extensions.md "Messages sent as the user"): Authored says whether the owner
+// edited the model's text (model or model_edited), ToneCard names the tone card it was written with, if any, and
+// ToneCardVersion that card's version, when the row knows it.
 type DayMessage struct {
-	SentBy       string     `json:"sent_by,omitempty"`
-	SentLedgerID int64      `json:"sent_ledger_id,omitempty"`
-	RecalledAt   *time.Time `json:"recalled_at,omitempty"`
-	N            int        `json:"n"`
-	Text         string     `json:"text"`
+	SentBy          string                `json:"sent_by,omitempty"`
+	SentLedgerID    int64                 `json:"sent_ledger_id,omitempty"`
+	RecalledAt      *time.Time            `json:"recalled_at,omitempty"`
+	Authored        proto.SentAuthored    `json:"authored,omitempty"`
+	ToneCard        proto.ToneCardID      `json:"tone_card,omitempty"`
+	ToneCardVersion proto.ToneCardVersion `json:"tone_card_version,omitempty"`
+	N               int                   `json:"n"`
+	Text            string                `json:"text"`
 }
 
 // Detail is everything about one entity: its metadata, compressed context, a project's timeline, a chat's latest text.

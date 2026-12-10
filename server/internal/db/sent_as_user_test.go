@@ -610,6 +610,81 @@ func TestSentAsUserVoiceGateColumnsRoundTripAndLegacyNulls(t *testing.T) {
 	}
 }
 
+// Who wrote a row's text and the tone card it used (#28305) are kept and read back by every reader; an older row and
+// a row that names neither keep them NULL. The Go writer refuses a value the ledger cannot keep; Postgres takes any,
+// as the columns carry no CHECK for N-1 compatibility.
+func TestSentAsUserAuthoredAndToneCard(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var legacyID int64
+	if err := d.pool.QueryRow(ctx, `INSERT INTO sent_as_user (at, connector, action, text)
+		VALUES ($1, 'larkcli', 'message_send', 'written before the columns') RETURNING id`, at).Scan(&legacyID); err != nil {
+		t.Fatal(err)
+	}
+	modelID, err := d.RecordSentAsUser(ctx, SentAsUser{At: at.Add(time.Minute), Connector: "larkcli", Action: "message_send",
+		Text: "See you at three.", Authored: proto.SentAuthoredModelEdited, ToneCard: "tc_0123456789abcdef", ToneCardVersion: proto.ToneCardVersionMost}) // a core card's id, the highest version
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerID, err := d.RecordSentAsUser(ctx, SentAsUser{At: at.Add(2 * time.Minute), Connector: "larkcli", Action: "message_send",
+		Text: "Typed by hand.", Authored: proto.SentAuthoredOwner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, rows []SentAsUser) {
+		t.Helper()
+		want := map[int64][3]string{legacyID: {"", "", "0"}, modelID: {"model_edited", "tc_0123456789abcdef", "9007199254740991"}, ownerID: {"owner", "", "0"}}
+		if len(rows) != len(want) {
+			t.Fatalf("%s: %d rows, want %d", label, len(rows), len(want))
+		}
+		for _, r := range rows {
+			if w := want[r.ID]; string(r.Authored) != w[0] || string(r.ToneCard) != w[1] || fmt.Sprint(r.ToneCardVersion) != w[2] {
+				t.Errorf("%s: row %d authored %q tone card %q v%d, want %q", label, r.ID, r.Authored, r.ToneCard, r.ToneCardVersion, w)
+			}
+		}
+	}
+	listed, _, err := d.SentAsUsers(ctx, 0, 10, "larkcli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("SentAsUsers", listed)
+	archived, err := d.SentAsUsersForArchive(ctx, "larkcli", at.Add(-time.Minute), at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("SentAsUsersForArchive", archived)
+	if one, ok, err := d.SentAsUserByID(ctx, modelID); err != nil || !ok || one.Authored != proto.SentAuthoredModelEdited || one.ToneCard != "tc_0123456789abcdef" {
+		t.Fatalf("SentAsUserByID: %+v ok=%v err=%v", one, ok, err)
+	}
+	var null bool
+	if err := d.pool.QueryRow(ctx, `SELECT tone_card IS NULL FROM sent_as_user WHERE id = $1`, ownerID).Scan(&null); err != nil || !null {
+		t.Fatalf("an unset tone card is NULL: %v %v", null, err)
+	}
+	for name, bad := range map[string]SentAsUser{
+		"authored":                {Connector: "larkcli", Action: "send", Authored: proto.SentAuthored("assistant")},
+		"tone_card":               {Connector: "larkcli", Action: "send", ToneCard: proto.ToneCardID(" padded")},
+		"long_card":               {Connector: "larkcli", Action: "send", ToneCard: proto.ToneCardID(strings.Repeat("x", proto.ToneCardIDMost+1))},
+		"version without a card":  {Connector: "larkcli", Action: "send", ToneCardVersion: 2},
+		"version below 1":         {Connector: "larkcli", Action: "send", ToneCard: "warm-brief", ToneCardVersion: -1},
+		"version above the bound": {Connector: "larkcli", Action: "send", ToneCard: "warm-brief", ToneCardVersion: proto.ToneCardVersionMost + 1},
+	} {
+		if _, err := d.RecordSentAsUser(ctx, bad); err == nil {
+			t.Errorf("RecordSentAsUser accepted an invalid %s", name)
+		}
+	}
+	// The columns carry no CHECK (the N-1 gap rules): a row an older or foreign writer left outside the closed set reads
+	// back as it is, and its authorship is not the model's to this side (outboundvoice.LedgerAuthored).
+	var foreign int64
+	if err := d.pool.QueryRow(ctx, `INSERT INTO sent_as_user (connector, action, authored, tone_card_version)
+		VALUES ('larkcli', 'send', 'assistant', 2) RETURNING id`).Scan(&foreign); err != nil {
+		t.Fatalf("a column refused a value only the writer holds: %v", err)
+	}
+	if one, ok, err := d.SentAsUserByID(ctx, foreign); err != nil || !ok || one.Authored != "assistant" || one.Authored.ByModel() || one.ToneCardVersion != 2 {
+		t.Fatalf("a foreign row: %+v ok=%v err=%v", one, ok, err)
+	}
+}
+
 func TestNullableLintHitsSanitizesNULAndInvalidUTF8(t *testing.T) {
 	in := &proto.VoiceLintReport{
 		Lang: proto.VoiceLintLang("z\x00h\xff"),

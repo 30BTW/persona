@@ -65,7 +65,8 @@ type fakeInbox struct {
 	mail    *fakeMail
 	changed []assistantwire.InboxChanged
 	kicks   int
-	asked   []AppCall // the inbox methods asked, in order
+	asked   []AppCall                       // the inbox methods asked, in order
+	drafts  []*assistantwire.InboxDraftSent // the model's drafts the replies (inbox.reply) carried, nil for none (#28305)
 	// sent are the send ids of the replies that went out (inbox.reply, inbox.reply_mail): the same one again is
 	// answered already, as the hub does; inDoubt makes the next reply's answer cut off after it went out.
 	sent    map[string]bool
@@ -326,12 +327,16 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 		})
 	case assistantwire.InboxReply:
 		var a struct {
-			Source         string               `json:"source"`
-			Reply          connector.InboxReply `json:"reply"`
-			SendID         string               `json:"send_id"`
-			SenderIdentity string               `json:"sender_identity"`
+			Source         string                        `json:"source"`
+			Reply          connector.InboxReply          `json:"reply"`
+			SendID         string                        `json:"send_id"`
+			SenderIdentity string                        `json:"sender_identity"`
+			Draft          *assistantwire.InboxDraftSent `json:"draft"`
 		}
 		_ = json.Unmarshal(p.Params, &a)
+		in.mu.Lock()
+		in.drafts = append(in.drafts, a.Draft)
+		in.mu.Unlock()
 		inb, ok := connector.As[connector.Inbox](in.conn(a.Source))
 		if !ok {
 			return nil, true, errors.New("this item cannot be replied to")

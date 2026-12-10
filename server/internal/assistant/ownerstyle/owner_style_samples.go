@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
 	"github.com/nwverse/persona/server/internal/assistant/outboundscan"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -290,18 +291,11 @@ func (c *Component) ownerStyleWindowDays() (windowDays, ledgerKeepDays int, ok b
 	return windowDays, ledgerKeepDays, true
 }
 
-func IsLarkFamilySource(s string) bool {
-	switch strings.TrimSpace(s) {
-	case "lark", "larkcli", "larksync":
-		return true
-	default:
-		return false
-	}
-}
+// IsLarkFamilySource says whether s is one of Lark's connector ids (larkfamily, shared with the knowledge base's
+// sent marks).
+func IsLarkFamilySource(s string) bool { return larkfamily.IsSource(s) }
 
-func ownerStyleLarkConnectors() []string {
-	return []string{"lark", "larkcli", "larksync"}
-}
+func ownerStyleLarkConnectors() []string { return larkfamily.Connectors() }
 
 func ResolveChats(e *kb.Engine, target Target) ([]*kb.Chat, bool) {
 	seen := map[string]bool{}
@@ -902,11 +896,8 @@ func ownerStyleRowTargets(row db.SentAsUser) []string {
 				out = append(out, accountID+"-"+lower)
 			}
 		}
-		if stripped := outboundvoice.MessageTarget(value); stripped != "" {
-			out = append(out, stripped)
-		}
-		if feed, ok := outboundvoice.LarkChatFeed(value); ok {
-			out = append(out, feed)
+		if chat := larkfamily.Chat(value); chat != "" {
+			out = append(out, chat)
 		}
 	}
 	for _, key := range []string{"chat", "thread", "channel", "conversation", "recipient", "to", "cc", "bcc", "ref"} {
@@ -996,14 +987,12 @@ func ownerStyleSameRefNamespace(chatConn, rowConn, archiveRef, rowRef string) bo
 	if IsLarkFamilySource(chatConn) && IsLarkFamilySource(rowConn) {
 		// Within Lark, only treat two non-empty refs as the same ID namespace when both are
 		// open-platform om_* IDs or both are non-om_ gateway IDs.
-		return strings.HasPrefix(archiveRef, "om_") == strings.HasPrefix(rowRef, "om_")
+		return larkfamily.SameRefSpace(archiveRef, rowRef)
 	}
 	return chatConn == rowConn
 }
 
-func isLarkOpenPlatformID(id string) bool {
-	return strings.HasPrefix(id, "oc_") || strings.HasPrefix(id, "ou_") || strings.HasPrefix(id, "on_")
-}
+func isLarkOpenPlatformID(id string) bool { return larkfamily.IsOpenPlatformID(id) }
 
 func ownerStyleCrossLarkFormatMismatch(chat *kb.Chat, row db.SentAsUser) bool {
 	chatIsOpen := isLarkOpenPlatformID(chat.SourceID)
@@ -1014,11 +1003,8 @@ func ownerStyleCrossLarkFormatMismatch(chat *kb.Chat, row db.SentAsUser) bool {
 	sawAny := false
 	for _, t := range targets {
 		norm := t
-		if s := outboundvoice.MessageTarget(norm); s != "" {
-			norm = s
-		}
-		if f, ok := outboundvoice.LarkChatFeed(norm); ok {
-			norm = f
+		if chat := larkfamily.Chat(norm); chat != "" {
+			norm = chat
 		}
 		if norm == "" {
 			continue

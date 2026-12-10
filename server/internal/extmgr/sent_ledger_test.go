@@ -371,8 +371,12 @@ func TestSentLedgerRoute(t *testing.T) {
 		if i%2 == 1 {
 			c = "example"
 		}
-		if _, err := st.RecordSentAsUser(context.Background(), db.SentAsUser{Connector: c, Action: c + "_x", Text: fmt.Sprint("row ", i),
-			Target: json.RawMessage(`{}`), Origin: json.RawMessage(`{}`), LetThrough: json.RawMessage(`{"kind":"rule"}`)}); err != nil {
+		row := db.SentAsUser{Connector: c, Action: c + "_x", Text: fmt.Sprint("row ", i),
+			Target: json.RawMessage(`{}`), Origin: json.RawMessage(`{}`), LetThrough: json.RawMessage(`{"kind":"rule"}`)}
+		if i == 4 { // who wrote it and its tone card, with the card's version (#28305)
+			row.Authored, row.ToneCard, row.ToneCardVersion = proto.SentAuthoredModel, "warm-brief", 6
+		}
+		if _, err := st.RecordSentAsUser(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -397,6 +401,11 @@ func TestSentLedgerRoute(t *testing.T) {
 	}
 	if code, texts, next := read("/api/v1/connectors/sent"); code != 200 || fmt.Sprint(texts) != "[row 4 row 3 row 2 row 1 row 0]" || next != nil {
 		t.Fatalf("all: %d %v next %v", code, texts, next)
+	}
+	if _, out := call(t, mux, "GET", "/api/v1/connectors/sent?limit=1", h.cfg.Token, ""); fmt.Sprint(out["items"]) == "" ||
+		!strings.Contains(fmt.Sprint(out["items"]), "authored:model") || !strings.Contains(fmt.Sprint(out["items"]), "tone_card:warm-brief") ||
+		!strings.Contains(fmt.Sprint(out["items"]), "tone_card_version:6") {
+		t.Fatalf("the newest row's authorship: %v", out["items"])
 	}
 	code, texts, next := read("/api/v1/connectors/sent?limit=2")
 	if code != 200 || fmt.Sprint(texts) != "[row 4 row 3]" || next != float64(4) {

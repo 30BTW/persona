@@ -19,6 +19,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// lastAudit is the last sent-as-user row the store kept, with its let_through.
+func (st *outboundMemoryStore) lastAudit() (db.SentAsUser, map[string]string) {
+	st.auditMu.Lock()
+	defer st.auditMu.Unlock()
+	var lt map[string]string
+	_ = json.Unmarshal(st.audit[len(st.audit)-1].LetThrough, &lt)
+	return st.audit[len(st.audit)-1], lt
+}
+
 func inboxCallWithRole(t *testing.T, h http.Handler, method, path, body, role string) (int, map[string]any) {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -383,13 +392,9 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 			sent[1].OptionKey != "user" || sent[1].ReplyTo != "" || sent[1].Text != `Hi <at user_id="ou_alice_1">Alice</at> and @Bob` {
 			t.Fatalf("switched suggestion reqs = %+v", sent)
 		}
-		st.auditMu.Lock()
-		lastRow := st.audit[len(st.audit)-1]
-		st.auditMu.Unlock()
-		var lt map[string]string
-		_ = json.Unmarshal(lastRow.LetThrough, &lt)
+		lastRow, lt := st.lastAudit()
 		if lastRow.Connector != "larkcli" || lastRow.Action != "message_send" || lastRow.MessageRef != "om_example_user_1" ||
-			lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceSuggestion || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" {
+			lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceSuggestion || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" || lastRow.Authored != "model" {
 			t.Fatalf("suggestion SentAsUser row = %+v let_through=%v", lastRow, lt)
 		}
 	})
@@ -409,9 +414,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 			got.Text != "Plugin mention @Alice and @Bob" || len(got.Mentions) != 2 {
 			t.Fatalf("plugin suggestion req = %+v", got)
 		}
-		st.auditMu.Lock()
-		lastRow := st.audit[len(st.audit)-1]
-		st.auditMu.Unlock()
+		lastRow, _ := st.lastAudit()
 		var target map[string]string
 		_ = json.Unmarshal(lastRow.Target, &target)
 		if lastRow.Connector != "lark" || lastRow.Action != "outbound_send" || lastRow.MessageRef != "700888999" ||
@@ -462,9 +465,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:adv/suggestion", `{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`); code != http.StatusOK {
 			t.Fatalf("advisory suggestion confirm = %d %v", code, out)
 		}
-		st.auditMu.Lock()
-		lastRow := st.audit[len(st.audit)-1]
-		st.auditMu.Unlock()
+		lastRow, _ := st.lastAudit()
 		if lastRow.LintHits == nil || len(lastRow.LintHits.HardBlocks) == 0 || lastRow.LintHits.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
 			t.Fatalf("advisory suggestion SentAsUser.LintHits must keep raw hard_blocks: %+v", lastRow.LintHits)
 		}
@@ -481,7 +482,7 @@ func TestInboxReplySelectedSenderDispatchAndLegacyCompat(t *testing.T) {
 
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items["lark:r1"] = &InboxItem{
-		ID: "lark:r1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
+		ID: "lark:r1", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now, HandedDrafts: []string{"Can we move the call to Friday?"},
 		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 	}
 	h.Service.inbox.items["mail:r1"] = &InboxItem{
@@ -528,13 +529,9 @@ func TestInboxReplySelectedSenderDispatchAndLegacyCompat(t *testing.T) {
 		if len(sent) != 1 || sent[0].Target != "oc_example_group" || sent[0].OptionKey != "user" || sent[0].ReplyTo != "" {
 			t.Fatalf("reply outbound req = %+v", sent)
 		}
-		st.auditMu.Lock()
-		lastRow := st.audit[len(st.audit)-1]
-		st.auditMu.Unlock()
-		var lt map[string]string
-		_ = json.Unmarshal(lastRow.LetThrough, &lt)
-		if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceReply || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" {
-			t.Fatalf("reply SentAsUser let_through = %v", lt)
+		lastRow, lt := st.lastAudit()
+		if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceReply || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" || lastRow.Authored != "owner" {
+			t.Fatalf("reply SentAsUser let_through = %v, authored %q", lt, lastRow.Authored)
 		}
 	})
 
@@ -583,7 +580,7 @@ func TestInboxHandoffCardSelectedSender(t *testing.T) {
 
 	// Valid selected_sender dispatches via InboxOutboundSend, records handoff_card surface, closes item, notifies m1.
 	code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/"+it.ID+"/suggestion",
-		`{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`)
+		`{"version":1,"action":"confirm","text":"Quote will arrive Friday morning.","selected_sender":"larkcli:user"}`)
 	if code != http.StatusOK || out["done_by"] != "replied" {
 		t.Fatalf("handoff confirm with selected_sender = %d %v", code, out)
 	}
@@ -591,15 +588,12 @@ func TestInboxHandoffCardSelectedSender(t *testing.T) {
 	if len(sent) != 1 || sent[0].Target != "oc_example_group" || sent[0].OptionKey != "user" {
 		t.Fatalf("handoff outbound req = %+v", sent)
 	}
-	st.auditMu.Lock()
-	lastRow := st.audit[len(st.audit)-1]
-	st.auditMu.Unlock()
-	var lt map[string]string
-	_ = json.Unmarshal(lastRow.LetThrough, &lt)
-	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceHandoff || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" {
-		t.Fatalf("handoff SentAsUser let_through = %v", lt)
+	lastRow, lt := st.lastAudit()
+	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceHandoff || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" ||
+		lastRow.Authored != "model_edited" { // the suggestion, edited (#28305)
+		t.Fatalf("handoff SentAsUser let_through = %v, authored %q", lt, lastRow.Authored)
 	}
-	toldMain(t, h, "Quote will arrive Friday.")
+	toldMain(t, h, "Quote will arrive Friday morning.")
 }
 
 type taskCardOutboundStore struct {
@@ -743,7 +737,7 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 	}
 
 	// Valid selected_sender sends via InboxOutboundSend, marks card sent, records task_draft surface.
-	goodBody, _ := json.Marshal(map[string]any{"text": "Fix is live, please verify.", "card": card.ID, "selected_sender": "larkcli:user"})
+	goodBody, _ := json.Marshal(map[string]any{"text": "Fix is live, please verify (owner edit).", "card": card.ID, "selected_sender": "larkcli:user"})
 	code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/"+it.ID+"/reply", string(goodBody))
 	if code != http.StatusOK || out["done_by"] != "replied" {
 		t.Fatalf("card reply with selected_sender = %d %v", code, out)
@@ -751,13 +745,10 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 	if len(larkCLI.sentList()) != 1 || cardSentAt(cards(t, h, time.Time{})[0]) == nil {
 		t.Fatalf("card reply did not send or mark card sent: sent=%d", len(larkCLI.sentList()))
 	}
-	st.auditMu.Lock()
-	lastRow := st.audit[len(st.audit)-1]
-	st.auditMu.Unlock()
-	var lt map[string]string
-	_ = json.Unmarshal(lastRow.LetThrough, &lt)
-	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceTaskDraft || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" {
-		t.Fatalf("task_draft SentAsUser let_through = %v", lt)
+	lastRow, lt := st.lastAudit()
+	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceTaskDraft || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" ||
+		lastRow.Authored != "model_edited" { // the card's draft, edited (#28305)
+		t.Fatalf("task_draft SentAsUser let_through = %v, authored %q", lt, lastRow.Authored)
 	}
 
 	// Repeat with same card ID is idempotent (zero second send).
@@ -816,13 +807,9 @@ func TestInboxLegacyReplyPolicyPassthroughWithSelectedSender(t *testing.T) {
 	if len(sent) != 1 || sent[0].Target != "oc_example_group" || sent[0].OptionKey != "user" {
 		t.Fatalf("policy mirror outbound req = %+v", sent)
 	}
-	st.auditMu.Lock()
-	lastRow := st.audit[len(st.audit)-1]
-	st.auditMu.Unlock()
-	var lt map[string]string
-	_ = json.Unmarshal(lastRow.LetThrough, &lt)
-	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceReply || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" {
-		t.Fatalf("policy mirror SentAsUser let_through = %v", lt)
+	lastRow, lt := st.lastAudit()
+	if lt["kind"] != "user_direct" || lt["surface"] != inboxSurfaceReply || lt["selected_sender"] != "larkcli:user" || lt["outcome"] != "sent" || lastRow.Authored != "model" {
+		t.Fatalf("policy mirror SentAsUser let_through = %v, authored %q (the suggestion's, #28305)", lt, lastRow.Authored)
 	}
 }
 

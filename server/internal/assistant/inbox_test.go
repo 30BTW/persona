@@ -24,30 +24,25 @@ import (
 func TestInboxMailReplyTargetConflict(t *testing.T) {
 	h := newInboxHub(t)
 	mux := h.routes()
-	item := &InboxItem{ID: "mail-item", Mail: &InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{7}, MessageID: "original@example.com", From: MailAddress{Email: "sender@example.com"}}}
+	item := &InboxItem{ID: "mail-item", Mail: &InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{7}, MessageID: "original@example.com", From: MailAddress{Email: "sender@example.com"}}, HandedDrafts: []string{"Can we talk on Friday?"}}
 	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
 	h.Service.inbox.items[item.ID] = item
-	get := httptest.NewRecorder()
-	mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/api/v1/inbox/mail-item", nil))
-	var detail struct {
-		ReplyTarget inboxMailTarget `json:"reply_target"`
+	code, out := inboxCall(t, mux, http.MethodGet, "/api/v1/inbox/mail-item", "")
+	target, _ := out["reply_target"].(map[string]any)
+	version, _ := target["version"].(string)
+	if code != http.StatusOK || target["uid"] != float64(7) || version == "" {
+		t.Fatalf("target: %d %v", code, out)
 	}
-	if err := json.Unmarshal(get.Body.Bytes(), &detail); err != nil || detail.ReplyTarget.UID != 7 || detail.ReplyTarget.Version == "" {
-		t.Fatalf("target: %s %v", get.Body, err)
-	}
-	version := detail.ReplyTarget.Version
 	item.Mail.UIDs = append(item.Mail.UIDs, 8)
 	for _, body := range []string{
 		`{"text":"reply","expected_uid":7}`,
 		`{"text":"reply","expected_version":"` + version + `"}`,
 	} {
-		response := httptest.NewRecorder()
-		mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/inbox/mail-item/reply", strings.NewReader(body)))
-		if response.Code != 409 || !strings.Contains(response.Body.String(), `"code":"mail_reply_target_changed"`) || !strings.Contains(response.Body.String(), `"delivered":"none"`) || item.DoneAt != nil {
-			t.Fatalf("conflict: %d %s", response.Code, response.Body)
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/mail-item/reply", body); code != 409 || out["code"] != "mail_reply_target_changed" || out["delivered"] != "none" || item.DoneAt != nil {
+			t.Fatalf("conflict: %d %v", code, out)
 		}
 	}
 	// Changing the recipient without changing the UID must invalidate the version too.
@@ -59,19 +54,21 @@ func TestInboxMailReplyTargetConflict(t *testing.T) {
 	h.in.mail = &fakeMail{} // the hub's mail sends the reply (inbox.reply_mail)
 	current := mailTarget(*item)
 	body, _ := json.Marshal(map[string]any{"text": "reply", "expected_uid": current.UID, "expected_version": current.Version})
-	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/inbox/mail-item/reply", strings.NewReader(string(body))))
-	if response.Code != http.StatusOK || len(h.in.mail.sent) != 1 || item.DoneBy != "replied" {
-		t.Fatalf("confirmed reply: %d %s, sends=%d", response.Code, response.Body, len(h.in.mail.sent))
+	if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/mail-item/reply", string(body)); code != http.StatusOK || len(h.in.mail.sent) != 1 || item.DoneBy != "replied" || item.HandedDrafts != nil {
+		t.Fatalf("confirmed reply: %d %v, sends=%d, handed drafts kept past the send %q", code, out, len(h.in.mail.sent), item.HandedDrafts)
 	}
-	if s := h.in.mail.sent[0]; s["account_id"] != "account" || s["uid"] != float64(7) || s["mailbox"] != "INBOX" || s["text"] != "reply" {
+	if s := h.in.mail.sent[0]; s["account_id"] != "account" || s["uid"] != float64(7) || s["mailbox"] != "INBOX" || s["text"] != "reply" || s["draft"] != nil {
 		t.Fatalf("the reply asked of the hub: %v", s)
 	}
-	// Legacy callers continue to send without target validation.
-	response = httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/inbox/mail-item/reply", strings.NewReader(`{"text":"legacy"}`)))
-	if response.Code != http.StatusOK || len(h.in.mail.sent) != 2 {
-		t.Fatalf("legacy reply: %d %s", response.Code, response.Body)
+	// Legacy callers send without target validation. With no reply policy a plain /reply of the suggestion (agent.draft) or of a draft POST
+	// /draft handed the composer since the last send is still the model's (#28305); short words, or another answer under the same quote, are the owner's.
+	ai, quote := "Thanks for the report, I will send the updated invoice tomorrow morning.", "> The invoice for November went to the old address and its date was wrong. Could you check?\n\n"
+	for i, c := range [][2]string{{quote + ai, "map[authored:model surface:inbox_suggestion]"}, {"Thanks for the report! I'll send the updated invoice tomorrow.", "map[authored:model_edited surface:inbox_suggestion]"},
+		{"Can we move the call to Friday afternoon?", "map[authored:model_edited surface:inbox_draft]"}, {"Something else entirely.", "<nil>"}, {"OK", "<nil>"}, {quote + "Please hold the payment until I approve it.", "<nil>"}, {"Please hold the payment until I approve it.\n\nOn Mon, Dec 7, 2026 at 9:00 AM Billing <billing@example.com> wrote:\n" + ai, "<nil>"}} {
+		item.Suggestion, item.Agent, item.HandedDrafts = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: quote + ai}, &InboxAgent{State: AgentDrafted, Draft: quote + ai}, []string{"OK", "Can we move the call to Friday afternoon instead?"}
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/mail-item/reply", fmt.Sprintf(`{"text":%q}`, c[0])); code != http.StatusOK || len(h.in.mail.sent) != i+2 || fmt.Sprint(h.in.mail.sent[i+1]["draft"]) != c[1] {
+			t.Fatalf("legacy reply %q: %d %v, sent %v", c[0], code, out, h.in.mail.sent[i+1:])
+		}
 	}
 }
 

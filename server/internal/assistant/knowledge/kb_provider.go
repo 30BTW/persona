@@ -94,7 +94,8 @@ func kbMarkerPage(messages []kb.DayMessage, after int) wire.KBSentMarkersResult 
 			result.NextAfter = result.Markers[pageSize-1].N
 			break
 		}
-		marker := wire.KBSentMarker{N: line.N, SentBy: line.SentBy}
+		marker := wire.KBSentMarker{N: line.N, SentBy: line.SentBy, Authored: line.Authored.String(), ToneCard: line.ToneCard.String(),
+			ToneCardVersion: int64(line.ToneCardVersion)}
 		if line.RecalledAt != nil {
 			marker.RecalledAt = *line.RecalledAt
 		}

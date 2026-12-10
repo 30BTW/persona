@@ -60,8 +60,8 @@ func TestInboxReplyPolicyCheckedMirrorHonorsExpectedMailTargetLegacySchema(t *te
 				uid, version = &g.MailTarget.UID, &g.MailTarget.Version
 			}
 			_, err := h.Service.replyInboxChecked(t.Context(), it.ID, text, "synthetic-checked-"+mode, false, uid, version)
-			if mode == "matching" {
-				if err != nil || len(mail.sent) != 1 || mail.sent[0]["uid"] != float64(2) {
+			if mode == "matching" { // a confirmed draft tells the hub's ledger who wrote it (#28305)
+				if err != nil || len(mail.sent) != 1 || mail.sent[0]["uid"] != float64(2) || func() any { d, _ := mail.sent[0]["draft"].(map[string]any); return d["authored"] }() != "model" {
 					t.Fatalf("matching checked mirror reply failed: err=%v sends=%+v", err, mail.sent)
 				}
 				return

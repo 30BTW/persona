@@ -1079,7 +1079,7 @@ func TestMessagingOutboundSentAsUserAndRecallParity(t *testing.T) {
 	// and populated desktop origin_kind, language, and user voice pipeline_version.
 	row1, ok, _ := st.SentAsUserByID(context.Background(), row1ID)
 	if !ok || row1.OriginKind != connectorwire.SentOriginDesktop || row1.Lang != proto.VoiceLintLangEn ||
-		row1.PipelineVersion != connectorwire.SentVoicePipelineVersion {
+		row1.PipelineVersion != connectorwire.SentVoicePipelineVersion || row1.Authored != proto.SentAuthoredOwner {
 		t.Fatalf("row1 voice-gate observability = %+v ok=%v", row1, ok)
 	}
 	row2, ok, _ := st.SentAsUserByID(context.Background(), row2ID)

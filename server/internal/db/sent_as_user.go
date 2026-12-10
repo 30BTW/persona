@@ -56,16 +56,63 @@ func (d *DB) RecordSentAsUser(ctx context.Context, s SentAsUser) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
+	authored, err := nullableAuthored(s.Authored)
+	if err != nil {
+		return 0, err
+	}
+	toneCard, err := nullableToneCard(s.ToneCard)
+	if err != nil {
+		return 0, err
+	}
+	toneCardVersion, err := nullableToneCardVersion(s.ToneCard, s.ToneCardVersion)
+	if err != nil {
+		return 0, err
+	}
 	nodeID := nullableSentText(string(s.NodeID), 200)
 	pipelineVersion := nullableSentText(s.PipelineVersion, 64)
 	var id int64
 	err = d.pool.QueryRow(ctx, `INSERT INTO sent_as_user (
 			at, connector, action, target, text, summary, origin, let_through, message_ref,
-			origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+			origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason, authored, tone_card, tone_card_version
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
 		s.At, s.Connector, s.Action, objectOrEmpty(s.Target), s.Text, s.Summary, objectOrEmpty(s.Origin), objectOrEmpty(s.LetThrough),
-		s.MessageRef, originKind, nodeID, lang, voiceTier, pipelineVersion, lintHits, editReason).Scan(&id)
+		s.MessageRef, originKind, nodeID, lang, voiceTier, pipelineVersion, lintHits, editReason, authored, toneCard, toneCardVersion).Scan(&id)
 	return id, err
+}
+
+// nullableAuthored is a row's authored column (#28305): NULL when unset, an error for a value this side does not know.
+// The column has no CHECK (the N-1 gap rules), so this is what holds it.
+func nullableAuthored(v proto.SentAuthored) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid authored %q", v)
+	}
+	return string(v), nil
+}
+
+// nullableToneCard is a row's tone_card column (#28305): NULL when unset, an error for an id the ledger cannot keep.
+func nullableToneCard(v proto.ToneCardID) (any, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !v.Valid() {
+		return nil, fmt.Errorf("sent_as_user: invalid tone_card %q", v)
+	}
+	return string(v), nil
+}
+
+// nullableToneCardVersion is a row's tone_card_version column (#28305): NULL when unset, an error for one the ledger
+// cannot keep or one without its card (the column has no CHECK, so this is what holds it).
+func nullableToneCardVersion(card proto.ToneCardID, v proto.ToneCardVersion) (any, error) {
+	switch {
+	case v == 0:
+		return nil, nil
+	case !v.Valid() || card == "":
+		return nil, fmt.Errorf("sent_as_user: invalid tone_card_version %d (tone card %q)", v, card)
+	}
+	return int64(v), nil
 }
 
 func nullableOriginKind(v connectorwire.SentOriginKind) (any, error) {
@@ -298,15 +345,16 @@ func objectOrEmpty(raw json.RawMessage) []byte {
 }
 
 // sentAsUserColumns are a row's columns in the order scanSentAsUser reads them.
-const sentAsUserColumns = `id, at, connector, action, target, text, summary, origin, let_through, message_ref, recalled_at, origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason`
+const sentAsUserColumns = `id, at, connector, action, target, text, summary, origin, let_through, message_ref, recalled_at, origin_kind, node_id, lang, voice_tier, pipeline_version, lint_hits, edit_reason, authored, tone_card, tone_card_version`
 
 func scanSentAsUser(r pgx.Row) (SentAsUser, error) {
 	var s SentAsUser
 	var target, origin, through, lintHits []byte
-	var originKind, nodeID, lang, voiceTier, pipelineVersion, editReason *string
+	var originKind, nodeID, lang, voiceTier, pipelineVersion, editReason, authored, toneCard *string
+	var toneCardVersion *int64
 	err := r.Scan(
 		&s.ID, &s.At, &s.Connector, &s.Action, &target, &s.Text, &s.Summary, &origin, &through, &s.MessageRef, &s.RecalledAt,
-		&originKind, &nodeID, &lang, &voiceTier, &pipelineVersion, &lintHits, &editReason,
+		&originKind, &nodeID, &lang, &voiceTier, &pipelineVersion, &lintHits, &editReason, &authored, &toneCard, &toneCardVersion,
 	)
 	if err != nil {
 		return s, err
@@ -336,6 +384,15 @@ func scanSentAsUser(r pgx.Row) (SentAsUser, error) {
 	}
 	if editReason != nil {
 		s.EditReason = proto.VoiceLintEditReason(*editReason)
+	}
+	if authored != nil {
+		s.Authored = proto.SentAuthored(*authored)
+	}
+	if toneCard != nil {
+		s.ToneCard = proto.ToneCardID(*toneCard)
+	}
+	if toneCardVersion != nil {
+		s.ToneCardVersion = proto.ToneCardVersion(*toneCardVersion)
 	}
 	return s, nil
 }

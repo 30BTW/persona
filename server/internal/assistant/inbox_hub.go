@@ -138,7 +138,7 @@ var (
 // ("": no such guard; inboxSent).
 func (s *Service) connectorReply(ctx context.Context, source string, r connector.InboxReply, sendID string) (bool, error) {
 	var sent assistantwire.InboxSent
-	params := map[string]any{"source": source, "reply": r, "send_id": sendID}
+	params := map[string]any{"source": source, "reply": r, "send_id": sendID, "draft": inboxDraftSent(ctx)}
 	if source == "larkcli" {
 		identity, err := s.outboundIdentity(ctx)
 		if err != nil {

@@ -1,5 +1,6 @@
-// Package kbsent marks the lines of a knowledge base day that the owner sent from Persona, by the sent-as-user ledger
-// (docs/extensions/extensions.md "Messages sent as the user"). It is the core's (#16266): an extension's kb.day with
+// Package kbsent marks the lines of a knowledge base day that a model wrote and Persona sent from the owner's own
+// account, by the sent-as-user ledger (docs/extensions/extensions.md "Messages sent as the user"); a line the owner
+// typed themselves through Persona is not marked (#28305). It is the core's (#16266): an extension's kb.day with
 // sent.read (kb.extension_day) is marked whether or not the history import module is in the build and switched on.
 // An installed import provider's kb.sent_markers reads the same marks, but only while that module's importer runs:
 // without it the call is refused before the marks are read (assistant/knowledge/kb_provider.go).
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -64,12 +67,21 @@ func Day(ctx context.Context, st any, dayStart DayStart, e *kb.Engine, p assista
 	if !ok || identity.Chat == nil {
 		return out, nil
 	}
-	connector := identity.Chat.Connector
-	if connector == "" {
-		connector = identity.Chat.Source
-	}
-	if connector == "" {
+	chat := newKBSentChat(identity.Chat, nil)
+	if chat.connector == "" {
 		return out, nil
+	}
+	// A Lark chat's sends are kept under each of Lark's connector ids, and the same chat may be archived twice, once
+	// in each id space, the pair kept in .crosswalk.json: read every Lark connector's rows and take the paired chat's
+	// source id as this chat's too (larkfamily, #28305).
+	connectors := []string{chat.connector}
+	if chat.lark {
+		connectors = larkfamily.Connectors()
+		peers, err := kbSentPeers(e, identity.Chat)
+		if err != nil {
+			return out, err
+		}
+		chat = newKBSentChat(identity.Chat, peers)
 	}
 	zone := kbZone(identity.Zone)
 	identity.Zone = zone
@@ -102,13 +114,72 @@ func Day(ctx context.Context, st any, dayStart DayStart, e *kb.Engine, p assista
 		}
 		lines = append(lines, kbSentLines(ms, ids, date)...)
 	}
-	rows, err := ledger.SentAsUsersForArchive(ctx, connector, dayStart(day).Add(-kbSentSlack), dayStart(day.AddDate(0, 0, 1)).Add(kbSentSlack))
-	if err != nil {
-		return out, err
+	var rows []connectorwire.SentAsUser
+	for _, c := range connectors {
+		got, err := ledger.SentAsUsersForArchive(ctx, c, dayStart(day).Add(-kbSentSlack), dayStart(day.AddDate(0, 0, 1)).Add(kbSentSlack))
+		if err != nil {
+			return out, err
+		}
+		rows = append(rows, got...)
 	}
-	kbMarkSent(lines, identity.Chat, rows)
+	chat.mark(lines, rows)
 	out.SentOrigin = "available"
 	return out, nil
+}
+
+// kbSentPeers are the source ids of the Lark chats .crosswalk.json pairs chat with: the same chat archived in the
+// other id space. A crosswalk or a peer that cannot be read fails the day, as the ledger does, rather than reading as
+// fewer marks.
+func kbSentPeers(e *kb.Engine, chat *kb.Chat) ([]string, error) {
+	ids, err := e.Store.CrosswalkPeers(chat.ID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		peer, ok, err := e.Store.ChatStrict(id)
+		if err != nil {
+			return nil, err
+		}
+		if ok && peer != nil && peer.SourceID != "" && (larkfamily.IsSource(peer.Source) || larkfamily.IsSource(peer.Connector)) {
+			out = append(out, peer.SourceID)
+		}
+	}
+	return out, nil
+}
+
+// kbSentChat is the archive chat a day is of, as ledger rows are matched to it: its connector, whether it is one of
+// Lark's (whose rows go under three connector ids and two id spaces, larkfamily), and the source ids that name it: its
+// own and, for a Lark chat, those of the chats .crosswalk.json pairs it with.
+type kbSentChat struct {
+	chat      *kb.Chat
+	connector string
+	lark      bool
+	ids       map[string]bool
+}
+
+func newKBSentChat(chat *kb.Chat, peers []string) kbSentChat {
+	c := kbSentChat{chat: chat, connector: chat.Connector, ids: map[string]bool{}}
+	if c.connector == "" {
+		c.connector = chat.Source
+	}
+	c.lark = larkfamily.IsSource(c.connector) || larkfamily.IsSource(chat.Source)
+	if chat.SourceID != "" {
+		c.ids[chat.SourceID] = true
+	}
+	if c.lark {
+		for _, p := range peers {
+			if p != "" {
+				c.ids[p] = true
+			}
+		}
+	}
+	return c
+}
+
+// sameConnector says whether row went out through the chat's connector: the same id, or both Lark's.
+func (c kbSentChat) sameConnector(row connectorwire.SentAsUser) bool {
+	return row.Connector == c.connector || c.lark && larkfamily.IsSource(row.Connector)
 }
 
 func kbSentLines(messages []kb.DayMessage, identity kb.DayIdentity, day string) []kbSentLine {
@@ -154,7 +225,12 @@ func kbSentLines(messages []kb.DayMessage, identity kb.DayIdentity, day string) 
 // entire text. A clipped ledger prefix must never claim a longer human message.
 func kbSentText(s string) string { return strings.Join(strings.Fields(s), "") }
 
-func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUser) {
+// mark marks each of lines that exactly one of rows, sent to this chat, matches and no other row claims: by the
+// message's id, else by its whole text within kbSentSlack of the archived minute. Every row takes part, so a row of
+// the owner's own typing or a bot's still makes a line ambiguous for the others, but only a row a model wrote
+// (outboundvoice.LedgerAuthored: model or model_edited; a row written before authored existed by how it was let
+// through) sent from the owner's own account (not a bot's) marks its line, with who wrote it and its tone card.
+func (c kbSentChat) mark(lines []kbSentLine, rows []connectorwire.SentAsUser) {
 	byRef := map[string][]int{}
 	byText := map[string][]int{}
 	for i, l := range lines {
@@ -183,15 +259,18 @@ func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUs
 			if len(ids) != 1 || counts[ids[0]] != 1 || usedLines[ids[0]] || !lines[ids[0]].mine || lines[ids[0]].identity.Ambiguous {
 				continue
 			}
-			i := ids[0]
-			m := lines[i].message
-			m.SentBy, m.SentLedgerID, m.RecalledAt = "assistant", rows[r].ID, rows[r].RecalledAt
+			i, row := ids[0], rows[r]
 			usedRows[r], usedLines[i] = true, true
+			if authored := outboundvoice.LedgerAuthored(row); authored.ByModel() && !outboundvoice.IsBotIdentitySend(row) {
+				m := lines[i].message
+				m.SentBy, m.SentLedgerID, m.RecalledAt = "assistant", row.ID, row.RecalledAt
+				m.Authored, m.ToneCard, m.ToneCardVersion = authored, row.ToneCard, row.ToneCardVersion
+			}
 		}
 	}
 	exact := map[int][]int{}
 	for r, row := range rows {
-		if !kbSentExactTarget(chat, row) {
+		if !c.exactTarget(row) {
 			continue
 		}
 		if ref := kbSentRef(row); ref != "" {
@@ -201,7 +280,7 @@ func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUs
 	match(exact)
 	fallback := map[int][]int{}
 	for r, row := range rows {
-		if usedRows[r] || !kbSentTarget(chat, row) {
+		if usedRows[r] || !c.target(row) {
 			continue
 		}
 		// A nonunique exact reference cannot become a content guess.
@@ -216,7 +295,9 @@ func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUs
 			if l.minute.Add(-kbSentSlack).After(row.At) {
 				break
 			}
-			if l.identity.Ref != "" && row.MessageRef != "" && !usedLines[i] {
+			// Two ids of one space that did not match name two messages; a Lark gateway id and an open-platform one
+			// say nothing about each other.
+			if l.identity.Ref != "" && row.MessageRef != "" && !usedLines[i] && (!c.lark || larkfamily.SameRefSpace(l.identity.Ref, row.MessageRef)) {
 				continue
 			}
 			fallback[r] = append(fallback[r], i)
@@ -225,14 +306,11 @@ func kbMarkSent(lines []kbSentLine, chat *kb.Chat, rows []connectorwire.SentAsUs
 	match(fallback)
 }
 
-// Generic destinations must equal the archive source ID, without lossy ID or
-// display-name conversions. Unknown target shapes deliberately do not match.
-func kbSentTarget(chat *kb.Chat, row connectorwire.SentAsUser) bool {
-	connector := chat.Connector
-	if connector == "" {
-		connector = chat.Source
-	}
-	if row.Connector != connector || chat.SourceID == "" {
+// target says whether row went to this chat. Generic destinations must equal the archive source ID, without lossy ID
+// or display-name conversions; a Lark row's may also name it as a thread (larkfamily.Forms) or by the source id of
+// the chat it is paired with. Unknown target shapes deliberately do not match.
+func (c kbSentChat) target(row connectorwire.SentAsUser) bool {
+	if !c.sameConnector(row) || c.chat.SourceID == "" {
 		return false
 	}
 	var target map[string]json.RawMessage
@@ -244,8 +322,16 @@ func kbSentTarget(chat *kb.Chat, row connectorwire.SentAsUser) bool {
 		if json.Unmarshal(target[key], &value) != nil || value == "" {
 			continue
 		}
-		if value == chat.SourceID {
-			return true
+		if !c.lark {
+			if c.ids[value] {
+				return true
+			}
+			continue
+		}
+		for _, form := range larkfamily.Forms(value) {
+			if c.ids[form] {
+				return true
+			}
 		}
 	}
 	return false
@@ -308,20 +394,20 @@ func kbSentRepeatedMinute(at time.Time, zone *time.Location) bool {
 	return len(kbSentRepeatedInstants(at, zone)) > 0
 }
 
-// These providers issue globally unique message IDs (GitHub's resource kind is
-// included by kbSentRef). Other connectors must also establish the destination.
-func kbSentExactTarget(chat *kb.Chat, row connectorwire.SentAsUser) bool {
-	connector := chat.Connector
-	if connector == "" {
-		connector = chat.Source
-	}
-	if connector != row.Connector {
+// exactTarget says whether row's message id alone may mark a line of this chat. Lark (any of its connector ids, its
+// two id spaces kept apart by their own forms) and GitHub issue globally unique message IDs (GitHub's resource kind is
+// included by kbSentRef), so a chat archived from their own source needs no more. Other connectors, and a chat of
+// another source under their connector, must also establish the destination.
+func (c kbSentChat) exactTarget(row connectorwire.SentAsUser) bool {
+	if !c.sameConnector(row) {
 		return false
 	}
-	switch connector {
-	case "lark", "github":
-		return chat.Source == connector || kbSentTarget(chat, row)
+	switch {
+	case c.lark:
+		return larkfamily.IsSource(c.chat.Source) || c.target(row)
+	case c.connector == "github":
+		return c.chat.Source == c.connector || c.target(row)
 	default:
-		return kbSentTarget(chat, row)
+		return c.target(row)
 	}
 }
