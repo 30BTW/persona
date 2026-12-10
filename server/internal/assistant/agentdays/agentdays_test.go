@@ -102,9 +102,48 @@ func TestTurnsOfADay(t *testing.T) {
 	if got := lines(turnsOf(plain, day, day.AddDate(0, 0, 1), false)); got != "09:10 First done." {
 		t.Fatalf("working without markers: %s", got)
 	}
+
+	// Trailing narration-only turn on an idle session without turn-end markers.
+	narrationOnly := []proto.Item{
+		user(1, at(9, 0), "First."), narrate(2, at(9, 10), "First narration."),
+		user(3, at(10, 0), "Second."), narrate(4, at(10, 30), "Second narration."),
+	}
+	if got := lines(turnsOf(narrationOnly, day, day.AddDate(0, 0, 1), true)); got != "09:10 First narration. | 10:30 Second narration." {
+		t.Fatalf("idle narration-only without markers: %s", got)
+	}
+	if got := lines(turnsOf(narrationOnly, day, day.AddDate(0, 0, 1), false)); got != "09:10 First narration." {
+		t.Fatalf("working narration-only without markers: %s", got)
+	}
 	long := lineOf(strings.Repeat("word ", 200))
 	if n := len([]rune(long)); n > lineRunes+1 || strings.Contains(long, "  ") {
 		t.Fatalf("a long reply: %d runes %q", n, long[:40])
+	}
+}
+
+func TestAgentName(t *testing.T) {
+	cases := []struct {
+		name string
+		s    proto.Session
+		want string
+	}{
+		{name: "unix custom", s: proto.Session{Title: "Web sign-in", Cwd: "/home/u/web"}, want: "Web sign-in"},
+		{name: "unix default", s: proto.Session{Title: "web", Cwd: "/home/u/web"}, want: ""},
+		{name: "unix trailing slash", s: proto.Session{Title: "web", Cwd: "/home/u/web/"}, want: ""},
+		{name: "windows default", s: proto.Session{Title: "web", Cwd: `C:\Users\alice\web`}, want: ""},
+		{name: "windows trailing backslash", s: proto.Session{Title: "web", Cwd: `C:\Users\alice\web\`}, want: ""},
+		{name: "windows mixed slash default", s: proto.Session{Title: "web", Cwd: `C:/Users/alice/web/`}, want: ""},
+		{name: "windows unc default", s: proto.Session{Title: "web", Cwd: `\\server\share\web`}, want: ""},
+		{name: "windows drive root default", s: proto.Session{Title: `\`, Cwd: `C:\`}, want: ""},
+		{name: "windows custom", s: proto.Session{Title: "Fix parser", Cwd: `C:\Users\alice\web`}, want: "Fix parser"},
+		{name: "claude default", s: proto.Session{Title: "Claude Code", Cwd: "/home/u/web"}, want: ""},
+		{name: "empty cwd keeps custom title", s: proto.Session{Title: "Scratch", Cwd: ""}, want: "Scratch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentName(tc.s); got != tc.want {
+				t.Fatalf("agentName(title=%q, cwd=%q) = %q, want %q", tc.s.Title, tc.s.Cwd, got, tc.want)
+			}
+		})
 	}
 }
 
