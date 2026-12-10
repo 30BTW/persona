@@ -44,9 +44,20 @@ func TestNoKeyNoProof(t *testing.T) {
 }
 
 func TestBadHub(t *testing.T) {
-	for _, hub := range []string{"", "ftp://hub", "hub:18660", "http://"} {
+	for _, hub := range []string{
+		"", "ftp://hub", "hub:18660", "http://", "http://:18660", "http://hub:0", "http://hub:65536",
+		"http://user:secret@hub:18660", "http://hub:18660/base", "http://hub:18660?prefix=1",
+		"http://hub:18660#fragment",
+	} {
 		if _, err := Handler(Options{Hub: hub, Knows: func(string) bool { return true }}); err == nil {
 			t.Errorf("%q taken", hub)
+		}
+	}
+	for _, hub := range []string{
+		"http://hub:18660", "http://hub:9090/", "https://hub.example", "http://[2001:db8::1]:18660",
+	} {
+		if _, err := Handler(Options{Hub: hub, Knows: func(string) bool { return true }}); err != nil {
+			t.Errorf("%q: %v", hub, err)
 		}
 	}
 }

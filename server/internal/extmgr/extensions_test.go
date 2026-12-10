@@ -351,10 +351,10 @@ func TestExtensionRelay(t *testing.T) {
 	}
 }
 
-func TestHubLocalURL(t *testing.T) {
+func TestHubDirectURL(t *testing.T) {
 	for in, want := range map[string]string{":18660": "http://127.0.0.1:18660", "0.0.0.0:80": "http://127.0.0.1:80",
 		"hub.example.com:9": "http://hub.example.com:9", "bad": "http://127.0.0.1:18660"} {
-		if got := hubLocalURL(in); got != want {
+		if got := hubDirectURL(in); got != want {
 			t.Errorf("%s: %s", in, got)
 		}
 	}

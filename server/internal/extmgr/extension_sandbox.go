@@ -202,14 +202,27 @@ func (sb *extensionSandboxes) proxyIfStarted() *egress.Proxy {
 func (ps *extensions) egress() (*egress.Proxy, error) {
 	sb := &ps.sandboxes
 	sb.once.Do(func() {
-		hubAddr := "127.0.0.1:18660"
-		if ps.h != nil && ps.h.cfg != nil {
-			// The hub on this machine, or another manager's relay to it (hub_relay.go): nowhere when that is down.
+		hubAddr := "127.0.0.1:18660" // only a manager-less caller (tests); a manager always resolves it below
+		if ps.h != nil {
+			// The same single entry hubURL() hands the extension: the hub beside a child manager, or this manager's
+			// own relay for a service/external one. There is no listen-derived fallback here: a hub.json copied into
+			// a separate service's directory does not mean its loopback has the hub. The relay is an http loopback
+			// origin even when Options.HubURL is https on another host/port; egress dials that origin directly.
 			hub, err := ps.hubURL()
-			if u, perr := url.Parse(hub); err == nil && perr == nil {
-				hubAddr = u.Host
-			} else {
-				hubAddr = ""
+			if err == nil {
+				var u *url.URL
+				u, err = url.Parse(hub)
+				if err == nil && u.Scheme == "http" && u.Host != "" {
+					hubAddr = u.Host
+				} else {
+					err = errors.New("the hub's API entry is not an http origin with a host")
+				}
+			}
+			if err != nil {
+				sb.mu.Lock()
+				sb.proxyErr = err
+				sb.mu.Unlock()
+				return
 			}
 		}
 		px := &egress.Proxy{HubAddr: hubAddr, Logf: ps.logf}

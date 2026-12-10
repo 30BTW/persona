@@ -1689,16 +1689,16 @@ func connectorManifest(c extension.ConnectorItem) connector.Manifest {
 	return m
 }
 
-// hubEnv is what a plugin granted hub_api (and every hub.json one) gets from a manager that is not relayed (the
-// built-in one): the hub's address and token on this machine. A relayed manager's get a token of every scope instead
-// (hubStartEnv): none of the hub's own, even should its directory hold a hub.json with one.
+// hubEnv is what a plugin granted hub_api (and every hub.json one) gets from the co-located built-in child: the hub's
+// address and token on this machine. A relayed manager's get a token of every scope instead (hubStartEnv): none of
+// the hub's own, even should its directory hold a hub.json with one.
 func (ps *extensions) hubEnv() []string {
 	if ps.h == nil || ps.h.cfg == nil || ps.h.relayed() {
 		return nil
 	}
 	// A plugin granted it is configured or accepted by whoever runs the hub, so it gets the hub's own credential to
 	// call its API with (the knowledge base, the agents, …): like a node, it is part of the hub.
-	return identity.Environment(nil, "PERSONA_HUB_URL="+hubLocalURL(ps.h.cfg.Listen), "PERSONA_HUB_TOKEN="+ps.h.cfg.Token)
+	return identity.Environment(nil, "PERSONA_HUB_URL="+hubDirectURL(ps.h.cfg.Listen), "PERSONA_HUB_TOKEN="+ps.h.cfg.Token)
 }
 
 // hubStartEnv is the hub's address and p's new token of the hub's API at each start of its program (all: of every
@@ -1871,8 +1871,10 @@ func expandHome(p string) string {
 	return p
 }
 
-// hubLocalURL is how a plugin on this machine reaches the hub's API.
-func hubLocalURL(listen string) string {
+// hubDirectURL is how a plugin in the hub's child process reaches the hub's API in the same network namespace. It is
+// never used for a built-in manager running as a service of its own: there Config.Listen belongs to a hub.json copy,
+// not necessarily to a listener the plugin can reach (hub_relay.go).
+func hubDirectURL(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "http://127.0.0.1:18660"

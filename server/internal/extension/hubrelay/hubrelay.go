@@ -12,12 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,8 +58,20 @@ var errManagerAway = errors.New("the hub's manager is away")
 // Handler is the relay.
 func Handler(o Options) (http.Handler, error) {
 	target, err := url.Parse(strings.TrimRight(o.Hub, "/"))
-	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
-		return nil, fmt.Errorf("the hub's address %q is not http(s)://host:port", o.Hub)
+	// The hub's address is an origin, not a URL prefix. The proof signs the path the manager sends and the hub serves
+	// the API at /api/, so a base path or query would either be stripped by an edge proxy (breaking the proof) or
+	// merged into every request (changing the route). Userinfo belongs nowhere in a bus address; the bus token is
+	// separate. An absent port means the scheme's default.
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" ||
+		target.User != nil || target.Path != "" || target.RawPath != "" || target.RawQuery != "" || target.ForceQuery ||
+		target.Fragment != "" {
+		return nil, errors.New("the hub's address is not http(s)://host:port")
+	}
+	if p := target.Port(); p != "" {
+		n, perr := strconv.Atoi(p)
+		if perr != nil || n < 1 || n > 65535 {
+			return nil, errors.New("the hub's address has an invalid port")
+		}
 	}
 	if o.Knows == nil {
 		return nil, errors.New("no way to tell its extensions' tokens")
