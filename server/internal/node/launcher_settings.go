@@ -30,6 +30,10 @@ const (
 
 var overrideModelEnvVars = append(slices.Clone(tierModelVars), workflowSubagentModelEnv)
 
+var gatewayModelSettingsEnv = append(slices.Clone(tierModelVars),
+	"ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", "ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION",
+	"CLAUDE_CODE_MODEL_CAPABILITIES")
+
 // legacyDispatchFallback is the non-Claude model older nodes wrote into a dispatch's settings when none was named.
 // It is only recognized in such a file as an inherited route, never chosen: a gateway need not serve it.
 const legacyDispatchFallback = "deepseek-chat"
@@ -130,11 +134,13 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 	var defaults map[string]string
 	var launcherDefault string
 	var disableSuffix bool
+	var preserveModelClears bool
 	if managed, ok := n.managedLauncher(launcher); ok {
 		disableSuffix = managed.DisableOneMillionSuffix
 		launchEnv := managedEnv(managed)
 		defaults = managedClaudeModelDefaults(managed, launchEnv)
 		launcherDefault = claudeLauncherDefaultModelFor(managed.Model, launchEnv, disableSuffix)
+		preserveModelClears = managedClaudeUsesDefaultGatewayProfile(managed)
 	}
 	settingsInherited, previous := claudeSettingsRouteHistory(env, model, launcherDefault)
 	explicit := aliases.Env()
@@ -177,9 +183,13 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 		env["ANTHROPIC_MODEL"] = selected
 		merged["model"] = selected
 	} else {
-		// Nothing to name: the launcher runs its own default rather than a model made up here.
-		delete(env, "ANTHROPIC_MODEL")
-		delete(merged, "model")
+		// Let the launcher use its default. Keep empty overrides that mask a model in the user's settings.
+		if !preserveModelClears || env["ANTHROPIC_MODEL"] != "" {
+			delete(env, "ANTHROPIC_MODEL")
+		}
+		if !preserveModelClears || merged["model"] != "" {
+			delete(merged, "model")
+		}
 	}
 	merged["env"] = env
 	raw, err := json.Marshal(merged)
@@ -674,6 +684,56 @@ func (n *Node) mergeManagedSettings(launcher string, l proto.ManagedLauncher, ou
 	return n.mergeManagedStartSettings(launcher, l, ours, "", configDir...)
 }
 
+// managedClaudeUsesDefaultGatewayProfile identifies custom gateways that leave profile selection to the node or shell.
+func managedClaudeUsesDefaultGatewayProfile(l proto.ManagedLauncher) bool {
+	if l.AgentType() != "claude" || anthropicEndpoint(managedBaseURL(l)) {
+		return false
+	}
+	return !slices.ContainsFunc(launcherEnvVars(l.Env), func(kv [2]string) bool {
+		return kv[0] == "CLAUDE_CONFIG_DIR"
+	})
+}
+
+func (n *Node) maskUserGatewayModelSettings(mine, env map[string]any, configDir ...string) {
+	dir := n.defaultClaudeDir()
+	if len(configDir) > 0 {
+		legacyDir := filepath.Join(n.home, ".claude")
+		selected := n.expandClaudeDir(configDir[0])
+		switch {
+		case selected == "", selected == "default":
+			dir = legacyDir
+		case sameScopePath(selected, dir), sameScopePath(selected, legacyDir):
+			dir = selected
+		default:
+			return // a separate session profile provides its own settings
+		}
+	}
+	user, err := readSettingsFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		return
+	}
+	if _, set := mine["modelPicker"]; !set {
+		if _, inherited := user["modelPicker"]; inherited {
+			mine["modelPicker"] = map[string]any{"options": []any{}}
+		}
+	}
+	if _, set := mine["model"]; !set {
+		if _, inherited := user["model"]; inherited {
+			// An empty string overrides the selected model and uses the CLI's default.
+			mine["model"] = ""
+		}
+	}
+	userEnv, _ := user["env"].(map[string]any)
+	for _, key := range gatewayModelSettingsEnv {
+		if _, inherited := userEnv[key]; !inherited {
+			continue
+		}
+		if _, set := env[key]; !set {
+			env[key] = ""
+		}
+	}
+}
+
 func (n *Node) mergeManagedStartSettings(launcher string, l proto.ManagedLauncher, ours, worktreeCwd string, configDir ...string) (string, error) {
 	mine := map[string]any{}
 	name := "env-settings.json"
@@ -731,6 +791,9 @@ func (n *Node) mergeManagedStartSettings(launcher string, l proto.ManagedLaunche
 	for _, k := range n.deadSettingsProxies(env, l.BaseURL, configDir...) {
 		env[k] = ""
 		n.logf("launcher %s: the proxy in Claude's settings.json (%s) does not answer; it runs without it", launcher, k)
+	}
+	if managedClaudeUsesDefaultGatewayProfile(l) {
+		n.maskUserGatewayModelSettings(mine, env, configDir...)
 	}
 	if l.AgentType() == "claude" && !l.Withheld {
 		env[managedSettingsConfigEnv] = managedClaudeFingerprint(l)

@@ -567,6 +567,158 @@ func TestManagedSettingsCarryTheLaunchersEnv(t *testing.T) {
 	}
 }
 
+func TestManagedGatewaySettingsMaskInheritedModels(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	const gateway = "https://custom-gateway.invalid"
+	modelVars := []string{
+		"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+		"CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME",
+		"ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION", "CLAUDE_CODE_MODEL_CAPABILITIES",
+	}
+	userEnv := map[string]string{gatewayDiscoveryVar: "1"}
+	for _, key := range modelVars {
+		userEnv[key] = "other-gateway-model"
+	}
+	user, err := json.Marshal(map[string]any{
+		"env": userEnv, "model": "other-gateway-model",
+		"modelPicker": map[string]any{"options": []map[string]string{{"model": "other-gateway-model"}}},
+		"permissions": map[string]any{"deny": []string{"Bash"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		base       string
+		ownProfile bool
+		profile    string
+		user       string
+		mask       bool
+	}{
+		{name: "default profile", base: gateway, user: string(user), mask: true},
+		{name: "resolved default profile", base: gateway, profile: "~/.claude", user: string(user), mask: true},
+		{name: "unset profile", base: gateway, profile: "default", user: string(user), mask: true},
+		{name: "official endpoint", base: "https://" + proto.AnthropicAPIHost, user: string(user)},
+		{name: "launcher profile", base: gateway, ownProfile: true, user: string(user)},
+		{name: "session profile", base: gateway, profile: "~/separate-profile", user: string(user)},
+		{name: "no model settings", base: gateway, user: `{"env":{"EXAMPLE_SETTING":"preserve-me"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			global := filepath.Join(home, ".claude", "settings.json")
+			writeFile(t, global, tc.user)
+			launcher := proto.ManagedLauncher{Name: "gateway", BaseURL: tc.base}
+			if tc.ownProfile {
+				dir := filepath.Join(home, "launcher-profile")
+				launcher.Env = "CLAUDE_CONFIG_DIR=" + dir
+				writeFile(t, filepath.Join(dir, "settings.json"), tc.user)
+			}
+			var configDir []string
+			if tc.profile != "" {
+				configDir = []string{n.expandClaudeDir(tc.profile)}
+				if tc.profile == "~/separate-profile" {
+					writeFile(t, filepath.Join(configDir[0], "settings.json"), tc.user)
+				}
+			}
+			n.setManaged([]proto.ManagedLauncher{launcher})
+			ours := filepath.Join(n.dir, "claude-settings.json")
+			writeFile(t, ours, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"personad hook"}]}]}}`)
+			path := n.claudeSettings(t.Context(), launcher.Name, ours, home, configDir...)
+			s := readSettings(t, path)
+			env := s["env"].(map[string]any)
+			for _, key := range modelVars {
+				value, set := env[key]
+				if set != tc.mask || set && value != "" {
+					t.Errorf("settings env %s = %v (set %v), want an empty override only with masking (%v)", key, value, set, tc.mask)
+				}
+			}
+			if model, set := s["model"]; set != tc.mask || set && model != "" {
+				t.Errorf("model = %v (set %v), want an empty override only with masking (%v)", model, set, tc.mask)
+			}
+			if picker, set := s["modelPicker"]; set != tc.mask {
+				t.Errorf("modelPicker present = %v, want %v", set, tc.mask)
+			} else if set {
+				raw, err := json.Marshal(picker)
+				if err != nil || string(raw) != `{"options":[]}` {
+					t.Errorf("modelPicker = %s, want an empty options array (error: %v)", raw, err)
+				}
+			}
+			if _, set := env[gatewayDiscoveryVar]; set {
+				t.Error("settings unexpectedly overrode gateway discovery")
+			}
+			if hooks := hookCommands(t, s, "Stop"); !slices.Equal(hooks, []string{"personad hook"}) {
+				t.Errorf("the start's hooks changed: %v", hooks)
+			}
+			if _, present := s["permissions"]; present {
+				t.Error("picked up unrelated permissions in the generated settings")
+			}
+			if raw, err := os.ReadFile(global); err != nil || string(raw) != tc.user {
+				t.Fatalf("the start modified user settings (read error: %v)", err)
+			}
+		})
+	}
+}
+
+func TestManagedGatewaySettingsKeepExplicitModelSettings(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	home := t.TempDir()
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"model":"other-gateway-model",
+		"modelPicker":{"options":[{"model":"other-gateway-model"}]},
+		"env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"other-gateway-model","ANTHROPIC_DEFAULT_HAIKU_MODEL":"other-gateway-model",
+		"ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION":"Other gateway","CLAUDE_CODE_MODEL_CAPABILITIES":"other-gateway-model"}}`)
+	ours := filepath.Join(n.dir, "claude-settings.json")
+	writeFile(t, ours, `{"model":"configured-model","modelPicker":{"options":[{"model":"configured-model"}]},
+		"env":{"CLAUDE_CODE_MODEL_CAPABILITIES":"configured-capabilities"}}`)
+	launcher := proto.ManagedLauncher{Name: "gateway", BaseURL: "https://custom-gateway.invalid",
+		SonnetModel: "configured-tier", Env: "ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION=Configured model"}
+	n.setManaged([]proto.ManagedLauncher{launcher})
+	s := readSettings(t, n.claudeSettings(t.Context(), launcher.Name, ours, home))
+	if s["model"] != "configured-model" {
+		t.Errorf("explicit model = %v, want configured-model", s["model"])
+	}
+	if picker, err := json.Marshal(s["modelPicker"]); err != nil || string(picker) != `{"options":[{"model":"configured-model"}]}` {
+		t.Errorf("explicit modelPicker was replaced: %s (error: %v)", picker, err)
+	}
+	env := s["env"].(map[string]any)
+	for key, want := range map[string]string{
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "", "ANTHROPIC_DEFAULT_SONNET_MODEL": "configured-tier",
+		"ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION": "Configured model", "CLAUDE_CODE_MODEL_CAPABILITIES": "configured-capabilities",
+	} {
+		if env[key] != want {
+			t.Errorf("settings env %s = %v, want %q", key, env[key], want)
+		}
+	}
+}
+
+func TestManagedGatewayAliasSettingsKeepModelClears(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	home := t.TempDir()
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	writeFile(t, filepath.Join(home, ".claude", "settings.json"),
+		`{"model":"other-gateway-model","env":{"ANTHROPIC_MODEL":"other-gateway-model"}}`)
+	launcher := proto.ManagedLauncher{Name: "gateway", BaseURL: "https://custom-gateway.invalid"}
+	n.setManaged([]proto.ManagedLauncher{launcher})
+	base, err := n.mergeManagedSettings(launcher.Name, launcher, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"", "configured-model"} {
+		path, selected, err := n.claudeModelAliasSettings(t.Context(), launcher.Name, home, base, nil, model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := readSettings(t, path)
+		env := s["env"].(map[string]any)
+		if selected != model || s["model"] != model || env["ANTHROPIC_MODEL"] != model {
+			t.Errorf("selected %q, model %v, ANTHROPIC_MODEL %v, want all %q", selected, s["model"], env["ANTHROPIC_MODEL"], model)
+		}
+	}
+}
+
 // A managed launcher authenticates with its own gateway key: an apiKeyHelper anywhere in Persona's settings would still
 // run and present another machine's token to the gateway, which rejects it with 401. The merged settings pin it off.
 func TestManagedSettingsDisableTheAPIKeyHelper(t *testing.T) {

@@ -311,14 +311,24 @@ func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) 
 func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, traexArgs ...string) (*exec.Cmd, error) {
 	m, managed := n.managedLauncher(name)
 	var args []string
+	var claudeConfigDir string
 	if agent == "claude" {
+		var configDirs []string
+		if managed && managedClaudeUsesDefaultGatewayProfile(m) {
+			// The default profile can hold another gateway's model settings and discovery cache.
+			claudeConfigDir = filepath.Join(dir, "claude-config")
+			if err := os.Mkdir(claudeConfigDir, 0o700); err != nil {
+				return nil, fmt.Errorf("create temporary Claude config directory: %w", err)
+			}
+			configDirs = []string{claudeConfigDir}
+		}
 		// No hooks: this claude is no session of the user's (Persona's own, or a hook of theirs, would see one start).
 		ours := filepath.Join(dir, "settings.json")
 		if err := os.WriteFile(ours, []byte(`{"disableAllHooks":true}`), 0o600); err != nil {
 			return nil, err
 		}
 		args = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-			"--settings", n.claudeSettings(ctx, name, ours, dir)}
+			"--settings", n.claudeSettings(ctx, name, ours, dir, configDirs...)}
 	}
 	if managed && (agent == "claude" && canProbeManagedClaudeDirectly() || agent == "codex" && canProbeManagedCodexDirectly()) {
 		if agent == "codex" {
@@ -327,6 +337,9 @@ func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, 
 		cmd := exec.CommandContext(ctx, n.bin, append([]string{"launch", name}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(cmd.Environ(), managedModelProbeEnv+"=1")
+		if claudeConfigDir != "" {
+			cmd.Env = append(withoutEnv(cmd.Env, []string{"CLAUDE_CONFIG_DIR"}), "CLAUDE_CONFIG_DIR="+claudeConfigDir)
+		}
 		if agent == "codex" && m.BaseURL != "" && !slices.Contains(envNames(managedEnv(m)), "CODEX_HOME") {
 			codexHome := filepath.Join(dir, "codex-home")
 			if err := os.Mkdir(codexHome, 0o700); err != nil {
@@ -379,11 +392,18 @@ func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, 
 			launcher += " app-server"
 		}
 	}
+	if claudeConfigDir != "" {
+		// The shell's startup files may export a different profile. Pin this probe's profile on the launcher command.
+		launcher = localEnvironment("CLAUDE_CONFIG_DIR", claudeConfigDir, launcher)
+	}
 	cmd := exec.CommandContext(ctx, shell, append([]string{shellFlag(shell), launcher, "persona"}, args...)...)
 	if runtime.GOOS == "windows" {
 		cmd = shellCLICommand(ctx, shell, launcher, args)
 	}
 	cmd.Dir = dir
+	if claudeConfigDir != "" {
+		cmd.Env = append(withoutEnv(cmd.Environ(), []string{"CLAUDE_CONFIG_DIR"}), "CLAUDE_CONFIG_DIR="+claudeConfigDir)
+	}
 	return cmd, nil
 }
 

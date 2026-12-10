@@ -525,6 +525,152 @@ printf '%s' "$CODEX_HOME"
 	}
 }
 
+func TestManagedClaudeModelProbeConfigDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix launcher, shell startup, and node socket")
+	}
+	shell, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("no zsh")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node.js to run the launcher fixture")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fallback := range []bool{false, true} {
+		mode := "direct"
+		if fallback {
+			mode = "shell fallback"
+		}
+		t.Run(mode, func(t *testing.T) {
+			home := launchKeyHome(t)
+			n, _ := testNode(t)
+			n.home, n.dir, n.bin = home, filepath.Dir(nodeclient.SocketPath()), self
+			localBin := filepath.Join(home, ".local", "bin")
+			serviceBin := filepath.Join(home, "service-bin")
+			shellBin := filepath.Join(home, "shell-bin")
+			for _, dir := range []string{serviceBin, shellBin} {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(shell, filepath.Join(serviceBin, "zsh")); err != nil {
+				t.Fatal(err)
+			}
+			nodeBin := serviceBin
+			if fallback {
+				nodeBin = shellBin
+			}
+			if err := os.Symlink(node, filepath.Join(nodeBin, "node")); err != nil {
+				t.Fatal(err)
+			}
+			inherited := filepath.Join(home, ".claude")
+			shellProfile := filepath.Join(home, "shell profile")
+			launcherProfile := filepath.Join(home, "launcher profile")
+			for _, profile := range []string{inherited, shellProfile, launcherProfile} {
+				writeFile(t, filepath.Join(profile, "settings.json"), `{"env":{"ANTHROPIC_MODEL":"other-gateway-model"},"modelPicker":{"options":[{"model":"other-gateway-model"}]}}`)
+				writeFile(t, filepath.Join(profile, "cache", "gateway-models.json"), `{"models":["cached-gateway-model"]}`)
+			}
+			writeFile(t, filepath.Join(home, ".zshrc"), "export CLAUDE_CONFIG_DIR="+shellQuote(shellProfile)+
+				"\nexport PATH="+shellQuote(shellBin+":"+localBin)+`:"$PATH"`+"\n")
+			writeExecutable(t, filepath.Join(localBin, "claude"), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const dir = process.env.CLAUDE_CONFIG_DIR;
+console.log(JSON.stringify({
+  dir,
+  settings: fs.existsSync(path.join(dir, 'settings.json')),
+  cache: fs.existsSync(path.join(dir, 'cache', 'gateway-models.json')),
+  flags: JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1]))
+}));
+`)
+			t.Setenv("PATH", serviceBin)
+			t.Setenv("NVM_DIR", "")
+			t.Setenv("PERSONA_NODEJS", "")
+			t.Setenv("NODE_OPTIONS", "")
+			t.Setenv("SHELL", shell)
+			t.Setenv("ZDOTDIR", home)
+			t.Setenv("NODE_TEST_LAUNCH", "1")
+			t.Setenv("CLAUDE_CONFIG_DIR", inherited)
+			if _, err := n.listenOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			const gateway = "https://gateway.example.com"
+			officialProfile := inherited
+			if fallback {
+				officialProfile = shellProfile
+			}
+			for _, tc := range []struct {
+				name, base, env, profile string
+				isolate                  bool
+			}{
+				{name: "custom gateway", base: gateway, isolate: true},
+				{name: "endpoint from launcher env", env: "ANTHROPIC_BASE_URL=" + gateway, isolate: true},
+				{name: "standard endpoint", base: "https://" + proto.AnthropicAPIHost, profile: officialProfile},
+				{name: "explicit profile", base: gateway, env: "CLAUDE_CONFIG_DIR=" + shellQuote(launcherProfile), profile: launcherProfile},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					n.setManaged([]proto.ManagedLauncher{{Name: "gateway", BaseURL: tc.base, Env: tc.env}})
+					dir := filepath.Join(t.TempDir(), "probe with spaces")
+					if err := os.Mkdir(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					defer cancel()
+					cmd, err := n.agentModelsCommand(ctx, "gateway", "claude", dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if direct := cmd.Path == n.bin; direct == fallback {
+						t.Fatalf("probe executable = %q, direct probe expected = %t", cmd.Path, !fallback)
+					}
+					profile := tc.profile
+					isolated := filepath.Join(dir, "claude-config")
+					if tc.isolate {
+						profile = isolated
+						if info, err := os.Stat(isolated); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+							t.Fatalf("temporary Claude config directory: %v, %v", info, err)
+						}
+					} else if _, err := os.Stat(isolated); !os.IsNotExist(err) {
+						t.Fatalf("unexpected temporary Claude config directory: %v", err)
+					}
+					out, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("probe: %v: %s", err, out)
+					}
+					var got struct {
+						Dir             string
+						Settings, Cache bool
+						Flags           map[string]any
+					}
+					if err := json.Unmarshal(out, &got); err != nil {
+						t.Fatalf("probe output %q: %v", out, err)
+					}
+					if got.Dir != profile || got.Settings == tc.isolate || got.Cache == tc.isolate {
+						t.Fatalf("probe profile = %q (settings: %t, cache: %t), want %q (files: %t)",
+							got.Dir, got.Settings, got.Cache, profile, !tc.isolate)
+					}
+					if got.Flags["disableAllHooks"] != true {
+						t.Fatal("probe would run hooks")
+					}
+					if tc.isolate {
+						env, _ := got.Flags["env"].(map[string]any)
+						if _, set := env["ANTHROPIC_MODEL"]; set || got.Flags["modelPicker"] != nil {
+							t.Fatal("probe flags include overrides from the inherited profile")
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 // A list past its TTL is answered at once, and the CLI is asked again in the background for the next ask (#1501): the
 // picker does not wait seconds for the login shell and the CLI every ten minutes.
 func TestLauncherModelsAnswersAnExpiredListAtOnce(t *testing.T) {
