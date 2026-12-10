@@ -299,7 +299,15 @@ func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
 		}
 		return found
 	}
-	matches := n.globProjectsInPass(pass, "*", id+".jsonl")
+	var matches []string
+	if pass != nil {
+		// One pass-wide id index replaces a per-row fan-out that Lstat every
+		// projects root for every row (#27051). Copy: newestFirstIn sorts in
+		// place and the known-path append must not mutate the shared index.
+		matches = append([]string(nil), n.claudeTranscriptIndexIn(pass)[id]...)
+	} else {
+		matches = n.globProjects("*", id+".jsonl")
+	}
 	if known && !slices.Contains(matches, p) {
 		matches = append(matches, p)
 	}

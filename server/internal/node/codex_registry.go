@@ -832,6 +832,12 @@ type codexListPass struct {
 	// storm per rebuild (#27051).
 	claudeProjectDirsSet bool
 	claudeProjectDirs    []string
+	// claudeTranscriptIndex maps a session id (<id>.jsonl base) to every main
+	// transcript path carrying that id across the projects roots, built once per
+	// rebuild from cached directory entries. Per-row literal globs otherwise
+	// Lstat every projects root for every row (#27051). Nil until built; an empty
+	// non-nil map means the pass enumerated the roots and found nothing.
+	claudeTranscriptIndex map[string][]string
 }
 
 func (p *codexListPass) markHomeUnavailable(home string, failure codexHomeFailure) {

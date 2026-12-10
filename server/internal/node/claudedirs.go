@@ -376,6 +376,39 @@ func (n *Node) projectDirsIn(pass *codexListPass) []string {
 	return pass.claudeProjectDirs
 }
 
+// claudeTranscriptIndexIn builds, once per list pass, the session-id -> main
+// transcript paths index across the projects roots, from the shared directory
+// entry cache. The per-row literal glob otherwise probes every root with an
+// Lstat for each row (<rows> × <roots> syscalls per rebuild, #27051); the index
+// turns those lookups into map hits. It lists the same main transcripts as
+// globProjects("*", "*.jsonl"), applies the same scope filters, and keeps every
+// copy (a session may be resumed under another project/profile) so the caller
+// can apply newest-first selection unchanged.
+func (n *Node) claudeTranscriptIndexIn(pass *codexListPass) map[string][]string {
+	if pass == nil {
+		return nil
+	}
+	if pass.claudeTranscriptIndex != nil {
+		return pass.claudeTranscriptIndex
+	}
+	idx := make(map[string][]string)
+	for _, p := range n.projectDirsIn(pass) {
+		if n.sessionScope != nil && !sessionScopeWithin(n.sessionScope.claude, p) {
+			continue
+		}
+		mains, _, _ := n.projectDirectories.walk(filepath.Clean(p), false)
+		for _, path := range mains {
+			if !n.scopedTranscript(path) {
+				continue
+			}
+			id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			idx[id] = append(idx[id], path)
+		}
+	}
+	pass.claudeTranscriptIndex = idx
+	return idx
+}
+
 // healthProjectDirs includes roots expiry removes from discovery. Expiry only affects session, usage and memory
 // discovery; it must not remove the health chat's transcript/memory deny rules from the main conversation.
 func (n *Node) healthProjectDirs() []string {
