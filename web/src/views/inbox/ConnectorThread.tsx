@@ -553,7 +553,7 @@ function OtherPicture({ id, media }: { id: string; media: ThreadMedia }) {
       {media.kind === "video" && (
         <span className="absolute inset-0 flex items-center justify-center">
           <span className="flex size-10 items-center justify-center rounded-full bg-black/50 text-white"><Icon name="play" size={16} /></span>
-          {media.duration ? <span className="absolute right-1.5 bottom-1.5 rounded-[5px] bg-black/55 px-1 text-[10.5px] text-white tabular-nums">{/* i18n-ignore: strips the prefix lib/connectors mediaLine writes */ mediaLine(media).replace(/^视频 /, "")}</span> : null}
+          {media.duration ? <span className="selection-inverted absolute right-1.5 bottom-1.5 rounded-[5px] bg-black/55 px-1 text-[10.5px] text-white tabular-nums">{/* i18n-ignore: strips the prefix lib/connectors mediaLine writes */ mediaLine(media).replace(/^视频 /, "")}</span> : null}
         </span>
       )}
     </span>

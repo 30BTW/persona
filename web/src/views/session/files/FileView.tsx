@@ -1237,7 +1237,7 @@ function MediaView({ mid, cwd, file, kind }: { mid: string; cwd?: string; file: 
         <span>·</span>
         <span>{file.mime}</span>
       </div>
-      <div className={cx("flex min-h-0 flex-1 items-center justify-center overflow-auto p-6", kind === "video" ? "bg-black/90" : "bg-inset")}>
+      <div className={cx("flex min-h-0 flex-1 items-center justify-center overflow-auto p-6", kind === "video" ? "selection-inverted bg-black/90" : "bg-inset")}>
         {kind === "video" ? <MediaPlayer mid={mid} path={file.path} cwd={cwd} kind="video" className="max-h-full max-w-full" /> : (
           <div className="flex w-full max-w-[560px] flex-col items-center gap-4 rounded-[16px] bg-surface p-6 shadow-hairline">
             <span className="flex size-16 items-center justify-center rounded-full bg-accent-tint text-accent-ink">

@@ -375,9 +375,9 @@ export function ImageViewer({
       <div inert={Boolean(note)} data-viewer-backdrop className="flex h-14 shrink-0 items-center gap-2 px-3">
         <RoundButton icon="x" label={t("chat-imageviewer.close")} onClick={onClose} />
         <div data-viewer-backdrop className="flex-1" />
-        {cur.label && <span className="min-w-0 truncate text-[13px] font-medium">{cur.label}</span>}
+        {cur.label && <span className="selection-inverted min-w-0 truncate text-[13px] font-medium">{cur.label}</span>}
         {many && (
-          <span className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-[12.5px] font-medium tabular-nums whitespace-nowrap" aria-live="polite">
+          <span className="selection-inverted shrink-0 rounded-full bg-white/15 px-3 py-1 text-[12.5px] font-medium tabular-nums whitespace-nowrap" aria-live="polite">
             {index + 1} / {images.length}
           </span>
         )}
@@ -475,7 +475,7 @@ export function ImageViewer({
         }}
       >
         {failed ? (
-          <span className="text-[13px] text-white/70">{t("chat-imageviewer.unreadable")}</span>
+          <span className="selection-inverted text-[13px] text-white/70">{t("chat-imageviewer.unreadable")}</span>
         ) : (!isHubApiURL(previewSrc) || signedPreviewSrc) ? (
           <img
             key={`${cur.id}:${usingFallback}`}
@@ -610,7 +610,7 @@ function BarButton({ ref, icon, label, onClick, disabled, compact }: { ref?: Ref
       disabled={disabled}
       title={compact ? label : undefined}
       className={cx(
-        "touch-hit flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-4 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform] hover:bg-white/25 active:scale-[0.97] disabled:opacity-40",
+        "selection-inverted touch-hit flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-4 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform] hover:bg-white/25 active:scale-[0.97] disabled:opacity-40",
         compact && "max-sm:size-11 max-sm:justify-center max-sm:px-0",
       )}
     >

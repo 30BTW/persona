@@ -610,7 +610,7 @@ function ArchiveEntryPreview({
     );
   } else if (kind === "video") {
     body = (
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/90 p-6">
+      <div className="selection-inverted flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/90 p-6">
         {signedInlineUrl ? <video controls src={signedInlineUrl} className="max-h-full max-w-full" /> : <Loading label={t("session-files-archiveview.reading_entry")} />}
       </div>
     );

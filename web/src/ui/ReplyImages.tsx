@@ -325,7 +325,7 @@ function Tile({
           />
         )}
         {more > 0 && !failed && (
-          <span className="absolute inset-0 flex items-center justify-center text-xl font-semibold text-white" style={{ background: "rgba(0, 0, 0, 0.45)" }} aria-label={t("ui-replyimages.more", { n: more })}>
+          <span className="selection-inverted absolute inset-0 flex items-center justify-center text-xl font-semibold text-white" style={{ background: "rgba(0, 0, 0, 0.45)" }} aria-label={t("ui-replyimages.more", { n: more })}>
             +{more}
           </span>
         )}

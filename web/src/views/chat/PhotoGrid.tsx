@@ -52,7 +52,7 @@ export function PhotoGrid({ pictures }: { pictures: GridPicture[] }) {
       style={n > 1 ? { borderRadius: GRID_GAP } : undefined}
     >
       {p.draw}
-      {more > 0 && <span aria-hidden className="absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-semibold text-white">+{more}</span>}
+      {more > 0 && <span aria-hidden className="selection-inverted absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-semibold text-white">+{more}</span>}
     </button>
   );
   if (n === 1) {

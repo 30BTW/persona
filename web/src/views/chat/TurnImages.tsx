@@ -94,7 +94,7 @@ function Tile({ img, mid, sid, cwd, h, onResize, onOpen }: { img: TurnImage; mid
       ) : (
         <SignedImg key={thumb} src={thumb} alt="" loading="lazy" decoding="async" {...imageProps} onError={() => setFailed(thumb)} className="size-full object-contain" />
       )}
-      <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+      <span className="selection-inverted pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
         {img.label}
       </span>
     </button>

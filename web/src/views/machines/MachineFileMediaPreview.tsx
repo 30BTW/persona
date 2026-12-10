@@ -155,7 +155,7 @@ export function MachineFileMediaPreview({
           </div>
         )
       ) : kind === "video" ? (
-        <div className="flex flex-1 items-center justify-center overflow-auto bg-black/90 p-4" style={{ minHeight: "18rem" }}>
+        <div className="selection-inverted flex flex-1 items-center justify-center overflow-auto bg-black/90 p-4" style={{ minHeight: "18rem" }}>
           <MediaPlayer
             mid={mid}
             path={path}

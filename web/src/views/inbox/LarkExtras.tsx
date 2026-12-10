@@ -181,7 +181,7 @@ export function VideoPart({ p }: { p: LarkPart }) {
           <Icon name="play" size={20} />
         </span>
       </span>
-      {len && <span className="absolute right-2 bottom-2 rounded-full bg-black/50 px-1.5 py-px text-[11px] font-medium text-white tabular-nums">{len}</span>}
+      {len && <span className="selection-inverted absolute right-2 bottom-2 rounded-full bg-black/50 px-1.5 py-px text-[11px] font-medium text-white tabular-nums">{len}</span>}
     </button>
   );
 }
