@@ -14,13 +14,10 @@ import (
 // it moves into this package (docs/server/architecture.md "The assistant root package"). The component's own code
 // keeps its unexported names; a hook production code could name by accident can never be deleted.
 
-// The setting the record is kept in, the node's self-check the fake hub answers, and what readinessLauncher says of
-// a launcher the machine's list has or cannot read.
+// The setting the record is kept in, and the node's self-check the fake hub answers.
 const (
-	RecordKey           = readinessKey
-	NodeDoctor          = deviceNodeDoctor
-	LauncherThere       = launcherThere
-	LauncherUnknownHere = launcherUnknownHere
+	RecordKey  = readinessKey
+	NodeDoctor = deviceNodeDoctor
 )
 
 // ClaudeRetryWait is how soon a self-check or a sign-in status that said nothing is asked again, which the root's
@@ -29,11 +26,6 @@ func ClaudeRetryWait() *time.Duration { return &readinessClaudeRetry }
 
 // ProbeReuseWindow is how long a probe's result answers a probe asked for again, which the root's tests shorten.
 func ProbeReuseWindow() *time.Duration { return &readinessProbeReuse }
-
-// FindLauncher is readinessLauncher: the agent launcher starts on machine and whether it is there.
-func (c *Component) FindLauncher(ctx context.Context, machine, launcher string) (string, int) {
-	return c.readinessLauncher(ctx, machine, launcher)
-}
 
 // ProbeNow runs the one-word check of the main conversation's next turn on machine (readinessProbe).
 func (c *Component) ProbeNow(ctx context.Context, machine, conversation string) *proto.LauncherCheck {
@@ -57,18 +49,4 @@ func (c *Component) ReplySucceeded(ctx context.Context, machine, launcher string
 // StepFor is the step id in state with code's words in lang and its action (readinessStep).
 func (c *Component) StepFor(lang i18n.Lang, id, state, code, machine, launcher, action string) ReadinessStep {
 	return c.readinessStep(lang, id, state, code, machine, launcher, action)
-}
-
-// ForgetRecord forgets the record read from the settings, as a manager that could not read it has none.
-func (c *Component) ForgetRecord() {
-	c.ready.mu.Lock()
-	c.ready.loaded, c.ready.rec = false, Record{}
-	c.ready.mu.Unlock()
-}
-
-// AuthAsksInFlight is how many sign-in status questions are on their way.
-func (c *Component) AuthAsksInFlight() int {
-	c.ready.mu.Lock()
-	defer c.ready.mu.Unlock()
-	return len(c.ready.authIn)
 }

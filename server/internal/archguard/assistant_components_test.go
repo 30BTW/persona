@@ -42,7 +42,7 @@ var componentHooks = []struct {
 	{"internal/assistant/rulebooks/hooks.go", 9},      // the root's view tests: a push, a change, the pending views, the push, the debounce and the reasons; the factbooks settings test's read (#7891)
 	{"internal/assistant/convswitch/hooks.go", 6},     // the root's switch tests that run a batch or an item and seed or read the saved state (#7891)
 	{"internal/assistant/searchindex/hooks.go", 18},   // the root's search tests: the index's fakes, its sweep, reads and answers, its cursors (made and read), retries and lock (#7891)
-	{"internal/assistant/readiness/hooks.go", 13},     // the root's readiness tests: the record's key and the steps' words, the probe's waits, a launcher's lookup, a probe and its target, a reply's evidence (#7891)
+	{"internal/assistant/readiness/hooks.go", 8},      // the root's readiness tests: the record's key and the steps' words, the probe's waits, a probe and its target, a reply's evidence (#7891)
 	{"internal/assistant/northstar/hooks.go", 20},     // the root's north-star tests: the records' words, the readout's query and reads, the command's day, and the two flags (#7891)
 	{"internal/assistant/undelivered/hooks.go", 11},   // the root's kept-message tests: a pass, a send, a change under the held lock and one that takes it, the count, a drop, a delivery, the signed-out error, the compaction wait, a revocation and a look's outcome (#7891)
 	{"internal/assistant/notifylog/hooks.go", 2},      // the root's notification tests: the log's setting key and a restart's forgetting (#7891)

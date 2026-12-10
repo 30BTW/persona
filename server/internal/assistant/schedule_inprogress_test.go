@@ -156,7 +156,7 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 					return
 				}
 				once.Do(func() {
-					// The views ask the hub (its hello), as the apps' requests do: not under the fake's lock (as authHold).
+					// The views ask the hub (its hello), as the apps' requests do: not under the fake's lock.
 					f.mu.Unlock()
 					defer f.mu.Lock()
 					seen = true

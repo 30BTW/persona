@@ -245,16 +245,9 @@ type fakeHub struct {
 	// (node/assistant_round.go), for example.
 	assistantAnswer func(p map[string]any) map[string]any
 	// doctor is each machine's node.doctor claude-version detail (none: the report has no such check).
-	doctor      map[string]string
-	doctorState map[string]string // each machine's claude-version state ("unanswered": no version came this time)
-	// auth is claude.auth_status's answer by "machine/launcher" (nil: the node has no such method), and the
-	// questions it got. authBy, when set, answers claude.auth_status from the full RPC params.
-	auth       map[string]proto.ClaudeAuthStatus
-	authBy     func(device string, params map[string]any) proto.ClaudeAuthStatus
-	authAsked  []string
-	authParams []map[string]any
-	// authHold, when set, holds claude.auth_status's answer until it is closed (a node running a slow launcher).
-	authHold chan struct{}
+	doctor map[string]string
+	// auth is claude.auth_status's answer by "machine/launcher" (nil: the node has no such method).
+	auth map[string]proto.ClaudeAuthStatus
 	// nodes answer node methods on any machine, by method, before the answers below (answerNode).
 	nodes map[string]nodeAnswer
 	// loopbacks answer node methods the hub hands back to the manager, before nodes (answerNodeLoopback).
@@ -743,19 +736,6 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 		return json.RawMessage(`{"ok":true}`), nil
 	case assistantwire.DeviceClaudeAuthStatus:
 		name, _ := a["name"].(string)
-		f.authAsked = append(f.authAsked, p.Device+"/"+name)
-		f.authParams = append(f.authParams, maps.Clone(a))
-		if hold := f.authHold; hold != nil {
-			f.mu.Unlock()
-			select {
-			case <-hold:
-			case <-ctx.Done():
-			}
-			f.mu.Lock()
-		}
-		if f.authBy != nil {
-			return json.Marshal(f.authBy(p.Device, a))
-		}
 		if f.auth == nil {
 			return nil, errors.New("unknown method claude.auth_status")
 		}
@@ -767,7 +747,7 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 	case readiness.NodeDoctor:
 		checks := []map[string]string{}
 		if detail, ok := f.doctor[p.Device]; ok {
-			checks = append(checks, map[string]string{"name": "claude-version", "status": "ok", "state": f.doctorState[p.Device], "detail": detail})
+			checks = append(checks, map[string]string{"name": "claude-version", "status": "ok", "detail": detail})
 		}
 		return json.Marshal(map[string]any{"ok": true, "checks": checks})
 	case assistantwire.DeviceAssistantDirectory:
