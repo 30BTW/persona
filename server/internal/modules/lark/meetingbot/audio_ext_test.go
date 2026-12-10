@@ -364,6 +364,13 @@ func TestFormatRealtimeEndpointFailureSanitized(t *testing.T) {
 			want: " category=meeting_state code=121104",
 		},
 		{
+			// From the realtime endpoint 121005 is Feishu refusing the meeting's live audio (#28501), not a
+			// meeting that does not exist (BotJoin's reading).
+			name: "realtime refused api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 121005, Msg: "no permission"},
+			want: " category=permission_denied code=121005",
+		},
+		{
 			name: "other api code",
 			err:  &botcard.APIError{Op: "realtime endpoint", Code: 125432, Msg: "tenant policy " + secretHost},
 			want: " category=api_error code=125432",
@@ -549,14 +556,15 @@ func (f *failingAudioFeed) closeDone() {
 	f.closeOnce.Do(func() { close(f.done) })
 }
 
-func (f *failingAudioFeed) Start(*recordingwire.Timeline) error  { return nil }
-func (f *failingAudioFeed) Seek(float64) error                   { return f.audioErr }
-func (f *failingAudioFeed) Role(float64, string) error           { return nil }
-func (f *failingAudioFeed) Speaking(bool, float64, string) error { return nil }
-func (f *failingAudioFeed) SetCanSpeak(bool)                     {}
-func (f *failingAudioFeed) End(float64) error                    { f.closeDone(); return nil }
-func (f *failingAudioFeed) Close() error                         { f.closeDone(); return nil }
-func (f *failingAudioFeed) Done() <-chan struct{}                { return f.done }
+func (f *failingAudioFeed) Start(*recordingwire.Timeline) error                { return nil }
+func (f *failingAudioFeed) Seek(float64) error                                 { return f.audioErr }
+func (f *failingAudioFeed) Role(float64, string) error                         { return nil }
+func (f *failingAudioFeed) Speaking(bool, float64, string) error               { return nil }
+func (f *failingAudioFeed) SetCanSpeak(bool)                                   {}
+func (f *failingAudioFeed) SetSpeakUnavailable(recordingwire.SpeakUnavailable) {}
+func (f *failingAudioFeed) End(float64) error                                  { f.closeDone(); return nil }
+func (f *failingAudioFeed) Close() error                                       { f.closeDone(); return nil }
+func (f *failingAudioFeed) Done() <-chan struct{}                              { return f.done }
 func (f *failingAudioFeed) Audio([]byte) error {
 	if f.audioErr != nil {
 		f.closeDone()

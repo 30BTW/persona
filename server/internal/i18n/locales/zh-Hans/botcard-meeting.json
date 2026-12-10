@@ -41,6 +41,8 @@
   "mode_listener": "当前模式：旁听（仅记录，不发言）",
   "switch_to_listener": "切换为旁听",
   "switch_to_participant": "切换为参会",
+  "listen_only_realtime_refused": "当前模式：只能旁听。飞书没有为这场会议开放实时音频，Persona 只能旁听，字幕和纪要照常记录。",
+  "listen_only": "当前模式：只能旁听。Persona 暂时不能在这场会议中发言，字幕和纪要照常记录。",
   "toast_participant": "已切换为参会模式，Persona 可直接语音回答。",
   "toast_listener": "已切换为旁听模式，Persona 将不再发言。",
   "toast_unavailable": "当前会议暂不支持切换参会/旁听模式。"

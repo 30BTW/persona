@@ -362,6 +362,7 @@ type fakeCaptureFeed struct {
 	roles    []fakeRoleEvent
 	speaking []fakeSpeakingEvent
 	canSpeak bool
+	speakWhy []recordingwire.SpeakUnavailable
 	done     chan struct{}
 }
 
@@ -402,6 +403,11 @@ func (f *fakeCaptureFeed) Speaking(on bool, at float64, text string) error {
 func (f *fakeCaptureFeed) SetCanSpeak(canSpeak bool) {
 	f.mu.Lock()
 	f.canSpeak = canSpeak
+	f.mu.Unlock()
+}
+func (f *fakeCaptureFeed) SetSpeakUnavailable(why recordingwire.SpeakUnavailable) {
+	f.mu.Lock()
+	f.speakWhy = append(f.speakWhy, why)
 	f.mu.Unlock()
 }
 func (f *fakeCaptureFeed) End(at float64) error {

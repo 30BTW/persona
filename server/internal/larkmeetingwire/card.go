@@ -104,4 +104,7 @@ type MeetingCard struct {
 	// Live speaking mode controls (shown only while recording with protocol 2 speaking uplink).
 	Attendance MeetingCardAttendance `json:"attendance,omitempty"`
 	CanSpeak   bool                  `json:"can_speak,omitempty"`
+	// SpeakUnavailable is why Persona cannot speak while it records, when known (#28501): the card says the meeting
+	// can only be listened to, and why, in place of the switch.
+	SpeakUnavailable recordingwire.SpeakUnavailable `json:"speak_unavailable,omitempty"`
 }

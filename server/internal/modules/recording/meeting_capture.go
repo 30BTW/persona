@@ -813,6 +813,24 @@ func (f *captureFeed) SetCanSpeak(canSpeak bool) {
 	}
 }
 
+// SetSpeakUnavailable keeps why the source cannot speak on the run, for the live view's room part (#28501).
+func (f *captureFeed) SetSpeakUnavailable(why recordingwire.SpeakUnavailable) {
+	f.mu.Lock()
+	closed := f.closed || f.peer.isClosed()
+	run, peer, s, rid := f.run, f.peer, f.s, f.rid
+	f.mu.Unlock()
+	if closed || run == nil {
+		return
+	}
+	if run.setSpeakUnavailable(peer, why) {
+		s.event(context.WithoutCancel(s.runCtx()), map[string]any{
+			"type":         "meeting_live",
+			"recording_id": rid,
+			"changed":      []string{recordingwire.PartRoom},
+		})
+	}
+}
+
 func (f *captureFeed) End(at float64) error {
 	f.mu.Lock()
 	if f.closed || f.peer.isClosed() {

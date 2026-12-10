@@ -108,6 +108,8 @@
   "attendance_label": "Allow Persona to speak",
   "attendance_participant": "Participant · Persona may answer by voice when addressed.",
   "attendance_listener": "Listener · Persona only listens and stays silent in the meeting.",
+  "attendance_unavailable_realtime_refused": "Listen only · Feishu didn’t open live audio for this meeting, so Persona can only listen. Captions and minutes continue as usual.",
+  "attendance_unavailable": "Listen only · Persona can’t speak in this meeting right now. Captions and minutes continue as usual.",
   "attendance_failed": "Couldn’t change speaking mode: {error}",
   "conversation_title": "Conversation",
   "conversation_open": "Open",

@@ -600,6 +600,41 @@ describe("live online meeting participant / listener switch", () => {
     expect(attendanceBox()).toBeNull();
   });
 
+  it("stays as a disabled Listener card that says why while the hub says Persona can only listen (#28501)", async () => {
+    await load(fixture({ attendance: "participant" }));
+    await reply(pending(livePath)[0], live({ attendance: "participant", speak_unavailable: "realtime_refused" }));
+    await reply(pending(itemsPath(room))[0], { items: roomItems(), has_more: false });
+
+    const box = attendanceBox();
+    expect(box).not.toBeNull();
+    const sw = box!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(sw.disabled).toBe(true);
+    expect(box!.textContent).toContain("Feishu didn’t open live audio for this meeting, so Persona can only listen.");
+    expect(box!.textContent).toContain("Captions and minutes continue as usual.");
+    await act(async () => { sw.click(); });
+    expect(pending(attendancePath)).toHaveLength(0);
+
+    // A reason this page doesn't know reads as plain listen-only.
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 3 } });
+    await reply(pending(`${livePath}?parts=room`)[0], { room: ready, attendance: "listener", speak_unavailable: "something_new", revs: { room: 3 } });
+    expect(attendanceBox()!.textContent).toContain("Persona can’t speak in this meeting right now.");
+
+    // Granted again: the switch works as before.
+    fire({ type: "meeting_live", recording_id: id, changed: ["room"], revs: { room: 4 } });
+    await reply(pending(`${livePath}?parts=room`)[1], { room: ready, attendance: "listener", can_speak: true, revs: { room: 4 } });
+    const again = attendanceBox()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(again.disabled).toBe(false);
+    expect(attendanceBox()!.textContent).toContain("Listener · Persona only listens");
+    expect(attendanceBox()!.textContent).not.toContain("Feishu");
+
+    // Once the meeting ends the card goes, reason or not.
+    fresh();
+    await load(fixture({ complete: true, ended_at: recent(), room: ended, attendance: "listener" }));
+    await reply(pending(livePath)[0], live({ room: ended, attendance: "listener", speak_unavailable: "realtime_refused" }));
+    expect(attendanceBox()).toBeNull();
+  });
+
   it("toggles participant and listener optimistically, syncs via meeting_live, and rolls back on error", async () => {
     await load(fixture({ attendance: "listener" }));
     await reply(pending(livePath)[0], live({ attendance: "listener", can_speak: true }));

@@ -77,6 +77,9 @@ export interface MeetingState {
   attendance?: "listener" | "participant";
   /** True only while a live online meeting bot supports bidirectional voice switching. */
   canSpeak: boolean;
+  /** Why Persona can only listen in this live meeting, while it can't speak and the hub says (`speak_unavailable`, an
+   *  open set: `realtime_refused` today). */
+  speakUnavailable?: string;
   /** `asks` of `GET …/live`, once read. */
   asks?: RecordingAsk[];
   /** The meeting's photos (phase 3), which the minutes, the thread and **Photos** share. */
@@ -110,6 +113,7 @@ type Read = {
   private?: boolean;
   attendance?: "listener" | "participant";
   canSpeak?: boolean;
+  speakUnavailable?: string;
   asks?: RecordingAsk[];
   topics?: MeetingTopic[];
 };
@@ -172,6 +176,7 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
     private: read.got.private ? read.v.private : fromMeta.private,
     attendance: read.got.room ? read.v.attendance : rec?.attendance,
     canSpeak: read.got.room ? read.v.canSpeak : undefined,
+    speakUnavailable: read.got.room ? read.v.speakUnavailable : undefined,
     asks: read.v.asks,
     topics: read.v.topics,
   } : {};
@@ -209,6 +214,7 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
           if (r.attendance === "participant" || r.attendance === "listener") v.attendance = r.attendance;
           else if (typeof r.attendance === "string") v.attendance = undefined;
           v.canSpeak = r.can_speak === true;
+          v.speakUnavailable = speakReason(r.speak_unavailable);
         }
         if (part === "followup") v.followup = meetingConversation(r.followup);
         if (part === "private") v.private = typeof r.private === "boolean" ? r.private : undefined;
@@ -408,7 +414,7 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
     setRead(id, (prev) => ({ got: { ...prev.got, private: true }, v: { ...prev.v, private: typeof r.private === "boolean" ? r.private : value } }));
   }, [id, current, setRead]);
   const setAttendance = useCallback(async (value: "listener" | "participant") => {
-    const r = await api<{ attendance?: unknown; can_speak?: unknown }>(`/recordings/${enc(id)}/attendance`, {
+    const r = await api<{ attendance?: unknown; can_speak?: unknown; speak_unavailable?: unknown }>(`/recordings/${enc(id)}/attendance`, {
       method: "PUT",
       json: { attendance: value },
       ...request.current,
@@ -420,7 +426,7 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
       v: {
         ...prev.v,
         attendance: nextRole,
-        ...(typeof r.can_speak === "boolean" ? { canSpeak: r.can_speak } : {}),
+        ...(typeof r.can_speak === "boolean" ? { canSpeak: r.can_speak, speakUnavailable: speakReason(r.speak_unavailable) } : {}),
       },
     }));
   }, [id, current, setRead]);
@@ -429,14 +435,20 @@ export function useRecordingMeeting(detail: KBDetail | null | undefined, rec: Re
     setTicks((x) => ({ ...x, followup: x.followup + 1 }));
   }, [id, setRead]);
 
-  const { topics, canSpeak, ...parts } = merged;
+  const { topics, canSpeak, speakUnavailable, ...parts } = merged;
   return {
     on, meeting, roomMeeting: on && !!merged.room, talk, ...parts,
     canSpeak: Boolean(canSpeak),
+    ...(!canSpeak && speakUnavailable ? { speakUnavailable } : {}),
     photos: { on: photosOn, list: photosOn ? photoList : undefined, images },
     ...(liveOn ? { live: { topics, lines: lineState.id === id ? lineState.list : undefined, cut: lineState.id === id && !!lineState.cut } } : {}),
     roomTick: ticks.room, followupTick: ticks.followup, setPrivate, setAttendance, madeFollowup,
   };
+}
+
+/** `speak_unavailable` as the page keeps it: a reason, or none. */
+function speakReason(v: unknown): string | undefined {
+  return typeof v === "string" && v !== "" ? v : undefined;
 }
 
 /** **Private meeting**: whether its minutes may be material when Persona answers in later meetings ("The private mark").
@@ -479,16 +491,21 @@ export function MeetingPrivate({ meeting }: { meeting: MeetingState }) {
 }
 
 /** **Participant / Listener switch**: lets the owner toggle whether Persona may speak aloud during an active
- *  online meeting whose capture extension supports protocol 2 uplink (`canSpeak === true`). Hidden otherwise. */
+ *  online meeting whose capture extension supports protocol 2 uplink (`canSpeak === true`). While the hub says why
+ *  Persona can't speak (`speakUnavailable`, #28501) the card stays, held on Listener and disabled, and says why.
+ *  Hidden otherwise. */
 export function MeetingAttendance({ detail, rec, meeting }: { detail: KBDetail; rec: RecordingView; meeting: MeetingState }) {
   const label = useId(), hint = useId();
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<"listener" | "participant" | undefined>(undefined);
   const [error, setError] = useState("");
   const running = meetingRunning(detail.meta, meeting.room);
-  if (!meeting.on || !meeting.canSpeak || !running) return null;
-  const role = shown ?? meeting.attendance ?? rec.attendance ?? "listener";
+  const listenOnly = !meeting.canSpeak && !!meeting.speakUnavailable;
+  if (!meeting.on || !(meeting.canSpeak || listenOnly) || !running) return null;
+  const role = listenOnly ? "listener" : shown ?? meeting.attendance ?? rec.attendance ?? "listener";
   const isParticipant = role === "participant";
+  const why = !listenOnly ? ""
+    : meeting.speakUnavailable === "realtime_refused" ? t("recording.attendance_unavailable_realtime_refused") : t("recording.attendance_unavailable");
   const change = async (next: boolean) => {
     const target: "listener" | "participant" = next ? "participant" : "listener";
     setBusy(true); setError(""); setShown(target);
@@ -508,11 +525,11 @@ export function MeetingAttendance({ detail, rec, meeting }: { detail: KBDetail; 
           <div className="min-w-0 flex-1">
             <p id={label} className="text-sm text-ink">{t("recording.attendance_label")}</p>
             <p id={hint} className="mt-0.5 text-xs leading-relaxed text-ink-3">
-              {t(isParticipant ? "recording.attendance_participant" : "recording.attendance_listener")}
+              {why || t(isParticipant ? "recording.attendance_participant" : "recording.attendance_listener")}
             </p>
           </div>
           {busy && <Spinner />}
-          <Switch on={isParticipant} disabled={busy} label={t("recording.attendance_label")} describedBy={hint} onChange={(next) => void change(next)} />
+          <Switch on={isParticipant} disabled={busy || listenOnly} label={t("recording.attendance_label")} describedBy={hint} onChange={(next) => void change(next)} />
         </div>
       </Card>
       {error && <p role="alert" className="mt-1.5 px-1 text-xs leading-relaxed break-words text-red">{t("recording.attendance_failed", { error })}</p>}

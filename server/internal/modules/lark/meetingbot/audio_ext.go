@@ -27,13 +27,31 @@ const (
 	audioRetryMaxDelay      = 10 * time.Second
 	audioStopGraceTimeout   = 3 * time.Second
 	audioWriteTimeout       = 5 * time.Second
+
+	// feishuRealtimeNoPermission is Feishu's "no permission" answer (check the token type, the operator and who owns
+	// the resource). From GET /open-apis/vc/v1/realtime/endpoint it means Feishu does not open this meeting's live
+	// audio to the bot (#28501); BotJoin reads the same code as the short race between the invite and the join.
+	feishuRealtimeNoPermission = 121005
+	// defaultRealtimeJoinGrace is how long after the join a realtime-endpoint refusal is still taken for the join
+	// race and answered as any failure (the extension asks again within seconds).
+	defaultRealtimeJoinGrace = 45 * time.Second
 )
+
+// defaultRealtimeRefusedDelays are the waits before probing a refused meeting's realtime endpoint again (the last one
+// repeats): the meeting's host or Feishu's policy may change while it runs.
+var defaultRealtimeRefusedDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute}
 
 var (
 	errCaptureFeedTerminal = errors.New("capture feed terminated")
 	errUplinkUnsupported   = errors.New("meeting_audio extension does not support protocol 2 uplink")
 	errUplinkClosed        = errors.New("meeting_audio uplink is closed")
+	errRealtimeRefused     = errors.New("feishu refused the meeting's realtime audio")
 )
+
+// isRealtimeRefused reports whether a RealtimeEndpoint error is Feishu refusing the meeting's live audio to the bot.
+func isRealtimeRefused(err error) bool {
+	return err != nil && botcard.ErrorCode(err) == feishuRealtimeNoPermission
+}
 
 type uplinkUtteranceState struct {
 	text    string
@@ -359,6 +377,7 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 		backoff = audioRetryBaseDelay
 	}
 	delay := backoff
+	refusals := 0
 	var firstAudioAnchored atomic.Bool
 	feedDone := feed.Done()
 
@@ -367,14 +386,25 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 		if ctx.Err() != nil || isFeedDone(feed) || errors.Is(err, errCaptureFeedTerminal) {
 			return
 		}
-		if err != nil {
-			sess.svc.logf("meetingbot: meeting_audio stream ended recording=%s: %v", recordingID, err)
+		refused := errors.Is(err, errRealtimeRefused)
+		wait := delay
+		if refused {
+			// Feishu refuses this meeting's live audio: the extension was stopped, the meeting goes on from its
+			// captions, and the endpoint is asked again only on this slower schedule (#28501).
+			wait = sess.svc.realtimeRefusedDelay(refusals)
+			refusals++
+			sess.svc.logf("meetingbot: realtime audio refused recording=%s; transcribing from captions, next probe in %s", recordingID, wait)
+		} else {
+			refusals = 0
+			if err != nil {
+				sess.svc.logf("meetingbot: meeting_audio stream ended recording=%s: %v", recordingID, err)
+			}
 		}
 		if !sess.svc.host.HasMeetingAudio(string(recordingwire.CaptureKindLark)) {
 			sess.svc.logf("meetingbot: meeting_audio provider no longer available recording=%s; stopping audio stream", recordingID)
 			return
 		}
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -384,9 +414,11 @@ func (sess *session) runAudioStream(ctx context.Context, feed recordingwire.Capt
 			return
 		case <-timer.C:
 		}
-		delay *= 2
-		if delay > audioRetryMaxDelay {
-			delay = audioRetryMaxDelay
+		if !refused {
+			delay *= 2
+			if delay > audioRetryMaxDelay {
+				delay = audioRetryMaxDelay
+			}
 		}
 	}
 }
@@ -442,6 +474,16 @@ func (sess *session) runAudioAttempt(
 	feedDone := feed.Done()
 	readDone := make(chan struct{})
 	closerDone := make(chan struct{})
+	// stopSent: the extension was told stop, by the closer below or by a refused endpoint (once either way).
+	var stopSent atomic.Bool
+	sendStop := func() {
+		if !stopSent.CompareAndSwap(false, true) {
+			return
+		}
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), audioStopGraceTimeout)
+		_ = writeFrame(stopCtx, extwire.MeetingAudioFrame{Type: extwire.MAFStop})
+		cancelStop()
+	}
 	go func() {
 		defer close(closerDone)
 		select {
@@ -450,9 +492,7 @@ func (sess *session) runAudioAttempt(
 		case <-readDone:
 			return
 		}
-		stopCtx, cancelStop := context.WithTimeout(context.Background(), audioStopGraceTimeout)
-		_ = writeFrame(stopCtx, extwire.MeetingAudioFrame{Type: extwire.MAFStop})
-		cancelStop()
+		sendStop()
 		timer := time.NewTimer(audioStopGraceTimeout)
 		select {
 		case <-readDone:
@@ -461,11 +501,24 @@ func (sess *session) runAudioAttempt(
 			_ = conn.Close()
 		}
 	}()
+	// refused: Feishu refused this meeting's live audio during this attempt (past the join grace); the extension was
+	// told stop and the attempt ends with errRealtimeRefused once it is done (or after audioStopGraceTimeout).
+	refused := false
+	var refusedCloser *time.Timer
 	defer func() {
+		if refusedCloser != nil {
+			refusedCloser.Stop()
+		}
 		close(readDone)
 		_ = conn.Close()
 		<-closerDone
 	}()
+	ended := func(err error) error {
+		if refused && ctx.Err() == nil && !isFeedDone(feed) {
+			return errRealtimeRefused
+		}
+		return err
+	}
 
 	for {
 		isBinary, data, err := conn.Read(context.Background())
@@ -473,7 +526,7 @@ func (sess *session) runAudioAttempt(
 			if ctx.Err() != nil || isFeedDone(feed) {
 				return nil
 			}
-			return err
+			return ended(err)
 		}
 		if isBinary {
 			if len(data) == 0 {
@@ -548,23 +601,38 @@ func (sess *session) runAudioAttempt(
 				Type:      extwire.MAFEndpoint,
 				RequestID: frame.RequestID,
 			}
-			fetchCtx, cancelFetch := context.WithTimeout(ctx, meetingCallTimeout)
-			ep, fetchErr := sess.client.RealtimeEndpoint(fetchCtx, meetingID)
-			cancelFetch()
-			if fetchErr != nil || strings.TrimSpace(ep.WebSocketURL()) == "" {
-				// Never log raw URLs, query strings, tokens, response bodies, or raw error text; log only
-				// the sanitized failure category, numeric error code / HTTP status, and key names on empty_url.
-				sess.svc.logf("meetingbot: fetch realtime endpoint failed meeting_id=%s recording=%s%s",
-					meetingID, recordingID, formatRealtimeEndpointFailure(ep, fetchErr))
+			refusedNow := false
+			if refused {
+				// Already refused in this attempt: the extension asked again before it took the stop; Feishu
+				// is not asked again until the next probe.
 				resp.Code = extwire.MACodeEndpointUnavailable
 			} else {
-				resp.URL = ep.WebSocketURL()
+				fetchCtx, cancelFetch := context.WithTimeout(ctx, meetingCallTimeout)
+				ep, fetchErr := sess.client.RealtimeEndpoint(fetchCtx, meetingID)
+				cancelFetch()
+				if fetchErr != nil || strings.TrimSpace(ep.WebSocketURL()) == "" {
+					// Never log raw URLs, query strings, tokens, response bodies, or raw error text; log only
+					// the sanitized failure category, numeric error code / HTTP status, and key names on empty_url.
+					sess.svc.logf("meetingbot: fetch realtime endpoint failed meeting_id=%s recording=%s%s",
+						meetingID, recordingID, formatRealtimeEndpointFailure(ep, fetchErr))
+					resp.Code = extwire.MACodeEndpointUnavailable
+					refusedNow = isRealtimeRefused(fetchErr) && sess.pastRealtimeJoinGrace()
+				} else {
+					resp.URL = ep.WebSocketURL()
+					sess.setSpeakUnavailable("")
+				}
 			}
 			wctx, cancelW := context.WithTimeout(context.Background(), audioWriteTimeout)
 			werr := writeFrame(wctx, resp)
 			cancelW()
 			if werr != nil {
-				return werr
+				return ended(werr)
+			}
+			if refusedNow {
+				refused = true
+				sess.setSpeakUnavailable(recordingwire.SpeakRealtimeRefused)
+				sendStop()
+				refusedCloser = time.AfterFunc(audioStopGraceTimeout, func() { _ = conn.Close() })
 			}
 		case extwire.MAFSeek:
 			if frame.At != nil {
@@ -588,10 +656,10 @@ func (sess *session) runAudioAttempt(
 		case extwire.MAFError:
 			sess.svc.logf("meetingbot: meeting_audio error recording=%s code=%s fatal=%v: %s", recordingID, frame.Code, frame.Fatal, frame.Message)
 			if frame.Fatal {
-				return errors.New("meeting_audio fatal error: " + string(frame.Code))
+				return ended(errors.New("meeting_audio fatal error: " + string(frame.Code)))
 			}
 		case extwire.MAFDone:
-			return nil
+			return ended(nil)
 		}
 	}
 }
@@ -678,6 +746,7 @@ func classifyRealtimeEndpointFailure(ep larkmeetingwire.RealtimeEndpoint, err er
 	return realtimeEndpointFailure{category: "unknown"}
 }
 
+// classifyFeishuAPICode is the sanitized category of a Feishu error code from the realtime endpoint.
 func classifyFeishuAPICode(code int) string {
 	switch {
 	case botcard.TokenGone(code):
@@ -686,7 +755,11 @@ func classifyFeishuAPICode(code int) string {
 		return "permission_denied"
 	case code == 99991400 || code == 230429:
 		return "rate_limited"
-	case code == 121005 || code == 131006 || code == 121104 || code == 20001:
+	case code == feishuRealtimeNoPermission:
+		// From the realtime endpoint this is Feishu refusing the meeting's live audio (#28501), not a meeting that
+		// does not exist: that reading belongs to BotJoin's invite-to-join race only.
+		return "permission_denied"
+	case code == 131006 || code == 121104 || code == 20001:
 		return "meeting_state"
 	default:
 		return "api_error"

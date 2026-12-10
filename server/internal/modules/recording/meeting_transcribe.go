@@ -80,10 +80,12 @@ type hubRun struct {
 
 	// The timeline: meeting.json's union and what the socket said since; role is the meeting's own (before the
 	// timeline's first change). canSpeak tracks whether an active capture feed negotiated bidirectional speaking
-	// support (protocol 2) and resets to false when the feed detaches.
+	// support (protocol 2), and speakWhy why it cannot speak when its source says (#28501); both reset when the feed
+	// detaches.
 	timeline    recordingwire.Timeline
 	role        string
 	canSpeak    bool
+	speakWhy    recordingwire.SpeakUnavailable
 	openFrom    *float64
 	openText    string
 	openAt      time.Time
@@ -393,8 +395,8 @@ func (r *hubRun) detach(p audioPeer, ended bool) {
 		return
 	}
 	wasReady := r.phoneReady
-	wasSpeak := r.canSpeak
-	r.phone, r.phoneReady, r.canSpeak = nil, false, false
+	wasSpeak := r.canSpeak || r.speakWhy != ""
+	r.phone, r.phoneReady, r.canSpeak, r.speakWhy = nil, false, false, ""
 	r.clearInterimLocked()
 	if ended {
 		r.ended = true
@@ -429,10 +431,32 @@ func (r *hubRun) setCanSpeak(p audioPeer, canSpeak bool) bool {
 	return true
 }
 
-func (r *hubRun) isCanSpeak() bool {
+// setSpeakUnavailable keeps why socket p's source cannot speak; whether the live view's room part changed. A source
+// refused the meeting's live audio (recordingwire.SpeakRealtimeRefused) sends none, so the fallback starts at once:
+// its uploaded text (a meeting bot's captions) fills the live log rather than nothing for the whole meeting.
+func (r *hubRun) setSpeakUnavailable(p audioPeer, why recordingwire.SpeakUnavailable) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.stopped && !r.ended && r.phone != nil && r.canSpeak
+	if r.phone != p || r.stopped || r.ended || r.speakWhy == why {
+		return false
+	}
+	r.speakWhy = why
+	r.fallbackCheckLocked(time.Now())
+	return true
+}
+
+// speakState is whether the source of the meeting's open feed can speak now and, when it cannot, why ("" when it says
+// nothing); neither while no feed is open.
+func (r *hubRun) speakState() (canSpeak bool, why recordingwire.SpeakUnavailable) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || r.ended || r.phone == nil {
+		return false, ""
+	}
+	if r.canSpeak {
+		return true, ""
+	}
+	return false, r.speakWhy
 }
 
 func (r *hubRun) notifyAttendance(attendance string) {

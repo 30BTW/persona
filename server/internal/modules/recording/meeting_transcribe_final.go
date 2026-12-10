@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,7 +29,8 @@ import (
 // among its sentences as among the live ones (kept, with the mark). A pass that fails is tried again after each of
 // finalRetries from its first window not done, and a try that never reached the upstream (upstream_unavailable with
 // nothing billed) after each of finalUnreachableRetries, counted apart (finalRetryAfter); then the state is final
-// with the live sentences, or failed when the hub has none. The final transcript's timing is exact when its pass windows
+// with the live sentences, or failed when the hub has none. A meeting bot's capture with no audio at all whose own
+// text (the service's captions) holds speech is final with that text and no gaps (sourceTextOnly, #28501). The final transcript's timing is exact when its pass windows
 // came from jobs that declared exact_times and the live sentences left in it were exact too (finalTiming). A recording
 // that never completes is complete for the pass
 // feedStale after its last upload. A meeting's pass asks the job for speaker labels where the contribution can give
@@ -260,8 +262,11 @@ func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st 
 	if err != nil {
 		return err
 	}
-	if len(held) == 0 {
-		return s.finalEnd(e, id, st, live, liveTiming, tl) // no audio at all
+	if len(held) == 0 { // no audio at all
+		if len(live) == 0 && s.sourceTextOnly(e, id) {
+			return s.finalEndFrom(e, id, st, nil, liveTiming, tl, true)
+		}
+		return s.finalEnd(e, id, st, live, liveTiming, tl)
 	}
 	err = s.replay(ctx, e, id, held, tl, st)
 	switch {
@@ -316,6 +321,13 @@ func finalRetryAfter(tm timings, t recordingwire.MeetingTranscription, unreachab
 // minutes are told.
 func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
 	tl recordingwire.Timeline) error {
+	return s.finalEndFrom(e, id, st, live, liveTiming, tl, false)
+}
+
+// finalEndFrom is finalEnd; sourceText says the recording's own text is its whole transcript (sourceTextOnly): then
+// the state is final with no sentence of the hub's, and the gaps go, since that text covers the meeting.
+func (s *Recordings) finalEndFrom(e *kb.Engine, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
+	tl recordingwire.Timeline, sourceText bool) error {
 	merged := mergeFinal(st.windows, live)
 	timing := finalTiming(st.windows, live, liveTiming)
 	for i, sg := range merged {
@@ -324,7 +336,7 @@ func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live 
 		}
 	}
 	state := recordingwire.TranscriptionFinal
-	if len(merged) == 0 {
+	if len(merged) == 0 && !sourceText {
 		state = recordingwire.TranscriptionFailed
 	}
 	if len(merged) > 0 || len(live) > 0 {
@@ -339,6 +351,9 @@ func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live 
 	now := time.Now().UTC()
 	if _, err := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 		t.State, t.FinalAt, t.Problem, t.Fallback = state, now, "", false
+		if sourceText {
+			t.Gaps = nil
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -352,6 +367,27 @@ func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live 
 	}
 	s.kbWake() // the minutes, from the final transcript
 	return nil
+}
+
+// sourceTextOnly: recording id is a meeting bot's capture (isBotRecording) whose own uploaded text, the meeting
+// service's captions, holds speech: with no audio at all on the hub (its live audio refused, #28501, or never sent)
+// that text is its final transcript, not a failed one with a gap over the whole meeting. A phone's recording is not:
+// its text is the fallback for a hub that failed it.
+func (s *Recordings) sourceTextOnly(e *kb.Engine, id string) bool {
+	_, rec, err := writersOf(e).MeetingRead(id)
+	if err != nil || !isBotRecording(rec) {
+		return false
+	}
+	segs, err := writersOf(e).RecordOf(id)
+	if err != nil {
+		return false
+	}
+	for _, sg := range segs {
+		if !sg.Echo && strings.TrimSpace(sg.Text) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // finalSpeakers stores the speaker timeline of recording id's final pass (docs/assistant/meeting-minutes.md "Speakers

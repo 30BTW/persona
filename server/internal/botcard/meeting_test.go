@@ -358,3 +358,43 @@ func TestBuildMeetingCardAttendanceSwitch(t *testing.T) {
 		}
 	}
 }
+
+// A meeting Persona can only listen to (#28501): while it records, the card says so and why, in every locale, with no
+// switch; once it can speak the switch is back, and other states say nothing.
+func TestBuildMeetingCardListenOnly(t *testing.T) {
+	base := larkmeetingwire.MeetingCard{
+		State:            larkmeetingwire.MeetingCardRecording,
+		RecordingID:      "rec-listen-1",
+		Title:            "Product Sync",
+		WebBase:          "https://hub.example.com",
+		SpeakUnavailable: recordingwire.SpeakRealtimeRefused,
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		j := BuildMeetingCard(lang, base).JSON()
+		want := i18n.T(lang, "botcard-meeting.listen_only_realtime_refused")
+		if !strings.Contains(j, want) || strings.Contains(j, "meeting_attendance") {
+			t.Fatalf("lang=%s refused card wants %q and no switch: %s", lang, want, j)
+		}
+		unknown := base
+		unknown.SpeakUnavailable = "something_new"
+		if j := BuildMeetingCard(lang, unknown).JSON(); !strings.Contains(j, i18n.T(lang, "botcard-meeting.listen_only")) {
+			t.Fatalf("lang=%s card for an unknown reason lacks the plain listen-only line: %s", lang, j)
+		}
+	}
+	if i18n.T(i18n.En, "botcard-meeting.listen_only_realtime_refused") == i18n.T(i18n.ZhHans, "botcard-meeting.listen_only_realtime_refused") {
+		t.Fatal("the listen-only line is not translated")
+	}
+
+	canSpeak := base
+	canSpeak.CanSpeak = true
+	canSpeak.Attendance = larkmeetingwire.MeetingCardAttendanceListener
+	if j := BuildMeetingCard(i18n.En, canSpeak).JSON(); !strings.Contains(j, `"a":"meeting_attendance"`) ||
+		strings.Contains(j, i18n.T(i18n.En, "botcard-meeting.listen_only_realtime_refused")) {
+		t.Fatalf("a card that can speak shows the switch and no listen-only line: %s", j)
+	}
+	ended := base
+	ended.State = larkmeetingwire.MeetingCardEnded
+	if j := BuildMeetingCard(i18n.En, ended).JSON(); strings.Contains(j, i18n.T(i18n.En, "botcard-meeting.listen_only_realtime_refused")) {
+		t.Fatalf("an ended card still says listen only: %s", j)
+	}
+}

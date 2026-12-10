@@ -112,12 +112,16 @@ func (s *Recordings) meetingConversationRoutes() {
 			writeMeetingError(w, err)
 			return
 		}
-		canSpeak := false
+		canSpeak, why := false, recordingwire.SpeakUnavailable("")
 		if run := s.hubRunOf(string(rec.ID)); run != nil {
-			canSpeak = run.isCanSpeak()
+			canSpeak, why = run.speakState()
 			run.notifyAttendance(attendance)
 		}
-		apierr.WriteJSON(w, map[string]any{"attendance": attendance, "can_speak": canSpeak})
+		out := map[string]any{"attendance": attendance, "can_speak": canSpeak}
+		if why != "" {
+			out["speak_unavailable"] = why
+		}
+		apierr.WriteJSON(w, out)
 	})
 	s.handle("POST /api/v1/recordings/{id}/just-me", s.justMeRoute)
 	s.handle("POST /api/v1/recordings/{id}/followup", s.followupRoute)

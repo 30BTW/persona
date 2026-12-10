@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,8 @@ type Service struct {
 	cardRetryDelays    []time.Duration
 	eventsPageSize     int
 	audioRetry         time.Duration
+	realtimeGrace      time.Duration
+	realtimeRefused    []time.Duration
 	voiceRetry         time.Duration
 	voiceRoomPoll      time.Duration
 	now                func() time.Time
@@ -127,6 +130,8 @@ func NewService(host Host) *Service {
 		cardInterval:       defaultCardInterval,
 		eventsPageSize:     defaultEventsPageSize,
 		audioRetry:         audioRetryBaseDelay,
+		realtimeGrace:      defaultRealtimeJoinGrace,
+		realtimeRefused:    defaultRealtimeRefusedDelays,
 		now:                time.Now,
 	}
 	if host != nil {
@@ -250,6 +255,40 @@ func (s *Service) audioRetryDelay() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.audioRetry
+}
+
+// SetRealtimeRefusal overrides, for tests, how long after the join a realtime-endpoint refusal is taken for the join
+// race (a negative grace: none) and the waits before probing a refused meeting again (the last repeats). Zero and
+// empty keep the current values.
+func (s *Service) SetRealtimeRefusal(grace time.Duration, delays ...time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if grace != 0 {
+		s.realtimeGrace = max(grace, 0)
+	}
+	if len(delays) > 0 {
+		s.realtimeRefused = slices.Clone(delays)
+	}
+}
+
+func (s *Service) realtimeJoinGrace() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.realtimeGrace
+}
+
+// realtimeRefusedDelay is the wait before the probe after n earlier refusals in a row (n from 0), capped at the last.
+func (s *Service) realtimeRefusedDelay(n int) time.Duration {
+	s.mu.Lock()
+	delays := s.realtimeRefused
+	s.mu.Unlock()
+	if len(delays) == 0 {
+		delays = defaultRealtimeRefusedDelays
+	}
+	return delays[min(max(n, 0), len(delays)-1)]
 }
 
 func (s *Service) intervals() (poll, upload, status time.Duration, pageSize int) {

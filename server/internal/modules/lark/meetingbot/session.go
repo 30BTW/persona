@@ -84,6 +84,8 @@ type session struct {
 	audioUplink      *audioUplink
 	audioDownlinkTap func(pcm []byte)
 	onUplinkChange   func(canSpeak bool)
+	// speakWhy is why the bot cannot speak in the meeting, while it says (#28501): Feishu refused its live audio.
+	speakWhy recordingwire.SpeakUnavailable
 
 	audioCancel context.CancelFunc
 	audioWG     sync.WaitGroup
@@ -346,6 +348,51 @@ func (sess *session) currentAudioUplink() *audioUplink {
 func (sess *session) SupportsSpeak() bool {
 	u := sess.currentAudioUplink()
 	return u != nil && u.SupportsSpeak()
+}
+
+// setSpeakUnavailable keeps why the bot cannot speak ("" once Feishu grants the realtime endpoint again), tells the
+// capture feed (the live view's reason and the captions fallback) and refreshes the live card when it changed.
+func (sess *session) setSpeakUnavailable(why recordingwire.SpeakUnavailable) {
+	sess.mu.Lock()
+	if sess.speakWhy == why {
+		sess.mu.Unlock()
+		return
+	}
+	sess.speakWhy = why
+	feed := sess.feed
+	recordingID := sess.recordingID
+	sess.mu.Unlock()
+	if feed != nil {
+		feed.SetSpeakUnavailable(why)
+	}
+	if why != "" {
+		sess.svc.logf("meetingbot: meeting can only be listened to recording=%s reason=%s", recordingID, why)
+	} else {
+		sess.svc.logf("meetingbot: realtime audio granted again recording=%s", recordingID)
+	}
+	sess.notifyCardUpdate()
+}
+
+// speakUnavailable is why the bot cannot speak in the meeting ("" when no reason is known).
+func (sess *session) speakUnavailable() recordingwire.SpeakUnavailable {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.speakWhy
+}
+
+// pastRealtimeJoinGrace reports whether this session joined long enough ago that a realtime-endpoint refusal is
+// Feishu's answer for the meeting rather than the join race. Every session starts right after its BotJoin (an invite,
+// a re-invite and a recovery after a restart alike), so the grace counts from when it opened, not from the recording's
+// first join.
+func (sess *session) pastRealtimeJoinGrace() bool {
+	grace := sess.svc.realtimeJoinGrace()
+	sess.mu.Lock()
+	opened := sess.sessionOpenedAt
+	if opened.IsZero() {
+		opened = sess.joinedAt
+	}
+	sess.mu.Unlock()
+	return opened.IsZero() || sess.svc.clock().UTC().Sub(opened) >= grace
 }
 
 func (sess *session) setAudioDownlinkTap(fn func(pcm []byte)) {

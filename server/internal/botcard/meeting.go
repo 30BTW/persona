@@ -509,7 +509,14 @@ func meetingRecordingURL(webBase, recordingID string) string {
 }
 
 func addMeetingAttendanceControl(card *Card, lang i18n.Lang, data larkmeetingwire.MeetingCard) {
-	if data.State != larkmeetingwire.MeetingCardRecording || !data.CanSpeak || data.RecordingID == "" {
+	if data.State != larkmeetingwire.MeetingCardRecording || data.RecordingID == "" {
+		return
+	}
+	if !data.CanSpeak {
+		// Persona cannot speak in this meeting and knows why (#28501): say it can only listen, with no switch.
+		if data.SpeakUnavailable != "" {
+			card.Note(meetingListenOnlyNote(lang, data.SpeakUnavailable))
+		}
 		return
 	}
 	if data.Attendance == larkmeetingwire.MeetingCardAttendanceParticipant {
@@ -535,6 +542,15 @@ func addMeetingAttendanceControl(card *Card, lang i18n.Lang, data larkmeetingwir
 			"to":  string(larkmeetingwire.MeetingCardAttendanceParticipant),
 		},
 	))
+}
+
+// meetingListenOnlyNote is the live card's line for a meeting Persona can only listen to, for reason why (a reason
+// this build does not know reads as the plain listen-only line).
+func meetingListenOnlyNote(lang i18n.Lang, why recordingwire.SpeakUnavailable) string {
+	if why == recordingwire.SpeakRealtimeRefused {
+		return i18n.T(lang, "botcard-meeting.listen_only_realtime_refused")
+	}
+	return i18n.T(lang, "botcard-meeting.listen_only")
 }
 
 func addMeetingOpenLink(card *Card, lang i18n.Lang, data larkmeetingwire.MeetingCard) {

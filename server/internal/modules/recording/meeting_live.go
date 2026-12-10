@@ -367,6 +367,9 @@ type meetingLiveView struct {
 	Interim       *liveInterim                     `json:"interim,omitempty"`
 	// CanSpeak is true only while a live server-hosted meeting bot has bidirectional speaking support active.
 	CanSpeak bool `json:"can_speak,omitempty"`
+	// SpeakUnavailable is why it cannot, while it cannot and its source says (#28501): the apps keep the attendance
+	// switch on Listener, disabled, with the reason.
+	SpeakUnavailable recordingwire.SpeakUnavailable `json:"speak_unavailable,omitempty"`
 }
 
 // only is v cut to parts (GET …/live?parts=asks,room): those of them it has, with their revisions.
@@ -389,6 +392,9 @@ func (v meetingLiveView) only(parts []string) map[string]any {
 			}
 			if v.CanSpeak {
 				out["can_speak"] = true
+			}
+			if v.SpeakUnavailable != "" {
+				out["speak_unavailable"] = v.SpeakUnavailable
 			}
 		case recordingwire.PartPrivate:
 			if v.Private != nil {
@@ -455,8 +461,8 @@ type attendeeView struct {
 func (s *Recordings) liveView(ctx context.Context, l recordingwire.Live, rec recordingwire.Recording, asks []askView) meetingLiveView {
 	out := meetingLiveView{Next: len(l.Segments), Attendance: rec.AttendanceRole(), Fed: min(l.Fed, len(l.Segments))}
 	if asks != nil && !rec.Complete && rec.EndedAt == nil && !rec.Stopped() {
-		if run := s.hubRunOf(string(rec.ID)); run != nil && run.isCanSpeak() {
-			out.CanSpeak = true
+		if run := s.hubRunOf(string(rec.ID)); run != nil {
+			out.CanSpeak, out.SpeakUnavailable = run.speakState()
 		}
 	}
 	if asks != nil {

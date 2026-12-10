@@ -942,8 +942,8 @@ func TestLarkMeetingLiveCardToFinalMinutesE2E(t *testing.T) {
 
 // End-to-end auto-leave when everyone leaves a hub-mode Lark meeting that received zero audio bytes:
 // with real finalGapWait (30 minutes), the bot auto-leaves once alone, finalizes the recording,
-// leaves Lark, skips the 30-minute gap hold, generates minutes promptly from captions, and updates
-// the live card into the final minutes card in place.
+// leaves Lark, skips the 30-minute gap hold, ends the transcription final from its captions, generates
+// minutes promptly from them, and updates the live card into the final minutes card in place.
 func TestLarkMeetingEndToEndAutoLeaveAloneNoAudioMinutesPromptly(t *testing.T) {
 	env := newCaptureE2EEnv(t,
 		voice.Config{Providers: []voice.Provider{{ID: "dev", Dialect: voice.DialectFake}}},
@@ -1062,7 +1062,9 @@ func TestLarkMeetingEndToEndAutoLeaveAloneNoAudioMinutesPromptly(t *testing.T) {
 		if !ok || !r.Complete || r.MinutesState != recordingwire.MinutesReady {
 			return false
 		}
-		if r.Conv == nil || r.Conv.Transcription == nil || r.Conv.Transcription.State != recordingwire.TranscriptionFailed {
+		// Its captions are its transcript: final with no gaps (#28501), not failed with a gap over the whole meeting.
+		if r.Conv == nil || r.Conv.Transcription == nil || r.Conv.Transcription.State != recordingwire.TranscriptionFinal ||
+			len(r.Conv.Transcription.Gaps) != 0 {
 			return false
 		}
 		plat.mu.Lock()
