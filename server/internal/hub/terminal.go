@@ -58,12 +58,13 @@ type termRelay struct {
 
 	// The app driving the terminal at its size (nil: the stream is of the pane at its own size) and that size. What
 	// the node runs follows these: every change starts a sync (terminalSync).
-	controller   *client
-	controllerID string // the machine id the controller asked by
-	ctl          termCtl
-	takeover     bool
-	synced       *termCtl // what the node runs: controlled at that size, or (nil) observing if observing
-	observing    bool
+	controller      *client
+	controllerID    string // the machine id the controller asked by
+	controlNotified termControlTarget
+	ctl             termCtl
+	takeover        bool
+	synced          *termCtl // what the node runs: controlled at that size, or (nil) observing if observing
+	observing       bool
 	// fit: the controller can drive a terminal the node cannot stream by reading its screen at its own size
 	// (terminal_subscribe's fit, feature terminal_fit). fitted: the node drives it so now, at fitSize: no frames come,
 	// and every app reads the screen (docs/integrations/terminal.md "32. Orca terminals at the phone's size").
@@ -206,13 +207,13 @@ func (h *Hub) terminalSubscribeFit(ctx context.Context, c *client, machineID, se
 		if old := r.controller; old != nil {
 			old.sendTerm(termControlMessage(r.controllerID, sessionID, "taken", nil, i18n.T(old.lang(), "hub-terminal.taken_by_device")))
 		}
-		r.controller, r.controllerID, r.ctl, r.takeover, r.fit, sync = c, asked, *ctl, takeover, fit, true
+		r.controller, r.controllerID, r.ctl, r.takeover, r.fit, r.controlNotified, sync = c, asked, *ctl, takeover, fit, termControlTarget{}, true
 	case ctl != nil: // the same app again (it lost frames, or reconnected): continue, at its size now
 		if takeover && !r.takeover {
-			r.takeover, sync = true, true
+			r.takeover, r.controlNotified, sync = true, termControlTarget{}, true
 		}
 		if fit != r.fit {
-			r.fit, sync = fit, true
+			r.fit, r.controlNotified, sync = fit, termControlTarget{}, true
 		}
 		if *ctl != r.ctl {
 			r.ctl = *ctl
@@ -221,7 +222,7 @@ func (h *Hub) terminalSubscribeFit(ctx context.Context, c *client, machineID, se
 			}
 		}
 	case r.controller == c && r.controllerID == asked: // it only watches now
-		r.controller, r.controllerID, r.fit, sync = nil, "", false, true
+		r.controller, r.controllerID, r.takeover, r.fit, r.controlNotified, sync = nil, "", false, false, termControlTarget{}, true
 	}
 	// Under the lock: the replay goes out before any frame that arrives meanwhile. A sync starts the stream over. A
 	// fitted terminal sends no frames: its driver hears it is fitted again, any other app that it is read by screen.
@@ -283,16 +284,13 @@ func (h *Hub) terminalSync(ctx context.Context, m *Machine, key [2]string, r *te
 	mu := h.terms.callLock(key)
 	mu.Lock()
 	defer mu.Unlock()
-	// A watch can report control and still need another pass to sync the pace. Keep that acknowledgement for
-	// this sync only, including which page got it in case another page takes over between passes.
-	var notified termControlTarget
-	for h.terminalSyncOnce(ctx, m, key, r, notifyControl, &notified) {
+	for h.terminalSyncOnce(ctx, m, key, r, notifyControl) {
 	}
 }
 
 // terminalSyncOnce is one watch call; true when what is wanted changed meanwhile (sync again). A relay gone by then
 // has nothing to sync.
-func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r *termRelay, notifyControl bool, notified *termControlTarget) bool {
+func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r *termRelay, notifyControl bool) bool {
 	t := &h.terms
 	t.mu.Lock()
 	if t.relays[key] != r {
@@ -307,13 +305,13 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 		controller != nil && r.synced != nil && !takeover && (fittedFor && fit || !r.fitted && *r.synced == ctl) {
 		// A device that took it over at the size the node drives it at drives it now. A terminal fitted to this device
 		// keeps the size it was fitted to (one fit per drive); another device that takes it is a drive of its own.
-		if notifyControl && controller != nil && *notified != target {
+		if notifyControl && controller != nil && r.controlNotified != target {
 			state, size := "active", ctl
 			if r.fitted {
 				state, size = "fitted", r.fitSize
 			}
 			controller.sendTerm(termControlMessage(controllerID, key[1], state, &size, ""))
-			*notified = target
+			r.controlNotified = target
 		}
 		updatePace := !r.fitted && r.pacing && (r.syncedPace == nil || r.syncedPace.Gap() != pace.Gap())
 		t.mu.Unlock()
@@ -366,13 +364,14 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 		r.fitted, r.fitFor, r.fitForID = false, nil, ""
 	}
 	r.pacing, r.syncedPace = err == nil && !res.Fitted && res.Pacing, &pace
+	sameController := r.controller == controller && r.controllerID == controllerID
 	switch {
 	case controller != nil && errors.As(err, &rerr) && rerr.Code == "attach_busy":
-		if r.controller == controller {
-			r.controller, r.takeover, r.fit = nil, false, false
+		if sameController {
+			r.controller, r.controllerID, r.takeover, r.fit, r.controlNotified = nil, "", false, false, termControlTarget{}
+			controller.sendTerm(termControlMessage(controllerID, key[1], "busy", nil, i18n.T(controller.lang(), "hub-terminal.busy")))
 		}
 		r.synced, r.observing = nil, false // the node stopped watching to try: watch again
-		controller.sendTerm(termControlMessage(controllerID, key[1], "busy", nil, i18n.T(controller.lang(), "hub-terminal.busy")))
 		return true
 	case err != nil:
 		go h.terminalEnded(key[0], key[1], err.Error(), r)
@@ -386,34 +385,34 @@ func (h *Hub) terminalSyncOnce(ctx context.Context, m *Machine, key [2]string, r
 		if r.fitSize.Cols <= 0 || r.fitSize.Rows <= 0 {
 			r.fitSize = ctl
 		}
-		if r.controller == controller {
+		if sameController {
 			r.takeover = false
-		}
-		controller.sendTerm(termControlMessage(controllerID, key[1], "fitted", &r.fitSize, ""))
-		*notified = target
-		for c, ids := range r.subs {
-			for id := range ids {
-				if c != controller || id != controllerID {
-					c.sendTerm(termPlainMessage(id, key[1]))
+			controller.sendTerm(termControlMessage(controllerID, key[1], "fitted", &r.fitSize, ""))
+			r.controlNotified = target
+			for c, ids := range r.subs {
+				for id := range ids {
+					if c != controller || id != controllerID {
+						c.sendTerm(termPlainMessage(id, key[1]))
+					}
 				}
 			}
 		}
 	case controller != nil && (res.Control == nil || !*res.Control):
-		if r.controller == controller {
-			r.controller, r.takeover = nil, false
+		if sameController {
+			r.controller, r.controllerID, r.takeover, r.fit, r.controlNotified = nil, "", false, false, termControlTarget{}
+			controller.sendTerm(termControlMessage(controllerID, key[1], "unsupported", nil, i18n.T(controller.lang(), "hub-terminal.unsupported")))
 		}
 		r.synced, r.observing = nil, true // it ignored control and watches
-		controller.sendTerm(termControlMessage(controllerID, key[1], "unsupported", nil, i18n.T(controller.lang(), "hub-terminal.unsupported")))
 	case controller != nil:
 		r.synced, r.observing = &termCtl{ctl.Cols, ctl.Rows}, false
-		if r.controller == controller {
+		if sameController {
 			r.takeover = false
-		}
-		controller.sendTerm(termControlMessage(controllerID, key[1], "active", &ctl, ""))
-		*notified = target
-		if r.controller == controller && r.ctl != ctl { // it resized while the node was starting
-			r.synced = &termCtl{r.ctl.Cols, r.ctl.Rows}
-			h.terminalNotify(m, "terminal.resize", map[string]any{"session_id": key[1], "cols": r.ctl.Cols, "rows": r.ctl.Rows})
+			controller.sendTerm(termControlMessage(controllerID, key[1], "active", &ctl, ""))
+			r.controlNotified = target
+			if r.ctl != ctl { // it resized while the node was starting
+				r.synced = &termCtl{r.ctl.Cols, r.ctl.Rows}
+				h.terminalNotify(m, "terminal.resize", map[string]any{"session_id": key[1], "cols": r.ctl.Cols, "rows": r.ctl.Rows})
+			}
 		}
 	default:
 		r.synced, r.observing = nil, true
@@ -638,7 +637,7 @@ func (h *Hub) terminalLeave(c *client, m *Machine, key [2]string, asked string) 
 	// The page that drove it is the one that asked by this id; one of the same app under the other id only watched.
 	drove := r.controller == c && (r.controllerID == asked || r.subs[c] == nil)
 	if drove {
-		r.controller, r.controllerID = nil, "" // the pane goes back to its size; whoever still watches sees it there
+		r.controller, r.controllerID, r.takeover, r.fit, r.controlNotified = nil, "", false, false, termControlTarget{} // the pane goes back to its size; whoever still watches sees it there
 	}
 	paceChanged := r.pacing && r.pace().Gap() != previousGap
 	t.mu.Unlock()
@@ -774,7 +773,7 @@ func (h *Hub) terminalControlEndedBy(machineID, sessionID, why string, taken, ba
 		c.sendTerm(termControlMessage(r.controllerID, sessionID, state, nil, i18n.T(c.lang(), text)))
 	}
 	r.stopTerminalOutputs()
-	r.controller, r.controllerID, r.synced, r.observing, r.fit = nil, "", nil, false, false
+	r.controller, r.controllerID, r.synced, r.observing, r.takeover, r.fit, r.controlNotified = nil, "", nil, false, false, false, termControlTarget{}
 	r.fitted, r.fitFor, r.fitForID = false, nil, ""
 	t.mu.Unlock()
 	h.logf("[%s] terminal %s: control ended: %s", machineID, sessionID, why)
