@@ -198,4 +198,33 @@ describe("TodosV2AttentionPrefs quiet hours & digest window (#16433)", () => {
       expect(fs.parentElement?.className).toContain("flex-wrap");
     }
   });
+
+  it("ignores rapid concurrent clicks before React flushes saving state", async () => {
+    const settings = { manager: "primary", todos_v2: true, todos_v2_digest_window_minutes: 0, todos_v2_fold_children: false };
+    apiMock.mockResolvedValueOnce(settings);
+    await readTaskAttentionSettings("primary");
+    apiMock.mockClear();
+
+    await act(async () => root.render(<TodosV2AttentionPrefs manager="primary" />));
+    await flush();
+
+    let resolveSave!: (v: unknown) => void;
+    apiMock.mockImplementationOnce(() => new Promise((r) => { resolveSave = r; }));
+    const digestRow = host.querySelector('[data-todos-v2-pref="todos_v2_digest_window_minutes"]')!;
+    const btn60 = [...digestRow.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("60m"))!;
+    const foldSwitch = host.querySelector<HTMLButtonElement>('[data-todos-v2-pref="todos_v2_fold_children"] [role="switch"]')!;
+
+    await act(async () => {
+      btn60.click();
+      foldSwitch.click();
+    });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSave({ ...settings, todos_v2_digest_window_minutes: 60 });
+      await Promise.resolve();
+    });
+    await flush();
+    expect(host.querySelector('[data-todos-v2-pref="todos_v2_digest_window_minutes"] [aria-checked="true"]')?.textContent).toContain("60m");
+  });
 });
