@@ -429,3 +429,96 @@ func TestTrackerNeverRefusesCardsOnlyTheOwnerMayDecide(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackerSeparatesOwnerDecidesAndOrdinaryCardsWithSameShape(t *testing.T) {
+	const scope = "session:host-a\x00s1"
+	ordinaryBash := func(id string) proto.Interaction {
+		return bashPermission(id, "s1", "python3 build.py")
+	}
+	ownerBash := func(id string) proto.Interaction {
+		return bashPermission(id, "s1", "python3 delete.py")
+	}
+	if ownerDecides(ordinaryBash("check-ord")) {
+		t.Fatal("precondition: python3 build.py must not be ownerDecides")
+	}
+	if !ownerDecides(ownerBash("check-own")) {
+		t.Fatal("precondition: python3 delete.py must be ownerDecides")
+	}
+
+	t.Run("ordinary cards do not coalesce first owner-only card", func(t *testing.T) {
+		now := time.Date(2026, 12, 5, 4, 0, 0, 0, time.UTC)
+		tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+		for i := 1; i <= 2; i++ {
+			now = now.Add(time.Second)
+			if v := tr.Observe(scope, ordinaryBash(fmt.Sprintf("ord-%d", i))); !v.AllowNormal() {
+				t.Fatalf("ordinary card %d: expected normal verdict", i)
+			}
+		}
+		now = now.Add(time.Second)
+		v := tr.Observe(scope, ownerBash("own-1"))
+		if !v.AllowNormal() || v.Coalesced() || v.SuppressNotification() || v.Count() != 1 {
+			t.Fatalf("first owner-only card must not be coalesced by ordinary cards: normal=%v coalesced=%v sup=%v count=%d",
+				v.AllowNormal(), v.Coalesced(), v.SuppressNotification(), v.Count())
+		}
+	})
+
+	t.Run("owner-only cards do not prematurely trip breaker for first ordinary card", func(t *testing.T) {
+		now := time.Date(2026, 12, 5, 4, 10, 0, 0, time.UTC)
+		tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+		for i := 1; i <= 5; i++ {
+			now = now.Add(time.Second)
+			v := tr.Observe(scope, ownerBash(fmt.Sprintf("own-%d", i)))
+			if v.Tripped() {
+				t.Fatalf("owner card %d must never trip breaker", i)
+			}
+		}
+		now = now.Add(time.Second)
+		v := tr.Observe(scope, ordinaryBash("ord-1"))
+		if !v.AllowNormal() || v.Tripped() || v.Count() != 1 {
+			t.Fatalf("first ordinary card must not trip breaker after owner-only cards: normal=%v tripped=%v count=%d",
+				v.AllowNormal(), v.Tripped(), v.Count())
+		}
+	})
+
+	t.Run("owner-only card during open ordinary breaker does not corrupt breaker counts", func(t *testing.T) {
+		now := time.Date(2026, 12, 5, 4, 20, 0, 0, time.UTC)
+		tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+		for i := 1; i <= 8; i++ {
+			now = now.Add(time.Second)
+			v := tr.Observe(scope, ordinaryBash(fmt.Sprintf("ord-%d", i)))
+			if i >= 6 && (!v.Tripped() || v.Count() != i) {
+				t.Fatalf("ordinary card %d: expected tripped count=%d, got tripped=%v count=%d", i, i, v.Tripped(), v.Count())
+			}
+		}
+		now = now.Add(time.Second)
+		vOwn := tr.Observe(scope, ownerBash("own-mid-breaker"))
+		if !vOwn.AllowNormal() || vOwn.Count() != 1 {
+			t.Fatalf("owner card during ordinary breaker: expected normal count=1, got normal=%v count=%d", vOwn.AllowNormal(), vOwn.Count())
+		}
+		now = now.Add(time.Second)
+		vOrd := tr.Observe(scope, ordinaryBash("ord-9"))
+		if !vOrd.Tripped() || vOrd.Count() != 9 {
+			t.Fatalf("ordinary card 9 after interleaved owner card: expected tripped count=9, got tripped=%v count=%d", vOrd.Tripped(), vOrd.Count())
+		}
+	})
+
+	t.Run("plans sharing heading line stay separated by ownerDecides", func(t *testing.T) {
+		now := time.Date(2026, 12, 5, 4, 30, 0, 0, time.UTC)
+		tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+		for i := 1; i <= 2; i++ {
+			now = now.Add(time.Second)
+			tr.Observe(scope, proto.Interaction{
+				ID: fmt.Sprintf("plan-ord-%d", i), SessionID: "s1", Kind: proto.IxPlan,
+				Plan: "Release checklist\n1. Run unit tests",
+			})
+		}
+		now = now.Add(time.Second)
+		v := tr.Observe(scope, proto.Interaction{
+			ID: "plan-own-1", SessionID: "s1", Kind: proto.IxPlan,
+			Plan: "Release checklist\n1. Delete old production records",
+		})
+		if !v.AllowNormal() || v.Count() != 1 {
+			t.Fatalf("first destructive plan must not coalesce with benign plans: normal=%v count=%d", v.AllowNormal(), v.Count())
+		}
+	})
+}

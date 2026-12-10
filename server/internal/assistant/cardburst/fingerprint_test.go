@@ -186,6 +186,22 @@ func TestPatternNeverConflatesDistinctActionsOrRiskClasses(t *testing.T) {
 		{name: "GatedCommand read vs write", a: gatedRead, b: gatedWrite},
 		{name: "GatedCommand non-script vs script", a: gatedWrite, b: gatedScript},
 		{
+			name: "owner-decides bash script vs ordinary bash script",
+			a:    bashPermission("ix1", "s1", "python3 build.py"),
+			b:    bashPermission("ix2", "s1", "python3 delete.py"),
+		},
+		{
+			name: "owner-decides plan vs ordinary plan sharing first line",
+			a: proto.Interaction{
+				ID: "ix1", SessionID: "s1", Kind: proto.IxPlan,
+				Plan: "Release checklist\n1. Run unit tests",
+			},
+			b: proto.Interaction{
+				ID: "ix2", SessionID: "s1", Kind: proto.IxPlan,
+				Plan: "Release checklist\n1. Delete stale production records",
+			},
+		},
+		{
 			name: "distinct questions",
 			a: proto.Interaction{
 				ID: "ix1", SessionID: "s1", Kind: proto.IxQuestion, ToolName: "AskUserQuestion",

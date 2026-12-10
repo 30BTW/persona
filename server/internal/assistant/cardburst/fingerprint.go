@@ -41,8 +41,9 @@ func Eligible(ix proto.Interaction) bool {
 //
 // Dynamic argument values (URLs, file paths, numbers, UUIDs, hashes, arbitrary payloads) are normalized
 // into placeholders while preserving interaction kind, gate/risk class (DecisionClass, OutwardWrite,
-// Secret/Fields/Elicitation, Private, GatedCommand risk/script), tool identity, command verbs, and
-// mutating/method flags so distinct or higher-risk operations are never conflated.
+// Secret/Fields/Elicitation, Private, GatedCommand risk/script, owner-only approval status), tool
+// identity, command verbs, and mutating/method flags so distinct or higher-risk operations are never
+// conflated.
 func Pattern(ix proto.Interaction) (fingerprint, label, sample string) {
 	gatePrefix := riskGateKey(ix)
 	var semantic string
@@ -92,6 +93,8 @@ func riskGateKey(ix proto.Interaction) string {
 	}
 	b.WriteString("|gs=")
 	b.WriteString(boolBit(ix.GatedCommand != nil && ix.GatedCommand.Script))
+	b.WriteString("|od=")
+	b.WriteString(boolBit(ownerDecides(ix)))
 	return b.String()
 }
 
