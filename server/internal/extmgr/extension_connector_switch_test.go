@@ -171,7 +171,7 @@ func TestConnectorSwitchRestartSurvivesRequestCancel(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newExtensionStore()
 	h.connectors = connector.NewRegistry(nil)
-	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h.modules())
+	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h)
 	h.extensions.sandboxes.noDefault = true
 	mgrCtx, stopMgr := context.WithCancel(context.Background())
 	t.Cleanup(func() {

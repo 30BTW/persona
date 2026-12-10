@@ -44,7 +44,7 @@ func imessageConfigSchema() json.RawMessage {
 // description and settings-form text in the other languages. It is nil in a build without the iMessage module, which
 // has no such extension.
 func imessageManifest(h *Manager) *extension.Manifest {
-	newRemote := imessageport.Factory(h.opts.Modules)
+	newRemote := imessageport.Factory(h.modules())
 	if newRemote == nil {
 		return nil
 	}

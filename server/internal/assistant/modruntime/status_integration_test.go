@@ -14,8 +14,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -129,4 +132,93 @@ func TestCapabilityCatalogFollowsPublishedModuleSwitch(t *testing.T) {
 	check(false, assistantwire.CapabilityStateModuleOff)
 	request(http.MethodPut, assistantwire.ModulesPath, `{"module":"status-test","state":"enabled"}`)
 	check(true, assistantwire.CapabilityStateAvailable)
+}
+
+func TestCacheMonitorCapabilityLifecycleFollowsTheManagerSwitch(t *testing.T) {
+	id := builtinext.CacheMonitorID
+	if _, compiled := builtinext.CacheMonitorExtension(moduleswitch.Set{}); !compiled {
+		t.Skip("cache monitor not linked in this build")
+	}
+	start := func(manager string, saved assistant.ModuleSwitch) *assistant.Service {
+		t.Helper()
+		st := &platformtest.MemStore{}
+		if err := st.PutSetting(t.Context(), "modules", saved); err != nil {
+			t.Fatal(err)
+		}
+		off := assistant.ReadModuleSwitch(t.Context(), st, t.Logf)
+		ext := extmgr.New(extmgr.Options{ManagerID: manager, Dir: t.TempDir(), Modules: moduleswitch.Off(off...)})
+		svc := assistant.New(assistant.Options{ID: manager, Store: func() assistant.Store { return st }, ModulesOff: off})
+		svc.SetExtensions(ext)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- ext.Run(ctx) }()
+		t.Cleanup(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
+		select {
+		case <-ext.Started():
+		case <-time.After(15 * time.Second):
+			t.Fatal("extension host did not start")
+		}
+		return svc
+	}
+	const first, second = "first-manager", "second-manager"
+	a := start(first, assistant.ModuleSwitch{Enabled: []string{id}})
+	b := start(second, assistant.ModuleSwitch{})
+
+	request := func(svc *assistant.Service, manager, method, path, body string, out any) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		r.Header.Set(assistantwire.ManagerHeader, manager)
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, r)
+		if err := json.Unmarshal(w.Body.Bytes(), out); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s %s on %s = %d %s (%v)", method, path, manager, w.Code, w.Body, err)
+		}
+	}
+	assertLifecycle := func(svc *assistant.Service, manager string, on bool, state assistantwire.CapabilityState) {
+		t.Helper()
+		var mods assistantwire.ModuleSwitchView
+		request(svc, manager, http.MethodGet, assistantwire.ModulesPath, "", &mods)
+		var detail assistantwire.CapabilityDetail
+		request(svc, manager, http.MethodGet, assistantwire.CapabilitiesCatalogPath+"/extension/"+id, "", &detail)
+		got := detail.Item.ModuleLifecycle
+		if got == nil || got.ModuleID.String() != id || !got.Compiled || got.Enabled != on || got.Loaded != on ||
+			got.Loaded != slices.Contains(mods.Loaded, id) || !got.HotReload || got.HotReload != slices.Contains(mods.HotReload, id) ||
+			got.RestartRequired || got.RestartRequired != mods.RestartRequired || detail.Item.Availability.State != state {
+			t.Fatalf("%s module view = %+v, capability = %+v (%s), want loaded %t and state %s", manager, mods, got, detail.Item.Availability.State, on, state)
+		}
+		var catalog assistantwire.CapabilityCatalog
+		request(svc, manager, http.MethodGet, assistantwire.CapabilitiesCatalogPath, "", &catalog)
+		count := 0
+		for _, item := range catalog.Items {
+			if lifecycle := item.ModuleLifecycle; lifecycle != nil && lifecycle.ModuleID == got.ModuleID {
+				count++
+				if item.Ref != detail.Item.Ref || *lifecycle != *got || item.Availability.State != state {
+					t.Fatalf("catalog and detail disagree on %s: %+v, %+v", manager, item, detail.Item)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("catalog contains %d entries for %s on %s", count, id, manager)
+		}
+	}
+	assertLifecycle(a, first, true, assistantwire.CapabilityStateAvailable)
+	assertLifecycle(b, second, false, assistantwire.CapabilityStateModuleOff)
+	for _, on := range []bool{false, true} {
+		state, expected := "disabled", assistantwire.CapabilityStateModuleOff
+		if on {
+			state, expected = "enabled", assistantwire.CapabilityStateAvailable
+		}
+		var receipt assistantwire.ModuleSwitchView
+		request(a, first, http.MethodPut, assistantwire.ModulesPath, `{"module":"`+id+`","state":"`+state+`"}`, &receipt)
+		if receipt.RestartRequired || slices.Contains(receipt.Loaded, id) != on || !slices.Contains(receipt.HotReload, id) {
+			t.Fatalf("%s receipt = %+v", state, receipt)
+		}
+		assertLifecycle(a, first, on, expected)
+		assertLifecycle(b, second, false, assistantwire.CapabilityStateModuleOff)
+	}
 }

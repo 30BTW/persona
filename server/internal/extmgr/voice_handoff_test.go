@@ -745,8 +745,8 @@ func TestVoiceModulesOffHoldsInstalledProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, secrets := storedVoice(t, h)
-	saved := h.opts.Modules
-	h.opts.Modules = moduleswitch.Off("voice")
+	saved := h.modules()
+	h.SyncModules(moduleswitch.Off("voice"))
 	reg := restartExtensions(h)
 	reloadMarkets(h)
 	if reg.Get(voiceExtensionID) != nil || reg.SnapshotExact(voiceExtensionID) != nil || h.extensions.get(voiceExtensionID) != nil ||
@@ -756,7 +756,7 @@ func TestVoiceModulesOffHoldsInstalledProvider(t *testing.T) {
 	if after, now := storedVoice(t, h); !reflect.DeepEqual(after, before) || !reflect.DeepEqual(now, secrets) {
 		t.Fatalf("the held row changed:\n%+v\n%+v", after, before)
 	}
-	h.opts.Modules = saved
+	h.SyncModules(saved)
 	reg = restartExtensions(h)
 	reloadMarkets(h)
 	p := reg.SnapshotExact(voiceExtensionID)

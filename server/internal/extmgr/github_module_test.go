@@ -35,7 +35,7 @@ func newTestGitHub(t *testing.T, cfg githubwire.Config, machine string, fetch gi
 func TestManagerWithoutGitHub(t *testing.T) {
 	h := newTestManager(t)
 	if githubport.Factory(moduleswitch.Set{}) != nil { // built in: switched off at run time, absent the same way
-		h.opts.Modules = moduleswitch.Off("github")
+		h.SyncModules(moduleswitch.Off("github"))
 	}
 	h.connectors = connector.NewRegistry(nil)
 	h.registerConnectors()

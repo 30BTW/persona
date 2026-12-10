@@ -83,6 +83,9 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 	s.moduleRuntime.Load(mods, off, s.modulePorts(), reservedCoreToolNames(), s.moduleRoute, s.logf)
 	s.moduleChanges = settings.NewModuleChanges(func(_ context.Context, sw ModuleSwitch) error {
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
+			if ext, ok := s.ext.(interface{ SyncModules(moduleswitch.Set) }); ok {
+				ext.SyncModules(s.moduleRuntime.Current().Switch())
+			}
 			if toolsChanged {
 				s.mcpChanges.Notify()
 			}

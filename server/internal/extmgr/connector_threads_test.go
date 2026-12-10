@@ -304,7 +304,7 @@ func TestThreadOfSwitchedOffModule(t *testing.T) {
 			h := newTestManager(t)
 			h.store = newMemStore()
 			h.connectors = connector.NewRegistry(nil)
-			h.opts.Modules = moduleswitch.Off(c.off...)
+			h.SyncModules(moduleswitch.Off(c.off...))
 			code, out := call(t, h.routes(), "GET", path, h.cfg.Token, "")
 			if code != c.code {
 				t.Fatalf("%d, want %d: %v", code, c.code, out)

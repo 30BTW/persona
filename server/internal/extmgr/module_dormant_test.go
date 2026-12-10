@@ -94,7 +94,7 @@ func restartExtensions(h *Manager) *extension.Registry {
 		}
 		old.ops.wg.Wait()
 	}
-	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h.modules())
+	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h)
 	h.extensions.sandboxes.noDefault = true
 	h.attachExtensions(context.Background())
 	return h.extensions.reg
@@ -244,8 +244,8 @@ func TestModulesOffHoldsInstalledProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, secrets := storedVolc(t, h)
-	saved := h.opts.Modules
-	h.opts.Modules = moduleswitch.Off("volc")
+	saved := h.modules()
+	h.SyncModules(moduleswitch.Off("volc"))
 	reg := restartExtensions(h)
 	if reg.Get("volc") != nil || reg.SnapshotExact("volc") != nil || h.extensions.get("volc") != nil || len(h.reportModules()) != 0 {
 		t.Fatal("a switched-off module's provider is listed, runs or reports")
@@ -253,7 +253,7 @@ func TestModulesOffHoldsInstalledProvider(t *testing.T) {
 	if after, now := storedVolc(t, h); !reflect.DeepEqual(after, before) || !reflect.DeepEqual(now, secrets) {
 		t.Fatalf("the held row changed:\n%+v\n%+v", after, before)
 	}
-	h.opts.Modules = saved
+	h.SyncModules(saved)
 	p := restartExtensions(h).SnapshotExact("volc")
 	if p == nil || p.Record.Source != extension.SourceInstalled || !sameValue(p.Record.Config, before.Config) || isVolc(h.modules(), p) {
 		t.Fatalf("switched on again: %+v", p)

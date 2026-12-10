@@ -318,10 +318,10 @@ func TestReportModulesFollowRegistry(t *testing.T) {
 		}
 		modules(c+" on again", extwire.ModuleProvider{ID: "volc", On: true})
 	}
-	saved := h.opts.Modules
-	h.opts.Modules = moduleswitch.Off("volc")
+	saved := h.modules()
+	h.SyncModules(moduleswitch.Off("volc"))
 	modules("modules setting off", extwire.ModuleProvider{ID: "volc", On: false})
-	h.opts.Modules = saved
+	h.SyncModules(saved)
 
 	// A restart: the registry and the markets are read from the store again.
 	reg = restartExtensions(h)

@@ -34,4 +34,5 @@ type ModuleSwitchView struct {
 	OptIn           []string `json:"opt_in"`
 	Loaded          []string `json:"loaded"`
 	RestartRequired bool     `json:"restart_required"`
+	HotReload       []string `json:"hot_reload,omitempty"` // compiled modules that can apply their saved choice live
 }

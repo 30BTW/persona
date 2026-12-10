@@ -12,8 +12,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -108,6 +110,24 @@ func (s *Snapshot) RetainedScheduleFactsRunner() modapi.ScheduleFactsRunner {
 
 // SwitchedOff reports whether the module choice applied in this snapshot is off.
 func (s *Snapshot) SwitchedOff(id string) bool { return slices.Contains(s.off, id) }
+
+// Switch is the effective choice read by provider seams. Cold choices still reflect startup.
+func (s *Snapshot) Switch() moduleswitch.Set { return moduleswitch.Off(s.off...) }
+
+// SwitchView reports the saved choices and the contributions loaded in this generation.
+func (s *Snapshot) SwitchView(sw settings.ModuleSwitch) assistantwire.ModuleSwitchView {
+	loaded := []string{}
+	for _, mod := range s.kernel.Modules() {
+		loaded = append(loaded, mod.ID)
+	}
+	slices.Sort(loaded)
+	hot := s.kernel.HotModules()
+	slices.Sort(hot)
+	return assistantwire.ModuleSwitchView{
+		Enabled: append([]string{}, sw.Enabled...), Disabled: sw.Disabled, OptIn: settings.ModuleOptIns(s.kernel.OptIn()), Loaded: loaded,
+		RestartRequired: s.RestartRequired(sw), HotReload: hot,
+	}
+}
 
 // RestartRequired reports whether cold built-ins or startup-only provider and client choices are out of sync.
 func (s *Snapshot) RestartRequired(sw settings.ModuleSwitch) bool {

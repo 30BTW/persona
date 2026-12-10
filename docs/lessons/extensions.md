@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- Re-run module-switch bus tests with a real database when a manifest changes its hot-reload policy (#28871).
+  `TestAssistantModulesOverBus` skips without `PERSONA_TEST_DATABASE_URL`, even with `PERSONA_SLOW_TESTS=1`. Assert the
+  loaded module and restart receipt after the write through the selected manager.
+
 - A built-in manager running as its own service or in a separate network namespace must not derive extension Hub access from a shared `hub.json` copy's `listen` (#27964). Only the Hub child is direct; every other deployment sets `extmgr.Options.HubRemote` and uses the manager-scoped relay, whose target is `Options.HubURL`. `hubURL()` is the single source for `PERSONA_HUB_URL`, initialize and the sandbox egress `HubAddr`; never add a `127.0.0.1:18660` fallback for a manager. The Hub's proof and `extensions.authorize` path treats `assistant` like any other manager, so test the real relay request and its proof for that id.
 
 - Record the previous sealed page when producing Web bundle review lineage (#24161). A privileged first install

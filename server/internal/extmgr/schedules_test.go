@@ -791,7 +791,7 @@ func TestScheduleLoopStoreResolutionRace(t *testing.T) {
 // locked writes (#22929). The test is synchronization-driven (a stop channel plus WaitGroups), with no fixed sleep.
 func TestScheduleReconcileConcurrentRegistryMutationsRace(t *testing.T) {
 	h := newTestManager(t) // h.started is already closed; only the scheduler and its helpers are used.
-	ps := newExtensionsWith(t.TempDir(), nil, h.logf, h.modules())
+	ps := newExtensionsWith(t.TempDir(), nil, h.logf, h)
 	h.extensions = ps
 	reg := ps.reg
 

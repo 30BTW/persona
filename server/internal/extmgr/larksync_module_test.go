@@ -182,7 +182,7 @@ func doSyncReq(t *testing.T, mux http.Handler, method, path, body string) (int, 
 // returns immediately, and previously stored sync settings stay untouched.
 func TestLarkSyncFollowsItsModule(t *testing.T) {
 	h := newTestManager(t)
-	h.opts.Modules = moduleswitch.Off("lark")
+	h.SyncModules(moduleswitch.Off("lark"))
 	st := newLarkSyncMemStore(time.Now)
 	savedPrefs := `{"schedule_hour":5}`
 	st.vals[larksyncwire.SettingPrefs] = json.RawMessage(savedPrefs)

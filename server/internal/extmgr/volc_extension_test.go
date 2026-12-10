@@ -36,7 +36,7 @@ func needsVolcModule(t *testing.T) builtinext.Volc {
 func TestNoVolcWithoutItsModule(t *testing.T) {
 	h := newTestManager(t)
 	if _, ok := builtinext.VolcSpeech(moduleswitch.Set{}); ok { // built in: switched off at run time
-		h.opts.Modules = moduleswitch.Off("volc")
+		h.SyncModules(moduleswitch.Off("volc"))
 	}
 	h.store = newExtensionStore()
 	startTestExtensions(t, h)

@@ -7,7 +7,7 @@
   "categories": ["governance_ops"],
   "tier": "advanced",
   "host_target": {"kind": "extension", "id": "cache-monitor"},
-  "hot_reload": false,
+  "hot_reload": true,
   "feature": "module.cache-monitor",
   "default": "off"
 }

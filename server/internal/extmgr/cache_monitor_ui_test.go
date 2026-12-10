@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,12 +37,12 @@ func TestCacheMonitorDormantWhenUnavailable(t *testing.T) {
 		h := newTestManager(t)
 		h.store = store
 		if off {
-			h.opts.Modules = moduleswitch.Off(id)
+			h.SyncModules(moduleswitch.Off(id))
 		} else {
 			if _, inBuild := builtinext.CacheMonitorExtension(moduleswitch.Set{}); inBuild {
 				continue
 			}
-			h.opts.Modules = moduleswitch.Off()
+			h.SyncModules(moduleswitch.Off())
 		}
 		startTestExtensions(t, h)
 		if h.extensions.reg.Snapshot(id) != nil || h.extensions.get(id) != nil {
@@ -54,13 +55,96 @@ func TestCacheMonitorDormantWhenUnavailable(t *testing.T) {
 	}
 }
 
-func TestCacheMonitorProtocolOnWebAndIOS(t *testing.T) {
+func TestCacheMonitorFollowsLiveModuleSwitch(t *testing.T) {
 	id := builtinext.CacheMonitorID
 	m, inBuild := builtinext.CacheMonitorExtension(moduleswitch.Set{})
 	if !inBuild {
 		t.Skip("cache monitor not linked in this build")
 	}
-	pageID, overviewID := m.UIContributions()
+	cacheMonitorSessionFixture(t)
+	page, card := m.UIContributions()
+	h, other := newTestManager(t), newTestManager(t)
+	off := h.modules()
+	on := moduleswitch.Off(slices.DeleteFunc(off.IDs(), func(held string) bool { return held == id })...)
+	other.SyncModules(on)
+	other.store = &cacheMonitorTestStore{extensionStore: newExtensionStore()}
+	startTestExtensions(t, other)
+	// Start with a saved built-in row dormant. Enabling the module should recover its contribution choices.
+	store := newExtensionStore()
+	row := extension.Record{ID: id, Source: extension.SourceBuiltin, Version: "1.0.0", Enabled: true,
+		DisabledContributions: []string{"ui/" + card}}
+	store.rows[id] = row
+	h.store = &cacheMonitorTestStore{extensionStore: store}
+	startTestExtensions(t, h)
+	assertUI := func(h *Manager, wantPage, wantCard bool) {
+		t.Helper()
+		mux := http.NewServeMux()
+		h.extensionUIRoutes(mux)
+		call := func(method, path string, p principal) *httptest.ResponseRecorder {
+			r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader("{}"))
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
+			return w
+		}
+		owner := principal{Role: roleFull}
+		list := call(http.MethodGet, "/api/v1/extensions/-/ui?platform=web", owner)
+		var got struct{ UI []UIPlace }
+		if err := json.Unmarshal(list.Body.Bytes(), &got); list.Code != http.StatusOK || err != nil {
+			t.Fatalf("discover UI: %d %s (%v)", list.Code, list.Body, err)
+		}
+		places := map[string]string{}
+		for _, item := range got.UI {
+			if item.Extension == id {
+				places[item.ID] = item.Placement
+			}
+		}
+		if (places[page] == "nav_page") != wantPage || (places[card] == "overview_card") != wantCard {
+			t.Fatalf("cache monitor places = %v, want page %t and card %t", places, wantPage, wantCard)
+		}
+		path := "/api/v1/extensions/" + id + "/-/ui/" + page
+		wantStatus := http.StatusNotFound
+		if wantPage {
+			wantStatus = http.StatusOK
+		}
+		if got := call(http.MethodPost, path, owner); got.Code != wantStatus || wantPage && !strings.Contains(got.Body.String(), "90.0%") {
+			t.Fatalf("render page = %d %s, want %d", got.Code, got.Body, wantStatus)
+		}
+		if got := call(http.MethodPost, path, principal{Role: roleFull, Extension: "other-extension"}); got.Code != http.StatusNotFound {
+			t.Fatalf("extension caller received cache monitor data: %d %s", got.Code, got.Body)
+		}
+	}
+	assertUI(h, false, false)
+	assertUI(other, true, true)
+	h.SyncModules(on)
+	assertUI(h, true, false)
+	if got := h.extensions.reg.Snapshot(id); !slices.Equal(got.Record.DisabledContributions, row.DisabledContributions) {
+		t.Fatalf("startup contribution choices changed: %+v", got.Record)
+	}
+	if err := h.extensions.reg.SetContribution(t.Context(), id, "ui", card, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	assertUI(h, true, true)
+	h.SyncModules(off)
+	assertUI(h, false, false)
+	assertUI(other, true, true)
+	if !h.extensions.reg.ModuleHeld(id) || h.extensions.reg.Get(id) != nil || h.extensions.get(id) != nil {
+		t.Fatal("live disable left the registry or renderer published")
+	}
+	h.SyncModules(on)
+	assertUI(h, true, true)
+	if h.extensions.reg.ModuleHeld(id) || !h.extensions.modules().On(id) || !h.modules().On(id) {
+		t.Fatal("live enable did not clear the hold and publish one switch to both readers")
+	}
+	if got := len(hubOf(h).broadcastsOf("assistant_pages")); got != 3 {
+		t.Fatalf("switches sent %d places refreshes, want three", got)
+	}
+	if got := len(hubOf(other).broadcastsOf("assistant_pages")); got != 0 {
+		t.Fatalf("unaffected manager sent %d places refreshes", got)
+	}
+}
+
+func cacheMonitorSessionFixture(t *testing.T) {
+	t.Helper()
 	home := t.TempDir()
 	for name, value := range map[string]string{
 		"HOME": home, "USERPROFILE": home, "PERSONA_HOME": filepath.Join(home, ".persona"),
@@ -82,9 +166,19 @@ func TestCacheMonitorProtocolOnWebAndIOS(t *testing.T) {
 	if err := os.WriteFile(path, []byte(string(first)+"\n"+next+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCacheMonitorProtocolOnWebAndIOS(t *testing.T) {
+	id := builtinext.CacheMonitorID
+	m, inBuild := builtinext.CacheMonitorExtension(moduleswitch.Set{})
+	if !inBuild {
+		t.Skip("cache monitor not linked in this build")
+	}
+	cacheMonitorSessionFixture(t)
+	pageID, overviewID := m.UIContributions()
 	h := newTestManager(t)
 	store := &cacheMonitorTestStore{extensionStore: newExtensionStore()}
-	h.opts.Modules = moduleswitch.Off()
+	h.SyncModules(moduleswitch.Off())
 	h.store = store
 	startTestExtensions(t, h)
 	hp := h.extensions.get(id)

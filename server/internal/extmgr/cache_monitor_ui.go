@@ -7,17 +7,20 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 func (h *Manager) addCacheMonitor(reg *extension.Registry) {
-	m, on := builtinext.CacheMonitorExtension(h.modules())
-	reg.HoldModule(builtinext.CacheMonitorID, !on)
-	if !on {
+	id := builtinext.CacheMonitorID
+	m, compiled := builtinext.CacheMonitorExtension(moduleswitch.Set{})
+	defer reg.HoldModule(id, !compiled || !h.modules().On(id))
+	if !compiled {
 		return
 	}
 	pageID, overviewID := m.UIContributions()
@@ -40,6 +43,26 @@ func (h *Manager) addCacheMonitor(reg *extension.Registry) {
 	}
 }
 
+func (h *Manager) syncCacheMonitor() {
+	ps := h.extensions
+	if ps == nil {
+		return
+	}
+	id := builtinext.CacheMonitorID
+	_, on := builtinext.CacheMonitorExtension(h.modules())
+	off := !on
+	if ps.reg.ModuleHeld(id) == off || !ps.reg.HoldModule(id, off) {
+		return
+	}
+	kind := "enabled"
+	if off {
+		kind = "disabled"
+	}
+	ps.changed(extension.Change{ID: id, Kind: kind})
+	// This event asks connected clients to reread their manager's extension UI places.
+	h.broadcast(assistantwire.ChangedEvent{Type: assistantwire.AssistantPagesChanged})
+}
+
 // cacheMonitorUI binds the renderer to one enabled built-in installation.
 // Read the track registry before consulting cached aggregates, so a newly
 // protected track or an unavailable registry cannot return an old view.
@@ -47,7 +70,8 @@ func (ps *extensions) cacheMonitorUI(p *extension.Extension) func(context.Contex
 	if ps.h == nil || p.Record.Source != extension.SourceBuiltin || p.Record.ID != builtinext.CacheMonitorID {
 		return nil
 	}
-	m, ok := builtinext.CacheMonitorExtension(ps.modules())
+	// The active registry entry admits the renderer. The provider remains compiled while the module is held.
+	m, ok := builtinext.CacheMonitorExtension(moduleswitch.Set{})
 	if !ok {
 		return nil
 	}

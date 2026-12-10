@@ -83,7 +83,7 @@ func TestNoVoiceWithoutItsModule(t *testing.T) {
 	h := newTestManager(t)
 	_, built := builtinext.VoiceExtension(moduleswitch.Set{})
 	if built { // built in: switched off at run time, absent the same way
-		h.opts.Modules = moduleswitch.Off("voice")
+		h.SyncModules(moduleswitch.Off("voice"))
 	}
 	h.store = newExtensionStore()
 	startTestExtensions(t, h, voiceEntry("talk"))
@@ -120,7 +120,7 @@ func TestVoiceExtensionRoutesAre404WithoutItsModule(t *testing.T) {
 	h := newTestManager(t)
 	_, built := builtinext.VoiceExtension(moduleswitch.Set{})
 	if built {
-		h.opts.Modules = moduleswitch.Off("voice")
+		h.SyncModules(moduleswitch.Off("voice"))
 	}
 	h.store = newExtensionStore()
 	startTestExtensions(t, h, voiceEntry("talk"))

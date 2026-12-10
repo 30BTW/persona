@@ -757,8 +757,8 @@ func TestIMessageModulesOffHoldsInstalledProvider(t *testing.T) {
 	}
 	before := storedIMessageRow(t, h)
 
-	savedModules := h.opts.Modules
-	h.opts.Modules = moduleswitch.Off("imessage")
+	savedModules := h.modules()
+	h.SyncModules(moduleswitch.Off("imessage"))
 	reg := restartExtensions(h)
 	h.applyIMessage() // the startup reconciliation startConnectors runs after attachExtensions
 	if reg.Get(imessageExtensionID) != nil || reg.SnapshotExact(imessageExtensionID) != nil || h.extensions.get(imessageExtensionID) != nil {
@@ -782,7 +782,7 @@ func TestIMessageModulesOffHoldsInstalledProvider(t *testing.T) {
 		t.Fatalf("the held row changed:\nbefore %+v\nafter  %+v", before, after)
 	}
 
-	h.opts.Modules = savedModules
+	h.SyncModules(savedModules)
 	reg = restartExtensions(h)
 	h.applyIMessage()
 	p := reg.SnapshotExact(imessageExtensionID)

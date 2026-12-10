@@ -85,8 +85,8 @@ func TestAssistantModulesOverBus(t *testing.T) {
 		t.Fatalf("default manager switch = %+v", got)
 	}
 	compiled := slices.ContainsFunc(kernel.Builtin(), func(m modapi.Module) bool { return m.Info().ID == "task-workspace" })
-	if got := request(http.MethodPut, manager, enable, http.StatusOK); got.RestartRequired != compiled ||
-		slices.Contains(got.Loaded, "task-workspace") ||
+	if got := request(http.MethodPut, manager, enable, http.StatusOK); got.RestartRequired ||
+		slices.Contains(got.Loaded, "task-workspace") != compiled || slices.Contains(got.HotReload, "task-workspace") != compiled ||
 		!slices.Equal(got.Disabled, []string{"glasses"}) || !slices.Equal(got.Enabled, []string{"task-workspace"}) {
 		t.Fatalf("selected manager switch = %+v", got)
 	}
@@ -96,7 +96,8 @@ func TestAssistantModulesOverBus(t *testing.T) {
 	if err := store.PutSetting(ctx, "assistant", map[string]bool{"tasks_kernel": false}); err != nil {
 		t.Fatal(err)
 	}
-	if got := request(http.MethodGet, manager, "", http.StatusOK); got.RestartRequired != compiled || !slices.Equal(got.Enabled, []string{"task-workspace"}) {
+	if got := request(http.MethodGet, manager, "", http.StatusOK); got.RestartRequired || !slices.Equal(got.Enabled, []string{"task-workspace"}) ||
+		slices.Contains(got.Loaded, "task-workspace") != compiled {
 		t.Fatalf("selected manager with a saved Tasks Kernel opt-out = %+v", got)
 	}
 	if got := request(http.MethodGet, assistantwire.AssistantID, "", http.StatusOK); len(got.Enabled) != 0 {

@@ -57,7 +57,7 @@ func imessagePersonKey(handle string) string {
 func TestManagerWithoutIMessage(t *testing.T) {
 	h := newTestManager(t)
 	if imessageport.Factory(moduleswitch.Set{}) != nil { // built in: switched off at run time, absent the same way
-		h.opts.Modules = moduleswitch.Off("imessage")
+		h.SyncModules(moduleswitch.Off("imessage"))
 	}
 	h.connectors = connector.NewRegistry(nil)
 	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}

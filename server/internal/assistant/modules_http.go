@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -30,7 +29,7 @@ func (s *Service) getModulesHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeModuleSwitchView(w, sw, s.moduleRuntime.For(r.Context()))
+	apierr.WriteJSON(w, s.moduleRuntime.For(r.Context()).SwitchView(sw))
 }
 
 func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,18 +63,5 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeModuleSwitchView(w, sw, s.moduleRuntime.Current())
-}
-
-func writeModuleSwitchView(w http.ResponseWriter, sw ModuleSwitch, snapshot *modruntime.Snapshot) {
-	modules := snapshot.Kernel()
-	loaded := []string{}
-	for _, mod := range modules.Modules() {
-		loaded = append(loaded, mod.ID)
-	}
-	slices.Sort(loaded)
-	apierr.WriteJSON(w, assistantwire.ModuleSwitchView{
-		Enabled: append([]string{}, sw.Enabled...), Disabled: sw.Disabled, OptIn: settings.ModuleOptIns(modules.OptIn()), Loaded: loaded,
-		RestartRequired: snapshot.RestartRequired(sw),
-	})
+	apierr.WriteJSON(w, s.moduleRuntime.Current().SwitchView(sw))
 }

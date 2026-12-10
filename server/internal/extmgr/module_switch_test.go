@@ -23,7 +23,7 @@ func TestManagerDropsSwitchedOffNodePrograms(t *testing.T) {
 		{[]string{"imessage", "phone-extra"}, []string{"cua", "ego"}},
 		{[]string{"github", "voice"}, []string{"cua", "ego", "imessage", "iphone"}},
 	} {
-		h := &Manager{opts: Options{Modules: moduleswitch.Off(tt.off...)}}
+		h := New(Options{Dir: t.TempDir(), Modules: moduleswitch.Off(tt.off...)})
 		if got := h.switchedInfo(info).BuiltinPrograms; !slices.Equal(got, tt.want) {
 			t.Errorf("off %v: builtin programs %v, want %v", tt.off, got, tt.want)
 		}

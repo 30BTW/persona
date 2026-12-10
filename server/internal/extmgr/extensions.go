@@ -314,21 +314,21 @@ type extensions struct {
 	voiceVolcSent string
 	// hubRelay is how a relayed manager's extensions reach the hub's API (hub_relay.go).
 	hubRelay hubRelay
-	// moduleSwitch is the manager's run-time module switch (Options.Modules), given when it made the extensions.
-	moduleSwitch moduleswitch.Set
 }
+
+func (ps *extensions) modules() moduleswitch.Set { return ps.h.modules() }
 
 // newExtensions is the registry with hub.json's plugins: a bad entry is logged and skipped. Built-in and installed ones
 // join when the hub attaches its database (attachExtensions).
 func newExtensions(dir string, cfgs []ExtensionConfig, logf func(string, ...any)) *extensions {
-	return newExtensionsWith(dir, cfgs, logf, moduleswitch.Set{})
+	return newExtensionsWith(dir, cfgs, logf, nil)
 }
 
 // newExtensionsWith is newExtensions under the manager's run-time module switch: a hub.json entry that runs a
 // switched-off module's program is not taken over by its built-in extension.
-func newExtensionsWith(dir string, cfgs []ExtensionConfig, logf func(string, ...any), modules moduleswitch.Set) *extensions {
+func newExtensionsWith(dir string, cfgs []ExtensionConfig, logf func(string, ...any), h *Manager) *extensions {
 	root := extensionsRoot(dir, logf)
-	ps := &extensions{moduleSwitch: modules, dir: dir, root: root, reg: extension.NewRegistry(root, nil, nil, 0), journal: logf, byID: map[string]*hubExtension{},
+	ps := &extensions{h: h, dir: dir, root: root, reg: extension.NewRegistry(root, nil, nil, 0), journal: logf, byID: map[string]*hubExtension{},
 		stats: newExtensionMetrics(), resolves: checkLimiter{most: secretResolvesMost, window: secretResolveWindow}}
 	// The hub's lines about an extension go into its log too (the host's own go there through the spec's Observe).
 	ps.logf = func(format string, args ...any) {
@@ -585,11 +585,14 @@ func (s hubSealer) Open(sealed string) (string, error) { return s.h.openKey(seal
 // registers the connectors plugins contribute (startConnectors calls it between the hub's own connectors and Start).
 func (h *Manager) attachExtensions(ctx context.Context) {
 	if h.extensions == nil {
-		h.extensions = newExtensionsWith(h.dataDirOrTemp(), nil, h.logf, h.modules())
+		h.extensions = newExtensionsWith(h.dataDirOrTemp(), nil, h.logf, h)
 	}
 	ps := h.extensions
 	ps.mu.Lock()
-	ps.h, ps.ctx = h, ctx
+	if ps.h == nil {
+		ps.h = h
+	}
+	ps.ctx = ctx
 	ps.mu.Unlock()
 	var store extension.Store
 	if s, ok := h.store.(extension.Store); ok {
@@ -1017,8 +1020,8 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	}
 	p, epoch := ps.reg.SnapshotExactWithSettingsEpoch(id)
 	if p == nil {
-		// An alias still owns this slot; only a genuine removal forgets its preferences.
-		if ps.reg.Get(id) == nil {
+		// An alias or dormant module still owns this slot.
+		if ps.reg.Get(id) == nil && !ps.reg.ModuleHeld(id) {
 			ps.forgetSandbox(ctx, id)
 		}
 		return nil, nil

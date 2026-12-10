@@ -28,7 +28,7 @@ import (
 func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func() []browserCallSeen) {
 	t.Helper()
 	h, _ := imessageMarketHub(t)
-	h.opts.Modules = moduleswitch.Off(imessagewire.ID)
+	h.SyncModules(moduleswitch.Off(imessagewire.ID))
 	m, seen := extensionNodeMachine(t, h, "mac", "darwin", "arm64", false)
 	cfg := `{"machines":["mac"]}`
 	if official {
