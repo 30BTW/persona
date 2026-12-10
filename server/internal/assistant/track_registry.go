@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -200,6 +201,11 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, []kindEntry) {
 		return r.list, r.kinds
 	}
 	list, kinds := s.builtinTracks(), builtinKinds()
+	if dp, rev, err := trackdispatch.ReadBuiltin(ctx, s.store(), SpaceHealth); err != nil {
+		s.logf("tracks: read builtin overrides: %v", err)
+	} else if len(list) > 0 && list[0].Slug == SpaceHealth {
+		list[0].Config.Dispatch, list[0].Revision = dp, rev
+	}
 	if s.trackKindsExt != nil {
 		raw, err := s.trackKindsExt.DomainTrackKindsJSON(ctx)
 		if err != nil {

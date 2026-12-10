@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -34,7 +35,6 @@ var _ trackWriteStore = (*db.DB)(nil)
 const (
 	trackTitleMax       = 80
 	trackDescriptionMax = 500
-	trackOverrideMax    = 16 << 10
 	trackBodyMax        = 64 << 10
 )
 
@@ -57,7 +57,8 @@ func wireTrack(e trackEntry) assistantwire.Track {
 		cats = []string{}
 	}
 	return assistantwire.Track{Slug: e.Slug, Kind: e.Kind, Title: e.Title, Icon: e.Icon, Description: e.Description,
-		DefaultCategories: cats, Template: e.Template, Config: e.Config, Builtin: e.Builtin, Archived: e.Archived, Revision: e.Revision}
+		DefaultCategories: cats, Template: e.Template, Config: e.Config, Builtin: e.Builtin, Archived: e.Archived, Revision: e.Revision,
+		DispatchEditable: trackdispatch.Editable(e.Slug, e.Builtin, e.Archived)}
 }
 
 // wireKind is k as the apps see it.
@@ -115,21 +116,7 @@ func decodeTrackBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// normalOverride is a track's override in its stored form ("{}" for none), or an error when it is not a JSON object
-// or too large.
-func normalOverride(raw json.RawMessage) ([]byte, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return []byte("{}"), nil
-	}
-	if len(trimmed) > trackOverrideMax {
-		return nil, fmt.Errorf("config_override: larger than %d bytes", trackOverrideMax)
-	}
-	if !strings.HasPrefix(trimmed, "{") || !json.Valid([]byte(trimmed)) {
-		return nil, errors.New("config_override: not a JSON object")
-	}
-	return []byte(trimmed), nil
-}
+func normalOverride(raw json.RawMessage) ([]byte, error) { return trackdispatch.NormalOverride(raw) }
 
 func (s *Service) trackList(w http.ResponseWriter, r *http.Request) {
 	out := assistantwire.Tracks{Tracks: []assistantwire.Track{}}
@@ -220,7 +207,12 @@ func (s *Service) trackChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e.Builtin {
-		apierr.Write(w, http.StatusForbidden, errors.New("a built-in track is not changed"))
+		if status, err := trackdispatch.UpdateBuiltin(ctx, s.store(), e.Slug, e.Revision, in); err != nil {
+			apierr.Write(w, status, err)
+			return
+		}
+		s.tracksChanged()
+		s.answerTrack(ctx, w, slug, http.StatusOK)
 		return
 	}
 	if in.Revision != e.Revision {
@@ -291,23 +283,8 @@ func (s *Service) trackChange(w http.ResponseWriter, r *http.Request) {
 	s.answerTrack(ctx, w, slug, http.StatusOK)
 }
 
-// rhythmsUnchanged: a track sets its rhythms only when it is created (later, its scheduled tasks are changed as
-// scheduled tasks).
 func rhythmsUnchanged(before, after []byte) error {
-	pick := func(raw []byte) string {
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &fields)
-		var v any
-		if r, ok := fields["rhythms"]; ok && json.Unmarshal(r, &v) == nil {
-			b, _ := json.Marshal(v)
-			return string(b)
-		}
-		return ""
-	}
-	if pick(before) != pick(after) {
-		return errors.New("config_override.rhythms: set only when the track is created; change its scheduled tasks instead")
-	}
-	return nil
+	return trackdispatch.RhythmsUnchanged(before, after)
 }
 
 // answerTrack answers with track slug as the registry has it now.

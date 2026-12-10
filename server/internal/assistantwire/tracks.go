@@ -180,6 +180,7 @@ type Track struct {
 	Builtin           bool            `json:"builtin"`
 	Archived          bool            `json:"archived"`
 	Revision          int64           `json:"revision"`
+	DispatchEditable  bool            `json:"dispatch_editable,omitempty"`
 }
 
 // Tracks is GET /api/v1/assistant/tracks: every track, the built-in ones and archived ones included.

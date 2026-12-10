@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -263,8 +264,14 @@ func (s *Service) deliverHealthTell(ctx context.Context, st healthTellStore, r d
 		if healthTellOffline(err) {
 			return false, false
 		}
-		binding, bindErr := s.models().ResolveModel(ctx, "assistant")
-		claude := bindErr == nil && s.models().LauncherAgent(ctx, machine, strings.TrimPrefix(binding.Provider, "launcher.")) == "claude"
+		claude := trackdispatch.IsClaudeStart(s.spaceConversationDispatch(ctx, SpaceHealth), func(launcher string) string {
+			return s.models().LauncherAgent(ctx, machine, launcher)
+		}, func() string {
+			if b, berr := s.models().ResolveModel(ctx, "assistant"); berr == nil {
+				return strings.TrimPrefix(b.Provider, "launcher.")
+			}
+			return ""
+		})
 		return s.healthTellAttempt(ctx, st, r, err, sendUnknown(err) && !claude)
 	}
 	ref := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}

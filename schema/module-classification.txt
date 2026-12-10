@@ -320,6 +320,7 @@ go server/internal/assistant/tonecardstore core
 go server/internal/assistant/tonecards core
 go server/internal/assistant/topics core
 go server/internal/assistant/topicsnapshot core
+go server/internal/assistant/trackdispatch core
 go server/internal/assistant/translatesegment core
 go server/internal/assistant/tray core
 go server/internal/assistant/traytell core
