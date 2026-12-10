@@ -420,7 +420,7 @@ func (m *Machine) reconnect() {
 	p := m.peer
 	m.mu.Unlock()
 	if p != nil {
-		p.Close(errors.New("reconnect requested"))
+		p.Close(errReconnect)
 	}
 	select {
 	case m.kick <- struct{}{}:

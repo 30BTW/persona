@@ -24,6 +24,7 @@ import (
 )
 
 var (
+	errReconnect                                            = errors.New("reconnect requested")
 	errSwitched, rewatchWait, rewatchTries                  = errors.New("moved to a better path"), time.Second, 8
 	lanesWait, lanesFailLimit, lanesFailWithin, lanesOffFor = 10 * time.Second, 3, 10 * time.Minute, time.Hour
 	claudeVersionRetry                                      atomic.Pointer[[]time.Duration]
@@ -194,7 +195,8 @@ func (m *Machine) run(ctx context.Context) {
 		if errors.Is(err, rpc.ErrFrame) {
 			m.noteFrameFailure(err)
 		}
-		m.d.pathEnded(connPath, true, err, routeLasted, planned || conn.restarting.Load())
+		// Peer.Close preserves the first cause: a later reconnect cannot hide a real failure.
+		m.d.pathEnded(connPath, true, err, routeLasted, planned || conn.restarting.Load() || errors.Is(conn.peer.Err(), errReconnect))
 		conn.close()
 		m.eventRetire.Lock()
 		m.detach(err, planned)
