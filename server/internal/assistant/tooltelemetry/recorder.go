@@ -50,14 +50,14 @@ func New(managerID string, database func() Database, logf func(string, ...any)) 
 
 type bucketKey struct {
 	day   time.Time
-	kind  assistantwire.CapabilityKind
+	kind  assistantwire.CapabilityUsageKind
 	name  string
 	scene string
 }
 
 // Record adds a completed call to its UTC day bucket. Passive MCP and skill observers can call this with their
 // resolved capability name. The recorder accepts only identity and timing/outcome metadata.
-func (c *Component) Record(kind assistantwire.CapabilityKind, name string, scene toolfold.Scene, folded, failed bool, duration time.Duration, at time.Time) {
+func (c *Component) Record(kind assistantwire.CapabilityUsageKind, name string, scene toolfold.Scene, folded, failed bool, duration time.Duration, at time.Time) {
 	if c == nil || !kind.Valid() || !validName(name) || !scene.Valid() {
 		return
 	}

@@ -20,7 +20,7 @@ const pinningKey = "assistant.capability_pinning"
 var errDatabaseUnavailable = errors.New("capability database unavailable")
 
 type capabilityKey struct {
-	kind assistantwire.CapabilityKind
+	kind assistantwire.CapabilityUsageKind
 	name string
 }
 

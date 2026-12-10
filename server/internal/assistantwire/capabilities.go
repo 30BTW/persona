@@ -14,18 +14,18 @@ func init() {
 	Routes = append(Routes, RouteCapabilityUsage, RouteCapabilityPins, RouteSetCapabilityPins)
 }
 
-// CapabilityKind identifies the unit counted or configured by the Manager.
-type CapabilityKind string
+// CapabilityUsageKind identifies the unit counted or configured by the Manager.
+type CapabilityUsageKind string
 
 const (
-	CapabilityTool      CapabilityKind = "tool"
-	CapabilityMCPServer CapabilityKind = "mcp_server"
-	CapabilitySkill     CapabilityKind = "skill"
-	CapabilityCLITool   CapabilityKind = "cli_tool"
+	CapabilityTool      CapabilityUsageKind = "tool"
+	CapabilityMCPServer CapabilityUsageKind = "mcp_server"
+	CapabilitySkill     CapabilityUsageKind = "skill"
+	CapabilityCLITool   CapabilityUsageKind = "cli_tool"
 )
 
 // Valid reports whether k is a supported capability kind.
-func (k CapabilityKind) Valid() bool {
+func (k CapabilityUsageKind) Valid() bool {
 	switch k {
 	case CapabilityTool, CapabilityMCPServer, CapabilitySkill, CapabilityCLITool:
 		return true
@@ -44,10 +44,10 @@ const (
 )
 
 type CapabilityPin struct {
-	Kind  CapabilityKind    `json:"kind"`
-	Name  string            `json:"name"`
-	Scene string            `json:"scene,omitempty"` // omitted or * applies to all supported entry scenes
-	Mode  CapabilityPinMode `json:"mode"`
+	Kind  CapabilityUsageKind `json:"kind"`
+	Name  string              `json:"name"`
+	Scene string              `json:"scene,omitempty"` // omitted or * applies to all supported entry scenes
+	Mode  CapabilityPinMode   `json:"mode"`
 }
 
 // CapabilityPinUpdate accepts a single override, a batch in Updates, or ResetAll.
@@ -89,9 +89,9 @@ type CapabilityUsageCounts struct {
 }
 
 type CapabilityUsageEntry struct {
-	Name   string         `json:"name"`
-	Kind   CapabilityKind `json:"kind"`
-	Source string         `json:"source"`
+	Name   string              `json:"name"`
+	Kind   CapabilityUsageKind `json:"kind"`
+	Source string              `json:"source"`
 	CapabilityUsageCounts
 	SchemaBytes     int                      `json:"schema_bytes"`
 	EffectiveState  CapabilityLoadingState   `json:"effective_state"`

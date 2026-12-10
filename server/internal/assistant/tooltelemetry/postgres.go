@@ -11,16 +11,16 @@ import (
 )
 
 type dailyRow struct {
-	Day             string                       `json:"day"`
-	Kind            assistantwire.CapabilityKind `json:"kind"`
-	Name            string                       `json:"name"`
-	Scene           string                       `json:"scene"`
-	CallsTotal      int64                        `json:"calls_total"`
-	CallsDirect     int64                        `json:"calls_direct"`
-	CallsFolded     int64                        `json:"calls_folded"`
-	CallsError      int64                        `json:"calls_error"`
-	TotalDurationMS int64                        `json:"total_duration_ms"`
-	LastUsedAt      time.Time                    `json:"last_used_at"`
+	Day             string                            `json:"day"`
+	Kind            assistantwire.CapabilityUsageKind `json:"kind"`
+	Name            string                            `json:"name"`
+	Scene           string                            `json:"scene"`
+	CallsTotal      int64                             `json:"calls_total"`
+	CallsDirect     int64                             `json:"calls_direct"`
+	CallsFolded     int64                             `json:"calls_folded"`
+	CallsError      int64                             `json:"calls_error"`
+	TotalDurationMS int64                             `json:"total_duration_ms"`
+	LastUsedAt      time.Time                         `json:"last_used_at"`
 }
 
 const upsertDaily = `

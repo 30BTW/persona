@@ -146,7 +146,7 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 		}
 		return usage
 	}
-	item := func(usage assistantwire.CapabilityUsage, kind assistantwire.CapabilityKind, name string) assistantwire.CapabilityUsageEntry {
+	item := func(usage assistantwire.CapabilityUsage, kind assistantwire.CapabilityUsageKind, name string) assistantwire.CapabilityUsageEntry {
 		t.Helper()
 		i := slices.IndexFunc(usage.Items, func(item assistantwire.CapabilityUsageEntry) bool { return item.Kind == kind && item.Name == name })
 		if i < 0 {
@@ -195,7 +195,7 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 	if cli := item(all, assistantwire.CapabilityCLITool, "Bash"); cli.Source != "cli" || cli.CallsTotal != 1 || cli.CallsDirect != 1 || cli.AvgDurationMS != 4 || cli.VisibilityDisabled != nil {
 		t.Fatalf("native CLI tool usage = %+v", cli)
 	}
-	for _, kind := range []assistantwire.CapabilityKind{assistantwire.CapabilityMCPServer, assistantwire.CapabilitySkill} {
+	for _, kind := range []assistantwire.CapabilityUsageKind{assistantwire.CapabilityMCPServer, assistantwire.CapabilitySkill} {
 		if got := item(all, kind, "example"); got.CallsTotal != 1 || got.EffectiveState != assistantwire.CapabilityStateExcluded {
 			t.Fatalf("passively recorded %s = %+v", kind, got)
 		}
