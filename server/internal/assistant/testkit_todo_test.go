@@ -1259,7 +1259,7 @@ func (h *outboxHub) drop() {
 func (h *outboxHub) waitFor(t *testing.T, want []string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for !slices.Equal(h.taken(), want) {
+	for !slices.Equal(slices.DeleteFunc(h.taken(), func(s string) bool { return s == "broadcast directions" }), want) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the hub took %q, want %q", h.taken(), want)
 		}

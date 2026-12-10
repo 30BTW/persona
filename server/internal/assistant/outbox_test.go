@@ -75,6 +75,7 @@ func live(kind string) Broadcast {
 // Queued messages reach the reconnected hub in order before live delivery resumes.
 func TestTheOutboxKeepsWhatTheHubMissed(t *testing.T) {
 	h := newOutboxHub(t)
+	h.take("broadcast directions") // The manager syncs its direction tree in the background.
 	out := &memOutbox{}
 	b := startOutboxManager(t, h, out)
 	ctx := context.Background()
@@ -95,7 +96,6 @@ func TestTheOutboxKeepsWhatTheHubMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitFor(t, []string{"push ntf_1", "broadcast todos", "push ntf_2", "push ntf_3"})
-
 	// Away again: kept again, and handed over when it is back.
 	h.drop()
 	waitForCondition(t, 5*time.Second, "the manager to disconnect", func() bool { return !b.Connected() })
