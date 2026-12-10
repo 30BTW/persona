@@ -453,7 +453,10 @@ func TestDistBudget(t *testing.T) {
 	// Aborting active cold-start gate flights on reset(), guarding omitted signal, and clearing cached
 	// printMode on summary DB reopen/invalidate (`integrations/antigravity/src/{start-gate,summary-db}.ts`, #28202)
 	// adds 23 B packed (497,595 B -> 497,618 B).
-	const budget = 497_618
+	// Retaining both model name and baseModelId in gatewayModelNames and trimming
+	// whitespace-only fallback env vars in proxyUrlFor adds 32 B packed
+	// (497,618 B -> 497,650 B).
+	const budget = 497_650
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

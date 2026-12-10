@@ -346,3 +346,64 @@ test('SOCKS handshake cancellation closes the proxy socket', { timeout: 5000 }, 
   await assert.rejects(pending, /model list failed/)
   await proxy.closed
 })
+
+test('gatewayModelNames keeps both concrete model name and baseModelId and skips blank ids', async () => {
+  const fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      models: [
+        {
+          name: 'models/gemini-2.5-pro-preview-05-06',
+          baseModelId: 'gemini-2.5-pro',
+          supportedGenerationMethods: ['generateContent', 'countTokens'],
+        },
+        {
+          name: 'models/gemini-2.5-flash-001',
+          baseModelId: '   ',
+          supportedGenerationMethods: ['streamGenerateContent'],
+        },
+        {
+          name: 'models/text-embedding-004',
+          baseModelId: 'text-embedding',
+          supportedGenerationMethods: ['embedContent'],
+        },
+      ],
+    }),
+  })
+  const names = await gatewayModelNames({
+    env: { GOOGLE_GEMINI_BASE_URL: 'https://gateway.example.test', GEMINI_API_KEY: KEY },
+    fetchImpl,
+  })
+  assert.deepEqual(
+    [...names].sort(),
+    ['gemini-2.5-flash-001', 'gemini-2.5-pro', 'gemini-2.5-pro-preview-05-06'],
+  )
+  assert.equal(served(names, 'gemini-2.5-pro-preview-05-06'), true)
+  assert.equal(served(names, 'gemini-2.5-pro-preview-05-06-high'), true)
+  assert.equal(served(names, 'gemini-2.5-pro-high'), true)
+  assert.equal(served(names, 'gemini-2.5-flash-001'), true)
+  assert.equal(served(names, 'text-embedding-004'), false)
+})
+
+test('proxyUrlFor ignores whitespace-only env vars when falling back to uppercase or ALL_PROXY', () => {
+  const httpsUrl = new URL('https://gateway.example.test')
+  const httpUrl = new URL('http://gateway.example.test')
+
+  assert.equal(
+    proxyUrlFor(httpsUrl, { https_proxy: '   ', HTTPS_PROXY: 'http://127.0.0.1:8080' })?.port,
+    '8080',
+  )
+  assert.equal(
+    proxyUrlFor(httpsUrl, { https_proxy: '  ', HTTPS_PROXY: '\t', all_proxy: '  ', ALL_PROXY: 'socks5h://127.0.0.1:1080' })?.protocol,
+    'socks5h:',
+  )
+  assert.equal(
+    proxyUrlFor(httpUrl, { http_proxy: '   ', HTTP_PROXY: 'http://127.0.0.1:8081' })?.port,
+    '8081',
+  )
+  assert.equal(
+    proxyUrlFor(httpsUrl, { HTTPS_PROXY: 'http://127.0.0.1:8080', no_proxy: '   ', NO_PROXY: 'gateway.example.test' }),
+    null,
+  )
+})
