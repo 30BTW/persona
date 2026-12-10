@@ -43,6 +43,8 @@ const (
 	// minDiskSlots avoids division by zero when a host reports near-zero disk bytes
 	// and no hard free-disk floor excluded it.
 	minDiskSlots = 0.1
+
+	admissionProcsKey = "assistant-tasks.admission_procs"
 )
 
 // Hit is one machine-level placement filter or exclusion finding.
@@ -483,9 +485,27 @@ func NewRecommendationInput(machineID, name string, isHub bool, headroom *assist
 	}
 }
 
+func formatExclusionHit(lang i18n.Lang, h Hit, excludeSpaces bool) (string, *assistantwire.MachinePlacementExclusionArgs) {
+	if !excludeSpaces || h.key != admissionProcsKey {
+		return HitText(lang, h.key, h.args), exclusionArgs(h.args)
+	}
+	if limit := argString(h.args, "limit", ""); limit != "" {
+		scopedArgs := i18n.Args{"limit": limit}
+		return HitText(lang, "assistant-tasks.admission_procs_scoped", scopedArgs), exclusionArgs(scopedArgs)
+	}
+	return HitText(lang, "assistant-tasks.admission_procs_scoped_no_limit", nil), nil
+}
+
 // BuildRecommendations ranks eligible machines best-first, appends ineligible machines with structured
 // localized exclusion reasons, and formats concise headroom summaries for every entry.
 func BuildRecommendations(inputs []RecommendationInput, lang i18n.Lang) []assistantwire.MachinePlacementRecommendation {
+	return BuildScopedRecommendations(inputs, lang, false)
+}
+
+// BuildScopedRecommendations behaves like BuildRecommendations and, when excludeSpaces is true,
+// redacts global working-session counts from process-limit exclusions so extension and scoped
+// callers cannot infer private-space session counts while preserving real admission eligibility.
+func BuildScopedRecommendations(inputs []RecommendationInput, lang i18n.Lang, excludeSpaces bool) []assistantwire.MachinePlacementRecommendation {
 	type eligibleRow struct {
 		in    RecommendationInput
 		score CandidateScore
@@ -532,11 +552,11 @@ func BuildRecommendations(inputs []RecommendationInput, lang i18n.Lang) []assist
 				continue
 			}
 			seen[h.key] = true
-			text := HitText(lang, h.key, h.args)
+			text, args := formatExclusionHit(lang, h, excludeSpaces)
 			exclusions = append(exclusions, assistantwire.MachinePlacementExclusion{
 				Key:    h.key,
 				Reason: text,
-				Args:   exclusionArgs(h.args),
+				Args:   args,
 			})
 			reasonTexts = append(reasonTexts, text)
 		}

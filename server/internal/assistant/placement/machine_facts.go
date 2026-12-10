@@ -330,7 +330,7 @@ func ResolveWorkingCount(summaryWorking *int, fleetWorking int, hasFleetWorking 
 			workingPtr = &w
 		}
 	}
-	if workingPtr == nil && claudeProcs != nil {
+	if !excludeSpaces && workingPtr == nil && claudeProcs != nil {
 		w := max(*claudeProcs, 0)
 		workingPtr = &w
 	}

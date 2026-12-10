@@ -125,6 +125,8 @@
   "admission_memory_ambiguous": "这台电脑的内存数据缺失或无法判断。",
   "admission_memory": "可用内存只剩 {available}，低于闸线 {limit}。",
   "admission_procs": "已经有 {count} 个 claude 进程在跑，达到上限 {limit}。",
+  "admission_procs_scoped": "运行中的 claude 进程已达到上限 {limit}。",
+  "admission_procs_scoped_no_limit": "运行中的 claude 进程已达到上限。",
   "admission_load": "负载 {load} 超过 {cores} 核 × {multiplier} 的闸线。",
   "admission_swap": "交换区已用 {percent}%（{total} 中用了 {used}），可用内存只剩 {available}。",
   "admission_swap_memory": "交换区已用 {used}（占 {memory} 内存的 {percent}%，上限 {limit}），可用内存只剩 {available}。",

@@ -125,6 +125,8 @@
   "admission_memory_ambiguous": "This computer's memory figures are missing or ambiguous.",
   "admission_memory": "Only {available} of free memory left, below its limit of {limit}.",
   "admission_procs": "{count} claude processes are already running, at its limit of {limit}.",
+  "admission_procs_scoped": "Claude processes are already at their limit of {limit}.",
+  "admission_procs_scoped_no_limit": "Claude process limit reached.",
   "admission_load": "Load {load} exceeds {cores} cores × {multiplier}.",
   "admission_swap": "Swap is {percent}% used ({used} of {total}) and only {available} of memory is free.",
   "admission_swap_memory": "Swap has reached {used} ({percent}% of {memory}, limit {limit}) and only {available} of memory is free.",

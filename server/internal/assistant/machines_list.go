@@ -302,7 +302,7 @@ func (s *Service) machinePlacementRecommendations(ctx context.Context, snaps []m
 		}
 		inputs = append(inputs, placementrank.NewRecommendationInput(id, snap.facts.Name(), snap.summary.IsHub, h, score, exclusions))
 	}
-	return placementrank.BuildRecommendations(inputs, s.lang(ctx))
+	return placementrank.BuildScopedRecommendations(inputs, s.lang(ctx), excludeSpaces)
 }
 
 func (s *Service) toolMachinesList(ctx context.Context) (string, error) {

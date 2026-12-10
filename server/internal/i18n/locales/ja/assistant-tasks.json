@@ -125,6 +125,8 @@
   "admission_memory_ambiguous": "このコンピューターのメモリー値が欠落しているか判別できません。",
   "admission_memory": "空きメモリーは {available} しかなく、上限 {limit} を下回っています。",
   "admission_procs": "claude プロセスが既に {count} 個実行中で、上限 {limit} に達しています。",
+  "admission_procs_scoped": "実行中の claude プロセスは既に上限 {limit} に達しています。",
+  "admission_procs_scoped_no_limit": "実行中の claude プロセスが上限に達しています。",
   "admission_load": "負荷 {load} がコア数 {cores} × {multiplier} を超えています。",
   "admission_swap": "スワップが {percent}% 使用中（{total} 中 {used}）で、空きメモリーは {available} しかありません。",
   "admission_swap_memory": "スワップが {used} に達し（メモリー {memory} の {percent}%、上限 {limit}）、空きメモリーは {available} しかありません。",

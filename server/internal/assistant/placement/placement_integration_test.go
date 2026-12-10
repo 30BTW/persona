@@ -485,6 +485,141 @@ func TestMachineResourcesAndMachinesListExposeRankedRecommendations(t *testing.T
 	}
 }
 
+func TestMachineResourcesProcessLimitExcludesPrivateSpaceCount(t *testing.T) {
+	// Configure a process limit of 2 on a host running 1 public session + 2 private-space sessions (total = 3).
+	// Total count (3) is distinct from both the public working count (1) and the configured limit (2).
+	svc, hub, _, _ := newIntegrationService(t, map[string]any{
+		"enabled":              true,
+		"max_claude_procs":     2,
+		"hub_max_claude_procs": 2,
+	})
+	hub.mu.Lock()
+	hub.sessions["hub-box"] = append(hub.sessions["hub-box"], proto.Session{
+		SessionID: "priv-space-2",
+		Status:    proto.StatusWorking,
+		Space:     "health",
+		Cwd:       identity.HealthDir("/home/dev"),
+	})
+	hub.mu.Unlock()
+	// Deliver the fleet session snapshot so s.workingSessions("hub-box") reports all 3 working sessions
+	// (1 public + 2 private-space), triggering admission_procs against the limit of 2 even though
+	// the node's raw metric sample only reports 1 claude process.
+	svc.FleetUp(context.Background())
+	svc.NodeEvent("hub-box", "sessions.changed", nil)
+
+	findRec := func(t *testing.T, recs []assistantwire.MachinePlacementRecommendation, id string) assistantwire.MachinePlacementRecommendation {
+		t.Helper()
+		for _, r := range recs {
+			if string(r.MachineID) == id {
+				return r
+			}
+		}
+		t.Fatalf("machine %q missing from recommendations: %+v", id, recs)
+		return assistantwire.MachinePlacementRecommendation{}
+	}
+	findExclusion := func(t *testing.T, exs []assistantwire.MachinePlacementExclusion, key string) assistantwire.MachinePlacementExclusion {
+		t.Helper()
+		for _, ex := range exs {
+			if ex.Key == key {
+				return ex
+			}
+		}
+		t.Fatalf("exclusion %q missing from %+v", key, exs)
+		return assistantwire.MachinePlacementExclusion{}
+	}
+
+	// 1. Extension and scoped tokens (excludeSpaces=true): hard admission still marks hub-box ineligible,
+	// while working_agents, exclusion text, summary, and args.count never expose the unpruned global count (3).
+	for _, role := range []string{"extension", "scoped"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/machine-resources", nil)
+		req.Header.Set(assistant.RoleHeader, role)
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("role=%s status=%d body=%s", role, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Machines        []assistantwire.MachineResourceSummary         `json:"machines"`
+			Recommendations []assistantwire.MachinePlacementRecommendation `json:"recommendations"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("role=%s decode: %v", role, err)
+		}
+		for _, m := range resp.Machines {
+			if m.ID == "hub-box" {
+				if m.WorkingAgents == nil || *m.WorkingAgents != 1 {
+					t.Fatalf("role=%s hub-box summary working_agents = %v, want 1", role, m.WorkingAgents)
+				}
+			}
+		}
+		hubRec := findRec(t, resp.Recommendations, "hub-box")
+		if hubRec.Eligible || hubRec.Rank != 0 {
+			t.Fatalf("role=%s hub-box must remain ineligible under process cap: %+v", role, hubRec)
+		}
+		if hubRec.Headroom == nil || hubRec.Headroom.WorkingAgents == nil || *hubRec.Headroom.WorkingAgents != 1 {
+			t.Fatalf("role=%s hub-box headroom leaked private sessions: %+v", role, hubRec.Headroom)
+		}
+		ex := findExclusion(t, hubRec.Exclusions, "assistant-tasks.admission_procs")
+		if ex.Args == nil || ex.Args.Count != nil || ex.Args.Limit != "2" {
+			t.Fatalf("role=%s admission_procs args = %+v, want nil count and limit 2", role, ex.Args)
+		}
+		if strings.Contains(ex.Reason, "3") || strings.Contains(hubRec.Summary, "3") {
+			t.Fatalf("role=%s leaked global working count 3: reason=%q summary=%q", role, ex.Reason, hubRec.Summary)
+		}
+		if !strings.Contains(ex.Reason, "2") || strings.Contains(ex.Reason, "{") {
+			t.Fatalf("role=%s unexpected admission_procs reason: %q", role, ex.Reason)
+		}
+	}
+
+	// 2. Owner HTTP request and machines_list MCP tool (excludeSpaces=false) retain the full global count (3).
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/machine-resources", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner machine-resources status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ownerResp struct {
+		Recommendations []assistantwire.MachinePlacementRecommendation `json:"recommendations"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ownerResp); err != nil {
+		t.Fatal(err)
+	}
+	ownerHub := findRec(t, ownerResp.Recommendations, "hub-box")
+	if ownerHub.Eligible {
+		t.Fatalf("owner hub-box should be ineligible: %+v", ownerHub)
+	}
+	if ownerHub.Headroom == nil || ownerHub.Headroom.WorkingAgents == nil || *ownerHub.Headroom.WorkingAgents != 3 {
+		t.Fatalf("owner hub-box headroom working_agents = %+v, want 3", ownerHub.Headroom)
+	}
+	ownerEx := findExclusion(t, ownerHub.Exclusions, "assistant-tasks.admission_procs")
+	if ownerEx.Args == nil || ownerEx.Args.Count == nil || *ownerEx.Args.Count != 3 || ownerEx.Args.Limit != "2" {
+		t.Fatalf("owner admission_procs args = %+v, want count=3 limit=2", ownerEx.Args)
+	}
+	if !strings.Contains(ownerEx.Reason, "3") || !strings.Contains(ownerEx.Reason, "2") {
+		t.Fatalf("owner admission_procs reason = %q, want count 3 and limit 2", ownerEx.Reason)
+	}
+
+	res := svc.Tool(context.Background(), assistant.ToolCall{
+		MachineID: "hub-box",
+		SessionID: "main-sess",
+		Name:      "machines_list",
+		Arguments: json.RawMessage(`{}`),
+	})
+	if res.IsError || len(res.Content) == 0 {
+		t.Fatalf("machines_list failed: %+v", res)
+	}
+	var toolResp struct {
+		Recommendations []assistantwire.MachinePlacementRecommendation `json:"recommendations"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &toolResp); err != nil {
+		t.Fatal(err)
+	}
+	toolHub := findRec(t, toolResp.Recommendations, "hub-box")
+	toolEx := findExclusion(t, toolHub.Exclusions, "assistant-tasks.admission_procs")
+	if toolHub.Eligible || toolEx.Args == nil || toolEx.Args.Count == nil || *toolEx.Args.Count != 3 || toolEx.Args.Limit != "2" {
+		t.Fatalf("machines_list hub-box exclusion = %+v (eligible=%v), want ineligible count=3 limit=2", toolEx, toolHub.Eligible)
+	}
+}
+
 func TestAutomaticPlacementPrefersHealthyDiskAndRecordsConcreteReason(t *testing.T) {
 	svc, hub, _, st := newIntegrationService(t, map[string]any{"enabled": true})
 	ctx := context.Background()
