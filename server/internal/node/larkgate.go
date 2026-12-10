@@ -569,7 +569,7 @@ func (n *Node) confirmCustomRule(
 	}
 	ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.calls, larkKnownWrite)
 	ix.OutwardWrite = wholeCommandOutwardWrite(cfg.Gates, v, write, title)
-	out, err := n.confirmLark(ctx, session, ix, nil, confirmWrites, title)
+	out, err := n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
 	if err != nil || out.decision != "allow" {
 		return out, err
 	}
