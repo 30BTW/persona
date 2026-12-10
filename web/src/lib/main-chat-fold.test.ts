@@ -1,15 +1,21 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { chatLines } from "./turns";
 import { splitBackgroundActivity } from "./quiet-activity";
 import { backgroundFoldCategory, foldsMainChatBackground } from "./main-chat-fold";
 import { hasOwnerRequestContext } from "./message-source";
-import cardAnswer from "../../../server/internal/assistant/testdata/prompts/ask_later.answered.golden?raw";
-import partialCardAnswer from "../../../server/internal/assistant/testdata/prompts/ask_later.answered_in_part.golden?raw";
-import closedCard from "../../../server/internal/assistant/testdata/prompts/ask_later.closed.golden?raw";
-import expiredCard from "../../../server/internal/assistant/testdata/prompts/ask_later.expired.golden?raw";
-import expiredAfterUserSpoke from "../../../server/internal/assistant/testdata/prompts/ask_later.expired_after_user_wrote.golden?raw";
 import type { FeedItem } from "./feed";
 import type { Item, MessageSource } from "./types";
+
+// The hub's own ask-later texts, read at test time as views/chat/supervision-prompt.test.ts reads its goldens: an
+// import would make the image's web stage need the server's test data (scripts/test/test_docker_context.py).
+const hubGolden = (name: string) =>
+  readFileSync(new URL(`../../../server/internal/assistant/testdata/prompts/${name}.golden`, import.meta.url), "utf8");
+const cardAnswer = hubGolden("ask_later.answered");
+const partialCardAnswer = hubGolden("ask_later.answered_in_part");
+const closedCard = hubGolden("ask_later.closed");
+const expiredCard = hubGolden("ask_later.expired");
+const expiredAfterUserSpoke = hubGolden("ask_later.expired_after_user_wrote");
 
 // Full-caliber background folding in the main conversation (lib/main-chat-fold.ts, #7711). Every fixture is fictional:
 // synthetic provenance, synthetic words, no real machine or person's name.
