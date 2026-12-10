@@ -271,22 +271,27 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       asks.delete(index)
     }
     for (const [stepIndex, step] of observed) {
-      if (!rt.hubConnected || !waitingStep(step) || asks.has(stepIndex) || !Number.isSafeInteger(stepIndex) || stepIndex < 0) continue
+      const existing = asks.get(stepIndex)
+      if (!rt.hubConnected || !waitingStep(step) || (existing && !existing.retry) || !Number.isSafeInteger(stepIndex) || stepIndex < 0) continue
       const prompt = desktopCard(step)
       if (!prompt) continue
       const controller = new AbortController(), { signal } = controller
-      const session_id = prefix + cascadeId, id = `${interactionId(runtimeId, session_id, prompt.card.kind, `${trajectoryId}:${stepIndex}`)}-${++askAttempt}`
+      const session_id = prefix + cascadeId
+      const id = existing?.retry && existing.trajectoryId === trajectoryId && existing.kind === prompt.card.kind
+        ? existing.id
+        : `${interactionId(runtimeId, session_id, prompt.card.kind, `${trajectoryId}:${stepIndex}`)}-${++askAttempt}`
       const clearAsk = () => {
         if (asks.get(stepIndex)?.controller === controller) {
           asks.delete(stepIndex)
           if (!asks.size && waitingAsks.get(cascadeId) === asks) waitingAsks.delete(cascadeId)
         }
       }
-      asks.set(stepIndex, { controller, trajectoryId, fromLocal: !native })
+      asks.set(stepIndex, { controller, trajectoryId, fromLocal: !native, id, kind: prompt.card.kind, retry: false })
       void rt.ask({ id, session_id, ...prompt.card }, { signal }).then(reply => {
         if (signal.aborted) return
         if (reply?.unavailable) {
-          clearAsk()
+          const current = asks.get(stepIndex)
+          if (current?.controller === controller) current.retry = true
           return
         }
         if (!reply || reply.dismiss || reply.pending) return

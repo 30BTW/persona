@@ -3026,8 +3026,9 @@ test('desktop waiting cards retry after transient hub/node unavailability and de
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
   // Part 1: transient RpcError ('hub_away' then 'state_loading') makes rt.ask resolve to
-  // { dismiss: true, unavailable: true }. refreshWaiting must clear the failed ask entry so
-  // subsequent polls retry with a fresh interaction ID and deliver the user's answer.
+  // { dismiss: true, unavailable: true }. refreshWaiting must keep the original interaction ID
+  // for unavailable retries so a kept resumable card on the hub is rejoined rather than duplicated,
+  // while still minting a fresh ID if post-answer HandleCascadeUserInteraction fails (HTTP 500).
   {
     const id = '11111111-2222-4333-8444-555555555555'
     const node = await startFakeNode(t)
@@ -3064,27 +3065,29 @@ test('desktop waiting cards retry after transient hub/node unavailability and de
         }
         if (method === 'HandleCascadeUserInteraction') {
           handled.push(params)
+          if (handled.length === 1) throw Object.assign(new Error('HTTP 500'), { code: 'HTTP 500' })
         }
         return {}
       },
     })
     t.after(() => runtime.stop())
     await runtime.start()
-    await waitUntil('card retried and delivered after unavailable errors', () => handled.length === 1, 2000)
-    assert.equal(attempts, 3)
-    assert.equal(node.asked.length, 3)
-    assert.equal(new Set(node.asked.map(card => card.id)).size, 3, 'each retry must use a fresh interaction ID')
-    assert.deepEqual(handled, [{
+    await waitUntil('card retried after unavailable errors and HTTP 500', () => handled.length === 2, 2000)
+    assert.equal(attempts, 4)
+    assert.equal(node.asked.length, 4)
+    assert.equal(new Set(node.asked.slice(0, 3).map(card => card.id)).size, 1, 'unavailable retries must reuse the original interaction ID to rejoin kept hub cards')
+    assert.notEqual(node.asked[3].id, node.asked[2].id, 'post-answer delivery failure must still mint a fresh interaction ID')
+    assert.deepEqual(handled[1], {
       cascadeId: id,
       interaction: {
         trajectoryId: id,
         stepIndex: 4,
         runCommand: { confirm: true, proposedCommandLine: 'pwd', submittedCommandLine: 'pwd' },
       },
-    }])
+    })
     const settledPolls = polls
     await waitUntil('subsequent polls do not re-ask after successful delivery', () => polls >= settledPolls + 2, 2000)
-    assert.equal(node.asked.length, 3)
+    assert.equal(node.asked.length, 4)
     runtime.stop()
   }
 
