@@ -244,8 +244,8 @@ receipt, not delivery acceptance:
   `apple/PersonaTests/TodoTriageTests.swift` and `TodosLogicTests.swift`. The `TodoSeenTests` simulator suite uses the
   mock hub (`MOCK_TODO_LIST=1`, `MOCK_TODO_SEEN=off` for a hub without seen marks) with
   `TEST_RUNNER_PERSONA_TODOS_HUB` and `TEST_RUNNER_PERSONA_SHOTS`. The old Web page had its own
-  [seen-mark unit test](https://github.com/nwverse/persona/blob/c9671191c614c4a066e1164854332e772fe02de0/web/src/views/Todos.seen.test.tsx)
-  and [browser check](https://github.com/nwverse/persona/blob/c9671191c614c4a066e1164854332e772fe02de0/web/e2e/todo-seen.mjs).
+  seen-mark unit test (`Todos.seen.test.tsx`) and browser check (`todo-seen.mjs`), both removed with it in
+  #27863.
 
 ## Header count
 
@@ -380,7 +380,7 @@ Every client follows this document with its own copy of the rules, each with the
 
 | Client | Rules | Tests | Page |
 | :--- | :--- | :--- | :--- |
-| Web | `web/src/lib/todo-triage.ts` | `web/src/lib/todo-triage.test.ts`, `web/src/lib/todo-triage-fixture.test.ts` | [Former To-dos page](https://github.com/nwverse/persona/blob/c9671191c614c4a066e1164854332e772fe02de0/web/src/views/Todos.tsx) |
+| Web | `web/src/lib/todo-triage.ts` | `web/src/lib/todo-triage.test.ts`, `web/src/lib/todo-triage-fixture.test.ts` | Former To-dos page (`Todos.tsx`, removed in #27863) |
 | iOS / Mac | `apple/Shared/TodoTriage.swift` (`TodoTriageLogic`) | `apple/PersonaTests/TodoTriageTests.swift`, `apple/PersonaTests/TodoTriageFixtureTests.swift` | `apple/Persona/Views/Todos/TodosView.swift` |
 | Android | `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoTriage.kt` | `android/core/domain/src/test/kotlin/persona/core/domain/tasks/TodoTriageTest.kt`, `TodoTriageFixtureTest.kt` | `android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt` |
 | Hub | `server/internal/assistant/todo_triage.go` | `server/internal/assistant/todo_triage_test.go` | none: it tells when a leader's task is stuck (#3483) |
