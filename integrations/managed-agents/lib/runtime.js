@@ -375,13 +375,15 @@ export function createManagedAgentsRuntime(o = {}) {
   }
 
   async function refreshList() {
-    for (const pr of profiles.values()) {
+    for (const pr of [...profiles.values()]) {
+      if (stopped || profiles.get(pr.profile.id) !== pr) continue
       const p = pr.profile
       const rows = new Map()
       if (p.listEnabled && !pr.listUnsupported) {
         try {
           for (const meta of await pr.client.listSessions()) rows.set(meta.id, meta)
         } catch (err) {
+          if (stopped || profiles.get(p.id) !== pr) continue
           if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
             pr.listUnsupported = true
             warnOnce(`list:${p.id}`, `${p.id}: the server has no session list at ${p.prefix}${p.listPath}; listing only the sessions in "sessions" and those started from Persona`)
@@ -391,23 +393,27 @@ export function createManagedAgentsRuntime(o = {}) {
           }
         }
       }
+      if (stopped || profiles.get(p.id) !== pr) continue
       const extra = [...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)].filter((id) => !rows.has(id))
       for (const id of extra) {
+        if (stopped || profiles.get(p.id) !== pr) break
         try {
           const meta = await pr.client.getSession(id)
           if (meta) rows.set(meta.id, meta)
         } catch (err) {
+          if (stopped || profiles.get(p.id) !== pr) break
           warnOnce(`get:${p.id}:${id}:${err.code}`, `${p.id}: session ${id}: ${err.message}`)
           const had = pr.rows.get(id)
           if (had) rows.set(id, had)
         }
       }
+      if (stopped || profiles.get(p.id) !== pr) continue
       for (const [id, meta] of rows) {
         if (meta.archived || (p.agents.length > 0 && meta.agentId && !p.agents.includes(meta.agentId))) rows.delete(id)
       }
       pr.rows = rows
     }
-    sessionsChanged(0)
+    if (!stopped) sessionsChanged(0)
   }
 
   /** Sessions of one profile whose log is followed now: watched, running, waiting on someone, or busy in the last minutes. */
@@ -749,17 +755,21 @@ export function createManagedAgentsRuntime(o = {}) {
       const title = params.prompt ? params.prompt.split('\n')[0].slice(0, 60) : undefined
       const meta = await pr.client.createSession({ agent: st.agent, environmentId: st.environmentId, title, body: st.body })
       if (!meta) throw new RpcError('the server did not answer with a session', 'start_failed')
-      started = [...started.filter((x) => !(x.profile === pr.profile.id && x.id === meta.id)), { profile: pr.profile.id, id: meta.id }].slice(-KEEP_STARTED)
+      const cur = profiles.get(pr.profile.id)
+      const sameEndpoint = Boolean(cur && cur.profile.base === pr.profile.base && cur.profile.prefix === pr.profile.prefix)
+      if (stopped || !sameEndpoint) throw new RpcError(`Managed Agents profile ${pr.profile.id} changed while starting session`, 'start_failed')
+      started = [...started.filter((x) => !(x.profile === cur.profile.id && x.id === meta.id)), { profile: cur.profile.id, id: meta.id }].slice(-KEEP_STARTED)
       void saveState()
-      pr.rows.set(meta.id, meta)
-      historyCatalogs.delete(pr.profile.id)
-      const s = sessionFor(pr.profile.id, meta.id)
+      cur.rows.set(meta.id, meta)
+      historyCatalogs.delete(cur.profile.id)
+      const s = sessionFor(cur.profile.id, meta.id)
+      if (!s) throw new RpcError(`Managed Agents profile ${cur.profile.id} is no longer active`, 'start_failed')
       s.active = Date.now()
       if (params.prompt || params.images?.length) {
         await driver.send({ session_id: s.key, text: params.prompt, images: params.images, client_msg_id: params.client_msg_id })
       }
       rt.sessionsChanged(0)
-      return { session: rowOf(pr, meta) }
+      return { session: rowOf(cur, meta) }
     },
     watchChanged(id, watching) {
       let s

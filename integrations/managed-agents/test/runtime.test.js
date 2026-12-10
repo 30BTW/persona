@@ -1337,3 +1337,151 @@ test('config reload drops cached rows, sessions, and streams when a profile base
   assert.deepEqual(items2.items.map((i) => i.text), ['Reply from endpoint 2'])
 })
 
+test('session.start fails cleanly without crashing or polluting state if profile is removed or repointed mid-createSession', async (t) => {
+  const ma1 = await startFakeMA({ list: false })
+  const ma2 = await startFakeMA({ list: false })
+  t.after(() => ma1.close())
+  t.after(() => ma2.close())
+
+  let createArrived
+  let releaseCreate
+  const resetCreateGate = () => {
+    const arrived = new Promise((r) => { createArrived = r })
+    const gate = new Promise((r) => { releaseCreate = r })
+    return { arrived, gate }
+  }
+  let currentGate = resetCreateGate()
+
+  const customFetch = async (url, init) => {
+    const u = String(url)
+    if (init?.method === 'POST' && u.endsWith('/api/v3/sessions')) {
+      const { gate } = currentGate
+      createArrived()
+      await gate
+    }
+    return fetch(url, init)
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'ma-start-reload-'))
+  const configPath = join(dir, 'managed-agents.json')
+  const statePath = join(dir, 'state.json')
+  const writeProfiles = (profiles) => writeFile(configPath, JSON.stringify({ profiles }), { mode: 0o600 })
+  const profileFor = (ma, keyName) => ({
+    id: 'cloud',
+    mode: 'self',
+    base_url: ma.url,
+    api_key: `env:${keyName}`,
+    start: { agent: 'agent-a', environment_id: 'env-1', label: 'Helper' },
+    poll_seconds: 60,
+    stream: false,
+  })
+  await writeProfiles([profileFor(ma1, 'MA1_KEY')])
+
+  const node = await startFakeNode(t, { strict: true })
+  const rt = createManagedAgentsRuntime({
+    configPath,
+    statePath,
+    env: { MA1_KEY: ma1.key, MA2_KEY: ma2.key },
+    fetch: customFetch,
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  // Case 1: profile repointed to ma2 while createSession() is in flight on ma1.
+  const repointCall = node.peer.call('session.start', {
+    launcher: 'ma-cloud', cwd: '/tmp', prompt: 'must not leak to ma2', client_msg_id: 'repoint-1',
+  }).then(() => undefined, (err) => err)
+  await currentGate.arrived
+  await writeProfiles([profileFor(ma2, 'MA2_KEY')])
+  await rt.reload()
+  releaseCreate()
+
+  const repointErr = await repointCall
+  assert.equal(repointErr?.code, 'start_failed', `expected start_failed when endpoint changed mid-start, got ${repointErr?.code}: ${repointErr?.message}`)
+  assert.equal(ma2.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/events')).length, 0, 'prompt must never be sent to the repointed endpoint')
+  assert.equal(rt.profiles.get('cloud')?.rows.size, 0, 'repointed profile must not record old endpoint rows')
+  assert.equal(rt.sessions.size, 0, 'repointed profile must not create a session stub bound to the new client')
+
+  // Case 2: profile removed completely while createSession() is in flight on ma2.
+  currentGate = resetCreateGate()
+  const removeCall = node.peer.call('session.start', {
+    launcher: 'ma-cloud', cwd: '/tmp', prompt: 'profile removed', client_msg_id: 'remove-1',
+  }).then(() => undefined, (err) => err)
+  await currentGate.arrived
+  await writeProfiles([])
+  await rt.reload()
+  releaseCreate()
+
+  const removeErr = await removeCall
+  assert.equal(removeErr?.code, 'start_failed', `expected start_failed instead of crash when profile is removed mid-start, got ${removeErr?.code}: ${removeErr?.message}`)
+  assert.equal(rt.sessions.size, 0)
+  const saved = await readFile(statePath, 'utf8').then((raw) => JSON.parse(raw), () => ({ started: [] }))
+  assert.deepEqual(saved.started, [], 'failed starts after profile removal/repoint must not persist into state.json')
+})
+
+test('refreshList skips extra getSession requests when a profile is removed while listSessions is in flight', async (t) => {
+  const ma = await startFakeMA({ list: true })
+  t.after(() => ma.close())
+  const extra = ma.create({ title: 'Extra session' })
+
+  let listArrived
+  let releaseList
+  let gateActive = false
+  const listGate = new Promise((r) => { releaseList = r })
+  const arrived = new Promise((r) => { listArrived = r })
+  let extraGets = 0
+
+  const customFetch = async (url, init) => {
+    const u = String(url)
+    if (gateActive && (!init?.method || init.method === 'GET') && (u.endsWith('/api/v3/sessions') || u.includes('/api/v3/sessions?'))) {
+      gateActive = false
+      listArrived()
+      await listGate
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (u.endsWith(`/api/v3/sessions/${extra.id}`)) extraGets++
+    return fetch(url, init)
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'ma-refresh-reload-'))
+  const configPath = join(dir, 'managed-agents.json')
+  const writeProfiles = (profiles) => writeFile(configPath, JSON.stringify({ profiles }), { mode: 0o600 })
+  await writeProfiles([{
+    id: 'cloud',
+    mode: 'self',
+    base_url: ma.url,
+    api_key: 'env:MA_KEY',
+    sessions: [extra.id],
+    poll_seconds: 60,
+    stream: false,
+  }])
+
+  const node = await startFakeNode(t, { strict: true })
+  const rt = createManagedAgentsRuntime({
+    configPath,
+    statePath: join(dir, 'state.json'),
+    env: { MA_KEY: ma.key },
+    fetch: customFetch,
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  extraGets = 0
+  gateActive = true
+  const refreshPromise = rt.refresh()
+  await arrived
+  await writeProfiles([])
+  await rt.reload()
+  releaseList()
+  await refreshPromise
+
+  assert.equal(extraGets, 0, 'refreshList must not continue fetching extra sessions for a profile removed during listSessions')
+})
+
+
