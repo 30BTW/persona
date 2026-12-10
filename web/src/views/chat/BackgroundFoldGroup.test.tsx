@@ -135,6 +135,25 @@ describe("BackgroundFoldGroup", () => {
     expect(summarizeBackgroundGroup(running)).toBe("バックグラウンド処理中 · 4件の報告");
   });
 
+  it("shows that supervision has recorded progress when another segment starts in the same round", () => {
+    const input = supervisionInput("input#0", 1, "2026-12-08T09:50:00Z");
+    renderGroup(buildFoldLines([input], { live: true }));
+    act(() => toggleBtn().click());
+    const row = () => host.querySelector('[data-supervision="running"]');
+    expect(row()?.textContent).toContain("正在后台处理…");
+
+    renderGroup(buildFoldLines([
+      input,
+      answer("progress#0", 2, "2026-12-08T09:50:10Z", "The first check is complete."),
+      { id: "wake#-1", seq: 3, ts: "2026-12-08T09:50:20Z", role: "system", kind: "notice", wake: true, text: "Background task updated" },
+      { id: "t1#0", seq: 4, ts: "2026-12-08T09:50:21Z", role: "assistant", kind: "tool_use", tool_use_id: "running", tool_name: "Read" },
+    ], { live: true }));
+
+    expect(host.querySelectorAll("[data-supervision]")).toHaveLength(1);
+    expect(row()?.textContent).toContain("已有进展");
+    expect(row()?.textContent).not.toContain("The first check is complete.");
+  });
+
   it("expands on click to reveal all rounds, feed cards and tool steps, then collapses cleanly on second click", async () => {
     vi.useFakeTimers();
     const foldLines = buildFoldLines(threeRoundItems);

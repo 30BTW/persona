@@ -40,10 +40,12 @@ const { ChatView } = await import("./ChatView");
 let host: HTMLDivElement;
 let root: Root;
 const flush = async () => {
+  await act(() => vi.dynamicImportSettled());
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
 beforeEach(async () => {
   localStorage.clear();
+  captured.session = { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle", state: "idle" } as Session;
   const { setOutbox } = await import("../../lib/store");
   for (const key of Object.keys((await import("../../lib/store")).getState().outbox)) setOutbox(key, []);
   transcript.items = [{ id: "u1#0", seq: 1, role: "user", kind: "text", text: "What should I do today?", ts: "2026-11-13T01:00:00Z" }];
@@ -65,6 +67,7 @@ afterEach(async () => {
 
 describe("Assistant background supervision composer (#21177)", () => {
   const stopBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
+  const dockInterrupt = () => host.querySelector<HTMLButtonElement>(`[data-running-status] button[aria-label="${t("chat-runningstatusbar.interrupt")}"]`);
   const composerInput = () => host.querySelector<HTMLTextAreaElement>("textarea");
   const escapeKey = () => act(() => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -90,9 +93,7 @@ describe("Assistant background supervision composer (#21177)", () => {
     expect(stopBtn()).toBeNull();
     expect(host.querySelector('[data-testid="composer-send"]')).not.toBeNull();
     expect(composerInput()?.getAttribute("placeholder")).not.toBe(t("chat-chatview.queue_placeholder"));
-    escapeKey();
-    await flush();
-    expect(fetchMock.mock.calls.some((args) => String(args[0]).endsWith("/interrupt"))).toBe(false);
+    expect(dockInterrupt()).not.toBeNull();
 
     const box = composerInput()!;
     act(() => {
@@ -116,6 +117,76 @@ describe("Assistant background supervision composer (#21177)", () => {
     escapeKey();
     await flush();
     expect(fetchMock.mock.calls.some((args) => String(args[0]).endsWith("/interrupt"))).toBe(true);
+  });
+
+  it.each([
+    { source: "supervision", action: "button" },
+    { source: "conversation", action: "Escape" },
+  ] as const)("can interrupt an active $source round with $action, then loses the action when the turn settles", async ({ source, action }) => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    captured.session = {
+      ...captured.session, status: "working", state: "working", assistant: true, agent: "claude",
+      capabilities: { send: true, interrupt: true },
+      queued: ["A relayed message"], queued_relayed: 1,
+    };
+    transcript.items = [
+      { id: "bg#0", seq: 1, role: "user", kind: "text", text: "Check the report.", source: { kind: source } },
+      { id: "a1#0", seq: 2, role: "assistant", kind: "text", text: "One check finished." },
+      { id: "wake#-1", seq: 3, role: "system", kind: "notice", wake: true, text: "Background task updated" },
+    ];
+    const render = () => act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
+    const stops = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/interrupt"));
+    render();
+    await flush();
+
+    expect(stopBtn()).toBeNull();
+    if (action === "Escape") escapeKey();
+    else act(() => dockInterrupt()?.click());
+    // A repeat press during the same request cannot interrupt twice.
+    escapeKey();
+    await flush();
+    expect(stops()).toHaveLength(1);
+    expect(stops()[0][1]?.method).toBe("POST");
+
+    captured.session = {
+      ...captured.session,
+      background_working: true,
+      background_waiting: true,
+      background: [{ id: "monitor", kind: "monitor", description: "Wait for a report", started_at: "2026-11-13T01:00:00Z" }],
+    };
+    render();
+    await flush();
+    expect(dockInterrupt()).toBeNull();
+    expect(stopBtn()).toBeNull();
+    escapeKey();
+    await flush();
+    expect(stops()).toHaveLength(1);
+  });
+
+  it.each([
+    { capabilities: { send: true, interrupt: false } },
+    { view: { phase: "working", reason: { kind: "background", waiting: true }, rank: 32 } },
+    { state: "idle", status: "idle" },
+  ] satisfies Partial<Session>[])("keeps Interrupt hidden for an inactive or unavailable supervision round (%#)", async (override) => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    captured.session = {
+      ...captured.session, status: "working", state: "working", assistant: true,
+      capabilities: { send: true, interrupt: true }, ...override,
+    };
+    transcript.items = [
+      { id: "bg#0", seq: 1, role: "user", kind: "text", text: "Check the report.", source: { kind: "supervision" } },
+      { id: "a1#0", seq: 2, role: "assistant", kind: "text", text: "The check finished." },
+    ];
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
+    await flush();
+
+    expect(dockInterrupt()).toBeNull();
+    expect(stopBtn()).toBeNull();
+    escapeKey();
+    await flush();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
   });
 
   it("keeps supervision previews off the main timeline while the user queues a message", async () => {

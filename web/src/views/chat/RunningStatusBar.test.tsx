@@ -39,7 +39,6 @@ describe("the Agent session's state words (cindy's, #5312)", () => {
     expect(agent()).toBe("正在思考…");
     expect(agent({ kind: "thinking" })).toBe("正在思考…");
     expect(agent({ kind: "streaming" })).toBe("正在生成…");
-    expect(agent({ kind: "text" })).toBe("正在生成…");
     expect(agent(tool("Edit"))).toBe("正在编辑文件…");
     expect(agent(tool("Write"))).toBe("正在编辑文件…");
     expect(agent(tool("MultiEdit"))).toBe("正在编辑文件…");
@@ -50,6 +49,10 @@ describe("the Agent session's state words (cindy's, #5312)", () => {
     expect(agent(tool("Bash"))).toBe("Bash 运行中…");
     expect(agent(tool("mcp__github__create_issue"))).toBe("GitHub · Create issue 运行中…");
     expect(agent({ kind: "after" })).toBe("进行中");
+  });
+
+  it("says working when the latest reply is already recorded", () => {
+    expect(agent({ kind: "text" })).toBe("进行中");
   });
 
   it("takes the status line's thinking and compacting over the steps, compacting with its own mark", () => {

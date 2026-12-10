@@ -77,7 +77,10 @@ export interface RunningStatusProps {
   command?: WaitLine | null;
   /** The in-stream live WorkGroup capsule currently owns the foreground status verb, so omit the duplicate left verb. */
   hideForegroundVerb?: boolean;
+  /** The dock owns interruption for an active injected round on every viewport. */
+  backgroundRound?: boolean;
   onStop?: () => void;
+  stopping?: boolean;
   /** Whether the bar is drawn: while it is, the chat puts what moves the reader (the plan's pill, Jump to bottom) on
    *  its row, at its start (the owner, 2026-12-02: one row instead of a row of pills and a pill over the chat). */
   onShown?: (shown: boolean) => void;
@@ -170,7 +173,7 @@ type Phase = "on" | "linger" | "fading" | "off";
 
 /** The bar for a given status line (RunningStatusBar subscribes; tests render this). `speedKey`: the conversation its
  *  speed history is kept for while the page is open. */
-export function RunningStatusView({ live, working, done: finished, withdrawn, startedAt, clock = true, plain, step, background, subtasks, command, hideForegroundVerb, onStop, onShown, offline, speedKey = "" }: RunningStatusProps & { live: SessionLive | null; offline?: boolean; speedKey?: string }) {
+export function RunningStatusView({ live, working, done: finished, withdrawn, startedAt, clock = true, plain, step, background, subtasks, command, hideForegroundVerb, backgroundRound, onStop, stopping, onShown, offline, speedKey = "" }: RunningStatusProps & { live: SessionLive | null; offline?: boolean; speedKey?: string }) {
   const phase = usePhase(working, withdrawn);
   const [pinned, setPinned] = useState(false);
   const drawn = phase !== "off" || pinned;
@@ -190,18 +193,18 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
   const retry = working && live?.retry_error && (live.retry_attempt ?? 0) > 0 && (live.retry_max ?? 0) > 0
     ? { error: live.retry_error, attempt: live.retry_attempt!, max: live.retry_max!, info: parseRetryAPIError(live.retry_error) }
     : null;
-  const bg = retry ? null : kept.background;
+  const bg = retry || backgroundRound ? null : kept.background;
   const behind = inBackground(bg, shown, kept.clock, kept.step);
   // the turn is over and background subagents run on: neither the turn's time nor its tokens say anything of them
-  const usage = !retry && Boolean(kept.subtasks);
+  const usage = !retry && !backgroundRound && Boolean(kept.subtasks);
   // a real background command has its own optional clock; there is no turn-clock or mount-time fallback for it
-  const task = retry ? null : kept.command;
+  const task = retry || backgroundRound ? null : kept.command;
   const commandStart = timeOrNaN(task?.since);
   // The hub can serialize Go's zero time as 0001-01-01: that is an absent start, not a gigantic elapsed time.
   const commandTimed = Number.isFinite(commandStart) && commandStart > 0;
   // the turn's own work, measured: an Agent's, not the Persona conversation's, not background work's
   const own = !plain && !behind && !usage && !task;
-  const now = useNow(task?.stalled && !commandTimed ? 60_000 : 1000, phase === "on" && !offline && !usage && (!task || commandTimed || Boolean(task.stalled)));
+  const now = useNow(task?.stalled && !commandTimed ? 60_000 : 1000, phase === "on" && !backgroundRound && !offline && !usage && (!task || commandTimed || Boolean(task.stalled)));
   // from the run's start; a run that does not say when it started, from the turn's (not from when the bar appeared).
   // After the turn it stays as it last was (cindy): the turn's start and its status line are gone by then.
   const counted = useElapsed(behind || task ? null : shown, behind ? (bg.since ?? startedAt) : task ? undefined : startedAt, now);
@@ -213,8 +216,9 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
   const done = !working && Boolean(finished) && !behind && !usage && !task;
   const state = statusWords(shown, kept.step, plain);
   const commandWords = task ? [t("chat-runningstatusbar.background_task"), task.what ? formatBackgroundWhat(task.what) : "", task.more > 0 ? t("chat-runningstatusbar.more_waits", { count: task.more }) : ""].filter(Boolean).join(" · ") : "";
-  const words = retry ? t("chat-runningstatusbar.retrying", { attempt: formatNumber(retry.attempt), max: formatNumber(retry.max), reason: retry.info?.reason ?? t("lib-api-errors.failed") }) : behind ? "" : usage ? t("chat-runningstatusbar.background_subtasks") : task ? commandWords : done ? t("chat-runningstatusbar.done") : state.text;
-  const compacting = !retry && !behind && !usage && !task && !done && state.compacting;
+  const words = retry ? t("chat-runningstatusbar.retrying", { attempt: formatNumber(retry.attempt), max: formatNumber(retry.max), reason: retry.info?.reason ?? t("lib-api-errors.failed") }) : behind ? "" : usage ? t("chat-runningstatusbar.background_subtasks") : task ? commandWords : done ? t("chat-runningstatusbar.done") : backgroundRound ? t("chat-lines.supervision_running") : state.text;
+  const stopLabel = t(stopping ? "chat-composer.stopping" : "chat-runningstatusbar.interrupt");
+  const compacting = !retry && !backgroundRound && !behind && !usage && !task && !done && state.compacting;
   const breath = useBreath(useMoves(`${words}\n${shown?.tokens_down ?? ""}`), phase === "on");
   const onPinned = useCallback((p: boolean) => setPinned(p), []);
   const SpeedView = useSpeed(working && own);
@@ -226,7 +230,7 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
   const icon: IconName = retry ? "retry" : behind ? "workflow" : usage ? "activity" : task ? "terminal" : done ? "check" : compacting ? "layers" : "sparkles";
   const iconTone = retry ? "text-status-working" : behind ? "text-ai" : "text-accent-ink";
   const count = own && shown?.tokens_down ? <RunningTokenCount tokens={shown.tokens_down} /> : null;
-  const time = !working || kept.clock || behind || task ? <span data-running-elapsed>{elapsedText(elapsed)}</span> : null;
+  const time = !backgroundRound && (!working || kept.clock || behind || task) ? <span data-running-elapsed>{elapsedText(elapsed)}</span> : null;
   const hideLeft = Boolean(hideForegroundVerb && working && !retry && !offline && !done && !behind && !usage && !task && !compacting);
   // The dock needs no metrics card when the in-stream clock has taken over and there are no tokens to show.
   const cardless = (!time && !count) || (Boolean(usage || (task && !commandTimed)) && !(working && onStop));
@@ -275,14 +279,16 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
           <button
             type="button"
             onClick={onStop}
-            aria-label={t("chat-runningstatusbar.interrupt")}
-            title={t("chat-runningstatusbar.interrupt_hint")}
-            className="ml-1 hidden items-center gap-1 rounded-full px-1.5 py-0.5 text-label font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink sm:inline-flex"
+            aria-label={stopLabel}
+            title={stopping ? stopLabel : t("chat-runningstatusbar.interrupt_hint")}
+            disabled={stopping}
+            className={cx("ml-1 items-center gap-1 rounded-full px-1.5 py-0.5 text-label font-medium text-ink-2 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-60",
+              backgroundRound ? "touch-hit inline-flex" : "hidden sm:inline-flex")}
             // inside the card: no frame of its own, hugging the card's end
             style={{ marginRight: -6 }}
           >
-            <span>{t("chat-runningstatusbar.interrupt")}</span>
-            <kbd className="rounded-[4px] bg-inset px-1 py-px font-mono text-submeta leading-tight text-ink-3">Esc</kbd>
+            <span>{stopLabel}</span>
+            <kbd className={cx("rounded-[4px] bg-inset px-1 py-px font-mono text-submeta leading-tight text-ink-3", backgroundRound && "hidden sm:inline")}>Esc</kbd>
           </button>
         )}
       </div>

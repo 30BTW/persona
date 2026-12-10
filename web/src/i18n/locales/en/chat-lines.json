@@ -1,6 +1,7 @@
 {
   "supervision_done": "Handled in the background",
   "supervision_running": "Handling in the background…",
+  "background_progress": "Progress recorded",
   "supervision_input": "Original input",
   "recap_open_many_one": "{count} recap from while you were away. Click to view",
   "recap_open_many_other": "{count} recaps from while you were away. Click to view",

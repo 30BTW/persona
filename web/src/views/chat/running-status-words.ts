@@ -18,8 +18,8 @@ export function statusWords(live: SessionLive | null, step: RunStep = START, pla
 function agentWord(step: RunStep): string {
   switch (step.kind) {
     case "streaming":
-    case "text":
       return t("chat-runningstatusbar.generating");
+    case "text":
     case "after":
       return t("chat-runningstatusbar.working");
     case "tool": {

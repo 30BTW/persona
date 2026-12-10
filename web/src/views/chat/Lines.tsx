@@ -144,8 +144,10 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   const summary = useMemo(() => summarizeBackgroundRound(line), [line]);
   const source = line.source ?? { kind: line.foldCategory ?? "supervision" };
   const role = source.kind === "supervision";
+  const hasProgress = line.live && line.lines.some((child) => child.kind === "segment" && child.seg.answer?.text?.trim());
   const status = summary?.kind === "review" ? t(`chat-lines.bg_review_${summary.verdict}`, { title: summary.title })
-    : summary?.text ?? (role ? t(line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done") : undefined);
+    : summary?.text ?? (hasProgress ? t("chat-lines.background_progress")
+      : role ? t(line.live ? "chat-lines.supervision_running" : "chat-lines.supervision_done") : undefined);
   const activity = role && collaborationRoles === true && !props.trace;
   const name = activity ? t("chat-messages.source_supervision") : sourceLabel(source);
   const last = activity ? line.lines.findLast((child) => child.kind === "segment")?.seg : undefined;

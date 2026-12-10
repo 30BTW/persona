@@ -900,6 +900,25 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     act(() => resetMessageFeedback());
   });
 
+  it.each([
+    { assistant: true, label: "正在处理…" },
+    { assistant: false, label: "进行中" },
+  ])("shows working after a complete reply in an open turn (assistant=$assistant)", async ({ assistant, label }) => {
+    captured.session = { ...captured.session, assistant, status: "working", state: "working", state_since: "2026-11-13T01:00:01Z" };
+    transcript.items.push(
+      { id: "t1#0", seq: 2, role: "assistant", kind: "tool_use", tool_name: "Read", tool_use_id: "read" },
+      { id: "r1#0", seq: 3, role: "user", kind: "tool_result", tool_use_id: "read", text: "OK" },
+      { id: "a1#0", seq: 4, role: "assistant", kind: "text", text: "Here is the complete report." },
+    );
+
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant={assistant} />));
+    await flush();
+
+    expect(host.textContent).toContain("Here is the complete report.");
+    expect((liveWorkLine() ?? dockBar())?.textContent).toContain(label);
+    expect(host.querySelector('[data-answer="streaming"]')).toBeNull();
+  });
+
   it("Agent chats show the active action, completed steps and one elapsed timer together", async () => {
     const { turnCapsule } = await import("./TurnStatusCapsule");
     await turnCapsule.load();

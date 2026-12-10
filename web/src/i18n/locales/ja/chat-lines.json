@@ -1,6 +1,7 @@
 {
   "supervision_done": "バックグラウンドで処理済み",
   "supervision_running": "バックグラウンドで処理中…",
+  "background_progress": "進捗あり",
   "supervision_input": "元の入力",
   "recap_open_many_other": "不在中のまとめ{count}件。クリックして表示",
   "recap_open": "不在中のまとめ。クリックして表示",

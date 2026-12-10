@@ -2527,22 +2527,24 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // (#7341). A message of yours on its way, streaming, or an answer being written is a turn again.
   const backgroundState = backgroundTurn(session, subagents, { streaming, outgoing: outgoing > 0, awaiting });
   const backgroundOnly = backgroundState !== null;
-  // Assistant-injected rounds are background model turns, not runtime background commands. Reuse the
-  // transcript's source contract even while that round streams; a new owner input takes foreground control.
+  const isAssistantMode = Boolean(assistant || session?.assistant);
   const roundInput = segs.findLast((seg) => seg.user)?.user;
-  const backgroundRound = Boolean((assistant || session?.assistant) && outgoing === 0 && !awaiting &&
-    (roundInput?.source?.kind === "supervision" || roundInput?.rawInput?.some((item) => backgroundSource(item))));
-  // Also cover runtime background agents/workflows where backgroundTurn returns null while the hub still reports background-only state.
-  const backgroundEnded =
-    backgroundRound || backgroundOnly ||
+  const backgroundRound = isAssistantMode && outgoing === 0 && !awaiting &&
+    Boolean(roundInput?.source?.kind === "supervision" || roundInput?.rawInput?.some((item) => backgroundSource(item)));
+  // Only the session's activity can settle a turn. An injected source changes how the owner's follow-up is sent.
+  const backgroundEnded = backgroundOnly ||
     Boolean(!streaming && outgoing === 0 && !awaiting && session && (session.background_working || session.background_waiting || viewOf(session).reason?.kind === "background"));
-  const foregroundWorking = !withdrawnTail && ((state === "working" && !backgroundEnded) || awaiting);
-  const canStopForeground = !backgroundEnded && sessionCan(session, "interrupt");
+  const foreground = !backgroundEnded && !backgroundRound;
+  const foregroundWorking = !withdrawnTail && ((state === "working" && foreground) || awaiting);
+  const canInterrupt = sessionCan(session, "interrupt");
+  const canStopForeground = foreground && canInterrupt;
+  const canStopBackgroundRound = working && backgroundRound && !backgroundEnded && !offlineLine && canInterrupt;
+  const canStopWithEscape = canStopBackgroundRound || (foregroundWorking && canStopForeground);
 
-  // the turn ended, and not necessarily by this stop
+  // The turn can also settle on its own while a stop is in flight.
   useEffect(() => {
-    if (!foregroundWorking) stopDone();
-  }, [foregroundWorking, stopDone]);
+    if (!foregroundWorking && !canStopBackgroundRound) stopDone();
+  }, [foregroundWorking, canStopBackgroundRound, stopDone]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -2565,7 +2567,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             }
             return;
           }
-          if (foregroundWorking && view !== "term") {
+          if (canStopWithEscape && view !== "term") {
             e.preventDefault();
             void interrupt();
             return;
@@ -2596,9 +2598,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [foregroundWorking, state, awaiting, session, view, embedded, inPanel, canCompose, offlineLine]);
+  }, [canStopWithEscape, state, awaiting, session, view, embedded, inPanel, canCompose, offlineLine]);
 
-  const lastLive = !detached && working && !backgroundOnly && !compactingOnly && (!tr.loading || tr.items.length > 0);
+  const lastLive = !detached && working && !backgroundEnded && !compactingOnly && (!tr.loading || tr.items.length > 0);
   // the main conversation's readiness: the card for what is missing, and the send button saying it (4.4)
   const gate = useReadinessGate(isMain);
   blockedRef.current = gate.blocked;
@@ -3262,7 +3264,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // phase (not on the live line being mounted) keeps the bar out even while a transcript loads or a state push is in flight.
   // A Persona chat on either route — the Persona tab's prop, or on the generic /s route the session's own assistant
   // flag — so the dock never repeats its foreground turn (#6230). Background work keeps the bar either way.
-  const dockBarShown = !compactingOnly && (!(assistant || session?.assistant) || backgroundOnly);
+  const dockBarShown = !compactingOnly && (!isAssistantMode || backgroundOnly);
   const runningWorking = !withdrawnTail && (state === "working" || awaiting || streaming);
   // The dock handles foreground feedback until the timed work capsule appears. A turn with no expandable work
   // can use that feedback without adding an empty row to the transcript.
@@ -3723,7 +3725,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     (!feedbackOwnedByLive && (waitingPending || prePromoteHandoff)) ||
     (sendFeedback !== undefined ? Boolean(sendFeedbackShown) : (!feedbackOwnedByLive && (postingPending || acceptedPending || outbox.some((e) => e.state === "sending") || (starting && outgoing > 0)))),
   );
-  const isAssistantMode = Boolean(assistant || session?.assistant);
   // Newest-page /items load failure when transcript is empty or not yet anchored to the latest tail page.
   const itemsLoadError = !tr.items.length ? (tr.pageError || tr.error) : tr.anchored === false ? (tr.pageError ?? "") : "";
   const showItemsLoadError = Boolean(itemsLoadError && !detached && !notFound);
@@ -3756,21 +3757,21 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const heldBackground = useMemo(
     () => heldBackgroundCommands(session, {
       state,
-      backgroundEnded,
+      backgroundEnded: !foreground,
       streaming: Boolean(streaming),
       outgoing: outgoing > 0,
       awaiting,
       replyFinished: step.kind === "text",
     }),
-    [session, state, backgroundEnded, streaming, outgoing, awaiting, step.kind],
+    [session, state, foreground, streaming, outgoing, awaiting, step.kind],
   );
   const queuedWaitTasks = useMemo(
     () => (heldBackground.length > 0
       ? heldBackground
-      : hasQueue && state === "working" && backgroundEnded && !streaming && outgoing === 0 && !awaiting
+      : hasQueue && state === "working" && backgroundEnded
         ? activeBackgroundCommands(session)
         : []),
-    [heldBackground, hasQueue, state, backgroundEnded, streaming, outgoing, awaiting, session],
+    [heldBackground, hasQueue, state, backgroundEnded, session],
   );
   const showAmbientWait = Boolean(isAssistantMode && !hasQueue && heldBackground.length > 0 && canCompose);
   const openBackgroundTask = useCallback((task: BackgroundTask) => {
@@ -3790,9 +3791,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // a narrow row keeps them at its start, clear of the time's card
   const wideRow = useMedia("(min-width: 640px)");
   const centrePills = inBarRow && wideRow;
-  const running = session && dockBarShown ? (
+  const running = session && (dockBarShown || canStopBackgroundRound) ? (
     <Suspense fallback={null}>
-      <RunningStatusBar mid={mid} sid={sid} working={runningWorking} done={done} withdrawn={withdrawnTail} startedAt={runStart} clock={barClock.current} plain={assistant} step={step} background={!backgroundState || backgroundState.kind === "workflow" ? background : null} wait={wait} subtasks={subtasks} command={command} hideForegroundVerb={Boolean(dockTurnClock && clocks > 0)} onStop={canStopForeground ? interrupt : undefined} onShown={setBarShown} />
+      <RunningStatusBar mid={mid} sid={sid} working={runningWorking} done={done} withdrawn={withdrawnTail}
+        startedAt={runStart} clock={barClock.current} plain={isAssistantMode} step={step}
+        background={!backgroundState || backgroundState.kind === "workflow" ? background : null}
+        wait={wait} subtasks={subtasks} command={command}
+        hideForegroundVerb={Boolean(dockTurnClock && clocks > 0)}
+        backgroundRound={canStopBackgroundRound} onStop={canStopForeground || canStopBackgroundRound ? interrupt : undefined}
+        stopping={stopping} onShown={setBarShown} />
     </Suspense>
   ) : null;
   // Above either shape of the composer, as iOS keeps its queue above the input. A phone on its side keeps it to one
@@ -3940,7 +3947,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       permissionMode: mainSetup.permission_mode,
     } : undefined);
   const deliveryMode = followUpDeliveryMode(session, {
-    assistant: isAssistantMode, interject, backgroundEnded, heldBackground: waitsForBackground, cardWaits,
+    assistant: isAssistantMode, interject, backgroundEnded: !foreground, heldBackground: waitsForBackground, cardWaits,
     next: nextOptions, claudeVersion,
   });
   deliveryModeRef.current = deliveryMode;
@@ -4599,7 +4606,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               focusDecision={commandReveal?.pending ? `${commandReveal.id}\0c${commandReveal.seq}` : routeCardKey}
               inCall={takeover} turnItems={turnSplit.turn.length ? tr.items : undefined} openDecisionSource={openDecisionSource} sourceOpen={decisionDrill !== null}
               decisionScroll={decisionScroll} jump={jumpByDecision ? inlineJump : undefined}
-              replying={foregroundWorking || (streaming && !backgroundEnded)} onDecisionCardShownChange={setAssistantDecisionCardShown} />
+              replying={foregroundWorking || (streaming && foreground)} onDecisionCardShownChange={setAssistantDecisionCardShown} />
             {!takeover && <RouteChip conversation={sid} />}
             {/* items handed to this conversation that are still open ("Wrap up", #5932) are an entry in the capsule
                 row above, not a second row of chips of their own (#24989) */}

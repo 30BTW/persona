@@ -7,7 +7,7 @@ import type { ChatLine, Segment, Step } from "./turns";
 import type { AgentState, Item, Session, Subagent } from "./types";
 
 export interface RunStep {
-  /** `start`: nothing yet; `streaming`: a reply is coming in word by word; `text`: its newest words are the last thing;
+  /** `start`: nothing yet; `streaming`: a reply is coming in word by word; `text`: its latest reply is already in the transcript;
    *  `thinking`: a thought is; `tool`: a call is running; `after`: something else came last (a call's result). */
   kind: "start" | "streaming" | "text" | "thinking" | "tool" | "after";
   /** The running call's tool (`tool`). */

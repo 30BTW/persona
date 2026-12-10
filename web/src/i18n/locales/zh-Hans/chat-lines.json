@@ -1,6 +1,7 @@
 {
   "supervision_done": "已在后台处理",
   "supervision_running": "正在后台处理…",
+  "background_progress": "已有进展",
   "supervision_input": "原始输入",
   "recap_open_many_other": "{count} 次离开期间回顾，点击查看",
   "recap_open": "离开期间回顾，点击查看",
