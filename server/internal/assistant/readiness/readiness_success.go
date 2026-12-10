@@ -1,4 +1,4 @@
-package assistant
+package readiness
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,22 +19,22 @@ type readinessSuccess struct {
 	At          time.Time `json:"at"`
 }
 
-func (s *Service) readinessModelScope(ctx context.Context, launcher string) (ModelBinding, string) {
-	binding, err := s.models().ResolveModel(ctx, models.PurposeMain)
+func (c *Component) readinessModelScope(ctx context.Context, launcher string) (assistantwire.ModelBinding, string) {
+	binding, err := c.host.Models().ResolveModel(ctx, models.PurposeMain)
 	if err != nil || binding.Provider != models.LauncherProvider(launcher) {
-		return ModelBinding{}, ""
+		return assistantwire.ModelBinding{}, ""
 	}
-	return binding, s.models().ModelBindingFingerprint(ctx, binding)
+	return binding, c.host.Models().ModelBindingFingerprint(ctx, binding)
 }
 
-func readinessSucceeded(sess proto.Session, binding ModelBinding, fingerprint string, previous *readinessSuccess) bool {
+func (c *Component) readinessSucceeded(sess proto.Session, binding assistantwire.ModelBinding, fingerprint string, previous *readinessSuccess) bool {
 	if fingerprint == "" || sess.UpdatedAt.IsZero() || sess.Starting || !answeredWell(sess) {
 		return false
 	}
 	if sess.Status != "" && sess.Status != proto.StatusDone && sess.Status != proto.StatusIdle {
 		return false
 	}
-	if err, _ := latestTurnError(sess); err != "" || sessionTurnErrorCode(sess) != "" {
+	if err, _ := c.host.LatestTurnError(sess); err != "" || c.host.SessionTurnErrorCode(sess) != "" {
 		return false
 	}
 	if previous != nil && previous.Fingerprint != fingerprint && !sess.UpdatedAt.After(previous.At) {
@@ -46,15 +47,15 @@ func readinessSucceeded(sess proto.Session, binding ModelBinding, fingerprint st
 // readinessReplySucceeded also checks which model answered. A per-conversation pick or a reply from before a
 // configuration change is not evidence for the binding resolved now. Launcher aliases and its actual default are one
 // execution model; two different models offered by the same launcher are not.
-func (s *Service) readinessReplySucceeded(ctx context.Context, machine, launcher string, sess proto.Session,
-	binding ModelBinding, fingerprint string, previous *readinessSuccess) bool {
-	if !readinessSucceeded(sess, binding, fingerprint, previous) {
+func (c *Component) readinessReplySucceeded(ctx context.Context, machine, launcher string, sess proto.Session,
+	binding assistantwire.ModelBinding, fingerprint string, previous *readinessSuccess) bool {
+	if !c.readinessSucceeded(sess, binding, fingerprint, previous) {
 		return false
 	}
 	if sess.Model == "" {
 		return true
 	}
-	aliases, defaultModel := s.models().LauncherModelResolution(models.WithLauncherPurpose(ctx, "assistant"), machine, launcher)
+	aliases, defaultModel := c.host.Models().LauncherModelResolution(models.WithLauncherPurpose(ctx, "assistant"), machine, launcher)
 	want := binding.Model
 	if want == "" {
 		if defaultModel == "" {
@@ -79,26 +80,26 @@ func (s *Service) readinessReplySucceeded(ctx context.Context, machine, launcher
 }
 
 // Capture completion without requiring an open client to poll readiness before the process exits.
-func (s *Service) rememberMainReadinessSuccess(ctx context.Context, machine string, sess proto.Session) {
-	v := s.settings(ctx)
-	if machine != v.MachineID || sess.SessionID == "" || sess.SessionID != v.Main {
+func (c *Component) RememberMainSuccess(ctx context.Context, machine string, sess proto.Session) {
+	mainMachine, main, _ := c.host.MainChat(ctx)
+	if machine != mainMachine || sess.SessionID == "" || sess.SessionID != main {
 		return
 	}
-	launcher := s.mainLauncherNow(ctx)
-	binding, fingerprint := s.readinessModelScope(ctx, launcher)
-	if s.readinessReplySucceeded(ctx, machine, launcher, sess, binding, fingerprint, s.readinessRecordNow(ctx).Success) {
-		s.keepReadinessSuccess(ctx, readinessSuccess{Machine: machine, Launcher: launcher,
+	launcher := c.host.MainLauncherNow(ctx)
+	binding, fingerprint := c.readinessModelScope(ctx, launcher)
+	if c.readinessReplySucceeded(ctx, machine, launcher, sess, binding, fingerprint, c.RecordNow(ctx).Success) {
+		c.keepReadinessSuccess(ctx, readinessSuccess{Machine: machine, Launcher: launcher,
 			Fingerprint: fingerprint, At: sess.UpdatedAt})
 	}
 }
 
-func (s *Service) keepReadinessSuccess(ctx context.Context, success readinessSuccess) {
-	b := &s.ready
+func (c *Component) keepReadinessSuccess(ctx context.Context, success readinessSuccess) {
+	b := &c.ready
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	s.readinessLoadLocked(ctx)
-	st := s.store()
+	c.readinessLoadLocked(ctx)
+	st := c.host.Store()
 	if !b.loaded && st != nil {
 		return // Never replace an unread record with a partial one.
 	}
@@ -118,11 +119,11 @@ func (s *Service) keepReadinessSuccess(ctx context.Context, success readinessSuc
 		next.AnsweredAt = &at
 	}
 	if st != nil {
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historyTimeout)
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.host.HistoryTimeout())
 		err := st.PutSetting(wctx, readinessKey, next)
 		cancel()
 		if err != nil {
-			s.logf("assistant: readiness success: %v", err)
+			c.host.Logf("assistant: readiness success: %v", err)
 			return // Leave it retryable on the next observation.
 		}
 	}

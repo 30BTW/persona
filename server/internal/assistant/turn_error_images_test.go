@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -59,26 +58,5 @@ func TestImageLimitTurnErrorCodeAndContinueSuppression(t *testing.T) {
 		if sess.TurnErrorCode != proto.TurnErrorImagesTooLarge || sess.TurnErrorKind != proto.TurnErrorUser {
 			t.Fatalf("%s: TurnError=%q kind=%q code=%q", id, sess.TurnError, sess.TurnErrorKind, sess.TurnErrorCode)
 		}
-	}
-}
-
-func TestImageLimitReadinessDoesNotBlock(t *testing.T) {
-	if readinessBlocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorImagesTooLarge}) {
-		t.Fatal("images_too_large must not hold the main conversation in setup mode")
-	}
-	s := withKnowledge(&Service{})
-	titles := map[string]bool{}
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		st := s.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorImagesTooLarge, "mac", "gw", "")
-		if st.Title == "" || strings.Contains(st.Title, "images_too_large") || st.Detail == "" || strings.Contains(st.Detail, "images_too_large") {
-			t.Errorf("%s: missing localization: %q / %q", lang, st.Title, st.Detail)
-		}
-		if st.Action != nil {
-			t.Errorf("%s: unexpected model-setup action %+v", lang, st.Action)
-		}
-		titles[st.Title] = true
-	}
-	if len(titles) != 3 {
-		t.Errorf("expected distinct localized titles in en/zh-Hans/ja, got %v", titles)
 	}
 }

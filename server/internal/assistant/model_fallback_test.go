@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -57,15 +58,15 @@ func TestRefusalFallbackReadiness(t *testing.T) {
 			f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: fallbackRouteError,
 				TurnError: fallbackRouteError, ModelFallback: refusalFallback(), UpdatedAt: time.Now()})
 			r := getReadiness(t, s, "", string(lang))
-			for _, id := range []string{StepModel, StepFirstMessage} {
+			for _, id := range []string{readiness.StepModel, readiness.StepFirstMessage} {
 				st := readinessStep(t, r, id)
-				if st.State != StepProblem || st.Code != proto.TurnErrorModelFallbackUnavailable || st.Action != nil || len(st.AltActions) != 0 ||
+				if st.State != readiness.StepProblem || st.Code != proto.TurnErrorModelFallbackUnavailable || st.Action != nil || len(st.AltActions) != 0 ||
 					st.Title != i18n.T(lang, "assistant-readiness.model_fallback_unavailable_title") ||
 					st.Detail != i18n.T(lang, "assistant-readiness.model_fallback_unavailable_detail") || !strings.Contains(st.Detail, "/model") {
 					t.Fatalf("recovery in %s: %+v", lang, st)
 				}
 			}
-			if r.Mode != ReadinessFull || !r.Ready {
+			if r.Mode != readiness.ReadinessFull || !r.Ready {
 				t.Fatalf("a session fallback blocked the configured model: %+v", r)
 			}
 			f.mu.Lock()

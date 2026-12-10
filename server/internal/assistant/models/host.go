@@ -131,7 +131,8 @@ type Host interface {
 	LimitOfTurn(sess proto.Session) proto.Session
 	// LatestTurnError is the root's latestTurnError: sess's turn error and its kind, whatever its state now.
 	LatestTurnError(sess proto.Session) (text, kind string)
-	// MissingCode is the root's missingCode: the start refusal's code a launcher error reads as, "" else.
+	// MissingCode is readiness.MissingCode (internal/assistant/readiness), which the root forwards: the start refusal's
+	// code a launcher error reads as, "" else.
 	MissingCode(text string) string
 	// TransientStartErr is the root's transientStartErr: the start failed on the way (a link down, a terminal not
 	// ready), not because the node refused or the launcher failed.

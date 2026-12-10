@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// "Try it" checks the main conversation's next turn (readiness_probe_target.go, #10365): the launcher and model a
+// "Try it" checks the main conversation's next turn (readiness/readiness_probe_target.go, #10365): the launcher and model a
 // message would run, shaped as a turn of that conversation; a pass on another model, or from a node that ran the plain
 // check, never clears what the conversation's own turn said.
 
@@ -51,7 +52,7 @@ func TestReadinessProbeUsesMainTurnModel(t *testing.T) {
 			t.Fatalf("launchers.check %s = %v, want %v (%v)", k, p[k], v, p)
 		}
 	}
-	kept := s.readinessRecordNow(context.Background()).Probe
+	kept := s.readiness().RecordNow(context.Background()).Probe
 	if kept == nil || !kept.Targeted || kept.Launcher != "claude" || kept.Model != "bad-model" || kept.Effort != "high" {
 		t.Fatalf("kept probe: %+v", kept)
 	}
@@ -74,7 +75,7 @@ func TestReadinessProbeUsesConversationPick(t *testing.T) {
 		t.Fatalf("the check did not run the pick: %v", p)
 	}
 	// Main chat's launcher is still the one readiness names; the model step is the pick's, which the next turn runs.
-	if m := readinessStep(t, r, StepModel); r.Launcher != "claude" || m.State != StepOK || m.Launcher != "gw" {
+	if m := readinessStep(t, r, readiness.StepModel); r.Launcher != "claude" || m.State != readiness.StepOK || m.Launcher != "gw" {
 		t.Fatalf("readiness launcher %s, model step %+v", r.Launcher, m)
 	}
 }
@@ -96,15 +97,15 @@ func TestReadinessProbePickOnAnotherLauncherClearsModelRoute(t *testing.T) {
 		}
 		return f, s
 	}
-	seed := func(t *testing.T, s *Service, p readinessProbe) {
+	seed := func(t *testing.T, s *Service, p readiness.Probe) {
 		t.Helper()
-		if err := s.readinessUpdate(context.Background(), func(r *readinessRecord) { r.Probe = &p }); err != nil {
+		if err := s.readiness().Update(context.Background(), func(r *readiness.Record) { r.Probe = &p }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	blocked := func(t *testing.T, r Readiness, why string) {
+	blocked := func(t *testing.T, r readiness.Readiness, why string) {
 		t.Helper()
-		if m := readinessStep(t, r, StepModel); r.Mode != ReadinessSetup || m.State != StepProblem || m.Code != proto.TurnErrorModelRoute {
+		if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessSetup || m.State != readiness.StepProblem || m.Code != proto.TurnErrorModelRoute {
 			t.Fatalf("%s: %s %+v", why, r.Mode, m)
 		}
 	}
@@ -116,12 +117,12 @@ func TestReadinessProbePickOnAnotherLauncherClearsModelRoute(t *testing.T) {
 		if p := lastCheck(t, f); p["name"] != "gw" || p["model"] != "vendor/m2" || r.Probe == nil || !r.Probe.OK || !r.Probe.AssistantTurn {
 			t.Fatalf("the try did not run the pick: %v %+v", p, r.Probe)
 		}
-		if m := readinessStep(t, r, StepModel); r.Mode != ReadinessFull || m.State != StepOK || m.Launcher != "gw" {
+		if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessFull || m.State != readiness.StepOK || m.Launcher != "gw" {
 			t.Fatalf("the pass of the picked model left the chat blocked: %s %+v", r.Mode, m)
 		}
 	})
 	t.Run("a pass of something else", func(t *testing.T) {
-		for _, p := range []readinessProbe{
+		for _, p := range []readiness.Probe{
 			{Machine: "server", Launcher: "gw", Model: "vendor/m1", Targeted: true, Check: proto.LauncherCheck{OK: true, AssistantTurn: true}},
 			{Machine: "server", Launcher: "claude", Model: "model-a", Targeted: true, Check: proto.LauncherCheck{OK: true, AssistantTurn: true}},
 			{Machine: "other", Launcher: "gw", Model: "vendor/m2", Targeted: true, Check: proto.LauncherCheck{OK: true, AssistantTurn: true}},
@@ -138,12 +139,12 @@ func TestReadinessProbePickOnAnotherLauncherClearsModelRoute(t *testing.T) {
 		turn := failedTurn
 		turn.Launcher, turn.Model, turn.UpdatedAt = "gw", "vendor/m2", time.Now().Add(-time.Second)
 		f.setSessions("server", turn)
-		seed(t, s, readinessProbe{Machine: "server", Launcher: "claude", Model: "model-a", Targeted: true, At: time.Now(),
+		seed(t, s, readiness.Probe{Machine: "server", Launcher: "claude", Model: "model-a", Targeted: true, At: time.Now(),
 			Check: proto.LauncherCheck{OK: true, AssistantTurn: true}})
 		blocked(t, getReadiness(t, s, "", "en"), "a pass of Main chat's own model")
-		seed(t, s, readinessProbe{Machine: "server", Launcher: "gw", Model: "vendor/m2", Targeted: true, At: time.Now(),
+		seed(t, s, readiness.Probe{Machine: "server", Launcher: "gw", Model: "vendor/m2", Targeted: true, At: time.Now(),
 			Check: proto.LauncherCheck{OK: true, AssistantTurn: true}})
-		if m := readinessStep(t, getReadiness(t, s, "", "en"), StepModel); m.State != StepOK {
+		if m := readinessStep(t, getReadiness(t, s, "", "en"), readiness.StepModel); m.State != readiness.StepOK {
 			t.Fatalf("a pass of the picked model did not clear its turn's failure: %+v", m)
 		}
 	})
@@ -155,24 +156,24 @@ func TestReadinessProbePickOnAnotherLauncherClearsModelRoute(t *testing.T) {
 func TestReadinessProbeOtherModelDoesNotClearModelRoute(t *testing.T) {
 	for _, seeded := range []struct {
 		name  string
-		probe readinessProbe
+		probe readiness.Probe
 	}{
-		{"other model", readinessProbe{Machine: "server", Launcher: "claude", Model: "model-b", Targeted: true,
+		{"other model", readiness.Probe{Machine: "server", Launcher: "claude", Model: "model-b", Targeted: true,
 			Check: proto.LauncherCheck{OK: true, AssistantTurn: true}}},
-		{"legacy record", readinessProbe{Machine: "server", Launcher: "claude", Check: proto.LauncherCheck{OK: true}}},
+		{"legacy record", readiness.Probe{Machine: "server", Launcher: "claude", Check: proto.LauncherCheck{OK: true}}},
 	} {
 		t.Run(seeded.name, func(t *testing.T) {
 			f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", Assistant: true, Launcher: "claude", State: proto.StateIdle,
 				LastText: routeText, UpdatedAt: time.Now().Add(-time.Minute)})
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "model-a"})
-			if err := s.readinessUpdate(context.Background(), func(r *readinessRecord) {
+			if err := s.readiness().Update(context.Background(), func(r *readiness.Record) {
 				p := seeded.probe
 				p.At = time.Now()
 				r.Probe = &p
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if m := readinessStep(t, getReadiness(t, s, "", "en"), StepModel); m.State != StepProblem || m.Code != proto.TurnErrorModelRoute {
+			if m := readinessStep(t, getReadiness(t, s, "", "en"), readiness.StepModel); m.State != readiness.StepProblem || m.Code != proto.TurnErrorModelRoute {
 				t.Fatalf("a pass of something else cleared model_route: %+v", m)
 			}
 			// Asked now, within the reuse window, it checks model-a rather than answering the pass it has.
@@ -183,17 +184,17 @@ func TestReadinessProbeOtherModelDoesNotClearModelRoute(t *testing.T) {
 			if checkCount(f) != 1 || lastCheck(t, f)["model"] != "model-a" {
 				t.Fatalf("reused another model's probe: %v", f.checkParams)
 			}
-			if m := readinessStep(t, r, StepModel); r.Probe == nil || !r.Probe.OK || m.Code != proto.TurnErrorModelRoute {
+			if m := readinessStep(t, r, readiness.StepModel); r.Probe == nil || !r.Probe.OK || m.Code != proto.TurnErrorModelRoute {
 				t.Fatalf("the plain check's pass cleared model_route: %+v %+v", r.Probe, m)
 			}
 			f.mu.Lock()
 			f.oldCheck = false
 			f.mu.Unlock()
-			if err := s.readinessUpdate(context.Background(), func(r *readinessRecord) { r.Probe.At = time.Now().Add(-time.Hour) }); err != nil {
+			if err := s.readiness().Update(context.Background(), func(r *readiness.Record) { r.Probe.At = time.Now().Add(-time.Hour) }); err != nil {
 				t.Fatal(err)
 			}
 			r = getReadiness(t, s, "probe=1", "en")
-			if m := readinessStep(t, r, StepModel); r.Probe == nil || !r.Probe.AssistantTurn || m.State != StepOK {
+			if m := readinessStep(t, r, readiness.StepModel); r.Probe == nil || !r.Probe.AssistantTurn || m.State != readiness.StepOK {
 				t.Fatalf("a pass of the turn itself did not clear model_route: %+v %+v", r.Probe, m)
 			}
 		})
@@ -216,25 +217,17 @@ func TestReadinessProbeUnshapedLauncherClearsModelRoute(t *testing.T) {
 			f.oldCheck = l.Assistant // the runtime's own probe runs it: never shaped as the turn
 			f.mu.Unlock()
 			setModel(t, s, "assistant", ModelBinding{Provider: models.LauncherProvider(l.Name), Model: "model-a"})
-			if m := readinessStep(t, getReadiness(t, s, "", "en"), StepModel); m.Code != proto.TurnErrorModelRoute {
+			if m := readinessStep(t, getReadiness(t, s, "", "en"), readiness.StepModel); m.Code != proto.TurnErrorModelRoute {
 				t.Fatalf("model step before the try: %+v", m)
 			}
 			r := getReadiness(t, s, "probe=1", "en")
 			if p := lastCheck(t, f); p["name"] != l.Name || p["model"] != "model-a" {
 				t.Fatalf("the check did not run the turn's model: %v", p)
 			}
-			if m := readinessStep(t, r, StepModel); r.Probe == nil || !r.Probe.OK || r.Probe.AssistantTurn || m.State != StepOK || r.Mode != ReadinessFull {
+			if m := readinessStep(t, r, readiness.StepModel); r.Probe == nil || !r.Probe.OK || r.Probe.AssistantTurn || m.State != readiness.StepOK || r.Mode != readiness.ReadinessFull {
 				t.Fatalf("the pass of the turn's model left the chat blocked: %s %+v %+v", r.Mode, r.Probe, m)
 			}
 		})
-	}
-}
-
-// What a probe may take on the hub, which the clients wait past: web/src/lib/readiness.ts PROBE_HUB_MS and the probe's
-// line in docs/protocol/protocol.md ("Main chat readiness") say 202 s. A change here needs them changed too.
-func TestReadinessProbeBoundIsWhatClientsWait(t *testing.T) {
-	if got := readinessTargetWait + models.HealthCheckTimeout + readinessWaitGet; got != 202*time.Second {
-		t.Fatalf("a probe takes up to %v on the hub: change PROBE_HUB_MS and the protocol doc to match", got)
 	}
 }
 
@@ -245,14 +238,14 @@ func TestReadinessProbePickRefusal(t *testing.T) {
 	if err := s.models().SetModelPick(context.Background(), "main", &models.ModelPick{MachineID: "server", Launcher: "far", Model: "m", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	res := s.readinessProbe(context.Background(), "server", s.settings(context.Background()))
+	res := s.readiness().ProbeNow(context.Background(), "server", s.settings(context.Background()).Main)
 	if res == nil || res.OK || !strings.Contains(res.Error, "far") {
 		t.Fatalf("probe: %+v", res)
 	}
 	if n := checkCount(f); n != 0 {
 		t.Fatalf("a refused turn was checked: %v", f.checkParams)
 	}
-	if rec := s.readinessRecordNow(context.Background()); rec.Probe != nil || rec.AnsweredAt != nil {
+	if rec := s.readiness().RecordNow(context.Background()); rec.Probe != nil || rec.AnsweredAt != nil {
 		t.Fatalf("a refused turn was kept: %+v", rec)
 	}
 }
@@ -267,14 +260,14 @@ func TestReadinessProbeExternalPickIsNotChecked(t *testing.T) {
 	f.checks = map[string]proto.LauncherCheck{"server/" + l.Name: {Agent: "claude", Error: "adapter_probe_unsupported"}} // the node's answer
 	f.mu.Unlock()
 	ctx := i18n.With(context.Background(), i18n.En)
-	res := s.readinessProbe(ctx, "server", s.settings(ctx))
+	res := s.readiness().ProbeNow(ctx, "server", s.settings(ctx).Main)
 	if res == nil || res.OK || res.Error != i18n.T(i18n.En, "assistant-readiness.probe_external") {
 		t.Fatalf("probe: %+v", res)
 	}
 	if n := checkCount(f); n != 0 {
 		t.Fatalf("the adapter's launcher was checked: %v", f.checkParams)
 	}
-	if rec := s.readinessRecordNow(ctx); rec.Probe != nil || rec.AnsweredAt != nil {
+	if rec := s.readiness().RecordNow(ctx); rec.Probe != nil || rec.AnsweredAt != nil {
 		t.Fatalf("an untried pick was kept: %+v", rec)
 	}
 }

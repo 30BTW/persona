@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -1921,7 +1922,7 @@ func newOwnerStyleHub(t *testing.T) (*inboxHub, *kb.Engine, *ownerStyleMemLedger
 const routeText = "There's an issue with the selected model (model-a). It may not exist or you may not have access to it."
 
 // getReadiness is GET /api/v1/assistant/readiness (query: its query string) as the hub relays it, in lang.
-func getReadiness(t *testing.T, s *Service, query, lang string) Readiness {
+func getReadiness(t *testing.T, s *Service, query, lang string) readiness.Readiness {
 	t.Helper()
 	header := map[string][]string{}
 	if lang != "" {
@@ -1935,14 +1936,14 @@ func getReadiness(t *testing.T, s *Service, query, lang string) Readiness {
 	if res.Status != 200 {
 		t.Fatalf("readiness: %d %s", res.Status, res.Body)
 	}
-	var out Readiness
+	var out readiness.Readiness
 	if err := json.Unmarshal(res.Body, &out); err != nil {
 		t.Fatalf("readiness: %s", res.Body)
 	}
 	return out
 }
 
-func readinessStep(t *testing.T, r Readiness, id string) ReadinessStep {
+func readinessStep(t *testing.T, r readiness.Readiness, id string) readiness.ReadinessStep {
 	t.Helper()
 	for _, st := range r.Steps {
 		if st.ID == id {
@@ -1950,7 +1951,7 @@ func readinessStep(t *testing.T, r Readiness, id string) ReadinessStep {
 		}
 	}
 	t.Fatalf("no step %s in %+v", id, r.Steps)
-	return ReadinessStep{}
+	return readiness.ReadinessStep{}
 }
 
 // readyMachine is a hub with the assistant's machine "server" on Claude Code 2.1.308, its main conversation m1.

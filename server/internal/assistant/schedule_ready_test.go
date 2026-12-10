@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -19,18 +20,18 @@ import (
 func readyStore(t *testing.T) Store {
 	t.Helper()
 	st := scheduleStore(t)
-	if err := st.PutSetting(context.Background(), readinessKey, nil); err != nil {
+	if err := st.PutSetting(context.Background(), readiness.RecordKey, nil); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.PutSetting(context.Background(), readinessKey, nil) })
+	t.Cleanup(func() { _ = st.PutSetting(context.Background(), readiness.RecordKey, nil) })
 	return st
 }
 
 // storedWaiting is the readiness record's RoutinesWaiting as Postgres has it.
 func storedWaiting(t *testing.T, st Store) *time.Time {
 	t.Helper()
-	var rec readinessRecord
-	if _, err := st.Setting(context.Background(), readinessKey, &rec); err != nil {
+	var rec readiness.Record
+	if _, err := st.Setting(context.Background(), readiness.RecordKey, &rec); err != nil {
 		t.Fatal(err)
 	}
 	return rec.RoutinesWaiting
@@ -183,7 +184,7 @@ func TestRoutineNotReadySkipsNeverPush(t *testing.T) {
 			s := newServiceOn(t, f, st)
 			if scenario == "invalid_key" {
 				f.checks = map[string]proto.LauncherCheck{"server/claude": {Error: "Invalid API key"}}
-				if r := getReadiness(t, s, "probe=1", "en"); readinessStep(t, r, StepModel).Code != proto.TurnErrorAuthFailed {
+				if r := getReadiness(t, s, "probe=1", "en"); readinessStep(t, r, readiness.StepModel).Code != proto.TurnErrorAuthFailed {
 					t.Fatalf("expected a cached authentication failure: %+v", r)
 				}
 			}
@@ -240,7 +241,7 @@ func TestRoutineWaitsOnlyForWhatItNeeds(t *testing.T) {
 	if r := lastRunOf(t, s, "own"); r.Status != schedule.RunSkipped || r.Error != "还没接好电脑或模型，这次跳过" {
 		t.Fatalf("the task's own conversation waits for the assistant's computer: %+v", r)
 	}
-	if s.readinessRecordNow(ctx).RoutinesWaiting != nil {
+	if s.readiness().RecordNow(ctx).RoutinesWaiting != nil {
 		t.Fatal("a computer that is only asleep marks no wait: its waking is not news")
 	}
 	own, _ := taskByID(s, "own")
@@ -259,7 +260,7 @@ func TestOneOffIsNotHeldBack(t *testing.T) {
 	f.settings = &Settings{Timezone: "UTC", Main: "main-" + randomHex(6)}
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 	s := newServiceOn(t, f, st)
-	if r := s.readiness(ctx, false, readinessWaitGet); r.Mode == ReadinessFull {
+	if r := s.readiness().Assess(ctx, false, readiness.WaitGet); r.Mode == readiness.ReadinessFull {
 		t.Fatalf("signed out is not ready: %+v", r)
 	}
 	setTasks(s, schedule.Task{ID: "fu_meet", Title: "提醒开会", Prompt: "提醒我开会", Repeat: schedule.RepeatOnce, At: at.Add(-30 * time.Second), Enabled: true})
@@ -313,14 +314,14 @@ func TestRoutineOnMainChatsLauncherDoesNotWaitOnThePicksFailure(t *testing.T) {
 	if err := s.models().SetModelPick(ctx, "m1", &models.ModelPick{MachineID: "server", Launcher: "gw", Model: "vendor/m2", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	r := s.readiness(ctx, false, readinessWaitGet)
-	if m := readinessStep(t, r, StepModel); r.Mode != ReadinessSetup || m.Code != proto.TurnErrorModelRoute || m.Launcher != "gw" || r.Launcher != "claude" {
+	r := s.readiness().Assess(ctx, false, readiness.WaitGet)
+	if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessSetup || m.Code != proto.TurnErrorModelRoute || m.Launcher != "gw" || r.Launcher != "claude" {
 		t.Fatalf("the pick's failed turn: %s %s %+v", r.Mode, r.Launcher, m)
 	}
 	if ok, st := s.readyFor(ctx, morning, r); !ok {
 		t.Fatalf("a routine on Main chat's launcher waits on the pick's failure: %+v", st)
 	}
-	if ok, st := s.readyFor(ctx, gwJob, r); ok || st.ID != StepModel {
+	if ok, st := s.readyFor(ctx, gwJob, r); ok || st.ID != readiness.StepModel {
 		t.Fatalf("a routine on the pick's launcher goes: %+v", st)
 	}
 }

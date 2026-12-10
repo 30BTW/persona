@@ -1680,6 +1680,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   unchanged. The root's integration tests of the index stay in the root while they build a `Service`, and take its
   fakes, sweeps, reads, cursors, retries and lock through `hooks.go`; the tests that need no root production code are
   the component's own.
+- **The readiness component** is `assistant/readiness` (#7891): the main conversation's readiness (its machine,
+  Claude Code, the login, the model and the first message as steps, and the setup or chat-only mode they add up to),
+  the "Try it" probe of the turn the next message would run, the evidence of a completed reply, the coded refusal of a
+  start, and the record and its two routes, `readiness.go`, `readiness_probe_target.go` and `readiness_success.go`
+  moved with the codemod (`server/scripts/assistant_extract/readiness.map` has the replay command). Its state (the
+  record, the probe on its way, the machines' Claude Code versions and sign-in statuses and the checks of them in
+  flight) is the component's, so the `Service`'s field for it becomes one atomic pointer; the root reaches it through
+  `s.readiness()` (`readiness_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it on
+  first use, also for a `Service` a test builds as a literal. What it asks of the rest is behind the `Host` in narrow
+  words: the main chat's machine and conversation and whether one was replaced (not the settings), whether a node
+  announced a capability, and the main conversation as its machine lists it. That last read stays in the root
+  (`readinessMain`), because it reads the fleet's machines, their inventory and the upstream marks. `profile.go`
+  (Settings v2) and `spawned.go` (#19908's lane) compile unchanged through three one-line forwarders in the wire
+  file. The root's integration tests of the readiness stay in the root while they build a `Service`, and reach the
+  record's key, the steps' words and waits, a launcher's lookup, a probe and its target and a reply's evidence
+  through `hooks.go`; the steps' word tests and the routes' own test, which need no root production code, are the
+  component's.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

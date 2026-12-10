@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -275,11 +276,11 @@ func TestUnreadableProviderListIsNotALauncherDeletion(t *testing.T) {
 	if err := s.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{Name: "gw", BaseURL: "http://127.0.0.1:1", Model: "m"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, state := s.readinessLauncher(ctx, "server", "gw"); state != launcherThere {
+	if _, state := s.readiness().FindLauncher(ctx, "server", "gw"); state != readiness.LauncherThere {
 		t.Fatalf("a configured managed launcher is not seen: %d", state)
 	}
 	st.FailKey(models.LaunchersManagedKey, errors.New("database is restarting"))
-	if _, state := s.readinessLauncher(ctx, "server", "gw"); state != launcherUnknownHere {
+	if _, state := s.readiness().FindLauncher(ctx, "server", "gw"); state != readiness.LauncherUnknownHere {
 		t.Fatalf("an unreadable provider list was read as a deletion: %d", state)
 	}
 }

@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func nextOf(r Readiness) string {
+func nextOf(r readiness.Readiness) string {
 	if r.Next == nil {
 		return ""
 	}
@@ -29,17 +30,17 @@ func nextOf(r Readiness) string {
 func TestReadinessWithoutComputer(t *testing.T) {
 	s := newStorelessService(t, newFakeHub())
 	r := getReadiness(t, s, "", "")
-	c := readinessStep(t, r, StepComputer)
-	if r.Version != 1 || r.Mode != ReadinessSetup || r.Ready || nextOf(r) != StepComputer || r.Machine != nil || r.Launcher != "claude" ||
-		c.State != StepTodo || c.Code != proto.CodeNoMachine || c.Action == nil || c.Action.ID != "add_computer" ||
+	c := readinessStep(t, r, readiness.StepComputer)
+	if r.Version != 1 || r.Mode != readiness.ReadinessSetup || r.Ready || nextOf(r) != readiness.StepComputer || r.Machine != nil || r.Launcher != "claude" ||
+		c.State != readiness.StepTodo || c.Code != proto.CodeNoMachine || c.Action == nil || c.Action.ID != "add_computer" ||
 		c.Title != "添加你的电脑" || c.Detail != "Persona 要在你的一台电脑上干活，现在还没接上电脑。" {
 		t.Fatalf("readiness = %+v", r)
 	}
-	if len(r.Steps) != 4 || r.Steps[1].ID != StepClaude || r.Steps[2].ID != StepModel || r.Steps[3].ID != StepFirstMessage {
+	if len(r.Steps) != 4 || r.Steps[1].ID != readiness.StepClaude || r.Steps[2].ID != readiness.StepModel || r.Steps[3].ID != readiness.StepFirstMessage {
 		t.Fatalf("steps = %+v", r.Steps)
 	}
 	for _, st := range r.Steps[1:] {
-		if st.State != StepUnknown {
+		if st.State != readiness.StepUnknown {
 			t.Fatalf("after the computer: %+v", st)
 		}
 	}
@@ -52,13 +53,13 @@ func TestReadinessWithoutComputer(t *testing.T) {
 		t.Fatalf("readiness = %+v", r)
 	}
 	// In English when the request says so.
-	if c := readinessStep(t, getReadiness(t, s, "", "en"), StepComputer); c.Title != "Add your computer" {
+	if c := readinessStep(t, getReadiness(t, s, "", "en"), readiness.StepComputer); c.Title != "Add your computer" {
 		t.Fatalf("en: %+v", c)
 	}
 	// warm carries the same.
 	status, body := serveJSON(t, s, "POST", "/api/v1/assistant/warm", "", `{}`)
 	rd, _ := body["readiness"].(map[string]any)
-	if status != 200 || body["ok"] != true || rd == nil || rd["mode"] != ReadinessSetup || rd["next"] != StepComputer {
+	if status != 200 || body["ok"] != true || rd == nil || rd["mode"] != readiness.ReadinessSetup || rd["next"] != readiness.StepComputer {
 		t.Fatalf("warm: %d %v", status, body)
 	}
 }
@@ -68,8 +69,8 @@ func TestReadinessComputerOffline(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.devices = []Device{{ID: "server", Name: "小林的 MacBook"}}
 	r := getReadiness(t, newStorelessService(t, f), "", "")
-	c := readinessStep(t, r, StepComputer)
-	if r.Mode != ReadinessSetup || c.State != StepProblem || c.Code != "node_unreachable" || c.Action.ID != "wake_computer" ||
+	c := readinessStep(t, r, readiness.StepComputer)
+	if r.Mode != readiness.ReadinessSetup || c.State != readiness.StepProblem || c.Code != "node_unreachable" || c.Action.ID != "wake_computer" ||
 		c.Title != "小林的 MacBook 不在线" || r.Machine == nil || r.Machine.Name != "小林的 MacBook" || c.Machine != "server" {
 		t.Fatalf("readiness = %+v", r)
 	}
@@ -80,11 +81,11 @@ func TestReadinessComputerOffline(t *testing.T) {
 func TestReadinessFullButUnverified(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	r := getReadiness(t, s, "", "")
-	cl, m, first := readinessStep(t, r, StepClaude), readinessStep(t, r, StepModel), readinessStep(t, r, StepFirstMessage)
-	if r.Mode != ReadinessFull || !r.Ready || nextOf(r) != StepModel || r.Machine == nil || r.Machine.ID != "server" ||
-		cl.State != StepOK || cl.Version != "2.1.308" ||
-		m.State != StepUnknown || m.Code != "model_unverified" || m.Action != nil || // the try is the first message's (#6317)
-		first.State != StepTodo || first.Code != "never_tried" || first.Action == nil || first.Action.ID != "test_assistant" {
+	cl, m, first := readinessStep(t, r, readiness.StepClaude), readinessStep(t, r, readiness.StepModel), readinessStep(t, r, readiness.StepFirstMessage)
+	if r.Mode != readiness.ReadinessFull || !r.Ready || nextOf(r) != readiness.StepModel || r.Machine == nil || r.Machine.ID != "server" ||
+		cl.State != readiness.StepOK || cl.Version != "2.1.308" ||
+		m.State != readiness.StepUnknown || m.Code != "model_unverified" || m.Action != nil || // the try is the first message's (#6317)
+		first.State != readiness.StepTodo || first.Code != "never_tried" || first.Action == nil || first.Action.ID != "test_assistant" {
 		t.Fatalf("readiness = %+v", r)
 	}
 	if len(f.checked) != 0 {
@@ -94,7 +95,7 @@ func TestReadinessFullButUnverified(t *testing.T) {
 	f.mu.Lock()
 	asked := 0
 	for _, c := range f.calls {
-		if c.Method == deviceNodeDoctor {
+		if c.Method == readiness.NodeDoctor {
 			asked++
 			if string(c.Params) != `{"preflight":false}` {
 				t.Errorf("node.doctor params %s", c.Params)
@@ -115,8 +116,8 @@ func TestReadinessClaudeMissing(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.doctor["server"] = "读不到 claude 的版本"
 	r := getReadiness(t, s, "", "")
-	cl := readinessStep(t, r, StepClaude)
-	if r.Mode != ReadinessSetup || nextOf(r) != StepClaude || cl.State != StepProblem || cl.Code != proto.CodeClaudeMissing ||
+	cl := readinessStep(t, r, readiness.StepClaude)
+	if r.Mode != readiness.ReadinessSetup || nextOf(r) != readiness.StepClaude || cl.State != readiness.StepProblem || cl.Code != proto.CodeClaudeMissing ||
 		cl.Action.ID != "install_claude" || len(cl.AltActions) != 1 || cl.AltActions[0].ID != "connect_model" ||
 		cl.Detail != "server 上还没装 Claude Code。装好它，或者改用 API Key。" {
 		t.Fatalf("claude = %+v (%s)", cl, r.Mode)
@@ -130,7 +131,7 @@ func TestReadinessClaudeUnanswered(t *testing.T) {
 	f.doctor["server"] = "这次没读到 claude 的版本（超时或出错），claude 本身找得到"
 	f.doctorState = map[string]string{"server": "unanswered"}
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); cl.State != StepUnknown || cl.Code == proto.CodeClaudeMissing || r.Mode != ReadinessFull {
+	if cl := readinessStep(t, r, readiness.StepClaude); cl.State != readiness.StepUnknown || cl.Code == proto.CodeClaudeMissing || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("claude = %+v (%s)", cl, r.Mode)
 	}
 }
@@ -143,7 +144,7 @@ func TestReadinessClaudeMissingWhileUpdating(t *testing.T) {
 	f.devices = []Device{{ID: "server", Name: "server", Online: true, Reachable: true, ClaudeVersion: "2.1.308"}}
 	f.doctor["server"] = "读不到 claude 的版本"
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); cl.State != StepUnknown || cl.Code == proto.CodeClaudeMissing || r.Mode != ReadinessFull {
+	if cl := readinessStep(t, r, readiness.StepClaude); cl.State != readiness.StepUnknown || cl.Code == proto.CodeClaudeMissing || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("claude = %+v (%s)", cl, r.Mode)
 	}
 	data, _ := json.Marshal(map[string]string{"delivered": "none", "launcher": "claude"})
@@ -153,7 +154,7 @@ func TestReadinessClaudeMissingWhileUpdating(t *testing.T) {
 	if status, _ := serveJSON(t, s, "POST", "/api/v1/assistant/conversations", "", `{"prompt":"你好","main":true}`); status != 409 {
 		t.Fatalf("start: %d", status)
 	}
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
 		t.Fatalf("after a refused start: %+v", cl)
 	}
 }
@@ -168,11 +169,11 @@ func TestReadinessClaudeHealthMissWhileUpdating(t *testing.T) {
 	s.models().HealthState().Loaded = true
 	s.models().HealthState().Recs = map[string]*models.LauncherHealth{models.HealthKey("server", "claude"): &record}
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); cl.State != StepOK || r.Mode != ReadinessFull {
+	if cl := readinessStep(t, r, readiness.StepClaude); cl.State != readiness.StepOK || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("one miss: claude = %+v (%s)", cl, r.Mode)
 	}
 	record.Fails, record.MissingFails = 2, 2
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
 		t.Fatalf("two misses in a row: %+v", cl)
 	}
 }
@@ -187,7 +188,9 @@ func TestReadinessClaudeHealthMissAfterAnotherFailure(t *testing.T) {
 	fail := func(err string) models.LauncherHealth {
 		return s.models().RecordHealth(ctx, "server", "claude", models.HealthResult{Agent: "claude", Err: err, Source: models.HealthSourceCheck})
 	}
-	claude := func() ReadinessStep { return readinessStep(t, getReadiness(t, s, "", ""), StepClaude) }
+	claude := func() readiness.ReadinessStep {
+		return readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude)
+	}
 	fail("API Error: 400 Bare Claude model name cannot be routed")
 	if h := fail("zsh:1: command not found: claude"); h.Fails != 2 || h.MissingFails != 1 {
 		t.Fatalf("record = %+v", h)
@@ -211,7 +214,7 @@ func TestReadinessOldNodeUnknown(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.doctor = nil
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); cl.State != StepUnknown || r.Mode != ReadinessFull {
+	if cl := readinessStep(t, r, readiness.StepClaude); cl.State != readiness.StepUnknown || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("readiness = %+v", r)
 	}
 }
@@ -235,37 +238,37 @@ func TestReadinessStartRefusal(t *testing.T) {
 		f.mu.Unlock()
 	}
 	refuse()
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.Code != proto.CodeClaudeMissing || cl.Action.ID != "install_claude" {
 		t.Fatalf("claude = %+v", cl)
 	}
 	// Claude Code installed: the next self-check reads a version and the refusal is forgotten.
-	old := readinessClaudeRetry
-	readinessClaudeRetry = 0
-	t.Cleanup(func() { readinessClaudeRetry = old })
+	old := *readiness.ClaudeRetryWait()
+	*readiness.ClaudeRetryWait() = 0
+	t.Cleanup(func() { *readiness.ClaudeRetryWait() = old })
 	f.mu.Lock()
 	f.doctor["server"] = "2.1.308，支持 --plugin-dir"
 	f.mu.Unlock()
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.State != StepOK || cl.Version != "2.1.308" {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.State != readiness.StepOK || cl.Version != "2.1.308" {
 		t.Fatalf("after installing: %+v", cl)
 	}
-	var rec readinessRecord
-	if _, err := st.Setting(context.Background(), readinessKey, &rec); err != nil || rec.Start != nil {
+	var rec readiness.Record
+	if _, err := st.Setting(context.Background(), readiness.RecordKey, &rec); err != nil || rec.Start != nil {
 		t.Fatalf("record = %+v (%v)", rec, err)
 	}
 	// Refused again, and the self-check after it reads no version (the version read before does not count): the
 	// refusal holds until a start goes.
-	readinessClaudeRetry = time.Hour
+	*readiness.ClaudeRetryWait() = time.Hour
 	f.mu.Lock()
 	f.doctor["server"] = "读不到 claude 的版本"
 	f.mu.Unlock()
 	refuse()
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.Code != proto.CodeClaudeMissing {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.Code != proto.CodeClaudeMissing {
 		t.Fatalf("refused again: %+v", cl)
 	}
 	if status, body := serveJSON(t, s, "POST", "/api/v1/assistant/conversations", "", `{"prompt":"你好","main":true}`); status != 200 {
 		t.Fatalf("start: %d %v", status, body)
 	}
-	if _, err := st.Setting(context.Background(), readinessKey, &rec); err != nil || rec.Start != nil {
+	if _, err := st.Setting(context.Background(), readiness.RecordKey, &rec); err != nil || rec.Start != nil {
 		t.Fatalf("after a start: %+v (%v)", rec, err)
 	}
 }
@@ -276,11 +279,11 @@ func TestReadinessNotLoggedIn(t *testing.T) {
 	_, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "Not logged in · Please run /login",
 		UpdatedAt: time.Now()})
 	r := getReadiness(t, s, "", "")
-	m, first := readinessStep(t, r, StepModel), readinessStep(t, r, StepFirstMessage)
-	if r.Mode != ReadinessSetup || nextOf(r) != StepModel || m.State != StepProblem || m.Code != proto.TurnErrorNotLoggedIn ||
+	m, first := readinessStep(t, r, readiness.StepModel), readinessStep(t, r, readiness.StepFirstMessage)
+	if r.Mode != readiness.ReadinessSetup || nextOf(r) != readiness.StepModel || m.State != readiness.StepProblem || m.Code != proto.TurnErrorNotLoggedIn ||
 		m.Action.ID != "connect_model" || len(m.AltActions) != 1 || m.AltActions[0].ID != "login_claude" ||
 		m.Title != "模型没接好：claude 没登录" || m.Detail != notLoggedInZh || m.Launcher != "claude" ||
-		first.State != StepProblem || first.Code != proto.TurnErrorNotLoggedIn || first.Detail != notLoggedInZh {
+		first.State != readiness.StepProblem || first.Code != proto.TurnErrorNotLoggedIn || first.Detail != notLoggedInZh {
 		t.Fatalf("readiness = %+v", r)
 	}
 }
@@ -303,12 +306,12 @@ func TestReadinessNotLoggedInDesktopLauncher(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc = map[string][]proto.Launcher{"server": {desktop, codexApp}}
 	f.mu.Unlock()
-	m := readinessStep(t, getReadiness(t, s, "", ""), StepModel)
+	m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel)
 	if m.Code != proto.TurnErrorNotLoggedIn || len(m.AltActions) != 1 || m.AltActions[0].ID != "login_claude" ||
 		m.Title != "模型没接好：claude 没登录" || m.Detail != notLoggedInZh+desktopAgentZh {
 		t.Fatalf("desktop app only: %+v", m)
 	}
-	en := readinessStep(t, getReadiness(t, s, "", "en"), StepModel)
+	en := readinessStep(t, getReadiness(t, s, "", "en"), readiness.StepModel)
 	if en.Title != "Model not connected: claude isn't signed in" || !strings.Contains(en.Detail, "the Claude desktop app's sign-in doesn't count") ||
 		!strings.Contains(en.Detail, "Run claude auth login in a terminal on server") || !strings.Contains(en.Detail, "start an agent with claude-desktop") {
 		t.Fatalf("en: %+v", en)
@@ -317,7 +320,7 @@ func TestReadinessNotLoggedInDesktopLauncher(t *testing.T) {
 	f.zshrc = map[string][]proto.Launcher{"server": {desktop, codexApp, {Name: "cx", Agent: "codex"}}}
 	f.mu.Unlock()
 	s.models().InvalidateLauncherListCache("server")
-	m = readinessStep(t, getReadiness(t, s, "", ""), StepModel)
+	m = readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel)
 	if len(m.AltActions) != 2 || m.AltActions[0].ID != "login_claude" || m.AltActions[1].ID != "main_chat_model" ||
 		m.Detail != notLoggedInSwitchZh+desktopAgentZh {
 		t.Fatalf("with a Codex launcher too: %+v", m)
@@ -326,7 +329,7 @@ func TestReadinessNotLoggedInDesktopLauncher(t *testing.T) {
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "cx", Agent: "codex"}}}
 	f.mu.Unlock()
 	s.models().InvalidateLauncherListCache("server")
-	if m = readinessStep(t, getReadiness(t, s, "", ""), StepModel); len(m.AltActions) != 2 || m.Detail != notLoggedInSwitchZh {
+	if m = readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); len(m.AltActions) != 2 || m.Detail != notLoggedInSwitchZh {
 		t.Fatalf("no desktop app: %+v", m)
 	}
 }
@@ -344,7 +347,7 @@ func TestReadinessModelErrorNamesLauncher(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			_, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: tc.text, UpdatedAt: time.Now()})
 			r := getReadiness(t, s, "", "en")
-			m, first := readinessStep(t, r, StepModel), readinessStep(t, r, StepFirstMessage)
+			m, first := readinessStep(t, r, readiness.StepModel), readinessStep(t, r, readiness.StepFirstMessage)
 			if m.Code != tc.code || m.Launcher != "claude" || m.Title != tc.title || first.Title != tc.firstTitle || first.Launcher != "" {
 				t.Fatalf("model = %+v; first message = %+v", m, first)
 			}
@@ -357,15 +360,15 @@ func TestReadinessAnswered(t *testing.T) {
 	f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "你好，我是 Persona。",
 		UpdatedAt: time.Now()})
 	r := getReadiness(t, s, "", "")
-	if r.Mode != ReadinessFull || r.Next != nil || readinessStep(t, r, StepModel).State != StepOK || readinessStep(t, r, StepFirstMessage).State != StepOK {
+	if r.Mode != readiness.ReadinessFull || r.Next != nil || readinessStep(t, r, readiness.StepModel).State != readiness.StepOK || readinessStep(t, r, readiness.StepFirstMessage).State != readiness.StepOK {
 		t.Fatalf("readiness = %+v", r)
 	}
 	f.setSessions("server", proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "API Error: 429 rate limit",
 		UpdatedAt: time.Now().Add(time.Second)})
 	r = getReadiness(t, s, "", "")
-	m := readinessStep(t, r, StepModel)
-	if m.State != StepProblem || m.Code != proto.TurnErrorRateLimited || r.Mode != ReadinessFull || // a rate limit passes by itself
-		m.Action == nil || m.Action.ID != "connect_model" || len(m.AltActions) != 0 || readinessStep(t, r, StepFirstMessage).State != StepOK {
+	m := readinessStep(t, r, readiness.StepModel)
+	if m.State != readiness.StepProblem || m.Code != proto.TurnErrorRateLimited || r.Mode != readiness.ReadinessFull || // a rate limit passes by itself
+		m.Action == nil || m.Action.ID != "connect_model" || len(m.AltActions) != 0 || readinessStep(t, r, readiness.StepFirstMessage).State != readiness.StepOK {
 		t.Fatalf("after a rate limit: %+v", r)
 	}
 }
@@ -380,18 +383,18 @@ func TestReadinessRetryAfterAnswered(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			f, s, st := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "Hello.", UpdatedAt: time.Now().Add(-time.Minute)})
-			if r := getReadiness(t, s, "", "en"); !r.Ready || readinessStep(t, r, StepFirstMessage).State != StepOK {
+			if r := getReadiness(t, s, "", "en"); !r.Ready || readinessStep(t, r, readiness.StepFirstMessage).State != readiness.StepOK {
 				t.Fatalf("initial answer: %+v", r)
 			}
 			f.setSessions("server", proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: tc.text, UpdatedAt: time.Now().Add(-time.Second)})
 			// Reload the persisted first answer, as when the assistant restarts before the repair.
 			s = newServiceOn(t, f, st)
-			assertBlocked := func(r Readiness) {
+			assertBlocked := func(r readiness.Readiness) {
 				t.Helper()
-				m, first := readinessStep(t, r, StepModel), readinessStep(t, r, StepFirstMessage)
-				if r.Ready || r.Mode != ReadinessSetup || nextOf(r) != StepModel || m.State != StepProblem || m.Code != tc.code ||
+				m, first := readinessStep(t, r, readiness.StepModel), readinessStep(t, r, readiness.StepFirstMessage)
+				if r.Ready || r.Mode != readiness.ReadinessSetup || nextOf(r) != readiness.StepModel || m.State != readiness.StepProblem || m.Code != tc.code ||
 					m.Action == nil || m.Action.ID != tc.action || len(m.AltActions) != 1 || m.AltActions[0].ID != "test_assistant" ||
-					first.State != StepOK || first.Action != nil {
+					first.State != readiness.StepOK || first.Action != nil {
 					t.Fatalf("model repair must remain testable after the first answer: %+v", r)
 				}
 			}
@@ -408,18 +411,18 @@ func TestReadinessRetryAfterAnswered(t *testing.T) {
 				t.Fatalf("failed probe: %+v", failed.Probe)
 			}
 			// Let the previous probe expire without a wall-clock sleep.
-			if err := s.readinessUpdate(context.Background(), func(r *readinessRecord) { r.Probe.At = time.Now().Add(-time.Minute) }); err != nil {
+			if err := s.readiness().Update(context.Background(), func(r *readiness.Record) { r.Probe.At = time.Now().Add(-time.Minute) }); err != nil {
 				t.Fatal(err)
 			}
 			f.mu.Lock()
 			f.checks = nil
 			f.mu.Unlock()
 			recovered := getReadiness(t, s, "probe=1", "en")
-			if recovered.Probe == nil || !recovered.Probe.OK || !recovered.Ready || recovered.Mode != ReadinessFull || recovered.Next != nil ||
-				readinessStep(t, recovered, StepModel).State != StepOK || readinessStep(t, recovered, StepFirstMessage).State != StepOK {
+			if recovered.Probe == nil || !recovered.Probe.OK || !recovered.Ready || recovered.Mode != readiness.ReadinessFull || recovered.Next != nil ||
+				readinessStep(t, recovered, readiness.StepModel).State != readiness.StepOK || readinessStep(t, recovered, readiness.StepFirstMessage).State != readiness.StepOK {
 				t.Fatalf("successful retry: %+v", recovered)
 			}
-			if r := getReadiness(t, newServiceOn(t, f, st), "", "en"); !r.Ready || readinessStep(t, r, StepFirstMessage).State != StepOK {
+			if r := getReadiness(t, newServiceOn(t, f, st), "", "en"); !r.Ready || readinessStep(t, r, readiness.StepFirstMessage).State != readiness.StepOK {
 				t.Fatalf("recovered record after restart: %+v", r)
 			}
 			if v := s.settings(context.Background()); v.Main != "m1" || len(v.Former) != 0 {
@@ -440,15 +443,15 @@ func TestReadinessRetryProbeIdentity(t *testing.T) {
 	for _, identity := range []struct{ machine, launcher string }{{"other", "claude"}, {"server", "other"}} {
 		t.Run(identity.machine+"/"+identity.launcher, func(t *testing.T) {
 			_, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "Invalid API key · Please run /login", UpdatedAt: time.Now().Add(-time.Minute)})
-			if err := s.readinessUpdate(context.Background(), func(r *readinessRecord) {
+			if err := s.readiness().Update(context.Background(), func(r *readiness.Record) {
 				now := time.Now()
 				r.AnsweredAt = &now
-				r.Probe = &readinessProbe{Machine: identity.machine, Launcher: identity.launcher, At: now, Check: proto.LauncherCheck{OK: true}}
+				r.Probe = &readiness.Probe{Machine: identity.machine, Launcher: identity.launcher, At: now, Check: proto.LauncherCheck{OK: true}}
 			}); err != nil {
 				t.Fatal(err)
 			}
 			r := getReadiness(t, s, "", "en")
-			if r.Ready || readinessStep(t, r, StepModel).Code != proto.TurnErrorAuthFailed || readinessStep(t, r, StepFirstMessage).State != StepOK {
+			if r.Ready || readinessStep(t, r, readiness.StepModel).Code != proto.TurnErrorAuthFailed || readinessStep(t, r, readiness.StepFirstMessage).State != readiness.StepOK {
 				t.Fatalf("unrelated probe cleared the current failure: %+v", r)
 			}
 		})
@@ -461,35 +464,35 @@ func TestReadinessProbe(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.checks = map[string]proto.LauncherCheck{"server/claude": {Error: "Invalid API key · Please run /login", Millis: 900}}
 	r := getReadiness(t, s, "probe=1", "")
-	m := readinessStep(t, r, StepModel)
+	m := readinessStep(t, r, readiness.StepModel)
 	if r.Probe == nil || r.Probe.OK || r.Probe.Error == "" || m.Code != proto.TurnErrorAuthFailed || m.Action.ID != "edit_provider" ||
-		r.Mode != ReadinessSetup {
+		r.Mode != readiness.ReadinessSetup {
 		t.Fatalf("readiness = %+v probe %+v", r, r.Probe)
 	}
 	if r2 := getReadiness(t, s, "probe=1", ""); r2.Probe == nil || r2.Probe.Millis != 900 || len(f.checked) != 1 {
 		t.Fatalf("again: %+v, checked %v", r2.Probe, f.checked)
 	}
-	if r3 := getReadiness(t, s, "", ""); r3.Probe != nil || readinessStep(t, r3, StepModel).Code != proto.TurnErrorAuthFailed {
+	if r3 := getReadiness(t, s, "", ""); r3.Probe != nil || readinessStep(t, r3, readiness.StepModel).Code != proto.TurnErrorAuthFailed {
 		t.Fatalf("without probe: %+v", r3)
 	}
 	// Past the reuse window it runs again; this time it answers.
-	old := readinessProbeReuse
-	readinessProbeReuse = 0
-	t.Cleanup(func() { readinessProbeReuse = old })
+	old := *readiness.ProbeReuseWindow()
+	*readiness.ProbeReuseWindow() = 0
+	t.Cleanup(func() { *readiness.ProbeReuseWindow() = old })
 	f.mu.Lock()
 	f.checks = nil
 	f.mu.Unlock()
 	r4 := getReadiness(t, s, "probe=1", "")
-	if r4.Probe == nil || !r4.Probe.OK || readinessStep(t, r4, StepModel).State != StepOK ||
-		len(f.checked) != 2 || r4.Mode != ReadinessFull {
+	if r4.Probe == nil || !r4.Probe.OK || readinessStep(t, r4, readiness.StepModel).State != readiness.StepOK ||
+		len(f.checked) != 2 || r4.Mode != readiness.ReadinessFull {
 		t.Fatalf("again later: %+v, checked %v", r4, f.checked)
 	}
-	if first := readinessStep(t, r4, StepFirstMessage); first.State != StepOK || r4.Next != nil {
+	if first := readinessStep(t, r4, readiness.StepFirstMessage); first.State != readiness.StepOK || r4.Next != nil {
 		t.Fatalf("probe ok should complete first_message: first = %+v, next = %v", first, r4.Next)
 	}
 	// Stays ok on later reads without probe and persists AnsweredAt.
 	r5 := getReadiness(t, s, "", "")
-	if first := readinessStep(t, r5, StepFirstMessage); first.State != StepOK || r5.Next != nil {
+	if first := readinessStep(t, r5, readiness.StepFirstMessage); first.State != readiness.StepOK || r5.Next != nil {
 		t.Fatalf("persisted first_message: %+v", first)
 	}
 }
@@ -544,9 +547,9 @@ func TestReadinessDismiss(t *testing.T) {
 	if r := getReadiness(t, s, "", ""); !r.Dismissed {
 		t.Fatalf("readiness = %+v", r)
 	}
-	var rec readinessRecord
-	if ok, err := st.Setting(context.Background(), readinessKey, &rec); !ok || err != nil || !rec.Dismissed || rec.Last == nil ||
-		rec.Last.Mode != ReadinessFull {
+	var rec readiness.Record
+	if ok, err := st.Setting(context.Background(), readiness.RecordKey, &rec); !ok || err != nil || !rec.Dismissed || rec.Last == nil ||
+		rec.Last.Mode != readiness.ReadinessFull {
 		t.Fatalf("record = %+v (%v %v)", rec, ok, err)
 	}
 	// A new assistant on the same database reads it back.
@@ -573,14 +576,14 @@ func TestReadinessLauncher(t *testing.T) {
 	f.hello.Assistant.Launcher = "cc_gone"
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "cx", Agent: "codex"}}}
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); r.Launcher != "cc_gone" || cl.Code != proto.CodeLauncherMissing || cl.Action.ID != "connect_model" ||
-		cl.Detail != "在 server 上找不到「cc_gone」这个模型入口，可能被删了。" || r.Mode != ReadinessSetup {
+	if cl := readinessStep(t, r, readiness.StepClaude); r.Launcher != "cc_gone" || cl.Code != proto.CodeLauncherMissing || cl.Action.ID != "connect_model" ||
+		cl.Detail != "在 server 上找不到「cc_gone」这个模型入口，可能被删了。" || r.Mode != readiness.ReadinessSetup {
 		t.Fatalf("readiness = %+v", r)
 	}
 	f.mu.Lock()
 	f.hello.Assistant.Launcher = "cx"
 	f.mu.Unlock()
-	if cl := readinessStep(t, getReadiness(t, s, "", ""), StepClaude); cl.State != StepSkipped {
+	if cl := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepClaude); cl.State != readiness.StepSkipped {
 		t.Fatalf("codex: %+v", cl)
 	}
 }
@@ -601,7 +604,7 @@ func TestReadinessManagedAPILauncher(t *testing.T) {
 	f.hello.Assistant.Launcher = "direct"
 	f.mu.Unlock()
 	r := getReadiness(t, s, "", "")
-	if cl := readinessStep(t, r, StepClaude); r.Launcher != "direct" || cl.State == StepProblem || r.Mode != ReadinessFull {
+	if cl := readinessStep(t, r, readiness.StepClaude); r.Launcher != "direct" || cl.State == readiness.StepProblem || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("readiness = %+v", r)
 	}
 }
@@ -612,17 +615,15 @@ func TestReadinessUnreadRecordKept(t *testing.T) {
 	if status, _ := serveJSON(t, s, "POST", "/api/v1/assistant/readiness/dismiss", "", `{}`); status != 200 {
 		t.Fatal(status)
 	}
-	s.ready.mu.Lock()
-	s.ready.loaded, s.ready.rec = false, readinessRecord{}
-	s.ready.mu.Unlock()
+	s.readiness().ForgetRecord()
 	st.FailSettings(errors.New("database hiccup"))
 	getReadiness(t, s, "", "")
 	if status, _ := serveJSON(t, s, "POST", "/api/v1/assistant/readiness/dismiss", "", `{"dismissed":false}`); status != 500 {
 		t.Fatalf("dismiss over an unread record: %d", status)
 	}
 	st.FailSettings(nil)
-	var rec readinessRecord
-	if _, err := st.Setting(context.Background(), readinessKey, &rec); err != nil || !rec.Dismissed {
+	var rec readiness.Record
+	if _, err := st.Setting(context.Background(), readiness.RecordKey, &rec); err != nil || !rec.Dismissed {
 		t.Fatalf("record = %+v (%v)", rec, err)
 	}
 }
@@ -633,8 +634,8 @@ func TestReadinessSignedOutStatus(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 	r := getReadiness(t, s, "", "")
-	m := readinessStep(t, r, StepModel)
-	if r.Mode != ReadinessSetup || nextOf(r) != StepModel || m.State != StepProblem || m.Code != proto.TurnErrorNotLoggedIn ||
+	m := readinessStep(t, r, readiness.StepModel)
+	if r.Mode != readiness.ReadinessSetup || nextOf(r) != readiness.StepModel || m.State != readiness.StepProblem || m.Code != proto.TurnErrorNotLoggedIn ||
 		m.Action.ID != "connect_model" || len(m.AltActions) != 1 || m.AltActions[0].ID != "login_claude" || m.Title != "模型没接好：claude 没登录" {
 		t.Fatalf("readiness = %+v", r)
 	}
@@ -646,14 +647,14 @@ func TestReadinessSignedOutStatus(t *testing.T) {
 		t.Fatalf("asked %v", asked)
 	}
 	// Signed in to claude.ai since: that is the model's evidence, and the main conversation can go.
-	old := readinessClaudeRetry
-	readinessClaudeRetry = 0
-	t.Cleanup(func() { readinessClaudeRetry = old })
+	old := *readiness.ClaudeRetryWait()
+	*readiness.ClaudeRetryWait() = 0
+	t.Cleanup(func() { *readiness.ClaudeRetryWait() = old })
 	f.mu.Lock()
 	f.auth["server/claude"] = proto.ClaudeAuthStatus{State: proto.ClaudeLoggedIn, AuthMethod: "claude.ai"}
 	f.mu.Unlock()
 	r = getReadiness(t, s, "", "")
-	if m := readinessStep(t, r, StepModel); r.Mode != ReadinessFull || m.State != StepOK {
+	if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessFull || m.State != readiness.StepOK {
 		t.Fatalf("after signing in: %+v", r)
 	}
 	if len(f.checked) != 0 {
@@ -667,13 +668,13 @@ func TestReadinessKeyStatusUnverified(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeLoggedIn, AuthMethod: "api_key", KeySource: "ANTHROPIC_API_KEY"}}
 	r := getReadiness(t, s, "", "")
-	m := readinessStep(t, r, StepModel)
-	if r.Mode != ReadinessFull || m.State != StepUnknown || m.Code != "model_unverified" ||
+	m := readinessStep(t, r, readiness.StepModel)
+	if r.Mode != readiness.ReadinessFull || m.State != readiness.StepUnknown || m.Code != "model_unverified" ||
 		m.Detail != "server 上的 Claude Code 用的是配好的账号或 Key，还没试过。发一句试试它能不能用。" {
 		t.Fatalf("readiness = %+v", r)
 	}
 	// One button for the try, on the first message's step, where clients show how it went (#6317).
-	if first := readinessStep(t, r, StepFirstMessage); m.Action != nil || first.State != StepTodo || first.Action == nil || first.Action.ID != "test_assistant" {
+	if first := readinessStep(t, r, readiness.StepFirstMessage); m.Action != nil || first.State != readiness.StepTodo || first.Action == nil || first.Action.ID != "test_assistant" {
 		t.Fatalf("the try's button: model %+v, first message %+v", m.Action, first)
 	}
 	// A main conversation replaced since counts as answered: the model step keeps the try then.
@@ -682,13 +683,13 @@ func TestReadinessKeyStatusUnverified(t *testing.T) {
 	f3.settings = &Settings{Main: "m1", Former: []FormerMain{{MachineID: "server", SessionID: "m0"}}}
 	f3.auth = f.auth
 	r3 := getReadiness(t, newServiceOn(t, f3, &memStore{}), "", "")
-	if m3, first3 := readinessStep(t, r3, StepModel), readinessStep(t, r3, StepFirstMessage); first3.State != StepOK || m3.Action == nil || m3.Action.ID != "test_assistant" {
+	if m3, first3 := readinessStep(t, r3, readiness.StepModel), readinessStep(t, r3, readiness.StepFirstMessage); first3.State != readiness.StepOK || m3.Action == nil || m3.Action.ID != "test_assistant" {
 		t.Fatalf("first message ok: model %+v, first message %+v", m3, first3)
 	}
 	// An unknown status (an old Claude Code, a launcher that drops the arguments) is no evidence either way.
 	f2, s2, _ := readyMachine(t)
 	f2.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeAuthUnknown, Reason: proto.ClaudeAuthOld}}
-	if m := readinessStep(t, getReadiness(t, s2, "", ""), StepModel); m.State != StepUnknown || m.Detail != "发一句试试，确认模型能回答。" {
+	if m := readinessStep(t, getReadiness(t, s2, "", ""), readiness.StepModel); m.State != readiness.StepUnknown || m.Detail != "发一句试试，确认模型能回答。" {
 		t.Fatalf("unknown status: %+v", m)
 	}
 }
@@ -697,9 +698,9 @@ func TestReadinessKeyStatusUnverified(t *testing.T) {
 func TestReadinessFailureOccurrence(t *testing.T) {
 	firstAt := time.Now().Add(-time.Hour).UTC()
 	f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, TurnError: "API Error: 429 Too Many Requests", UpdatedAt: firstAt})
-	occurrence := func(r Readiness) string {
+	occurrence := func(r readiness.Readiness) string {
 		t.Helper()
-		raw, err := json.Marshal(readinessStep(t, r, StepModel))
+		raw, err := json.Marshal(readinessStep(t, r, readiness.StepModel))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -778,11 +779,11 @@ func TestReadinessFailureOccurrence(t *testing.T) {
 func TestReadinessAnswerAfterSignedOutStatus(t *testing.T) {
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn}}
-	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.Code != proto.TurnErrorNotLoggedIn {
+	if m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); m.Code != proto.TurnErrorNotLoggedIn {
 		t.Fatalf("model = %+v", m)
 	}
 	f.setSessions("server", proto.Session{SessionID: "m1", State: proto.StateIdle, LastText: "你好。", UpdatedAt: time.Now().Add(time.Second)})
-	if r := getReadiness(t, s, "", ""); readinessStep(t, r, StepModel).State != StepOK || r.Mode != ReadinessFull {
+	if r := getReadiness(t, s, "", ""); readinessStep(t, r, readiness.StepModel).State != readiness.StepOK || r.Mode != readiness.ReadinessFull {
 		t.Fatalf("after an answer: %+v", r)
 	}
 }
@@ -798,14 +799,14 @@ func TestReadinessSignedInKeepsTurnFailure(t *testing.T) {
 			UpdatedAt: time.Now().Add(-time.Minute)})
 		f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeLoggedIn, AuthMethod: "claude.ai"}}
 		r := getReadiness(t, s, "", "")
-		if m := readinessStep(t, r, StepModel); m.State != StepProblem || m.Code != c.code {
+		if m := readinessStep(t, r, readiness.StepModel); m.State != readiness.StepProblem || m.Code != c.code {
 			t.Fatalf("%s: model = %+v", c.code, m)
 		}
 	}
 	// With nothing else known it is the model's evidence.
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeLoggedIn, AuthMethod: "claude.ai"}}
-	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.State != StepOK {
+	if m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); m.State != readiness.StepOK {
 		t.Fatalf("nothing else: %+v", m)
 	}
 }
@@ -813,9 +814,9 @@ func TestReadinessSignedInKeepsTurnFailure(t *testing.T) {
 // A status the node could not read in time is asked again after the short retry; an old node's unknown method waits
 // the long one.
 func TestReadinessAuthStatusRetry(t *testing.T) {
-	old := readinessClaudeRetry
-	readinessClaudeRetry = 0
-	t.Cleanup(func() { readinessClaudeRetry = old })
+	old := *readiness.ClaudeRetryWait()
+	*readiness.ClaudeRetryWait() = 0
+	t.Cleanup(func() { *readiness.ClaudeRetryWait() = old })
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeAuthUnknown, Reason: proto.ClaudeAuthTimeout}}
 	getReadiness(t, s, "", "")
@@ -841,21 +842,19 @@ func TestReadinessAuthStatusRetry(t *testing.T) {
 // again without the readiness waiting for it: such a launcher says nothing on every ask, and each ask runs the login
 // shell and Claude Code for seconds. What the new ask says is there for the next readiness.
 func TestReadinessUnknownStatusNotWaitedFor(t *testing.T) {
-	old := readinessClaudeRetry
-	readinessClaudeRetry = 0
-	t.Cleanup(func() { readinessClaudeRetry = old })
+	old := *readiness.ClaudeRetryWait()
+	*readiness.ClaudeRetryWait() = 0
+	t.Cleanup(func() { *readiness.ClaudeRetryWait() = old })
 	f, s, _ := readyMachine(t)
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeAuthUnknown, Reason: proto.ClaudeAuthUnreadable}}
-	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.State != StepUnknown {
+	if m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); m.State != readiness.StepUnknown {
 		t.Fatalf("first: model = %+v", m)
 	}
 	hold := make(chan struct{})
 	// With no retry delay, the first readiness's prefetch and its waited read can each finish an ask. Let both finish
 	// before holding the next one, so the assertion counts this readiness's new ask rather than assuming a global total.
 	waitFor(t, "the first status asks to finish", func() bool {
-		s.ready.mu.Lock()
-		defer s.ready.mu.Unlock()
-		return len(s.ready.authIn) == 0
+		return s.readiness().AuthAsksInFlight() == 0
 	})
 	f.mu.Lock()
 	asksBefore := len(f.authAsked)
@@ -875,7 +874,7 @@ func TestReadinessUnknownStatusNotWaitedFor(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("readiness waited %v for the node's sign-in status", took)
 	}
-	if m := readinessStep(t, r, StepModel); m.State != StepUnknown {
+	if m := readinessStep(t, r, readiness.StepModel); m.State != readiness.StepUnknown {
 		t.Fatalf("while asked again: model = %+v", m)
 	}
 	waitFor(t, "the second ask on its way", func() bool {
@@ -884,9 +883,9 @@ func TestReadinessUnknownStatusNotWaitedFor(t *testing.T) {
 		return len(f.authAsked) == asksBefore+1
 	})
 	release()
-	readinessClaudeRetry = time.Hour // the new answer is the one kept
+	*readiness.ClaudeRetryWait() = time.Hour // the new answer is the one kept
 	waitFor(t, "the new status", func() bool {
-		return readinessStep(t, getReadiness(t, s, "", ""), StepModel).State == StepOK
+		return readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel).State == readiness.StepOK
 	})
 }
 
@@ -986,15 +985,15 @@ func TestReadinessAuthStatusUsesAssistantProfile(t *testing.T) {
 			name:            "private-signed-in-default-signed-out",
 			privateSignedIn: true,
 			legacySignedIn:  false,
-			wantMode:        ReadinessFull,
-			wantModelState:  StepOK,
+			wantMode:        readiness.ReadinessFull,
+			wantModelState:  readiness.StepOK,
 		},
 		{
 			name:            "private-signed-out-default-signed-in",
 			privateSignedIn: false,
 			legacySignedIn:  true,
-			wantMode:        ReadinessSetup,
-			wantModelState:  StepProblem,
+			wantMode:        readiness.ReadinessSetup,
+			wantModelState:  readiness.StepProblem,
 			wantModelCode:   proto.TurnErrorNotLoggedIn,
 		},
 		{
@@ -1002,16 +1001,16 @@ func TestReadinessAuthStatusUsesAssistantProfile(t *testing.T) {
 			configDir:       models.AssistantConfigDirLegacy,
 			privateSignedIn: false,
 			legacySignedIn:  true,
-			wantMode:        ReadinessFull,
-			wantModelState:  StepOK,
+			wantMode:        readiness.ReadinessFull,
+			wantModelState:  readiness.StepOK,
 		},
 		{
 			name:            "legacy-signed-out-private-signed-in",
 			configDir:       models.AssistantConfigDirLegacy,
 			privateSignedIn: true,
 			legacySignedIn:  false,
-			wantMode:        ReadinessSetup,
-			wantModelState:  StepProblem,
+			wantMode:        readiness.ReadinessSetup,
+			wantModelState:  readiness.StepProblem,
 			wantModelCode:   proto.TurnErrorNotLoggedIn,
 		},
 	} {
@@ -1025,8 +1024,8 @@ func TestReadinessAuthStatusUsesAssistantProfile(t *testing.T) {
 			f.mu.Unlock()
 
 			r := getReadiness(t, s, "", "en")
-			m := readinessStep(t, r, StepModel)
-			if r.Mode != tc.wantMode || r.Ready != (tc.wantMode == ReadinessFull) ||
+			m := readinessStep(t, r, readiness.StepModel)
+			if r.Mode != tc.wantMode || r.Ready != (tc.wantMode == readiness.ReadinessFull) ||
 				m.State != tc.wantModelState || m.Code != tc.wantModelCode {
 				t.Fatalf("readiness mode=%s ready=%v model=%+v, want mode=%s state=%s code=%q (auth params=%v)",
 					r.Mode, r.Ready, m, tc.wantMode, tc.wantModelState, tc.wantModelCode, authCalls(f))
@@ -1045,15 +1044,15 @@ func TestReadinessAuthCacheSeparatesProfilesAndConversations(t *testing.T) {
 		f.mu.Unlock()
 
 		first := getReadiness(t, s, "", "en")
-		if first.Mode != ReadinessFull || readinessStep(t, first, StepModel).State != StepOK {
+		if first.Mode != readiness.ReadinessFull || readinessStep(t, first, readiness.StepModel).State != readiness.StepOK {
 			t.Fatalf("initial private readiness = %+v (auth params=%v)", first, authCalls(f))
 		}
 		callsAfterFirst := len(authCalls(f))
 
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", ConfigDir: models.AssistantConfigDirLegacy})
 		second := getReadiness(t, s, "", "en")
-		m := readinessStep(t, second, StepModel)
-		if second.Mode != ReadinessSetup || m.State != StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
+		m := readinessStep(t, second, readiness.StepModel)
+		if second.Mode != readiness.ReadinessSetup || m.State != readiness.StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
 			t.Fatalf("after switching to legacy: mode=%s model=%+v, want setup/not_logged_in (auth params=%v)",
 				second.Mode, m, authCalls(f))
 		}
@@ -1073,15 +1072,15 @@ func TestReadinessAuthCacheSeparatesProfilesAndConversations(t *testing.T) {
 		f.mu.Unlock()
 
 		first := getReadiness(t, s, "", "en")
-		if first.Mode != ReadinessFull || readinessStep(t, first, StepModel).State != StepOK {
+		if first.Mode != readiness.ReadinessFull || readinessStep(t, first, readiness.StepModel).State != readiness.StepOK {
 			t.Fatalf("initial legacy readiness = %+v (auth params=%v)", first, authCalls(f))
 		}
 		callsAfterFirst := len(authCalls(f))
 
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude"})
 		second := getReadiness(t, s, "", "en")
-		m := readinessStep(t, second, StepModel)
-		if second.Mode != ReadinessSetup || m.State != StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
+		m := readinessStep(t, second, readiness.StepModel)
+		if second.Mode != readiness.ReadinessSetup || m.State != readiness.StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
 			t.Fatalf("after switching to private: mode=%s model=%+v, want setup/not_logged_in (auth params=%v)",
 				second.Mode, m, authCalls(f))
 		}
@@ -1105,15 +1104,15 @@ func TestReadinessAuthCacheSeparatesProfilesAndConversations(t *testing.T) {
 		f.mu.Unlock()
 
 		first := getReadiness(t, s, "", "en")
-		if first.Mode != ReadinessFull || readinessStep(t, first, StepModel).State != StepOK {
+		if first.Mode != readiness.ReadinessFull || readinessStep(t, first, readiness.StepModel).State != readiness.StepOK {
 			t.Fatalf("initial m1 readiness = %+v (auth params=%v)", first, authCalls(f))
 		}
 		callsAfterFirst := len(authCalls(f))
 
 		setSettings(t, s, func(v *Settings) { v.Main = "m2" })
 		second := getReadiness(t, s, "", "en")
-		m := readinessStep(t, second, StepModel)
-		if second.Mode != ReadinessSetup || m.State != StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
+		m := readinessStep(t, second, readiness.StepModel)
+		if second.Mode != readiness.ReadinessSetup || m.State != readiness.StepProblem || m.Code != proto.TurnErrorNotLoggedIn {
 			t.Fatalf("after changing main conversation: mode=%s model=%+v, want setup/not_logged_in (auth params=%v)",
 				second.Mode, m, authCalls(f))
 		}
@@ -1132,14 +1131,14 @@ func TestReadinessAuthStatusOlderNodeCompat(t *testing.T) {
 		f, s, _ := readyMachine(t)
 		f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeLoggedIn, AuthMethod: "claude.ai"}}
 		r := getReadiness(t, s, "", "en")
-		if r.Mode != ReadinessFull || readinessStep(t, r, StepModel).State != StepOK {
+		if r.Mode != readiness.ReadinessFull || readinessStep(t, r, readiness.StepModel).State != readiness.StepOK {
 			t.Fatalf("older node logged_in: %+v", r)
 		}
 
 		f2, s2, _ := readyMachine(t)
 		f2.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 		r2 := getReadiness(t, s2, "", "en")
-		if m := readinessStep(t, r2, StepModel); r2.Mode != ReadinessSetup || m.Code != proto.TurnErrorNotLoggedIn {
+		if m := readinessStep(t, r2, readiness.StepModel); r2.Mode != readiness.ReadinessSetup || m.Code != proto.TurnErrorNotLoggedIn {
 			t.Fatalf("older node not_logged_in: %+v", r2)
 		}
 	})
@@ -1148,7 +1147,7 @@ func TestReadinessAuthStatusOlderNodeCompat(t *testing.T) {
 		f, s, _ := readyMachine(t)
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", ConfigDir: models.AssistantConfigDirLegacy})
 		r := getReadiness(t, s, "", "en")
-		if m := readinessStep(t, r, StepModel); r.Mode != ReadinessFull || m.State != StepUnknown {
+		if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessFull || m.State != readiness.StepUnknown {
 			t.Fatalf("older node without claude.auth_status: %+v", r)
 		}
 		getReadiness(t, s, "", "en")

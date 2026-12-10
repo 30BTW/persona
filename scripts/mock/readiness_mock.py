@@ -3,7 +3,7 @@ docs/protocol/protocol.md "Main chat readiness" "Error body"), for mock_hub.py's
 
 Nothing here is copied from the server: the words come from the hub's own catalogs (server/internal/i18n/locales) and
 the built-in providers from server/internal/assistant/models/presets_builtin.json, so a change there shows up here. The
-shapes follow server/internal/assistant/readiness.go, models_presets.go and apierr/apierr.go; test_readiness_mock.py
+shapes follow server/internal/assistant/readiness/readiness.go, models_presets.go and apierr/apierr.go; test_readiness_mock.py
 pins them. Standard library only, no state of its own: mock_hub.py holds the scenario and the machines.
 """
 import json
@@ -102,7 +102,7 @@ def now_z():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-# ---------- the readiness (assistant/readiness.go) ----------
+# ---------- the readiness (assistant/readiness/readiness.go) ----------
 
 def step(lang, sid, state, code, machine_name, launcher, action):
     """readinessStep: a step with its code's words and its action."""
@@ -177,7 +177,7 @@ def readiness(sc, machine, lang, launcher="claude", dismissed=False, probe=None)
                 if sc.get("switch"):
                     # The machine has other launchers: offer switching the main chat to one (#4355).
                     model["alt_actions"] = model.get("alt_actions", []) + [{"id": "main_chat_model"}]
-                # The words name what the machine has (assistant/readiness.go notLoggedInDetail).
+                # The words name what the machine has (assistant/readiness/readiness.go notLoggedInDetail).
                 key = {(True, True): "model_not_logged_in_switch_desktop_detail", (True, False): "model_not_logged_in_switch_detail",
                        (False, True): "not_logged_in_desktop_detail", (False, False): "not_logged_in_detail"}[
                     (bool(sc.get("switch")), bool(sc.get("desktop")))]

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 )
 
 // stuckProbeStore is a database that never answers the first write of a probe's result.
@@ -18,7 +20,7 @@ type stuckProbeStore struct {
 }
 
 func (s *stuckProbeStore) PutSetting(ctx context.Context, key string, v any) error {
-	if rec, ok := v.(readinessRecord); ok && key == readinessKey && rec.Probe != nil && s.stuck.CompareAndSwap(false, true) {
+	if rec, ok := v.(readiness.Record); ok && key == readiness.RecordKey && rec.Probe != nil && s.stuck.CompareAndSwap(false, true) {
 		_, has := ctx.Deadline()
 		s.deadline.Store(has)
 		select {

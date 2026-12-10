@@ -151,12 +151,12 @@ func TestReadinessReplyAcceptsARoutedEcho(t *testing.T) {
 	ctx := context.Background()
 	sess := proto.Session{Launcher: "gw", Model: "passthrough/route-x/gemini-4-carbon", Status: proto.StatusDone, State: proto.StateIdle, LastText: "Completed", UpdatedAt: time.Now()}
 	for _, want := range []string{"gemini-4-carbon", "gemini-4-carbon[1m]"} {
-		if !s.readinessReplySucceeded(ctx, "server", "gw", sess, ModelBinding{Provider: "launcher.gw", Model: want}, "binding", nil) {
+		if !s.readiness().ReplySucceeded(ctx, "server", "gw", sess, ModelBinding{Provider: "launcher.gw", Model: want}, "binding") {
 			t.Fatalf("a routed echo did not validate %q", want)
 		}
 	}
 	sess.Model = "gemini-4-argon"
-	if s.readinessReplySucceeded(ctx, "server", "gw", sess, ModelBinding{Provider: "launcher.gw", Model: "gemini-4-carbon"}, "binding", nil) {
+	if s.readiness().ReplySucceeded(ctx, "server", "gw", sess, ModelBinding{Provider: "launcher.gw", Model: "gemini-4-carbon"}, "binding") {
 		t.Fatal("another model validated the binding")
 	}
 }

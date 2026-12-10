@@ -124,6 +124,11 @@ var movedClusters = []struct {
 	// route. The root keeps search_reindex.go (emptying the index from the command line) and
 	// searchindex_wire.go, which match none of these prefixes; the root's integration tests keep their files' names.
 	{"assistant", "assistant/searchindex", []string{"search_deleted", "search_index", "search_routes"}, nil},
+	// The main conversation's readiness (#7891): its steps, the probe and its target, the evidence of a reply, the
+	// record and its routes. readiness_wire.go (the Host, the main conversation as its machine lists it, and the
+	// forwarders profile.go and spawned.go call) is the root's side and matches none of these prefixes; the root's
+	// integration tests keep their files' names.
+	{"assistant", "assistant/readiness", []string{"readiness.go", "readiness_probe_target", "readiness_success"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

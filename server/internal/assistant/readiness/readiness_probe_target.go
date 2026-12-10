@@ -1,4 +1,4 @@
-package assistant
+package readiness
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,29 +30,29 @@ type readinessTarget struct {
 }
 
 // readinessProbeTarget is the main conversation's next turn on machine as a message would run it (sendModel, or a new
-// main conversation's start when there is none yet). It only reads: nothing is kept, started or switched, and a pick
-// that can't run there is the refusal the message would get.
-func (s *Service) readinessProbeTarget(ctx context.Context, machine string, v Settings) (readinessTarget, error) {
+// main conversation's start when there is none yet: conversation ""). It only reads: nothing is kept, started or
+// switched, and a pick that can't run there is the refusal the message would get.
+func (c *Component) readinessProbeTarget(ctx context.Context, machine, conversation string) (readinessTarget, error) {
 	ctx, cancel := context.WithTimeout(models.WithLauncherPurpose(ctx, "assistant"), readinessTargetWait)
 	defer cancel()
 	p := map[string]any{}
-	if v.Main != "" {
-		if err := s.sendModel(ctx, machine, v.Main, p, s.models().RequestCtxLang(ctx)); err != nil {
+	if conversation != "" {
+		if err := c.host.SendModel(ctx, machine, conversation, p, c.host.Models().RequestCtxLang(ctx)); err != nil {
 			if other := (*models.LauncherOtherKind)(nil); errors.As(err, &other) {
 				return readinessTarget{}, other.Message()
 			}
 			return readinessTarget{}, err
 		}
 	} else {
-		if err := s.models().ApplyModel(ctx, models.PurposeMain, p); err != nil {
+		if err := c.host.Models().ApplyModel(ctx, models.PurposeMain, p); err != nil {
 			return readinessTarget{}, err
 		}
-		if _, err := s.models().FinishMainChatModel(ctx, machine, models.PurposeMain, p, false); err != nil {
+		if _, err := c.host.Models().FinishMainChatModel(ctx, machine, models.PurposeMain, p, false); err != nil {
 			return readinessTarget{}, err
 		}
 	}
-	s.models().WithNewConversationProfile(ctx, machine, p)
-	t := readinessTarget{conversation: v.Main}
+	c.host.Models().WithNewConversationProfile(ctx, machine, p)
+	t := readinessTarget{conversation: conversation}
 	t.launcher, _ = p["launcher"].(string)
 	t.model, _ = p["model"].(string)
 	t.effort, _ = p["effort"].(string)
@@ -71,7 +72,7 @@ func (t readinessTarget) params() map[string]any {
 }
 
 // checks says p is a probe of t on machine: what a probe asked again within readinessProbeReuse may answer instead.
-func (p readinessProbe) checks(machine string, t readinessTarget) bool {
+func (p Probe) checks(machine string, t readinessTarget) bool {
 	return p.Targeted && p.Machine == machine && p.Launcher == t.launcher && p.Model == t.model
 }
 
@@ -81,17 +82,17 @@ func (p readinessProbe) checks(machine string, t readinessTarget) bool {
 // own last turn failed (turnFailed, as readinessModel counts it) and the node shapes that launcher's check
 // (readinessCheckShaped). A probe an older manager kept checked the launcher's default with the plain check: its
 // failure still counts, its pass says nothing.
-func (s *Service) readinessProbeEvidence(ctx context.Context, p readinessProbe, machine, launcher string, binding ModelBinding,
+func (c *Component) readinessProbeEvidence(ctx context.Context, p Probe, machine, launcher string, binding assistantwire.ModelBinding,
 	turnFailed bool) (readinessEvidence, bool) {
 	if p.Machine != machine || p.Launcher != launcher || !p.Targeted && p.Check.OK {
 		return readinessEvidence{}, false
 	}
 	if p.Targeted {
-		if model, ok := s.readinessTurnModel(ctx, machine, launcher, binding); !ok || model != p.Model {
+		if model, ok := c.readinessTurnModel(ctx, machine, launcher, binding); !ok || model != p.Model {
 			return readinessEvidence{}, false
 		}
 	}
-	if p.Check.OK && !p.Check.AssistantTurn && turnFailed && s.readinessCheckShaped(ctx, machine, launcher, p.Check.Agent) {
+	if p.Check.OK && !p.Check.AssistantTurn && turnFailed && c.readinessCheckShaped(ctx, machine, launcher, p.Check.Agent) {
 		return readinessEvidence{}, false
 	}
 	return readinessEvidence{at: p.At, ok: p.Check.OK, text: p.Check.Error}, true
@@ -101,11 +102,11 @@ func (s *Service) readinessProbeEvidence(ctx context.Context, p readinessProbe, 
 // conversation's turn: the node shapes only a Claude Code launcher it runs itself (node/launchercheck_assistant.go).
 // Codex, another agent and a runtime's launcher (the runtime's own probe) get the one check there is, and its pass of
 // the turn's model counts, or "Try it" could never clear such a chat's failed turn. One the list can't tell is shaped.
-func (s *Service) readinessCheckShaped(ctx context.Context, machine, launcher, agent string) bool {
+func (c *Component) readinessCheckShaped(ctx context.Context, machine, launcher, agent string) bool {
 	if agent != "" && agent != "claude" {
 		return false
 	}
-	kind, _ := s.readinessLauncher(ctx, machine, launcher)
+	kind, _ := c.readinessLauncher(ctx, machine, launcher)
 	return kind != "runtime"
 }
 
@@ -115,9 +116,9 @@ func (s *Service) readinessCheckShaped(ctx context.Context, machine, launcher, a
 // conversation there (sendModel), so until then readiness judges the pick's launcher and model, as "Try it" checks
 // them, not the one the conversation last ran. A pick on an external adapter's launcher, which no probe tries, leaves
 // mainLauncher.
-func (s *Service) readinessTurnLauncher(ctx context.Context, machine, mainLauncher string) string {
-	if main := s.settings(ctx).Main; main != "" {
-		if pick, ok := s.models().ModelPickOf(ctx, machine, main); ok && pick.Launcher != "" && !proto.IsExternalLauncher(pick.Launcher) {
+func (c *Component) readinessTurnLauncher(ctx context.Context, machine, mainLauncher string) string {
+	if _, main, _ := c.host.MainChat(ctx); main != "" {
+		if pick, ok := c.host.Models().ModelPickOf(ctx, machine, main); ok && pick.Launcher != "" && !proto.IsExternalLauncher(pick.Launcher) {
 			return pick.Launcher
 		}
 	}
@@ -128,9 +129,9 @@ func (s *Service) readinessTurnLauncher(ctx context.Context, machine, mainLaunch
 // resolves it but read from what the manager keeps (no node asked): the conversation's kept pick when it runs on
 // launcher, else Model configuration › Main chat's model when that is launcher's (binding, readinessModelScope); "" the
 // launcher's default. ok is false when the kept pick runs on another launcher: no probe of launcher speaks for it.
-func (s *Service) readinessTurnModel(ctx context.Context, machine, launcher string, binding ModelBinding) (string, bool) {
-	if main := s.settings(ctx).Main; main != "" {
-		if pick, ok := s.models().ModelPickOf(ctx, machine, main); ok {
+func (c *Component) readinessTurnModel(ctx context.Context, machine, launcher string, binding assistantwire.ModelBinding) (string, bool) {
+	if _, main, _ := c.host.MainChat(ctx); main != "" {
+		if pick, ok := c.host.Models().ModelPickOf(ctx, machine, main); ok {
 			if pick.Launcher != launcher {
 				return "", false
 			}

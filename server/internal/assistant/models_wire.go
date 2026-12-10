@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -189,7 +190,7 @@ func (h modelsHost) LatestTurnError(sess proto.Session) (text, kind string) {
 	return latestTurnError(sess)
 }
 
-func (h modelsHost) MissingCode(text string) string   { return missingCode(text) }
+func (h modelsHost) MissingCode(text string) string   { return readiness.MissingCode(text) }
 func (h modelsHost) TransientStartErr(err error) bool { return transientStartErr(err) }
 
 func (h modelsHost) LogicalRefusal(ctx context.Context, code string) error {

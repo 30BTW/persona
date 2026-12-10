@@ -77,7 +77,7 @@ func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) Doct
 
 // ClaudeVersionUnanswered is the claude-version check's state when no version was read but the shell did find claude
 // (it ran out of time, or printed none): the assistant's readiness then says unknown, not claude_missing. The hub
-// matches the literal (assistant/readiness.go); "" is every other outcome, as with nodes from before it.
+// matches the literal (assistant/readiness/readiness.go); "" is every other outcome, as with nodes from before it.
 const ClaudeVersionUnanswered = "unanswered"
 
 // claudeProbe is ClaudeProbe, or ClaudeVersion read as it always was: no version is no claude.

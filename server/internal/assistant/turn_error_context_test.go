@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -145,28 +144,5 @@ func TestContextTooLongIsNotUpstreamTurnFailure(t *testing.T) {
 		if _, ok := gatewayOrUpstreamTurnFailure(c); ok {
 			t.Errorf("gatewayOrUpstreamTurnFailure(%q) = true, want false", text)
 		}
-	}
-}
-
-// context_too_long mirrors images_too_large in readiness: the StepProblem does not block setup, the localized step
-// has real copy in every language and no model-settings action.
-func TestContextTooLongReadinessDoesNotBlock(t *testing.T) {
-	if readinessBlocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorContextTooLong}) {
-		t.Fatal("context_too_long must not hold the main conversation in setup mode")
-	}
-	s := withKnowledge(&Service{})
-	titles := map[string]bool{}
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		st := s.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorContextTooLong, "mac", "gw", "")
-		if st.Title == "" || strings.Contains(st.Title, "context_too_long") || st.Detail == "" || strings.Contains(st.Detail, "context_too_long") {
-			t.Errorf("%s: missing localization: %q / %q", lang, st.Title, st.Detail)
-		}
-		if st.Action != nil {
-			t.Errorf("%s: unexpected model-setup action %+v", lang, st.Action)
-		}
-		titles[st.Title] = true
-	}
-	if len(titles) != 3 {
-		t.Errorf("expected distinct localized titles in en/zh-Hans/ja, got %v", titles)
 	}
 }

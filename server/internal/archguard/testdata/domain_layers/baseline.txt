@@ -28,7 +28,7 @@ internal/ai app-exported-record 6
 internal/ai app-named-primitive 1
 internal/apns app-exported-record 4
 internal/approval app-exported-record 2
-internal/assistant app-exported-record 106
+internal/assistant app-exported-record 101
 internal/assistant app-exported-record ConcernDirection #15068
 internal/assistant app-exported-record ConcernView #15068
 internal/assistant app-exported-record ConcernWord #15068
@@ -82,6 +82,7 @@ internal/assistant/models app-named-primitive 1
 internal/assistant/navprefs app-exported-record 4
 internal/assistant/outboundtext app-exported-record 4
 internal/assistant/ownerstyle app-exported-record 2
+internal/assistant/readiness app-exported-record 7
 internal/assistant/repository app-exported-record 10
 internal/assistant/repositorystore app-exported-record 2
 internal/assistant/saved app-exported-record 8

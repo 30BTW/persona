@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -239,13 +240,13 @@ func TestAGY503CapacityQueuedStatusProjectionAndReadiness(t *testing.T) {
 	}
 
 	// Readiness stays non-blocking and localized in en, zh-Hans, ja.
-	if readinessBlocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorCapacityUnavailable}) {
+	if readiness.Blocks(readiness.ReadinessStep{State: readiness.StepProblem, Code: proto.TurnErrorCapacityUnavailable}) {
 		t.Fatal("capacity_unavailable must not block readiness or lock composer")
 	}
 	rs := withKnowledge(&Service{})
 	titles := map[string]bool{}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		st := rs.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorCapacityUnavailable, "mac", "agy", "test_assistant")
+		st := rs.readiness().StepFor(lang, readiness.StepModel, readiness.StepProblem, proto.TurnErrorCapacityUnavailable, "mac", "agy", "test_assistant")
 		if st.Title == "" || strings.Contains(st.Title, "capacity_unavailable") || st.Detail == "" || st.Action == nil || st.Action.ID != "test_assistant" {
 			t.Fatalf("%s readiness step invalid: %+v", lang, st)
 		}

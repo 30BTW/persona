@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -290,11 +291,11 @@ func TestLauncherHealthUsageLimitInReadiness(t *testing.T) {
 	ctx := context.Background()
 	line, reset := sessionLimitLine(time.Hour)
 	s.models().RecordHealth(ctx, "server", "claude", models.HealthResult{Err: line, Source: models.HealthSourceSession, Kind: models.ErrKindUsageLimit, ResetsAt: &reset})
-	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.State != StepProblem || m.Code != proto.TurnErrorRateLimited {
+	if m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); m.State != readiness.StepProblem || m.Code != proto.TurnErrorRateLimited {
 		t.Fatalf("limited: %+v", m)
 	}
 	editHealth(s, "server", "claude", func(r *models.LauncherHealth) { past := time.Now().Add(-time.Minute); r.ResetsAt = &past })
-	if m := readinessStep(t, getReadiness(t, s, "", ""), StepModel); m.State != StepOK {
+	if m := readinessStep(t, getReadiness(t, s, "", ""), readiness.StepModel); m.State != readiness.StepOK {
 		t.Fatalf("after the reset: %+v", m)
 	}
 }

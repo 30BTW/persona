@@ -656,7 +656,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	if ctx.Value(appStartTimingKey{}) != nil {
 		s.interactiveTurnTiming("start_runtime", used, runtimeStart, err)
 	}
-	s.startRefused(ctx, machine, used, err) // Claude Code or the launcher missing: the readiness's claude step
+	s.readiness().StartRefused(ctx, machine, used, err) // Claude Code or the launcher missing: the readiness's claude step
 	if err != nil {
 		if d, ok := s.device(ctx, machine); ok {
 			err = apierr.OnMachine(err, d.Name) // claude_missing on a sample user's MacBook (docs/assistant/onboarding.md 4.6)

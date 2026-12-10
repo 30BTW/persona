@@ -186,7 +186,7 @@ func TestAssistantReadinessChecksAssistantExecution(t *testing.T) {
 		}
 		return proto.LauncherCheck{OK: true, Model: model}, nil
 	})
-	got := s.readinessProbe(context.Background(), "server", s.settings(context.Background()))
+	got := s.readiness().ProbeNow(context.Background(), "server", s.settings(context.Background()).Main)
 	if got == nil || got.Model != "shell-model" {
 		t.Fatalf("assistant readiness tested a different process: %+v", got)
 	}
@@ -208,11 +208,11 @@ func TestAssistantReadinessReplyUsesAssistantAliases(t *testing.T) {
 	s.models().LauncherModelSet(ctx, "server", "shared")
 	sess := proto.Session{Launcher: "shared", Model: "shell-model", Status: proto.StatusDone, State: proto.StateIdle, LastText: "Completed", UpdatedAt: time.Now()}
 	binding := ModelBinding{Provider: "launcher.shared", Model: "default"}
-	if !s.readinessReplySucceeded(ctx, "server", "shared", sess, binding, "binding", nil) {
+	if !s.readiness().ReplySucceeded(ctx, "server", "shared", sess, binding, "binding") {
 		t.Fatal("the assistant's default alias did not recognize its own completed reply")
 	}
 	sess.Model = "engine-model"
-	if s.readinessReplySucceeded(ctx, "server", "shared", sess, binding, "binding", nil) {
+	if s.readiness().ReplySucceeded(ctx, "server", "shared", sess, binding, "binding") {
 		t.Fatal("another execution catalog's reply validated the assistant")
 	}
 }

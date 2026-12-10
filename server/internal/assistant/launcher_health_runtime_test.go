@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -242,13 +243,13 @@ func TestReadinessProbeRefreshesTheMainChatsHealthRecord(t *testing.T) {
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy"})
 	ctx := context.Background()
 	s.models().RecordHealth(ctx, "server", "agy", models.HealthResult{Err: agyRouteError, Source: models.HealthSourceStart, At: time.Now().Add(-45 * time.Minute)})
-	if r := getReadiness(t, s, "", "en"); r.Mode != ReadinessSetup || readinessStep(t, r, StepModel).Code != proto.TurnErrorModelRoute {
+	if r := getReadiness(t, s, "", "en"); r.Mode != readiness.ReadinessSetup || readinessStep(t, r, readiness.StepModel).Code != proto.TurnErrorModelRoute {
 		t.Fatalf("before: %+v", r)
 	}
 
-	old := readinessProbeReuse
-	readinessProbeReuse = 0
-	t.Cleanup(func() { readinessProbeReuse = old })
+	old := *readiness.ProbeReuseWindow()
+	*readiness.ProbeReuseWindow() = 0
+	t.Cleanup(func() { *readiness.ProbeReuseWindow() = old })
 	f.mu.Lock()
 	f.checks = map[string]proto.LauncherCheck{"server/agy": {Agent: "agy", Error: "context deadline exceeded"}}
 	f.mu.Unlock()
@@ -260,7 +261,7 @@ func TestReadinessProbeRefreshesTheMainChatsHealthRecord(t *testing.T) {
 	f.mu.Lock()
 	f.checks = map[string]proto.LauncherCheck{"server/agy": {Agent: "agy", Error: agyRouteError}}
 	f.mu.Unlock()
-	if r := getReadiness(t, s, "probe=1", "en"); r.Probe == nil || r.Probe.OK || r.Mode != ReadinessSetup {
+	if r := getReadiness(t, s, "probe=1", "en"); r.Probe == nil || r.Probe.OK || r.Mode != readiness.ReadinessSetup {
 		t.Fatalf("failing test: %+v", r)
 	}
 	if h := healthState(s, "server", "agy"); !h.Unusable() || h.Fails != 2 || h.Source != models.HealthSourceCheck || time.Since(h.CheckedAt) > time.Minute {
@@ -271,13 +272,13 @@ func TestReadinessProbeRefreshesTheMainChatsHealthRecord(t *testing.T) {
 	f.checks = nil
 	f.mu.Unlock()
 	r := getReadiness(t, s, "probe=1", "en")
-	if r.Probe == nil || !r.Probe.OK || r.Mode != ReadinessFull || readinessStep(t, r, StepModel).State != StepOK {
+	if r.Probe == nil || !r.Probe.OK || r.Mode != readiness.ReadinessFull || readinessStep(t, r, readiness.StepModel).State != readiness.StepOK {
 		t.Fatalf("passing test: %+v", r)
 	}
 	if h := healthState(s, "server", "agy"); h.State != models.HealthOK || h.Fails != 0 {
 		t.Fatalf("a passing test should clear the record: %+v", h)
 	}
-	if r := getReadiness(t, s, "", "en"); r.Mode != ReadinessFull {
+	if r := getReadiness(t, s, "", "en"); r.Mode != readiness.ReadinessFull {
 		t.Fatalf("after: %+v", r)
 	}
 }
