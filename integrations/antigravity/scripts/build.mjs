@@ -83,6 +83,8 @@ async function compileSources(sources) {
     const relOut = `lib/${basename(name, '.ts')}.js`
     const absSrc = join(SRC_DIR, name)
     const srcBuf = readFileSync(absSrc)
+    // The Windows window check inspects child_process calls in the shipped JS.
+    const keepProcessCallNames = srcBuf.includes('node:child_process')
     const result = await esbuild.transform(srcBuf.toString('utf8'), {
       loader: 'ts',
       sourcefile: relSrc,
@@ -91,7 +93,8 @@ async function compileSources(sources) {
       target: 'node20',
       minifySyntax: true,
       minifyWhitespace: true,
-      minifyIdentifiers: false,
+      minifyIdentifiers: !keepProcessCallNames,
+      keepNames: !keepProcessCallNames,
       legalComments: 'none',
     })
     const normalized = result.code.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')

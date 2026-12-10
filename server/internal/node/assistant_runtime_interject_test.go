@@ -67,7 +67,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			wantPriorCtx:  true,
 		},
 		{
-			name:        "idle agy assistant with interject does not steer or inject note",
+			name:        "idle agy assistant forwards steer intent without an interject note",
 			status:      proto.StatusIdle,
 			interject:   true,
 			public:      false,
@@ -75,7 +75,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			state: func(cwd string) sessionState {
 				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
-			wantSteer:     false,
+			wantSteer:     true,
 			wantInterject: false,
 			wantPriorCtx:  true,
 		},
@@ -230,6 +230,50 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 		}
 		if !sent.Steer || !strings.Contains(sent.Context, `title="插话"`) {
 			t.Fatalf("expected steer=true and interject note from assistantSend, got steer=%v ctx=%q", sent.Steer, sent.Context)
+		}
+	})
+
+	t.Run("an accepted steer can be followed by a late foreground settlement row", func(t *testing.T) {
+		n, hub := runtimeNode(t)
+		assistantHub(hub)
+		host, conn := dialBuiltinAgyForInbox(t, n, "agy-follow-up", map[string]any{"guest_isolation": true})
+		const id = "agy-follow-up-1"
+		cwd := identity.AssistantDir(n.home)
+		n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+		row := proto.Session{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusWorking}
+		n.runtimes.setSessions(conn, []proto.Session{row})
+		host.mu.Lock()
+		host.answer = func(method string, raw json.RawMessage) (any, error) {
+			if method != "session.send" {
+				return map[string]bool{"ok": true}, nil
+			}
+			var sent struct {
+				Steer bool `json:"steer"`
+			}
+			if err := json.Unmarshal(raw, &sent); err != nil {
+				return nil, err
+			}
+			// The prompt stays open on the companion. An ordinary send would queue.
+			return map[string]bool{"ok": true, "queued": !sent.Steer}, nil
+		}
+		host.mu.Unlock()
+
+		send := func(text string) bool {
+			t.Helper()
+			ctx, queued := withSendQueued(withRuntimeInterject(context.Background(), true))
+			if _, err := n.assistantSendRuntime(ctx, conn, id, cwd, agyAgent, text, nil, proto.ModeDefault, true, false, false, "", false, nil, 0); err != nil {
+				t.Fatalf("assistantSendRuntime: %v", err)
+			}
+			return *queued
+		}
+		if send("Tell me the next step.") {
+			t.Fatal("the first interjection was queued")
+		}
+		// A delayed row still describes the previously settled foreground answer.
+		row.Status = proto.StatusDone
+		n.runtimes.setSessions(conn, []proto.Session{row})
+		if send("Summarize it too.") {
+			t.Fatal("the cached foreground settlement sent the second interjection to the queue")
 		}
 	})
 }

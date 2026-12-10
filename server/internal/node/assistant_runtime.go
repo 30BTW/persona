@@ -783,13 +783,16 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			beforeSend = &row
 		}
 	}
-	if runtimeInterjectFrom(ctx) && !command && h.agent() == agyAgent && !isGuest && !isInbox && !originChanged && beforeSend != nil && beforeSend.Status == proto.StatusWorking {
+	if runtimeInterjectFrom(ctx) && !command && h.agent() == agyAgent && !isGuest && !isInbox && !originChanged {
+		// The runtime owns the active prompt. The node's cached row can still describe a settled reply.
 		params["steer"] = true
-		wrappedNote := "<persona-context>\n" + strings.TrimSpace(prompts.RenderInterject(prompts.Interject{Background: false})) + "\n</persona-context>"
-		if existing, _ := params["context"].(string); existing != "" {
-			params["context"] = strings.TrimSpace(existing + "\n\n" + wrappedNote)
-		} else {
-			params["context"] = wrappedNote
+		if beforeSend != nil && beforeSend.Status == proto.StatusWorking {
+			wrappedNote := "<persona-context>\n" + strings.TrimSpace(prompts.RenderInterject(prompts.Interject{Background: false})) + "\n</persona-context>"
+			if existing, _ := params["context"].(string); existing != "" {
+				params["context"] = strings.TrimSpace(existing + "\n\n" + wrappedNote)
+			} else {
+				params["context"] = wrappedNote
+			}
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))

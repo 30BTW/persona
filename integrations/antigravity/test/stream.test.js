@@ -2163,8 +2163,50 @@ test('short conversation rewrite exceeding byte cap emits a lightweight history-
   assert.equal(resetBatch.to_seq, 6)
 })
 
+test('steer during a streamed reply preserves the native ordering', { timeout: 20_000 }, async (t) => {
+  const { node, directory, update, chunk, promptCount } = await fixture(t, { exportPollMs: 20 })
+  const request = 'Check the change.'
+  const steer = 'Also check the tests.'
+  const complete = 'The change is ready.'
+  await node.peer.call('session.send', { session_id: SESSION, text: request })
+  await promptCount(1)
+  await chunk('The change is ')
+
+  const ack = await node.peer.call('session.send', {
+    session_id: SESSION, text: steer, steer: true, client_msg_id: 'follow-up',
+  })
+  assert.deepEqual(ack, { ok: true })
+  await promptCount(2)
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ready.' } })
+  await until('second message chunk is streamed', () => node.last('session.delta')?.text?.endsWith('ready.'))
+  assert.equal(node.last('session.delta').text, complete)
+
+  const texts = async () => (await node.peer.call('session.items', { session_id: SESSION })).items
+    .filter((item) => item.kind === 'text').map(({ role, text }) => [role, text])
+  assert.deepEqual(await texts(), [['user', request]], 'sending the steer must leave the whole reply streaming')
+
+  // ACP can start the next reply before the export catches up with the input between them.
+  await chunk('The tests ', complete + 'The tests ')
+  const exported = [userStep(0, request), replyStep(1, complete), userStep(2, steer)]
+  transcripts(directory, exported, exported)
+  const ordered = [['user', request], ['assistant', complete], ['user', steer]]
+  await until('the exported input sets the live transcript order', async () => (await texts()).length === ordered.length)
+  assert.deepEqual(await texts(), ordered)
+  const live = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(live.items.find((item) => item.text === steer)?.client_msg_id, 'follow-up')
+  assert.equal(live.items.find((item) => item.text === steer)?.queued, true)
+
+  await until('only the follow-up reply remains streaming', () => node.last('session.delta')?.text === 'The tests ')
+  await chunk('pass.', 'The tests pass.')
+  exported.push(replyStep(3, 'The tests pass.'))
+  transcripts(directory, exported, exported)
+  update({ end: true })
+  await until('the steered prompt is done', () => sessionStatus(node) === 'done')
+  assert.deepEqual(await texts(), [...ordered, ['assistant', 'The tests pass.']])
+})
+
 test('mid-turn steer delivers session/prompt immediately without queuing or ending the active turn', { timeout: 20_000 }, async (t) => {
-  const { node, calls, update, chunk, promptCount } = await fixture(t)
+  const { node, calls, directory, update, chunk, promptCount } = await fixture(t, { exportPollMs: 20 })
   const row = () => node.last('runtime.sessions')?.sessions.find((s) => s.session_id === SESSION)
   await node.peer.call('session.send', { session_id: SESSION, text: 'Initial task.' })
   await promptCount(1)
@@ -2177,7 +2219,14 @@ test('mid-turn steer delivers session/prompt immediately without queuing or endi
   assert.equal(row()?.queued, undefined)
   await until('session stays working across steer handoff', () => row()?.status === 'working', 10_000)
 
+  const exported = [
+    userStep(0, 'Initial task.'), replyStep(1, 'Working on step 1.'), userStep(2, 'Mid-turn interjection.'),
+  ]
+  transcripts(directory, exported, exported)
+  await until('the native transcript confirms the mid-turn boundary', () => node.last('session.delta')?.text === '')
   await chunk('Steered reply.')
+  exported.push(replyStep(3, 'Steered reply.'))
+  transcripts(directory, exported, exported)
   update({ end: true })
   await until('steered turn finishes cleanly', () => row()?.status === 'done' && node.last('session.delta')?.text === '', 10_000)
   const prompts = calls().filter((c) => c.method === 'session/prompt')
