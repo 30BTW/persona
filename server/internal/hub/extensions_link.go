@@ -339,6 +339,17 @@ func isModuleFeature(f string) bool {
 	return f == managerModulesMarker || strings.HasPrefix(f, "module.")
 }
 
+// replaceModuleFeatures keeps the other hello flags and returns a fresh slice for the live roster.
+func replaceModuleFeatures(current, modules []string) []string {
+	out := slices.DeleteFunc(slices.Clone(current), isModuleFeature)
+	for _, flag := range modules {
+		if isModuleFeature(flag) {
+			out = append(out, flag)
+		}
+	}
+	return out
+}
+
 // appendDefaultManagerFeatures keeps forwarding the live default manager's hello features to older clients.
 func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 	id := h.defaultOwner(context.Background())

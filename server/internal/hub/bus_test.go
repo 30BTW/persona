@@ -222,7 +222,8 @@ func TestBusHello(t *testing.T) {
 	}
 	reply.Devices = nil
 	want := busHelloReply{Name: "助手", Role: bus.RoleManager,
-		Managers: []busManagerBrief{{ID: "assistant", Name: "助手", Role: bus.RoleManager, Online: true}, {ID: "desk", Name: "工作", Role: bus.RoleManager}},
+		Managers:           []busManagerBrief{{ID: "assistant", Name: "助手", Role: bus.RoleManager, Online: true}, {ID: "desk", Name: "工作", Role: bus.RoleManager}},
+		ManagerStatusHello: assistantwire.ManagerStatusHello{LiveManagerStatus: true},
 		Hello: assistantwire.Hello{DoneDelayMS: taskSettleDelay(h.cfg.Notify).Milliseconds(), Locale: "zh-Hans", // the user's language
 			Mutes: &assistantwire.Mutes{Spaces: []string{}, Sessions: []string{}}, // the hub's mutes (none)
 			Pins:  &assistantwire.Pins{Spaces: []string{}, Sessions: []string{}},  // the hub's pins (none)

@@ -67,7 +67,7 @@ func TestModuleFeaturesInManagerHello(t *testing.T) {
 	m.info.Feature = "module.feature-test"
 	s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{m}})
 	base := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t"})
-	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t", Features: s.moduleFeatures})
+	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t", ModuleFeatures: s.moduleFeatures})
 	baseParams, _ := base.client.HelloParams().(map[string]any)
 	params, _ := b.client.HelloParams().(map[string]any)
 	features, _ := params["features"].([]string)

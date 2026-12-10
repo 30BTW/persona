@@ -332,14 +332,38 @@ func init() {
 		if json.Unmarshal(params, &p) != nil || c.ident.Role != bus.RoleManager {
 			return
 		}
-		h.bus.mu.Lock()
-		changed := c.presence.PendingRestart != p.PendingRestart
-		c.presence.PendingRestart = p.PendingRestart
-		h.bus.mu.Unlock()
-		if changed {
+		if h.updateManagerStatus(c, p) {
 			h.tellManagers()
 		}
 	})
+}
+
+// updateManagerStatus commits the update only if this connection still represents the manager. The caller can
+// invalidate the roster after the lock is released.
+func (h *Hub) updateManagerStatus(c *busConn, status assistantwire.ManagerStatus) bool {
+	capabilities, _ := capabilityList(status.Capabilities)
+	modules, _ := capabilityList(status.ModuleFeatures)
+	h.bus.mu.Lock()
+	defer h.bus.mu.Unlock()
+	if h.bus.current[c.ident.ID] != c {
+		return false
+	}
+	current := c.presence
+	next := current
+	next.PendingRestart = status.PendingRestart
+	if status.Capabilities != nil {
+		next.Capabilities = capabilities
+	}
+	if status.ModuleFeatures != nil {
+		next.Features = replaceModuleFeatures(current.Features, modules)
+	}
+	if current.sameStatus(next) {
+		return false
+	}
+	c.presence.PendingRestart = next.PendingRestart
+	c.presence.Capabilities = next.Capabilities
+	c.presence.Features = next.Features
+	return true
 }
 
 // inboxNeedsYouPushDelay is how long after a manager's inbox count changed the apps are told: the changes within it

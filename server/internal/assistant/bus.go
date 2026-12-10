@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,8 +79,8 @@ type BusOptions struct {
 	// Outbox keeps the pushes and the apps' live updates made while the hub is away, for when it is back
 	// (outbox.go); nil: they are lost then (tests).
 	Outbox OutboxStore
-	// Features is the built-in modules' wire feature flags to announce in manager.hello; nil: no module features.
-	Features func() []string
+	// ModuleFeatures reads the currently effective module flags for manager.hello and manager.status.
+	ModuleFeatures func() []string
 	// ConfigFile is the manager's manager.json: its sections go over the hub's hello (ownconfig.go); "": the
 	// hello as it is (tests).
 	ConfigFile string
@@ -123,9 +125,8 @@ type BusHub struct {
 	taking func(busEvent)
 	// answering: the hub's requests being answered now (a tool call, an app's call): idle (idle.go) waits for them.
 	answering atomic.Int64
-	// pendingRestart: true while this manager has detected a replaced binary on disk and is waiting for idle before
-	// restarting (carried on manager.hello and live manager.status events).
-	pendingRestart atomic.Bool
+
+	status *bus.ManagerStatusReporter
 
 	// deltas are the text a followed conversation writes (session.delta), the latest one per conversation: one waits
 	// in events for each at most, so they never crowd out the others (bus_events.go).
@@ -175,10 +176,7 @@ func NewBusHub(o BusOptions) *BusHub {
 	reviewEnabled := b.own.ProjectReview.Enabled
 	reviewAppInputs := reviewEnabled && b.own.ProjectReview.AppInputs
 	host, _ := os.Hostname()
-	id := o.ID
-	if id == "" {
-		id = assistantwire.AssistantID
-	}
+	id := cmp.Or(o.ID, assistantwire.AssistantID)
 	b.client = &bus.Client{
 		// The manager's extensions stop waiting for a card when their caller does (extmgr's interactions.wait). A switch
 		// to Persona Link that gave up on the hub's begin (its time ran out) has the hub give it up too, so it changes
@@ -197,42 +195,17 @@ func NewBusHub(o BusOptions) *BusHub {
 		Uncompressed: o.Deploy == "child" || o.Deploy == DeployService && id == assistantwire.AssistantID && loopbackHub(o.Hub),
 		HelloMethod:  assistantwire.MethodHello, ManagerLanes: true,
 		HelloParams: func() any {
-			capabilities := []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilitySettingsCopy, assistantwire.CapabilityAgentSessionArchives,
-				assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentSessionIdleArchive, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityAgentAutoname, assistantwire.CapabilityMachinesOwn,
-				assistantwire.CapabilityMeetingAttendance, assistantwire.CapabilityMeetingConversation, assistantwire.CapabilityMeetingPhotos, assistantwire.CapabilityMeetingLiveView,
-				assistantwire.CapabilityMeetingHighlights, assistantwire.CapabilityMeetingNotes, assistantwire.CapabilityMeetingEcho, assistantwire.CapabilityMeetingTranscription, assistantwire.CapabilityMeetingSpeakers,
-				assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityExecutionPoolReserve,
-				assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityExternalQuietMessages, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier, assistantwire.CapabilityAssistantStartOpID,
-				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
-				assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
-				assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability, assistantwire.CapabilityBusLanes}
-			capabilities = append(capabilities, taskCapabilities()...)
-			capabilities = append(capabilities, assistantwire.CapabilityTodoDecisionLater, assistantwire.CapabilityTaskDecisionLater)
-			if reviewEnabled {
-				capabilities = append(capabilities, assistantwire.CapabilityProjectReview)
-			}
-			capabilities = append(capabilities, assistantwire.CapabilityIntegrationsProjection, assistantwire.CapabilityFeedTail,
-				assistantwire.CapabilityNavigationTabs, assistantwire.CapabilityTodoListNotes,
-				assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, devicewire.CapabilityTerminalOutput)
-			b.mu.Lock()
-			svc := b.svc
-			b.mu.Unlock()
-			var pages *views.Component // nil before the assistant is made: the pages are offered anyway (views/pages_ui.go)
-			if svc != nil {
-				pages = svc.viewsComp()
-			}
+			status := b.status.Hello()
 			params := map[string]any{"id": id, "host": host, "os": runtime.GOOS, "arch": runtime.GOARCH,
-				"deploy": o.Deploy, "version": o.Version, "capabilities": views.WithPages(withHealth(withRecording(withPools(capabilities, svc), svc), svc), id, pages), "project_review_app_inputs": reviewAppInputs}
+				"deploy": o.Deploy, "version": o.Version, "capabilities": status.Capabilities, "project_review_app_inputs": reviewAppInputs}
 			if uid := b.machineUID(); uid != "" {
 				params["machine_uid"] = uid
 			}
-			if b.pendingRestart.Load() {
+			if status.PendingRestart {
 				params["pending_restart"] = true
 			}
-			if o.Features != nil {
-				if features := o.Features(); len(features) > 0 {
-					params["features"] = features
-				}
+			if len(status.ModuleFeatures) > 0 {
+				params["features"] = status.ModuleFeatures
 			}
 			return params
 		},
@@ -262,6 +235,36 @@ func NewBusHub(o BusOptions) *BusHub {
 		// A node's tool call that its caller stopped waiting for ends at the hub too (fleet_tools.go).
 		OnRequest: b.answerFromHub,
 	}
+	capabilities := []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilitySettingsCopy, assistantwire.CapabilityAgentSessionArchives,
+		assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentSessionIdleArchive, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityAgentAutoname, assistantwire.CapabilityMachinesOwn,
+		assistantwire.CapabilityMeetingAttendance, assistantwire.CapabilityMeetingConversation, assistantwire.CapabilityMeetingPhotos, assistantwire.CapabilityMeetingLiveView,
+		assistantwire.CapabilityMeetingHighlights, assistantwire.CapabilityMeetingNotes, assistantwire.CapabilityMeetingEcho, assistantwire.CapabilityMeetingTranscription, assistantwire.CapabilityMeetingSpeakers,
+		assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityExecutionPoolReserve,
+		assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityExternalQuietMessages, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier, assistantwire.CapabilityAssistantStartOpID,
+		assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
+		assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
+		assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability, assistantwire.CapabilityBusLanes}
+	capabilities = append(capabilities, taskCapabilities()...)
+	capabilities = append(capabilities, assistantwire.CapabilityTodoDecisionLater, assistantwire.CapabilityTaskDecisionLater)
+	if reviewEnabled {
+		capabilities = append(capabilities, assistantwire.CapabilityProjectReview)
+	}
+	capabilities = append(capabilities, assistantwire.CapabilityIntegrationsProjection, assistantwire.CapabilityFeedTail,
+		assistantwire.CapabilityNavigationTabs, assistantwire.CapabilityTodoListNotes,
+		assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, devicewire.CapabilityTerminalOutput)
+	b.status = bus.NewManagerStatusReporter(b.client, func() ([]string, []string) {
+		svc := b.service()
+		var pages *views.Component // nil before the assistant is made: the pages are offered anyway (views/pages_ui.go)
+		if svc != nil {
+			pages = svc.viewsComp()
+		}
+		caps := withHealth(withRecording(withPools(slices.Clone(capabilities), svc), svc), svc)
+		var features []string
+		if o.ModuleFeatures != nil {
+			features = o.ModuleFeatures()
+		}
+		return views.WithPages(caps, id, pages), features
+	})
 	return b
 }
 
@@ -339,14 +342,11 @@ func (b *BusHub) machineUID() string {
 	return ""
 }
 
-// SetPendingRestart records whether this manager is waiting for idle to restart onto a replaced binary and notifies
-// the hub immediately when the value changes. The same flag is also sent on manager.hello across reconnects.
-func (b *BusHub) SetPendingRestart(pending bool) {
-	if b.pendingRestart.Swap(pending) == pending {
-		return
-	}
-	_ = b.client.Notify(assistantwire.EventManagerStatus, assistantwire.ManagerStatus{PendingRestart: pending})
-}
+// PublishManagerStatus reports the latest capabilities and module flags after the running state is published.
+func (b *BusHub) PublishManagerStatus() { b.status.Publish() }
+
+// SetPendingRestart reports that a replaced program binary is waiting for an idle restart.
+func (b *BusHub) SetPendingRestart(pending bool) { b.status.SetPendingRestart(pending) }
 
 // CredentialRevoked checks the hub's credential status for a kept message's sender.
 func (b *BusHub) CredentialRevoked(ctx context.Context, id string) (bool, error) {
@@ -365,10 +365,14 @@ func (b *BusHub) IssueSharePlanGrants(ctx context.Context, p assistantwire.Share
 // reports the whole of it again.
 func (b *BusHub) onHello(res json.RawMessage) error {
 	conn := b.conns.Load()
-	var h Hello
-	if err := json.Unmarshal(res, &h); err != nil {
+	var reply struct {
+		Hello
+		assistantwire.ManagerStatusHello
+	}
+	if err := json.Unmarshal(res, &reply); err != nil {
 		return err
 	}
+	h := reply.Hello
 	b.mu.Lock()
 	svc, ctx := b.svc, b.ctx
 	b.mu.Unlock()
@@ -421,13 +425,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 	// An update on this connection follows the hello already delivered to the managers.
 	b.helloKept(conn)
 	reported.seal()
-	if b.pendingRestart.Load() && ctx != nil {
-		go func() {
-			if b.client.Wait(ctx) == nil {
-				_ = b.client.Notify(assistantwire.EventManagerStatus, assistantwire.ManagerStatus{PendingRestart: b.pendingRestart.Load()})
-			}
-		}()
-	}
+	b.status.AfterHello(ctx, reply.LiveManagerStatus)
 	if svc != nil && h.Mutes != nil {
 		svc.setMutes(*h.Mutes) // the hub's, before anything is pushed (fleet_mutes.go)
 	}

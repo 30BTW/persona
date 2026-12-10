@@ -87,8 +87,15 @@ func (h *Hub) managerConnected() {
 	aw.mu.Lock()
 	aw.everUp = true
 	aw.mu.Unlock()
-	if c := h.busConnOf(assistantwire.AssistantID); c != nil && nodeMismatch(h.version, c.presence.Version) {
-		h.logf("assistant: its build %q is not the hub's %q: the Agents triage may run in both or in neither", c.presence.Version, h.version)
+	h.bus.mu.Lock()
+	c := h.bus.current[assistantwire.AssistantID]
+	var version string
+	if c != nil {
+		version = c.presence.Version
+	}
+	h.bus.mu.Unlock()
+	if c != nil && nodeMismatch(h.version, version) {
+		h.logf("assistant: its build %q is not the hub's %q: the Agents triage may run in both or in neither", version, h.version)
 	}
 }
 

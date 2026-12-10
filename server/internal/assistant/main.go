@@ -570,7 +570,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		stopForRestart = stop
 	}
 	bh = NewBusHub(BusOptions{ID: o.ID, Hub: hub, Token: token, HTTPClient: httpClient, Version: version, Deploy: deploy,
-		HostDataDir: o.HostDataDir, ConfigFile: o.ConfigFile, Outbox: database, Features: func() []string { return svc.moduleFeatures() },
+		HostDataDir: o.HostDataDir, ConfigFile: o.ConfigFile, Outbox: database, ModuleFeatures: func() []string { return svc.moduleFeatures() },
 		Logf: logf, Devices: devs, Extensions: ext, StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.TokenFirst,
 		StopForRestart: stopForRestart})
 	if o.PendingRestart != nil {

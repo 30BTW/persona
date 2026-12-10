@@ -3727,3 +3727,10 @@ replace the codesign runs, stayed unchanged.
   `Do` flattens to text stays in the default language. Pin "word for word" with a test that compares
   `i18n.Localize(err, "")` and zh-Hans against the old literal, and run it once against the old file: only the en
   and ja cases may fail.
+
+## Live manager status belongs to its connection (#28451)
+
+Check that the connection still owns the manager ID while holding the roster lock, since another handshake can
+replace it after event dispatch checks it. Release the lock before invalidating the apps' roster. Feature reads
+can reacquire that lock through `busRoster()`. Clients reread the affected manager's entry, and client hello and
+initial Node configuration take their module flags from the default manager.

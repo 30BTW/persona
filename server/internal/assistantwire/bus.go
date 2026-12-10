@@ -175,9 +175,18 @@ type BusLanesHello struct {
 	BusLanes bool `json:"bus_lanes,omitempty"`
 }
 
+// ManagerStatusHello advertises support for live module and capability lists in manager.status.
+type ManagerStatusHello struct {
+	LiveManagerStatus bool `json:"live_manager_status,omitempty"`
+}
+
 // ManagerStatus is EventManagerStatus's params: live runtime status a connected manager reports to the hub's roster.
 type ManagerStatus struct {
+	// PendingRestart is true while a replaced program binary is waiting for an idle restart.
 	PendingRestart bool `json:"pending_restart"`
+	// Each supplied list replaces the last one. A nil slice leaves it alone, and an empty list clears it.
+	ModuleFeatures []string `json:"module_features,omitzero"`
+	Capabilities   []string `json:"capabilities,omitzero"`
 }
 
 // TodoAnswerDelivery is EventTodoAnswerDelivery's params (#25289): how the way to its Agent ended for an owner's answer
@@ -202,7 +211,7 @@ type BodyStream struct {
 }
 
 // The methods and events, by direction. The assistant's handshake is manager.hello {id, host, machine_uid?, os, arch,
-// deploy, version, pending_restart?, capabilities}; its answer is Hello (with the hub's name, role and managers besides).
+// deploy, version, pending_restart?, capabilities, features?}; its answer is Hello (with the hub's name, role and managers besides).
 const (
 	// The assistant calls the hub (Hub).
 	MethodHello  = "manager.hello"
@@ -213,7 +222,7 @@ const (
 	MethodNotify       = "notify.request"
 	MethodSnapshot     = "manager.snapshot"
 	EventBroadcast     = "ws.broadcast"   // one way
-	EventManagerStatus = "manager.status" // one way: ManagerStatus (live roster status, e.g. pending_restart)
+	EventManagerStatus = "manager.status" // one way: ManagerStatus
 	// EventTodoAnswerDelivery is one way: TodoAnswerDelivery, a recorded answer's delivery settled.
 	EventTodoAnswerDelivery = "todo.answer_delivery"
 
