@@ -104,6 +104,22 @@ func traexPaneTitles(p host.Agent) []string {
 	return titles
 }
 
+func traexPaneDirectoryMatches(p host.Agent, cwd string) bool {
+	title := p.RawTitle
+	if title == "" {
+		title = p.Title
+	}
+	if i := strings.LastIndex(title, " | "); i > 0 {
+		dir := title[i+3:]
+		for _, candidate := range []string{p.ForegroundCwd, p.Cwd, cwd} {
+			if candidate != "" && (dir == candidate || dir == filepath.Base(candidate)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func traexLogStart(pid int) (time.Time, bool) {
 	if runtime.GOOS == "windows" {
 		return procinfo.WindowsStartMarkTime(procinfo.StartMark(pid))
@@ -122,6 +138,46 @@ type traexFreshClient struct {
 	thread string
 	pid    int
 	start  time.Time
+	cwd    string
+}
+
+// traexNewWriterThread confirms a fresh terminal's writer from the state database
+// when the current CLI has not written its TUI log yet. The caller has already
+// checked that the owner PID is the pane's foreground process. The title is not
+// required: TRAE replaces the first prompt with the answer's summary in the pane
+// title, while the thread keeps the prompt, so owner + start + cwd are the stable
+// evidence.
+func traexNewWriterThread(ctx context.Context, db string, owners []string, start time.Time, cwd string) string {
+	if start.IsZero() || cwd == "" {
+		return ""
+	}
+	q := fmt.Sprintf(`SELECT id FROM threads
+		WHERE created_at_ms>%d AND archived=0
+		AND COALESCE(thread_source,'') <> 'subagent' AND source <> 'subagent'
+		AND cwd=%s`,
+		start.UnixMilli(), fmt.Sprintf("CAST(X'%x' AS TEXT)", cwd))
+	var ids []string
+	for _, id := range owners {
+		if validID(id) {
+			ids = append(ids, fmt.Sprintf("CAST(X'%x' AS TEXT)", id))
+		}
+	}
+	if len(ids) > 0 {
+		q += " AND id IN (" + strings.Join(ids, ",") + ")"
+	}
+	var rows []struct{ ID string }
+	if querySQLite(ctx, db, q, &rows) != nil || len(rows) != 1 {
+		return ""
+	}
+	return rows[0].ID
+}
+
+func traexPaneTitleSQL(p host.Agent) []string {
+	var out []string
+	for _, title := range traexPaneTitles(p) {
+		out = append(out, fmt.Sprintf("CAST(X'%x' AS TEXT)", title))
+	}
+	return out
 }
 
 // Read the full titles from state, including legacy rows. The display cache
@@ -130,9 +186,7 @@ type traexFreshClient struct {
 func traexMatchingTitles(ctx context.Context, db string, panes []host.Agent) map[string]string {
 	var names []string
 	for _, p := range panes {
-		for _, title := range traexPaneTitles(p) {
-			names = append(names, fmt.Sprintf("CAST(X'%x' AS TEXT)", title))
-		}
+		names = append(names, traexPaneTitleSQL(p)...)
 	}
 	if len(names) == 0 {
 		return nil
@@ -155,12 +209,19 @@ func traexMatchingTitles(ctx context.Context, db string, panes []host.Agent) map
 
 func (n *Node) traexPlainClient(argv []string) bool {
 	args := traexUnwrapRunner(argv)
-	return len(args) == 1 && n.isTraexLauncher(args[0])
+	if len(args) == 0 || !n.isTraexLauncher(args[0]) {
+		return false
+	}
+	return !traexAppServerArgs(args)
 }
 
 // One read-only title query and one log query share a budget for the entire
 // snapshot. Herdr supplies the candidate processes. A daemon cannot add a row.
 func (n *Node) traexFreshThreads(ctx context.Context, panes []host.Agent, observed map[string][]int, proof *traexHostEvidence) map[string]string {
+	return n.traexFreshThreadsWithOwners(ctx, panes, observed, proof, n.traexReadOwners(n.traexThreads()))
+}
+
+func (n *Node) traexFreshThreadsWithOwners(ctx context.Context, panes []host.Agent, observed map[string][]int, proof *traexHostEvidence, ownerSet traexOwnerSet) map[string]string {
 	if len(panes) == 0 {
 		return nil
 	}
@@ -172,20 +233,12 @@ func (n *Node) traexFreshThreads(ctx context.Context, panes []host.Agent, observ
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	defer func() { proof.timedOut = ctx.Err() != nil }()
-	matches := traexMatchingTitles(ctx, state, panes)
 	var clients []traexFreshClient
 	var predicates []string
 	var earliest time.Time
+	fresh := map[string]string{}
+	matches := traexMatchingTitles(ctx, state, panes)
 	for _, p := range panes {
-		var ids []string
-		for _, name := range traexPaneTitles(p) {
-			if id, ok := matches[name]; ok {
-				ids = append(ids, id)
-			}
-		}
-		if len(ids) != 1 || !validID(ids[0]) {
-			continue
-		}
 		pid := p.ForegroundPID
 		if pid <= 0 && host.ParsePane(p.PaneID).Kind == host.Herdr {
 			pids, seen := observed[p.PaneID]
@@ -205,14 +258,39 @@ func (n *Node) traexFreshThreads(ctx context.Context, panes []host.Agent, observ
 		if !ok || err != nil || !n.traexPlainClient(argv) {
 			continue
 		}
-		clients = append(clients, traexFreshClient{p, ids[0], pid, start})
+		cwd := p.ForegroundCwd
+		if cwd == "" {
+			cwd = p.Cwd
+		}
+		owners := ownerSet.direct[pid]
+		if len(owners) == 0 {
+			// A new thread can be written before the paginated state snapshot exposes its row.
+			// The owner file and the pane's foreground process still prove the same writer.
+			owners = ownerSet.all[pid]
+		}
+		var ids []string
+		for _, name := range traexPaneTitles(p) {
+			if id, ok := matches[name]; ok {
+				ids = append(ids, id)
+			}
+		}
+		if thread := traexNewWriterThread(ctx, state, owners, start, cwd); thread != "" &&
+			((len(ids) == 1 && ids[0] == thread) ||
+				(len(ids) == 0 && traexPaneDirectoryMatches(p, cwd))) {
+			fresh[p.PaneID] = thread
+			continue
+		}
+		if len(ids) != 1 || !validID(ids[0]) {
+			continue
+		}
+		clients = append(clients, traexFreshClient{p, ids[0], pid, start, cwd})
 		predicates = append(predicates, fmt.Sprintf("(process_uuid GLOB 'pid:%d:?*' AND (ts,ts_nanos)>(%d,%d))", pid, start.Unix(), start.Nanosecond()))
 		if earliest.IsZero() || start.Before(earliest) {
 			earliest = start
 		}
 	}
 	if len(clients) == 0 {
-		return nil
+		return fresh
 	}
 	// Scan the indexed time range once for all foreground processes. Exact PID
 	// delimiters prevent prefix collisions. Multiple threads or process tokens are ambiguous.
@@ -235,7 +313,6 @@ func (n *Node) traexFreshThreads(ctx context.Context, panes []host.Agent, observ
 			recorded[r.PID] = r.ID
 		}
 	}
-	fresh := map[string]string{}
 	for _, c := range clients {
 		if recorded[c.pid] != c.thread {
 			continue
