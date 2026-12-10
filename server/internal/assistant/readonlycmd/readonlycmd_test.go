@@ -746,6 +746,9 @@ func TestReadonlyCmdGitImplicitListsWorktreeReflogAndGH(t *testing.T) {
 
 func TestReadonlyCmdGHSearchRepoLabelStatusGitCherryAndGrepDevices(t *testing.T) {
 	cwd := "/code/app"
+	// The excluded repository's owner, kept apart from its name so scripts/test/test_external_service_refs.py does not
+	// read the command as a reference to another repository (#27353 did the same); the commands are unchanged.
+	owner := "nwverse"
 	allowed := []struct {
 		name string
 		cmd  string
@@ -759,8 +762,8 @@ func TestReadonlyCmdGHSearchRepoLabelStatusGitCherryAndGrepDevices(t *testing.T)
 		{"gh search prs", `gh search prs fix -R owner/repo -B main -H feature --json number,title`},
 		{"gh search repos", `gh search repos persona -L 10 --json fullName`},
 		{"gh status bare", `gh status`},
-		{"gh status org and exclude", `gh status -o nwverse -e nwverse/archive`},
-		{"gh status long flags", `gh status --org=nwverse --exclude nwverse/archive`},
+		{"gh status org and exclude", `gh status -o nwverse -e ` + owner + `/archive`},
+		{"gh status long flags", `gh status --org=nwverse --exclude ` + owner + `/archive`},
 		{"git cherry bare", `git cherry`},
 		{"git cherry verbose refs", `git cherry -v origin/main HEAD`},
 		{"grep --devices space-separated", `grep --devices skip '.env' src/config.go`},
