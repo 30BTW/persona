@@ -70,6 +70,17 @@ describe("permissionContext", () => {
     expect(ctx.rationale?.id).toBe("a1");
   });
 
+  it("bounds long messages to an excerpt instead of carrying the whole text", () => {
+    const long = "理由".repeat(300);
+    const items: Item[] = [
+      item({ id: "a1", role: "assistant", kind: "text", text: long }),
+      item({ id: "t1", role: "assistant", kind: "tool_use", tool_use_id: "call_1" }),
+    ];
+    const ctx = permissionContext(permission(), items);
+    expect(ctx.rationale?.text.length).toBeLessThanOrEqual(240);
+    expect(ctx.rationale?.text.endsWith("…")).toBe(true);
+  });
+
   it("does not use a newer text as fallback when the card predates it", () => {
     const ix = permission({ tool_use_id: "call_missing", created_at: "2026-12-10T03:00:00Z" });
     const items: Item[] = [

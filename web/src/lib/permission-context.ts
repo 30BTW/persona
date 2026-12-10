@@ -88,12 +88,13 @@ export function permissionContext(ix: Interaction, items: readonly Item[]): Perm
   const out: PermissionContext = {};
   if (rationaleIndex >= 0) {
     const item = items[rationaleIndex]!;
-    out.rationale = { id: item.id, text: item.text!.trim() };
+    // Bounded excerpt, not the whole message: the card is a short background cue, and the jump opens the full one.
+    out.rationale = { id: item.id, text: permissionExcerpt(item.text!) };
     out.sourceItemId = item.id;
   }
   if (requestIndex >= 0) {
     const item = items[requestIndex]!;
-    out.request = { id: item.id, text: item.text!.trim() };
+    out.request = { id: item.id, text: permissionExcerpt(item.text!) };
     out.sourceItemId ??= item.id;
   }
   return out;
