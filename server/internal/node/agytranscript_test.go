@@ -365,6 +365,95 @@ func TestAgyCallWithoutResultDoesNotShiftLaterResults(t *testing.T) {
 	}
 }
 
+func TestAgyParallelEarlyResultPairsByStepIndex(t *testing.T) {
+	resultsByCall := func(fixture string) (uses []string, got []string, failed map[string]bool, mediaCallIDs map[string]string) {
+		steps, _ := parseAgySteps([]byte(fixture), agyTestID)
+		history := mapAgySteps(steps, time.Time{}, nil)
+		results := map[string]string{}
+		failed = map[string]bool{}
+		mediaCallIDs = map[string]string{}
+		for _, it := range history.items {
+			switch it.Kind {
+			case "tool_result":
+				results[it.ToolUseID], failed[it.ToolUseID] = it.Text, it.IsError
+			case "image":
+				mediaCallIDs[it.ID] = it.ToolUseID
+			}
+		}
+		for _, it := range history.items {
+			if it.Kind == "tool_use" {
+				uses = append(uses, it.ToolUseID)
+				got = append(got, results[it.ToolUseID])
+			}
+		}
+		return uses, got, failed, mediaCallIDs
+	}
+
+	t.Run("fast_failing_second_call_before_first_finishes", func(t *testing.T) {
+		const fixture = `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-01-01T00:00:00Z","content":"go"}
+{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"tail log"}},{"name":"manage_task","args":{"Action":"status"}}]}
+{"step_index":3,"type":"GENERIC","status":"INVALID","created_at":"2026-01-01T00:00:02Z","content":"Error invalid tool call","error":"invalid arguments","media":[{"mime_type":"image/png","uri":"steps/3/err.png"}]}
+`
+		uses, got, failed, mediaCallIDs := resultsByCall(fixture)
+		if want := []string{"", "invalid arguments"}; !slices.Equal(got, want) {
+			t.Fatalf("results by call = %q, want %q", got, want)
+		}
+		if failed[uses[0]] || !failed[uses[1]] {
+			t.Fatalf("failed flags = [%v, %v], want [false, true]", failed[uses[0]], failed[uses[1]])
+		}
+		for id, callID := range mediaCallIDs {
+			if callID != uses[1] {
+				t.Fatalf("media %s ToolUseID = %q, want %q", id, callID, uses[1])
+			}
+		}
+	})
+
+	t.Run("first_of_three_missing_later_two_keep_own_slots", func(t *testing.T) {
+		const fixture = `{"step_index":10,"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{}},{"name":"view_file","args":{}},{"name":"grep_search","args":{}}]}
+{"step_index":13,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"third"}
+{"step_index":12,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:03Z","content":"second"}
+`
+		_, got, _, _ := resultsByCall(fixture)
+		if want := []string{"", "second", "third"}; !slices.Equal(got, want) {
+			t.Fatalf("results by call = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("nil_tool_call_slot_does_not_shift_sibling", func(t *testing.T) {
+		const fixture = `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:01Z","tool_calls":[null,{"name":"view_file","args":{}}]}
+{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"orphan"}
+{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:03Z","content":"real"}
+`
+		_, got, _, _ := resultsByCall(fixture)
+		if want := []string{"real"}; !slices.Equal(got, want) {
+			t.Fatalf("results by call = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("intervening_system_message_falls_back_to_unclaimed_slot", func(t *testing.T) {
+		const fixture = `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{}},{"name":"view_file","args":{}}]}
+{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"second"}
+{"step_index":4,"type":"SYSTEM_MESSAGE","created_at":"2026-01-01T00:00:03Z","content":"background done"}
+{"step_index":5,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:04Z","content":"first"}
+`
+		_, got, _, _ := resultsByCall(fixture)
+		if want := []string{"first", "second"}; !slices.Equal(got, want) {
+			t.Fatalf("results by call = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("missing_step_index_preserves_fifo_pairing", func(t *testing.T) {
+		const fixture = `{"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{}},{"name":"view_file","args":{}}]}
+{"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"first"}
+{"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:03Z","content":"second"}
+`
+		_, got, _, _ := resultsByCall(fixture)
+		if want := []string{"first", "second"}; !slices.Equal(got, want) {
+			t.Fatalf("results by call = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestAgyAssistantTextNormalizesLocalFileLinks(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"unix_file_link", "See [notes.md](file:///work/repo/notes.md).", "See [notes.md](/work/repo/notes.md)."},

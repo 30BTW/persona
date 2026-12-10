@@ -915,7 +915,10 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 	if len(steps) > 0 {
 		history.stepHashes = make(map[int][32]byte, len(steps))
 	}
-	var pending []string
+	var plannerCalls []string
+	var plannerSeq int
+	var plannerHasIndex bool
+	var sawOtherBetween bool
 	if fallback.IsZero() {
 		fallback = time.Now()
 	}
@@ -983,7 +986,13 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 		// to take the next result, which would shift every later result onto the wrong call.
 		switch step.Type {
 		case "PLANNER_RESPONSE", "USER_INPUT", "ERROR_MESSAGE":
-			pending = pending[:0]
+			plannerCalls = plannerCalls[:0]
+			plannerSeq = 0
+			plannerHasIndex = false
+			sawOtherBetween = false
+		case "GENERIC":
+		default:
+			sawOtherBetween = true
 		}
 		switch step.Type {
 		case "SYSTEM_MESSAGE":
@@ -1033,6 +1042,11 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				}
 			}
 			truncatedCalls := slices.Contains(step.TruncatedFields, "tool_calls")
+			if len(step.ToolCalls) > 0 {
+				plannerCalls = make([]string, len(step.ToolCalls))
+				plannerSeq = step.seq
+				plannerHasIndex = step.Index != nil && *step.Index >= 0
+			}
 			for k, call := range step.ToolCalls {
 				if call == nil {
 					continue
@@ -1042,15 +1056,29 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				it := add("tool"+strconv.Itoa(k), "assistant", proto.KindToolUse, "")
 				it.Model = stepModel
 				it.ToolName, it.ToolInput, it.ToolUseID = name, input, callID
-				pending = append(pending, callID)
+				plannerCalls[k] = callID
 			}
 			if hasUsage && len(history.items) > firstIdx {
 				history.items[firstIdx].Usage = []proto.TokenUsage{stepUsage}
 			}
 		case "GENERIC":
 			callID := "call_" + step.key + "_0"
-			if len(pending) != 0 {
-				callID, pending = pending[0], pending[1:]
+			if len(plannerCalls) > 0 {
+				idx := step.seq - plannerSeq - 1
+				if !sawOtherBetween && plannerHasIndex && step.Index != nil && *step.Index >= 0 && idx >= 0 && idx < len(plannerCalls) {
+					if plannerCalls[idx] != "" {
+						callID = plannerCalls[idx]
+						plannerCalls[idx] = ""
+					}
+				} else {
+					for i, id := range plannerCalls {
+						if id != "" {
+							callID = id
+							plannerCalls[i] = ""
+							break
+						}
+					}
+				}
 			}
 			text := agyToolOutput(step.Content)
 			if step.Error != "" {
