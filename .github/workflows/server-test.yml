@@ -130,7 +130,7 @@ jobs:
     name: Server ${{ matrix.shard }} (no tests)
     if: ${{ !inputs.tests }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -139,6 +139,7 @@ jobs:
     env:
       CI_SERVER_SHARD: ${{ matrix.shard }}
       CI_SERVER_TESTS: '0'
+      CI_VET_SECONDS: '1800'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,6 +149,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
+      # Its own cache (server-go-build-v1-…): saved below from a main dispatch, never under the test shards' key, so the two
+      # jobs never save one key twice (scripts/ci/test_shards.py); the test shards' entries are a fallback.
       - name: Restore shard Go caches
         id: go-cache
         uses: actions/cache/restore@v4
@@ -155,15 +158,23 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          key: server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
           restore-keys: |
-            server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-
             server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-
       - uses: oven-sh/setup-bun@v2
         if: matrix.shard == 'core-other'
         with:
           bun-version: '1.4.2'
-      # Restores main's caches. Only the test shards' job saves them (scripts/ci/test_shards.py).
       - name: Server checks
         shell: bash
         run: scripts/ci/server.sh "$CI_SERVER_SHARD"
+      - name: Save shard Go caches
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}

@@ -622,12 +622,21 @@ class ShardTests(unittest.TestCase):
 
     def test_server_go_cache_is_saved_only_by_main_dispatches(self):
         # actions/cache saves on every ref; branch entries pushed main's out of the 10 GB repository cache.
+        # One save per cache key, each job under its own key (#28091: the compile-only job saves server-go-build-v1-…,
+        # the test shards server-go-v1-…), so two jobs never write one key and crowd the other out.
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
         self.assertNotIn("actions/cache@", workflow)
-        self.assertEqual(workflow.count("actions/cache/save@v4"), 1)
-        save = workflow.split("- name: Save shard Go caches", 1)[1]
-        self.assertIn("if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", save)
-        self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
+        jobs = workflow.split("\njobs:\n", 1)[1].split("\n  build:\n")
+        keys = []
+        for job in jobs:
+            self.assertEqual(job.count("actions/cache/save@v4"), 1)
+            save = job.split("- name: Save shard Go caches", 1)[1]
+            self.assertIn("if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", save)
+            self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
+            restore = job.split("- name: Restore shard Go caches", 1)[1].split("- name: Save shard Go caches", 1)[0]
+            keys.append(restore.split("          key: ", 1)[1].split("-${{", 1)[0])
+        self.assertEqual(workflow.count("actions/cache/save@v4"), len(jobs))
+        self.assertEqual(len(set(keys)), len(keys), keys)
 
 
 # Synthetic go -> compile process tree for the group-reaping tests. The driver stands in for the `go test` wrapper
