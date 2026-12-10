@@ -216,6 +216,11 @@ var movedClusters = []struct {
 	// tool_loading.go and four other root files call) matches no prefix; the root's integration tests keep their files'
 	// names.
 	{"assistant", "assistant/pageroutine", []string{"pages_routine"}, nil},
+	// The Core Task's record tools (#7891; step 1 of the move plan on #19908): task_gates, task_links, task_decisions
+	// and task_external_run. records_wire.go (the Host and the forwarders that task_tools.go, which #19908's lane owns,
+	// calls) is the root's side and matches no prefix; the rest of the Core Task's reads, writes, links and stages
+	// (task_reads.go, task_writes.go, task_links.go, task_stages.go, task_stage_kind.go) stays in the root.
+	{"assistant", "assistant/task/records", []string{"task_tool_records"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

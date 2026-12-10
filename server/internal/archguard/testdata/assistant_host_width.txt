@@ -30,6 +30,7 @@ sessionreview         16   # embeds platform.Base, platform.Routes
 availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
 fleetlive             15   # embeds platform.Base
 rulebooks             15   # embeds platform.Base
+task/records          15   # embeds platform.Base
 undelivered           15   # embeds platform.Base, platform.Routes
 platform.Base         16   # the shared base every component's Host embeds (internal/assistant/platform)
 secondopinionadapt    14   # embeds nothing

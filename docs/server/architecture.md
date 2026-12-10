@@ -1951,6 +1951,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   unchanged through one-line forwarders in the wire file. The root's integration tests (`pages_routine_test.go`) run the
   routines through a whole `Service` and the pages' tool and stay in the root, with the run header's prompt goldens; the
   component's own tests run on a `platformtest.FakeBase`.
+- **The Core Task's record tools** are `assistant/task/records` (#7891; step 1 of the move plan on #19908): the MCP
+  tools through which a conversation reads and changes a task's gates (`task_gates`), links (`task_links`), decisions
+  (`task_decisions`) and external run (`task_external_run`), with their argument checks, the owner's confirmation before
+  a change, and their replies. `task_tool_records.go` moved with the codemod
+  (`server/scripts/assistant_extract/records.map` has the replay command and the hand edits, so an open branch of #19908
+  can replay the move). It holds no state, so the root makes it at each use through `taskRecordsOf(s)`
+  (`records_wire.go`, with its `Host` over `platform.Base`), and the `Service` gains neither a field nor a method. Its
+  `Host` asks in narrow words: the task a tool names as its id, its title and whether it is closed rather than the
+  `Todo`, a gate as its record, the task as written, and the decisions store's absence as its error. `task_tools.go`
+  (#19908's lane) compiles unchanged through one-line forwarders. The rest of the Core Task's root code stays: the reads
+  (`task_reads.go`) and the stages (`task_stages.go`, `task_stage_kind.go`) read and write the to-do book, the task view
+  and revision books, the reports' stage book and the fleet's interactions under their locks, and `task_writes.go` and
+  `task_links.go` hold the root's side of `assistant/task/taskapp`'s `Host`. The root's integration tests of the tools
+  stay in the root; the tools' own tests are the component's, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
