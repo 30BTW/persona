@@ -182,6 +182,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `daemons.json` | [Node runtime host](../../server/internal/node/daemons.go) | No | No | Node-side runtime daemon configuration has its own lifecycle. |
 | `t3code-waiting.json` | [Node T3 Code bridge](../../server/internal/node/t3codebridge_waiting.go) | No | No | Which T3 Code thread each started waiting session goes on in belongs to that computer's bridge. |
 | `managed-agents.json` | [Managed Agents runtime](../../integrations/managed-agents/lib/config.js) | No | No | The Managed Agents runtime reads its own configuration on the Node. |
+| `kiro-runtime/` | [Kiro CLI runtime](../../integrations/kiro/lib/identity.js) | No | No | The Kiro companion's Persona-to-Kiro session ID map belongs to that computer, beside Kiro's own session store. |
 | `tailcat.json` | [Node tunnel](../../server/internal/tunnel/tunnel.go) | No | No | Node-side tunnel identity belongs to its computer. |
 | `relay.json` | [Push relay](../../server/internal/relay/relay.go) | No | No | Configuration for the separately run push relay. |
 | `relay.secret` | [Push relay](../../server/internal/relay/relay.go) | No | No | Push-relay secret belongs to the separately run relay. |

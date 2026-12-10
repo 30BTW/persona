@@ -198,6 +198,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("daemons.json", "excluded", False, False, "node_daemons", "Node-side runtime daemon configuration has its own lifecycle."),
     RuntimePathSpec("t3code-waiting.json", "excluded", False, False, "t3code_waiting", "Which T3 Code thread each started waiting session goes on in belongs to that computer's bridge."),
     RuntimePathSpec("managed-agents.json", "excluded", False, False, "managed_agents", "The Managed Agents runtime reads its own configuration on the Node."),
+    RuntimePathSpec("kiro-runtime/", "excluded", False, False, "kiro_runtime", "The Kiro companion's Persona-to-Kiro session ID map belongs to that computer, beside Kiro's own session store."),
     RuntimePathSpec("tailcat.json", "excluded", False, False, "node_tailcat_key", "Node-side tunnel identity belongs to its computer."),
     RuntimePathSpec("relay.json", "excluded", False, False, "relay_config", "Configuration for the separately run push relay."),
     RuntimePathSpec("relay.secret", "excluded", False, False, "relay_secret", "Push-relay secret belongs to the separately run relay."),
