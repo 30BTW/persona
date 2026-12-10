@@ -1023,16 +1023,23 @@ func (t *branchTree) activeSiblingPrompt(directParent, anchor, rootUUID string) 
 // items are returned; when exceeded, head and tail halves are kept and partial is true.
 func (f *File) BranchSubtree(rootUUID string, foldWork bool) (items []proto.Item, partial bool, err error) {
 	f.mu.Lock()
-	if f.tree == nil || rootUUID == "" || !f.tree.roots[rootUUID] {
+	if f.tree == nil || rootUUID == "" || f.meta.Codex || f.meta.Sidechain {
 		f.mu.Unlock()
 		return nil, false, fmt.Errorf("branch %s not found", rootUUID)
 	}
-	for f.base > 0 {
-		if f.loadOlder() == 0 {
-			break
+	if f.base > 0 && f.coldInputs == nil && f.coldHighlights == nil {
+		for f.base > 0 {
+			if f.loadOlder() == 0 {
+				break
+			}
 		}
 	}
+	if !f.tree.roots[rootUUID] {
+		f.mu.Unlock()
+		return nil, false, fmt.Errorf("branch %s not found", rootUUID)
+	}
 	want := setOf(f.tree.subtree(rootUUID))
+	withdrawn := maps.Clone(f.tree.withdrawn)
 	path := f.Path
 	sidechain := f.meta.Sidechain
 	codex := f.meta.Codex
@@ -1060,6 +1067,9 @@ func (f *File) BranchSubtree(rootUUID string, foldWork bool) (items []proto.Item
 				if tl.uuid != "" && !tl.sidechain && want[tl.uuid] {
 					for _, it := range parsed {
 						kept, _ := light(it, false)
+						if withdrawn[tl.uuid] {
+							kept.Withdrawn = true
+						}
 						all = append(all, kept)
 					}
 				}

@@ -143,9 +143,14 @@ func (f *File) navigationItems(ctx context.Context, from, through int) ([]proto.
 				return
 			}
 			for _, it := range items {
-				if !f.tree.hidden[uuidOf(it.ID)] {
-					out = append(out, LightItem(it))
+				u := uuidOf(it.ID)
+				if f.tree != nil && f.tree.hidden[u] {
+					continue
 				}
+				if f.tree != nil && f.tree.withdrawn[u] {
+					it.Withdrawn = true
+				}
+				out = append(out, LightItem(it))
 			}
 		}); err != nil {
 			return nil, err
