@@ -353,7 +353,7 @@ struct ShellNeedsYou: View {
         VStack(alignment: .leading, spacing: 0) {
             if folded, shown == 1, let first = all.first, all.count > 1 {
                 let rest = more(all.dropFirst())
-                HStack(spacing: 0) {
+                HStack(spacing: Theme.Space.flush) {
                     row(first)
                     Button(action: rest.open) {
                         Text(verbatim: "+" + (all.count - 1).formatted())
