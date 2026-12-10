@@ -722,7 +722,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 				list[i].Undelivered = &kept
 			}
 			clearStoppedAgentFromAssistant(&list[i])
-			s.applyAssistantRewindSwitch(context.Background(), &list[i])
+			s.logicalHistory().ApplyRewindSwitch(context.Background(), &list[i])
 		} else if u := held[list[i].SessionID]; len(u) > 0 {
 			kept := u // an Agent's, fresh from HeldMessages; its own variable, so only a row with some is allocated
 			list[i].Undelivered = &kept

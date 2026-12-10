@@ -193,6 +193,7 @@ go server/internal/assistant/freshness core
 go server/internal/assistant/lifecycle core
 go server/internal/assistant/linkroles core
 go server/internal/assistant/localimage core
+go server/internal/assistant/logicalhistory core
 go server/internal/assistant/logicalrow core
 go server/internal/assistant/maincompact core
 go server/internal/assistant/managedworkspace core

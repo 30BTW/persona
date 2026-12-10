@@ -1,4 +1,4 @@
-package assistant
+package logicalhistory
 
 import (
 	"context"
@@ -8,16 +8,20 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/views"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
+func VisibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
 	out := make([]conversationlog.Segment, 0, len(c.Segments))
 	for _, seg := range c.Segments {
 		if seg.State == "active" || seg.State == "retired" {
@@ -30,30 +34,30 @@ func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
 func logicalSegmentContext(ctx context.Context, seg conversationlog.Segment, strict bool) context.Context {
 	if seg.FrozenEnd != nil {
 		// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
-		ctx = context.WithValue(withoutLiveHistoryRead(ctx), histguard.InlineViewSourceKey{}, nil)
+		ctx = context.WithValue(histguard.WithoutLiveRead(ctx), histguard.InlineViewSourceKey{}, nil)
 		if !strict && seg.State == "retired" && seg.SourceHistory != "" {
-			return withFrozenSegmentRead(ctx, seg.SourceHistory, *seg.FrozenEnd)
+			return histguard.WithFrozenSegment(ctx, seg.SourceHistory, *seg.FrozenEnd)
 		}
 	}
 	return ctx
 }
 
-// historySegments excludes pre-clear segments before any transcript or navigation source is read.
-func historySegments(c *db.LogicalConversation, includeBeforeClear bool) []conversationlog.Segment {
-	segs := visibleSegments(c)
+// HistorySegments excludes pre-clear segments before any transcript or navigation source is read.
+func HistorySegments(c *db.LogicalConversation, includeBeforeClear bool) []conversationlog.Segment {
+	segs := VisibleSegments(c)
 	if c.ClearFloorOrdinal > 0 && !includeBeforeClear {
 		segs = slices.DeleteFunc(segs, func(seg conversationlog.Segment) bool { return seg.Ordinal < c.ClearFloorOrdinal })
 	}
 	return segs
 }
 
-// observeReadSource records a newly discovered source history generation during a read path.
+// ObserveReadSource records a newly discovered source history generation during a read path.
 // Unchanged generations skip Postgres entirely to avoid needless transactions and NOWAIT locks;
 // transient ErrConversationSwitchBusy contention during read-path metadata updates is treated
-// as non-fatal because checkLogicalRead enforces snapshot consistency at the end of the read.
-func observeReadSource(ctx context.Context, st logicalConversationStore, seg conversationlog.Segment, history string) error {
+// as non-fatal because CheckRead enforces snapshot consistency at the end of the read.
+func (c *Component) ObserveReadSource(ctx context.Context, st ports.LogicalConversationStore, seg conversationlog.Segment, history string) error {
 	if history == "" {
-		return logicalRefusal(ctx, "missing_generation")
+		return c.host.Refusal(ctx, "missing_generation")
 	}
 	if seg.SourceHistory == history {
 		return nil
@@ -65,15 +69,15 @@ func observeReadSource(ctx context.Context, st logicalConversationStore, seg con
 	return err
 }
 
-func (s *Service) physicalHistoryCall(ctx context.Context, machine, method string, p any, out any) error {
-	ctx = context.WithValue(ctx, logicalSourceKey{}, true)
+func (c *Component) PhysicalCall(ctx context.Context, machine, method string, p any, out any) error {
+	ctx = context.WithValue(ctx, histguard.LogicalSourceKey{}, true)
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	data, handled, err := s.historyCall(ctx, machine, method, raw)
+	data, handled, err := c.host.HistoryAnswer(ctx, machine, method, raw)
 	if !handled {
-		data, err = s.logicalPhysical(readOnlyPhysical(ctx), machine, method, p)
+		data, err = c.host.ReadPhysical(ctx, machine, method, p)
 	}
 	if err != nil {
 		return err
@@ -81,32 +85,33 @@ func (s *Service) physicalHistoryCall(ctx context.Context, machine, method strin
 	return json.Unmarshal(data, out)
 }
 
-func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, method string, raw json.RawMessage) (json.RawMessage, error) {
+func (s *Component) Call(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, method string, raw json.RawMessage) (json.RawMessage, error) {
 	switch method {
 	case proto.MethodSessionInputPreviews:
-		return s.logicalInputPreviews(ctx, st, c, raw)
+		return s.host.InputPreviews(ctx, st, c, raw)
 	case proto.MethodSessionItemsWindow:
-		return s.logicalItemsWindow(ctx, st, c, raw)
+		return s.host.ItemsWindow(ctx, st, c, raw)
 	}
-	var p historyParams
+	var p durablehistory.Params
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
 	if method == "session.item" || method == "session.image" {
-		return s.logicalFullItem(ctx, c, method, p)
+		return s.FullItem(ctx, c, method, p)
 	}
-	if method == DeviceAssistantHandoff {
+	if method == assistantwire.DeviceAssistantHandoff {
 		p.Turns, p.LazyImages = 6, true
 		if p.SkipBackground {
 			p.Turns = 10 // the page's most: the background rounds left out make room for the owner's
 		}
-		page, err := s.logicalHistoryPage(ctx, st, c, p)
+		page, err := s.Page(ctx, st, c, p)
 		if err != nil {
 			return nil, err
 		}
-		h := mainHandoff{Partial: page.Partial}
-		if hs, ok := s.store().(conversationHistoryStore); ok {
-			segs := historySegments(c, false)
+		partial, summary := page.Partial, ""
+		var recent []prompts.HandoffTurn
+		if hs, ok := s.host.Store().(durablehistory.PageStore); ok {
+			segs := HistorySegments(c, false)
 			for i := len(segs) - 1; i >= 0; i-- {
 				seg := segs[i]
 				source, e := hs.ConversationHistory(ctx, seg.MachineID, seg.SessionID)
@@ -114,7 +119,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 					return nil, e
 				}
 				if source != nil && source.SummaryKnown {
-					h.Summary = source.Summary
+					summary = source.Summary
 					break
 				}
 			}
@@ -126,7 +131,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 				continue
 			}
 			if it.Stored != nil && !it.Stored.Complete {
-				h.Partial = true
+				partial = true
 				continue
 			}
 			if p.SkipBackground && background {
@@ -136,50 +141,47 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 			if text == "" {
 				continue
 			}
-			h.Recent = append(h.Recent, struct {
-				Role string `json:"role"`
-				Text string `json:"text"`
-			}{it.Role, clip(text, 800)})
+			recent = append(recent, prompts.HandoffTurn{Role: it.Role, Text: textfmt.Clip(text, 800)})
 		}
-		return json.Marshal(boundLogicalHandoff(h))
+		return s.host.Handoff(summary, recent, partial)
 	}
 	if p.UserInputs {
 		return s.logicalUserInputs(ctx, st, c, p)
 	}
-	page, err := s.logicalHistoryPage(ctx, st, c, p)
+	page, err := s.Page(ctx, st, c, p)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(page)
 }
 
-func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation, method string, p historyParams) (json.RawMessage, error) {
-	segs := visibleSegments(c)
+func (s *Component) FullItem(ctx context.Context, c *db.LogicalConversation, method string, p durablehistory.Params) (json.RawMessage, error) {
+	segs := VisibleSegments(c)
 	if len(segs) == 0 {
-		return nil, logicalRefusal(ctx, "unavailable")
+		return nil, s.host.Refusal(ctx, "unavailable")
 	}
 	seg, source := segs[0], p.ItemID
 	if id, item, ok := proto.ParseSegmentItemID(p.ItemID); ok {
 		i := slices.IndexFunc(segs, func(candidate conversationlog.Segment) bool { return candidate.Ordinal > 1 && candidate.ID == id })
 		if i < 0 {
-			return nil, logicalRefusal(ctx, "private_segment")
+			return nil, s.host.Refusal(ctx, "private_segment")
 		}
 		seg, source = segs[i], item
 	}
-	st, ok := s.store().(logicalConversationStore)
+	st, ok := s.host.Store().(ports.LogicalConversationStore)
 	if !ok {
-		return nil, logicalRefusal(ctx, "unavailable")
+		return nil, s.host.Refusal(ctx, "unavailable")
 	}
 	segCtx := logicalSegmentContext(ctx, seg, p.Strict)
 	check := func() error {
-		var tail historyPage
-		if err := s.physicalHistoryCall(segCtx, seg.MachineID, DeviceSessionItems, map[string]any{"session_id": seg.SessionID, "limit": 1, "lazy_images": true, "strict_read": p.Strict}, &tail); err != nil {
+		var tail durablehistory.Page
+		if err := s.PhysicalCall(segCtx, seg.MachineID, assistantwire.DeviceSessionItems, map[string]any{"session_id": seg.SessionID, "limit": 1, "lazy_images": true, "strict_read": p.Strict}, &tail); err != nil {
 			return err
 		}
-		if err := observeReadSource(ctx, st, seg, tail.History); err != nil {
+		if err := s.ObserveReadSource(ctx, st, seg, tail.History); err != nil {
 			return err
 		}
-		return s.checkLogicalRead(ctx, st, c)
+		return s.CheckRead(ctx, st, c)
 	}
 	if err := check(); err != nil {
 		return nil, err
@@ -188,7 +190,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	// Fetch the item first even for images: prove it is inside the frozen public
 	// range before fetching or returning its bytes through a scoped logical link.
 	var it proto.Item
-	if err := s.physicalHistoryCall(segCtx, seg.MachineID, "session.item", params, &it); err != nil {
+	if err := s.PhysicalCall(segCtx, seg.MachineID, "session.item", params, &it); err != nil {
 		return nil, err
 	}
 	projected, ok, err := seg.Project(it, c.MachineID, c.SessionID, c.History)
@@ -196,13 +198,13 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 		return nil, err
 	}
 	if !ok || projected.ID != p.ItemID {
-		return nil, logicalRefusal(ctx, "private_segment")
+		return nil, s.host.Refusal(ctx, "private_segment")
 	}
 	projected.RetiredSegment = projected.RetiredSegment || seg.State == "retired"
 	if method == "session.image" {
 		var image proto.Image
 		params["preview"] = p.Preview
-		if err := s.physicalHistoryCall(segCtx, seg.MachineID, method, params, &image); err != nil {
+		if err := s.PhysicalCall(segCtx, seg.MachineID, method, params, &image); err != nil {
 			return nil, err
 		}
 		if err := check(); err != nil {
@@ -216,7 +218,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	return json.Marshal(projected)
 }
 
-func logicalPageLimit(p historyParams) int {
+func logicalPageLimit(p durablehistory.Params) int {
 	return histguard.LogicalPageLimit(p.Through != nil, p.After != nil, p.Turns, p.Limit)
 }
 
@@ -232,9 +234,9 @@ func mergeLogicalSpan(coverage []conversationlog.Range, end int, seg conversatio
 
 // Physical line intervals, not normalized-item counts, compose the public cursor.
 // A second read of the root detects activation or source rewrites during a page.
-func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (historyPage, error) {
-	page := historyPage{History: c.History, Items: []proto.Item{}, ClearFloorSeq: c.ClearFloorSeq}
-	segs := historySegments(c, p.IncludeBeforeClear)
+func (s *Component) Page(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params) (durablehistory.Page, error) {
+	page := durablehistory.Page{History: c.History, Items: []proto.Item{}, ClearFloorSeq: c.ClearFloorSeq}
+	segs := HistorySegments(c, p.IncludeBeforeClear)
 	floor := 0
 	if c.ClearFloorSeq != nil && !p.IncludeBeforeClear {
 		floor = *c.ClearFloorSeq
@@ -319,9 +321,9 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 			reqBefore, _ := params["before_seq"].(int)
 			segMeta := &historyPageMeta{}
 			innerCtx := withHistoryPageMeta(segCtx, segMeta)
-			var source historyPage
-			if err := s.physicalHistoryCall(innerCtx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
-				if isMissingTranscriptErr(err) && s.isUnwrittenSegmentReadable(ctx, c, seg) {
+			var source durablehistory.Page
+			if err := s.PhysicalCall(innerCtx, seg.MachineID, assistantwire.DeviceSessionItems, params, &source); err != nil {
+				if s.host.MissingTranscript(err) && s.host.UnwrittenSegmentReadable(ctx, c, seg) {
 					var spanErr error
 					coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
 					if spanErr != nil {
@@ -338,12 +340,12 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 				through := from + min(*seg.FrozenEnd-from, 2*proto.MaxWindowRadius)
 				scoped := proto.ItemsWindowRequest{SessionID: proto.NavigationSessionID(seg.SessionID), FromSeq: from, ThroughSeq: through, BeforeSeq: *seg.FrozenEnd + 1}
 				var window proto.ItemsWindow
-				if err := s.physicalHistoryCall(innerCtx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &window); err == nil && window.Matches(scoped) {
-					source = historyPage{Items: window.Items, History: window.History, FromSeq: &window.FromSeq, ToSeq: &window.ToSeq, MoreAfter: window.MoreAfter}
+				if err := s.PhysicalCall(innerCtx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &window); err == nil && window.Matches(scoped) {
+					source = durablehistory.Page{Items: window.Items, History: window.History, FromSeq: &window.FromSeq, ToSeq: &window.ToSeq, MoreAfter: window.MoreAfter}
 				}
 			}
 			if source.History == "" {
-				if len(source.Items) == 0 && intValue(source.ToSeq) == 0 && s.isUnwrittenSegmentReadable(ctx, c, seg) {
+				if len(source.Items) == 0 && intValue(source.ToSeq) == 0 && s.host.UnwrittenSegmentReadable(ctx, c, seg) {
 					var spanErr error
 					coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
 					if spanErr != nil {
@@ -351,15 +353,15 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 					}
 					break
 				}
-				return page, logicalRefusal(ctx, "missing_generation")
+				return page, s.host.Refusal(ctx, "missing_generation")
 			}
 			if source.Partial {
 				// Never let a degraded durable fallback overwrite a segment's observed source
 				// generation or project items from a mismatched/stale generation.
 				if seg.SourceHistory != "" && source.History != seg.SourceHistory {
-					return page, logicalRefusal(ctx, "unavailable")
+					return page, s.host.Refusal(ctx, "unavailable")
 				}
-			} else if err := observeReadSource(ctx, st, seg, source.History); err != nil {
+			} else if err := s.ObserveReadSource(ctx, st, seg, source.History); err != nil {
 				return page, err
 			}
 			strictQueried++
@@ -531,15 +533,15 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		page.More = page.MoreAfter
 		page.MoreAfter = false
 	}
-	page.Items = finalizeHistoryItems(page.Items, p)
-	if err := s.checkLogicalRead(ctx, st, c); err != nil {
+	page.Items = durablehistory.FinalizeItems(page.Items, p)
+	if err := s.CheckRead(ctx, st, c); err != nil {
 		return page, err
 	}
 	histguard.RecordPageMeta(ctx, coveragePartial || page.Fallback, payloadIncomplete)
 	return page, nil
 }
 
-func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation) error {
+func (s *Component) CheckRead(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation) error {
 	latest, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 	if err != nil {
 		return err
@@ -549,19 +551,19 @@ func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationSt
 	}
 	// Preparing a switch freezes the active source before activation moves epoch or history.
 	if latest.Epoch != c.Epoch || latest.History != c.History ||
-		!slices.EqualFunc(visibleSegments(c), visibleSegments(latest), func(a, b conversationlog.Segment) bool {
+		!slices.EqualFunc(VisibleSegments(c), VisibleSegments(latest), func(a, b conversationlog.Segment) bool {
 			return a.ID == b.ID && a.Offset == b.Offset && (a.FrozenEnd == nil) == (b.FrozenEnd == nil) &&
 				intValue(a.FrozenEnd) == intValue(b.FrozenEnd)
 		}) {
-		s.logicalChanged()
+		s.host.LogicalChanged()
 		return db.ErrConversationHistoryChanged
 	}
 	return nil
 }
 
-func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (json.RawMessage, error) {
+func (s *Component) logicalUserInputs(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params) (json.RawMessage, error) {
 	out := proto.UserInputIndex{History: c.History, Inputs: []proto.UserInputPosition{}, ClearFloorSeq: c.ClearFloorSeq}
-	for _, seg := range historySegments(c, p.IncludeBeforeClear) {
+	for _, seg := range HistorySegments(c, p.IncludeBeforeClear) {
 		if seg.FrozenEnd != nil && *seg.FrozenEnd == 0 {
 			continue
 		}
@@ -584,11 +586,11 @@ func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationS
 		}
 		segCtx := ctx
 		if seg.FrozenEnd != nil {
-			segCtx = withoutLiveHistoryRead(ctx)
+			segCtx = histguard.WithoutLiveRead(ctx)
 		}
 		var source proto.UserInputIndex
-		if err := s.physicalHistoryCall(segCtx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
-			if isMissingTranscriptErr(err) && s.isUnwrittenSegmentReadable(ctx, c, seg) {
+		if err := s.PhysicalCall(segCtx, seg.MachineID, assistantwire.DeviceSessionItems, params, &source); err != nil {
+			if s.host.MissingTranscript(err) && s.host.UnwrittenSegmentReadable(ctx, c, seg) {
 				continue
 			}
 			return nil, err
@@ -597,7 +599,7 @@ func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationS
 			return nil, errors.New("incomplete source input positions")
 		}
 		if source.History != "" {
-			if err := observeReadSource(ctx, st, seg, source.History); err != nil {
+			if err := s.ObserveReadSource(ctx, st, seg, source.History); err != nil {
 				return nil, err
 			}
 		}
@@ -617,9 +619,24 @@ func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationS
 			out.Inputs = append(out.Inputs, it)
 		}
 	}
-	if err := s.checkLogicalRead(ctx, st, c); err != nil {
+	if err := s.CheckRead(ctx, st, c); err != nil {
 		return nil, err
 	}
 	out.Total = len(out.Inputs)
 	return json.Marshal(out)
+}
+
+// Execution controls may only refer to the active physical source. A retired
+// reference must never select an unrelated same-ID item in the new engine.
+func ActiveItemID(active conversationlog.Segment, ref string) (string, error) {
+	if id, source, ok := proto.ParseSegmentItemID(ref); ok {
+		if active.Ordinal > 1 && active.ID == id {
+			return source, nil
+		}
+		return "", db.ErrConversationEpoch
+	}
+	if active.Ordinal == 1 {
+		return ref, nil
+	}
+	return "", db.ErrConversationEpoch
 }

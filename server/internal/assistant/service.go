@@ -167,7 +167,7 @@ type Service struct {
 	a2aInTurn          inturn.Book[inTurnNote] // reports and chain cards for a conversation's next tool call (a2a_inturn.go)
 	history            durableHistoryRef       // durable conversation history, made on first use (durablehistory_wire.go)
 	notifs             notificationBook
-	branches           branchBook
+	branches           logicalHistoryRef // logical history and branches, made on first use (logicalhistory_wire.go)
 	// agentDirs keeps each computer's hidden Agent folders (hidden_agent_dirs.go); nil: none.
 	agentDirs AgentDirs
 	// projectReview relays owner input and task events to the configured review session (project_review.go); nil: off.
@@ -638,7 +638,7 @@ func New(o Options) *Service {
 	s.topics().Routes()
 	s.conversationDeleteRoutes()
 	s.logicalSwitchRoutes()
-	s.conversationBranchRoutes()
+	s.logicalHistory().Routes()
 	s.conversationSwitchRoutes()
 	s.machineHandoffRoutes()
 	s.models().ModelPickRoutes()

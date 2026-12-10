@@ -63,7 +63,7 @@ func TestLogicalHistoryAfterSeqWithTurnsPreservesCursorAcrossNonItemRecords(t *t
 		})
 
 		after := 10
-		page, err := s.logicalHistoryPage(ctx, d, c, historyParams{After: &after, Turns: 2, LazyImages: true})
+		page, err := s.logicalHistory().Page(ctx, d, c, historyParams{After: &after, Turns: 2, LazyImages: true})
 		if err != nil {
 			t.Fatalf("forward catch-up failed: %v", err)
 		}
@@ -78,14 +78,14 @@ func TestLogicalHistoryAfterSeqWithTurnsPreservesCursorAcrossNonItemRecords(t *t
 		}
 
 		// Non-strict newest pages omit from_seq while preserving has_more=true; strict reads retain from_seq=16.
-		back, err := s.logicalHistoryPage(ctx, d, c, historyParams{Turns: 2, LazyImages: true})
+		back, err := s.logicalHistory().Page(ctx, d, c, historyParams{Turns: 2, LazyImages: true})
 		if err != nil {
 			t.Fatalf("backward turns page failed: %v", err)
 		}
 		if back.FromSeq != nil || back.ToSeq == nil || *back.ToSeq != 18 || back.HasMore == nil || !*back.HasMore || back.Partial {
 			t.Fatalf("backward turns page should omit from_seq and report has_more=true: %+v", back)
 		}
-		strictBack, err := s.logicalHistoryPage(ctx, d, c, historyParams{Turns: 2, LazyImages: true, Strict: true})
+		strictBack, err := s.logicalHistory().Page(ctx, d, c, historyParams{Turns: 2, LazyImages: true, Strict: true})
 		if err != nil {
 			t.Fatalf("strict backward turns page failed: %v", err)
 		}
@@ -120,7 +120,7 @@ func TestLogicalHistoryAfterSeqWithTurnsPreservesCursorAcrossNonItemRecords(t *t
 		c := activatePair(t, d)
 		// seq 2 is a non-item line in segment 1; after_seq=1 + turns=2 must keep from_seq=1 and include segment 2.
 		after := 1
-		page, err := s.logicalHistoryPage(ctx, d, c, historyParams{After: &after, Turns: 2, LazyImages: true})
+		page, err := s.logicalHistory().Page(ctx, d, c, historyParams{After: &after, Turns: 2, LazyImages: true})
 		if err != nil {
 			t.Fatalf("multi-segment forward catch-up failed: %v", err)
 		}

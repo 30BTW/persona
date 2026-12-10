@@ -136,5 +136,5 @@ func (s *Service) shownFeed(ctx context.Context, conversation string, items []Fe
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)
-	return s.filterArchivedFeed(ctx, conversation, items)
+	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
 }

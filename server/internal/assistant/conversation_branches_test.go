@@ -653,13 +653,13 @@ func TestConversationBranchesSuppressInterruptOnlyVersions(t *testing.T) {
 		{RootUUID: "interrupted-partial", AnchorUUID: "anchor", SupersededUUID: "current", Preview: "Other prompt", ItemCount: 3},
 		{RootUUID: "empty-manual", AnchorUUID: "anchor", SupersededUUID: "current", Manual: true},
 	}
-	if _, err := s.createPendingBranch(ctx, db.ConversationBranchSnapshot{
+	if _, err := s.logicalHistory().SnapshotBranch(ctx, db.ConversationBranchSnapshot{
 		ID: "br_empty", GroupID: "bg_edit", MachineID: "server", SessionID: "agent-1",
 		AnchorItemID: "anchor#0", ReplacedItemID: "empty#0", Kind: proto.BranchKindRewind,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.commitBranch(ctx, "br_empty"); err != nil {
+	if _, err := s.logicalHistory().CommitPendingBranch(ctx, "br_empty"); err != nil {
 		t.Fatal(err)
 	}
 	params := json.RawMessage(`{"session_id":"agent-1","limit":80}`)
@@ -667,13 +667,13 @@ func TestConversationBranchesSuppressInterruptOnlyVersions(t *testing.T) {
 		{"id":"anchor#0","seq":1,"role":"assistant","kind":"text","text":"Previous reply"},
 		{"id":"current#0","seq":8,"role":"user","kind":"text","text":"Current prompt"}
 	]}`)
-	if got := s.overlayConversationBranches(ctx, "server", params, page); !bytes.Equal(got, page) {
+	if got := s.logicalHistory().OverlayBranches(ctx, "server", params, page); !bytes.Equal(got, page) {
 		t.Fatalf("interrupt-only branches changed the page: %s", got)
 	}
 	node.nodeBranches["agent-1"] = append(node.nodeBranches["agent-1"], proto.BranchPoint{
 		RootUUID: "edited", AnchorUUID: "anchor", SupersededUUID: "current", Preview: "Original prompt", ItemCount: 1, Manual: true,
 	})
-	got := s.overlayConversationBranches(ctx, "server", params, page)
+	got := s.logicalHistory().OverlayBranches(ctx, "server", params, page)
 	var projected historyPage
 	if err := json.Unmarshal(got, &projected); err != nil {
 		t.Fatal(err)
@@ -805,15 +805,15 @@ func TestConversationBranchesOperationalKillSwitch(t *testing.T) {
 
 	// Turn off Assistant rewind on Service.
 	f.setHello(func(h *Hello) { h.Assistant.AssistantRewindOff = hOff.Assistant.AssistantRewindOff })
-	if s.assistantRewindEnabled(ctx) {
+	if s.logicalHistory().RewindOn(ctx) {
 		t.Fatal("expected assistantRewindEnabled=false")
 	}
 
 	// Assistant row capabilities are stripped; Agent row capabilities are untouched.
 	asstRow := proto.Session{Assistant: true, Capabilities: &proto.SessionCapabilities{Rewind: proto.Bool(true), EditInPlace: true}}
 	agentRow := proto.Session{Assistant: false, Capabilities: &proto.SessionCapabilities{Rewind: proto.Bool(true), EditInPlace: true}}
-	s.applyAssistantRewindSwitch(ctx, &asstRow)
-	s.applyAssistantRewindSwitch(ctx, &agentRow)
+	s.logicalHistory().ApplyRewindSwitch(ctx, &asstRow)
+	s.logicalHistory().ApplyRewindSwitch(ctx, &agentRow)
 	if asstRow.Capabilities.Rewind == nil || *asstRow.Capabilities.Rewind || asstRow.Capabilities.EditInPlace {
 		t.Fatalf("expected Assistant rewind capabilities stripped when disabled, got %+v", asstRow.Capabilities)
 	}
@@ -1381,7 +1381,7 @@ func TestOfflineAssistantConversationsStateProjectionRewindAndEdit(t *testing.T)
 		}); err != nil {
 			t.Fatalf("%s: follow-up edit send while offline failed: %v", c.id, err)
 		}
-		if got := s.peekEditGroup("server", c.id); got != rew.BranchGroupID {
+		if got := s.logicalHistory().PendingEditGroup("server", c.id); got != rew.BranchGroupID {
 			t.Fatalf("%s: expected pending edit_group_id %q recorded for resend, got %q", c.id, rew.BranchGroupID, got)
 		}
 	}

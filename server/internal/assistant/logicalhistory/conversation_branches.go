@@ -1,4 +1,4 @@
-package assistant
+package logicalhistory
 
 import (
 	"cmp"
@@ -14,11 +14,15 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -31,7 +35,9 @@ const (
 	maxBranchPreviewRunes   = 160
 )
 
-type branchRewindInnerKey struct{}
+// RewindInnerKey marks the context of a rewind that Rewind already handles, so the root's device-call path sends it on
+// to the node instead of routing it back here.
+type RewindInnerKey struct{}
 type branchSnapshotReadKey struct{}
 
 // conversationBranchStore is the Postgres persistence surface implemented by *db.DB.
@@ -111,14 +117,14 @@ type branchItemsPageParams struct {
 // assistantRewindEnabled reports whether Assistant conversation rewind and in-place editing is active.
 // Defaults to true; operators may turn it off via manager.json ("assistant.assistant_rewind_enabled": false)
 // without affecting read-only viewing of already saved historical branches (#18238).
-func (s *Service) assistantRewindEnabled(ctx context.Context) bool {
-	return !s.hello(ctx).Assistant.AssistantRewindOff
+func (c *Component) assistantRewindEnabled(ctx context.Context) bool {
+	return !c.host.Hello(ctx).Assistant.AssistantRewindOff
 }
 
-// applyAssistantRewindSwitch clears rewind/edit capabilities on Assistant session rows when the
+// ApplyRewindSwitch clears rewind/edit capabilities on Assistant session rows when the
 // operational kill switch is turned off. Agent rows are unaffected.
-func (s *Service) applyAssistantRewindSwitch(ctx context.Context, row *proto.Session) {
-	if row == nil || !row.Assistant || s.assistantRewindEnabled(ctx) {
+func (c *Component) ApplyRewindSwitch(ctx context.Context, row *proto.Session) {
+	if row == nil || !row.Assistant || c.assistantRewindEnabled(ctx) {
 		return
 	}
 	if row.Capabilities != nil {
@@ -130,34 +136,33 @@ func (s *Service) applyAssistantRewindSwitch(ctx context.Context, row *proto.Ses
 	}
 }
 
-func (s *Service) isRewindAssistantConversation(ctx context.Context, machine, sid string) bool {
+func (s *Component) isRewindAssistantConversation(ctx context.Context, machine, sid string) bool {
 	if sid == "" {
 		return false
 	}
-	if c, ok := s.historySession(ctx, machine, sid); ok {
+	if c, ok := s.host.ListedSession(ctx, machine, sid); ok {
 		return c.Assistant
 	}
-	cfg := s.settings(ctx)
-	if sid == cfg.Main && (machine == "" || machine == cfg.mainRouteMachine()) {
+	if s.host.IsMain(ctx, machine, sid) {
 		return true
 	}
-	if s.supervises(ctx, sid) {
+	if s.host.Supervises(ctx, sid) {
 		return true
 	}
-	if st, ok := s.store().(logicalConversationStore); ok {
-		if c, err := s.physicalLogicalConversation(ctx, st, machine, sid); err == nil && c != nil {
+	if st, ok := s.host.Store().(ports.LogicalConversationStore); ok {
+		if c, err := s.host.LogicalConversation(ctx, st, machine, sid); err == nil && c != nil {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) noteSendEditGroup(machine string, raw json.RawMessage) {
+func (c *Component) NoteSendEditGroup(machine string, raw json.RawMessage) {
 	var p sendEditGroupParams
 	if json.Unmarshal(raw, &p) != nil || p.SessionID == "" || p.EditGroupID == "" {
 		return
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.pendingEdit == nil {
@@ -169,8 +174,8 @@ func (s *Service) noteSendEditGroup(machine string, raw json.RawMessage) {
 	}
 }
 
-func (s *Service) peekEditGroup(machine, sid string) proto.BranchGroupID {
-	b := &s.branches
+func (c *Component) peekEditGroup(machine, sid string) proto.BranchGroupID {
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	entry, ok := b.pendingEdit[[2]string{machine, sid}]
@@ -184,8 +189,8 @@ func (s *Service) peekEditGroup(machine, sid string) proto.BranchGroupID {
 	return entry.groupID
 }
 
-func (s *Service) clearEditGroup(machine, sid string, groupID proto.BranchGroupID) {
-	b := &s.branches
+func (c *Component) clearEditGroup(machine, sid string, groupID proto.BranchGroupID) {
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	key := [2]string{machine, sid}
@@ -194,19 +199,14 @@ func (s *Service) clearEditGroup(machine, sid string, groupID proto.BranchGroupI
 	}
 }
 
-func (s *Service) markHistoryDirtyForRewind(machine, sid string) {
-	s.historyChanged(machine, sid)
-	s.historyWake()
-}
-
-// handleSessionRewind intercepts session.rewind for both Assistant conversations and Agent sessions:
+// Rewind intercepts session.rewind for both Assistant conversations and Agent sessions:
 // enforces the operational kill switch on Assistant conversations, snapshots [target .. tail] into
 // conversation_branches as pending BEFORE forwarding to the node, commits on success (or discards
 // pending on failure), supersedes cached assistant.quotes, and attaches branch_id/branch_group_id.
-func (s *Service) handleSessionRewind(ctx context.Context, machine string, call devicewire.NodeCall) (json.RawMessage, error) {
+func (s *Component) Rewind(ctx context.Context, machine string, call devicewire.NodeCall) (json.RawMessage, error) {
 	var req rewindCallParams
 	if err := json.Unmarshal(call.Params, &req); err != nil || req.SessionID == "" {
-		return nil, &rpc.Error{Code: CodeBadRequest, Message: "session_id is required"}
+		return nil, &rpc.Error{Code: assistantwire.CodeBadRequest, Message: "session_id is required"}
 	}
 	sid := string(req.SessionID)
 	isAssistant := s.isRewindAssistantConversation(ctx, machine, sid)
@@ -215,8 +215,8 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 	}
 
 	var logicalConv *db.LogicalConversation
-	if st, ok := s.store().(logicalConversationStore); ok {
-		c, err := s.physicalLogicalConversation(ctx, st, machine, sid)
+	if st, ok := s.host.Store().(ports.LogicalConversationStore); ok {
+		c, err := s.host.LogicalConversation(ctx, st, machine, sid)
 		if err != nil {
 			return nil, err
 		}
@@ -225,12 +225,12 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 				return nil, db.ErrConversationDeleted
 			}
 			if c.MachineID != machine || c.SessionID != sid {
-				return nil, logicalRefusal(ctx, "private_segment")
+				return nil, s.host.Refusal(ctx, "private_segment")
 			}
 			if c.Switch != nil && c.Switch.Phase != "active" {
 				return nil, &rpc.Error{Code: "rewind_busy", Message: "Wait for the conversation switch to finish before rewinding."}
 			}
-			if sw, ok := s.store().(logicalSwitchStore); ok {
+			if sw, ok := s.host.Store().(ports.LogicalSwitchStore); ok {
 				if pending, err := sw.ConversationInputPending(ctx, machine, sid); err != nil {
 					return nil, err
 				} else if pending {
@@ -242,7 +242,7 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 				return nil, &rpc.Error{Code: "rewind_unsupported", Message: "No active segment."}
 			}
 			if req.TargetItemID != "" {
-				if _, err := activeLogicalItemID(active, string(req.TargetItemID)); err != nil {
+				if _, err := ActiveItemID(active, string(req.TargetItemID)); err != nil {
 					return nil, &rpc.Error{Code: proto.CodeRewindRetiredSegment, Message: "Messages from before switching engines or computers cannot be rewound."}
 				}
 			}
@@ -311,8 +311,8 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 		}
 	}
 
-	// Dispatch the actual rewind to the node (through logicalCall for logical conversations).
-	innerCtx := context.WithValue(ctx, branchRewindInnerKey{}, true)
+	// Dispatch the actual rewind to the node (through the Host's LogicalRewind for logical conversations).
+	innerCtx := context.WithValue(ctx, RewindInnerKey{}, true)
 	out, err := s.dispatchSessionRewind(innerCtx, machine, call, logicalConv)
 	if err != nil {
 		if pendingBranchID != "" {
@@ -323,15 +323,15 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 
 	if pendingBranchID != "" {
 		if _, commitErr := s.commitBranch(context.WithoutCancel(ctx), pendingBranchID); commitErr != nil {
-			s.logf("commit conversation branch %s: %v", pendingBranchID, commitErr)
+			s.host.Logf("commit conversation branch %s: %v", pendingBranchID, commitErr)
 		} else {
-			s.supersedeQuotes(context.WithoutCancel(ctx), sid, truncatedIDs)
+			s.host.SupersedeQuotes(context.WithoutCancel(ctx), sid, truncatedIDs)
 		}
 	}
-	s.markHistoryDirtyForRewind(machine, sid)
+	s.host.HistoryRewound(machine, sid)
 	if logicalConv != nil {
 		if active, ok := logicalConv.Active(); ok {
-			s.markHistoryDirtyForRewind(active.MachineID, active.SessionID)
+			s.host.HistoryRewound(active.MachineID, active.SessionID)
 		}
 	}
 
@@ -341,16 +341,16 @@ func (s *Service) handleSessionRewind(ctx context.Context, machine string, call 
 	return out, nil
 }
 
-func (s *Service) dispatchSessionRewind(ctx context.Context, machine string, call devicewire.NodeCall, logicalConv *db.LogicalConversation) (json.RawMessage, error) {
+func (c *Component) dispatchSessionRewind(ctx context.Context, machine string, call devicewire.NodeCall, logicalConv *db.LogicalConversation) (json.RawMessage, error) {
 	if logicalConv != nil {
-		out, handled, err := s.logicalCall(context.WithValue(ctx, logicalTransportKey{}, call), machine, call.Method, call.Params)
+		out, handled, err := c.host.LogicalRewind(ctx, machine, call)
 		if handled {
 			return out, err
 		}
 	}
-	d := s.physicalDevices()
+	d := c.host.PhysicalDevices()
 	if d == nil {
-		return s.hub.DeviceCall(ctx, DeviceCall{Device: machine, Method: call.Method, Params: call.Params})
+		return c.host.Hub().DeviceCall(ctx, assistantwire.DeviceCall{Device: machine, Method: call.Method, Params: call.Params})
 	}
 	rawReq, err := json.Marshal(call)
 	if err != nil {
@@ -389,8 +389,8 @@ func attachBranchReplyFields(raw json.RawMessage, branchID proto.BranchID, group
 	return merged
 }
 
-func (s *Service) readRewindSnapshotItems(ctx context.Context, machine, sid string, logicalConv *db.LogicalConversation, req rewindCallParams) ([]proto.Item, string, bool) {
-	snapCtx := withLiveHistoryRead(context.WithValue(ctx, branchSnapshotReadKey{}, true))
+func (c *Component) readRewindSnapshotItems(ctx context.Context, machine, sid string, logicalConv *db.LogicalConversation, req rewindCallParams) ([]proto.Item, string, bool) {
+	snapCtx := histguard.WithLiveRead(context.WithValue(ctx, branchSnapshotReadKey{}, true))
 	var combined []proto.Item
 	var history string
 	var beforeSeq *int
@@ -410,20 +410,20 @@ func (s *Service) readRewindSnapshotItems(ctx context.Context, machine, sid stri
 		}
 		var pageData json.RawMessage
 		if logicalConv != nil {
-			st, ok := s.store().(logicalConversationStore)
+			st, ok := c.host.Store().(ports.LogicalConversationStore)
 			if !ok {
 				return nil, "", false
 			}
-			pageData, err = s.logicalHistoryCall(snapCtx, st, logicalConv, DeviceSessionItems, rawParams)
-		} else if d := s.physicalDevices(); d != nil {
-			pageData, err = d.CallNode(snapCtx, machine, DeviceSessionItems, rawParams)
+			pageData, err = c.Call(snapCtx, st, logicalConv, assistantwire.DeviceSessionItems, rawParams)
+		} else if d := c.host.PhysicalDevices(); d != nil {
+			pageData, err = d.CallNode(snapCtx, machine, assistantwire.DeviceSessionItems, rawParams)
 		} else {
-			pageData, err = s.hub.DeviceCall(snapCtx, DeviceCall{Device: machine, Method: DeviceSessionItems, Params: rawParams})
+			pageData, err = c.host.Hub().DeviceCall(snapCtx, assistantwire.DeviceCall{Device: machine, Method: assistantwire.DeviceSessionItems, Params: rawParams})
 		}
 		if err != nil {
 			return nil, "", false
 		}
-		var page historyPage
+		var page durablehistory.Page
 		if json.Unmarshal(pageData, &page) != nil {
 			return nil, "", false
 		}
@@ -496,12 +496,12 @@ func locateRewindTargetIndex(items []proto.Item, req rewindCallParams) int {
 	return -1
 }
 
-func (s *Service) collectSupersededFeedIDs(ctx context.Context, conversation string, targetTS time.Time, firstMessage bool) []proto.FeedID {
-	raw, err := s.rawFeed(ctx, conversation, time.Time{})
+func (c *Component) collectSupersededFeedIDs(ctx context.Context, conversation string, targetTS time.Time, firstMessage bool) []proto.FeedID {
+	raw, err := c.host.RawFeed(ctx, conversation, time.Time{})
 	if err != nil || len(raw) == 0 {
 		return nil
 	}
-	archived, _ := s.archivedFeedIDs(ctx, conversation)
+	archived, _ := c.archivedFeedIDs(ctx, conversation)
 	var ids []proto.FeedID
 	for _, it := range raw {
 		if it.ID == "" || archived[proto.FeedID(it.ID)] {
@@ -518,8 +518,8 @@ func (s *Service) collectSupersededFeedIDs(ctx context.Context, conversation str
 	return ids
 }
 
-func (s *Service) chooseBranchGroupID(ctx context.Context, machine, sid string, anchorID, targetID proto.ItemID) proto.BranchGroupID {
-	committed, err := s.listCommittedBranches(ctx, machine, sid)
+func (c *Component) chooseBranchGroupID(ctx context.Context, machine, sid string, anchorID, targetID proto.ItemID) proto.BranchGroupID {
+	committed, err := c.listCommittedBranches(ctx, machine, sid)
 	if err == nil {
 		// Multi-edit chain: target was itself the replacement of an existing group.
 		for i := len(committed) - 1; i >= 0; i-- {
@@ -537,13 +537,13 @@ func (s *Service) chooseBranchGroupID(ctx context.Context, machine, sid string, 
 	return proto.BranchGroupID("bg_" + randomHex(6))
 }
 
-// overlayConversationBranches attaches lightweight branch_group metadata to edited active user Items
+// OverlayBranches attaches lightweight branch_group metadata to edited active user Items
 // and tail_branches for detached pure rewinds on session.items responses (#18238).
-func (s *Service) overlayConversationBranches(ctx context.Context, machine string, reqRaw, respRaw json.RawMessage) json.RawMessage {
-	if ctx.Value(branchSnapshotReadKey{}) != nil || ctx.Value(logicalSourceKey{}) != nil || ctx.Value(historySourceKey{}) != nil {
+func (c *Component) OverlayBranches(ctx context.Context, machine string, reqRaw, respRaw json.RawMessage) json.RawMessage {
+	if ctx.Value(branchSnapshotReadKey{}) != nil || ctx.Value(histguard.LogicalSourceKey{}) != nil || ctx.Value(histguard.SourceKey{}) != nil {
 		return respRaw
 	}
-	var hp historyParams
+	var hp durablehistory.Params
 	if json.Unmarshal(reqRaw, &hp) != nil || hp.SessionID == "" || hp.UserInputs || hp.Strict {
 		return respRaw
 	}
@@ -555,16 +555,16 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 	if rawH, ok := doc["history"]; ok {
 		_ = json.Unmarshal(rawH, &history)
 	}
-	hubBranches, err := s.listCommittedBranches(ctx, machine, hp.SessionID)
+	hubBranches, err := c.listCommittedBranches(ctx, machine, hp.SessionID)
 	if err != nil {
-		s.logf("list conversation branches %s/%s: %v", machine, short(hp.SessionID), err)
+		c.host.Logf("list conversation branches %s/%s: %v", machine, textfmt.Short(hp.SessionID), err)
 		hubBranches = nil
 	}
 	wantNodeBranches := len(hubBranches) > 0 || hasRewindHistorySuffix(history)
 	var nodePoints []proto.BranchPoint
 	var logicalSegID string
 	if wantNodeBranches {
-		nodePoints, logicalSegID = s.fetchNodeBranchPoints(ctx, machine, hp.SessionID)
+		nodePoints, logicalSegID = c.fetchNodeBranchPoints(ctx, machine, hp.SessionID)
 	}
 	if len(hubBranches) == 0 && len(nodePoints) == 0 {
 		return respRaw
@@ -584,7 +584,7 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 
 	// Auto-bind unbound committed Hub branches when their replacement user item is now active.
 	if isLatestPage && len(hubBranches) > 0 {
-		preferredGroup := s.peekEditGroup(machine, hp.SessionID)
+		preferredGroup := c.peekEditGroup(machine, hp.SessionID)
 		bindOrder := make([]int, 0, len(hubBranches))
 		for i, b := range hubBranches {
 			if b.ItemCount > 0 && b.SupersededByItemID == "" && b.GroupID == preferredGroup {
@@ -604,10 +604,10 @@ func (s *Service) overlayConversationBranches(ctx context.Context, machine strin
 				continue
 			}
 			if repl := findReplacementUserItem(items, b.AnchorItemID, b.ReplacedItemID); repl != "" {
-				if _, bindErr := s.bindBranchReplacement(ctx, machine, hp.SessionID, b.GroupID, repl); bindErr == nil {
+				if _, bindErr := c.bindBranchReplacement(ctx, machine, hp.SessionID, b.GroupID, repl); bindErr == nil {
 					hubBranches[idx].SupersededByItemID = repl
 					boundGroups[b.GroupID] = repl
-					s.clearEditGroup(machine, hp.SessionID, b.GroupID)
+					c.clearEditGroup(machine, hp.SessionID, b.GroupID)
 				}
 			}
 		}
@@ -1069,13 +1069,13 @@ func hasRewindHistorySuffix(history string) bool {
 	return true
 }
 
-func (s *Service) fetchNodeBranchPoints(ctx context.Context, machine, sid string) ([]proto.BranchPoint, string) {
+func (s *Component) fetchNodeBranchPoints(ctx context.Context, machine, sid string) ([]proto.BranchPoint, string) {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	targetMachine, targetSID := machine, sid
 	var logicalSegID string
-	if st, ok := s.store().(logicalConversationStore); ok {
-		if c, err := s.physicalLogicalConversation(cctx, st, machine, sid); err == nil && c != nil {
+	if st, ok := s.host.Store().(ports.LogicalConversationStore); ok {
+		if c, err := s.host.LogicalConversation(cctx, st, machine, sid); err == nil && c != nil {
 			active, ok := c.Active()
 			if !ok {
 				return nil, ""
@@ -1092,11 +1092,11 @@ func (s *Service) fetchNodeBranchPoints(ctx context.Context, machine, sid string
 	}
 	var raw json.RawMessage
 	if logicalSegID != "" || targetMachine != machine || targetSID != sid {
-		raw, err = s.logicalPhysical(readOnlyPhysical(cctx), targetMachine, assistantwire.DeviceSessionBranches, json.RawMessage(params))
-	} else if d := s.physicalDevices(); d != nil {
+		raw, err = s.host.ReadPhysical(cctx, targetMachine, assistantwire.DeviceSessionBranches, json.RawMessage(params))
+	} else if d := s.host.PhysicalDevices(); d != nil {
 		raw, err = d.CallNode(cctx, targetMachine, assistantwire.DeviceSessionBranches, params)
-	} else if s.hub != nil {
-		raw, err = s.hub.DeviceCall(cctx, DeviceCall{Device: targetMachine, Method: assistantwire.DeviceSessionBranches, Params: params})
+	} else if s.host.Hub() != nil {
+		raw, err = s.host.Hub().DeviceCall(cctx, assistantwire.DeviceCall{Device: targetMachine, Method: assistantwire.DeviceSessionBranches, Params: params})
 	}
 	if err != nil || len(raw) == 0 {
 		return nil, logicalSegID
@@ -1119,9 +1119,9 @@ func (s *Service) fetchNodeBranchPoints(ctx context.Context, machine, sid string
 	return res.Branches, logicalSegID
 }
 
-// fallbackArchivedBranchItem serves session.item from conversation_branch_items when the requested item
+// ArchivedItem serves session.item from conversation_branch_items when the requested item
 // was truncated off the active branch, attaching branch_ref so clients can jump to the historical branch.
-func (s *Service) fallbackArchivedBranchItem(ctx context.Context, machine string, raw json.RawMessage, origErr error) (json.RawMessage, bool) {
+func (c *Component) ArchivedItem(ctx context.Context, machine string, raw json.RawMessage, origErr error) (json.RawMessage, bool) {
 	if errors.Is(origErr, db.ErrConversationDeleted) {
 		return nil, false
 	}
@@ -1130,10 +1130,10 @@ func (s *Service) fallbackArchivedBranchItem(ctx context.Context, machine string
 		return nil, false
 	}
 	sid := string(p.SessionID)
-	if s.conversationAvailable(ctx, machine, sid) != nil {
+	if c.host.ConversationAvailable(ctx, machine, sid) != nil {
 		return nil, false
 	}
-	found, err := s.findArchivedBranchItem(ctx, machine, sid, p.ItemID)
+	found, err := c.findArchivedBranchItem(ctx, machine, sid, p.ItemID)
 	if err != nil || found == nil {
 		return nil, false
 	}
@@ -1147,17 +1147,17 @@ func (s *Service) fallbackArchivedBranchItem(ctx context.Context, machine string
 	return out, true
 }
 
-// filterArchivedFeed removes assistant_feed cards attributed to committed historical branches from the
+// FilterArchivedFeed removes assistant_feed cards attributed to committed historical branches from the
 // active conversation feed so they appear only when viewing the corresponding historical branch (#18238).
-func (s *Service) filterArchivedFeed(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
+func (c *Component) FilterArchivedFeed(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem {
 	if len(items) == 0 || conversation == "" {
 		return items
 	}
-	archived, err := s.archivedFeedIDs(ctx, conversation)
+	archived, err := c.archivedFeedIDs(ctx, conversation)
 	if err != nil || len(archived) == 0 {
 		return items
 	}
-	out := make([]FeedItem, 0, len(items))
+	out := make([]assistantwire.FeedItem, 0, len(items))
 	for _, it := range items {
 		if archived[proto.FeedID(it.ID)] {
 			continue
@@ -1167,51 +1167,37 @@ func (s *Service) filterArchivedFeed(ctx context.Context, conversation string, i
 	return out
 }
 
-func (s *Service) branchFeedItems(ctx context.Context, conversation string, ids []proto.FeedID) []FeedItem {
+func (c *Component) branchFeedItems(ctx context.Context, conversation string, ids []proto.FeedID) []assistantwire.FeedItem {
 	if conversation == "" || len(ids) == 0 {
-		return []FeedItem{}
+		return []assistantwire.FeedItem{}
 	}
-	var items []FeedItem
-	if bs, ok := s.store().(conversationBranchStore); ok {
+	var items []assistantwire.FeedItem
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		rows, err := bs.FeedRowsByIDs(ctx, conversation, ids)
 		if err != nil {
-			s.logf("branch feed rows %s: %v", short(conversation), err)
-			return []FeedItem{}
+			c.host.Logf("branch feed rows %s: %v", textfmt.Short(conversation), err)
+			return []assistantwire.FeedItem{}
 		}
 		for _, r := range rows {
-			items = append(items, FeedItem{ID: r.ID, Conversation: r.Conversation, At: r.At, Kind: r.Kind, Ref: r.Ref, Body: r.Body})
+			items = append(items, assistantwire.FeedItem{ID: r.ID, Conversation: r.Conversation, At: r.At, Kind: r.Kind, Ref: r.Ref, Body: r.Body})
 		}
 	} else {
-		want := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			want[string(id)] = true
-		}
-		s.tasks.mu.Lock()
-		for _, it := range s.tasks.feed[conversation] {
-			if want[it.ID] {
-				items = append(items, it)
-			}
-		}
-		s.tasks.mu.Unlock()
-		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+		items = c.host.CachedFeed(conversation, ids)
+		slices.SortFunc(items, func(a, b assistantwire.FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
 	}
-	for i, item := range items {
-		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
-	}
-	s.settleCards(ctx, items)
-	s.fileCards(ctx, items)
+	c.host.PresentFeed(ctx, items)
 	if items == nil {
-		return []FeedItem{}
+		return []assistantwire.FeedItem{}
 	}
 	return items
 }
 
-// conversationBranchRoutes registers GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}.
-func (s *Service) conversationBranchRoutes() {
-	s.handle(assistantwire.RouteConversationBranch, s.handleGetConversationBranch)
+// Routes registers GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}.
+func (c *Component) Routes() {
+	c.host.Handle(assistantwire.RouteConversationBranch, c.handleGetConversationBranch)
 }
 
-func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Request) {
+func (c *Component) handleGetConversationBranch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	mid := r.PathValue("mid")
 	sid := r.PathValue("sid")
@@ -1220,14 +1206,12 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 		apierr.Write(w, http.StatusBadRequest, errors.New("machine_id, session_id, and branch_id are required"))
 		return
 	}
-	if s.devs != nil {
-		mid = s.devs.Canonical(mid)
-	}
-	if r.Header.Get(RoleHeader) == roleExtension && s.feedHiddenFromExtension(ctx, sid) {
+	mid = c.host.Canonical(mid)
+	if r.Header.Get(assistantwire.RoleHeader) == roleExtension && c.host.HiddenFromExtension(ctx, sid) {
 		apierr.Write(w, http.StatusNotFound, errNoSuchConversation)
 		return
 	}
-	if err := s.conversationAvailable(ctx, mid, sid); err != nil {
+	if err := c.host.ConversationAvailable(ctx, mid, sid); err != nil {
 		apierr.Call(w, err)
 		return
 	}
@@ -1237,11 +1221,11 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 	lazyImages := q.Get("lazy_images") == "1"
 
 	if rootUUID, isNode := strings.CutPrefix(rawBranchID, nodeBranchPrefix); isNode {
-		s.serveNodeBranchSubtree(w, ctx, mid, sid, proto.BranchID(rawBranchID), rootUUID, foldWork, lazyImages)
+		c.serveNodeBranchSubtree(w, ctx, mid, sid, proto.BranchID(rawBranchID), rootUUID, foldWork, lazyImages)
 		return
 	}
 
-	branch, items, err := s.getCommittedBranch(ctx, mid, sid, proto.BranchID(rawBranchID))
+	branch, items, err := c.getCommittedBranch(ctx, mid, sid, proto.BranchID(rawBranchID))
 	if err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 		return
@@ -1252,10 +1236,10 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 	}
 
 	var total int
-	if allBranches, listErr := s.listCommittedBranches(ctx, mid, sid); listErr == nil && len(allBranches) > 0 {
+	if allBranches, listErr := c.listCommittedBranches(ctx, mid, sid); listErr == nil && len(allBranches) > 0 {
 		// Preserve nested inner branch_group indicators inside historical branch views.
-		s.overlayNestedBranchGroups(items, allBranches, branch.ID)
-		groups := s.readBranchGroupsForPayload(ctx, mid, sid, allBranches)
+		c.overlayNestedBranchGroups(items, allBranches, branch.ID)
+		groups := c.readBranchGroupsForPayload(ctx, mid, sid, allBranches)
 		if member, groupTotal := branchPayloadVersion(groups, branch.ID, ""); groupTotal > 0 {
 			branch = &member
 			total = groupTotal
@@ -1264,7 +1248,7 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 	if foldWork {
 		items = transcript.FoldWork(items)
 	}
-	feed := s.branchFeedItems(ctx, sid, branch.FeedIDs)
+	feed := c.branchFeedItems(ctx, sid, branch.FeedIDs)
 
 	apierr.WriteJSON(w, assistantwire.ConversationBranchResponse{
 		BranchID:           branch.ID,
@@ -1286,7 +1270,7 @@ func (s *Service) handleGetConversationBranch(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (s *Service) overlayNestedBranchGroups(items []proto.Item, all []db.ConversationBranch, excludeBranchID proto.BranchID) {
+func (c *Component) overlayNestedBranchGroups(items []proto.Item, all []db.ConversationBranch, excludeBranchID proto.BranchID) {
 	if len(items) == 0 || len(all) == 0 {
 		return
 	}
@@ -1326,13 +1310,13 @@ func (s *Service) overlayNestedBranchGroups(items []proto.Item, all []db.Convers
 	}
 }
 
-func (s *Service) readActiveItemsForBranchMeta(ctx context.Context, machine, sid string, logicalConv *db.LogicalConversation, wantUUIDs map[proto.LineUUID]bool, logicalSegID string) []proto.Item {
+func (c *Component) readActiveItemsForBranchMeta(ctx context.Context, machine, sid string, logicalConv *db.LogicalConversation, wantUUIDs map[proto.LineUUID]bool, logicalSegID string) []proto.Item {
 	if len(wantUUIDs) == 0 {
 		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	snapCtx := withLiveHistoryRead(context.WithValue(cctx, branchSnapshotReadKey{}, true))
+	snapCtx := histguard.WithLiveRead(context.WithValue(cctx, branchSnapshotReadKey{}, true))
 	var combined []proto.Item
 	beforeSeq := 0
 	for pageNum := 0; pageNum < branchSnapshotMaxPages; pageNum++ {
@@ -1348,22 +1332,22 @@ func (s *Service) readActiveItemsForBranchMeta(ctx context.Context, machine, sid
 		}
 		var pageData json.RawMessage
 		if logicalConv != nil {
-			st, ok := s.store().(logicalConversationStore)
+			st, ok := c.host.Store().(ports.LogicalConversationStore)
 			if !ok {
 				return combined
 			}
-			pageData, err = s.logicalHistoryCall(snapCtx, st, logicalConv, DeviceSessionItems, rawParams)
-		} else if d := s.physicalDevices(); d != nil {
-			pageData, err = d.CallNode(snapCtx, machine, DeviceSessionItems, rawParams)
-		} else if s.hub != nil {
-			pageData, err = s.hub.DeviceCall(snapCtx, DeviceCall{Device: machine, Method: DeviceSessionItems, Params: rawParams})
+			pageData, err = c.Call(snapCtx, st, logicalConv, assistantwire.DeviceSessionItems, rawParams)
+		} else if d := c.host.PhysicalDevices(); d != nil {
+			pageData, err = d.CallNode(snapCtx, machine, assistantwire.DeviceSessionItems, rawParams)
+		} else if c.host.Hub() != nil {
+			pageData, err = c.host.Hub().DeviceCall(snapCtx, assistantwire.DeviceCall{Device: machine, Method: assistantwire.DeviceSessionItems, Params: rawParams})
 		} else {
 			return combined
 		}
 		if err != nil {
 			return combined
 		}
-		var page historyPage
+		var page durablehistory.Page
 		if json.Unmarshal(pageData, &page) != nil {
 			return combined
 		}
@@ -1396,7 +1380,7 @@ func (s *Service) readActiveItemsForBranchMeta(ctx context.Context, machine, sid
 	return combined
 }
 
-func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Context, mid, sid string, branchID proto.BranchID, rootUUID string, foldWork, lazyImages bool) {
+func (s *Component) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Context, mid, sid string, branchID proto.BranchID, rootUUID string, foldWork, lazyImages bool) {
 	if rootUUID == "" {
 		apierr.Write(w, http.StatusBadRequest, errors.New("branch root_uuid is required"))
 		return
@@ -1404,8 +1388,8 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 	targetMachine, targetSID := mid, sid
 	var logicalSeg *db.LogicalConversation
 	var logicalSegID string
-	if st, ok := s.store().(logicalConversationStore); ok {
-		if c, err := s.physicalLogicalConversation(ctx, st, mid, sid); err == nil && c != nil {
+	if st, ok := s.host.Store().(ports.LogicalConversationStore); ok {
+		if c, err := s.host.LogicalConversation(ctx, st, mid, sid); err == nil && c != nil {
 			active, ok := c.Active()
 			if !ok {
 				apierr.Write(w, http.StatusNotFound, errNoSuchConversation)
@@ -1429,11 +1413,11 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 	}
 	var raw json.RawMessage
 	if logicalSeg != nil {
-		raw, err = s.logicalPhysical(readOnlyPhysical(ctx), targetMachine, assistantwire.DeviceSessionBranchSubtree, json.RawMessage(params))
-	} else if d := s.physicalDevices(); d != nil {
+		raw, err = s.host.ReadPhysical(ctx, targetMachine, assistantwire.DeviceSessionBranchSubtree, json.RawMessage(params))
+	} else if d := s.host.PhysicalDevices(); d != nil {
 		raw, err = d.CallNode(ctx, targetMachine, assistantwire.DeviceSessionBranchSubtree, params)
-	} else if s.hub != nil {
-		raw, err = s.hub.DeviceCall(ctx, DeviceCall{Device: targetMachine, Method: assistantwire.DeviceSessionBranchSubtree, Params: params})
+	} else if s.host.Hub() != nil {
+		raw, err = s.host.Hub().DeviceCall(ctx, assistantwire.DeviceCall{Device: targetMachine, Method: assistantwire.DeviceSessionBranchSubtree, Params: params})
 	} else {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("devices unavailable"))
 		return
@@ -1463,7 +1447,7 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 	}
 	hubBranches, err := s.listCommittedBranches(ctx, mid, sid)
 	if err != nil {
-		s.logf("list conversation branches for node subtree %s/%s: %v", mid, short(sid), err)
+		s.host.Logf("list conversation branches for node subtree %s/%s: %v", mid, textfmt.Short(sid), err)
 	}
 	groups := s.readBranchGroupsForPayload(ctx, mid, sid, hubBranches)
 	targetLineKey := rootUUID
@@ -1492,7 +1476,7 @@ func (s *Service) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Cont
 		ItemCount:          len(items),
 		CreatedAt:          member.CreatedAt,
 		Items:              historicalBranchItems(items, lazyImages),
-		Feed:               []FeedItem{},
+		Feed:               []assistantwire.FeedItem{},
 	})
 }
 
@@ -1530,8 +1514,8 @@ func branchPayloadVersion(groups []mergedBranchGroup, id proto.BranchID, lineKey
 
 // readBranchGroupsForPayload uses the same merge as the items endpoint, including
 // the explicitly rewound node branches in groups that also have saved Hub versions.
-func (s *Service) readBranchGroupsForPayload(ctx context.Context, mid, sid string, hubBranches []db.ConversationBranch) []mergedBranchGroup {
-	nodePoints, segID := s.fetchNodeBranchPoints(ctx, mid, sid)
+func (c *Component) readBranchGroupsForPayload(ctx context.Context, mid, sid string, hubBranches []db.ConversationBranch) []mergedBranchGroup {
+	nodePoints, segID := c.fetchNodeBranchPoints(ctx, mid, sid)
 	wantUUIDs := map[proto.LineUUID]bool{}
 	for _, bp := range nodePoints {
 		if !isVisibleNodeBranch(bp) {
@@ -1546,11 +1530,11 @@ func (s *Service) readBranchGroupsForPayload(ctx context.Context, mid, sid strin
 	}
 	var logical *db.LogicalConversation
 	if len(wantUUIDs) > 0 {
-		if st, ok := s.store().(logicalConversationStore); ok {
-			logical, _ = s.physicalLogicalConversation(ctx, st, mid, sid)
+		if st, ok := c.host.Store().(ports.LogicalConversationStore); ok {
+			logical, _ = c.host.LogicalConversation(ctx, st, mid, sid)
 		}
 	}
-	activeItems := s.readActiveItemsForBranchMeta(ctx, mid, sid, logical, wantUUIDs, segID)
+	activeItems := c.readActiveItemsForBranchMeta(ctx, mid, sid, logical, wantUUIDs, segID)
 	for i := range hubBranches {
 		b := &hubBranches[i]
 		if b.ItemCount > 0 && b.SupersededByItemID == "" {
@@ -1562,11 +1546,11 @@ func (s *Service) readBranchGroupsForPayload(ctx context.Context, mid, sid strin
 
 // ---- Storage helpers (Postgres conversationBranchStore with store-less in-memory fallback) ----
 
-func (s *Service) createPendingBranch(ctx context.Context, snap db.ConversationBranchSnapshot) (db.ConversationBranch, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) createPendingBranch(ctx context.Context, snap db.ConversationBranchSnapshot) (db.ConversationBranch, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.CreatePendingBranch(ctx, snap)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.mem == nil {
@@ -1609,11 +1593,11 @@ func (s *Service) createPendingBranch(ctx context.Context, snap db.ConversationB
 	return rec, nil
 }
 
-func (s *Service) commitBranch(ctx context.Context, branchID proto.BranchID) (db.ConversationBranch, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) commitBranch(ctx context.Context, branchID proto.BranchID) (db.ConversationBranch, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.CommitBranch(ctx, branchID)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	entry, ok := b.mem[branchID]
@@ -1625,11 +1609,11 @@ func (s *Service) commitBranch(ctx context.Context, branchID proto.BranchID) (db
 	return entry.branch, nil
 }
 
-func (s *Service) deletePendingBranch(ctx context.Context, branchID proto.BranchID) error {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) deletePendingBranch(ctx context.Context, branchID proto.BranchID) error {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.DeletePendingBranch(ctx, branchID)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if entry, ok := b.mem[branchID]; ok && entry.branch.State == proto.BranchStatePending {
@@ -1638,11 +1622,11 @@ func (s *Service) deletePendingBranch(ctx context.Context, branchID proto.Branch
 	return nil
 }
 
-func (s *Service) bindBranchReplacement(ctx context.Context, machine, sid string, groupID proto.BranchGroupID, supersededBy proto.ItemID) (int64, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) bindBranchReplacement(ctx context.Context, machine, sid string, groupID proto.BranchGroupID, supersededBy proto.ItemID) (int64, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.BindBranchReplacement(ctx, wireids.MachineID(machine), wireids.SessionID(sid), groupID, supersededBy)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var n int64
@@ -1658,11 +1642,11 @@ func (s *Service) bindBranchReplacement(ctx context.Context, machine, sid string
 	return n, nil
 }
 
-func (s *Service) listCommittedBranches(ctx context.Context, machine, sid string) ([]db.ConversationBranch, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) listCommittedBranches(ctx context.Context, machine, sid string) ([]db.ConversationBranch, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.ListCommittedBranches(ctx, wireids.MachineID(machine), wireids.SessionID(sid))
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out []db.ConversationBranch
@@ -1678,11 +1662,11 @@ func (s *Service) listCommittedBranches(ctx context.Context, machine, sid string
 	return out, nil
 }
 
-func (s *Service) getCommittedBranch(ctx context.Context, machine, sid string, branchID proto.BranchID) (*db.ConversationBranch, []proto.Item, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) getCommittedBranch(ctx context.Context, machine, sid string, branchID proto.BranchID) (*db.ConversationBranch, []proto.Item, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.GetCommittedBranch(ctx, wireids.MachineID(machine), wireids.SessionID(sid), branchID)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	entry, ok := b.mem[branchID]
@@ -1694,11 +1678,11 @@ func (s *Service) getCommittedBranch(ctx context.Context, machine, sid string, b
 	return &br, slices.Clone(entry.items), nil
 }
 
-func (s *Service) findArchivedBranchItem(ctx context.Context, machine, sid string, itemID proto.ItemID) (*db.ArchivedBranchItem, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) findArchivedBranchItem(ctx context.Context, machine, sid string, itemID proto.ItemID) (*db.ArchivedBranchItem, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.FindArchivedBranchItem(ctx, wireids.MachineID(machine), wireids.SessionID(sid), itemID)
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var matches []memBranchEntry
@@ -1742,11 +1726,11 @@ func (s *Service) findArchivedBranchItem(ctx context.Context, machine, sid strin
 	return nil, nil
 }
 
-func (s *Service) archivedFeedIDs(ctx context.Context, conversation string) (map[proto.FeedID]bool, error) {
-	if bs, ok := s.store().(conversationBranchStore); ok {
+func (c *Component) archivedFeedIDs(ctx context.Context, conversation string) (map[proto.FeedID]bool, error) {
+	if bs, ok := c.host.Store().(conversationBranchStore); ok {
 		return bs.ArchivedFeedIDs(ctx, wireids.SessionID(conversation))
 	}
-	b := &s.branches
+	b := &c.branches
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out map[proto.FeedID]bool

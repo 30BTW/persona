@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +25,7 @@ func (s *Service) logicalInputPreviews(ctx context.Context, st logicalConversati
 		return nil, db.ErrConversationHistoryChanged
 	}
 	out := proto.InputPreviews{History: c.History, Inputs: []proto.UserInputPosition{}}
-	for _, seg := range visibleSegments(c) {
+	for _, seg := range logicalhistory.VisibleSegments(c) {
 		scoped := proto.InputPreviewRequest{SessionID: proto.NavigationSessionID(seg.SessionID), Highlights: p.Highlights}
 		if seg.FrozenEnd != nil {
 			scoped.BeforeSeq = *seg.FrozenEnd + 1
@@ -49,13 +49,13 @@ func (s *Service) logicalInputPreviews(ctx context.Context, st logicalConversati
 			continue
 		}
 		var source proto.InputPreviews
-		if err := s.physicalHistoryCall(ctx, seg.MachineID, proto.MethodSessionInputPreviews, scoped, &source); err != nil {
+		if err := s.logicalHistory().PhysicalCall(ctx, seg.MachineID, proto.MethodSessionInputPreviews, scoped, &source); err != nil {
 			return nil, err
 		}
 		if !source.Matches(scoped) {
 			return nil, errors.New("invalid source input previews")
 		}
-		if err := observeNavigationSource(ctx, st, seg, source.History); err != nil {
+		if err := s.logicalHistory().ObserveReadSource(ctx, st, seg, source.History); err != nil {
 			return nil, err
 		}
 		for _, pos := range source.Inputs {
@@ -67,7 +67,7 @@ func (s *Service) logicalInputPreviews(ctx context.Context, st logicalConversati
 			out.Inputs = append(out.Inputs, pos)
 		}
 	}
-	if err := s.checkLogicalRead(ctx, st, c); err != nil {
+	if err := s.logicalHistory().CheckRead(ctx, st, c); err != nil {
 		return nil, err
 	}
 	return json.Marshal(out)
@@ -84,7 +84,7 @@ func (s *Service) logicalItemsWindow(ctx context.Context, st logicalConversation
 	out := proto.ItemsWindow{History: c.History, Items: []proto.Item{}}
 	haveCoverage, hasGap := false, false
 	var knownEnd int
-	for _, seg := range visibleSegments(c) {
+	for _, seg := range logicalhistory.VisibleSegments(c) {
 		scoped := proto.ItemsWindowRequest{SessionID: proto.NavigationSessionID(seg.SessionID),
 			FromSeq: max(1, p.FromSeq-seg.Offset), ThroughSeq: p.ThroughSeq - seg.Offset}
 		if seg.FrozenEnd != nil {
@@ -105,7 +105,7 @@ func (s *Service) logicalItemsWindow(ctx context.Context, st logicalConversation
 			continue
 		}
 		var source proto.ItemsWindow
-		if err := s.physicalHistoryCall(ctx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &source); err != nil {
+		if err := s.logicalHistory().PhysicalCall(ctx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &source); err != nil {
 			if isMissingTranscriptErr(err) && s.isUnwrittenSegmentReadable(ctx, c, seg) {
 				knownEnd = max(knownEnd, seg.Offset)
 				continue
@@ -119,7 +119,7 @@ func (s *Service) logicalItemsWindow(ctx context.Context, st logicalConversation
 		if !source.Matches(scoped) {
 			return nil, errors.New("invalid source item window")
 		}
-		if err := observeNavigationSource(ctx, st, seg, source.History); err != nil {
+		if err := s.logicalHistory().ObserveReadSource(ctx, st, seg, source.History); err != nil {
 			return nil, err
 		}
 		from, to, err := seg.Span(source.FromSeq, source.ToSeq)
@@ -148,7 +148,7 @@ func (s *Service) logicalItemsWindow(ctx context.Context, st logicalConversation
 			}
 		}
 	}
-	if err := s.checkLogicalRead(ctx, st, c); err != nil {
+	if err := s.logicalHistory().CheckRead(ctx, st, c); err != nil {
 		return nil, err
 	}
 	if hasGap {
@@ -165,8 +165,4 @@ func (s *Service) logicalItemsWindow(ctx context.Context, st logicalConversation
 		return nil, errors.New("invalid logical item window")
 	}
 	return json.Marshal(out)
-}
-
-func observeNavigationSource(ctx context.Context, st logicalConversationStore, seg conversationlog.Segment, history string) error {
-	return observeReadSource(ctx, st, seg, history)
 }

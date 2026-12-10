@@ -385,14 +385,14 @@ func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalSwitch
 			return nil, logicalRefusal(ctx, "unknown_engine")
 		}
 		var page historyPage
-		if err = s.physicalHistoryCall(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err != nil {
+		if err = s.logicalHistory().PhysicalCall(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err != nil {
 			return nil, err
 		}
 		historyGen = page.History
 	} else {
 		// Source machine is offline: read persisted ConversationHistory from Postgres.
 		var page historyPage
-		if err = s.physicalHistoryCall(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err == nil && page.History != "" {
+		if err = s.logicalHistory().PhysicalCall(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err == nil && page.History != "" {
 			historyGen = page.History
 		} else if hs, ok := s.store().(conversationHistoryStore); ok {
 			if h, herr := hs.ConversationHistory(ctx, machine, id); herr == nil && h != nil && h.History != "" {
@@ -1076,7 +1076,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversation, source conversationlog.Segment, allowOffline bool) (int, error) {
 	var tail historyPage
 	var tailSeq int
-	err := s.physicalHistoryCall(ctx, source.MachineID, DeviceSessionItems, map[string]any{"session_id": source.SessionID, "limit": 1, "lazy_images": true}, &tail)
+	err := s.logicalHistory().PhysicalCall(ctx, source.MachineID, DeviceSessionItems, map[string]any{"session_id": source.SessionID, "limit": 1, "lazy_images": true}, &tail)
 	if err == nil && tail.ToSeq != nil && !tail.MoreAfter {
 		tailSeq = *tail.ToSeq
 	} else if s.isZeroTurnEmptyTail(ctx, c, source, tail, err, allowOffline) {
@@ -1489,7 +1489,7 @@ func (s *Service) handoffOpenTodos(ctx context.Context, sid string) string {
 
 func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (mainHandoff, error) {
 	var h mainHandoff
-	raw, err := s.logicalHistoryCall(ctx, st, c, DeviceAssistantHandoff, json.RawMessage(`{}`))
+	raw, err := s.logicalHistory().Call(ctx, st, c, DeviceAssistantHandoff, json.RawMessage(`{}`))
 	if err != nil {
 		// When the active source machine is offline and Postgres has no covered page yet,
 		// degrade to a partial handoff carrying any persisted summary instead of blocking failover.
@@ -1540,7 +1540,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 	// bypassing any stale empty database summary cache.
 	if a, ok := c.Active(); ok {
 		var source mainHandoff
-		if err = s.physicalHistoryCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, map[string]any{"session_id": a.SessionID}, &source); err == nil {
+		if err = s.logicalHistory().PhysicalCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, map[string]any{"session_id": a.SessionID}, &source); err == nil {
 			if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
 				h.Summary = clean
 				h.SummarySource = proto.HandoffSummaryRuntime
@@ -1552,7 +1552,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 		h.SummarySource = proto.HandoffSummaryNone
 		return boundLogicalHandoff(h), nil
 	}
-	page, err := s.logicalHistoryPage(ctx, st, c, historyParams{Limit: 500, LazyImages: true})
+	page, err := s.logicalHistory().Page(ctx, st, c, historyParams{Limit: 500, LazyImages: true})
 	if err != nil {
 		return h, err
 	}

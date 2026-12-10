@@ -79,7 +79,7 @@ func TestObserveReadSourceSkipsUnchangedAndToleratesSwitchBusy(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
 		if err != nil {
 			t.Fatalf("logicalHistoryPage failed: %v", err)
 		}
@@ -108,7 +108,7 @@ func TestObserveReadSourceSkipsUnchangedAndToleratesSwitchBusy(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
 		if err != nil {
 			t.Fatalf("logicalHistoryPage should ignore ErrConversationSwitchBusy on read observation, got: %v", err)
 		}
@@ -137,7 +137,7 @@ func TestObserveReadSourceSkipsUnchangedAndToleratesSwitchBusy(t *testing.T) {
 				},
 			}, nil
 		})
-		_, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		_, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
 		if !errors.Is(err, boom) {
 			t.Fatalf("expected db error %v, got %v", boom, err)
 		}
@@ -216,7 +216,7 @@ func TestRetiredFrozenSegmentServesDurableHistoryWithoutLiveRead(t *testing.T) {
 	})
 
 	before := 3 // page strictly into the retired frozen segment
-	page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "retired-chat", Before: &before, Limit: 20})
+	page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "retired-chat", Before: &before, Limit: 20})
 	if err != nil {
 		t.Fatalf("logicalHistoryPage failed: %v", err)
 	}

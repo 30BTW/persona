@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -419,7 +420,7 @@ type timelineLiveItemsReply struct {
 
 func (s *Service) readTimelineImportanceItems(ctx context.Context, machine, sid, wantHistory string, wantTurns int, allowLiveFallback bool) (string, []proto.Item, bool) {
 	if lst, ok := s.store().(logicalConversationStore); ok {
-		if c, err := lst.LogicalConversation(ctx, machine, sid); err == nil && c != nil && !c.Deleted && len(visibleSegments(c)) > 0 {
+		if c, err := lst.LogicalConversation(ctx, machine, sid); err == nil && c != nil && !c.Deleted && len(logicalhistory.VisibleSegments(c)) > 0 {
 			if wantHistory != "" && c.History != wantHistory {
 				return "", nil, false
 			}
@@ -464,7 +465,7 @@ func (s *Service) readLogicalTailItems(ctx context.Context, st logicalConversati
 	var before *int
 	turnsSeen := 0
 	for pageIdx := 0; pageIdx < timelineImportanceReadPages; pageIdx++ {
-		page, err := s.logicalHistoryPage(ctx, st, c, historyParams{
+		page, err := s.logicalHistory().Page(ctx, st, c, historyParams{
 			SessionID:  c.SessionID,
 			Before:     before,
 			Limit:      timelineImportanceReadLimit,
@@ -702,7 +703,7 @@ func (s *Service) loadHighlightItemMeta(ctx context.Context, machine, session, h
 	}
 	// Resolve logical conversations across their visible segments if present.
 	if lst, ok := s.store().(logicalConversationStore); ok {
-		if c, err := lst.LogicalConversation(ctx, machine, session); err == nil && c != nil && len(visibleSegments(c)) > 0 {
+		if c, err := lst.LogicalConversation(ctx, machine, session); err == nil && c != nil && len(logicalhistory.VisibleSegments(c)) > 0 {
 			return s.loadLogicalHighlightItemMeta(ctx, st, c, inputs, stars)
 		}
 	}
@@ -715,7 +716,7 @@ func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversat
 		return nil
 	}
 	out := map[string]db.ConversationItemSummary{}
-	for _, seg := range historySegments(c, false) {
+	for _, seg := range logicalhistory.HistorySegments(c, false) {
 		var segIDs []string
 		rawToPublic := map[string]string{}
 		for _, id := range ids {

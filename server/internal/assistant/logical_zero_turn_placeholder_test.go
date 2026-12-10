@@ -328,7 +328,7 @@ func TestZeroTurnPlaceholderHistoryReadsIntactEarlierOrEmpty(t *testing.T) {
 					t.Fatalf("load logical conversation: %+v %v", c, err)
 				}
 
-				page, err := rig.s.logicalHistoryPage(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true})
+				page, err := rig.s.logicalHistory().Page(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true})
 				if err != nil {
 					t.Fatalf("backward history page failed on 0-turn placeholder: %v", err)
 				}
@@ -337,7 +337,7 @@ func TestZeroTurnPlaceholderHistoryReadsIntactEarlierOrEmpty(t *testing.T) {
 				}
 
 				after := 0
-				fwd, err := rig.s.logicalHistoryPage(ctx, rig.d, c, historyParams{After: &after, LazyImages: true})
+				fwd, err := rig.s.logicalHistory().Page(ctx, rig.d, c, historyParams{After: &after, LazyImages: true})
 				if err != nil {
 					t.Fatalf("forward history page failed on 0-turn placeholder: %v", err)
 				}
@@ -371,7 +371,7 @@ func TestZeroTurnPlaceholderHistoryReadsIntactEarlierOrEmpty(t *testing.T) {
 		if err != nil || c == nil {
 			t.Fatalf("load logical conversation: %+v %v", c, err)
 		}
-		page, err := rig.s.logicalHistoryPage(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true})
+		page, err := rig.s.logicalHistory().Page(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true})
 		if err != nil {
 			t.Fatalf("empty 0-turn placeholder history errored: %v", err)
 		}
@@ -649,7 +649,7 @@ func TestMissingTranscriptWithRealHistoryRemainsProtected(t *testing.T) {
 			origSegments := len(c.Segments)
 
 			// 1. History read must NOT swallow missing real history.
-			if _, err := rig.s.logicalHistoryPage(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true}); err == nil {
+			if _, err := rig.s.logicalHistory().Page(ctx, rig.d, c, historyParams{Turns: 10, LazyImages: true}); err == nil {
 				t.Fatal("logicalHistoryPage silently hid missing real-history segment")
 			}
 

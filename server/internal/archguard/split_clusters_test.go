@@ -106,6 +106,10 @@ var movedClusters = []struct {
 	{"assistant", "assistant/topics", []string{"conversation_topics.go", "conversation_topics_context",
 		"conversation_topics_evidence", "conversation_topics_list", "conversation_topics_routes",
 		"conversation_topics_worker"}, nil},
+	// Logical history (#7891): a logical conversation's history read across its segments, and the branches a rewind
+	// or an edit leaves. logicalhistory_wire.go is the root's side (the Host and the forwarders the files of #19908's
+	// lane and the conversation topics still read it by) and matches neither of these prefixes.
+	{"assistant", "assistant/logicalhistory", []string{"logical_history", "conversation_branches"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -150,7 +150,7 @@ func (h autoFreshHost) ProbeMetrics(ctx context.Context, seg segmentrotate.Activ
 	readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
 	defer cancel()
 	var page historyPage
-	if err := h.s.physicalHistoryCall(readCtx, phys.Machine(), DeviceSessionItems, map[string]any{
+	if err := h.s.logicalHistory().PhysicalCall(readCtx, phys.Machine(), DeviceSessionItems, map[string]any{
 		"session_id": phys.Session(), "limit": segmentrotate.ProbeItemsLimit, "lazy_images": true,
 	}, &page); err != nil {
 		return 0, 0, false

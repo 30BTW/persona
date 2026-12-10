@@ -54,7 +54,7 @@ func TestLogicalUserInputsKeepsExcerptsWithinVisibleSegments(t *testing.T) {
 		inputs := transcript.UserInputPositions(items)
 		return proto.UserInputIndex{Total: len(inputs), History: "h1", Inputs: inputs}, nil
 	})
-	raw, err := s.logicalHistoryCall(t.Context(), d, c, DeviceSessionItems, json.RawMessage(`{"user_inputs":true}`))
+	raw, err := s.logicalHistory().Call(t.Context(), d, c, DeviceSessionItems, json.RawMessage(`{"user_inputs":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestLogicalHistoryProjectsDatabaseAcrossSegmentsAndFrozenTail(t *testing.T)
 	}
 	c := activatePair(t, d)
 	after := 0
-	page, err := s.logicalHistoryPage(ctx, d, c, historyParams{After: &after, LazyImages: true})
+	page, err := s.logicalHistory().Page(ctx, d, c, historyParams{After: &after, LazyImages: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,16 +99,16 @@ func TestLogicalHistoryProjectsDatabaseAcrossSegmentsAndFrozenTail(t *testing.T)
 	if err = d.PutSetting(ctx, conversationHistoryKey, map[string]bool{"enabled": false}); err != nil {
 		t.Fatal(err)
 	}
-	page, err = s.logicalHistoryPage(ctx, d, c, historyParams{After: &after, LazyImages: true})
+	page, err = s.logicalHistory().Page(ctx, d, c, historyParams{After: &after, LazyImages: true})
 	if err != nil || len(page.Items) != 4 {
 		t.Fatalf("phase-1 rollback disabled logical reads: %+v %v", page, err)
 	}
-	raw, err := s.logicalFullItem(ctx, c, "session.image", historyParams{ItemID: "segment:two:line4#0"})
+	raw, err := s.logicalHistory().FullItem(ctx, c, "session.image", historyParams{ItemID: "segment:two:line4#0"})
 	if err != nil || !strings.Contains(string(raw), "eA==") {
 		t.Fatalf("logical image: %s %v", raw, err)
 	}
 	before := 8
-	page, err = s.logicalHistoryPage(ctx, d, c, historyParams{Before: &before, Turns: 2, FoldWork: true})
+	page, err = s.logicalHistory().Page(ctx, d, c, historyParams{Before: &before, Turns: 2, FoldWork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1606,7 +1606,7 @@ func TestLogicalHistoryFoldRangeSkipsPriorFrozenSegmentsAndBoundsMore(t *testing
 		}, nil
 	})
 	from, through := 8, 10
-	page, err := s.logicalHistoryPage(ctx, d, c, historyParams{From: &from, Through: &through, LazyImages: true})
+	page, err := s.logicalHistory().Page(ctx, d, c, historyParams{From: &from, Through: &through, LazyImages: true})
 	if err != nil {
 		t.Fatalf("segment 2 fold read failed: %v", err)
 	}
@@ -1619,7 +1619,7 @@ func TestLogicalHistoryFoldRangeSkipsPriorFrozenSegmentsAndBoundsMore(t *testing
 	// Expanding a fold strictly inside retired segment 1 (2..4 within FrozenEnd=6) must not report more=true.
 	called = nil
 	seg1From, seg1Through := 2, 4
-	seg1Page, err := s.logicalHistoryPage(ctx, d, c, historyParams{From: &seg1From, Through: &seg1Through, LazyImages: true})
+	seg1Page, err := s.logicalHistory().Page(ctx, d, c, historyParams{From: &seg1From, Through: &seg1Through, LazyImages: true})
 	if err != nil {
 		t.Fatalf("segment 1 fold read failed: %v", err)
 	}
@@ -1651,7 +1651,7 @@ func TestLogicalHistoryFoldRangeFinishesFrozenSegmentBeforeSuccessor(t *testing.
 		}, nil
 	})
 	from, through := 2, 9
-	page, err := service.logicalHistoryPage(t.Context(), store, conversation, historyParams{From: &from, Through: &through, LazyImages: true})
+	page, err := service.logicalHistory().Page(t.Context(), store, conversation, historyParams{From: &from, Through: &through, LazyImages: true})
 	if err != nil {
 		t.Fatal(err)
 	}

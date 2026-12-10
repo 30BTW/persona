@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -1012,12 +1013,12 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				finish := s.beginPlacementBind(ctx, machine, p.Params)
 				defer func() { raw, _ := reply.(json.RawMessage); finish(raw, requestErr) }()
 			}
-			if p.Method == assistantwire.DeviceSessionRewind && pre.Value(branchRewindInnerKey{}) == nil {
-				out, err := s.handleSessionRewind(pre, machine, p)
+			if p.Method == assistantwire.DeviceSessionRewind && pre.Value(logicalhistory.RewindInnerKey{}) == nil {
+				out, err := s.logicalHistory().Rewind(pre, machine, p)
 				return out, entryDeadline(pre, err)
 			}
 			if logicalSendMethod(p.Method) {
-				s.noteSendEditGroup(machine, p.Params)
+				s.logicalHistory().NoteSendEditGroup(machine, p.Params)
 			}
 			var highlightReq views.HighlightRequestParams
 			var highlightOn bool
@@ -1035,7 +1036,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			}
 			if out, handled, err := s.logicalCall(context.WithValue(pre, logicalTransportKey{}, p), machine, p.Method, p.Params); handled {
 				if err != nil && p.Method == assistantwire.DeviceSessionItem {
-					if archived, ok := s.fallbackArchivedBranchItem(pre, machine, p.Params, err); ok {
+					if archived, ok := s.logicalHistory().ArchivedItem(pre, machine, p.Params, err); ok {
 						return archived, nil
 					}
 				}
@@ -1043,13 +1044,13 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
 				}
 				if err == nil && p.Method == DeviceSessionItems {
-					out = s.overlayConversationBranches(pre, machine, p.Params, out)
+					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
 				}
 				return out, entryDeadline(pre, err)
 			}
 			if out, handled, err := s.historyCall(pre, machine, p.Method, p.Params); handled {
 				if err != nil && p.Method == assistantwire.DeviceSessionItem {
-					if archived, ok := s.fallbackArchivedBranchItem(pre, machine, p.Params, err); ok {
+					if archived, ok := s.logicalHistory().ArchivedItem(pre, machine, p.Params, err); ok {
 						return archived, nil
 					}
 				}
@@ -1057,7 +1058,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
 				}
 				if err == nil && p.Method == DeviceSessionItems {
-					out = s.overlayConversationBranches(pre, machine, p.Params, out)
+					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
 				}
 				return out, entryDeadline(pre, err)
 			}
@@ -1072,7 +1073,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if err != nil && (method == devicewire.MethodCall || method == devicewire.MethodReadCall) {
 				var p devicewire.NodeCall
 				if json.Unmarshal(params, &p) == nil && p.Method == assistantwire.DeviceSessionItem {
-					if archived, found := s.fallbackArchivedBranchItem(ctx, d.Canonical(p.MachineID), p.Params, err); found {
+					if archived, found := s.logicalHistory().ArchivedItem(ctx, d.Canonical(p.MachineID), p.Params, err); found {
 						return archived, nil
 					}
 				}
@@ -1093,7 +1094,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 						if hp, ok := views.ParseHighlightRequest(p.Params); ok {
 							raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
 						}
-						out = s.overlayConversationBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
+						out = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
 					}
 				}
 			}

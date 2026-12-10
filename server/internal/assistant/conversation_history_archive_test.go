@@ -122,7 +122,7 @@ func TestArchivedAntigravityFullItemHonorsFrozenSegment(t *testing.T) {
 		memHistoryStore: hist,
 	}
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return store }, Logf: testLogf(t)}))
-	raw, err := s.logicalFullItem(t.Context(), conv, "session.item", historyParams{ItemID: "reply"})
+	raw, err := s.logicalHistory().FullItem(t.Context(), conv, "session.item", historyParams{ItemID: "reply"})
 	if err != nil {
 		t.Fatal(err)
 	}

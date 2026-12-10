@@ -86,7 +86,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 
 	t.Run("forward catch-up ignores Turns and keeps from_seq across non-item gap", func(t *testing.T) {
 		after := 1
-		page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{
 			SessionID: "main-chat",
 			After:     &after,
 			Turns:     2,
@@ -120,7 +120,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
 			SessionID: "single-chat",
 			Turns:     2,
 		})
@@ -149,7 +149,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
 			SessionID: "single-chat",
 			Turns:     2,
 		})
@@ -180,7 +180,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
 			SessionID: "single-chat",
 			Turns:     2,
 			Strict:    true,
@@ -215,7 +215,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 			}
 			return nil, errors.New("unexpected session read")
 		})
-		page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{
 			SessionID: "main-chat",
 			Turns:     2,
 		})
@@ -278,7 +278,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 			}, nil
 		})
 
-		_, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		_, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
 		if err == nil {
 			t.Fatal("expected mismatched-generation partial fallback to be refused")
 		}
@@ -307,7 +307,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 			}, nil
 		})
 
-		page, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
 		if err != nil {
 			t.Fatalf("matching-generation partial fallback failed: %v", err)
 		}
@@ -366,7 +366,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "syn", Seq: 10, Role: "assistant", Kind: proto.KindText, Text: "live reply"},
 		},
 	}
-	livePage, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	livePage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 	prevCommitted := *livePage.CommittedToSeq
 	// A forward catch-up that reaches the active tail carries the same watermark (the frozen segment before it is skipped).
 	after := 10
-	forwardPage, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "main-chat", After: &after})
+	forwardPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", After: &after})
 	if err != nil || forwardPage.CommittedToSeq == nil || *forwardPage.CommittedToSeq != 11 || len(forwardPage.Items) != 3 {
 		t.Fatalf("expected forward committed_to_seq=11 with 3 items after seq 10, got %+v (%v)", forwardPage, err)
 	}
@@ -392,7 +392,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "a5", Seq: 8, Role: "assistant", Kind: proto.KindText, Text: "exported reply"},
 		},
 	}
-	graduatedPage, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	graduatedPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "a3", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "earlier a"},
 		},
 	}
-	rewoundPage, err := s.logicalHistoryPage(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	rewoundPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

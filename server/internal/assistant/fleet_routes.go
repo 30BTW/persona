@@ -317,7 +317,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			}
 			if ok {
 				clearStoppedAgentFromAssistant(&sess)
-				s.applyAssistantRewindSwitch(ctx, &sess)
+				s.logicalHistory().ApplyRewindSwitch(ctx, &sess)
 			}
 		}
 		out, err := json.Marshal(map[string]any{"session": sess, "ok": ok})

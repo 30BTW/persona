@@ -1609,6 +1609,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   model, run the organization's steps and backoffs and read its limits through `hooks.go`; outside that file the
   component exports no function or constant only those tests use. The tests that need no root production code are
   the component's own.
+- **The logical history component** is `assistant/logicalhistory` (#7891): a logical conversation's history read
+  across its segments (its pages, single items and images, user-input index and handoff, each checked against a
+  switch that moved them) and the branches a rewind or an edit leaves (the snapshot taken before a rewind reaches the
+  node, the versions laid over `session.items`, an archived item a client still asks for, the feed cards a branch
+  hides, and the branch route), `logical_history.go` and `conversation_branches.go` moved with the codemod
+  (`server/scripts/assistant_extract/logicalhistory.map` has the replay command). Its book (the edit groups a send
+  names for a while, and the branches kept in memory without a database) is the component's; the root reaches it
+  through `s.logicalHistory()` (`logicalhistory_wire.go`), which makes it on first use in the `Service`'s own
+  `branches` field, so the move adds no field. Its `Host` names no root type: the hub, the physical devices and the
+  logical store come as the `assistant/ports` types, and what it reads of the settings, the task feed and the physical
+  calls comes in its own words (whether a conversation is the main one, a read-only physical read, a logical rewind's
+  transport, a branch's feed cards presented and the feed kept without a database read as values). The feed's
+  presentation, the raw feed and `supervises` stay in #19908's files and answer behind the `Host`, so none of those
+  files changed; the root keeps one-line forwarders (`visibleSegments`, `physicalHistoryCall`) for the two of them
+  that read logical history, and for the topics component's adapter and a root topics test, which the move leaves as
+  they are (`logicalHistoryPage`, `logicalFullItem`, `logicalPageLimit`). Those forwarders are the move's debt,
+  listed in the map's header. The root's tests of the branches and of logical history stay in the root while they
+  build a `Service`, taking the rewind switch, a branch's snapshot and commit and a send's edit group through
+  `hooks.go`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
