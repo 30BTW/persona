@@ -1307,7 +1307,7 @@ func TestMachinesListExcludesNotLoggedInFromFailingLaunchers(t *testing.T) {
 	if len(snaps[0].summary.FailingLaunchers) != 0 {
 		t.Fatalf("FailingLaunchers included not_logged_in: %+v", snaps[0].summary.FailingLaunchers)
 	}
-	failed, _ := snaps[0].facts.FailingLaunchers.Value.([]models.LauncherHealth)
+	failed, _ := snaps[0].facts.FailingLaunchers().Value().([]models.LauncherHealth)
 	if len(failed) != 0 {
 		t.Fatalf("facts.FailingLaunchers included not_logged_in: %+v", failed)
 	}

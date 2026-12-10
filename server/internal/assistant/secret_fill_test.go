@@ -131,7 +131,7 @@ func TestSecretFillReadyNeedsTheGateAndTheNode(t *testing.T) {
 		if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v, want %q", err, c.want)
 		}
-		if f := r.s.secretFillFact(r.f.devices[1]); f.Reason != c.fact || f.Value == true {
+		if f := r.s.secretFillFact(r.f.devices[1]); f.Reason() != c.fact || f.Value() == true {
 			t.Fatalf("secret_fill %+v, want %s", f, c.fact)
 		}
 	}

@@ -69,15 +69,15 @@ func (s *Service) secretFillFact(d Device) machineFact {
 	case !d.Reachable:
 		return unknown("connection_not_available")
 	case s.devs == nil || nodes == nil || !s.devs.Has(d.ID):
-		return machineFact{Value: false, Reason: "not_connected_by_this_manager"}
+		return explained(false, "not_connected_by_this_manager")
 	case nodes.NodeAnnounced(d.ID, nodeproto.BrowserSecretFill):
 		return known(true)
 	case nodes.NodeAnnounced(d.ID, nodeproto.ResidentPending):
-		return machineFact{Value: false, Reason: "resident_node_not_reached_yet"}
+		return explained(false, "resident_node_not_reached_yet")
 	case !nodes.NodeAnnounced(d.ID, nodeproto.NodeResume):
-		return machineFact{Value: false, Reason: "no_resident_node_install_persona_link"}
+		return explained(false, "no_resident_node_install_persona_link")
 	}
-	return machineFact{Value: false, Reason: "persona_link_older_than_secret_fill"}
+	return explained(false, "persona_link_older_than_secret_fill")
 }
 
 // ApproveSecretFill has filling items (scheme://vault/item) into a page of site (or an app, site app://<bundle id>,

@@ -59,24 +59,24 @@ func TestMachinesListFacts(t *testing.T) {
 		t.Fatalf("list: %s", text)
 	}
 	a, b, c, p := out.Machines[0], out.Machines[1], out.Machines[2], out.Machines[3]
-	if a.State != "online" || a.OS.Value != "Example OS" || a.Cores.Value != float64(8) || a.CPUBusyPercent.Value != float64(0) || a.MemoryAvailableBytes.Value != float64(60) || a.DiskFreeBytes.Value != float64(50) || a.WorkingAgents.Value != float64(1) || a.NodeOutdated.Value != false {
+	if a.State() != "online" || a.OS().Value() != "Example OS" || a.Cores().Value() != float64(8) || a.CPUBusyPercent().Value() != float64(0) || a.MemoryAvailableBytes().Value() != float64(60) || a.DiskFreeBytes().Value() != float64(50) || a.WorkingAgents().Value() != float64(1) || a.NodeOutdated().Value() != false {
 		t.Fatalf("active: %s", text)
 	}
-	failed, ok := a.FailingLaunchers.Value.([]any)
+	failed, ok := a.FailingLaunchers().Value().([]any)
 	if !ok || len(failed) != 1 {
 		t.Fatalf("launcher failures: %s", text)
 	}
-	if b.CPUBusyPercent.Value != nil || b.CPUBusyPercent.Reason != "sample_stale" || b.SampleAgeSeconds.Value == nil {
+	if b.CPUBusyPercent().Value() != nil || b.CPUBusyPercent().Reason() != "sample_stale" || b.SampleAgeSeconds().Value() == nil {
 		t.Fatalf("stale: %s", text)
 	}
-	if c.State != "offline" || c.WorkingAgents.Value != nil || c.NodeOutdated.Value != nil {
+	if c.State() != "offline" || c.WorkingAgents().Value() != nil || c.NodeOutdated().Value() != nil {
 		t.Fatalf("offline: %s", text)
 	}
-	reason, ok := c.StateReason.Value.(map[string]any)
+	reason, ok := c.StateReason().Value().(map[string]any)
 	if !ok || reason["category"] != "timeout" {
 		t.Fatalf("offline reason: %s", text)
 	}
-	if p.State != "pending" || p.StateReason.Reason != "connection_pending" {
+	if p.State() != "pending" || p.StateReason().Reason() != "connection_pending" {
 		t.Fatalf("pending: %s", text)
 	}
 }
@@ -100,7 +100,7 @@ func TestMachinesListReconnectAndOSFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := out.Machines[0]
-	if m.OS.Value != "linux" || m.MemoryAvailableBytes.Value != nil || m.MemoryAvailableBytes.Reason != "sample_before_current_connection" || m.SampleAgeSeconds.Value == nil {
+	if m.OS().Value() != "linux" || m.MemoryAvailableBytes().Value() != nil || m.MemoryAvailableBytes().Reason() != "sample_before_current_connection" || m.SampleAgeSeconds().Value() == nil {
 		t.Fatalf("reconnected machine: %s", text)
 	}
 }
@@ -124,10 +124,10 @@ func TestMachinesListAmbiguousAndMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := out.Machines[0]
-	if m.CPUBusyPercent.Reason != "metric_not_reported" || m.MemoryAvailableBytes.Reason != "memory_measurement_missing_or_ambiguous" || m.Swap.Reason != "swap_measurement_missing_or_ambiguous" || m.DiskFreeBytes.Reason != "disk_measurement_missing_or_ambiguous" || m.WorkingAgents.Reason != "sessions_unavailable" || m.NodeOutdated.Reason != "target_version_not_confirmed" {
+	if m.CPUBusyPercent().Reason() != "metric_not_reported" || m.MemoryAvailableBytes().Reason() != "memory_measurement_missing_or_ambiguous" || m.Swap().Reason() != "swap_measurement_missing_or_ambiguous" || m.DiskFreeBytes().Reason() != "disk_measurement_missing_or_ambiguous" || m.WorkingAgents().Reason() != "sessions_unavailable" || m.NodeOutdated().Reason() != "target_version_not_confirmed" {
 		t.Fatalf("unexpected facts: %s", text)
 	}
-	if m.BatteryPercent != nil || m.BatteryCharging != nil || m.TempC != nil {
+	if m.BatteryPercent() != nil || m.BatteryCharging() != nil || m.TempC() != nil {
 		t.Fatalf("expected nil battery/temp when absent: %s", text)
 	}
 }
@@ -208,11 +208,11 @@ func TestMachinesListSilentNodeIsNotOnline(t *testing.T) {
 		t.Fatal(err)
 	}
 	mini, fresh, rec := out.Machines[0], out.Machines[1], out.Machines[2]
-	reason, ok := mini.StateReason.Value.(map[string]any)
-	if mini.State != "unresponsive" || !ok || reason["category"] != "no_recent_report" || reason["last_report_age_seconds"].(float64) < 1500 {
-		t.Fatalf("silent node reported as %q: %s", mini.State, text)
+	reason, ok := mini.StateReason().Value().(map[string]any)
+	if mini.State() != "unresponsive" || !ok || reason["category"] != "no_recent_report" || reason["last_report_age_seconds"].(float64) < 1500 {
+		t.Fatalf("silent node reported as %q: %s", mini.State(), text)
 	}
-	if fresh.State != "online" || rec.State != "online" {
+	if fresh.State() != "online" || rec.State() != "online" {
 		t.Fatalf("fresh/reconnected must stay online: %s", text)
 	}
 	agents := s.describeAgents(context.Background(), "all", "", "")
