@@ -19,5 +19,8 @@
   "gateway_deny_compound_write": "This write action was combined with other commands and blocked. Run it on its own so you can review and approve it.",
   "gateway_approval_needed": "This action needs your approval before running.",
   "runtime_denied": "This Lark operation was denied.",
-  "shell_env_unavailable": "The session stopped because it could not set up Lark approval checks."
+  "shell_env_unavailable": "The session stopped because it could not set up Lark approval checks.",
+  "custom_rule_denied": "This command is blocked by a configured command gate rule.",
+  "custom_rule_confirm": "This command requires your approval under a configured command gate rule.",
+  "custom_rule_allowed": "Allowed by a configured command gate rule."
 }

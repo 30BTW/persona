@@ -68,7 +68,7 @@ func TestCommandGatePolicyBypassScriptWireOmitZero(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Policy != withPolicy.Policy {
+	if !decoded.Policy.Equal(withPolicy.Policy) {
 		t.Fatalf("round-trip policy = %+v, want %+v", decoded.Policy, withPolicy.Policy)
 	}
 }

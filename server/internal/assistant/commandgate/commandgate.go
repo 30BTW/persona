@@ -8,6 +8,7 @@ package commandgate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"sync"
@@ -15,6 +16,17 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// Validate checks an optional assistant.command_gate policy against fail-closed invariants.
+func Validate(p *proto.CommandGatePolicy) error {
+	if p == nil {
+		return nil
+	}
+	if err := p.Validate(); err != nil {
+		return fmt.Errorf("assistant.command_gate: %w", err)
+	}
+	return nil
+}
 
 const defaultReloadInterval = 5 * time.Second
 
@@ -155,9 +167,9 @@ func (c *policyCache) read(file string, force bool, readPolicy func(string) (pro
 			c.errSeen, c.errInfo = false, nil
 			c.policy = proto.CommandGatePolicy{}
 			if !c.broadcastedSet {
-				c.broadcasted, c.broadcastedSet = c.policy, true
+				c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
 			}
-			return c.policy, c.policy != c.broadcasted
+			return c.policy.Clone(), !c.policy.Equal(c.broadcasted)
 		}
 		if !c.errSeen {
 			c.errSeen = true
@@ -165,43 +177,46 @@ func (c *policyCache) read(file string, force bool, readPolicy func(string) (pro
 				logf("assistant: %s: command_gate stat failed (%v); keeping previous policy", file, err)
 			}
 		}
-		return c.policy, false
+		return c.policy.Clone(), false
 	}
 	if !force && c.loaded && !c.missing && c.info != nil &&
 		os.SameFile(c.info, info) && c.modTime.Equal(info.ModTime()) && c.size == info.Size() {
-		return c.policy, c.broadcastedSet && c.policy != c.broadcasted
+		return c.policy.Clone(), c.broadcastedSet && !c.policy.Equal(c.broadcasted)
 	}
 	if !force && c.errSeen && c.errInfo != nil &&
 		os.SameFile(c.errInfo, info) && c.errModTime.Equal(info.ModTime()) && c.errSize == info.Size() {
-		return c.policy, false
+		return c.policy.Clone(), false
 	}
 	policy, err := readPolicy(file)
+	if err == nil {
+		err = policy.Validate()
+	}
 	if err != nil {
 		c.errSeen, c.errInfo, c.errModTime, c.errSize = true, info, info.ModTime(), info.Size()
 		if logf != nil {
 			logf("assistant: %s: command_gate reload failed (%v); keeping previous policy", file, err)
 		}
-		return c.policy, false
+		return c.policy.Clone(), false
 	}
 	c.loaded, c.missing, c.info, c.modTime, c.size = true, false, info, info.ModTime(), info.Size()
 	c.errSeen, c.errInfo = false, nil
-	c.policy = policy
+	c.policy = policy.Clone()
 	if !c.broadcastedSet {
-		c.broadcasted, c.broadcastedSet = policy, true
+		c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
 	}
-	return c.policy, c.policy != c.broadcasted
+	return c.policy.Clone(), !c.policy.Equal(c.broadcasted)
 }
 
 func (c *policyCache) takePendingBroadcast() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.broadcastedSet {
-		c.broadcasted, c.broadcastedSet = c.policy, true
+		c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
 		return false
 	}
-	if c.policy == c.broadcasted {
+	if c.policy.Equal(c.broadcasted) {
 		return false
 	}
-	c.broadcasted = c.policy
+	c.broadcasted = c.policy.Clone()
 	return true
 }

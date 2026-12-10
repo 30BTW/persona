@@ -1,6 +1,7 @@
 package commandgate
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -29,7 +30,10 @@ func readTestPolicy(file string) (proto.CommandGatePolicy, error) {
 	if c.Assistant == nil || c.Assistant.CommandGate == nil {
 		return proto.CommandGatePolicy{}, nil
 	}
-	return *c.Assistant.CommandGate, nil
+	if err := c.Assistant.CommandGate.Validate(); err != nil {
+		return proto.CommandGatePolicy{}, err
+	}
+	return c.Assistant.CommandGate.Clone(), nil
 }
 
 func TestCommandGatePolicyWireOmitZero(t *testing.T) {
@@ -66,7 +70,7 @@ func TestCommandGatePolicyWireOmitZero(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"prefer":"cli"}`), &legacy); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.Policy != (proto.CommandGatePolicy{}) {
+	if !legacy.Policy.IsZero() {
 		t.Fatalf("legacy decode policy = %+v, want zero", legacy.Policy)
 	}
 }
@@ -148,5 +152,130 @@ func TestReadCommandGatePolicyAndStatCache(t *testing.T) {
 	}
 	if p, dirty := cache.read(cfgFile, false, readTestPolicy, logf); p.AllowLocalDownloadPaths || !dirty {
 		t.Fatalf("deleted file should reset to zero and mark dirty: policy=%+v dirty=%v", p, dirty)
+	}
+}
+
+func TestReadCommandGateCustomRulesFailClosedAndReload(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "manager.json")
+	t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+
+	validRules := `{"assistant":{"command_gate":{"rules":[{"name":"deny-force","prefix":["git","push","--force"],"action":"deny","reason":"Blocked force push"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(validRules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t0, t0)
+
+	var cache policyCache
+	var logs []string
+	logf := func(format string, args ...any) { logs = append(logs, format) }
+
+	p, dirty := cache.read(cfgFile, false, readTestPolicy, logf)
+	if dirty || len(p.Rules) != 1 || p.Rules[0].Action != proto.CommandGateActionDeny {
+		t.Fatalf("initial valid rules: policy=%+v dirty=%v", p, dirty)
+	}
+
+	// Mutating returned slice must not affect cached policy.
+	p.Rules[0].Action = proto.CommandGateActionAllow
+	p2, _ := cache.read(cfgFile, false, readTestPolicy, logf)
+	if p2.Rules[0].Action != proto.CommandGateActionDeny {
+		t.Fatalf("cached policy mutated through caller slice: %+v", p2)
+	}
+
+	// Invalid regex -> fail closed, keep previous valid rules, no broadcast.
+	t1 := t0.Add(2 * time.Second)
+	badRegex := `{"assistant":{"command_gate":{"rules":[{"regex":"[invalid(","action":"allow"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(badRegex), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t1, t1)
+	p, dirty = cache.read(cfgFile, false, readTestPolicy, logf)
+	if dirty || len(p.Rules) != 1 || p.Rules[0].Name != "deny-force" {
+		t.Fatalf("invalid regex should keep previous valid rules: policy=%+v dirty=%v", p, dirty)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("invalid regex log count = %d, want 1", len(logs))
+	}
+
+	// Update to valid confirm rule -> marks dirty and transitions.
+	t2 := t1.Add(2 * time.Second)
+	updatedRules := `{"assistant":{"command_gate":{"rules":[{"name":"confirm-kube","executable":"kubectl","action":"confirm"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(updatedRules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t2, t2)
+	p, dirty = cache.read(cfgFile, false, readTestPolicy, logf)
+	if !dirty || len(p.Rules) != 1 || p.Rules[0].Name != "confirm-kube" {
+		t.Fatalf("valid rule update: policy=%+v dirty=%v", p, dirty)
+	}
+	if !cache.takePendingBroadcast() {
+		t.Fatal("expected pending broadcast on rule change")
+	}
+}
+
+type fakeGateHost struct {
+	file        string
+	invalidated int
+	logs        []string
+}
+
+func (h *fakeGateHost) ConfigFile() string { return h.file }
+func (h *fakeGateHost) ReadPolicy(file string) (proto.CommandGatePolicy, error) {
+	return readTestPolicy(file)
+}
+func (h *fakeGateHost) InvalidateLark(context.Context) error {
+	h.invalidated++
+	return nil
+}
+func (h *fakeGateHost) Logf(format string, args ...any) { h.logs = append(h.logs, format) }
+
+func TestComponentSyncCustomRulesAndExecutablesFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "manager.json")
+	t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+
+	initial := `{"assistant":{"command_gate":{"rules":[{"name":"deny-destructive","executables":["rm","dd","mkfs"],"action":"deny","reason":"Destructive tool blocked"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t0, t0)
+
+	host := &fakeGateHost{file: cfgFile}
+	comp := New(host)
+	ctx := context.Background()
+
+	got := comp.Policy()
+	if len(got.Rules) != 1 || got.Rules[0].Name != "deny-destructive" || len(got.Rules[0].Executables) != 3 {
+		t.Fatalf("initial policy = %+v", got)
+	}
+
+	// Broken config with empty-matcher allow rule must fail closed, preserve prior valid rule, and not broadcast.
+	t1 := t0.Add(2 * time.Second)
+	invalid := `{"assistant":{"command_gate":{"rules":[{"action":"allow"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(invalid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t1, t1)
+	if comp.Sync(ctx, true) || host.invalidated != 0 {
+		t.Fatalf("invalid rules must not broadcast: invalidated=%d", host.invalidated)
+	}
+	got = comp.Policy()
+	if len(got.Rules) != 1 || got.Rules[0].Name != "deny-destructive" {
+		t.Fatalf("after invalid update: got=%+v, want preserved deny-destructive", got)
+	}
+
+	// Valid update with tool allowlist triggers InvalidateLark broadcast and serves updated rules.
+	t2 := t1.Add(2 * time.Second)
+	updated := `{"assistant":{"command_gate":{"relax_non_gated_bypass_scripts":true,"rules":[{"name":"allow-dev","executables":["git","go","rg"],"action":"allow"},{"name":"confirm-kube","executable":"kubectl","action":"confirm"}]}}}`
+	if err := os.WriteFile(cfgFile, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cfgFile, t2, t2)
+	if !comp.Sync(ctx, true) || host.invalidated != 1 {
+		t.Fatalf("valid update must trigger 1 invalidation broadcast: invalidated=%d", host.invalidated)
+	}
+	got = comp.Policy()
+	if !got.RelaxNonGatedBypassScripts || len(got.Rules) != 2 || len(got.Rules[0].Executables) != 3 || got.Rules[1].Name != "confirm-kube" {
+		t.Fatalf("after valid update: got=%+v", got)
 	}
 }

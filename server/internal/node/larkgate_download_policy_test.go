@@ -313,7 +313,7 @@ func TestLarkDownloadPolicyMatrix(t *testing.T) {
 		if _, err := n.invalidateAssistantLark(context.Background(), buswire.None{}); err != nil {
 			t.Fatal(err)
 		}
-		if n.larkCfg.Policy != (proto.CommandGatePolicy{}) {
+		if !n.larkCfg.Policy.IsZero() {
 			t.Fatalf("invalidated cache did not zero Policy: %+v", n.larkCfg.Policy)
 		}
 		res, err := n.larkCheckOutcome(context.Background(), testThread, work, cmd,

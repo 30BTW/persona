@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
+	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -135,6 +136,9 @@ func readOwnConfig(file string) (ownConfig, error) {
 				return c, err
 			}
 		}
+		if err := commandgate.Validate(a.CommandGate); err != nil {
+			return c, err
+		}
 	}
 	return c, c.ProjectReview.validate()
 }
@@ -220,16 +224,12 @@ func (c ownConfig) over(h Hello) Hello {
 }
 
 // readCommandGatePolicy reads the file-only assistant.command_gate policy from manager.json.
-// A missing file or omitted section returns the zero policy (all flags false).
 func readCommandGatePolicy(file string) (proto.CommandGatePolicy, error) {
 	c, err := readOwnConfig(file)
-	if err != nil {
+	if err != nil || c.Assistant == nil || c.Assistant.CommandGate == nil {
 		return proto.CommandGatePolicy{}, err
 	}
-	if c.Assistant == nil || c.Assistant.CommandGate == nil {
-		return proto.CommandGatePolicy{}, nil
-	}
-	return *c.Assistant.CommandGate, nil
+	return c.Assistant.CommandGate.Clone(), nil
 }
 
 // positiveDays is m without its non-positive values (a source with 0 days keeps attachment_days); nil when none is
