@@ -24,7 +24,7 @@ import (
 
 const testPassword = "hunter2-SECRET-xyz"
 
-// secretRig is a manager with the fleet on, the assistant's computer "server" and the target "mac" (named "Mac mini"), a node there that answers secret.run, and everything the manager writes, logs or tells kept for a look.
+// secretRig is a manager with the fleet on, the assistant's computer "server" and the target "mac" (a desktop machine), a node there that answers secret.run, and everything the manager writes, logs or tells kept for a look.
 type secretRig struct {
 	t   *testing.T
 	s   *Service

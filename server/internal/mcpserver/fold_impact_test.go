@@ -374,7 +374,6 @@ func TestST4AssistantConversationRelayTools(t *testing.T) {
 	}
 }
 
-
 // TestFoldSensitiveSearchAndCallMatrix drives the meta-tools against manager-shaped replies for the
 // folding scenes: excluded scenes expose no high-sensitivity tools in search and reject a
 // high-sensitivity tool meta-call at the fold edge; Main discovers and dispatches high-sensitivity
