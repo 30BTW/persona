@@ -171,3 +171,46 @@ func containsWholeToken(source, tok string) bool {
 	}
 	return tok == ""
 }
+
+// An owner's reply names an option only exactly: a letter in displayed order or a whole label, whitespace and
+// punctuation aside; prose, partial labels, other case and anything ambiguous name none.
+func TestMatchOption(t *testing.T) {
+	options := []string{"Small rollout", "Full rollout"}
+	for _, tc := range []struct {
+		name, text string
+		want       int
+	}{
+		{"first letter", "A", 0},
+		{"second letter", "B", 1},
+		{"lowercase letter", "b", 1},
+		{"letter punctuation", "「 B!」", 1},
+		{"full label", "Full rollout", 1},
+		{"label spacing", " Full \trollout! ", 1},
+		{"label punctuation", "Full-rollout", 1},
+		{"incomplete label", "Full", -1},
+		{"label case is exact", "full rollout", -1},
+		{"prose", "I choose B", -1},
+		{"two letters", "A/B", -1},
+		{"negation", "Not B, A", -1},
+		{"out of range", "C", -1},
+		{"number", "2", -1},
+		{"empty", " \t\n", -1},
+		{"punctuation only", "!?...", -1},
+	} {
+		if got := MatchOption(tc.text, options, true); got != tc.want {
+			t.Errorf("%s: MatchOption(%q) = %d, want %d", tc.name, tc.text, got, tc.want)
+		}
+	}
+	if got := MatchOption("D.", append(options, "Wait", "Cancel"), true); got != 3 {
+		t.Errorf("the fourth letter chose %d", got)
+	}
+	if got := MatchOption("B", options, false); got != -1 {
+		t.Errorf("a letter chose %d where letters are not allowed", got)
+	}
+	if got := MatchOption("Ship now", []string{"Ship now", "Ship-now"}, true); got != -1 {
+		t.Errorf("two labels alike chose %d", got)
+	}
+	if got := MatchOption("A", []string{"B", "A"}, true); got != -1 {
+		t.Errorf("a letter and a label naming different options chose %d", got)
+	}
+}

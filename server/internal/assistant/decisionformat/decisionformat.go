@@ -1,6 +1,7 @@
 // Package decisionformat is the text formatting of the owner's decisions, apart from what a decision is: the first
 // screen's headline and option lines kept short without cutting inside words, versions, numbers or URLs, the rest kept
-// for the collapsible detail and the full views, and Markdown fences closed where a clip cuts them. It holds no state
+// for the collapsible detail and the full views, Markdown fences closed where a clip cuts them, and an owner's reply
+// read as one of the options (MatchOption). It holds no state
 // and runs nothing; the assistant's root package holds the decisions and calls it (docs/server/architecture.md "The
 // assistant root package").
 //
@@ -734,4 +735,41 @@ func Clean(s string) string {
 		out = out[:len(out)-1]
 	}
 	return strings.Join(out, "\n")
+}
+
+// MatchOption is the option an owner's reply names exactly, by its index in labels (-1: none). Letters name options in
+// displayed order (with allowLetters); a label matches in full, ignoring only whitespace and punctuation. A letter and a
+// label naming different options, or two labels alike, are ambiguous: no choice.
+func MatchOption(text string, labels []string, allowLetters bool) int {
+	normalize := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) || unicode.IsPunct(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	answer := normalize(text)
+	if answer == "" {
+		return -1
+	}
+	chosen := -1
+	if allowLetters && len(answer) == 1 {
+		c := answer[0]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c >= 'A' && int(c-'A') < len(labels) {
+			chosen = int(c - 'A')
+		}
+	}
+	for i, label := range labels {
+		if normalize(label) == answer {
+			if chosen >= 0 && chosen != i {
+				return -1
+			}
+			chosen = i
+		}
+	}
+	return chosen
 }

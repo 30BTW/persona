@@ -288,7 +288,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			Allowed: s.terminalReclaimAllowed(ctx, machine, q, time.Now()), IdleChecked: q.IdleSeconds != nil,
 		}, true, nil
 	case assistantwire.MethodOwnerLines: // its Agents' lines, for the owner's words (#25219)
-		out, err := s.ownerWords().NodeLines(ctx, machine, s.settings(ctx).MachineID, params)
+		out, err := s.ownerWords().NodeLines(ctx, machine, s.settings(ctx).MachineID, params, s.lineJudged)
 		return out, true, err
 	case assistantwire.NodeGoalWait:
 		var q assistantwire.GoalWaitQuery

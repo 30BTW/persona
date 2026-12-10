@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -408,40 +409,14 @@ func exactDecisionOption(text string, options []DecisionOption) string {
 }
 
 func matchDecisionOption(text string, options []DecisionOption, allowLetters bool) string {
-	normalize := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) || unicode.IsPunct(r) {
-				return -1
-			}
-			return r
-		}, s)
+	labels := make([]string, len(options))
+	for i, o := range options {
+		labels[i] = o.Label
 	}
-	answer := normalize(text)
-	if answer == "" {
-		return ""
+	if i := decisionformat.MatchOption(text, labels, allowLetters); i >= 0 {
+		return options[i].Label
 	}
-	chosen := -1
-	if allowLetters && len(answer) == 1 {
-		c := answer[0]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		if c >= 'A' && int(c-'A') < len(options) {
-			chosen = int(c - 'A')
-		}
-	}
-	for i, option := range options {
-		if normalize(option.Label) == answer {
-			if chosen >= 0 && chosen != i {
-				return ""
-			}
-			chosen = i
-		}
-	}
-	if chosen < 0 {
-		return ""
-	}
-	return options[chosen].Label
+	return ""
 }
 
 func agentDecisionReplyKey(a acceptAsk) string {
@@ -579,7 +554,28 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 				return
 			}
 		}
-		s.agentDecisionSpoke(context.Background(), r, at, "")
+		s.holdForLine(r, at)
 	}
 	s.inOrder(settle)
+}
+
+var promptHoldFor = ownerwords.PromptHoldFor // how long a prompt waits for its line (var for tests)
+
+// holdForLine: where the node reports its Agents' lines, a prompt to a task's Agent waits for its line's judgement, its
+// deadline default too (supervisorSettlePending); only the owner's line, or none by promptHoldFor, pauses the default,
+// with its words, so an exact option still answers (#28478). Elsewhere it pauses it now, as before.
+func (s *Service) holdForLine(r SessionRef, at time.Time) {
+	todo := s.activeTodoOf(r.MachineID, r.SessionID)
+	if todo == "" || !s.ownerWords().LinesReported(r.MachineID, s.physicalDevices()) {
+		s.agentDecisionSpoke(context.Background(), r, at, "")
+		return
+	}
+	s.supervisorSettles.prompts.Hold(r.MachineID, r.SessionID, todo, at, time.Now(), promptHoldFor, func(text string) {
+		s.inOrder(func() { s.agentDecisionSpoke(context.Background(), r, at, text) })
+	})
+}
+
+// lineJudged hears a line NodeLines judged (ownerwords.LineJudged), for the prompts held for it.
+func (s *Service) lineJudged(machine, session string, at time.Time, owner bool, text string) {
+	s.supervisorSettles.prompts.Judge(machine, session, at, owner, text, time.Now())
 }

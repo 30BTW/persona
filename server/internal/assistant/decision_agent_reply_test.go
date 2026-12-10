@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -97,6 +98,54 @@ func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
 		}
 	}
 }
+
+// On a computer that reports its Agents' lines, a hook prompt waits for its line's judgement, the deadline default
+// with it (#28478): the owner's typed line pauses the default, another sender's does not, and a prompt whose line never
+// comes pauses it as before, so the owner's words are never taken for a script's.
+func TestHookPromptWaitsForItsLinesJudgement(t *testing.T) {
+	old := promptHoldFor
+	promptHoldFor = 400 * time.Millisecond
+	t.Cleanup(func() { promptHoldFor = old })
+	for _, tc := range []struct {
+		name         string
+		judged, mine bool // a line judged (NodeLines; its rule: ownerwords), the owner's
+		pause        bool
+	}{
+		{"the owner's line", true, true, true},
+		{"another sender's line", true, false, false},
+		{"no line", false, false, true},
+	} {
+		s, _, todo := decisionAgentReplyService(t)
+		s.devs = linesDevs{newFleetDevs()}
+		a, at := askOf(s, todo.ID), time.Now()
+		params, _ := json.Marshal(map[string]any{"session_id": a.SessionID, "event": "UserPromptSubmit", "prompt_source": "user"})
+		if !s.NodeEvent(a.MachineID, "hook.event", params) {
+			t.Fatal("hook event was not accepted")
+		}
+		waitFor(t, "the prompt held", func() bool { return s.supervisorSettles.prompts.Holds(todo.ID, time.Now()) })
+		pastDeadline(t, s, todo.ID)
+		reached := false
+		s.deadlineDefaultHook = func(id string) { reached = reached || id == todo.ID }
+		s.sweepDecisionDeadlines(time.Now())
+		s.deadlineDefaultHook = nil
+		if got := askOf(s, todo.ID); reached || !got.DueAt.IsZero() || got.AgentReply != nil {
+			t.Fatalf("%s: the deadline reached its default (%v) or paused while the prompt waited: %+v", tc.name, reached, got)
+		}
+		if tc.judged {
+			s.lineJudged(a.MachineID, a.SessionID, at, tc.mine, "先别动，等我看完")
+		} else {
+			time.Sleep(promptHoldFor + 200*time.Millisecond) // sleep-ok: past the hold, then the queue
+		}
+		waitFleetOrder(t, s)
+		if got := askOf(s, todo.ID); (got.AgentReply != nil) != tc.pause || s.supervisorSettles.prompts.Holds(todo.ID, time.Now()) {
+			t.Fatalf("%s: paused %v, want %v", tc.name, got.AgentReply != nil, tc.pause)
+		}
+	}
+}
+
+type linesDevs struct{ Devices } // devices whose nodes report their Agents' lines
+
+func (linesDevs) NodeAnnounced(_, capability string) bool { return capability == nodeproto.OwnerLines }
 
 // An accept holds its todo's action lock across session.send. Its own UserPromptSubmit must not wait for that lock on
 // the manager's read loop: the event returns now and the ordered decision work runs once the send has completed.

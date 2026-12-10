@@ -54,6 +54,9 @@ func ReportedLine(l assistantwire.OwnerLine) (source, why string, skip bool) {
 // OwnerTyped is owner_typed, the source the queue keeps of a reported line.
 const OwnerTyped = ownerSourceTyped
 
+// Unverified is unverified: a line whose sender could not be looked for.
+const Unverified = ownerSourceUnverified
+
 func hasMark(l assistantwire.OwnerLine, m assistantwire.OwnerLineMark) bool {
 	for _, x := range l.Marks {
 		if x == m {

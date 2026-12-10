@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -53,11 +54,34 @@ func TestNodeLinesKeepTheOwnersTypedLines(t *testing.T) {
 		// the main chat typed it into this Agent with agent_send, from the assistant's computer (found there)
 		line("i7", "The hub is deployed, please check the terminal line now", nil),
 	}})
+	type judged struct {
+		machine, session string
+		at               time.Time
+		owner            bool
+		text             string
+	}
+	var heard []judged
 	for range 2 {
-		out, err := w.NodeLines(context.Background(), "mac-1", "hub", req)
+		out, err := w.NodeLines(context.Background(), "mac-1", "hub", req, func(machine, session string, at time.Time, owner bool, text string) {
+			heard = append(heard, judged{machine, session, at, owner, text})
+		})
 		if err != nil || out.Taken != 7 {
 			t.Fatalf("taken %d, %v; want all 7", out.Taken, err)
 		}
+	}
+	// A held prompt hears every judged line: the owner's two typed ones as the owner's, the Agent's, the system's,
+	// the route's and the one the main chat sent as another sender's; the unverified one not at all (#28478).
+	owner := map[string]bool{}
+	for _, j := range heard[:len(heard)/2] {
+		if j.machine != "mac-1" || j.session != "agent-1" || !j.at.Equal(at) {
+			t.Fatalf("a judged line: %+v", j)
+		}
+		owner[j.text] = j.owner
+	}
+	want := map[string]bool{"Rename the export button": true, "Use token=abcd1234efgh5678 for it": true, "Report back to the lead": false,
+		"Task done": false, "Sent from the app": false, "The hub is deployed, please check the terminal line now": false}
+	if len(heard) != 12 || !maps.Equal(owner, want) {
+		t.Fatalf("judged %d lines: %v, want twice %v", len(heard), owner, want)
 	}
 	rows := st.Rows()
 	if len(rows) != 2 {
@@ -75,23 +99,23 @@ func TestNodeLinesKeepTheOwnersTypedLines(t *testing.T) {
 	if len(asked) != 6 { // the three typed lines, asked about on the assistant's computer, twice
 		t.Fatalf("asked the assistant's computer about %d lines, want 6", len(asked))
 	}
-	if _, err := w.NodeLines(context.Background(), "mac-1", "hub", json.RawMessage(`{"lines":"no"}`)); err == nil {
+	if _, err := w.NodeLines(context.Background(), "mac-1", "hub", json.RawMessage(`{"lines":"no"}`), nil); err == nil {
 		t.Fatal("a request that cannot be read was taken")
 	}
 	var none ownerwords.Words
-	if _, err := none.NodeLines(context.Background(), "mac-1", "hub", req); err == nil {
+	if _, err := none.NodeLines(context.Background(), "mac-1", "hub", req, nil); err == nil {
 		t.Fatal("a manager with no queue took the lines (the node would let them go)")
 	}
 	// The assistant's computer could not be searched: the batch fails, so the node keeps it and sends it again.
 	failing := &callingHost{Host: ownerwordstest.Host{Database: &ownerwordstest.Store{}, Log: t.Logf}, call: func(string, string, any, any) error {
 		return errors.New("offline")
 	}}
-	if _, err := ownerwords.New(failing).NodeLines(context.Background(), "mac-1", "hub", req); err == nil {
+	if _, err := ownerwords.New(failing).NodeLines(context.Background(), "mac-1", "hub", req, nil); err == nil {
 		t.Fatal("lines were taken with no search for their sender on the assistant's computer")
 	}
 	// Lines that arrived on the assistant's own computer: its node looked already, nothing more to ask.
 	own, ownSt := queue(t)
-	if out, err := own.NodeLines(context.Background(), "hub", "hub", req); err != nil || out.Taken != 7 || len(ownSt.Rows()) != 3 {
+	if out, err := own.NodeLines(context.Background(), "hub", "hub", req, nil); err != nil || out.Taken != 7 || len(ownSt.Rows()) != 3 {
 		t.Fatalf("on the assistant's computer: %+v %v, %d kept", out, err, len(ownSt.Rows()))
 	}
 }
