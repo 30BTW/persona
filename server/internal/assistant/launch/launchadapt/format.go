@@ -171,8 +171,12 @@ func FormatFailureForModel(f launch.Fail, langCode, rawModel string) error {
 	case assistantwire.LaunchFailEffortConflict:
 		text = i18n.T(lang, "assistant-execution.refusal_effort_conflict", i18n.Args{"model": d.Query, "effort": d.RequestedEffort})
 	case assistantwire.LaunchFailEffortUnsupported:
+		target := cmp.Or(d.Channel, d.Runtime)
+		if d.Query != "" {
+			target += " / " + d.Query
+		}
 		text = i18n.T(lang, "assistant-execution.refusal_effort_unsupported", i18n.Args{
-			"runtime": d.Runtime, "effort": d.RequestedEffort, "supported": cmp.Or(strings.Join(d.SupportedEfforts, ", "), "none"),
+			"runtime": target, "effort": d.RequestedEffort, "supported": cmp.Or(strings.Join(d.SupportedEfforts, ", "), "none"),
 		})
 	case assistantwire.LaunchFailSpeedUnsupported:
 		msg := i18n.ErrEnglish("assistant-execution.refusal_speed_unsupported", i18n.Args{"runtime": d.Runtime, "speed": d.BlockReason})

@@ -450,29 +450,28 @@ func Resolve(draft LaunchDraft, facts LaunchFacts) (out outcome.Of[ResolvedLaunc
 		eff := unwrapEffort(resolvedEffort)
 		if eff != EffortAuto() {
 			supported := effectiveSupportedEfforts(modelEfforts, rtDecl.efforts)
+			requireSupported := rtDecl.effortPolicy == EffortPolicyRequireSupported()
 			noEffortSupport := rtDecl.effortVia == EffortWireNone() && finalEffortWire != EffortWireModelSuffix()
+			if requireSupported && finalEffortWire == EffortWireNone() {
+				noEffortSupport = true
+				supported = EffortList{}
+			}
 			unsupportedLevel := len(supported.effortList) > 0 && !containsEffort(supported.effortList, eff)
 			if noEffortSupport || unsupportedLevel {
-				if isExplicitSource(effortSrc) {
-					switch rtDecl.effortPolicy {
-					case EffortPolicyRefuseExplicit():
-						return out.Err(effortUnsupportedFailure{
-							Refusal:   fail.NewRefusal(fail.NewCode("launch.effort.unsupported")),
-							runtime:   rtDecl.name,
-							effort:    eff,
-							supported: supported,
-						})
-					case EffortPolicyPassthroughExplicit():
-						// Keep explicit effort verbatim on the wire for downstream node validation.
-					default:
-						finalEffort = opt.None[Effort]()
-						wireEffort = opt.None[Effort]()
-						notices = append(notices, ResolutionNotice{
-							kind:          NoticeKindDefaultEffortDropped(),
-							droppedEffort: opt.Some(eff),
-						})
-					}
-				} else {
+				switch {
+				case requireSupported || rtDecl.effortPolicy == EffortPolicyRefuseExplicit() && isExplicitSource(effortSrc):
+					return out.Err(effortUnsupportedFailure{
+						Refusal:   fail.NewRefusal(fail.NewCode("launch.effort.unsupported")),
+						runtime:   rtDecl.name,
+						channel:   chDecl.name,
+						model:     finalCanonical,
+						machine:   machine.id,
+						effort:    eff,
+						supported: supported,
+					})
+				case rtDecl.effortPolicy == EffortPolicyPassthroughExplicit() && isExplicitSource(effortSrc):
+					// Keep explicit effort verbatim on the wire for downstream node validation.
+				default:
 					finalEffort = opt.None[Effort]()
 					wireEffort = opt.None[Effort]()
 					notices = append(notices, ResolutionNotice{

@@ -330,7 +330,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				Capability: t.Capability, LegacyPermissionMode: t.Permission,
 				ReadonlyWork: t.Readonly, Todo: t.TodoID,
 			}
-			if err := s.models().PreflightUnplacedTask(ctx, draftIn, s.lang(ctx)); err != nil {
+			if err := s.models().PreflightTaskDraft(ctx, models.LaunchResolveReq{Draft: draftIn, Lang: s.lang(ctx), Space: s.taskDispatchSpace(ctx, t.Supervisor)}); err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
 			if t.Tier != "" {
@@ -976,7 +976,7 @@ func applyPlanEdit(t *PlanTask, e PlanTask) {
 	}
 	if s := strings.TrimSpace(e.Machine); s != "" {
 		if s != t.Machine {
-			t.MachinePolicy = machineFixed
+			t.MachinePolicy, t.Resolved = machineFixed, nil
 			// The user's explicit retarget supersedes a plan-time health detour: drop the stale reroute so the receipt
 			// names the machine the task will actually run on, not the old landing (#2271).
 			t.Reroute, t.Placement = nil, nil
@@ -999,23 +999,23 @@ func applyPlanEdit(t *PlanTask, e PlanTask) {
 	if s := strings.TrimSpace(e.Cwd); s != "" {
 		t.Cwd = s
 	}
-	if s := strings.TrimSpace(e.Launcher); s != "" {
-		t.Launcher = s
+	if s := strings.TrimSpace(e.Launcher); s != "" && s != t.Launcher {
+		t.Launcher, t.Resolved = s, nil
 	}
-	if s := strings.TrimSpace(e.Model); s != "" {
-		t.Model = s
+	if s := strings.TrimSpace(e.Model); s != "" && s != t.Model {
+		t.Model, t.Resolved = s, nil
 	}
-	if s := strings.TrimSpace(e.Tier); s != "" {
-		t.Tier = s
+	if s := strings.TrimSpace(e.Tier); s != "" && s != t.Tier {
+		t.Tier, t.Resolved = s, nil
 	}
-	if s := strings.TrimSpace(e.Effort); s != "" {
-		t.Effort = s
+	if s := strings.TrimSpace(e.Effort); s != "" && s != t.Effort {
+		t.Effort, t.Resolved = s, nil
 	}
-	if s := strings.TrimSpace(e.Speed); s != "" {
-		t.Speed = s
+	if s := strings.TrimSpace(e.Speed); s != "" && s != t.Speed {
+		t.Speed, t.Resolved = s, nil
 	}
 	if s := strings.TrimSpace(e.Permission); s != "" && s != strings.TrimSpace(t.Permission) {
-		t.Permission = s
+		t.Permission, t.Resolved = s, nil
 		t.CallerPermission = &s
 	}
 	if e.Ultracode != nil {

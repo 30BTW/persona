@@ -15,7 +15,7 @@ import (
 func BuildLaunchFacts(snap assistantwire.LaunchFactsSnapshot) outcome.Of[launch.LaunchFacts, launch.Fail] {
 	var f Facts
 	for _, rt := range snap.Runtimes {
-		f.AddRuntimeFor(rt, snap.EffectiveHost, snap.DeferNoModeExplicitEffort)
+		f.addRuntimeFor(rt, snap)
 	}
 	for _, ch := range snap.Channels {
 		f.AddChannel(ch)

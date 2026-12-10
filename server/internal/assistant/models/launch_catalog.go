@@ -160,19 +160,44 @@ func FormatLaunchNotices(r assistantwire.ResolvedLaunchWire, lang i18n.Lang) str
 	return launchadapt.FormatNoticesForReceipt(r, string(lang)).Text
 }
 
-// PreflightUnplacedTask validates the draft and refuses a known read-only conflict before the task is queued.
-func (c *Component) PreflightUnplacedTask(ctx context.Context, in assistantwire.LaunchDraftInput, lang i18n.Lang) error {
-	if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(in)); df != nil {
-		return FormatLaunchFailure(df, lang)
+// PreflightTaskDraft validates the input and checks placement-independent tasks against the available computers.
+func (c *Component) PreflightTaskDraft(ctx context.Context, req LaunchResolveReq) error {
+	if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(req.Draft)); df != nil {
+		return FormatLaunchFailure(df, req.Lang)
 	}
-	if strings.TrimSpace(in.Launcher) != "" {
-		_, _, err := c.ResolveLaunch(ctx, LaunchResolveReq{Draft: in, DraftFn: launchadapt.DraftFromTaskPlan, Lang: lang})
-		var refusal *rpc.Error
-		if errors.As(err, &refusal) && refusal.Code == "readonly_unsupported" {
-			return err
+	if req.Draft.Machine != "" {
+		return nil // a fixed task is checked by the caller after resolving its target
+	}
+	req.DraftFn, req.TaskDispatch = launchadapt.DraftFromTaskPlan, true
+	wire, _, err := c.ResolveLaunch(ctx, req)
+	var readonly *rpc.Error
+	if strings.TrimSpace(req.Draft.Launcher) != "" && errors.As(err, &readonly) && readonly.Code == "readonly_unsupported" {
+		return err
+	}
+	devices := c.host.Devices(ctx)
+	singleCodex := len(devices) == 1 && req.Draft.Pool == "" && wire.Runtime == "codex" && wire.WireEffort != "" && wire.WireEffort != "auto"
+	if !IsEffortRefusal(err) && !singleCodex {
+		return nil
+	}
+	// A preview's computer can refuse an effort that another computer supports. Keep the task eligible
+	// for placement unless every candidate independently rules it out.
+	for i := range devices {
+		req.Draft.Machine, req.Target = devices[i].ID, &devices[i]
+		_, _, candidateErr := c.ResolveLaunch(ctx, req)
+		if !IsEffortRefusal(candidateErr) {
+			return nil
+		}
+		if err == nil {
+			err = candidateErr
 		}
 	}
-	return nil
+	return err
+}
+
+// IsEffortRefusal reports that the resolved launch does not support its reasoning level.
+func IsEffortRefusal(err error) bool {
+	var refusal *assistantwire.LaunchRefusalError
+	return errors.As(err, &refusal) && refusal.Code == assistantwire.LaunchFailEffortUnsupported
 }
 
 type LaunchResolveReq struct {
@@ -191,6 +216,8 @@ type LaunchResolveReq struct {
 	SkipModelDefaults, IgnorePresetPermission, AllowUnlistedMachine, AllowUnlistedExplicitLauncher, AllowManagedAgyReadonly, RequireLauncher, LauncherDefaultEffort, SkipPresenceCheck bool
 	// KeepLegacyDefaults preserves launch defaults for dedicated review, repair, and recovery starts.
 	KeepLegacyDefaults bool
+	// RequireCompatibleEffort applies task effort preflight to dispatch entries that don't use tier quota routing.
+	RequireCompatibleEffort bool
 	// retryDefaultRole keeps the original default role while rechecking the target and its space execution hints.
 	retryDefaultRole bool
 	// FailClosedReadonly is the unified capability-closure gate for dispatch entries: a readonly intent on a
@@ -362,18 +389,7 @@ func (c *Component) hydrateExecDeclTarget(
 			if name == "" || proto.IsExternalLauncher(name) || !ok || len(d.machineChannels[machine][a.Spec.Channel].Models) > 0 || len(d.Channels[a.Spec.Channel].Models) > 0 {
 				continue
 			}
-			mctx, mcancel := context.WithTimeout(ctx, 3*time.Second)
-			if effHost != "" {
-				mctx = context.WithValue(mctx, LauncherModelHostKey{}, effHost)
-			}
-			if rows, rerr := c.LauncherModelRows(mctx, machine, name, false); rerr == nil && len(rows.Models) > 0 {
-				sup := hydrateChannelModels(d.Channels[a.Spec.Channel], rows.Models)
-				if rows.Locked != "" {
-					sup.ModelPolicy = &proto.ModelPolicy{Mode: proto.ModelPolicyFixed}
-				}
-				d.machineChannels[machine][a.Spec.Channel] = sup
-			}
-			mcancel()
+			c.loadChannelModels(ctx, d, machine, name, a.Spec.Channel, effHost)
 		}
 	}
 	if exists && !mr.Known {
@@ -382,6 +398,27 @@ func (c *Component) hydrateExecDeclTarget(
 	}
 	d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
 	return list, nodeLaunchers, effHost, hostRuntime, liveKnown
+}
+
+func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine, launcher, channel, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if host != "" {
+		ctx = context.WithValue(ctx, LauncherModelHostKey{}, host)
+	}
+	rows, err := c.LauncherModelRows(ctx, machine, launcher, false)
+	if err != nil || len(rows.Models) == 0 {
+		return false
+	}
+	supply := hydrateChannelModels(d.Channels[channel], rows.Models)
+	if rows.Locked != "" {
+		supply.ModelPolicy = &proto.ModelPolicy{Mode: proto.ModelPolicyFixed}
+	}
+	if d.machineChannels[machine] == nil {
+		d.machineChannels[machine] = map[string]proto.ChannelSupply{}
+	}
+	d.machineChannels[machine][channel] = supply
+	return true
 }
 
 // companionRuns follows the node's startRuntime ownership. Use the node's own list before Persona-managed entries
@@ -713,16 +750,28 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			(req.AllowManagedAgyReadonly && (managed || runtimeRuns(nodeLaunchers, exp)) && !shellLauncherShadows(nodeLaunchers, exp))
 	}
 
-	snap := d.factsSnapshot(cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher))
-	snap.EffectiveHost, snap.DeferNoModeExplicitEffort = cmp.Or(strings.TrimSpace(draftIn.Host), defaultHost), personStart(ctx)
-	snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
 	if pick != nil && pick.Bypass {
 		// Keep the role in the resolved launch without contributing defaults from an incompatible candidate.
-		snap.Preset = &assistantwire.LaunchPresetInput{Name: pick.Name, Description: pick.description}
+		presetInput = &assistantwire.LaunchPresetInput{Name: pick.Name, Description: pick.description}
 	}
-	wire, rf := kitoutcome.Unpack(launchadapt.ResolveDraft(req.DraftFn, assistantwire.LaunchResolveInput{
-		Draft: draftIn, Facts: snap, SwapNotes: swapNotes, PresetPerm: presetPerm,
-	}))
+	requireCompatibleEffort := req.TaskDispatch || req.RequireCompatibleEffort
+	resolve := func() (assistantwire.ResolvedLaunchWire, launch.Fail) {
+		snap := d.factsSnapshot(cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher))
+		snap.EffectiveHost, snap.DeferNoModeExplicitEffort = cmp.Or(strings.TrimSpace(draftIn.Host), defaultHost), personStart(ctx)
+		snap.RequireCompatibleEffort = requireCompatibleEffort
+		snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
+		return kitoutcome.Unpack(launchadapt.ResolveDraft(req.DraftFn, assistantwire.LaunchResolveInput{
+			Draft: draftIn, Facts: snap, SwapNotes: swapNotes, PresetPerm: presetPerm,
+		}))
+	}
+	wire, rf := resolve()
+	// Codex's runtime-wide levels can be broader than a model's. If this target hasn't supplied a model list
+	// yet, ask its selected launcher before accepting an effort that passed only the runtime-wide check.
+	if rf == nil && requireCompatibleEffort && hasTargetDev && wire.Runtime == "codex" && wire.LegacyLauncher != "" &&
+		wire.Effort != "" && wire.Effort != "auto" && len(d.channelOn(wire.Channel, targetMachine).Models) == 0 &&
+		c.loadChannelModels(ctx, &d, targetMachine, wire.LegacyLauncher, wire.Channel, effHost) {
+		wire, rf = resolve()
+	}
 	if rf != nil {
 		return assistantwire.ResolvedLaunchWire{}, pick, formatLaunchFailure(rf, lang, draftIn.Launcher, draftIn.Model, &d)
 	}

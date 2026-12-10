@@ -637,11 +637,15 @@ func EffortPolicyDrop() EffortPolicy { return EffortPolicy{effortPolicy: 2} }
 // EffortPolicyPassthroughExplicit drops non-explicit defaults while keeping explicit effort verbatim for node validation.
 func EffortPolicyPassthroughExplicit() EffortPolicy { return EffortPolicy{effortPolicy: 3} }
 
+// EffortPolicyRequireSupported refuses unsupported explicit and inherited effort levels.
+func EffortPolicyRequireSupported() EffortPolicy { return EffortPolicy{effortPolicy: 4} }
+
 // EffortPolicyVisitor is told which unsupported-effort policy p holds.
 type EffortPolicyVisitor interface {
 	VisitEffortPolicyRefuseExplicit()
 	VisitEffortPolicyDrop()
 	VisitEffortPolicyPassthroughExplicit()
+	VisitEffortPolicyRequireSupported()
 }
 
 // Accept tells v which EffortPolicy p holds; the zero EffortPolicy is a defect.
@@ -653,6 +657,8 @@ func (p EffortPolicy) Accept(v EffortPolicyVisitor) {
 		v.VisitEffortPolicyDrop()
 	case 3:
 		v.VisitEffortPolicyPassthroughExplicit()
+	case 4:
+		v.VisitEffortPolicyRequireSupported()
 	default:
 		defect.Raise("launch.EffortPolicy.Accept", "the zero EffortPolicy")
 	}

@@ -215,7 +215,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		var rerr error
 		resolved, _, rerr = s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft:   assistantwire.LaunchDraftInput{Machine: am.ID, Workdir: a.Cwd, Branch: launch.Branch, Preset: launch.Tier, Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Speed: launch.Speed, Capability: launch.Capability},
-			DraftFn: launchadapt.DraftFromDispatchStart, Target: &am,
+			DraftFn: launchadapt.DraftFromDispatchStart, Target: &am, RequireCompatibleEffort: true,
 			Caller:                 assistantwire.LaunchCallerInput{Ceiling: "full", ParentMachine: machine, ParentSession: session, Outbound: "allowed"},
 			IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true,
 		})

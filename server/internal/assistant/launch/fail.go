@@ -51,6 +51,9 @@ func (effortConflictFailure) launchFail() {}
 type effortUnsupportedFailure struct {
 	fail.Refusal
 	runtime   RuntimeName
+	channel   ChannelName
+	model     opt.Option[ModelID]
+	machine   agentref.MachineID
 	effort    Effort
 	supported EffortList
 }
@@ -133,7 +136,7 @@ func FailureKindModelAmbiguous() FailureKind { return FailureKind{failureKind: 3
 // FailureKindEffortConflict indicates the model name carried an effort suffix that disagreed with an explicit effort.
 func FailureKindEffortConflict() FailureKind { return FailureKind{failureKind: 4} }
 
-// FailureKindEffortUnsupported indicates an explicit effort is not supported by the resolved runtime or model.
+// FailureKindEffortUnsupported indicates the resolved runtime or model cannot use the requested effort.
 func FailureKindEffortUnsupported() FailureKind { return FailureKind{failureKind: 5} }
 
 // FailureKindMachineUnavailable indicates the target computer is unknown, offline, or no candidate computer is available.
@@ -438,9 +441,16 @@ func InspectFailure(f Fail) FailureDetail {
 			}},
 		}
 	case effortUnsupportedFailure:
+		model := opt.None[ModelQuery]()
+		if !x.model.IsNone() {
+			model = opt.Some(ModelQuery{modelQuery: unwrapModelID(x.model).modelID})
+		}
 		return FailureDetail{
 			kind:          FailureKindEffortUnsupported(),
+			query:         model,
 			runtime:       opt.Some(x.runtime),
+			channel:       opt.Some(x.channel),
+			machine:       opt.Some(x.machine),
 			requestedEff:  opt.Some(x.effort),
 			supportedEffs: x.supported,
 		}

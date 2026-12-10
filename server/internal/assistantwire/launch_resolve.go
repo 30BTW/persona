@@ -428,6 +428,7 @@ type LaunchFactsSnapshot struct {
 	Caller                    LaunchCallerInput         `json:"caller"`
 	EffectiveHost             string                    `json:"effective_host,omitempty"`
 	DeferNoModeExplicitEffort bool                      `json:"defer_no_mode_explicit_effort,omitempty"`
+	RequireCompatibleEffort   bool                      `json:"require_compatible_effort,omitempty"`
 }
 
 // LaunchResolveInput carries everything launchadapt.ResolveDraft needs to run launch.Resolve and wire the result.

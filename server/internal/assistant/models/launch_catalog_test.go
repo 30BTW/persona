@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
@@ -36,8 +37,121 @@ func TestReadonlyCodexUnplacedPreflight(t *testing.T) {
 	c.models.Zshrc = map[string][]proto.Launcher{"box": {{Name: "codex", Agent: "codex", ReadonlyUnsupported: true}}}
 	in := assistantwire.LaunchDraftInput{Launcher: "codex", ReadonlyWork: true}
 	var refusal *rpc.Error
-	if err := c.PreflightUnplacedTask(t.Context(), in, i18n.En); !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" {
+	if err := c.PreflightTaskDraft(t.Context(), LaunchResolveReq{Draft: in, Lang: i18n.En}); !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" {
 		t.Fatalf("unplaced preflight should refuse the known conflict, got %v", err)
+	}
+}
+
+func TestTaskLaunchModelEffortPreflight(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	c.models.Rows = map[string][]proto.AgentModel{
+		"box\x00codex":  {{ID: "example-model", Efforts: []string{"low", "medium"}}},
+		"box\x00claude": {{ID: "example-model", Efforts: []string{"low", "medium", "high"}}},
+	}
+	now := time.Now()
+	c.models.RowsAt = map[string]time.Time{"box\x00codex": now, "box\x00claude": now}
+	tiers := map[string]ModelTier{
+		"review": {Launcher: "codex", Model: "example-model", Effort: "max"},
+		"dev":    {Launcher: "claude", Model: "example-model", Effort: "high"},
+	}
+	profiles := ModelProfiles{Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: tiers}}}
+	if err := h.MemStore().PutSetting(t.Context(), ModelProfilesKey, profiles); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, launcher, preset, effort, inherited string
+		refused, wantChannel, wantEffort          string
+	}{
+		{name: "explicit high", launcher: "codex", effort: "high", refused: "high"},
+		{name: "inherits space default max", launcher: "codex", inherited: "max", refused: "max"},
+		{name: "inherits profile preset max", preset: "review", refused: "max"},
+		{name: "explicit effort overrides profile", preset: "review", effort: "medium", wantChannel: "native:codex", wantEffort: "medium"},
+		{name: "Claude Code profile supports high", preset: "dev", wantChannel: "native:claude", wantEffort: "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft := assistantwire.LaunchDraftInput{Machine: "box", Launcher: tc.launcher, Preset: tc.preset, Effort: tc.effort, ReadonlyWork: true}
+			if tc.launcher != "" {
+				draft.Model = "example-model"
+			}
+			resolved, _, err := c.ResolveLaunch(t.Context(), LaunchResolveReq{
+				Draft: draft, DraftFn: launchadapt.DraftFromTaskPlan, TaskDispatch: true, FailClosedReadonly: true,
+				SpaceDefaults: &assistantwire.LaunchDefaultsInput{Effort: tc.inherited},
+			})
+			if tc.refused != "" {
+				var refusal *assistantwire.LaunchRefusalError
+				if !errors.As(err, &refusal) || refusal.Code != assistantwire.LaunchFailEffortUnsupported {
+					t.Fatalf("resolved %s/%s with effort %q, error = %v, want refusal", resolved.Channel, resolved.EffectiveModel(), resolved.Effort, err)
+				}
+				for _, part := range []string{tc.refused, "native:codex", "example-model", "low, medium"} {
+					if !strings.Contains(refusal.Message, part) {
+						t.Errorf("refusal %q doesn't include %q", refusal.Message, part)
+					}
+				}
+				return
+			}
+			if err != nil || resolved.Machine != "box" || resolved.Channel != tc.wantChannel ||
+				resolved.EffectiveModel() != "example-model" || resolved.WireEffort != tc.wantEffort || resolved.Capability != "readonly" {
+				t.Fatalf("read-only launch = %+v, error = %v", resolved, err)
+			}
+		})
+	}
+}
+
+func TestDispatchEffortPreflightReadsTargetCatalog(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": {Launcher: "claude", Model: "preset-model"}})
+	h.HandleCalls(func(_ context.Context, machine, method string, params any) (any, error) {
+		switch method {
+		case assistantwire.DeviceLaunchersList:
+			return map[string]any{"launchers": c.models.Zshrc[machine]}, nil
+		case assistantwire.DeviceLaunchersModels:
+			if machine != "box" || params.(map[string]any)["name"] != "codex" {
+				t.Errorf("model catalog requested on %s with %v", machine, params)
+			}
+			return proto.LauncherModels{Agent: "codex", Models: []proto.AgentModel{
+				{ID: "example-model", Efforts: []string{"low", "medium"}},
+			}}, nil
+		default:
+			return nil, assistantwire.ErrNoDevice
+		}
+	})
+	req := LaunchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Runtime: "codex", Channel: "native:codex", Model: "example-model"},
+		DraftFn: launchadapt.DraftFromDispatchStart, RequireCompatibleEffort: true,
+		SpaceDefaults: &assistantwire.LaunchDefaultsInput{Effort: "max"},
+	}
+	if _, _, err := c.ResolveLaunch(t.Context(), req); !IsEffortRefusal(err) {
+		t.Fatalf("dispatch preflight = %v, want refusal with the target launcher catalog", err)
+	}
+	req.SpaceDefaults.Effort = "medium"
+	resolved, pick, err := c.ResolveLaunch(t.Context(), req)
+	if err != nil || pick == nil || !pick.Bypass || resolved.Preset != "dev" ||
+		resolved.Channel != "native:codex" || resolved.EffectiveModel() != "example-model" || resolved.WireEffort != "medium" {
+		t.Fatalf("dispatch lost the role or explicit channel after loading the catalog: %+v, pick %+v, error %v", resolved, pick, err)
+	}
+}
+
+func TestUnplacedTaskEffortPreflightChecksOtherComputers(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": {Launcher: "codex", Model: "example-model"}})
+	h.SetDevices(assistantwire.Device{ID: "box", Online: true}, assistantwire.Device{ID: "other", Online: true})
+	c.models.Zshrc["other"] = c.models.Zshrc["box"]
+	c.models.Rows = map[string][]proto.AgentModel{
+		"box\x00codex":   {{ID: "example-model", Efforts: []string{"low", "medium"}}},
+		"other\x00codex": {{ID: "example-model", Efforts: []string{"medium", "max"}}},
+	}
+	now := time.Now()
+	c.models.RowsAt = map[string]time.Time{"box\x00codex": now, "other\x00codex": now}
+	req := LaunchResolveReq{
+		Draft:         assistantwire.LaunchDraftInput{Launcher: "codex", Model: "example-model"},
+		SpaceDefaults: &assistantwire.LaunchDefaultsInput{Effort: "max"},
+	}
+	if err := c.PreflightTaskDraft(t.Context(), req); err != nil {
+		t.Fatalf("preflight refused with another compatible computer: %v", err)
+	}
+	c.models.Rows["other\x00codex"] = c.models.Rows["box\x00codex"]
+	if err := c.PreflightTaskDraft(t.Context(), req); !IsEffortRefusal(err) {
+		t.Fatalf("preflight = %v, want refusal when every computer rules out the inherited effort", err)
 	}
 }
 

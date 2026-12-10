@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -173,20 +172,20 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			Capability: preview.Capability, LegacyPermissionMode: preview.Permission,
 			ReadonlyWork: preview.Readonly, Todo: preview.TodoID,
 		}
-		if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(draftIn)); df != nil {
-			return nil, planInvalid{models.FormatLaunchFailure(df, s.lang(ctx))}
+		if err := s.models().PreflightTaskDraft(ctx, models.LaunchResolveReq{Draft: draftIn, Lang: s.lang(ctx), Space: s.taskDispatchSpace(ctx, task.Supervisor)}); err != nil {
+			return nil, planInvalid{err}
 		}
 		if p.Tasks[i].Machine != "" {
 			if !s.placeTask(ctx, &p.Tasks[i]) {
 				return nil, i18n.Err("assistant-tasks.task_no_machine", i18n.Args{"task": p.Tasks[i].Title, "machine": strconv.Quote(p.Tasks[i].Machine)})
 			}
-			needPreResolve := proto.FasterSpeed(strings.TrimSpace(p.Tasks[i].Speed)) || strings.TrimSpace(p.Tasks[i].Tier) != "" || p.Tasks[i].Continues != ""
-			if needPreResolve && (p.Tasks[i].TodoID == "" || !s.taskStartOnWay(p.Tasks[i].TodoID)) {
+			needPreResolve := proto.FasterSpeed(strings.TrimSpace(task.Speed)) || strings.TrimSpace(task.Tier) != "" || task.Continues != ""
+			if (needPreResolve || ownerStarts(ctx) || preview.Resolved == nil) && (task.TodoID == "" || !s.taskStartOnWay(task.TodoID)) {
 				resolved, _, _, _, rerr := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, nil)
-				if rerr == nil {
+				if rerr == nil && needPreResolve {
 					preview.Launcher = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 					p.Tasks[i].Resolved = preview.Resolved
-				} else if proto.FasterSpeed(strings.TrimSpace(p.Tasks[i].Speed)) {
+				} else if rerr != nil && (models.IsEffortRefusal(rerr) || proto.FasterSpeed(strings.TrimSpace(task.Speed))) {
 					return nil, planInvalid{rerr}
 				}
 			}
