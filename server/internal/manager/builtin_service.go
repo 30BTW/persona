@@ -919,8 +919,8 @@ func (w *binaryWatch) waitIdle(ctx context.Context, target os.FileInfo, idle fun
 				go func(ch chan<- idleAnswer, most time.Duration) {
 					pctx, cancel := context.WithTimeout(ctx, most)
 					defer cancel()
-					ok, busy := p(pctx)
-					ch <- idleAnswer{ok, busy}
+					report := p(pctx)
+					ch <- idleAnswer{report.Idle(), report.Reason()}
 				}(asked, idleCheck) // read here: the check may outlive this wait
 			}
 			why = noAnswer

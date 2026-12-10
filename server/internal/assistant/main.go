@@ -600,7 +600,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// When the north star's recording began (northstar/north_star.go).
 	go svc.northStar().RecordingStarted(ctx)
 	if o.Ready != nil {
-		o.Ready(func(ctx context.Context) (bool, string) { return managerIdle(ctx, bh, svc, ext) })
+		o.Ready(func(ctx context.Context) IdleReport { return managerIdle(ctx, bh, svc, ext) })
 	}
 	logf("connecting to %s as %s", hub, o.ID)
 	// Keep devices and extensions alive while bh.Run drains in-flight scheduled tasks and relay handlers on SIGTERM,
@@ -633,7 +633,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 				if err := managerupdate.MarkReady(home, build); err != nil {
 					logf("manager update readiness: %v", err)
 				}
-				image = followDevelopment(ctx, updateDir, o.HostDataDir, build, devs, func(ctx context.Context) (bool, string) {
+				image = followDevelopment(ctx, updateDir, o.HostDataDir, build, devs, func(ctx context.Context) IdleReport {
 					return managerIdle(ctx, bh, svc, ext)
 				}, logf, activeDatabase)
 				if image != nil {

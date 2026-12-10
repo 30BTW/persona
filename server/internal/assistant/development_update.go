@@ -27,6 +27,7 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 	tick := time.NewTicker(managerPackagePoll)
 	defer tick.Stop()
 	var lastError string
+	var lastHeld string
 	var ready bool
 	// Report readiness immediately. Give a restarted worker one interval before it checks packages.
 	for checkPackages := false; ; checkPackages = true {
@@ -57,7 +58,14 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 				}
 				return image.PreflightStandalone(ctx, dir, active)
 			}
-			image, err := prepareDevelopmentManager(ctx, dir, *t, d, idle, eligible, check)
+			held := func(r IdleReport) {
+				// Log the reason once per change, not on every poll.
+				if reason := r.Reason(); reason != lastHeld {
+					lastHeld = reason
+					logf("development manager update waits: %s", reason)
+				}
+			}
+			image, err := prepareDevelopmentManager(ctx, dir, *t, d, idle, eligible, check, held)
 			if err != nil && err.Error() != lastError {
 				lastError = err.Error()
 				logf("development manager update: %v", err)
@@ -74,8 +82,10 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 	}
 }
 
+// prepareDevelopmentManager stages the development build for t when the manager may stop. Each time the idle check
+// refuses, held gets the full report (nil: nobody listens), so the reason is kept and can be reported.
 func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.DevelopmentTarget, d *devices.Devices,
-	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error)) (*managerupdate.DevelopmentImage, error) {
+	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error), held func(IdleReport)) (*managerupdate.DevelopmentImage, error) {
 	tried, err := managerupdate.DevelopmentTried(dir, t)
 	if err != nil || tried {
 		return nil, err
@@ -96,8 +106,11 @@ func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.Dev
 		}
 		check, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		ok, _ := idle(check)
-		return ok && allowed()
+		report := idle(check)
+		if !report.Idle() && held != nil {
+			held(report)
+		}
+		return report.Idle() && allowed()
 	}
 	if !canStop() {
 		return nil, nil

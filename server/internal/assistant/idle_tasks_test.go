@@ -83,7 +83,8 @@ func idleTaskService(t *testing.T, n int) (*Service, *idleTaskHub, *TaskPlan) {
 
 func wantTaskStartIdle(t *testing.T, s *Service, want bool) {
 	t.Helper()
-	idle, why := s.idle(context.Background())
+	report := s.idle(context.Background())
+	idle, why := report.Idle(), report.Reason()
 	if idle != want || !want && why != "a task's agent is starting" {
 		t.Fatalf("idle = %v (%q), want %v", idle, why, want)
 	}
