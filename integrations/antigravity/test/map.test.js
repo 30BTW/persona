@@ -1393,4 +1393,78 @@ describe('antigravity transcript and tool mapping', () => {
       ],
     )
   })
+
+  it('pairs out-of-order parallel GENERIC results by step_index across full and targeted paths', () => {
+    const at = '2026-12-10T10:00:00Z'
+    const planner = {
+      step_index: 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: at,
+      tool_calls: [
+        { name: 'run_command', args: { CommandLine: 'sleep 10' } },
+        { name: 'run_command', args: { CommandLine: 'false' } },
+      ],
+    }
+    const fastErr = {
+      step_index: 3,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'ERROR',
+      created_at: at,
+      error: 'fast sibling failed',
+    }
+    const slowOk = {
+      step_index: 2,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'DONE',
+      created_at: at,
+      content: 'slow sibling done',
+    }
+
+    // 1. Only the second parallel tool (step 3) has completed while step 2 is still absent.
+    const partial = stepsToItems([planner, fastErr], { full: true })
+    const partialUses = partial.items.filter((it) => it.kind === 'tool_use')
+    const partialResults = partial.items.filter((it) => it.kind === 'tool_result')
+    assert.equal(partialUses.length, 2)
+    assert.equal(partialResults.length, 1)
+    assert.equal(partialResults[0].tool_use_id, partialUses[1].tool_use_id)
+    assert.equal(partialResults[0].is_error, true)
+
+    // 2. Both parallel results present out of order ([step 3, step 2]): each pairs with its own call.
+    const outOfOrder = stepsToItems([planner, fastErr, slowOk], { full: true })
+    const uses = outOfOrder.items.filter((it) => it.kind === 'tool_use')
+    const results = outOfOrder.items.filter((it) => it.kind === 'tool_result')
+    assert.equal(results.length, 2)
+    assert.equal(results[0].tool_use_id, uses[1].tool_use_id)
+    assert.equal(results[0].text, 'fast sibling failed')
+    assert.equal(results[1].tool_use_id, uses[0].tool_use_id)
+    assert.equal(results[1].text, 'slow sibling done')
+
+    // 3. Targeted lookup skipping step 3 to reach step 2 must keep step 2 paired with uses[0].
+    const target = stepsToItems([planner, fastErr, slowOk], { full: true, targetItemId: results[1].id })
+    assert.equal(target.items.length, 1)
+    assert.equal(target.items[0].tool_use_id, uses[0].tool_use_id)
+    assert.equal(target.items[0].text, 'slow sibling done')
+
+    // 4. Shifted native_step_index uses native indices for parallel pairing.
+    const shiftedPlanner = { ...planner, step_index: 5, native_step_index: 4 }
+    const shiftedFast = { ...fastErr, step_index: 7, native_step_index: 6 }
+    const shifted = stepsToItems([shiftedPlanner, shiftedFast], { full: true })
+    const shiftedUses = shifted.items.filter((it) => it.kind === 'tool_use')
+    const shiftedResults = shifted.items.filter((it) => it.kind === 'tool_result')
+    assert.equal(shiftedResults[0].tool_use_id, shiftedUses[1].tool_use_id)
+
+    // 5. Unindexed synthetic steps still fall back to FIFO pairing.
+    const noIdxPlanner = { source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, tool_calls: planner.tool_calls }
+    const noIdxRes0 = { source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: at, content: 'first' }
+    const noIdxRes1 = { source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: at, content: 'second' }
+    const fifo = stepsToItems([noIdxPlanner, noIdxRes0, noIdxRes1], { full: true })
+    const fifoUses = fifo.items.filter((it) => it.kind === 'tool_use')
+    const fifoResults = fifo.items.filter((it) => it.kind === 'tool_result')
+    assert.equal(fifoResults[0].tool_use_id, fifoUses[0].tool_use_id)
+    assert.equal(fifoResults[1].tool_use_id, fifoUses[1].tool_use_id)
+  })
 })

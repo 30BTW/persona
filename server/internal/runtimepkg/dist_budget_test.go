@@ -468,7 +468,9 @@ func TestDistBudget(t *testing.T) {
 	// Guarding concurrent refreshWaiting asks/clearWaiting races in `integrations/antigravity/lib/desktop.js` and
 	// `createCompatProbe` observe/reset generation races in `integrations/antigravity/lib/probe.js` (#28498)
 	// adds 254 B packed (498,339 B -> 498,593 B).
-	const budget = 498_593
+	// Pairing out-of-order parallel GENERIC tool and plan results by step_index in `integrations/antigravity/lib/map.js`
+	// (#28668) adds 226 B packed (498,593 B -> 498,819 B).
+	const budget = 498_819
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

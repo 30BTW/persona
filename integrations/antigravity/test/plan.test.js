@@ -675,3 +675,40 @@ test('AGY companion publishes Session.plan from historical transcript replay on 
     ],
   })
 })
+
+test('parallel update_steps results pair by step_index instead of FIFO', () => {
+  // 1. Sibling run_command (step 2) still running while update_steps (step 3) already succeeded.
+  const planSecond = [
+    callStep(
+      1,
+      { steps: [{ title: 'Track parallel plan', status: 'in_progress' }] },
+      { at: t(1), beforeCalls: [{ name: 'run_command', args: { CommandLine: 'sleep 10' } }] },
+    ),
+    resultStep(3, { at: t(3) }),
+  ]
+  for (const opts of [{}, { summaryOnly: true }]) {
+    const out = stepsToItems(planSecond, opts)
+    assert.deepEqual(out.plan, {
+      done: 0,
+      total: 1,
+      current: 'Track parallel plan',
+      at: t(3),
+      items: [{ text: 'Track parallel plan', status: 'in_progress' }],
+    })
+  }
+
+  // 2. update_steps (step 2) still running while sibling run_command (step 3) succeeded:
+  // must NOT prematurely apply the unconfirmed plan using step 3's result.
+  const planFirst = [
+    callStep(
+      1,
+      { steps: [{ title: 'Pending plan', status: 'in_progress' }] },
+      { at: t(1), extraCalls: [{ name: 'run_command', args: { CommandLine: 'echo hi' } }] },
+    ),
+    resultStep(3, { at: t(3) }),
+  ]
+  for (const opts of [{}, { summaryOnly: true }]) {
+    const out = stepsToItems(planFirst, opts)
+    assert.equal(out.plan, undefined)
+  }
+})
