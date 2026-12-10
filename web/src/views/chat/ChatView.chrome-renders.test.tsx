@@ -625,10 +625,15 @@ it.each(["already in the transcript", "only on the newest page", "pushed during 
     const sendItems = (rows: Item[], from: number) => live.listeners.forEach((l) => l.items?.({
       machine_id: "mac", session_id: "s1", items: rows, from_seq: from, to_seq: rows.at(-1)!.seq,
     }));
+    const saved = () => host.querySelector(`[data-answer="true"][data-items="${reply.id}"]`);
     await act(async () => sendItems([prompt, tool, result], 0));
     if (delivery === "already in the transcript") {
       // A stale delta can replay after the saved answer, as when a watch is reattached.
       await act(async () => sendItems([reply], 3));
+      await vi.waitFor(async () => {
+        await act(async () => { await vi.dynamicImportSettled(); });
+        expect(saved()?.textContent).toContain(reply.text);
+      });
     }
 
     const fallback = fetcher.getMockImplementation()!;
@@ -638,20 +643,20 @@ it.each(["already in the transcript", "only on the newest page", "pushed during 
         : fallback(url, init));
     }
     const preview = () => host.querySelector('[data-answer="streaming"]');
-    const saved = () => host.querySelector(`[data-answer="true"][data-items="${reply.id}"]`);
     const reads = () => fetcher.mock.calls.filter(([url]) => String(url).includes("/items?")).length;
     const before = reads();
+    const streamed = delivery === "already in the transcript" ? "The draft is ready." : "Let me";
     await act(async () => {
-      live.listeners.forEach((l) => l.delta?.("Let me"));
+      live.listeners.forEach((l) => l.delta?.(streamed));
       await vi.dynamicImportSettled();
     });
-    expect(preview()?.textContent).toContain("Let me");
+    expect(preview()?.textContent).toContain(streamed);
     expect(saved()).toBeNull();
 
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     await act(async () => applyCompleteSessions([{ ...session, state: "idle", status: "idle" }]));
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-    expect(preview()?.textContent).toContain("Let me");
+    expect(preview()?.textContent).toContain(streamed);
     expect(reads()).toBe(before);
 
     if (delivery === "pushed during the grace period") {

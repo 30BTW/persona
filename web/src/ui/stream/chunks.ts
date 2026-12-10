@@ -34,10 +34,9 @@ export const closes = (f: Fence, run: { marker: string; length: number; rest: st
  * them), HTML blocks. (cindy also keeps several headings together for their ids; headings here have none.)
  */
 function needsWholeDocument(md: string): boolean {
-  return (
-    /^ {0,3}\[(?:\\[^\r\n]|[^\]\\\r\n])+\]:/m.test(md) ||
-    /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Za-z]|\/?[A-Za-z][A-Za-z0-9-]*(?:[\t />]|$))/m.test(md)
-  );
+  // A definition can be in a list or quote and its label can span lines.
+  const hasDefinitions = md.includes("]:") && /\[(?:\\[^\r\n]|[^[\]\\]){1,999}\]:/.test(md);
+  return hasDefinitions || /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Za-z]|\/?[A-Za-z][A-Za-z0-9-]*(?:[\t />]|$))/m.test(md);
 }
 
 /**
@@ -71,13 +70,21 @@ export function splitChunks(md: string): Chunk[] {
   }
   if (!cuts.length) return [{ start: 0, content: md }];
   const out: Chunk[] = [];
-  let at = 0;
-  for (const c of cuts) {
-    if (c <= at || c > md.length) continue;
-    out.push({ start: at, content: md.slice(at, c) });
-    at = c;
+  const hasPictures = md.includes("![");
+  let start = 0;
+  let previousEnd = 0;
+  let previousHasPicture = false;
+  for (const end of [...cuts, md.length]) {
+    // The picture plugin can combine runs in neighboring paragraphs, so parse them together.
+    const hasPicture = hasPictures && md.slice(previousEnd, end).includes("![");
+    if (previousEnd > start && !(previousHasPicture && hasPicture)) {
+      out.push({ start, content: md.slice(start, previousEnd) });
+      start = previousEnd;
+    }
+    previousEnd = end;
+    previousHasPicture = hasPicture;
   }
-  out.push({ start: at, content: md.slice(at) });
+  out.push({ start, content: md.slice(start) });
   return out;
 }
 

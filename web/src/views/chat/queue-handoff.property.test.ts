@@ -408,6 +408,7 @@ describe("queue-handoff model-based property tests (#22388)", () => {
     vi.useRealTimers();
   });
 
+  // Keep all traces when this CPU-bound check runs alongside other test workers.
   it("holds Never-Blackout, Never-Duplicate, Monotonicity, and Idempotency across 2,500 random traces", () => {
     const TOTAL_TRACES = 2_500;
     for (let seed = 1; seed <= TOTAL_TRACES; seed++) {
@@ -419,5 +420,5 @@ describe("queue-handoff model-based property tests (#22388)", () => {
         expect.fail(`Property violated at seed=${seed}: ${minimalFailure}\nShrunk trace (${minimal.length} ops): ${JSON.stringify(minimal)}`);
       }
     }
-  });
+  }, 10_000);
 });

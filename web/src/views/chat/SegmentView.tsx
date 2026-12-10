@@ -504,7 +504,7 @@ const LatestAnswer = memo(function LatestAnswer({ item, streaming, mid, sid, lin
   const fresh = useFreshWords(mid, sid, persisted);
   const bar = Boolean(done && persisted);
   const stripCloseout = useCloseoutReader(Boolean(noCloseout));
-  if (stripCloseout && item?.text?.trim() && !item.full_size && !stripCloseout(item.text)) return null;
+  if (streaming === undefined && stripCloseout && item?.text?.trim() && !item.full_size && !stripCloseout(item.text)) return null;
   return <div data-latest-text><Answer item={item} streaming={streaming} mid={mid} sid={sid} lineId={lineId} fade={persisted ? fresh : undefined} stripCloseout={stripCloseout} bar={bar || undefined} cut={cut} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined} replyModel={persisted ? replyModel : undefined} /></div>;
 });
 
@@ -727,11 +727,9 @@ export const SegmentView = memo(function SegmentView({
   // the model that wrote the finished reply: named for people, the provider's own name a tap away (#26534)
   const replyModel = !live && !trace ? seg.replyModel : undefined;
   const latestAnswer = (latestItem || streaming !== undefined) && (
-    <Suspense key="latest-text" fallback={null}>
-      <LatestAnswer item={streaming === undefined ? latestItem : undefined} streaming={streaming} mid={mid} sid={sid} lineId={resolvedLineId}
-        noCloseout={noCloseout || undefined} done={(!live && !busy) || undefined} cut={(!live && seg.cut) || undefined}
-        usage={usage} usageMs={usageMs} ttftMs={!live && !trace ? seg.ttftMs : undefined} replyModel={replyModel} />
-    </Suspense>
+    <LatestAnswer key="latest-text" item={streaming === undefined ? latestItem : undefined} streaming={streaming} mid={mid} sid={sid} lineId={resolvedLineId}
+      noCloseout={noCloseout || undefined} done={(!live && !busy) || undefined} cut={(!live && seg.cut) || undefined}
+      usage={usage} usageMs={usageMs} ttftMs={!live && !trace ? seg.ttftMs : undefined} replyModel={replyModel} />
   );
   const moveAnswer = latestAnswer && wasLive.current && typeof document !== "undefined";
   const internalReview = useMemo(() => (!trace ? parseInternalCardReview(seg.user) : null), [trace, seg.user]);
