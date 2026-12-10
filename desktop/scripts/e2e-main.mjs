@@ -300,7 +300,9 @@ async function rootScenario() {
     nativeTheme.themeSource = "light";
     await page("[...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].find(b => b.textContent.trim() === 'Light').click(); true");
     await until("the app's Light choice is selected", () => page("!document.documentElement.classList.contains('dark') && [...document.querySelectorAll('[data-settings-row=\"theme\"] button[aria-pressed]')].some(b => b.getAttribute('aria-pressed') === 'true' && b.textContent.trim() === 'Light')"));
-    await go("/settings");
+    // Settings v2 GA (#27722) moved DesktopSettings (the data-settings-group="desktop-options"
+    // group) from General to the Devices category; bare /settings is General again (#28213).
+    await go("/settings?tab=devices");
     await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
     const before = localSettings.length;
     await waitForTargetInViewport({
@@ -391,7 +393,8 @@ async function hubChangeScenario() {
     // work on the shipping platforms, while the hub-change assertion here is about IPC surviving, not a Linux autostart.
     const replacedLogin = await page("window.personaDesktop.getLaunchAtLogin()");
     if (typeof replacedLogin.enabled !== "boolean" || (process.platform !== "linux" && !replacedLogin.enabled)) throw new Error(`the login setting did not round-trip before the hub change: ${JSON.stringify(replacedLogin)}`);
-    await go("/settings");
+    // DesktopSettings lives on the Devices category since the Settings v2 GA (#27722/#28213).
+    await go("/settings?tab=devices");
     await until("desktop options entry for hub change", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
     await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
     const options = await until("local options for hub change", () => localSettings.at(-1));
