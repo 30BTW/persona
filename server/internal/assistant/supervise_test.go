@@ -948,7 +948,7 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	}
 	needsBriefingModule(t)
 	at := time.Now().Add(time.Second)
-	brief, _ := s.briefingRunner()
+	brief, _ := s.briefingRunner(t.Context())
 	for _, kind := range []string{"morning", "evening"} {
 		facts := brief.FactsAt(ctx, at, kind)
 		if rows := brief.Body(facts, kind).DeferredSupervision; len(rows) != 1 || rows[0].TodoID.String() != todo.ID || rows[0].Reason != "Can wait until the next briefing." {

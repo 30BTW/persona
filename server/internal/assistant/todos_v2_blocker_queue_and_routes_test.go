@@ -160,7 +160,7 @@ func doBlockerHTTP(s *Service, method, path, role, body string) *httptest.Respon
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set(assistantwire.RoleHeader, role)
 	w := httptest.NewRecorder()
-	s.mux.ServeHTTP(w, req)
+	s.moduleRuntime.ServeHTTP(w, req)
 	return w
 }
 

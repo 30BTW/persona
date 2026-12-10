@@ -197,8 +197,9 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	if assembled.WorkGuideMD() != "" {
 		workGuideFeatures.TasksKernel = true
 		// Consult the loaded tool catalog so built-out or switched-off modules contribute no guidance.
-		_, workGuideFeatures.PersonalTodos = s.modules.MCPTool("personal_todo_list")
-		_, workGuideFeatures.TaskWorkspace = s.modules.MCPTool("workspace_task_trace")
+		modules := s.moduleKernel(ctx)
+		_, workGuideFeatures.PersonalTodos = modules.MCPTool("personal_todo_list")
+		_, workGuideFeatures.TaskWorkspace = modules.MCPTool("workspace_task_trace")
 	}
 	digests, files := skillDigests(plugins.Skills)
 	deny := s.trackDenyDirs(ctx)

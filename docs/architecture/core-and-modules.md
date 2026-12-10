@@ -84,15 +84,17 @@ file; the server, web and Android guards still key on their module roots.
 | Provider seams | `server/internal/builtinext` | What the core needs of a module that runs as a built-in extension program, declared by the core and provided by the composition root (see "Provider seams") |
 | Host | `server/internal/assistant/kernel` | Loads the modules compiled in and switched on, serves `modapi.Host` to each, and answers the core's questions about what they added |
 
-The core asks the kernel (`s.modules` in package assistant, `server/internal/assistant/modules.go`), never a module's
-package. A module may later keep its own prompts in its own tree, under the same rules as `server/internal/prompts/`
+The core reads the manager's module runtime snapshot (`server/internal/assistant/modruntime`), which contains the
+kernel's index of active contributions. A module may later keep its own prompts in its own tree, under the same rules as `server/internal/prompts/`
 (#13430, decision 5); none does yet.
 
 ### Loading
 
-The manager loads modules once, in `assistant.New`, before `New` returns. Core routes are registered first so their real
-patterns reserve the core namespace. Module registration finishes during construction; background jobs start only with
-`Service.Run`. The kernel leaves out a module that is switched off, is written for another `api`, is not `builtin`,
+The manager first loads modules in `assistant.New`. Core route bindings reserve the core namespace. A module's
+successful registration and its ports live for the manager's lifetime. When a hot choice changes, the manager
+builds a single `http.ServeMux` from the recorded Core bindings and the admitted module handlers. It publishes the
+router, relay patterns and contribution index in one snapshot. Background jobs start under `Service.Run`.
+The kernel leaves out a module that is switched off, is written for another `api`, is not `builtin`,
 has a `default` other than omitted/`on`/`off`, declares a slot the host does not serve yet, has a feature
 that is not exactly `module.<its own id>`, has a route or tool that conflicts with the core or an already accepted
 module, needs a module that does not load (wherever it stands in the list; a cycle of needs loads none of them), or whose
@@ -112,7 +114,7 @@ missing quietly.
 | `feature` | Yes | The manifest value is `module.<id>`. While the module is loaded it joins the manager hello's `features`; the hub forwards it while that default manager is connected. Every built-in module declares it, and the manager announces the client-only modules' flags itself (below) |
 | `hub_routes` | Yes | `Host.AddHubRoute(pattern, handler)`: the assistant serves the declared `METHOD /api/v1/…` route only while the module is loaded |
 | `mcp_tools` | Yes | `Host.AddMCPTool(modapi.MCPTool)`: the assistant lists and dispatches the declared tool only while the module is loaded ("Assistant tools" below). A module whose tools run through its own provider seam instead passes the manifest names to that seam's `Provide` and lists them through the seam's switch-aware `Tools` (the knowledge-history module's `kb_history_*` via `knowledgeuihost.Tools`) |
-| `background_jobs` | Yes | `Host.AddBackgroundJob(name, run)`: `Service.Run` starts the declared loop under its context; an absent module starts none |
+| `background_jobs` | Yes | `Host.AddBackgroundJob(name, run)`: all jobs of one module share a child context of `Service.Run`. When a module is unloaded, the manager withdraws its contributions, cancels the jobs, and waits for them to exit before it can start that owner again |
 | `schedules`: `facts` | Yes | `Host.AddScheduleFacts(modapi.ScheduleFacts)`: the wait rules and `ScheduleFactsRunner` for scheduled routines with facts or reports, using narrow `Host` ports (`Tasks`, `Todos`, `Inbox`, `Later`, `Schedule`, `Feed`, `Delivery`, `DayRecap`, `Prompts`) |
 | `schedules` (others), `prompt_sections`, `db_migrations`, `i18n_namespaces`, `node_programs`, `channel_kinds`, `frame_handlers`, `push_categories`, `shell_places`, `chat_card_kinds`, `composer_actions`, `chat_accessories` | Not yet | Declared but not served: each gets a `Host` method when its first module moves (#13408 remaining work, #13400 to #13403) |
 
@@ -195,9 +197,11 @@ Because a missing flag means off, every flag a client gates on has to be announc
   handed to the kernel with `"default": "off"`), and an id in both lists is refused. A hub that saved execution pools
   before the module became opt-in (#18707) gets `execution-pools` written into `enabled` at its next start, unless
   `disabled` names it. The manager reads the row once where it starts (`server/internal/assistant/main.go`,
-  `ReadModuleSwitch`) and hands it to `assistant.New` as `Options.ModulesOff`, so the saved change takes effect at the
-  next manager start, never as a hot switch in the running process. The manager reads it before it makes the extension
-  manager, and the kernel and every provider seam get the same list (below). A built-in module switched off is absent
+  `ReadModuleSwitch`) and hands it to `assistant.New` as `Options.ModulesOff`. The kernel and provider seams start with
+  the same choices. For built-ins that declare `"hot_reload": true`, the settings coordinator applies subsequent
+  choices in commit order after the database releases the row lock. It refreshes MCP discovery and the manager's
+  advertised capabilities after publication. Second opinion supports immediate changes and lets reviews already in
+  progress finish using the same per-manager quota. Cold choices apply at the next manager start. A built-in module switched off is absent
   exactly as one left out of the build; a client-only one loses its hub flag, so the clients hide it. An id in
   `modapi.ImpliedOff` switches off the modules it names with it (`disabled: ["knowledge-ui"]` is the history import
   too, `knowledge-history`), evaluated when the row is read (`ModuleSwitch.Off`/`ModuleSwitch.off`, shared by the
@@ -212,8 +216,9 @@ Because a missing flag means off, every flag a client gates on has to be announc
   affected modules available for that start and leaves the evaluation pending for the next start.
 - `GET /api/v1/assistant/modules` lets an owner read the saved `enabled` and `disabled` lists, the known
   opt-in IDs in `opt_in`, and the loaded built-in IDs in `loaded`. The selected Assistant Manager computes
-  `restart_required` by comparing its loaded built-ins with the saved switch evaluated with the current `tasks_kernel`
-  setting for that build. `PUT /api/v1/assistant/modules` takes `{"module":"<id>","state":"enabled"}` and returns the
+  `restart_required` by comparing the saved switch with its loaded cold built-ins and the startup choices for
+  client-only and extension-supplied modules.
+  `PUT /api/v1/assistant/modules` takes `{"module":"<id>","state":"enabled"}` and returns the
   same view. `state` accepts `enabled` or `disabled`. The request sets one override atomically and preserves the other
   switches.
   Name the target explicitly with `X-Persona-Manager` for a write. Reads can also use the roster default.

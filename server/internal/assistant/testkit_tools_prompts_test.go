@@ -570,3 +570,31 @@ func agentStartTimeoutOf(t *testing.T, d time.Duration) {
 	agentStartTimeout, agentStartAdoptRetry = d, 5*time.Millisecond
 	t.Cleanup(func() { agentStartTimeout, agentStartAdoptRetry = oldTimeout, oldRetry })
 }
+
+func discoveryTools(t *testing.T, out map[string]any) ([]proto.Tool, string) {
+	t.Helper()
+	if out["unchanged"] == true {
+		t.Fatalf("watch stayed unchanged: %+v", out)
+	}
+	tools, ok := out["tools"].([]proto.Tool)
+	if !ok {
+		t.Fatalf("watch returned no full tool list: %+v", out)
+	}
+	revision, _ := out["revision"].(string)
+	if revision == "" {
+		t.Fatalf("watch returned no revision: %+v", out)
+	}
+	return tools, revision
+}
+
+func requireWatchEvent(t *testing.T, events chan string, want string) {
+	t.Helper()
+	select {
+	case got := <-events:
+		if got != want {
+			t.Fatalf("watch event %q, want %q", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("watch did not emit %q", want)
+	}
+}

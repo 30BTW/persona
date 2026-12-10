@@ -20,7 +20,7 @@ import (
 // to main, so leader-dispatched and main-dispatched work are both covered.
 func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lang, web string) ([]prompts.BriefDirection, []prompts.BriefDisabledRoutine) {
 	cfg := s.settings(ctx)
-	waits, ok := s.briefingWaits(cfg)
+	waits, ok := s.briefingWaits(ctx, cfg)
 	if !ok { // the briefing module is off: no wait rows to work out
 		return nil, nil
 	}

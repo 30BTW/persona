@@ -79,8 +79,6 @@ type BusOptions struct {
 	// Outbox keeps the pushes and the apps' live updates made while the hub is away, for when it is back
 	// (outbox.go); nil: they are lost then (tests).
 	Outbox OutboxStore
-	// ModuleFeatures reads the currently effective module flags for manager.hello and manager.status.
-	ModuleFeatures func() []string
 	// ConfigFile is the manager's manager.json: its sections go over the hub's hello (ownconfig.go); "": the
 	// hello as it is (tests).
 	ConfigFile string
@@ -126,7 +124,8 @@ type BusHub struct {
 	// answering: the hub's requests being answered now (a tool call, an app's call): idle (idle.go) waits for them.
 	answering atomic.Int64
 
-	status *bus.ManagerStatusReporter
+	status        *bus.ManagerStatusReporter
+	statusChanged chan struct{}
 
 	// deltas are the text a followed conversation writes (session.delta), the latest one per conversation: one waits
 	// in events for each at most, so they never crowd out the others (bus_events.go).
@@ -168,7 +167,7 @@ func NewBusHub(o BusOptions) *BusHub {
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
-	b := &BusHub{opts: o, events: newEventQueue(), helloed: make(chan struct{}), out: newOutbox(o.Outbox)}
+	b := &BusHub{opts: o, events: newEventQueue(), helloed: make(chan struct{}), out: newOutbox(o.Outbox), statusChanged: make(chan struct{}, 1)}
 	if own, err := readOwnConfig(o.ConfigFile); err == nil { // it read as the manager started (moveConfig)
 		b.own = own
 	}
@@ -255,14 +254,12 @@ func NewBusHub(o BusOptions) *BusHub {
 	b.status = bus.NewManagerStatusReporter(b.client, func() ([]string, []string) {
 		svc := b.service()
 		var pages *views.Component // nil before the assistant is made: the pages are offered anyway (views/pages_ui.go)
+		var features []string
 		if svc != nil {
 			pages = svc.viewsComp()
+			features = svc.moduleFeatures()
 		}
 		caps := withHealth(withRecording(withPools(slices.Clone(capabilities), svc), svc), svc)
-		var features []string
-		if o.ModuleFeatures != nil {
-			features = o.ModuleFeatures()
-		}
 		return views.WithPages(caps, id, pages), features
 	})
 	return b
@@ -324,6 +321,7 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	defer svc.kernel.Stopped()
 	defer svc.larkWait(2 * time.Second) // the Feishu agent messages' workers end with the connection's last calls
 	go b.takeEvents(ctx)
+	go b.reportManagerStatus(ctx)
 	go b.runOutbox(ctx) // what was made while the hub was away, once it is back (outbox.go)
 	return b.client.Run(ctx)
 }
@@ -342,8 +340,24 @@ func (b *BusHub) machineUID() string {
 	return ""
 }
 
-// PublishManagerStatus reports the latest capabilities and module flags after the running state is published.
-func (b *BusHub) PublishManagerStatus() { b.status.Publish() }
+// PublishManagerStatus schedules a report without making the settings writer wait for the bus.
+func (b *BusHub) PublishManagerStatus() {
+	select {
+	case b.statusChanged <- struct{}{}:
+	default:
+	}
+}
+
+func (b *BusHub) reportManagerStatus(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.statusChanged:
+			b.status.Publish()
+		}
+	}
+}
 
 // SetPendingRestart reports that a replaced program binary is waiting for an idle restart.
 func (b *BusHub) SetPendingRestart(pending bool) { b.status.SetPendingRestart(pending) }

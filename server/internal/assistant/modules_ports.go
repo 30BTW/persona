@@ -484,7 +484,7 @@ func (s *Service) secondOpinionDecisionInput(ctx context.Context, t Todo) assist
 	return in
 }
 func (s *Service) recordSecondOpinionPlanOutcome(ctx context.Context, p *TaskPlan, action modapi.SecondOpinionAction) {
-	if port, ok := s.modules.SecondOpinion().(*secondopinionadapt.Port); ok && p != nil {
+	if port, ok := s.moduleKernel(ctx).SecondOpinion().(*secondopinionadapt.Port); ok && p != nil {
 		port.RecordPlanOutcome(ctx, assistantwire.PlanID(p.ID), action, secondopinionadapt.PlanContentHash(s.secondOpinionPlanInput(p)))
 	}
 }
@@ -496,7 +496,7 @@ func (s *Service) secondOpinionDecisionSnapshot(ctx context.Context, todoID stri
 	return "", ""
 }
 func (s *Service) recordSecondOpinionDecisionOutcome(ctx context.Context, todoID string, action modapi.SecondOpinionAction, preHash string) {
-	if port, ok := s.modules.SecondOpinion().(*secondopinionadapt.Port); ok && todoID != "" {
+	if port, ok := s.moduleKernel(ctx).SecondOpinion().(*secondopinionadapt.Port); ok && todoID != "" {
 		port.RecordDecisionOutcome(ctx, wireids.TodoID(todoID), action, preHash)
 	}
 }
@@ -540,7 +540,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 		// Feishu failure can retry, but a newer answer still makes this old occurrence too late to post.
 		_, answer, turn, _ := s.channelLastTurnOf(ctx, req.Device.ID, req.Run.SessionID)
 		to := s.larkMirror(req.Device.ID, req.Run.SessionID, req.Label, false, answer, turn, delivery)
-		if r, ok := s.briefingRunner(); ok {
+		if r, ok := s.briefingRunner(ctx); ok {
 			r.PostMirror(ctx, to, string(l), cards, "f"+req.ID, func() { s.briefAsked(req.Facts, shown) })
 		}
 	}

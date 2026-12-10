@@ -222,7 +222,7 @@ func TestMemoryExtensionStandingSettingTool(t *testing.T) {
 	ctx := context.Background()
 	s := newServiceOn(t, newFakeHub().withMachine(), &memStore{})
 	var st ownSetting
-	for _, o := range s.ownSettings() {
+	for _, o := range s.ownSettings(t.Context()) {
 		if o.Key == "assistant.memory_extension_standing_bytes" {
 			st = o
 		}

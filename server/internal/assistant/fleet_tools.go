@@ -176,6 +176,7 @@ func (s *Service) homeTerminalListed(ctx context.Context, machine, session strin
 
 // Discovery with a cursor must distinguish a denied/empty list from a failed state read. Otherwise the failed list is cached until an unrelated link changes.
 func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session string, assistant, guestHint bool) ([]proto.Tool, error) {
+	ctx = s.moduleRuntime.Capture(ctx)
 	return s.sessionMCPToolsVisible(ctx, machine, session, assistant, guestHint, s.toolVisibilityDecision(ctx, machine, session, true), s.toolLanguage(ctx))
 }
 
@@ -234,7 +235,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			return []proto.Tool{}, nil
 		}
 		if !assistant && toolSetOf(ctx) == assistantwire.ToolSetDesktop {
-			return webpublishadapt.AgentDiscoveryTools(ctx, s.modules.WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session), nil
+			return webpublishadapt.AgentDiscoveryTools(ctx, s.moduleKernel(ctx).WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session), nil
 		}
 		if !assistant && session != "" {
 			if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -273,7 +274,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 				}
 			}
 			tools = append(tools, s.spawnTools(ctx, machine, session)...)
-			tools = append(tools, webpublishadapt.AgentDiscoveryTools(ctx, s.modules.WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session)...)
+			tools = append(tools, webpublishadapt.AgentDiscoveryTools(ctx, s.moduleKernel(ctx).WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session)...)
 		}
 		cfg := s.a2aConfig(ctx)
 		_, hasA2A := s.a2aStore()
@@ -334,6 +335,7 @@ func (s *Service) mcpCall(ctx context.Context, machine, session, name string, ar
 
 // mcpCallWithOrigin also takes the node's attested conversation origin. It is needed before assistant.send returns: the manager's origin book is written from the returned session afterwards.
 func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool, origin string) proto.ToolResult {
+	ctx = s.moduleRuntime.Capture(ctx)
 	if extwire.IsWebBundleReviewSession(session) {
 		return proto.TextResult(i18n.T(s.lang(ctx), "web-bundle.restricted_session"), true)
 	}

@@ -132,7 +132,7 @@ func TestTodosV2AttentionPrefsValidationAndPersistence(t *testing.T) {
 
 	// 4. persona_settings exposure (get + set + validation + todosChanged).
 	byKey := map[string]ownSetting{}
-	for _, st := range s.ownSettings() {
+	for _, st := range s.ownSettings(t.Context()) {
 		byKey[st.Key] = st
 	}
 	for _, key := range []string{todosV2QuietHoursSettingKey, todosV2DigestWindowMinutesSettingKey} {

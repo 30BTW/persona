@@ -238,7 +238,7 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 
 	// 1. All 4 keys must be registered in ownSettings() with get + set actions.
 	byKey := map[string]ownSetting{}
-	for _, st := range s.ownSettings() {
+	for _, st := range s.ownSettings(t.Context()) {
 		byKey[st.Key] = st
 	}
 	for _, key := range wantKeys {

@@ -15,6 +15,8 @@
   "module_switch_request": "请选择一个模块，并指定是否启用它。",
   "module_switch_unknown": "此助手无法识别模块 {id}。",
   "module_switch_unavailable": "此助手暂时无法保存模块设置。",
+  "module_switch_live_conflict": "这项更改会影响另一个模块，需要重启助手才能生效。",
+  "module_switch_live_unavailable": "此助手无法启用模块 {id}。",
   "agent_names_unavailable": "无法读取保存的 Agent 名字，这次没有改名。请重试。",
   "bad_agent_naming_max": "改名次数请填写 1 至 1000 的整数。",
   "bad_agent_naming_interval": "更新间隔请填写 1 至 8760 的整数小时，或关闭定期更新。",

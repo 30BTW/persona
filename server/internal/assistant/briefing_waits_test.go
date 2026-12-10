@@ -371,7 +371,7 @@ type briefingWaitsJSON struct {
 func defaultTestWaits(t *testing.T, s *Service) modapi.WaitRules {
 	t.Helper()
 	needsBriefingModule(t)
-	w, ok := s.briefingWaits(Settings{})
+	w, ok := s.briefingWaits(t.Context(), Settings{})
 	if !ok {
 		t.Fatal("the briefing module is not loaded")
 	}
@@ -383,8 +383,8 @@ func TestBriefingWaitsSettingUsesSupervisionDefaultsAndApprovalChange(t *testing
 	ctx := context.Background()
 	s := newTestService(t, newFakeHub().withMachine())
 	var registered *ownSetting
-	for i := range s.ownSettings() {
-		o := s.ownSettings()[i]
+	for i := range s.ownSettings(t.Context()) {
+		o := s.ownSettings(t.Context())[i]
 		if o.Key == "assistant.briefing_waits" {
 			registered = &o
 			break

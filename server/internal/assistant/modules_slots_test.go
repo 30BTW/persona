@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/update"
 )
 
 type testSlotModule struct {
@@ -33,41 +33,14 @@ func moduleTestInfo(id string) modapi.Info {
 	return modapi.Info{ID: id, API: modapi.API, Origin: modapi.OriginBuiltin}
 }
 
-func TestModuleFeatureFlagsIncludeProtocolMarker(t *testing.T) {
-	m := testSlotModule{info: moduleTestInfo("feature-test")}
-	m.info.Feature = "module.feature-test"
-	newService := func(mods []modapi.Module, off ...string) *Service {
-		f := newFakeHub().withMachine()
-		return New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: mods, ModulesOff: off})
-	}
-	for _, tc := range []struct {
-		name    string
-		mods    []modapi.Module
-		off     []string
-		feature bool
-	}{
-		{"loaded", []modapi.Module{m}, nil, true},
-		{"off", []modapi.Module{m}, []string{"feature-test"}, false},
-		{"core only", []modapi.Module{}, nil, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := newService(tc.mods, tc.off...).moduleFeatures()
-			if !slices.Contains(got, "modules") {
-				t.Errorf("module protocol marker is missing: %v", got)
-			}
-			if slices.Contains(got, "module.feature-test") != tc.feature {
-				t.Errorf("module feature presence is wrong: %v", got)
-			}
-		})
-	}
-}
-
 func TestModuleFeaturesInManagerHello(t *testing.T) {
 	m := testSlotModule{info: moduleTestInfo("feature-test")}
 	m.info.Feature = "module.feature-test"
 	s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{m}})
-	base := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t"})
-	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t", ModuleFeatures: s.moduleFeatures})
+	base := NewBusHub(BusOptions{ID: "feature-manager", Hub: "http://127.0.0.1:1", Token: "t"})
+	base.svc = New(Options{Hub: newFakeHub().withMachine(), Modules: []modapi.Module{}})
+	b := NewBusHub(BusOptions{ID: "feature-manager", Hub: "http://127.0.0.1:1", Token: "t"})
+	b.svc = s
 	baseParams, _ := base.client.HelloParams().(map[string]any)
 	params, _ := b.client.HelloParams().(map[string]any)
 	features, _ := params["features"].([]string)
@@ -81,27 +54,40 @@ func TestModuleFeaturesInManagerHello(t *testing.T) {
 	}
 }
 
-func TestModuleRouteFollowsModulePresence(t *testing.T) {
-	const pattern = "GET /api/v1/module-slot-test"
+func TestHotModuleRouteKeepsTodoScopeAndLarkContext(t *testing.T) {
+	const pattern = "GET /api/v1/todos/{id}/module-slot-test"
+	const path = "/api/v1/todos/a%2Fb/module-slot-test"
+	var s *Service
 	m := testSlotModule{info: moduleTestInfo("route-test"), register: func(h modapi.Host) error {
-		return h.AddHubRoute(pattern, func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("module route"))
+		return h.AddHubRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if larkhost.LayerFrom(r.Context()) != s.larkModule() {
+				t.Error("module route lost the manager's Lark layer")
+			}
+			_, _ = w.Write([]byte(r.PathValue("id")))
 		})
 	}}
-	m.info.HubRoutes = []string{pattern}
-	f := newFakeHub().withMachine()
-	newService := func(off ...string) *Service {
-		return New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{m}, ModulesOff: off})
+	m.info.HotReload, m.info.HubRoutes = true, []string{pattern}
+	st := newFailTodoLoadStore()
+	s = New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t),
+		Modules: []modapi.Module{m}, ModulesOff: []string{m.info.ID}})
+	get := func(role string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set(RoleHeader, role)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
 	}
-	w := httptest.NewRecorder()
-	newService().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/module-slot-test", nil))
-	if w.Code != http.StatusOK || w.Body.String() != "module route" {
-		t.Fatalf("loaded module route = %d %q, want 200 %q", w.Code, w.Body.String(), "module route")
+	if w := get(roleFull); w.Code != http.StatusNotFound || slices.Contains(s.Routes(), pattern) {
+		t.Fatalf("disabled route = %d, %v", w.Code, s.Routes())
 	}
-	w = httptest.NewRecorder()
-	newService("route-test").ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/module-slot-test", nil))
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("disabled module route = %d %q, want 404", w.Code, w.Body.String())
+	_, err := s.moduleChanges.Patch(t.Context(), st, assistantwire.ModuleSwitchUpdate{Module: m.info.ID,
+		State: assistantwire.ModuleSwitchStateEnabled}, false)
+	mustDo(t, err)
+	if w := get(roleFull); w.Code != http.StatusOK || w.Body.String() != "a/b" || !slices.Contains(s.Routes(), pattern) {
+		t.Fatalf("hot route = %d %q", w.Code, w.Body)
+	}
+	if w := get(roleExtension); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("extension bypassed the to-do scope check: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -152,8 +138,8 @@ func TestModuleToolConflictWithCoreDropsWholeModule(t *testing.T) {
 	}
 	f := newFakeHub().withMachine()
 	s := New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{m}})
-	if s.modules.Loaded("tool-conflict") || !strings.Contains(s.modules.Skipped("tool-conflict"), "core") {
-		t.Fatalf("core-conflicting module loaded %v, skipped %q", s.modules.Loaded("tool-conflict"), s.modules.Skipped("tool-conflict"))
+	if s.moduleRuntime.Current().Kernel().Loaded("tool-conflict") || !strings.Contains(s.moduleRuntime.Current().Kernel().Skipped("tool-conflict"), "core") {
+		t.Fatalf("core-conflicting module loaded %v, skipped %q", s.moduleRuntime.Current().Kernel().Loaded("tool-conflict"), s.moduleRuntime.Current().Kernel().Skipped("tool-conflict"))
 	}
 	if slices.ContainsFunc(s.Tools(context.Background()), func(tool proto.Tool) bool { return tool.Name == unique }) {
 		t.Fatal("a failed module's unique tool remains listed")
@@ -161,50 +147,6 @@ func TestModuleToolConflictWithCoreDropsWholeModule(t *testing.T) {
 	_, err := s.runTool(context.Background(), "server", "main", "notify_user", json.RawMessage(`{}`))
 	if err == nil || !strings.Contains(err.Error(), "title and body") {
 		t.Fatalf("core notify_user was replaced: %v", err)
-	}
-}
-
-func TestModuleRouteConflictWithCoreDropsWholeModule(t *testing.T) {
-	f := newFakeHub().withMachine()
-	newService := func(mods []modapi.Module) (s *Service) {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("module route conflict panicked Service construction: %v", r)
-			}
-		}()
-		return New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: mods})
-	}
-	core := newService([]modapi.Module{})
-	if len(core.Routes()) == 0 {
-		t.Fatal("core has no routes for the conflict fixture")
-	}
-	const uniqueRoute = "GET /api/v1/module-core-conflict-unique"
-	const uniqueTool = "module_core_conflict_echo"
-	m := testSlotModule{info: moduleTestInfo("route-core-conflict")}
-	m.info.HubRoutes = []string{uniqueRoute, core.Routes()[0]}
-	m.info.MCPTools = []string{uniqueTool}
-	m.register = func(h modapi.Host) error {
-		handler := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("module route")) }
-		if err := h.AddHubRoute(uniqueRoute, handler); err != nil {
-			return err
-		}
-		if err := h.AddHubRoute(core.Routes()[0], handler); err != nil {
-			return err
-		}
-		return h.AddMCPTool(modapi.MCPTool{Name: uniqueTool, Description: "Unique module tool", InputSchema: modapi.ToolSchema(`{"type":"object"}`),
-			Run: func(context.Context, modapi.ToolCall) (modapi.ToolResult, error) { return modapi.ToolResult{}, nil }})
-	}
-	s := newService([]modapi.Module{m})
-	if s.modules.Loaded("route-core-conflict") || !strings.Contains(s.modules.Skipped("route-core-conflict"), "route") {
-		t.Fatalf("core-conflicting module loaded %v, skipped %q", s.modules.Loaded("route-core-conflict"), s.modules.Skipped("route-core-conflict"))
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/module-core-conflict-unique", nil))
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("failed module's unique route = %d, want 404", w.Code)
-	}
-	if slices.ContainsFunc(s.Tools(context.Background()), func(tool proto.Tool) bool { return tool.Name == uniqueTool }) {
-		t.Fatal("route-conflicting module left its tool contribution")
 	}
 }
 
@@ -222,78 +164,8 @@ func TestModuleRouteFallbackConflictDropsModuleWithoutPanic(t *testing.T) {
 		}
 	}()
 	s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{m}})
-	if s.modules.Loaded(id) || !strings.Contains(s.modules.Skipped(id), "conflicts with a core or loaded module route") {
-		t.Fatalf("fallback-conflicting module loaded %v, skipped %q", s.modules.Loaded(id), s.modules.Skipped(id))
-	}
-}
-
-func TestModuleRouteSemanticConflictDropsLaterModule(t *testing.T) {
-	newModule := func(id, variable string) testSlotModule {
-		m := testSlotModule{info: moduleTestInfo(id)}
-		pattern := "GET /api/v1/module-semantic-conflict/{" + variable + "}"
-		m.info.HubRoutes = []string{pattern}
-		m.register = func(h modapi.Host) error {
-			return h.AddHubRoute(pattern, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(id)) })
-		}
-		return m
-	}
-	a, b := newModule("route-a", "id"), newModule("route-b", "name")
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("semantic module route conflict panicked Service construction: %v", r)
-		}
-	}()
-	s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{a, b}})
-	if !s.modules.Loaded("route-a") || s.modules.Loaded("route-b") || !strings.Contains(s.modules.Skipped("route-b"), "route") {
-		t.Fatalf("a %v, b %v, b skipped %q", s.modules.Loaded("route-a"), s.modules.Loaded("route-b"), s.modules.Skipped("route-b"))
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/module-semantic-conflict/value", nil))
-	if w.Code != http.StatusOK || w.Body.String() != "route-a" {
-		t.Fatalf("first module route = %d %q", w.Code, w.Body.String())
-	}
-}
-
-// A refused module's routes reserve nothing: a later module may take a pattern the refused one registered before its
-// conflict, and the module accepted after that still holds it against the next (#22060: the route check keeps one
-// mux across modules).
-func TestModuleRouteRefusedModuleLeavesNoRoutes(t *testing.T) {
-	core := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: []modapi.Module{}})
-	if len(core.Routes()) == 0 {
-		t.Fatal("core has no routes for the conflict fixture")
-	}
-	const shared = "GET /api/v1/module-refused-leftover"
-	newModule := func(id string, patterns ...string) testSlotModule {
-		m := testSlotModule{info: moduleTestInfo(id)}
-		m.info.HubRoutes = patterns
-		m.register = func(h modapi.Host) error {
-			for _, pattern := range patterns {
-				if err := h.AddHubRoute(pattern, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(id)) }); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		return m
-	}
-	refused := newModule("route-refused", shared, core.Routes()[0])
-	later := newModule("route-later", shared)
-	third := newModule("route-third", shared)
-	s := New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return &memStore{} }, Logf: testLogf(t),
-		Modules: []modapi.Module{refused, later, third}})
-	if s.modules.Loaded("route-refused") || !strings.Contains(s.modules.Skipped("route-refused"), "conflicts with a core or loaded module route") {
-		t.Fatalf("core-conflicting module loaded %v, skipped %q", s.modules.Loaded("route-refused"), s.modules.Skipped("route-refused"))
-	}
-	if !s.modules.Loaded("route-later") {
-		t.Fatalf("a refused module's route blocked a later module: skipped %q", s.modules.Skipped("route-later"))
-	}
-	if s.modules.Loaded("route-third") || !strings.Contains(s.modules.Skipped("route-third"), shared) {
-		t.Fatalf("a loaded module's route did not hold: third loaded %v, skipped %q", s.modules.Loaded("route-third"), s.modules.Skipped("route-third"))
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/module-refused-leftover", nil))
-	if w.Code != http.StatusOK || w.Body.String() != "route-later" {
-		t.Fatalf("shared route = %d %q, want the later module's", w.Code, w.Body.String())
+	if s.moduleRuntime.Current().Kernel().Loaded(id) || !strings.Contains(s.moduleRuntime.Current().Kernel().Skipped(id), "conflicts with a core or loaded module route") {
+		t.Fatalf("fallback-conflicting module loaded %v, skipped %q", s.moduleRuntime.Current().Kernel().Loaded(id), s.moduleRuntime.Current().Kernel().Skipped(id))
 	}
 }
 
@@ -327,7 +199,7 @@ func TestModuleSwitchSettingChangeAfterApproval(t *testing.T) {
 		return withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{m}, ModulesOff: off}))
 	}
 	s := newService()
-	set := func(s *Service, value string) {
+	set := func(s *Service, value string, restartRequired bool) {
 		t.Helper()
 		done := make(chan string, 1)
 		go func() {
@@ -347,30 +219,30 @@ func TestModuleSwitchSettingChangeAfterApproval(t *testing.T) {
 			Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))}); err != nil {
 			t.Fatal(err)
 		}
-		if out := resultOf(t, done, 5*time.Second); !strings.Contains(out, "next manager start") {
+		if out := resultOf(t, done, 5*time.Second); strings.Contains(out, "next manager start") != restartRequired {
 			t.Errorf("%s: applied result does not state when the change applies: %q", value, out)
 		}
 	}
 
-	set(s, `{"disabled":["switch-test"]}`)
+	set(s, `{"disabled":["switch-test"]}`, true)
 	if got := ReadModuleSwitch(ctx, st, t.Logf); !slices.Equal(got, withOptIn("switch-test")) {
 		t.Fatalf("approved disabled list = %v", got)
 	}
-	if !s.modules.Loaded("switch-test") {
+	if !s.moduleRuntime.Current().Kernel().Loaded("switch-test") {
 		t.Fatal("the running manager hot-unloaded the module")
 	}
 	off := newService(ReadModuleSwitch(ctx, st, t.Logf)...)
-	if off.modules.Loaded("switch-test") {
+	if off.moduleRuntime.Current().Kernel().Loaded("switch-test") {
 		t.Fatal("the next manager start did not apply the disabled list")
 	}
 
 	// A module that is off is still a valid id when the next change restores it.
-	set(off, `null`)
+	set(off, `null`, true)
 	if got := ReadModuleSwitch(ctx, st, t.Logf); !slices.Equal(got, withOptIn()) {
 		t.Fatalf("null did not restore the default: %v", got)
 	}
-	set(s, `{"disabled":["switch-test"]}`)
-	set(s, `{"disabled":[]}`)
+	set(s, `{"disabled":["switch-test"]}`, true)
+	set(s, `{"disabled":[]}`, false)
 	if got := ReadModuleSwitch(ctx, st, t.Logf); !slices.Equal(got, withOptIn()) {
 		t.Fatalf("an empty list did not restore the default: %v", got)
 	}
@@ -411,39 +283,6 @@ func TestModuleBackgroundJobFollowsModulePresence(t *testing.T) {
 	case <-time.After(75 * time.Millisecond):
 	}
 	offCancel()
-}
-
-// The client-only modules (modapi.ClientModules) have no manifest on the server, so the manager announces their flags
-// itself: on by default beside the marker, off when the modules setting names them, and never from the list when this
-// build has a module of that id (its load state decides).
-func TestClientOnlyModuleFlagsFollowTheSwitch(t *testing.T) {
-	ids := modapi.ClientModules()
-	if len(ids) == 0 {
-		t.Skip("no client-only module is listed")
-	}
-	newService := func(mods []modapi.Module, off ...string) *Service {
-		f := newFakeHub().withMachine()
-		return New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t), Modules: mods, ModulesOff: off})
-	}
-	got := newService([]modapi.Module{}).moduleFeatures()
-	for _, id := range ids {
-		// Persona Core alone leaves out the few whose flag it never announced (modapi.FullEditionClientModules).
-		want := update.ThisEdition != nodeproto.EditionCore || !slices.Contains(modapi.FullEditionClientModules(), id)
-		if slices.Contains(got, "module."+id) != want {
-			t.Errorf("a manager without built-in modules announces client-only module %s: %v, want %v (%s edition): %v",
-				id, !want, want, update.ThisEdition, got)
-		}
-	}
-	off := ids[0]
-	got = newService([]modapi.Module{}, off).moduleFeatures()
-	if slices.Contains(got, "module."+off) || !slices.Contains(got, "modules") {
-		t.Errorf("switched off, %s is still announced or the marker is gone: %v", off, got)
-	}
-	// A built-in module of the same id, switched off or without a feature, is not announced from the list.
-	same := testSlotModule{info: moduleTestInfo(off)}
-	if got = newService([]modapi.Module{same}).moduleFeatures(); slices.Contains(got, "module."+off) {
-		t.Errorf("a built-in module %s without a feature was announced from the client-only list: %v", off, got)
-	}
 }
 
 // persona_settings accepts a client-only id in the modules switch: the change reaches the approval card and, approved,
@@ -513,10 +352,10 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 		t.Fatalf("empty switch did not switch off manifest default-off module: %v", off)
 	}
 	s := newService(off...)
-	if s.modules.Loaded(optInModID) || s.modules.Skipped(optInModID) != "switched off" {
-		t.Fatalf("default-off module state: loaded=%v skipped=%q", s.modules.Loaded(optInModID), s.modules.Skipped(optInModID))
+	if s.moduleRuntime.Current().Kernel().Loaded(optInModID) || s.moduleRuntime.Current().Kernel().Skipped(optInModID) != "switched off" {
+		t.Fatalf("default-off module state: loaded=%v skipped=%q", s.moduleRuntime.Current().Kernel().Loaded(optInModID), s.moduleRuntime.Current().Kernel().Skipped(optInModID))
 	}
-	if !s.modules.Loaded("default-on-slot-test") {
+	if !s.moduleRuntime.Current().Kernel().Loaded("default-on-slot-test") {
 		t.Fatal("default-on module did not load")
 	}
 	if slices.Contains(s.moduleFeatures(), "module."+optInModID) {
@@ -561,7 +400,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 
 	// Explicitly enable the manifest default-off module; it takes effect at the next start.
 	approve(s, `{"disabled":[],"enabled":["`+optInModID+`"]}`)
-	if s.modules.Loaded(optInModID) {
+	if s.moduleRuntime.Current().Kernel().Loaded(optInModID) {
 		t.Fatal("running manager hot-loaded the opt-in module")
 	}
 	off = readModuleSwitchFor(ctx, st, mods, t.Logf)
@@ -569,8 +408,8 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 		t.Fatalf("enabled opt-in module is still in off list: %v", off)
 	}
 	on := newService(off...)
-	if !on.modules.Loaded(optInModID) {
-		t.Fatalf("enabled opt-in module did not load at next start: %q", on.modules.Skipped(optInModID))
+	if !on.moduleRuntime.Current().Kernel().Loaded(optInModID) {
+		t.Fatalf("enabled opt-in module did not load at next start: %q", on.moduleRuntime.Current().Kernel().Skipped(optInModID))
 	}
 	if !slices.Contains(on.moduleFeatures(), "module."+optInModID) {
 		t.Fatalf("enabled opt-in module feature missing: %v", on.moduleFeatures())
@@ -588,7 +427,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 		t.Fatalf("after null reset, opt-in module was not off: %v", off)
 	}
 	backOff := newService(off...)
-	if backOff.modules.Loaded(optInModID) {
+	if backOff.moduleRuntime.Current().Kernel().Loaded(optInModID) {
 		t.Fatal("opt-in module stayed loaded after null reset")
 	}
 }

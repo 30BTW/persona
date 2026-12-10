@@ -87,7 +87,7 @@ func newBriefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv)) *br
 }
 
 // briefRunEnvWith is newBriefRunEnvWith whether or not this build has the briefing module (modules_test.go).
-func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv)) *briefRunEnv {
+func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv), off ...string) *briefRunEnv {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	e := &briefRunEnv{t: t, f: f}
@@ -110,7 +110,7 @@ func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv)) *brief
 		return map[string]any{"message_id": fmt.Sprintf("om_brief_%d", n)}, nil
 	})
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	e.s = newStorelessService(t, f)
+	e.s = withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), ModulesOff: off}))
 	e.s.fleet.interactions = map[string]*pending{}
 	e.s.todos.loaded, e.s.todos.todos, e.s.todos.activeBySession = true, map[string]*Todo{}, map[[2]string]string{}
 	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
@@ -310,7 +310,7 @@ type (
 )
 
 func (s *Service) briefFactsAt(ctx context.Context, now time.Time, self string) *briefFacts {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return nil
 	}
@@ -318,7 +318,7 @@ func (s *Service) briefFactsAt(ctx context.Context, now time.Time, self string) 
 }
 
 func (s *Service) briefModelText(f *briefFacts) string {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return ""
 	}
@@ -326,7 +326,7 @@ func (s *Service) briefModelText(f *briefFacts) string {
 }
 
 func (s *Service) briefBodyOf(f *briefFacts, title string) briefBody {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return briefBody{}
 	}
@@ -334,19 +334,19 @@ func (s *Service) briefBodyOf(f *briefFacts, title string) briefBody {
 }
 
 func (s *Service) briefSetSessionRun(session string, run *briefRun) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(context.Background()); ok {
 		r.SetSessionRun(session, run)
 	}
 }
 
 func (s *Service) briefSetTaskRun(taskID string, run *briefRun) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(context.Background()); ok {
 		r.SetTaskRun(taskID, run)
 	}
 }
 
 func (s *Service) briefTaskRunCount() int {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return 0
 	}

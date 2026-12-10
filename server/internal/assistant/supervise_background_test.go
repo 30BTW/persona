@@ -731,7 +731,7 @@ func TestMainSupervisesOwnTasksDescriptionMatchesCompatibilityRoute(t *testing.T
 		t.Fatalf("ownSupervisor() = %q, want main %q", got, cfg.Main)
 	}
 	about := ""
-	for _, setting := range s.ownSettings() {
+	for _, setting := range s.ownSettings(t.Context()) {
 		if setting.Key == "assistant.main_supervises_own_tasks" {
 			about = setting.About
 		}

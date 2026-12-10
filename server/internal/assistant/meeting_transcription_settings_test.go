@@ -377,7 +377,7 @@ func TestMeetingTranscriptionDefaultSettingsTool(t *testing.T) {
 	s.trans = newSettingsTranscribers()
 	s.transcriptionReadinessChanged()
 	get("hub", true)
-	for _, setting := range s.ownSettings() {
+	for _, setting := range s.ownSettings(t.Context()) {
 		if setting.Key == "assistant.meeting_glossary" || setting.Key == "assistant.meeting_transcription_extension" {
 			t.Fatalf("API-only setting exposed: %s", setting.Key)
 		}

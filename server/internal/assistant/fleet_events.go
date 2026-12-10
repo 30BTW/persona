@@ -640,7 +640,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			if c.AppOnline && !wasOnline {
 				go s.ownerAppeared(context.WithoutCancel(ctx), "app_online", "")
 			} else if !c.AppOnline && wasOnline {
-				go s.modules.OwnerWordsProgress().Presence(time.Now().UTC(), "app_offline") // ownerwords/progress
+				go s.moduleKernel(ctx).OwnerWordsProgress().Presence(time.Now().UTC(), "app_offline") // ownerwords/progress
 			}
 		}
 	case assistantwire.EventMutes:
@@ -690,7 +690,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			s.markInteractionSeen(ctx, string(p.InteractionID))
 		}
 	case assistantwire.EventArtifactDraftSettled, assistantwire.EventArtifactStateSettled:
-		if wp := s.modules.WebPublish(); wp != nil {
+		if wp := s.moduleKernel(ctx).WebPublish(); wp != nil {
 			wp.OnHubEvent(name, params)
 		}
 	default:

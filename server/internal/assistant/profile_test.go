@@ -532,7 +532,7 @@ func TestFoldRoutineRelayRepliesApprovalTitleLocalized(t *testing.T) {
 	s := newTestService(t, f)
 	const key = "assistant.fold_routine_relay_replies"
 	var setting ownSetting
-	for _, candidate := range s.ownSettings() {
+	for _, candidate := range s.ownSettings(t.Context()) {
 		if candidate.Key == key {
 			setting = candidate
 			break

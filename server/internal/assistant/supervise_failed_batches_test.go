@@ -336,7 +336,7 @@ func TestFailedStartSettingsWordingKeepsWordBoundaries(t *testing.T) {
 		"assistant.leaders":                   "Only needs_user escalations go to the main conversation",
 		"assistant.main_supervises_own_tasks": "failed starts with no current leader and of what",
 	}
-	for _, setting := range s.ownSettings() {
+	for _, setting := range s.ownSettings(t.Context()) {
 		fragment, ok := want[setting.Key]
 		if !ok {
 			continue

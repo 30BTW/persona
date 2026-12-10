@@ -35,7 +35,7 @@ func setExtensionModuleSwitch(t *testing.T, id string) {
 	f := newFakeHub().withMachine()
 	f.hello.Locale = "en"
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{m}}))
-	if s.modules.Loaded(id) || s.modules.Skipped(id) != "" {
+	if s.moduleRuntime.Current().Kernel().Loaded(id) || s.moduleRuntime.Current().Kernel().Skipped(id) != "" {
 		t.Fatalf("the test manager must not know %s as a built-in module", id)
 	}
 	value := `{"disabled":["` + id + `"]}`

@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -421,22 +420,6 @@ func TestDispatchGuardValidationResponseLanguage(t *testing.T) {
 	}
 }
 
-func discoveryTools(t *testing.T, out map[string]any) ([]proto.Tool, string) {
-	t.Helper()
-	if out["unchanged"] == true {
-		t.Fatalf("watch stayed unchanged: %+v", out)
-	}
-	tools, ok := out["tools"].([]proto.Tool)
-	if !ok {
-		t.Fatalf("watch returned no full tool list: %+v", out)
-	}
-	revision, _ := out["revision"].(string)
-	if revision == "" {
-		t.Fatalf("watch returned no revision: %+v", out)
-	}
-	return tools, revision
-}
-
 func guardHeartbeatEvents(t *testing.T) chan string {
 	t.Helper()
 	events := make(chan string, 4)
@@ -449,18 +432,6 @@ func guardHeartbeatEvents(t *testing.T) chan string {
 		mcpToolsHeartbeat = heartbeat
 	})
 	return events
-}
-
-func requireWatchEvent(t *testing.T, events chan string, want string) {
-	t.Helper()
-	select {
-	case got := <-events:
-		if got != want {
-			t.Fatalf("watch event %q, want %q", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("watch did not emit %q", want)
-	}
 }
 
 func TestDispatchGuardNaturalExpiryUpdatesRevisionAwareList(t *testing.T) {

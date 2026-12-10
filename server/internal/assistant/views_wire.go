@@ -278,7 +278,7 @@ func (s *Service) pushPageAlert(ctx context.Context, n Notification) {
 
 // ownerWordsProgress is the owner's-words progress card's port (ownerwords/progress), whose form a view action may be.
 func (s *Service) ownerWordsProgress() modapi.OwnerWordsProgressPort {
-	return s.modules.OwnerWordsProgress()
+	return s.moduleRuntime.Current().Kernel().OwnerWordsProgress()
 }
 
 // timelineImportancePurposeModel is the model the timeline's importance judge runs on (its purpose's).

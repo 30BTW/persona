@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // A todo's plan (#1683, docs/assistant/todos.md "Due date, reminder, priority"): when it is due (a moment, or a day in the
@@ -618,18 +617,6 @@ func (s *Service) remindSoon() {
 	case s.todos.remindWakeup() <- struct{}{}:
 	default:
 	}
-}
-
-// startTodoReminders starts the shared loop after recovery, with the legacy runner for builds and settings without
-// a module job.
-func (s *Service) startTodoReminders(ctx context.Context) {
-	for _, job := range s.modules.BackgroundJobs() {
-		if job.Name == modapi.TodoRemindersJob {
-			go s.runModuleJob(ctx, job)
-			return
-		}
-	}
-	go s.remindLoop(ctx)
 }
 
 // remindLoop pushes the todos' reminders when they are due, sleeping until the next one.

@@ -221,7 +221,7 @@ func TestStandingAuthorizationConflictReportsDefinitelyNotApplied(t *testing.T) 
 	pending := before
 	pending.Authorizations = append(append([]StandingAuthorization(nil), before.Authorizations...), next)
 	var setting ownSetting
-	for _, o := range s.ownSettings() {
+	for _, o := range s.ownSettings(t.Context()) {
 		if o.Key == standingAuthorizationsKey {
 			setting = o
 		}

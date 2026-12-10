@@ -114,8 +114,10 @@ func (s *Service) appSendRefused(machine, session string, err error) {
 // none. Without the briefing module (modules.go) a routine with facts on opens with none, and a daily report with the
 // north star's lines alone, keeping no snapshot for a fallback.
 func (s *Service) runFacts(ctx context.Context, t schedule.Task, now time.Time) string {
+	ctx = s.moduleRuntime.Capture(ctx)
+	_, briefing := s.moduleKernel(ctx).ScheduleFacts()
 	switch {
-	case !s.briefingOn():
+	case !briefing:
 		if t.Report {
 			return s.northStarRunFacts(ctx, now)
 		}

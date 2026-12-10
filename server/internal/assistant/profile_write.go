@@ -82,7 +82,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.OwnerWordsTriagePatch != nil {
-		setting, ok := s.modules.Setting(modapi.OwnerWordsTriageEnabledKey)
+		setting, ok := s.moduleKernel(r.Context()).Setting(modapi.OwnerWordsTriageEnabledKey)
 		if !ok {
 			apierr.Write(w, http.StatusBadRequest, unavailableModuleSetting(modapi.OwnerWordsTriageEnabledKey))
 			return

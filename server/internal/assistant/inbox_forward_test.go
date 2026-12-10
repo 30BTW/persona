@@ -268,7 +268,7 @@ func TestInboxTodoForwardSettingDefaultOffAndToggle(t *testing.T) {
 
 	// Verify persona_settings exposes inbox.todo_forward.enabled and GET/PUT /api/v1/assistant round-trips it.
 	var foundSetting bool
-	for _, st := range s.ownSettings() {
+	for _, st := range s.ownSettings(t.Context()) {
 		if st.Key == inboxTodoForwardSettingKey {
 			foundSetting = true
 			got, err := st.get(ctx)

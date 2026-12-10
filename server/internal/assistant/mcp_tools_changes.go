@@ -63,7 +63,7 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	}
 	// Filter with a fresh capture and return its decision as the revision too. An admission read and a list read may
 	// disagree transiently, but the list and revision a client caches always come from the same effective decision.
-	ctx = s.mcpDiscoveryContext(ctx, machine, session, assistant)
+	ctx = s.moduleRuntime.Capture(s.mcpDiscoveryContext(ctx, machine, session, assistant))
 	decision = s.toolVisibilityDecision(ctx, machine, session, true)
 	if decision.Mode == assistantwire.ToolVisibilityFailClosed {
 		return s.mcpVisibilityDiscoveryFailure(ctx, decision)

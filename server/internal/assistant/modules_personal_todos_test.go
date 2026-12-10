@@ -53,7 +53,7 @@ func TestPersonalTodosModuleSwitch(t *testing.T) {
 		if got := slices.Contains(e.s.moduleFeatures(), "module."+personalModuleID); got != enabled {
 			t.Fatalf("published module flag = %v, want %v", got, enabled)
 		}
-		jobs := e.s.modules.BackgroundJobs()
+		jobs := e.s.moduleRuntime.Current().Kernel().BackgroundJobs()
 		if got := slices.ContainsFunc(jobs, func(job modapi.BackgroundJob) bool {
 			return job.Name == modapi.TodoRemindersJob
 		}); got != enabled {

@@ -27,6 +27,30 @@ func (f fake) Register(h modapi.Host) error {
 
 type rules struct{ modapi.WaitRules }
 
+func TestLoaderKeepsRegistrationAcrossSnapshots(t *testing.T) {
+	const route = "GET /api/v1/test"
+	registrations := 0
+	mod := fake{info: modapi.Info{ID: "test", API: modapi.API, Origin: modapi.OriginBuiltin,
+		HubRoutes: []string{route}, BackgroundJobs: []string{"work"}}, reg: func(h modapi.Host) error {
+		registrations++
+		if err := h.AddHubRoute(route, func(http.ResponseWriter, *http.Request) {}); err != nil {
+			return err
+		}
+		return h.AddBackgroundJob("work", func(context.Context) error { return nil })
+	}}
+	loader := NewLoader([]modapi.Module{mod}, modapi.Ports{}, t.Logf)
+	before := loader.Load(nil, nil)
+	off := loader.Load(func(string) bool { return true }, nil)
+	after := loader.Load(nil, nil)
+	if registrations != 1 || off.Loaded("test") || !before.Loaded("test") || !after.Loaded("test") {
+		t.Fatalf("registrations=%d, loaded before/off/after=%t/%t/%t",
+			registrations, before.Loaded("test"), off.Loaded("test"), after.Loaded("test"))
+	}
+	if jobs := after.BackgroundJobs(); len(jobs) != 1 || jobs[0].Owner != "test" || jobs[0].Name != "work" {
+		t.Fatalf("jobs after re-enable = %+v", jobs)
+	}
+}
+
 func setting(key string) modapi.Setting {
 	return modapi.Setting{Key: key, Value: func(json.RawMessage) json.RawMessage { return nil },
 		Check: func(json.RawMessage) (json.RawMessage, error) { return nil, nil }, Describe: func(json.RawMessage, string) string { return "" }}

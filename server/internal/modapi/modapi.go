@@ -130,9 +130,9 @@ const (
 	ScheduleFactsName = "facts"
 )
 
-// Module is a built-in feature module: its manifest and its registration. Register runs once, when the manager
-// starts, and only for a module that is compiled in and switched on; everything the module adds goes through h. A
-// module that returns an error is left out whole: nothing it added stays.
+// Module is a built-in feature module: its manifest and its registration. The manager registers a compiled-in
+// module when it is first eligible to load and keeps its successful registration for the life of the manager.
+// Everything the module adds goes through h during Register. A module that returns an error is left out whole.
 type Module interface {
 	Info() Info
 	Register(h Host) error
@@ -184,10 +184,12 @@ func FullDeviceRequest(r *http.Request) bool {
 	return role == "" || role == "full"
 }
 
-// BackgroundJob is a module-owned loop. Run inherits Service.Run's cancellation; an off module never starts it.
+// BackgroundJob is a loop registered by the host under its owning module. Run inherits the manager's lifetime
+// and is canceled when Owner is unloaded.
 type BackgroundJob struct {
-	Name string
-	Run  func(context.Context) error
+	Owner string
+	Name  string
+	Run   func(context.Context) error
 }
 
 // Setting is a module's value in persona_settings. The core keeps the stored value (also while the module is off,

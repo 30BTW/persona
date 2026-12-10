@@ -68,7 +68,7 @@ func TestChangelogSummaryUnavailableAndInvalidJSON(t *testing.T) {
 
 func TestChangelogManagerSettingKeysAreInCatalog(t *testing.T) {
 	s := newTestService(t, newFakeHub())
-	catalog := s.ownSettings()
+	catalog := s.ownSettings(t.Context())
 	for _, key := range []string{assistantwire.OrchestrationPolicySettingKey, assistantwire.AgentCommunicationSettingKey, assistantwire.StandingAuthSettingKey} {
 		if !slices.ContainsFunc(catalog, func(setting ownSetting) bool { return setting.Key == key }) {
 			t.Errorf("changelog key %q is absent from the manager's settings catalog", key)

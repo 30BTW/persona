@@ -77,7 +77,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		views: make([]assistantwire.TodoSummary, len(list)), waits: make([]*assistantwire.TodoWait, len(list)),
 		sections: make([]string, len(list)), primaryWaits: make([]*assistantwire.TodoPrimaryWait, len(list)),
 		tasks: make([]taskReadProjection, len(list))}
-	checklist := s.modules.Loaded(modapi.PersonalTodosModule) // none loaded: Tasks is every owner to-do's home (#26743)
+	checklist := s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) // none loaded: Tasks is every owner to-do's home (#26743)
 	b := &s.tbriefs
 	b.mu.Lock()
 	for i := range facts {

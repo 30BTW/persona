@@ -58,6 +58,7 @@ func (s *Service) inboxTodoBacklinks(ctx context.Context, ids []string) ([]db.In
 }
 
 func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[string]bool) (inboxview.TaskBatch, error) {
+	ctx = s.moduleRuntime.Capture(ctx)
 	cfg, _ := s.settingsLastGood(ctx)
 	rows, err := s.collectTodoReadRows(ctx, false, false, ids, zoneOf(cfg.Timezone))
 	if err != nil {
@@ -69,7 +70,8 @@ func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[str
 	}
 	tasks, personal, hints := make(map[string]assistantwire.TaskSummary), make(map[string]assistantwire.InboxLinkedPersonalTodo), make(map[string]inboxview.TaskOwnerHints)
 	// Without the personal checklist, Tasks lists every owner to-do (#26743): each linked one is a task, shown once.
-	checklist, listedIDs := s.modules.Loaded(modapi.PersonalTodosModule), []string(nil)
+	modules := s.moduleKernel(ctx)
+	checklist, listedIDs := modules.Loaded(modapi.PersonalTodosModule), []string(nil)
 	for i, row := range rows {
 		view := views.tasks[i]
 		if view.listed {
@@ -91,7 +93,7 @@ func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[str
 		return batch, nil
 	}
 	var progress map[string]db.TaskWorkspaceProgressRow
-	if s.modules != nil && s.modules.Loaded("task-workspace") {
+	if modules.Loaded("task-workspace") {
 		if st, ok := s.store().(inboxview.TaskWorkspaceProgressStore); ok {
 			if p, pErr := st.ListTaskWorkspaceProgress(ctx, listedIDs); pErr != nil {
 				s.logf("inbox: read task workspace progress: %v", pErr)

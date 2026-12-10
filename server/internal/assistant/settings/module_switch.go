@@ -143,10 +143,19 @@ func (p ModuleReplacement) CardText(l i18n.Lang) string {
 	return i18n.T(l, "assistant-settings_tool.change_modules", i18n.Args{"before": string(before), "after": string(after)})
 }
 
-// SavedText reports the saved choices and when they take effect.
-func (p ModuleReplacement) SavedText(l i18n.Lang) string {
+// SavedSwitch returns the approved choices for comparison with the runtime.
+func (p ModuleReplacement) SavedSwitch() ModuleSwitch {
+	return ModuleSwitch{Disabled: slices.Clone(p.after.Disabled), Enabled: slices.Clone(p.after.Enabled)}
+}
+
+// SavedText reports the saved choices and any pending restart.
+func (p ModuleReplacement) SavedText(l i18n.Lang, pendingRestart bool) string {
 	after, _ := json.Marshal(p.after)
-	return i18n.T(l, "assistant-settings_tool.modules_saved", i18n.Args{"after": string(after)})
+	args := i18n.Args{"after": string(after)}
+	if pendingRestart {
+		return i18n.T(l, "assistant-settings_tool.modules_saved_restart", args)
+	}
+	return i18n.T(l, "assistant-settings_tool.modules_saved", args)
 }
 
 // ErrModuleSwitchUnavailable means the manager has no row-locking settings store.

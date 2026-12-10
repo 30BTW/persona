@@ -46,7 +46,7 @@ type larkLayer struct {
 func (s *Service) larkModule() larkhost.Layer {
 	s.lark.once.Do(func() {
 		s.lark.layer = larkhost.None{}
-		if l, ok := larkhost.New(s.moduleSwitch, larkHost{s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() }), LarkPort: secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules { return s.modules })}); ok { // nothing when built out or switched off
+		if l, ok := larkhost.New(s.moduleSwitch, larkHost{s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() }), LarkPort: secondopinionadapt.NewLarkPort(func() secondopinionadapt.LarkModules { return s.moduleRuntime.Current().Kernel() })}); ok { // nothing when built out or switched off
 			s.lark.layer = l
 		}
 	})

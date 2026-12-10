@@ -1451,7 +1451,7 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 }
 
 func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries bool, space ...string) (assistantView, bool, error) {
-	if setting, ok := s.modules.Setting(modapi.OwnerWordsTriageEnabledKey); ok {
+	if setting, ok := s.moduleKernel(ctx).Setting(modapi.OwnerWordsTriageEnabledKey); ok {
 		v.OwnerWordsTriageEnabled = moduleValue(setting.Value(json.RawMessage(v.OwnerWordsTriageEnabled)))
 	}
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)

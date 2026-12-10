@@ -612,7 +612,7 @@ func TestAutomaticReversibleSettingMarksJustMeHistoryPrivate(t *testing.T) {
 
 func TestReversibleSettingAllowlistIsExactAndNotAgentWritable(t *testing.T) {
 	s, _ := newReversibleSettingService(t, true)
-	for _, o := range s.ownSettings() {
+	for _, o := range s.ownSettings(t.Context()) {
 		if o.Key == autoApproveReversibleSettingsKey {
 			t.Fatal("the administrator switch is exposed through persona_settings")
 		}

@@ -60,6 +60,16 @@ func TestManagerStatusReporter(t *testing.T) {
 					readStatus(assistantwire.ManagerStatus{PendingRestart: true})
 				}
 
+				reporter.Publish()
+				if wire.Len() != 0 {
+					t.Fatalf("sent unchanged status: %s", wire.Bytes())
+				}
+				caps = []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilityFeedTail}
+				reporter.Publish()
+				if tc.live {
+					readStatus(assistantwire.ManagerStatus{PendingRestart: true, Capabilities: caps, ModuleFeatures: modules})
+				}
+
 				caps = nil
 				modules = nil
 				reporter.Publish()

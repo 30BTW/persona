@@ -313,7 +313,7 @@ func TestMemoryDreamApprovalTitleLocalized(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
 	var setting ownSetting
-	for _, candidate := range s.ownSettings() {
+	for _, candidate := range s.ownSettings(t.Context()) {
 		if candidate.Key == "assistant.memory_dreaming" {
 			setting = candidate
 			break

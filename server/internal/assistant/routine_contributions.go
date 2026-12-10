@@ -18,19 +18,20 @@ func (s *Service) prepareRoutineFacts(ctx context.Context, task *schedule.Task, 
 	if !task.Facts && !task.Report {
 		return false
 	}
+	ctx = s.moduleRuntime.Capture(ctx)
 	var lang string
 	if source, ok := s.ext.(modapi.RoutineContributionSource); ok {
 		day := at.In(s.location(ctx)).Format(time.DateOnly)
 		lang = string(s.botLang(ctx))
 		task.RoutineContributions = source.RoutineContributions(ctx, day, lang)
 	}
-	includeAgedDecisions := task.Facts && task.Repeat == schedule.RepeatDaily && s.briefingOn()
+	facts, briefing := s.moduleKernel(ctx).ScheduleFacts()
+	includeAgedDecisions := task.Facts && task.Repeat == schedule.RepeatDaily && briefing
 	if includeAgedDecisions {
 		task.AgedDecisions = s.agedDecisionBrief(ctx, at)
 	}
 	var base string
-	runner, _ := s.briefingRunner()
-	if preflight, ok := runner.(modapi.ScheduleFactsPreflight); ok && skip != nil && task.AgedDecisions == "" {
+	if preflight, ok := facts.Runner.(modapi.ScheduleFactsPreflight); ok && skip != nil && task.AgedDecisions == "" {
 		var skipped bool
 		base, skipped = preflight.StartUnlessQuiet(ctx, s.briefTaskInfo(ctx, *task), at, skip)
 		if skipped {

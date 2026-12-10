@@ -34,11 +34,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/infotagwait"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
-	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
@@ -152,14 +152,10 @@ type Service struct {
 	goalSync              goalSyncBook
 	goalSyncReportFailure func(Todo, SessionRef, string) // tests observe the one supervisor notice
 	blockerReconcile      todoBlockerReconciler
-	// modules are the feature modules loaded (modules.go); nil, none.
-	modules *kernel.Kernel
-	// moduleSwitch is the same list as the provider seams read it (moduleswitch): recording's and Lark's layers.
-	moduleSwitch   moduleswitch.Set
-	moduleSettings struct {
-		changes    *settings.ModuleChanges
-		offAtStart []string
-	}
+	moduleRuntime         modruntime.Runtime
+	moduleChanges         *settings.ModuleChanges
+	// moduleSwitch is the startup switch used by the provider seams (recording, Lark and others).
+	moduleSwitch    moduleswitch.Set
 	compactRecovery compactRecoveryCache
 	agyNodePush     agyNodeConfigPush
 	botmuxOwnerPush botmuxOwnerPush // the BotMux Owner Union ID's pushes to the nodes (agents_botmux_owner.go)
@@ -328,9 +324,6 @@ type Service struct {
 	// Service a test builds as a literal): the tone adaptation's model and its cap on adaptations in flight.
 	ownerstyleComponent atomic.Pointer[ownerstyle.Component]
 
-	mux            *http.ServeMux
-	routes         []string
-	routeFallbacks []string // internal path-only fallbacks: not relayed, but included in module conflict checks
 	// kernel is the registry the modules register through (kernel/seam; seam_slots.go): sealed once New returns, it
 	// answers their bus methods and runs their hooks. routing is the Kernel a module's route functions register
 	// through while routesThrough runs them.
@@ -615,11 +608,10 @@ func New(o Options) *Service {
 	// What the modules row switches off with another (modapi.ImpliedOff), whoever built the list: ReadModuleSwitch's
 	// Off has added it already, a caller that names ids itself has not.
 	o.ModulesOff = modapi.WithImpliedOff(o.ModulesOff)
-	s := &Service{moduleSwitch: moduleswitch.Off(o.ModulesOff...), hub: o.Hub, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
+	s := &Service{moduleSwitch: moduleswitch.Off(o.ModulesOff...), hub: o.Hub, logf: o.Logf, epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, herdrSessions: o.HerdrSessions, orcaChats: o.OrcaChats, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
 		machineHandoffWake: make(chan struct{}, 1), a2aWake: make(chan struct{}, 1), a2aLogicalWrites: make(chan struct{}, 4),
 		devicesList: devicelist.New[devicesListReply](time.Now)}
-	s.moduleSettings.changes = settings.NewModuleChanges(nil)
 	s.knowledge = newKnowledge(s, o.KB) // the knowledge base (knowledge_wire.go); it opens when first needed
 	s.relays.now = o.RelayNow
 	if o.SpeakerTurnsImport {
@@ -785,30 +777,30 @@ func (s *Service) handle(pattern string, fn http.HandlerFunc) {
 	s.serveRoute(pattern, fn)
 }
 
-// serveRoute serves pattern with fn, among the routes the hub relays.
+// serveRoute binds pattern among the routes the hub relays.
 func (s *Service) serveRoute(pattern string, fn http.HandlerFunc) {
-	s.routes = append(s.routes, pattern)
+	s.moduleRuntime.Bind(pattern, s.scopeRoute(pattern, fn), true)
+}
+
+func (s *Service) scopeRoute(pattern string, fn http.HandlerFunc) http.HandlerFunc {
 	if _, path, _ := strings.Cut(pattern, " "); strings.HasPrefix(path, "/api/v1/todos/{id}") {
-		fn = s.todoScoped(fn) // what an extension is not shown of a to-do, at every route of one (todo_scope.go)
+		return s.todoScoped(fn)
 	}
-	s.mux.HandleFunc(pattern, fn)
+	return fn
 }
 
-// handleFallback adds an internal path-only fallback. It is not a relayed route, but loadModules still checks its
-// registration against proposed module routes so a conflict is rejected before ServeMux can panic.
 func (s *Service) handleFallback(pattern string, fn http.HandlerFunc) {
-	s.routeFallbacks = append(s.routeFallbacks, pattern)
-	s.mux.HandleFunc(pattern, fn)
+	s.moduleRuntime.Bind(pattern, fn, false)
 }
 
-func (s *Service) Routes() []string { return append([]string(nil), s.routes...) }
+func (s *Service) Routes() []string { return s.moduleRuntime.Current().Routes() }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := s.deletedConversationRequest(r); err != nil {
 		apierr.Call(w, err)
 		return
 	}
-	s.mux.ServeHTTP(w, s.extensionReaderRequest(r))
+	s.moduleRuntime.ServeHTTP(w, s.extensionReaderRequest(r))
 }
 
 // fullRole: the request came from a device that may do everything (RoleHeader; none: a test's own request). The

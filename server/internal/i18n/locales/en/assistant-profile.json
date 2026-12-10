@@ -15,6 +15,8 @@
   "module_switch_request": "Choose a module and set whether it should be enabled.",
   "module_switch_unknown": "This assistant does not recognize the module {id}.",
   "module_switch_unavailable": "This assistant cannot save module settings right now.",
+  "module_switch_live_conflict": "Applying this change requires restarting the assistant because it affects another module.",
+  "module_switch_live_unavailable": "This assistant could not activate module {id}.",
   "agent_names_unavailable": "Couldn't read the saved Agent names. Your name hasn't been changed. Try again.",
   "bad_agent_naming_max": "Choose a whole number of name changes from 1 to 1000.",
   "bad_agent_naming_interval": "Choose a whole number of hours from 1 to 8760, or turn periodic updates off.",

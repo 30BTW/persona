@@ -53,7 +53,7 @@ func briefScheduleRun(r schedule.ScheduleRun) modapi.BriefScheduleRun {
 }
 
 func (s *Service) briefStart(ctx context.Context, t schedule.Task, now time.Time) string {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(ctx)
 	if !ok {
 		return ""
 	}
@@ -61,7 +61,7 @@ func (s *Service) briefStart(ctx context.Context, t schedule.Task, now time.Time
 }
 
 func (s *Service) briefReportStart(ctx context.Context, t schedule.Task, now time.Time) string {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(ctx)
 	if !ok {
 		return ""
 	}
@@ -69,13 +69,13 @@ func (s *Service) briefReportStart(ctx context.Context, t schedule.Task, now tim
 }
 
 func (s *Service) briefSent(run schedule.ScheduleRun) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(context.Background()); ok {
 		r.Sent(briefScheduleRun(run))
 	}
 }
 
 func (s *Service) briefOf(session string) *briefRun {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return nil
 	}
@@ -83,7 +83,7 @@ func (s *Service) briefOf(session string) *briefRun {
 }
 
 func (s *Service) briefClaim(session, asked, turn string, cut bool) (*briefRun, bool) {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return nil, false
 	}
@@ -91,7 +91,7 @@ func (s *Service) briefClaim(session, asked, turn string, cut bool) (*briefRun, 
 }
 
 func (s *Service) briefFailure(session, asked string, cut bool) bool {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return false
 	}
@@ -99,14 +99,14 @@ func (s *Service) briefFailure(session, asked string, cut bool) bool {
 }
 
 func (s *Service) briefFallback(ctx context.Context, scheduled schedule.ScheduleRun, t schedule.Task, m Device) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(ctx); ok {
 		t = taskWithNoticeOrigin(t, scheduled)
 		r.Fallback(ctx, briefScheduleRun(scheduled), s.briefTaskInfo(ctx, t), modapi.BriefDevice{ID: m.ID, Name: m.Name})
 	}
 }
 
 func (s *Service) briefNotStarted(ctx context.Context, t schedule.Task, failed schedule.ScheduleRun, retry bool) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(ctx); ok {
 		t = taskWithNoticeOrigin(t, failed)
 		r.NotStarted(ctx, s.briefTaskInfo(ctx, t), briefScheduleRun(failed), retry)
 	}
@@ -122,7 +122,7 @@ func taskWithNoticeOrigin(t schedule.Task, run schedule.ScheduleRun) schedule.Ta
 }
 
 func (s *Service) briefPush(session string, l i18n.Lang, report bool) string {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return ""
 	}
@@ -130,13 +130,13 @@ func (s *Service) briefPush(session string, l i18n.Lang, report bool) string {
 }
 
 func (s *Service) briefReached(session string) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := s.briefingRunner(context.Background()); ok {
 		r.Reached(session)
 	}
 }
 
 func (s *Service) briefingGrace(ctx context.Context, local time.Time, start int) int {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(ctx)
 	if !ok {
 		return 0
 	}
@@ -166,7 +166,7 @@ func (s *Service) postBriefMirror(ctx context.Context, to assistantwire.LarkMirr
 }
 
 func (s *Service) scheduleCards(f *briefFacts, label, answer, header, openLabel, openURL string) ([]modapi.BriefCardPage, string, []string) {
-	r, ok := s.briefingRunner()
+	r, ok := s.briefingRunner(context.Background())
 	if !ok {
 		return nil, "", nil
 	}

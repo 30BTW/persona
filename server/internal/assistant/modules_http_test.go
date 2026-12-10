@@ -1,17 +1,26 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestModuleSwitchHTTP(t *testing.T) {
@@ -107,4 +116,138 @@ func TestModuleSwitchHTTP(t *testing.T) {
 		!slices.Equal(v.Enabled, []string{taskWorkspaceID}) {
 		t.Fatalf("re-enabled opt-in module = %+v", v)
 	}
+}
+
+func TestSecondOpinionHotSwitchKeepsInFlightReview(t *testing.T) {
+	const id, manager = "second-opinion", "review-manager"
+	builtins := kernel.Builtin()
+	i := slices.IndexFunc(builtins, func(m modapi.Module) bool { return m.Info().ID == id })
+	if i < 0 {
+		t.Skip("second opinion is outside this build")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started, finish := make(chan struct{}), make(chan struct{})
+	allowReply := sync.OnceFunc(func() { close(finish) })
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
+		<-finish
+		w.Header().Set("Content-Type", "application/json")
+		const reply = `{"outcome":"no_blocking_found","summary":"Clean","findings":[],"uncovered_scope":["runtime"]}`
+		_, _ = fmt.Fprintf(w, `{"model":"reviewer","stop_reason":"end_turn","content":[{"type":"text","text":%q}]}`, reply)
+	}))
+	defer model.Close()
+	defer allowReply()
+
+	f := newFakeHub().withMachine()
+	f.hello.Locale = "en"
+	f.hello.Models.AI = ai.Config{API: "messages", APIKey: "fixture", BaseURL: model.URL, Model: "reviewer"}
+	st := &planMemStore{memStore: &memStore{}, plans: make(map[string]db.TaskPlanRow)}
+	mustDo(t, st.PutSetting(ctx, settingsKey, Settings{MachineID: "server"}))
+	mustDo(t, st.PutSetting(ctx, models.ModelKey(models.PurposeReviewPlan), models.ModelRecord{
+		Binding: assistantwire.ModelBinding{Provider: "legacy.ai", Model: "reviewer"},
+	}))
+	s := New(Options{ID: manager, Hub: f, Store: func() Store { return st }, Logf: testLogf(t),
+		Modules: []modapi.Module{builtins[i]}})
+	mustDo(t, s.savePlan(ctx, &TaskPlan{ID: "plan-hot", Tasks: []PlanTask{{Title: "Review the rollout", Prompt: "Read the rollout plan"}}}))
+
+	request := func(method, path, role, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		r.Header.Set(assistantwire.ManagerHeader, manager)
+		r.Header.Set(RoleHeader, role)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	checkView := func(method, body string, on bool) {
+		t.Helper()
+		w := request(method, assistantwire.ModulesPath, roleFull, body)
+		var v assistantwire.ModuleSwitchView
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &v) != nil ||
+			v.RestartRequired || slices.Contains(v.Loaded, id) != on ||
+			slices.Contains(s.moduleFeatures(), "module."+id) != on {
+			t.Fatalf("%s switch view = %d %s, features = %v", method, w.Code, w.Body, s.moduleFeatures())
+		}
+	}
+	discover := func(since string) map[string]any {
+		return s.sessionMCPToolsSince(ctx, "server", "main", true, false, since)
+	}
+	checkTools := func(out map[string]any, on bool) string {
+		t.Helper()
+		tools, revision := discoveryTools(t, out)
+		if slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == modapi.SecondOpinionToolName }) != on {
+			t.Fatalf("second opinion listed, want %v", on)
+		}
+		return revision
+	}
+	const policy = assistantwire.SecondOpinionPath + "/policy"
+	const review = assistantwire.SecondOpinionPath + "/review"
+	const status = assistantwire.SecondOpinionPath + "/status"
+	const args = `{"kind":"plan","plan_id":"plan-hot"}`
+	if w := request("DELETE", status, roleFull, ""); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("DELETE status = %d, Allow %q", w.Code, w.Header().Get("Allow"))
+	}
+	if w := request("POST", review, roleExtension, args); w.Code != http.StatusForbidden {
+		t.Fatalf("extension review = %d %s", w.Code, w.Body)
+	}
+	if w := request("PUT", policy, roleFull, `{"daily_limit":1}`); w.Code != http.StatusOK {
+		t.Fatalf("policy = %d %s", w.Code, w.Body)
+	}
+	initialRevision := checkTools(discover(""), true)
+
+	original := make(chan *httptest.ResponseRecorder, 1)
+	go func() { original <- request("POST", review, roleFull, args) }()
+	select {
+	case <-started:
+	case w := <-original:
+		t.Fatalf("review exited before reaching model: %d %s", w.Code, w.Body)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	events := make(chan string, 2)
+	previousEvent := mcpToolsWatchEvent
+	mcpToolsWatchEvent = func(event string) { events <- event }
+	watch, watched := make(chan map[string]any, 1), make(chan struct{})
+	go func() {
+		defer close(watched)
+		watch <- discover(initialRevision)
+	}()
+	defer func() { cancel(); <-watched; mcpToolsWatchEvent = previousEvent }()
+	requireWatchEvent(t, events, "wait")
+	checkView("PUT", `{"module":"second-opinion","state":"disabled"}`, false)
+	checkView("GET", "", false)
+	disabledRevision := checkTools(<-watch, false)
+	if w := request("POST", review, roleFull, args); w.Code != http.StatusNotFound {
+		t.Fatalf("disabled review = %d %s", w.Code, w.Body)
+	}
+	call := func() proto.ToolResult {
+		return s.mcpCall(ctx, "server", "main", modapi.SecondOpinionToolName, json.RawMessage(args), true)
+	}
+	if result := call(); !result.IsError || !strings.Contains(result.Content[0].Text, "unknown tool") {
+		t.Fatalf("disabled MCP call = %+v", result)
+	}
+	checkView("PUT", `{"module":"second-opinion","state":"enabled"}`, true)
+	checkTools(discover(disabledRevision), true)
+	if w := request("POST", review, roleFull, args); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("re-enabled review lost the in-flight reservation: %d %s", w.Code, w.Body)
+	}
+	allowReply()
+	if w := <-original; w.Code != http.StatusOK {
+		t.Fatalf("original review = %d %s", w.Code, w.Body)
+	}
+	if result := call(); result.IsError || !strings.Contains(result.Content[0].Text, `"cached":true`) {
+		t.Fatalf("re-enabled MCP call = %+v", result)
+	}
+	change, err := s.setModuleSwitch(ctx, json.RawMessage(`{"disabled":["second-opinion"]}`))
+	mustDo(t, err)
+	receipt, err := change.apply(ctx)
+	mustDo(t, err)
+	if strings.Contains(receipt, "next manager start") {
+		t.Fatalf("approved hot change reported a restart: %s", receipt)
+	}
+	checkView("GET", "", false)
 }

@@ -47,18 +47,18 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 				path != "/api/v1/assistant/health/tell" && path != "/api/v1/assistant/health/workouts"
 		})
 	}
-	if !s.modules.Loaded("weekly-review") { // the weekly review's routes are its module's (internal/modules/weekly-review)
+	if !s.moduleRuntime.Current().Kernel().Loaded("weekly-review") { // the weekly review's routes are its module's (internal/modules/weekly-review)
 		want = slices.DeleteFunc(want, func(r string) bool {
 			return strings.Contains(r, " /api/v1/weekly-review")
 		})
 	}
-	if !s.modules.Loaded("personal-todos") {
+	if !s.moduleRuntime.Current().Kernel().Loaded("personal-todos") {
 		want = slices.DeleteFunc(want, func(r string) bool {
 			_, path, _ := strings.Cut(r, " ")
 			return strings.HasPrefix(path, modapi.PersonalTodosPath+"/")
 		})
 	}
-	if !s.modules.Loaded("task-workspace") {
+	if !s.moduleRuntime.Current().Kernel().Loaded("task-workspace") {
 		want = slices.DeleteFunc(want, func(r string) bool {
 			_, path, _ := strings.Cut(r, " ")
 			return strings.HasPrefix(path, modapi.TaskWorkspacePath+"/")
