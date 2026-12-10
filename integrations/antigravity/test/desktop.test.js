@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { PACKAGES, packageHash, readShipped, storeVersion } from '../../runtime-sdk/index.js'
+import { PACKAGES, RpcError, packageHash, readShipped, storeVersion } from '../../runtime-sdk/index.js'
 import { startFakeNode, until as waitUntil } from '../../runtime-sdk/testing/fake-node.js'
 import { conversationRpc, createDesktopRuntime, extractModelEntries, resolveModel, rpc, findHub } from '../lib/desktop.js'
 import { cleanUserText } from '../lib/map.js'
@@ -3019,4 +3019,122 @@ test('offline transition and externally dropped sessions abort in-flight refresh
   gates[cidDropped][0].resolve({ steps: [waitingStep] })
   await node.peer.call('session.rename', { session_id: 'desktop-agy-' + cidKeep, title: '' })
   assert.equal(node.asked.some(a => a.session_id === 'desktop-agy-' + cidDropped), false, 'refreshWaiting for externally dropped session must be aborted and not emit a phantom ask')
+})
+
+test('desktop waiting cards retry after transient hub/node unavailability and deliver on hub reconnect without re-popping user dismissals (#28951)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-unavailable-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  // Part 1: transient RpcError ('hub_away' then 'state_loading') makes rt.ask resolve to
+  // { dismiss: true, unavailable: true }. refreshWaiting must clear the failed ask entry so
+  // subsequent polls retry with a fresh interaction ID and deliver the user's answer.
+  {
+    const id = '11111111-2222-4333-8444-555555555555'
+    const node = await startFakeNode(t)
+    const handled = []
+    let polls = 0
+    let attempts = 0
+    node.resolve = () => {
+      attempts++
+      if (attempts === 1) throw new RpcError('hub unavailable', 'hub_away')
+      if (attempts === 2) throw new RpcError('state loading', 'state_loading')
+      return { allow: true }
+    }
+    const runtime = createDesktopRuntime({
+      dir,
+      socketPath: node.path,
+      refreshMs: 0,
+      workingPollMs: 25,
+      hubCacheMs: 60000,
+      discover: async () => ({}),
+      call: async (_hub, method, params) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          polls++
+          return {
+            trajectorySummaries: {
+              [id]: {
+                trajectoryId: id,
+                waitingSteps: [{
+                  stepIndex: 4,
+                  step: { status: 'WAITING', requestedInteraction: { runCommand: {} }, runCommand: { commandLine: 'pwd' } },
+                }],
+              },
+            },
+          }
+        }
+        if (method === 'HandleCascadeUserInteraction') {
+          handled.push(params)
+        }
+        return {}
+      },
+    })
+    t.after(() => runtime.stop())
+    await runtime.start()
+    await waitUntil('card retried and delivered after unavailable errors', () => handled.length === 1, 2000)
+    assert.equal(attempts, 3)
+    assert.equal(node.asked.length, 3)
+    assert.equal(new Set(node.asked.map(card => card.id)).size, 3, 'each retry must use a fresh interaction ID')
+    assert.deepEqual(handled, [{
+      cascadeId: id,
+      interaction: {
+        trajectoryId: id,
+        stepIndex: 4,
+        runCommand: { confirm: true, proposedCommandLine: 'pwd', submittedCommandLine: 'pwd' },
+      },
+    }])
+    const settledPolls = polls
+    await waitUntil('subsequent polls do not re-ask after successful delivery', () => polls >= settledPolls + 2, 2000)
+    assert.equal(node.asked.length, 3)
+    runtime.stop()
+  }
+
+  // Part 2: when the hub starts disconnected (hub: false), Desktop keeps the session blocked
+  // without spamming interaction.create, then immediately sends the waiting card on hub reconnect
+  // (even with refreshMs: 0 and workingPollMs: 0). Meanwhile, an ordinary user dismissal
+  // ({ dismiss: true } without unavailable) must stay deduplicated across polls and hub reconnects.
+  {
+    const id = '22222222-3333-4444-8555-666666666666'
+    const node = await startFakeNode(t, { hub: false })
+    let resolvedReply = { dismiss: true }
+    node.resolve = () => resolvedReply
+    const runtime = createDesktopRuntime({
+      dir,
+      socketPath: node.path,
+      refreshMs: 0,
+      workingPollMs: 0,
+      hubCacheMs: 60000,
+      discover: async () => ({}),
+      call: async (_hub, method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              [id]: {
+                trajectoryId: id,
+                waitingSteps: [{
+                  stepIndex: 2,
+                  step: { status: 'WAITING', requestedInteraction: { runCommand: {} }, runCommand: { commandLine: 'ls' } },
+                }],
+              },
+            },
+          }
+        }
+        return {}
+      },
+    })
+    t.after(() => runtime.stop())
+    await runtime.start()
+    await waitUntil('blocked session listed while hub is disconnected', () =>
+      node.last('runtime.sessions')?.sessions?.[0]?.status === 'blocked', 2000)
+    await node.peer.call('session.rename', { session_id: 'desktop-agy-' + id, title: '' })
+    assert.equal(node.asked.length, 0, 'must not spam interaction.create while hub is disconnected')
+
+    node.setHub(true)
+    await waitUntil('waiting card sent immediately after hub reconnect', () => node.asked.length === 1, 2000)
+
+    // The user explicitly dismissed the card ({ dismiss: true }); hub bounce must NOT re-pop it.
+    node.setHub(false)
+    node.setHub(true)
+    await node.peer.call('session.rename', { session_id: 'desktop-agy-' + id, title: '' })
+    assert.equal(node.asked.length, 1, 'ordinary user dismissal must stay deduplicated across polls and hub reconnects')
+  }
 })
