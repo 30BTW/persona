@@ -25,7 +25,7 @@ import { whenComposer } from "../../lib/links";
 import type { DraftQuote } from "../../lib/drafts";
 
 interface Box {
-  id: string;
+  id: string | null;
   n: number;
   rects: { x: number; y: number; w: number; h: number }[];
 }
@@ -395,6 +395,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       cur.quote.cancelled = true;
       if (cur.quote.id) removeQuote(key, cur.quote.id);
     }
+    document.getSelection()?.removeAllRanges();
     closeDraft();
   };
 
@@ -404,16 +405,21 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   }, [draft, selectionQuote, closeDraft]);
 
   // ── the lit words ──
+  const draftRange = draft?.range;
+  const draftAnchor = draft?.anchor;
+  // An attachment can create a numbered quote while its draft is still open.
+  const draftMarkId = selectionQuote?.comment?.anchor ? (selectionQuote.id ?? null) : null;
   const marks = useMemo(() => {
     let n = 0;
-    const out: { id: string; n: number; anchor: TextAnchor }[] = [];
+    const out: { id: string | null; n: number; target: TextAnchor | Range }[] = [];
     for (const q of list) {
       if (!q.comment) continue;
       n++;
-      if (q.comment.anchor && q.id) out.push({ id: q.id, n, anchor: q.comment.anchor });
+      if (q.comment.anchor && q.id) out.push({ id: q.id, n, target: q.comment.anchor });
     }
+    if (draftRange && !draftMarkId) out.push({ id: null, n: 0, target: draftAnchor ?? draftRange });
     return out;
-  }, [list]);
+  }, [list, draftRange, draftAnchor, draftMarkId]);
   const selectionNumber = useMemo(() => {
     const comments = list.filter((q) => q.comment);
     return selectionQuote ? comments.indexOf(selectionQuote) + 1 : comments.length + 1;
@@ -425,7 +431,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   const flashTimer = useRef<number | undefined>(undefined);
   const nativeHighlight = useMemo(() => supportsCustomHighlight(), []);
   const [highlightOwner] = useState(() => Symbol());
-  const rangesNow = useRef(new Map<string, Range>());
+  const rangesNow = useRef(new Map<string | null, Range>());
   const recoveredRange = useRef<Range | undefined>(undefined);
 
   const syncCustomHighlights = useCallback(
@@ -434,13 +440,13 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       const base: Range[] = [];
       const pulsed: Range[] = [];
       for (const [id, range] of rangesNow.current) {
-        if (id === activeFlash) pulsed.push(range);
+        if (id === draftMarkId || id === activeFlash) pulsed.push(range);
         else base.push(range);
       }
       if (activeFlash && recoveredRange.current && getQuotes(key).list.some((q) => q.id === activeFlash)) pulsed.push(recoveredRange.current);
       setInstanceHighlights(highlightOwner, base, pulsed);
     },
-    [highlightOwner, nativeHighlight, key],
+    [highlightOwner, nativeHighlight, key, draftMarkId],
   );
 
   // Close the pin editor if its comment was removed from elsewhere (e.g. composer popover).
@@ -464,12 +470,13 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     if (!el) return;
     const base = el.getBoundingClientRect();
     const out: Box[] = [];
-    const nextRanges = new Map<string, Range>();
+    const nextRanges = new Map<string | null, Range>();
     for (const m of marks) {
-      const range = rangeFor(el, m.anchor);
-      if (!range) continue;
+      const range = m.target instanceof Range ? m.target : rangeFor(el, m.target);
+      if (!range || range.collapsed || !el.contains(range.commonAncestorContainer)) continue;
       nextRanges.set(m.id, range);
-      const rects = [...range.getClientRects()]
+      if (m.id === null && nativeHighlight) continue;
+      const rects = Array.from(range.getClientRects?.() ?? [])
         .filter((r) => r.width > 0 && r.height > 0)
         .map((r) => ({ x: Math.round(r.left - base.left + el.scrollLeft), y: Math.round(r.top - base.top + el.scrollTop), w: Math.round(r.width), h: Math.round(r.height) }));
       if (rects.length) out.push({ id: m.id, n: m.n, rects });
@@ -477,7 +484,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     rangesNow.current = nextRanges;
     syncCustomHighlights(flashNow.current);
     setBoxes((prev) => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
-  }, [marks, scroller, syncCustomHighlights]);
+  }, [marks, nativeHighlight, scroller, syncCustomHighlights]);
 
   useEffect(() => {
     syncCustomHighlights(flash);
@@ -514,13 +521,13 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     };
     const mutations = new MutationObserver(soon);
     mutations.observe(content, { childList: true, subtree: true, characterData: true });
-    const sizes = new ResizeObserver(soon);
-    sizes.observe(content);
-    sizes.observe(el);
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(soon);
+    sizes?.observe(content);
+    sizes?.observe(el);
     return () => {
       cancelAnimationFrame(frame);
       mutations.disconnect();
-      sizes.disconnect();
+      sizes?.disconnect();
     };
   }, [marks, measure, scroller, syncCustomHighlights]);
 
@@ -604,31 +611,40 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     <>
       {boxes.length > 0 && (
         <div className="pointer-events-none absolute top-0 left-0 h-0 w-full" data-comment-marks>
-          {boxes.map((b) => {
-            const last = b.rects[b.rects.length - 1];
+          {boxes.map(({ id, n, rects }) => {
+            const last = rects[rects.length - 1];
+            const isDraft = id === draftMarkId;
             return (
-              <div key={b.id} data-comment-mark={b.n}>
+              <div key={id ?? "draft"} data-comment-mark={n || undefined} data-comment-draft={isDraft ? "" : undefined}>
                 {!nativeHighlight &&
-                  b.rects.map((r, i) => (
+                  rects.map((r, i) => (
                     <span
                       key={i}
-                      className={cx("absolute rounded-[3px] bg-accent/20 transition-shadow duration-300", flash === b.id && "shadow-[0_0_0_2px_var(--accent)]")}
-                      style={{ left: r.x - 1, top: r.y, width: r.w + 2, height: r.h }}
+                      data-comment-rect
+                      className={cx("absolute rounded-[3px] transition-shadow duration-300", id !== null && flash === id && "shadow-[0_0_0_2px_var(--accent)]")}
+                      style={{
+                        left: r.x - 1, top: r.y, width: r.w + 2, height: r.h,
+                        // The overlay paints above the glyphs. Keep the fill faint and mark its edge.
+                        backgroundColor: `color-mix(in srgb, var(--accent-ink) ${isDraft ? 12 : 8}%, transparent)`,
+                        borderBottom: "2px solid var(--accent-ink)",
+                      }}
                     />
                   ))}
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-comment-pin={b.n}
-                  data-comment-pin-id={b.id}
-                  aria-label={t("chat-comments.comment_n", { n: b.n })}
-                  onClick={(e) => openPin(b.id, e)}
-                  className="pointer-events-auto absolute flex cursor-pointer items-center justify-center rounded-full"
-                  // like a footnote mark: after the words, a little above their line
-                  style={{ left: last.x + last.w - 2, top: last.y - DOT / 2, width: DOT, height: DOT }}
-                >
-                  <NumberDot n={b.n} />
-                </button>
+                {id !== null && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-comment-pin={n}
+                    data-comment-pin-id={id}
+                    aria-label={t("chat-comments.comment_n", { n })}
+                    onClick={(e) => openPin(id, e)}
+                    className="pointer-events-auto absolute flex cursor-pointer items-center justify-center rounded-full"
+                    // like a footnote mark: after the words, a little above their line
+                    style={{ left: last.x + last.w - 2, top: last.y - DOT / 2, width: DOT, height: DOT }}
+                  >
+                    <NumberDot n={n} />
+                  </button>
+                )}
               </div>
             );
           })}

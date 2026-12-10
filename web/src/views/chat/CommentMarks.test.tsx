@@ -71,6 +71,7 @@ function ChatPane({
   visitMessage,
   lightMessage,
   actions,
+  quoted,
 }: {
   draftKey: string;
   itemId: string;
@@ -81,6 +82,7 @@ function ChatPane({
   visitMessage?: ComponentProps<typeof CommentMarks>["visitMessage"];
   lightMessage?: (message: HTMLElement) => void;
   actions?: Partial<ChatActions>;
+  quoted?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const visit: NonNullable<typeof visitMessage> = (anchor, flash) => {
@@ -96,7 +98,7 @@ function ChatPane({
       <div ref={scroller} style={{ position: "relative" }}>
         <div>
           {hidden ? <div data-segment-placeholder /> : <div data-items={itemId} data-reply-translation={version === "original" ? undefined : version}>
-            <p>{text}</p>
+            {quoted ? <blockquote><p>{text}</p></blockquote> : <p>{text}</p>}
           </div>}
         </div>
         <CommentMarks scroller={scroller} jump={jump} visitMessage={visitMessage ?? visit} />
@@ -224,8 +226,8 @@ describe("selected transcript text actions", () => {
     vi.unstubAllGlobals();
   });
 
-  async function select(text: string, from = 0, to = text.length, actions?: Partial<ChatActions>) {
-    const { host } = mountPane(<LinkManager.Provider value="review-manager"><ChatPane draftKey={draftKey} itemId="reply#0" text={text} actions={actions} /></LinkManager.Provider>);
+  async function select(text: string, from = 0, to = text.length, actions?: Partial<ChatActions>, quoted = false) {
+    const { host } = mountPane(<LinkManager.Provider value="review-manager"><ChatPane draftKey={draftKey} itemId="reply#0" text={text} actions={actions} quoted={quoted} /></LinkManager.Provider>);
     const scroller = host.firstElementChild!;
     scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
     const node = scroller.querySelector("p")!.firstChild!;
@@ -241,6 +243,50 @@ describe("selected transcript text actions", () => {
     });
     return host;
   }
+
+  it.each([
+    { mode: "native", action: "save" },
+    { mode: "native", action: "cancel" },
+    { mode: "fallback", action: "save" },
+    { mode: "fallback", action: "cancel" },
+  ])("highlights a blockquote while writing a comment ($mode, $action)", async ({ mode, action }) => {
+    if (mode === "fallback") vi.stubGlobal("Highlight", undefined);
+    const host = await select("Read this exact passage.", 5, 15, undefined, true);
+    const field = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
+    act(() => field.focus());
+    await act(async () => {
+      document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setValue.call(field, "Remember this");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(requestAnimationFrame);
+    });
+
+    const draftRect = () => host.querySelector("[data-comment-draft] [data-comment-rect]");
+    expect(document.activeElement).toBe(field);
+    expect(document.getSelection()!.isCollapsed).toBe(true);
+    expect(host.querySelector("[data-comment-pin]")).toBeNull();
+    if (mode === "native") expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
+    else expect(draftRect()?.getAttribute("style")).toContain("border-bottom");
+
+    await act(async () => {
+      if (action === "save") button(t("chat-comments.save"))!.click();
+      else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
+    expect(highlightTexts("persona-comment-flash")).toEqual([]);
+    expect(draftRect()).toBeNull();
+    if (action === "save") {
+      expect(getQuotes(draftKey).list[0]).toMatchObject({ text: "this exact", comment: { body: "Remember this" } });
+      expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
+      if (mode === "native") expect(highlightTexts("persona-comment")).toEqual(["this exact"]);
+      else expect(host.querySelector("[data-comment-mark] [data-comment-rect]")).not.toBeNull();
+    } else {
+      expect(getQuotes(draftKey).list).toEqual([]);
+      expect(host.querySelector("[data-comment-marks]")).toBeNull();
+    }
+  });
 
   it.each([1280, 390])("opens a side question from the main selection row at %ipx", async (width) => {
     vi.stubGlobal("innerWidth", width);
@@ -659,7 +705,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
     const entry = mountPane(<ChatPane draftKey={key} itemId="m1" text="Fallback overlay words." />);
     const mark = entry.host.querySelector('[data-comment-mark="1"]');
     expect(mark).not.toBeNull();
-    expect(mark!.querySelectorAll("span.bg-accent\\/20").length).toBeGreaterThan(0);
+    expect(mark!.querySelector("[data-comment-rect]")).not.toBeNull();
   });
 
   it("survives React StrictMode double-mount and cleans up on unmount", () => {

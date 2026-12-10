@@ -251,6 +251,22 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
   // A light tooltip stays the dark default one, so it is checked only against its own text.
   const backgrounds = [...BACKGROUNDS, "stripe-bg", "accent-tint", "red-tint", "neutral-bubble", ...(scheme === "dark" ? ["tooltip-bg"] : [])];
 
+  it("keeps selected quote text legible and distinct from the quote background", () => {
+    const selection = (/\.prose-j :is\(blockquote, blockquote \*\)::selection\s*\{([^}]+)\}/.exec(css)
+      ?? /::selection\s*\{([^}]+)\}/.exec(css))![1];
+    const fill = /background(?:-color)?:\s*var\(--([\w-]+)\)/.exec(selection)![1];
+    const ink = /(?:^|;)\s*color:\s*var\(--([\w-]+)\)/.exec(selection)?.[1] ?? "ink-2";
+    const accents: Record<string, string>[] = [t, ...ACCENT_PRESETS.map((preset) => {
+      const roles = accentTokens(PRESET_COLORS[preset].accent, undefined, { [scheme]: tone })[scheme];
+      return { ...t, accent: roles["--accent"], "accent-ink": roles["--accent-ink"] };
+    })];
+    for (const colors of accents) {
+      const quote = mix(t.page, colors.accent, 0.08);
+      expect(contrast(colors[fill], quote), "selection against the quote").toBeGreaterThanOrEqual(MIN_ROLE_CONTRAST);
+      expect(contrast(colors[ink], colors[fill]), "selected text against the selection").toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+  });
+
   it("keeps linked code readable on the tone's fills at rest and on hover or focus", () => {
     // Code ink and the two fills all use neutral tokens, independent of the selected accent.
     expect(markdownLinksCss).toContain("color: var(--ink);");

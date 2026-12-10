@@ -26,3 +26,17 @@
 @media (forced-colors: active) {
   .prose-j :is(a > code, a > [data-wf-key] > code) { outline: 1px solid; }
 }
+
+/* ReplyQuote's copy button uses the same stylesheet as the Markdown that renders it. */
+[data-quote-copy], .quote-mark { transition: opacity 150ms; }
+[data-quote-copy] { position: absolute; opacity: 0; pointer-events: none; }
+[data-reply-quote]:hover > [data-quote-copy],
+[data-quote-copy]:is(:focus-visible, [data-copied]) { opacity: 1; pointer-events: auto; }
+[data-reply-quote]:hover > .quote-mark,
+[data-quote-copy]:is(:focus-visible, [data-copied]) + .quote-mark { opacity: 0; }
+@media (hover: none) {
+  [data-quote-copy] { opacity: 1; pointer-events: auto; }
+  .quote-mark { opacity: 0; }
+}
+[data-export-sheet] [data-quote-copy] { display: none; }
+[data-export-sheet] [data-reply-quote] > .quote-mark { opacity: 1; }

@@ -627,8 +627,12 @@ body {
   --tooltip-border: #343b58;
   --glass-floor: .5;
 }
-::highlight(persona-comment) { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
-::highlight(persona-comment-flash) { background-color: color-mix(in srgb, var(--accent) 36%, transparent); }
+::highlight(persona-comment) {
+  background-color: color-mix(in srgb, var(--accent-ink) 20%, transparent);
+  color: var(--ink);
+  text-decoration: underline;
+}
+::highlight(persona-comment-flash) { background-color: var(--accent-ink); color: var(--page); }
 /* The chat's trace (aligned with cindy's defaults, #1963): tool rows and their chevrons, the work group's rail, thought
    text, diff counts and the running status bar's accent. */
 [data-terminal-scheme="light"], :root { --tool-ink: #525252; --tool-rail: #ddd6cb; --thinking-ink: #a3a3a3; --diff-add-fg: #22863a; --diff-del-fg: #b31d28; --diff-add-bg: #e6ffec; --diff-del-bg: #ffebe9; --diff-add-word: #abf2bc; --diff-del-word: #ffcecb; --tool-hover: #ececec; }
@@ -800,25 +804,14 @@ a.path-link { text-decoration-color: transparent; }
 /* A quote as Telegram draws it (#2984, ui/ReplyBlocks.tsx ReplyQuote): the accent bar on a faint accent card, with its
    right gutter clear of the copy button's focus ring and touch target. */
 .prose-j blockquote { margin: .7em 0; padding: .45em 2em .45em .85em; border-left: 3px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--ink-2); }
+.prose-j :is(blockquote, blockquote *)::selection { background-color: var(--accent-ink); color: var(--page); }
 .prose-j [data-reply-quote] { padding-right: max(2em, --spacing(8)); }
 .prose-j blockquote > div > :first-child { margin-top: 0; }
 .prose-j blockquote > div > :last-child { margin-bottom: 0; }
-[data-quote-copy], .quote-mark { transition: opacity 150ms; }
-[data-quote-copy] { position: absolute; opacity: 0; pointer-events: none; }
-[data-reply-quote]:hover > [data-quote-copy],
-[data-quote-copy]:is(:focus-visible, [data-copied]) { opacity: 1; pointer-events: auto; }
-[data-reply-quote]:hover > .quote-mark,
-[data-quote-copy]:is(:focus-visible, [data-copied]) + .quote-mark { opacity: 0; }
-@media (hover: none) {
-  [data-quote-copy] { opacity: 1; pointer-events: auto; }
-  .quote-mark { opacity: 0; }
-}
 @media (pointer: coarse) {
   .prose-j [data-reply-quote] { padding-right: max(2em, --spacing(11)); }
 }
 [data-export-sheet] .prose-j [data-reply-quote] { padding-right: 2em; }
-[data-export-sheet] [data-quote-copy] { display: none; }
-[data-export-sheet] [data-reply-quote] > .quote-mark { opacity: 1; }
 [data-export-sheet] .prose-j .md-table th:last-child { padding-right: 10px; }
 .share-ellipsis { color: var(--ink-3); user-select: none; }
 .share-list-shell { list-style: none; }
