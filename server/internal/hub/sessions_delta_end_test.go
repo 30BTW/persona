@@ -28,7 +28,7 @@ func TestSessionRowEndClearsLiveText(t *testing.T) {
 						c.delta, c.have = true, map[string]map[string][]byte{}
 					}
 					c.listMode = mode == "list"
-					h.clients[c] = struct{}{}
+					addTestClient(h, c)
 					clients[name] = c
 				}
 				if mode == "list" {
@@ -121,7 +121,7 @@ func TestSessionRowClearNeedsWorkingToFinished(t *testing.T) {
 				m := newMachine(h, MachineConfig{ID: "box"})
 				key := [2]string{"box", "chat"}
 				c := &client{out: make(chan []byte, 16), subs: map[[2]string]bool{key: true}, role: roleFull}
-				h.clients[c] = struct{}{}
+				addTestClient(h, c)
 				if from != "" {
 					h.broadcastSessions(m, []proto.Session{{SessionID: "chat", Status: from}})
 				}
@@ -153,7 +153,7 @@ func TestSessionRowEndWinsDelayedDelta(t *testing.T) {
 	m := newMachine(h, MachineConfig{ID: "box"})
 	key := [2]string{"box", "chat"}
 	c := &client{out: make(chan []byte, 8), subs: map[[2]string]bool{key: true}, role: roleFull}
-	h.clients[c] = struct{}{}
+	addTestClient(h, c)
 	h.broadcastSessions(m, []proto.Session{{SessionID: "chat", Status: "working"}})
 	<-c.out
 	h.rememberLiveText("box", "chat", "unfinished reply")
