@@ -40,6 +40,7 @@ func (s *Service) prepareRoutineFacts(ctx context.Context, task *schedule.Task, 
 	} else {
 		base = s.runFacts(ctx, *task, at)
 	}
+	task.PreparedBriefing = briefing
 	task.FactsText = prompts.RenderRoutineContributions(base, lang, task.RoutineContributions)
 	if includeAgedDecisions {
 		task.FactsText = strings.TrimSpace(task.FactsText + "\n\n" + task.AgedDecisions)
@@ -53,7 +54,7 @@ const routineContributionNoticePrefix = "feed_routine_contributions_"
 // report-only run or a build without the briefing module, use a plain conversation
 // notice. One durable ID covers retries and a manager restart for the same occurrence.
 func (s *Service) writeRoutineContributionNotice(run schedule.ScheduleRun, task schedule.Task) {
-	if len(task.RoutineContributions) == 0 || task.Facts && s.briefingOn() {
+	if len(task.RoutineContributions) == 0 || task.Facts && task.PreparedBriefing {
 		return
 	}
 	var sources []string

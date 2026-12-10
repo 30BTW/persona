@@ -108,15 +108,14 @@ final class TasksKernelLabModel {
 }
 
 extension TasksKernelLabModel {
-    /// Personal To-dos on, the assistant restarted, waited for (`PersonalTodosStartingView`'s steps): one the owner turned
-    /// off stays off (#24980), one already running needs nothing.
+    /// Turns on Personal To-dos and restarts if it still needs loading. A module the owner turned off stays off (#24980).
     func startSplit(_ moduleSwitch: PersonalTodosModuleSwitch) async {
         split = .starting
         do {
-            var state = try await moduleSwitch.state()
+            let state = try await moduleSwitch.state()
             if state.isLoaded { return split = .ready }
             if state.disabled.contains(PersonalTodosModuleSwitch.moduleID) { return split = .idle }
-            if !state.isOn { state = try await moduleSwitch.turnOn() }
+            if !state.isOn, try await moduleSwitch.turnOn().isLoaded { return split = .ready }
             guard try await moduleSwitch.restart() else {
                 return split = .failed(String(localized: "This assistant can't be restarted from here. [To-dos Split]"))
             }
@@ -226,7 +225,7 @@ struct TasksKernelLabSection: View {
         case .starting:
             HStack(spacing: Theme.Space.s) {
                 RowProgress()
-                Text("Restarting the assistant. Personal To-dos will be ready in a moment… [To-dos Split]")
+                Text("Getting Personal To-dos ready… [To-dos Split]")
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
             }

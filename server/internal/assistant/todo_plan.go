@@ -622,7 +622,7 @@ func (s *Service) remindSoon() {
 // remindLoop pushes the todos' reminders when they are due, sleeping until the next one.
 func (s *Service) remindLoop(ctx context.Context) {
 	wake := s.todos.remindWakeup()
-	for {
+	for ctx.Err() == nil {
 		wait := remindIdle
 		if s.todoDB() != nil && s.ensureTodosLoaded(ctx) == nil || s.todosLoaded() {
 			if next := s.remindDue(ctx, time.Now()); !next.IsZero() {

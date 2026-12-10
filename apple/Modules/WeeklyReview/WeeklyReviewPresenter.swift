@@ -10,17 +10,18 @@ struct WeeklyReviewPresenter: View {
     @State private var viewer = WeeklyReviewViewer()
 
     var body: some View {
+        let active = WeeklyReviewModule.isActive
         NavigationStack {
             Group {
                 if let review = viewer.review, review.state == .ready {
-                    WeeklyReviewPager(review: review, viewer: viewer)
+                    WeeklyReviewPager(review: review, viewer: viewer, canMeet: active)
                 } else {
-                    WeeklyReviewWaiting(review: viewer.review, error: viewer.error)
+                    WeeklyReviewWaiting(review: viewer.review, error: viewer.error, active: active)
                 }
             }
             .toolbar { SheetClose(id: "weekly-review-close", action: close) }
         }
-        .task(id: id) { await viewer.follow(id) }
+        .task(id: active) { await viewer.follow(id, pollPreparing: active) }
     }
 }
 
@@ -28,6 +29,7 @@ struct WeeklyReviewPresenter: View {
 private struct WeeklyReviewPager: View {
     let review: WeeklyReview
     let viewer: WeeklyReviewViewer
+    let canMeet: Bool
     @State private var index = WeeklyReviewSample.startPage
 
     private var pages: [WeeklyReviewPage] { review.pages ?? [] }
@@ -40,10 +42,12 @@ private struct WeeklyReviewPager: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            WeeklyReviewMeetingBar(review: review, picking: viewer.picking, failed: viewer.pickError) { pick, key in
-                Task { await viewer.pick(pick, key: key) }
+            if canMeet {
+                WeeklyReviewMeetingBar(review: review, picking: viewer.picking, failed: viewer.pickError) { pick, key in
+                    Task { await viewer.pick(pick, key: key) }
+                }
+                .frame(maxWidth: Theme.Size.presentationRoomy)
             }
-            .frame(maxWidth: Theme.Size.presentationRoomy)
             if pages.count > 1 {
                 WeeklyReviewPageBar(index: $index, count: pages.count)
             }
@@ -117,6 +121,7 @@ struct WeeklyReviewPageBar: View {
 private struct WeeklyReviewWaiting: View {
     let review: WeeklyReview?
     let error: String?
+    let active: Bool
 
     var body: some View {
         VStack(spacing: Theme.Space.m) {
@@ -125,11 +130,13 @@ private struct WeeklyReviewWaiting: View {
             } else if let review, review.state == .failed {
                 Text(review.problem ?? String(localized: "This review couldn’t be prepared."))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            } else {
+            } else if active {
                 ProgressView()
                 Text("Preparing your review…").font(Theme.Font.bodyStrong)
                 Text("Persona is looking back over your last seven days. This page updates by itself.")
                     .font(Theme.Font.secondary).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            } else if review == nil {
+                ProgressView()
             }
         }
         .padding(Theme.Space.xl)

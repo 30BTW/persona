@@ -149,7 +149,10 @@ func (p *Progress) Finish(ctx context.Context, call modapi.ToolCall, note string
 		}
 	}
 	r.mu.Unlock()
-	go p.end(context.WithoutCancel(ctx), "done") // archiving the conversation must not wait for this, its own, call
+	select {
+	case r.finished <- struct{}{}:
+	default:
+	}
 	if unwritten > 0 {
 		return fmt.Sprintf("Done; %d listed tasks were left unwritten and come back next run.", unwritten), nil
 	}

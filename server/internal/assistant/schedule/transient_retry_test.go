@@ -252,7 +252,6 @@ func (h *transientTestHost) WaitKey(string, string, proto.Session) string       
 func (h *transientTestHost) RunRetry() time.Duration                                 { return 0 }
 func (h *transientTestHost) LoadWork(context.Context) bool                           { return true }
 func (h *transientTestHost) ErrNotReady() error                                      { return nil }
-func (h *transientTestHost) BriefingOn() bool                                        { return false }
 func (h *transientTestHost) ScheduleFailureTarget(context.Context, Task) (string, bool) {
 	return "", false
 }

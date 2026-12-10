@@ -50,7 +50,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.replyLoop(ctx)                    // questions the user looked at and left unanswered (agents_reply.go)
 	go s.nudgeLoop(ctx)                    // the Lark bot's cards left unanswered (the lark module's nudge.go)
 	go s.sourceReportLoop(ctx)             // the reports back to where a todo was asked (todo_source.go)
-	close(recovered)                       // the shared reminder loop can now start
+	close(recovered)                       // the Core reminder loop can now start
 	go s.urgentcall().Loop(ctx)            // urgent calls' retries and reminders (urgentcall/urgent_call_loop.go)
 	go s.attentionLoop(ctx)                // the attention mode's end (attention.go)
 	go s.channelLoop(ctx)                  // the channels' runs that lost their watcher (channels.go)

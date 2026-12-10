@@ -83,6 +83,9 @@ func (s *Service) saveLaterLocked(ctx context.Context) error {
 // laterBriefed says a morning or evening routine would run with its `facts` on (enabled, daily, with a time of day), so a
 // briefing will list the queue. Without one a question left in the queue would never be seen.
 func (s *Service) laterBriefed(ctx context.Context) bool {
+	if !s.briefingOn() {
+		return false
+	}
 	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return false

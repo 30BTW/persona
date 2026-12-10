@@ -41,6 +41,8 @@ type run struct {
 	// ready is closed once the run's conversation started (or could not): its first tool call may come before the
 	// start returns.
 	ready chan struct{}
+	// finished lets the run's own conversation ask the loop to archive it after the tool has returned.
+	finished chan struct{}
 }
 
 // listed is one task a run lists: the task as the database has it, the owner's recent lines on it (with their
@@ -87,6 +89,9 @@ func newRunID() string {
 // starts the run's conversation with its brief. A run nobody asked for and with nothing to tell ends at once, showing
 // nothing.
 func (p *Progress) begin(ctx context.Context, k kick) {
+	if ctx.Err() != nil {
+		return
+	}
 	st := p.store()
 	if st == nil {
 		return
@@ -109,7 +114,7 @@ func (p *Progress) begin(ctx context.Context, k kick) {
 	now := time.Now().UTC()
 	r := &run{id: newRunID(), asked: k.asked, awayFor: k.away, started: now, lang: p.host.Lang(ctx), lease: lease,
 		renewed: now, last: now, tokens: map[string]readMark{},
-		written: map[string]bool{}, ready: make(chan struct{})}
+		written: map[string]bool{}, ready: make(chan struct{}), finished: make(chan struct{}, 1)}
 	defer close(r.ready)
 	p.mu.Lock()
 	p.run = r
@@ -201,6 +206,8 @@ func (p *Progress) end(ctx context.Context, why string) {
 	if r == nil {
 		return
 	}
+	// Once a run owns a lease, write its ending and release the lease even if the job was cancelled mid-step.
+	ctx = context.WithoutCancel(ctx)
 	r.mu.Lock()
 	r.ended = true
 	machine, conversation, lease := r.machine, r.conversation, r.lease

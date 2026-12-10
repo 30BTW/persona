@@ -2060,12 +2060,14 @@ several requests, in a stable order, and counts the set as sent only once every 
 
 ## Personal to-dos module
 
-Personal to-dos serves people who keep their own quick notes, checklists and reminders. During the Tasks Kernel
-experiment (#19908), the manager loads it at startup when its saved `tasks_kernel` setting is on and the standard
-`modules` setting lists `personal-todos` in `enabled`. It is off by default and publishes `module.personal-todos`
-while loaded. While it is not loaded, the Core Tasks list holds its items too ("Core Task read API", #26743), and the
-web opens a to-do's address in Tasks rather than on a page that only offers to turn the module on. Requests go to the selected manager, with the default manager used when none is selected. The routes
-require full device credentials and answer 404 on a connected manager with the module off.
+Personal to-dos serves people who keep their own quick notes, checklists and reminders. It is off by default and
+publishes `module.personal-todos` while loaded. The `modules` switch applies immediately on managers with live
+switching. Web and iOS open the checklist as soon as the selected manager reports `personal-todos` in `loaded`.
+They offer the restart path when the selected manager still needs to load it. Core runs one reminder loop after
+recovery, so reminders keep working with the checklist off. The Core Tasks list then holds its items too
+("Core Task read API", #26743), and the web opens a to-do's address in Tasks. Requests go to the selected manager, with
+the default manager used when none is selected. The routes require full device credentials and answer 404 on a
+connected manager with the module off.
 
 Routes under `/api/v1/modules/personal-todos`:
 

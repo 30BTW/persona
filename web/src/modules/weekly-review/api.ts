@@ -21,7 +21,7 @@ export const putReviewSettings = (v: WeeklyReviewSettings) => api<WeeklyReviewSe
 export const PREPARING_POLL_MS = 2000;
 
 /** One review, read again while the hub is still preparing it (the hub sends no event when it is ready). */
-export function useReview(id: string): { review: WeeklyReview | null; error: string | null; reload: () => void; replace: (r: WeeklyReview) => void } {
+export function useReview(id: string, pollPreparing = true): { review: WeeklyReview | null; error: string | null; reload: () => void; replace: (r: WeeklyReview) => void } {
   const [loaded, setLoaded] = useState<{ id: string; review: WeeklyReview | null }>({ id, review: null });
   const [failed, setFailed] = useState<{ id: string; error: string | null }>({ id, error: null });
   const [round, setRound] = useState(0);
@@ -36,7 +36,7 @@ export function useReview(id: string): { review: WeeklyReview | null; error: str
         if (!current()) return;
         setLoaded({ id, review: r });
         setFailed({ id, error: null });
-        if (r.state === "preparing") timer = setTimeout(read, PREPARING_POLL_MS);
+        if (pollPreparing && r.state === "preparing") timer = setTimeout(read, PREPARING_POLL_MS);
       }, (e: unknown) => {
         if (current() && !isAbort(e)) setFailed({ id, error: errorText(e) });
       });
@@ -47,7 +47,7 @@ export function useReview(id: string): { review: WeeklyReview | null; error: str
       ac.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [id, round]);
+  }, [id, pollPreparing, round]);
   const reload = useCallback(() => {
     setFailed({ id, error: null });
     setRound((n) => n + 1);

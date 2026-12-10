@@ -468,6 +468,8 @@ export interface ModuleDescriptor {
   title: () => string;
   description: () => string;
   routes?: readonly ModuleRoute[];
+  /** Its pages and Settings can present stored records while the serving assistant has the module off. */
+  keepsHistory?: true;
   /** Reserved extension-page ids it draws (`/extension/<id>/<ui>`, #13430 `shell_places`): a page the hub serves as a
    *  declarative extension page of its own, under an id no extension can have (ids starting with "-"). */
   extensionPages?: readonly string[];
@@ -717,6 +719,11 @@ export function enabledModules(s?: HubState): ModuleDescriptor[] {
   return [...registry.values()].filter((d) => moduleState(d, s) === "on");
 }
 
+/** History can be opened while the assistant has paused the module. The browser's own hide switch still applies. */
+export function modulePagesVisible(d: ModuleDescriptor, s?: HubState, manager?: string): boolean {
+  return !moduleSwitchedOff(d.id) && (d.keepsHistory === true || hubServes(d.feature, s, manager));
+}
+
 /** A module page or its assistant-specific unavailable notice, "absent" for other disabled pages, null when unclaimed. */
 export function moduleRouteAt(segments: readonly string[], manager?: string): Extract<Route, { name: "module" }> | "absent" | null {
   for (const d of registry.values()) {
@@ -727,7 +734,7 @@ export function moduleRouteAt(segments: readonly string[], manager?: string): Ex
         if (moduleSwitchedOff(d.id)) return "absent";
         return { name: "module", module: d.id, base: r.base, path: segments.slice(prefix.length), manager };
       }
-      if (moduleState(d) === "off" && !moduleDisabledForManager(d)) return "absent";
+      if (!modulePagesVisible(d) && !moduleDisabledForManager(d)) return "absent";
       return { name: "module", module: d.id, base: r.base, path: segments.slice(prefix.length) };
     }
   }
@@ -852,19 +859,19 @@ function checkCode(d: ModuleDescriptor, code: ModuleCode): ModuleCode {
   return code;
 }
 
-/** Loads a module's strings and code once (again after a failure). Refused for a module that is not on, so an absent
- *  module's chunk is never requested. */
+/** Loads a module's strings and code once, or again after a failure. A compiled archive may also load on demand
+ *  while the module is off. */
 export function loadModule(id: string, manager?: string): Promise<ModuleCode> {
   const d = registry.get(id);
   if (!d) return Promise.reject(new Error(`no module "${id}"`));
-  if (moduleState(d, undefined, manager) !== "on") return Promise.reject(new Error(`module "${id}" is not enabled`));
+  if (!modulePagesVisible(d, undefined, manager)) return Promise.reject(new Error(`module "${id}" is not enabled`));
   let p = loads.get(id);
   if (!p) {
     // strings first: a module's code may read them as it loads (module-scope t() calls)
     p = (d.locales ? addCatalogs(d.locales) : Promise.resolve())
       .then(() => {
         // The switch or hub flags may have changed while the catalog was in flight.
-        if (moduleState(d, undefined, manager) !== "on") throw new Error(`module "${id}" is not enabled`);
+        if (!modulePagesVisible(d, undefined, manager)) throw new Error(`module "${id}" is not enabled`);
         return d.load();
       })
       .then((code) => checkCode(d, code));

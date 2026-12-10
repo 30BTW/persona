@@ -16,10 +16,15 @@ vi.mock("../lib/store", async (original) => ({
   reconnectNow: vi.fn(),
   refreshAssistant: vi.fn(async () => {}),
 }));
+vi.mock("../lib/managers", async (original) => ({
+  ...(await original<typeof import("../lib/managers")>()),
+  loadRoster: vi.fn(async () => {}),
+}));
 import { t } from "../i18n";
 import { forgetModuleSwitches, moduleSwitchedOff } from "../core/module-switch";
 import { setModuleSwitchedOff } from "../core/module-switch-write";
 import { ApiError } from "../lib/api";
+import { loadRoster } from "../lib/managers";
 import { reconnectNow } from "../lib/store";
 import { PersonalTodosStarting } from "./PersonalTodosStarting";
 import { getAssistantModules, restartManager, setAssistantModuleState, type AssistantModulesView } from "../lib/settings/manager-modules";
@@ -50,13 +55,31 @@ afterEach(() => {
 });
 
 describe("PersonalTodosStarting", () => {
-  it("turns Personal To-dos on in one step: saved, the assistant restarted, then the page asked for", async () => {
+  it("opens Personal To-dos on the selected assistant even when another module needs a restart", async () => {
+    modules.mockResolvedValueOnce(view({}));
+    act(() => root.render(<PersonalTodosStarting targetManager="personal-manager" />));
+    await flush();
+    vi.mocked(setAssistantModuleState).mockResolvedValueOnce(view({
+      enabled: ["personal-todos"], loaded: ["personal-todos"], disabled: ["cold-module"], restart_required: true,
+    }));
+    click(t("todos-split.turn_on"));
+    await flush();
+    expect(setAssistantModuleState).toHaveBeenCalledWith("personal-manager", "personal-todos", "enabled");
+    expect(loadRoster).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain(t("todos-split.checking"));
+    expect(restartManager).not.toHaveBeenCalled();
+    expect(reconnectNow).not.toHaveBeenCalled();
+  });
+
+  it("restarts an older assistant when its receipt does not list Personal To-dos as loaded", async () => {
     modules.mockResolvedValueOnce(view({}));
     act(() => root.render(<PersonalTodosStarting />));
     await flush();
     expect(phase()).toBe("off");
     expect(host.textContent).toContain(t("todos-split.off_title"));
-    vi.mocked(setAssistantModuleState).mockResolvedValueOnce(view({ enabled: ["personal-todos"], restart_required: true }));
+    vi.mocked(setAssistantModuleState).mockResolvedValueOnce(view({
+      enabled: ["personal-todos"], loaded: ["another-module"], restart_required: true,
+    }));
     vi.mocked(restartManager).mockResolvedValueOnce({ ok: true, manager: "assistant" });
     // offline while it restarts, then up with the module
     modules.mockRejectedValueOnce(new ApiError(503, "offline", { code: "assistant_offline" })).mockResolvedValueOnce(view({ enabled: ["personal-todos"], loaded: ["personal-todos"] }));

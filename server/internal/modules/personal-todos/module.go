@@ -4,7 +4,6 @@
 package personaltodos
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -15,7 +14,7 @@ import (
 //go:embed module.json
 var manifest []byte
 
-// Module contributes the personal checklist routes and tools and runs the shared reminder loop when enabled.
+// Module contributes the personal checklist routes and tools.
 type Module struct{}
 
 func (Module) Info() modapi.Info {
@@ -60,10 +59,5 @@ func (Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
-	if s.port == nil {
-		return nil
-	}
-	return h.AddBackgroundJob(modapi.TodoRemindersJob, func(ctx context.Context) error {
-		return s.port.RunReminders(ctx)
-	})
+	return nil
 }

@@ -11,13 +11,12 @@ import (
 
 const (
 	PersonalTodosPath = assistantwire.PersonalTodosPath
-	TodoRemindersJob  = "todo-reminders"
 	// PersonalTodosModule is the id of the module that serves the personal checklist. While it is not loaded, Tasks is
 	// the home of every to-do it would show (docs/assistant/todos.md "Personal to-dos module", #26743).
 	PersonalTodosModule = "personal-todos"
 )
 
-// PersonalTodoPort lets the personal checklist use the canonical to-do ledger and its reminder and import workers.
+// PersonalTodoPort lets the personal checklist use the canonical to-do ledger and import reminders.
 type PersonalTodoPort interface {
 	List(ctx context.Context) ([]PersonalTodo, error)
 	Get(ctx context.Context, id PersonalTodoID) (PersonalTodo, error)
@@ -32,7 +31,6 @@ type PersonalTodoPort interface {
 	Restore(ctx context.Context, id PersonalTodoID) (PersonalTodo, error)
 	ImportReminders(ctx context.Context, items []ImportedReminder) (ReminderImportResult, error)
 	Location(ctx context.Context) *time.Location
-	RunReminders(ctx context.Context) error
 }
 
 // PersonalTodoID is the same ID the legacy to-do API returns.

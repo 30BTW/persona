@@ -166,8 +166,10 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 	if err != nil {
 		return Todo{}, err
 	}
-	if _, queued, _ := s.laterQueue(ctx, id, ix.MachineID, ix.SessionID, prompts.QuestionLine(ix), time.Now()); !queued {
-		s.logf("ask_user %s: to-do %s is not in the briefing's queue (it is full or can't be written)", ix.ID, id)
+	if s.briefingOn() {
+		if _, queued, _ := s.laterQueue(ctx, id, ix.MachineID, ix.SessionID, prompts.QuestionLine(ix), time.Now()); !queued {
+			s.logf("ask_user %s: to-do %s is not in the briefing's queue (it is full or can't be written)", ix.ID, id)
+		}
 	}
 	s.logf("ask_user %s: now to-do %s", ix.ID, id)
 	return t, nil

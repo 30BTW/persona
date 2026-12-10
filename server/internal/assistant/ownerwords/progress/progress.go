@@ -111,19 +111,23 @@ var errNoStore = errors.New("no database on this hub")
 // Progress is the progress conversation of one manager. It holds the run under way in this process (none between
 // runs) and the owner's presence as last told; what lasts is in the database and the state note.
 type Progress struct {
-	host    Host
-	triage  *triage.Triage
-	holder  string
-	running atomic.Bool
-	kicks   chan kick
-	reads   chan struct{}
+	host   Host
+	triage *triage.Triage
+	holder string
+	loop   atomic.Pointer[progressLoop]
+	reads  chan struct{}
 
 	mu        sync.Mutex
-	away      func(stored json.RawMessage) time.Duration
 	run       *run
 	presence  presence
 	writeNote sync.Mutex // one read-modify-write of the state note at a time
 	drawing   sync.Mutex // one drawing of the card at a time
+}
+
+// progressLoop accepts starts only for the lifetime of one job. An old request cannot enqueue work for a later job.
+type progressLoop struct {
+	kicks chan kick
+	away  func(stored json.RawMessage) time.Duration
 }
 
 // kick asks the loop for a run: one the owner asked for, or their return after away. A kick with a barrier asks for no
@@ -148,7 +152,7 @@ func New(host Host, t *triage.Triage) *Progress {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return &Progress{host: host, triage: t, holder: "owner-words-progress-" + hex.EncodeToString(b),
-		kicks: make(chan kick, 1), reads: make(chan struct{}, readsAtOnce)}
+		reads: make(chan struct{}, readsAtOnce)}
 }
 
 var _ modapi.OwnerWordsProgressPort = (*Progress)(nil)
@@ -162,21 +166,27 @@ func (p *Progress) store() Store {
 // Run is the progress's loop until ctx ends: it starts the runs the presence signal and Start ask for, one at a time,
 // ends a run that stayed quiet longer than quietMost, and between runs keeps the card current (refresh).
 func (p *Progress) Run(ctx context.Context, away func(stored json.RawMessage) time.Duration) error {
-	if !p.running.CompareAndSwap(false, true) {
+	loop := &progressLoop{kicks: make(chan kick, 1), away: away}
+	if !p.loop.CompareAndSwap(nil, loop) {
 		return modapi.ErrOwnerWordsProgressRunning
 	}
-	defer p.running.Store(false)
-	p.mu.Lock()
-	p.away = away
-	p.mu.Unlock()
+	defer p.loop.Store(nil)
+	defer p.end(ctx, "stopped")
 	tk := time.NewTicker(tick)
 	defer tk.Stop()
-	for {
+	for ctx.Err() == nil {
+		var finished <-chan struct{}
+		p.mu.Lock()
+		if p.run != nil {
+			finished = p.run.finished
+		}
+		p.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			p.end(context.WithoutCancel(ctx), "stopped")
 			return nil
-		case k := <-p.kicks:
+		case <-finished:
+			p.end(ctx, "done")
+		case k := <-loop.kicks:
 			if k.barrier != nil {
 				close(k.barrier)
 				continue
@@ -188,11 +198,13 @@ func (p *Progress) Run(ctx context.Context, away func(stored json.RawMessage) ti
 			p.refresh(ctx)
 		}
 	}
+	return nil
 }
 
 // Start asks for a run now. While one runs it answers that one; with no loop running, the progress is unavailable.
 func (p *Progress) Start(ctx context.Context) (modapi.OwnerWordsProgressStart, error) {
-	if !p.running.Load() {
+	loop := p.loop.Load()
+	if loop == nil {
 		return modapi.OwnerWordsProgressStart{}, modapi.ErrOwnerWordsProgressUnavailable
 	}
 	if p.store() == nil {
@@ -206,7 +218,7 @@ func (p *Progress) Start(ctx context.Context) (modapi.OwnerWordsProgressStart, e
 		return modapi.OwnerWordsProgressStart{Tasks: tasks, Waiting: waiting}, nil
 	}
 	select {
-	case p.kicks <- kick{asked: true}:
+	case loop.kicks <- kick{asked: true}:
 	default: // one is asked for already
 	}
 	return modapi.OwnerWordsProgressStart{Started: true}, nil
@@ -215,7 +227,8 @@ func (p *Progress) Start(ctx context.Context) (modapi.OwnerWordsProgressStart, e
 // Presence takes the owner's presence: an app came online, they spoke, or the last app went offline. Coming back after
 // longer away than the module's setting asks for a run.
 func (p *Progress) Presence(at time.Time, kind modapi.OwnerPresence) {
-	if !p.running.Load() {
+	loop := p.loop.Load()
+	if loop == nil {
 		return
 	}
 	st := p.store()
@@ -248,20 +261,19 @@ func (p *Progress) Presence(at time.Time, kind modapi.OwnerPresence) {
 	if save {
 		pr.saved = at
 	}
-	awayFor := p.away
 	p.mu.Unlock()
 	if save {
 		p.updateState(p.host.RunCtx(), func(s *state) { s.Seen = at })
 	}
-	if kind == modapi.OwnerPresenceOffline || wasOnline || prev.IsZero() || awayFor == nil {
+	if kind == modapi.OwnerPresenceOffline || wasOnline || prev.IsZero() || loop.away == nil {
 		return // present all along, or never seen: no return to tell
 	}
-	threshold := awayFor(json.RawMessage(p.host.AwaySetting(p.host.RunCtx())))
+	threshold := loop.away(json.RawMessage(p.host.AwaySetting(p.host.RunCtx())))
 	if threshold <= 0 || at.Sub(prev) < threshold {
 		return
 	}
 	select {
-	case p.kicks <- kick{away: at.Sub(prev)}:
+	case loop.kicks <- kick{away: at.Sub(prev)}:
 	default:
 	}
 }

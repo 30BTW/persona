@@ -352,6 +352,36 @@ func TestBeginAndPrepare(t *testing.T) {
 	}
 }
 
+type interruptedPreparationPort struct {
+	*fakePort
+	cancel context.CancelFunc
+}
+
+func (p interruptedPreparationPort) Todos(ctx context.Context) ([]modapi.WeeklyReviewTodo, error) {
+	p.cancel()
+	return nil, ctx.Err()
+}
+
+func TestCancelledPreparationResumesTheSameReview(t *testing.T) {
+	s, port := serviceAt(t, time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC))
+	r, err := s.begin(t.Context(), s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.port = interruptedPreparationPort{port, cancel}
+	s.prepareWaiting(ctx)
+	if next := read(t, s, r.ID); next.State != assistantwire.WeeklyReviewStatePreparing || next.Version != r.Version {
+		t.Fatalf("cancellation changed the stored review: %+v", next)
+	}
+	s.port = port
+	s.prepareWaiting(t.Context())
+	if next := read(t, s, r.ID); next.State != assistantwire.WeeklyReviewStateReady || next.Version != r.Version {
+		t.Fatalf("preparation did not resume the same review: %+v", next)
+	}
+}
+
 func TestPrepareKeepsANewerVersion(t *testing.T) {
 	ctx := context.Background()
 	loc, _ := time.LoadLocation("Asia/Shanghai")
@@ -364,7 +394,7 @@ func TestPrepareKeepsANewerVersion(t *testing.T) {
 	r, _, _ := s.records().review(ctx, "2026-W49")
 	r.Version = 2
 	raw, _ := json.Marshal(r)
-	port.rows[reviewKey+"2026-W49"] = raw
+	port.rows[modapi.WeeklyReviewRecordKey("2026-W49")] = raw
 	stale := s
 	stale.prepare(ctx, "2026-W49")
 	if got, _, _ := s.records().review(ctx, "2026-W49"); got.State != assistantwire.WeeklyReviewStateReady || got.Version != 2 {
@@ -387,8 +417,8 @@ func TestIndexKeepsTheNewest(t *testing.T) {
 	if len(idx.Reviews) != keptReviews || idx.Reviews[0].ID != "2026-W29" || idx.Reviews[keptReviews-1].ID != "2026-W04" {
 		t.Fatalf("index %d %s…%s", len(idx.Reviews), idx.Reviews[0].ID, idx.Reviews[len(idx.Reviews)-1].ID)
 	}
-	if string(port.rows[reviewKey+"2026-W02"]) != "null" || port.rows[reviewKey+"2026-W04"] == nil {
-		t.Fatalf("the oldest records: W02 %s, W04 %d bytes", port.rows[reviewKey+"2026-W02"], len(port.rows[reviewKey+"2026-W04"]))
+	if string(port.rows[modapi.WeeklyReviewRecordKey("2026-W02")]) != "null" || port.rows[modapi.WeeklyReviewRecordKey("2026-W04")] == nil {
+		t.Fatalf("the oldest records: W02 %s, W04 %d bytes", port.rows[modapi.WeeklyReviewRecordKey("2026-W02")], len(port.rows[modapi.WeeklyReviewRecordKey("2026-W04")]))
 	}
 }
 
@@ -548,9 +578,6 @@ func TestRoutes(t *testing.T) {
 		return rec
 	}
 
-	if rec := do(s.listRoute, "GET", "/api/v1/weekly-reviews", "", ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"reviews":[]}` {
-		t.Fatalf("empty list %d %s", rec.Code, rec.Body)
-	}
 	if rec := do(s.startRoute, "POST", "/api/v1/weekly-reviews", "", "watch"); rec.Code != http.StatusForbidden {
 		t.Fatalf("watch may not start one: %d", rec.Code)
 	}
@@ -612,10 +639,6 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("an older client's put %d %s, stored %s", rec.Code, rec.Body, port.setting)
 	}
 
-	port.loadErr = errors.New("database down")
-	if rec := do(s.listRoute, "GET", "/api/v1/weekly-reviews", "", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("list with the store down: %d", rec.Code)
-	}
 }
 
 func TestEveryKeyIsTranslated(t *testing.T) {
@@ -645,15 +668,15 @@ func TestSettingsNullsWeekBoundsAndStoreWhitespace(t *testing.T) {
 		}
 	}
 
-	// idPattern accepts only ISO weeks 01..53, and nil *time.Location defaults to UTC without panicking.
+	// Review keys accept ISO weeks 01 through 53. A missing time zone defaults to UTC.
 	for _, invalidID := range []string{"2026-W00", "2026-W54", "2026-W99"} {
-		if idPattern.MatchString(invalidID) {
-			t.Fatalf("idPattern matched out-of-range ISO week %q", invalidID)
+		if modapi.ValidWeeklyReviewID(assistantwire.WeeklyReviewID(invalidID)) {
+			t.Fatalf("accepted an out-of-range ISO week %q", invalidID)
 		}
 	}
 	for _, validID := range []string{"2026-W01", "2026-W49", "2026-W53"} {
-		if !idPattern.MatchString(validID) {
-			t.Fatalf("idPattern rejected valid ISO week %q", validID)
+		if !modapi.ValidWeeklyReviewID(assistantwire.WeeklyReviewID(validID)) {
+			t.Fatalf("rejected a valid ISO week %q", validID)
 		}
 	}
 	nowUTC := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
@@ -670,11 +693,11 @@ func TestSettingsNullsWeekBoundsAndStoreWhitespace(t *testing.T) {
 	// Whitespace-padded "null" records from JSON/JSONB storage are treated as absent rather than zero-value found.
 	ctx := context.Background()
 	svc, port := serviceAt(t, nowUTC)
-	port.rows[reviewKey+"2026-W02"] = json.RawMessage(" null \n")
+	port.rows[modapi.WeeklyReviewRecordKey("2026-W02")] = json.RawMessage(" null \n")
 	if got, found, err := svc.records().review(ctx, "2026-W02"); err != nil || found {
 		t.Fatalf("whitespace-padded null review = (%+v, %v, %v), want found=false, err=nil", got, found, err)
 	}
-	port.rows[indexKey] = json.RawMessage(" null \n")
+	port.rows[modapi.WeeklyReviewIndexKey] = json.RawMessage(" null \n")
 	if idx, err := svc.records().list(ctx); err != nil || len(idx.Reviews) != 0 {
 		t.Fatalf("whitespace-padded null index = (%+v, %v), want empty list", idx, err)
 	}

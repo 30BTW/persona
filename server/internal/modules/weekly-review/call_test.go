@@ -2,6 +2,7 @@ package weeklyreview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,43 @@ func callOf(t *testing.T, s *service) assistantwire.WeeklyReviewMeetingCall {
 		t.Fatalf("meeting %+v", m)
 	}
 	return m.Call
+}
+
+type cancelledRingPort struct {
+	*fakePort
+	cancel context.CancelFunc
+}
+
+func (p cancelledRingPort) CallMeeting(ctx context.Context, call modapi.WeeklyReviewCall) (modapi.WeeklyReviewCallResult, error) {
+	res, err := p.fakePort.CallMeeting(ctx, call)
+	p.cancel()
+	if ctx.Err() != nil {
+		return modapi.WeeklyReviewCallResult{}, ctx.Err()
+	}
+	return res, err
+}
+
+func (p cancelledRingPort) Save(ctx context.Context, key string, raw json.RawMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.fakePort.Save(ctx, key, raw)
+}
+
+func TestCancelledMeetingClockKeepsAnAcknowledgedRing(t *testing.T) {
+	s, port, at := bookedWeek(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.port = cancelledRingPort{port, cancel}
+	at(5, 10, 0)
+	s.meetingClock(ctx)
+	if got := callOf(t, s); got != assistantwire.WeeklyReviewMeetingCallRinging {
+		t.Fatalf("call receipt after cancellation = %q", got)
+	}
+	s.meetingClock(t.Context())
+	if len(port.callAsks) != 1 {
+		t.Fatalf("resuming the clock rang for the same meeting again: %d calls", len(port.callAsks))
+	}
 }
 
 // TestMeetingCall: five minutes before the booked time a quiet push says Persona will call; at the time the call rings

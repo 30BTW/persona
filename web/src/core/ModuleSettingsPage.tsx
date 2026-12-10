@@ -1,6 +1,6 @@
 // A feature module's Settings category (core/module-host.ts `settingsTabs`, docs/web/web.md "Modules"): Settings draws
-// it for a category no core page has. Its module's strings and code load on its first render (loadModule); while they
-// load it draws as any lazy page does, and while its module is off it draws nothing.
+// it for a category no core page has. Its module's strings and code load on its first render, including categories
+// that keep the user's history when the module is off.
 import { createElement, Suspense } from "react";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
 import { Loading } from "../ui/atoms";

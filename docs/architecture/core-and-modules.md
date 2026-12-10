@@ -45,9 +45,9 @@ a host refuses a contribution the manifest does not name. Where an extension poi
 name (#13400 to #13403), so built-in modules and extensions share one registry shape and a module can later become an
 extension.
 
-**A disabled or excluded module is absent.** That is the contract: its routes answer 404, its tools and feature flags
-are not announced, it runs no loop, its settings keys stay stored but are hidden, and its tables stay. The core without
-modules is a tested product.
+**A disabled or excluded module contributes nothing.** Its routes, tools, feature flags and loops are withdrawn. Its
+settings and tables stay. Core can continue to serve retained data through its own routes and finish work the manager
+already accepted. The core without modules is a tested product.
 
 What the server enforces today is only the slots it serves (see "Slots" below): a module's settings are hidden but
 stay stored, its routine facts are gone (the routine opens with none), and its tables stay, since no module owns one
@@ -200,9 +200,12 @@ Because a missing flag means off, every flag a client gates on has to be announc
   `ReadModuleSwitch`) and hands it to `assistant.New` as `Options.ModulesOff`. The kernel and provider seams start with
   the same choices. For built-ins that declare `"hot_reload": true`, the settings coordinator applies subsequent
   choices in commit order after the database releases the row lock. It refreshes MCP discovery and the manager's
-  advertised capabilities after publication. Second opinion supports immediate changes and lets reviews already in
-  progress finish using the same per-manager quota. Cold choices apply at the next manager start. A built-in module switched off is absent
-  exactly as one left out of the build; a client-only one loses its hub flag, so the clients hide it. An id in
+  advertised capabilities after publication. Second opinion, briefing, web publishing, personal to-dos, weekly review
+  and Task Workspace accept live changes. Second opinion retains its per-manager quota, briefing finishes admitted runs
+  with the same runner, and publishing confirms work through the same port. Core owns the single to-do reminder job.
+  Weekly review and Task Workspace cancel and join their jobs on disable. Cold choices apply at the next manager start.
+  A built-in module switched off withdraws its contributions. Core still serves retained data and settles admitted work.
+  A client-only module loses its hub flag, so the clients hide it. An id in
   `modapi.ImpliedOff` switches off the modules it names with it (`disabled: ["knowledge-ui"]` is the history import
   too, `knowledge-history`), evaluated when the row is read (`ModuleSwitch.Off`/`ModuleSwitch.off`, shared by the
   startup read and the modules HTTP view) and again in `assistant.New`; the stored row keeps what the owner wrote, so
@@ -1031,14 +1034,14 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
 The weekly review is a built-in module (`server/internal/modules/weekly-review`, #19125; `docs/assistant/weekly-review.md`).
 It was written as a module from its first line, so it reaches the core only through `modapi`:
 
-- **The module owns** its setting's meaning (`assistant.weekly_review`: defaults, validation, card text), the five
-  routes under `/api/v1/weekly-reviews` and `/api/v1/weekly-review/settings`, the `weekly-review` job that prepares the
-  scheduled and requested reviews, and every page's numbers and words.
-- **The core keeps** the stored setting (`Settings.WeeklyReview`, byte for byte), the to-dos and the reply-wait events it
-  reads, and the module's records as settings rows under `weekly_review.`, all behind `modapi.WeeklyReviewPort`
-  (`server/internal/assistant/modules_weekly_review.go`).
-- **With the module absent** the routes answer 404, no review is prepared, `module.weekly-review` is not announced and
-  `assistant.weekly_review` is hidden from persona_settings; the stored setting and the kept reviews stay.
+- **The module owns** its setting's meaning (`assistant.weekly_review`: defaults, validation, card text), the write and
+  settings routes, the live meeting details, both background jobs (`weekly-review` and `weekly-review-meeting`), and
+  every page's numbers and words.
+- **Core keeps** the stored setting, the to-dos and reply-wait events, and the records under `weekly_review.`
+  (`server/internal/assistant/reviews/weekly.go`). It serves the stored list and detail on the existing GET routes.
+  The active module contributes live meeting details on the same detail route.
+- **With the module absent**, the GET routes serve the archive. Preparation, meeting actions, and settings are
+  unavailable. A live disable waits for both jobs to exit, so the next enable can resume the same stored work.
 
 ### How to add a module
 

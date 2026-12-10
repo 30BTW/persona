@@ -5,19 +5,35 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/compat"
 )
 
 type routeBinding struct {
-	pattern string
-	handler http.HandlerFunc
-	relay   bool
+	pattern    string
+	handler    http.HandlerFunc
+	relay      bool
+	moduleRead bool
 }
 
 // Bind keeps the already wrapped core handler for every generation of the manager router.
 func (r *Runtime) Bind(pattern string, handler http.HandlerFunc, relay bool) {
-	r.core = append(r.core, routeBinding{pattern, handler, relay})
+	r.core = append(r.core, routeBinding{pattern: pattern, handler: handler, relay: relay})
+}
+
+// BindModuleRead serves stored data through Core. The module may contribute its live projection for exactly this
+// pattern; both presentations use the same ServeMux entry and request snapshot.
+func (r *Runtime) BindModuleRead(pattern string, stored http.HandlerFunc) {
+	r.core = append(r.core, routeBinding{pattern: pattern, relay: true, moduleRead: true,
+		handler: func(w http.ResponseWriter, req *http.Request) {
+			if live, ok := r.For(req.Context()).Kernel().HubRoute(pattern); ok {
+				r.wrap(pattern, live)(w, req)
+				return
+			}
+			stored(w, req)
+		},
+	})
 }
 
 // ServeHTTP selects one mux for dispatch and gives its handlers the same snapshot.
@@ -55,12 +71,15 @@ func (b *routeBuilder) admit(routes iter.Seq2[string, http.HandlerFunc], tools [
 	mux := b.router()
 	var accepted []routeBinding
 	for pattern, handler := range routes {
+		if slices.ContainsFunc(b.bindings, func(bound routeBinding) bool { return bound.moduleRead && bound.pattern == pattern }) {
+			continue
+		}
 		handler = b.wrap(pattern, handler)
 		if err := register(mux, pattern, handler); err != nil {
 			b.mux = nil
 			return fmt.Errorf("route %q conflicts with a core or loaded module route: %w", pattern, err)
 		}
-		accepted = append(accepted, routeBinding{pattern, handler, true})
+		accepted = append(accepted, routeBinding{pattern: pattern, handler: handler, relay: true})
 	}
 	b.bindings = append(b.bindings, accepted...)
 	return nil

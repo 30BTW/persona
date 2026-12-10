@@ -1,5 +1,6 @@
 // A feature module's page (core/module-host.ts, docs/web/web.md "Modules"): App draws it for a `module` route. Its code
-// and strings load on its first render (loadModule), never while the module is off; the page then draws as any lazy
+// and strings load on its first render (loadModule), including historical pages where the module keeps records.
+// The page then draws as any lazy
 // page does (lib/lazy-page.ts), with App's Suspense fallback while its chunk is on its way.
 //
 // Like the built-in pages, an enabled module's page is warmed before it is opened when the pointer, the focus or a
@@ -9,7 +10,7 @@ import { createElement } from "react";
 import { lazyPage, preloadOnIntent, type LazyPageComponent } from "../lib/lazy-page";
 import { useRoster } from "../lib/managers";
 import type { Route } from "../lib/router";
-import { loadModule, moduleById, moduleDisabledForManager, moduleExtensionAt, moduleState, type ModuleDescriptor, type ModuleExtensionPageProps, type ModulePageProps } from "./module-host";
+import { loadModule, moduleById, moduleDisabledForManager, moduleExtensionAt, modulePagesVisible, moduleState, type ModuleDescriptor, type ModuleExtensionPageProps, type ModulePageProps } from "./module-host";
 
 const ModuleUnavailable = lazyPage(() => import("./ModuleUnavailable").then((m) => m.ModuleUnavailable), { listed: false });
 
@@ -48,7 +49,7 @@ export function ModulePage({ route, onToggleSidebar }: { route: Extract<Route, {
   useRoster();
   const d = moduleById(route.module);
   if (!d) return null;
-  if (moduleState(d, undefined, route.manager) === "on") {
+  if (modulePagesVisible(d, undefined, route.manager)) {
     return createElement(pageOf(d, route.manager), { path: route.path, manager: route.manager, onToggleSidebar });
   }
   return route.manager || moduleDisabledForManager(d) ? <ModuleUnavailable title={d.title()} onToggleSidebar={onToggleSidebar} /> : null;

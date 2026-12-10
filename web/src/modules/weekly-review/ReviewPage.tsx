@@ -3,7 +3,7 @@
 // /reviews/<id>/call/<call id> is the review meeting's call answered here (call.ts): Persona walks the review there; a
 // call this page does not hold (a reload) shows the review as it is.
 import { useEffect, useRef, useState } from "react";
-import type { ModulePageProps } from "../../core/module-host";
+import { hubServes, useModuleStates, type ModulePageProps } from "../../core/module-host";
 import { t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -11,6 +11,7 @@ import { settingsHref } from "../../lib/settings-href";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { reviewPath, startReview, useReview } from "./api";
 import { reviewCall } from "./call";
+import { weeklyReviewFeature } from "./module";
 import { Presenter } from "./Presenter";
 import { ReviewCall } from "./ReviewCall";
 
@@ -25,8 +26,10 @@ export function ReviewPage({ path, onToggleSidebar }: ModulePageProps) {
 }
 
 function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: string; onToggleSidebar?: () => void }) {
+  useModuleStates();
+  const active = hubServes(weeklyReviewFeature);
   const call = callId ? reviewCall(callId) : undefined;
-  const { review, error, reload, replace } = useReview(id);
+  const { review, error, reload, replace } = useReview(id, active);
   const [starting, setStarting] = useState(false);
   const alive = useRef(true);
   const startingRef = useRef(false);
@@ -53,7 +56,7 @@ function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: stri
     }
   };
   if (review?.state === "ready" && call && review.pages?.length) return <ReviewCall review={review} call={call} onToggleSidebar={onToggleSidebar} />;
-  if (review?.state === "ready") return <Presenter review={review} onToggleSidebar={onToggleSidebar} onReview={replace} onStale={reload} />;
+  if (review?.state === "ready") return <Presenter review={review} onToggleSidebar={onToggleSidebar} onReview={active ? replace : undefined} onStale={active ? reload : undefined} />;
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
@@ -72,8 +75,10 @@ function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: stri
         ) : review.state === "failed" ? (
           <>
             <p className="max-w-md text-meta break-words text-ink-2">{review.problem || t("weekly-review.failed")}</p>
-            <Button onClick={() => void again()} busy={starting} icon="retry">{t("weekly-review.try_again")}</Button>
+            {active && <Button onClick={() => void again()} busy={starting} icon="retry">{t("weekly-review.try_again")}</Button>}
           </>
+        ) : !active ? (
+          <p className="max-w-md text-meta text-ink-3">{t("weekly-review.state_preparing")}</p>
         ) : (
           <>
             <Loading label={t("weekly-review.preparing")} />

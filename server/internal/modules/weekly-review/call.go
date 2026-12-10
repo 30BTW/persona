@@ -29,6 +29,8 @@ const (
 	// ringLate is how late the clock may still ring (the manager was down at the time); later in the meeting's slot a
 	// push says the time has come instead, and after the slot nothing is sent.
 	ringLate = 10 * time.Minute
+	// ringAttemptTimeout gives an admitted call time to open its conversation and receive the Hub's ring receipt.
+	ringAttemptTimeout = time.Minute
 	// briefMax bounds the review in the call conversation's first message (bytes).
 	briefMax = 16000
 	// briefItemMax bounds one line of a page in it (runes).
@@ -67,7 +69,7 @@ func (s *service) meetingLoop(ctx context.Context) error {
 	}
 	t := time.NewTicker(clockTick)
 	defer t.Stop()
-	for {
+	for ctx.Err() == nil {
 		s.meetingClock(ctx)
 		select {
 		case <-ctx.Done():
@@ -75,6 +77,7 @@ func (s *service) meetingLoop(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+	return nil
 }
 
 // booked is the newest review while its meeting is booked, with the meeting's to-do as it is now (it may be done
@@ -118,6 +121,9 @@ func (s *service) recordFor(ctx context.Context, r assistantwire.WeeklyReview, a
 func (s *service) meetingClock(ctx context.Context) {
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	r, t, ok, err := s.booked(ctx)
 	if err != nil {
 		s.logf("meeting: %v", err)
@@ -146,7 +152,10 @@ func (s *service) meetingClock(ctx context.Context) {
 		s.remind(ctx, r, &rec)
 	}
 	if rec != before {
-		if err := s.records().putMeeting(ctx, rec); err != nil {
+		// Keep the receipt of an in-flight ring so re-enabling does not ring the same meeting again.
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		defer cancel()
+		if err := s.records().putMeeting(writeCtx, rec); err != nil {
 			s.logf("meeting: keep its record: %v", err)
 		}
 	}
@@ -197,19 +206,27 @@ func (s *service) timeHasCome(ctx context.Context, r assistantwire.WeeklyReview,
 // chose notifications only, it is inside the to-dos' or the calls' quiet hours, another call is on, or no iPhone took
 // it.
 func (s *service) ringMeeting(ctx context.Context, r assistantwire.WeeklyReview, rec *meetingRecord) {
-	if settingsOf(s.port.Setting(ctx)).Call != assistantwire.WeeklyReviewCallModeRing {
+	mode := settingsOf(s.port.Setting(ctx)).Call
+	if ctx.Err() != nil {
+		return
+	}
+	if mode != assistantwire.WeeklyReviewCallModeRing {
 		s.timeHasCome(ctx, r, rec, true)
 		return
 	}
-	res, err := s.call(ctx, r)
+	// The Hub can take a ring before replying. Join the admitted call through its receipt on disable.
+	ringCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ringAttemptTimeout)
+	defer cancel()
+	res, err := s.call(ringCtx, r)
 	switch {
+	case res.ID != "":
+		rec.Call, rec.State = res.ID, assistantwire.WeeklyReviewMeetingCallRinging
+	case ctx.Err() != nil:
 	case err != nil:
 		s.logf("meeting: call for %s: %v", r.ID, err)
 		s.timeHasCome(ctx, r, rec, true)
-	case res.ID == "":
-		s.timeHasCome(ctx, r, rec, !res.Quiet)
 	default:
-		rec.Call, rec.State = res.ID, assistantwire.WeeklyReviewMeetingCallRinging
+		s.timeHasCome(ctx, r, rec, !res.Quiet)
 	}
 }
 

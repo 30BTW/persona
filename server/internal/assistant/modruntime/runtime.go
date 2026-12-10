@@ -32,11 +32,12 @@ type Runtime struct {
 
 // Snapshot is one generation of the manager HTTP router, admitted modules and advertised features.
 type Snapshot struct {
-	kernel   *kernel.Kernel
-	mux      *http.ServeMux
-	routes   []string
-	features []string
-	off      []string // cold choices at boot and hot choices applied to this snapshot
+	kernel      *kernel.Kernel
+	mux         *http.ServeMux
+	routes      []string
+	features    []string
+	off         []string                   // cold choices at boot and hot choices applied to this snapshot
+	factsRunner modapi.ScheduleFactsRunner // retained to finish runs admitted by an earlier snapshot
 }
 
 // Load publishes the startup snapshot. Only this call supplies ports and module instances to the loader.
@@ -49,7 +50,7 @@ func (r *Runtime) Load(mods []modapi.Module, off []string, ports modapi.Ports, c
 	r.coreTools = coreTools
 	r.wrap = wrap
 	r.logf = logf
-	next := r.build(slices.Clone(off))
+	next := r.build(slices.Clone(off), nil)
 	r.active.Store(next)
 	r.logf("modules: loaded %s", LoadedNames(next.kernel))
 }
@@ -100,6 +101,11 @@ func (s *Snapshot) Features() []string {
 	return slices.Clone(s.features)
 }
 
+// RetainedScheduleFactsRunner finishes previously admitted runs even if their contributions have been withdrawn.
+func (s *Snapshot) RetainedScheduleFactsRunner() modapi.ScheduleFactsRunner {
+	return s.factsRunner
+}
+
 // SwitchedOff reports whether the module choice applied in this snapshot is off.
 func (s *Snapshot) SwitchedOff(id string) bool { return slices.Contains(s.off, id) }
 
@@ -139,7 +145,7 @@ func (r *Runtime) Publish(sw settings.ModuleSwitch, changed func(toolsChanged bo
 	if slices.Equal(off, before.off) {
 		return nil
 	}
-	next := r.build(off)
+	next := r.build(off, before.factsRunner)
 	if !before.kernel.SameColdModules(next.kernel) {
 		return i18n.Err("assistant-profile.module_switch_live_conflict")
 	}
@@ -168,7 +174,7 @@ func (s *Snapshot) withHotChoices(sw settings.ModuleSwitch) []string {
 	return off
 }
 
-func (r *Runtime) build(off []string) *Snapshot {
+func (r *Runtime) build(off []string, retained modapi.ScheduleFactsRunner) *Snapshot {
 	builder := routeBuilder{bindings: slices.Clone(r.core), wrap: r.wrap, coreTools: r.coreTools}
 	k := r.loader.Load(func(id string) bool { return slices.Contains(off, id) }, builder.admit)
 	routes := make([]string, 0, len(builder.bindings))
@@ -177,7 +183,10 @@ func (r *Runtime) build(off []string) *Snapshot {
 			routes = append(routes, route.pattern)
 		}
 	}
-	return &Snapshot{kernel: k, mux: builder.router(), routes: routes, features: features(k, off), off: off}
+	if facts, ok := k.ScheduleFacts(); ok {
+		retained = facts.Runner
+	}
+	return &Snapshot{kernel: k, mux: builder.router(), routes: routes, features: features(k, off), off: off, factsRunner: retained}
 }
 
 // LoadedNames names the loaded modules for startup logs. The core-only smoke check reads this line.
@@ -217,28 +226,21 @@ func clientModuleInEdition(id string) bool {
 	return update.ThisEdition != nodeproto.EditionCore || !slices.Contains(modapi.FullEditionClientModules(), id)
 }
 
-// StartJobs runs the module jobs under the manager's context. The shared reminder waits for startup recovery;
-// whichever owner supplies it (including Core when absent) uses the same lifecycle.
+// StartJobs runs the module jobs and the manager's one Core reminder loop. The reminder waits for startup recovery
+// and keeps its owner through every module switch.
 func (r *Runtime) StartJobs(ctx context.Context, recovered <-chan struct{}, remind func(context.Context)) func() {
-	return r.jobs.Start(ctx, func() []modapi.BackgroundJob {
-		jobs := r.Current().Kernel().BackgroundJobs()
-		i := slices.IndexFunc(jobs, func(job modapi.BackgroundJob) bool { return job.Name == modapi.TodoRemindersJob })
-		if i == -1 {
-			i = len(jobs)
-			jobs = append(jobs, modapi.BackgroundJob{Name: modapi.TodoRemindersJob, Run: func(ctx context.Context) error {
-				remind(ctx)
-				return ctx.Err()
-			}})
-		}
-		run := jobs[i].Run
-		jobs[i].Run = func(ctx context.Context) error {
+	coreReminder := modapi.BackgroundJob{
+		Name: "todo-reminders",
+		Run: func(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
 			case <-recovered:
-				return run(ctx)
+				remind(ctx)
 			}
-		}
-		return jobs
+			return ctx.Err()
+		},
+	}
+	return r.jobs.Start(ctx, func() []modapi.BackgroundJob {
+		return append(r.Current().Kernel().BackgroundJobs(), coreReminder)
 	}, r.logf)
 }

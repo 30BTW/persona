@@ -1,8 +1,11 @@
 package modapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"regexp"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -21,8 +24,7 @@ type WeeklyReviewPort interface {
 	Setting(ctx context.Context) json.RawMessage
 	PutSetting(ctx context.Context, raw json.RawMessage) error
 
-	// Load and Save keep the module's own records by key in the manager's database (Load answers nil for a key never
-	// saved). The core stores them under its own namespace and never reads them.
+	// Load and Save read and keep records by key in the manager's database. Load returns nil for a key never saved.
 	Load(ctx context.Context, key string) (json.RawMessage, error)
 	Save(ctx context.Context, key string, raw json.RawMessage) error
 
@@ -83,6 +85,48 @@ type WeeklyReviewPort interface {
 	MeetingCall(ctx context.Context, id assistantwire.UrgentCallID) (assistantwire.WeeklyReviewMeetingCall, bool, error)
 	// FinishMeeting marks the meeting's to-do done once the meeting was held; one done or gone already is no error.
 	FinishMeeting(ctx context.Context, id wireids.TodoID) error
+}
+
+const WeeklyReviewIndexKey = "index"
+
+func WeeklyReviewRecordKey(id assistantwire.WeeklyReviewID) string { return "review." + string(id) }
+
+var weeklyReviewIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$`)
+})
+
+// ValidWeeklyReviewID recognizes the stored ISO week keys.
+func ValidWeeklyReviewID(id assistantwire.WeeklyReviewID) bool {
+	return weeklyReviewIDPattern().MatchString(string(id))
+}
+
+// ReadWeeklyReviewList reads the existing index, including the empty list on a store with no reviews.
+func ReadWeeklyReviewList(ctx context.Context, load func(context.Context, string) (json.RawMessage, error)) (assistantwire.WeeklyReviewList, error) {
+	var list assistantwire.WeeklyReviewList
+	if err := readWeeklyReviewRecord(ctx, load, WeeklyReviewIndexKey, &list); err != nil {
+		return list, err
+	}
+	if list.Reviews == nil {
+		list.Reviews = []assistantwire.WeeklyReviewSummary{}
+	}
+	return list, nil
+}
+
+// ReadWeeklyReview reads the saved pages without computing meeting offers.
+func ReadWeeklyReview(ctx context.Context, load func(context.Context, string) (json.RawMessage, error), id assistantwire.WeeklyReviewID) (assistantwire.WeeklyReview, bool, error) {
+	var review *assistantwire.WeeklyReview
+	if err := readWeeklyReviewRecord(ctx, load, WeeklyReviewRecordKey(id), &review); err != nil || review == nil {
+		return assistantwire.WeeklyReview{}, false, err
+	}
+	return *review, true, nil
+}
+
+func readWeeklyReviewRecord[T any](ctx context.Context, load func(context.Context, string) (json.RawMessage, error), key string, out *T) error {
+	raw, err := load(ctx, key)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return err
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // WeeklyReviewPush is one push about a review.

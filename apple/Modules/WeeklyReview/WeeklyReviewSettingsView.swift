@@ -8,32 +8,37 @@ struct WeeklyReviewSettingsView: View {
     @State private var opened: WeeklyReviewID?
 
     var body: some View {
+        let active = WeeklyReviewModule.isActive
         SettingsForm {
-            Section {
-                Text("Persona looks back over your last seven days: what got done, what hasn’t moved, where the work went and when you were busy.")
-                    .font(Theme.Font.secondary)
-                    .foregroundStyle(.secondary)
+            if active {
+                Section {
+                    Text("Persona looks back over your last seven days: what got done, what hasn’t moved, where the work went and when you were busy.")
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(.secondary)
+                }
             }
-            if let settings = model.settings {
+            if active, let settings = model.settings {
                 WeeklyReviewScheduleSection(settings: settings, saving: model.saving) { next in Task { await model.save(next) } }
                 WeeklyReviewCallSection(settings: settings, saving: model.saving) { next in Task { await model.save(next) } }
                 WeeklyReviewSourcesSection(settings: settings, saving: model.saving) { next in Task { await model.save(next) } }
             } else if let error = model.loadError {
                 Section {
                     Text(error).foregroundStyle(.secondary)
-                    Button(String(localized: "Retry")) { Task { await model.load() } }
+                    Button(String(localized: "Retry")) { Task { await model.load(active: active) } }
                 }
-            } else {
+            } else if model.reviews == nil {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
             Section {
-                Button {
-                    Task { opened = await model.start() }
-                } label: {
-                    Label(String(localized: "Review My Week"), systemImage: Theme.Icon.run)
+                if active {
+                    Button {
+                        Task { opened = await model.start() }
+                    } label: {
+                        Label(String(localized: "Review My Week"), systemImage: Theme.Icon.run)
+                    }
+                    .disabled(model.starting)
+                    .accessibilityIdentifier("weekly-review-start")
                 }
-                .disabled(model.starting)
-                .accessibilityIdentifier("weekly-review-start")
                 ForEach(model.reviews ?? [], id: \.id) { r in
                     Button { opened = r.id } label: { WeeklyReviewRow(review: r) }
                         .accessibilityIdentifier("weekly-review-row-\(r.id.rawValue)")
@@ -44,12 +49,12 @@ struct WeeklyReviewSettingsView: View {
             } header: {
                 Text("Reviews")
             } footer: {
-                if let error = model.saveError { Text(error) }
+                if active, let error = model.saveError { Text(error) }
             }
         }
         .navigationTitle(String(localized: "Weekly Review"))
-        .task {
-            await model.load()
+        .task(id: active) {
+            await model.load(active: active)
             #if DEBUG
             if WeeklyReviewSample.presentsOnOpen, let sample = WeeklyReviewSample.current {
                 WeeklyReviewSample.presentsOnOpen = false

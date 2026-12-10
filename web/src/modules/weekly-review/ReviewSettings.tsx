@@ -2,7 +2,7 @@
 // each week and when, what it may read, Review my week, and the past reviews. Off by default; every change is the whole
 // settings object, saved at once (the hub answers the settings now in force).
 import { useEffect, useRef, useState } from "react";
-import type { ModuleSettingsProps } from "../../core/module-host";
+import { hubServes, useModuleStates, type ModuleSettingsProps } from "../../core/module-host";
 import { formatLocale, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -10,11 +10,23 @@ import { Button, Loading, Pill, toast } from "../../ui/atoms";
 import { Group, Row, RowFailed, settingsInputClass, Switch } from "../../views/settings/SettingsParts";
 import { WEEKLY_REVIEW_CALL_MODES, type WeeklyReviewCallMode, type WeeklyReviewSettings, type WeeklyReviewSummary } from "../../lib/weekly-review-wire";
 import { getReviewSettings, listReviews, putReviewSettings, reviewPath, startReview } from "./api";
+import { weeklyReviewFeature } from "./module";
 
 /** Monday first, as the hub numbers them (1 Monday … 7 Sunday). */
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
-export function ReviewSettings(_: ModuleSettingsProps) {
+export function ReviewSettings({ manager }: ModuleSettingsProps) {
+  useModuleStates();
+  const active = hubServes(weeklyReviewFeature, undefined, manager);
+  return (
+    <div>
+      {active && <ReviewOptions />}
+      <PastReviews canStart={active} />
+    </div>
+  );
+}
+
+function ReviewOptions() {
   const [value, setValue] = useState<WeeklyReviewSettings | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,7 +70,7 @@ export function ReviewSettings(_: ModuleSettingsProps) {
   };
 
   return (
-    <div>
+    <>
       <p className="mb-4 px-1 text-meta text-ink-2">{t("weekly-review.settings_intro")}</p>
       {failed ? (
         <Group title={t("weekly-review.settings_group")}>
@@ -118,13 +130,12 @@ export function ReviewSettings(_: ModuleSettingsProps) {
           )}
         </>
       )}
-      <PastReviews />
-    </div>
+    </>
   );
 }
 
 /** Review my week, then the kept reviews, newest first; each opens its presenter. */
-function PastReviews() {
+function PastReviews({ canStart }: { canStart: boolean }) {
   const [list, setList] = useState<WeeklyReviewSummary[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -161,7 +172,7 @@ function PastReviews() {
     }
   };
   return (
-    <Group title={t("weekly-review.past_group")} right={<Button tone="primary" icon="play" busy={starting} onClick={() => void start()}>{t("weekly-review.review_now")}</Button>}>
+    <Group title={t("weekly-review.past_group")} right={canStart && <Button tone="primary" icon="play" busy={starting} onClick={() => void start()}>{t("weekly-review.review_now")}</Button>}>
       {failed ? (
         <RowFailed text={t("weekly-review.load_failed", { error: failed })} retry={t("weekly-review.retry")} onRetry={() => { setFailed(null); setRound((n) => n + 1); }} />
       ) : !list ? (

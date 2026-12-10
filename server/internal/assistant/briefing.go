@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// Scheduled routines use the loaded schedule facts runner, when present.
+// New briefings use the active schedule facts runner. Delivery callbacks use the retained runner for work it accepted.
 
 type (
 	briefFacts = modapi.BriefSnapshot
@@ -69,44 +69,44 @@ func (s *Service) briefReportStart(ctx context.Context, t schedule.Task, now tim
 }
 
 func (s *Service) briefSent(run schedule.ScheduleRun) {
-	if r, ok := s.briefingRunner(context.Background()); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		r.Sent(briefScheduleRun(run))
 	}
 }
 
 func (s *Service) briefOf(session string) *briefRun {
-	r, ok := s.briefingRunner(context.Background())
-	if !ok {
+	r := s.retainedBriefingRunner()
+	if r == nil {
 		return nil
 	}
 	return r.SessionRun(session)
 }
 
 func (s *Service) briefClaim(session, asked, turn string, cut bool) (*briefRun, bool) {
-	r, ok := s.briefingRunner(context.Background())
-	if !ok {
+	r := s.retainedBriefingRunner()
+	if r == nil {
 		return nil, false
 	}
 	return r.Claim(session, asked, turn, cut)
 }
 
 func (s *Service) briefFailure(session, asked string, cut bool) bool {
-	r, ok := s.briefingRunner(context.Background())
-	if !ok {
+	r := s.retainedBriefingRunner()
+	if r == nil {
 		return false
 	}
 	return r.IsFailure(session, asked, cut)
 }
 
 func (s *Service) briefFallback(ctx context.Context, scheduled schedule.ScheduleRun, t schedule.Task, m Device) {
-	if r, ok := s.briefingRunner(ctx); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		t = taskWithNoticeOrigin(t, scheduled)
 		r.Fallback(ctx, briefScheduleRun(scheduled), s.briefTaskInfo(ctx, t), modapi.BriefDevice{ID: m.ID, Name: m.Name})
 	}
 }
 
 func (s *Service) briefNotStarted(ctx context.Context, t schedule.Task, failed schedule.ScheduleRun, retry bool) {
-	if r, ok := s.briefingRunner(ctx); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		t = taskWithNoticeOrigin(t, failed)
 		r.NotStarted(ctx, s.briefTaskInfo(ctx, t), briefScheduleRun(failed), retry)
 	}
@@ -122,15 +122,15 @@ func taskWithNoticeOrigin(t schedule.Task, run schedule.ScheduleRun) schedule.Ta
 }
 
 func (s *Service) briefPush(session string, l i18n.Lang, report bool) string {
-	r, ok := s.briefingRunner(context.Background())
-	if !ok {
+	r := s.retainedBriefingRunner()
+	if r == nil {
 		return ""
 	}
 	return r.Push(session, string(l), report)
 }
 
 func (s *Service) briefReached(session string) {
-	if r, ok := s.briefingRunner(context.Background()); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		r.Reached(session)
 	}
 }
@@ -166,11 +166,15 @@ func (s *Service) postBriefMirror(ctx context.Context, to assistantwire.LarkMirr
 }
 
 func (s *Service) scheduleCards(f *briefFacts, label, answer, header, openLabel, openURL string) ([]modapi.BriefCardPage, string, []string) {
-	r, ok := s.briefingRunner(context.Background())
-	if !ok {
+	r := s.retainedBriefingRunner()
+	if r == nil {
 		return nil, "", nil
 	}
 	return r.RenderCards(f, label, answer, header, openLabel, openURL)
+}
+
+func (s *Service) retainedBriefingRunner() modapi.ScheduleFactsRunner {
+	return s.moduleRuntime.Current().RetainedScheduleFactsRunner()
 }
 
 // briefAsked notes that the briefing card with the Accept buttons of the tasks shown went out: those tasks are not

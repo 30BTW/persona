@@ -40,7 +40,6 @@ func (Module) Register(h modapi.Host) error {
 		pattern string
 		handle  http.HandlerFunc
 	}{
-		{assistantwire.WeeklyReviewsRoute, svc.listRoute},
 		{assistantwire.WeeklyReviewRoute, svc.getRoute},
 		{assistantwire.WeeklyReviewStartRoute, svc.startRoute},
 		{assistantwire.WeeklyReviewMeetingRoute, svc.meetingRoute},

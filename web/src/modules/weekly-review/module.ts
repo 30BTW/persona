@@ -10,9 +10,12 @@ import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
 import type { ModuleDescriptor } from "../../core/module-host";
 
+export const weeklyReviewFeature = moduleFeature("weekly-review");
+
 export const weeklyReview: ModuleDescriptor = {
   id: "weekly-review",
-  feature: moduleFeature("weekly-review"),
+  feature: weeklyReviewFeature,
+  keepsHistory: true,
   title: () => t("settings-features.module_weekly_review"),
   description: () => t("settings-features.module_weekly_review_hint"),
   routes: [{ base: "reviews", title: () => t("app.title_weekly_review") }],

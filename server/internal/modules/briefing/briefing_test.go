@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -336,7 +335,6 @@ type fakeLater struct {
 	total int
 }
 
-func (f *fakeLater) Handle(context.Context, string) (bool, error) { return false, nil }
 func (f *fakeLater) Rows(context.Context, string, string, time.Time, int) ([]modapi.BriefBoardRow, int) {
 	return f.rows, f.total
 }
@@ -731,38 +729,6 @@ func TestGapNormalizationWaitsValidationAndLaterRouteGuards(t *testing.T) {
 	if dir.Waits[0].TodoID != "todo_1" {
 		t.Fatalf("FoldDirection tie-break inverted TodoID order: %+v", dir.Waits)
 	}
-
-	// 3. handleLater rejects multi-value / empty-first RoleHeader with 403 and blank IDs with 409 without hitting LaterPort.
-	called := false
-	runner := newRunner(h)
-	runner.later = laterFunc(func(_ context.Context, id string) (bool, error) {
-		called = true
-		return id == "q1", nil
-	})
-	for _, roles := range [][]string{{"", "answer"}, {"full", "answer"}} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/later/q1/handled", nil)
-		req.SetPathValue("id", "q1")
-		req.Header[assistantwire.RoleHeader] = roles
-		rec := httptest.NewRecorder()
-		runner.handleLater(rec, req)
-		if rec.Code != http.StatusForbidden || called {
-			t.Fatalf("roles=%v: status=%d called=%v, want 403 and false", roles, rec.Code, called)
-		}
-	}
-	blankReq := httptest.NewRequest(http.MethodPost, "/api/v1/later/%20/handled", nil)
-	blankReq.SetPathValue("id", "   ")
-	blankRec := httptest.NewRecorder()
-	runner.handleLater(blankRec, blankReq)
-	if blankRec.Code != http.StatusConflict || called {
-		t.Fatalf("blank id: status=%d called=%v, want 409 and false", blankRec.Code, called)
-	}
-}
-
-type laterFunc func(context.Context, string) (bool, error)
-
-func (fn laterFunc) Handle(ctx context.Context, id string) (bool, error) { return fn(ctx, id) }
-func (laterFunc) Rows(context.Context, string, string, time.Time, int) ([]modapi.BriefBoardRow, int) {
-	return nil, 0
 }
 
 // echoPrompts echoes what a setting's line asks the host's catalog for: the language, the key and the arguments in

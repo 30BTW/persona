@@ -105,8 +105,6 @@ func (h scheduleHost) BriefReached(session string) { h.s.briefReached(session) }
 
 func (h scheduleHost) BriefSent(run schedule.ScheduleRun) { h.s.briefSent(run) }
 
-func (h scheduleHost) BriefingOn() bool { return h.s.briefingOn() }
-
 func (h scheduleHost) CleanOrphanPageRoutines(ctx context.Context) { h.s.cleanOrphanPageRoutines(ctx) }
 
 func (h scheduleHost) ClearConversationOriginDevice(sid string) {

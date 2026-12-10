@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // windowDays is how far a review looks back.
@@ -14,9 +13,6 @@ const windowDays = 7
 // scheduledLate is how long after its weekly moment a scheduled review may still start (the manager was down or
 // asleep): later than that, that week has no scheduled review, as a daily routine missed by too much is skipped.
 const scheduledLate = 12 * time.Hour
-
-// idPattern is a review id as windowAt writes it (ISO week 01 through 53).
-var idPattern = lazyre.New(`^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$`)
 
 func zoneOrUTC(loc *time.Location) *time.Location {
 	if loc == nil {

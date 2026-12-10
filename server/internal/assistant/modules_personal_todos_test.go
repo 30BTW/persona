@@ -53,37 +53,40 @@ func TestPersonalTodosModuleSwitch(t *testing.T) {
 		if got := slices.Contains(e.s.moduleFeatures(), "module."+personalModuleID); got != enabled {
 			t.Fatalf("published module flag = %v, want %v", got, enabled)
 		}
-		jobs := e.s.moduleRuntime.Current().Kernel().BackgroundJobs()
-		if got := slices.ContainsFunc(jobs, func(job modapi.BackgroundJob) bool {
-			return job.Name == modapi.TodoRemindersJob
-		}); got != enabled {
-			t.Fatalf("registered module reminder job = %v, want %v", got, enabled)
-		}
 		patterns := e.s.Routes()
+		checked := 0
 		for _, pattern := range assistantwire.Routes {
 			method, path, _ := strings.Cut(pattern, " ")
 			if !strings.HasPrefix(path, modapi.PersonalTodosPath+"/") {
 				continue
 			}
+			checked++
 			if slices.Contains(patterns, pattern) != enabled {
 				t.Errorf("%s registration: want enabled = %v", pattern, enabled)
 			}
-			if !enabled {
-				path = strings.ReplaceAll(path, "{id}", "todo_example")
-				if w := e.do(method, path, "{}"); w.Code != http.StatusNotFound {
-					t.Errorf("disabled %s: %d %s", pattern, w.Code, w.Body)
+			want := http.StatusNotFound
+			if enabled {
+				want = http.StatusForbidden
+			}
+			path = strings.ReplaceAll(path, "{id}", "todo_example")
+			for _, role := range []string{"answer", roleExtension} {
+				if w := e.doAs(role, method, path, "{}"); w.Code != want {
+					t.Errorf("%s as %s with enabled %v: %d %s, want %d", pattern, role, enabled, w.Code, w.Body, want)
 				}
 			}
 		}
+		if checked != 13 {
+			t.Fatalf("checked %d personal routes, want 13", checked)
+		}
 	}
-	old := personalTodoEnv(t, st)
-	assert(old, false)
-	enable := ModuleSwitch{Enabled: []string{personalModuleID}}
-	setPersonalModule(t, st, false, enable)
-	assert(old, false) // saving settings does not change the running manager
-	assert(personalTodoEnv(t, st), personalModuleCompiled())
-	setPersonalModule(t, st, true, ModuleSwitch{Disabled: []string{personalModuleID}})
-	assert(personalTodoEnv(t, st), false)
+	live := personalTodoEnv(t, st)
+	assert(live, false)
+	if personalModuleCompiled() {
+		for _, on := range []bool{true, false, true} {
+			switchTestModule(t, live.s, personalModuleID, on)
+			assert(live, on)
+		}
+	}
 }
 
 func personalRequest[T any](t *testing.T, e *todoEnv, method, path, body string, status int) T {
@@ -400,14 +403,14 @@ func TestPersonalTodosKeepMixedHistoryOnTheSameID(t *testing.T) {
 	}
 }
 
-func TestPersonalTodosReminderLoopOnAndOff(t *testing.T) {
+func TestPersonalTodosReminderLoopAcrossLiveSwitches(t *testing.T) {
 	if !personalModuleCompiled() {
 		t.Skip("personal-todos is excluded from this build")
 	}
 	d := todoTestDB(t)
 	st := repositorystore.New(d)
 	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
-	on := personalTodoEnv(t, st)
+	e := personalTodoEnv(t, st)
 	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 	schedule := func(title string) string {
 		raw, err := json.Marshal(map[string]any{"title": title, "remind_at": past})
@@ -416,51 +419,41 @@ func TestPersonalTodosReminderLoopOnAndOff(t *testing.T) {
 		}
 		return string(raw)
 	}
-	item := personalRequest[personalItemResponse](t, on, "POST", personalItems, schedule("New checklist reminder"), 201).Item
-	awaitReminder := func(e *todoEnv, id string) {
-		t.Helper()
-		ctx, stop := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { defer close(done); e.s.Run(ctx) }()
-		defer func() { stop(); <-done }()
-		pushes := e.f.pushedBy(time.Now().Add(5 * time.Second))
-		wantKey := "todo-remind:" + id + "@" + past.Format(time.RFC3339)
-		if len(pushes) != 1 || pushes[0].RelatedKey != wantKey || pushes[0].Level != "P0" {
-			t.Fatalf("reminder pushes = %+v, want %s at P0", pushes, wantKey)
+	first := personalRequest[personalItemResponse](t, e, "POST", personalItems, schedule("First checklist reminder"), 201).Item
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); e.s.Run(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("manager did not join the reminder loop on shutdown")
 		}
+	})
+	awaitReminder := func(id string) {
+		t.Helper()
+		wantKey := "todo-remind:" + id + "@" + past.Format(time.RFC3339)
+		waitForCondition(t, 5*time.Second, wantKey, func() bool {
+			return slices.ContainsFunc(e.f.pushed(), func(n Notification) bool { return n.RelatedKey == wantKey && n.Level == "P0" })
+		})
 	}
-	awaitReminder(on, string(item.ID))
-	setPersonalModule(t, st, true, ModuleSwitch{})
-	off := personalTodoEnv(t, st)
+	awaitReminder(string(first.ID))
+	switchTestModule(t, e.s, personalModuleID, false)
 	var created struct{ Todo Todo }
-	if err := json.Unmarshal(off.must("POST", "/api/v1/todos", schedule("Legacy reminder while off")).Body.Bytes(), &created); err != nil {
+	if err := json.Unmarshal(e.must("POST", "/api/v1/todos", schedule("Core reminder while off")).Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	awaitReminder(off, created.Todo.ID)
-	if got := off.get(string(item.ID)); got.RemindedAt == nil {
-		t.Fatal("module reminder claim was lost on restart")
-	}
-	if got := off.get(created.Todo.ID); got.RemindedAt == nil {
-		t.Fatal("legacy reminder was delivered without a claim")
-	}
-}
-
-func TestPersonalTodosRejectNonOwnerRequests(t *testing.T) {
-	if !personalModuleCompiled() {
-		t.Skip("personal-todos is excluded from this build")
-	}
-	st := &memStore{}
-	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
-	e := personalTodoEnv(t, st)
-	for _, role := range []string{roleExtension, "answer"} {
-		for _, req := range []struct{ method, path string }{
-			{"GET", personalItems}, {"POST", personalItems + "/todo_example/delegate"},
-			{"GET", personalItems + "/todo_example/handoff"}, {"POST", personalItems + "/todo_example/handoff"},
-		} {
-			w := e.doAs(role, req.method, req.path, "")
-			if w.Code != http.StatusForbidden {
-				t.Errorf("role %s can call %s %s: %d %s", role, req.method, req.path, w.Code, w.Body)
-			}
+	awaitReminder(created.Todo.ID)
+	switchTestModule(t, e.s, personalModuleID, true)
+	next := personalRequest[personalItemResponse](t, e, "POST", personalItems, schedule("Another checklist reminder"), 201).Item
+	awaitReminder(string(next.ID))
+	for _, id := range []string{string(first.ID), created.Todo.ID, string(next.ID)} {
+		if got := e.get(id); got.RemindedAt == nil {
+			t.Fatalf("reminder for %s was delivered without a claim", id)
 		}
+	}
+	if pushes := e.f.pushed(); len(pushes) != 3 {
+		t.Fatalf("expected one push per reminder, got %+v", pushes)
 	}
 }

@@ -176,6 +176,46 @@ func TestHotSwitchWithdrawsBeforeJoiningAndSerializesReenable(t *testing.T) {
 	})
 }
 
+func TestCoreReminderStartsOnceAfterRecoveryAndSurvivesHotSwitches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := testInfo("checklist")
+		info.HotReload = true
+		var r Runtime
+		r.Load([]modapi.Module{testModule{info, func(modapi.Host) error { return nil }}}, nil, modapi.Ports{}, nil, identity, t.Logf)
+		recovered := make(chan struct{})
+		starts := 0
+		exits := 0
+		stop := r.StartJobs(t.Context(), recovered, func(ctx context.Context) {
+			starts++
+			<-ctx.Done()
+			exits++
+		})
+		defer stop()
+		set := func(off []string) {
+			t.Helper()
+			if err := r.Publish(settings.ModuleSwitch{Disabled: off}, func(bool) {}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		set([]string{info.ID})
+		if starts != 0 {
+			t.Fatal("reminders started during recovery")
+		}
+		close(recovered)
+		set(nil)
+		set([]string{info.ID})
+		set(nil)
+		if starts != 1 || exits != 0 {
+			t.Fatalf("before shutdown: %d reminder starts and %d exits", starts, exits)
+		}
+		stop()
+		if exits != 1 {
+			t.Fatalf("after shutdown: %d reminder exits, want 1", exits)
+		}
+	})
+}
+
 func TestSameSavedSwitchRetriesFailedRegistration(t *testing.T) {
 	const id = "hot"
 	info := testInfo(id)

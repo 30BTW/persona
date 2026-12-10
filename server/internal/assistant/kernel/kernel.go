@@ -433,7 +433,7 @@ func (k *Kernel) SecondOpinion() modapi.SecondOpinionPort {
 	return k.ports.SecondOpinion
 }
 
-// WebPublish returns the wired WebPublishPort when available.
+// WebPublish returns the manager's stable port even when its tool contributions are switched off.
 func (k *Kernel) WebPublish() modapi.WebPublishPort {
 	if k == nil {
 		return nil

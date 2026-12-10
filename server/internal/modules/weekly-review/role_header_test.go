@@ -14,7 +14,6 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 	s, port, _ := meetingWeek(t)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc(assistantwire.WeeklyReviewsRoute, s.listRoute)
 	mux.HandleFunc(assistantwire.WeeklyReviewRoute, s.getRoute)
 	mux.HandleFunc(assistantwire.WeeklyReviewStartRoute, s.startRoute)
 	mux.HandleFunc(assistantwire.WeeklyReviewMeetingRoute, s.meetingRoute)

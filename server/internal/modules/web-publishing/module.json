@@ -6,7 +6,7 @@
   "title": "Web publishing",
   "categories": ["apps"],
   "tier": "featured",
-  "hot_reload": false,
+  "hot_reload": true,
   "feature": "module.web-publishing",
   "mcp_tools": [
     "web_publish",

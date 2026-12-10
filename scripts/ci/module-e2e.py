@@ -132,9 +132,8 @@ SERVER = {
     "office": {},
     "phone-extra": {},
     "engines-extra": {},
-    # The weekly review's list and settings answer on the test hub (an empty list, the defaults); POST would start a
-    # review, which the gate leaves alone.
-    "weekly-review": {"routes": ["/api/v1/weekly-reviews", "/api/v1/weekly-review/settings"]},
+    # The review history stays readable. The settings route follows the live module.
+    "weekly-review": {"routes": ["/api/v1/weekly-review/settings"], "history_routes": ["/api/v1/weekly-reviews"]},
 }
 
 # What the web app shows of a module (web/e2e/module-gate.mjs). An entry:
@@ -506,6 +505,9 @@ def server_checks(rep, phase, hub, ids, on, loaded):
             method, path, body = route if isinstance(route, list) else ("GET", route, None)
             status, _ = hub.request(method, path, body)
             rep.add(phase, id, f"{method} {path} {'answers' if want else 'is 404'}", (status != 404) == want, f"status {status}")
+        for path in row.get("history_routes", []):
+            status, _ = hub.request("GET", path)
+            rep.add(phase, id, f"GET {path} keeps history available", status == 200, f"status {status}")
 
 
 def kept_checks(rep, phase, hub, ids, on, kept, home):

@@ -691,7 +691,8 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			s.markInteractionSeen(ctx, string(p.InteractionID))
 		}
 	case assistantwire.EventArtifactDraftSettled, assistantwire.EventArtifactStateSettled:
-		if wp := s.moduleKernel(ctx).WebPublish(); wp != nil {
+		// Settlement belongs to the manager's port, including work admitted before a live switch.
+		if wp := s.moduleRuntime.Current().Kernel().WebPublish(); wp != nil {
 			wp.OnHubEvent(name, params)
 		}
 	default:

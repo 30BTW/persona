@@ -85,10 +85,12 @@ func (s *service) run(ctx context.Context) error {
 	}
 	t := time.NewTicker(tick)
 	defer t.Stop()
-	for {
+	for ctx.Err() == nil {
 		s.schedule(ctx)
 		s.prepareWaiting(ctx)
-		s.digestDaily(ctx)
+		if ctx.Err() == nil {
+			s.digestDaily(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -96,6 +98,7 @@ func (s *service) run(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+	return nil
 }
 
 // schedule begins this week's review when its weekly moment has come, not more than scheduledLate ago, and neither
@@ -186,6 +189,9 @@ func (s *service) prepare(ctx context.Context, id assistantwire.WeeklyReviewID) 
 	} else {
 		from, to = from.In(loc), to.In(loc)
 		in := s.gather(ctx, l, loc, from, to)
+		if ctx.Err() != nil {
+			return
+		}
 		out.Pages, out.Sources = pagesOf(l, loc, from, to, in)
 		out.State = assistantwire.WeeklyReviewStateReady
 		if in.narrate() {

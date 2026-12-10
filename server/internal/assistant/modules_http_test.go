@@ -23,6 +23,23 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func switchTestModule(t *testing.T, s *Service, id string, on bool) {
+	t.Helper()
+	state := assistantwire.ModuleSwitchStateDisabled
+	if on {
+		state = assistantwire.ModuleSwitchStateEnabled
+	}
+	body := fmt.Sprintf(`{"module":%q,"state":%q}`, id, state)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, assistantwire.ModulesPath, strings.NewReader(body))
+	r.Header.Set(assistantwire.ManagerHeader, s.managerIdentity())
+	r.Header.Set(RoleHeader, roleFull)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || slices.Contains(s.moduleFeatures(), "module."+id) != on {
+		t.Fatalf("switch %s to %s: %d %s, features %v", id, state, w.Code, w.Body, s.moduleFeatures())
+	}
+}
+
 func TestModuleSwitchHTTP(t *testing.T) {
 	const defaultOn = "default-on-test"
 	const manager = "labs-test"

@@ -81,6 +81,26 @@ struct TodosSplitTests {
         #expect(!turnedOff.isOn && turnedOff.isLoaded)
     }
 
+    @Test(arguments: [true, false])
+    func theEnableReceiptOpensOrRestartsOnlyTheSelectedAssistant(loaded: Bool) async throws {
+        let receipt = loaded
+            ? #"{"enabled":["personal-todos"],"disabled":["cold-module"],"loaded":["personal-todos"],"restart_required":true}"#
+            : #"{"enabled":["personal-todos"],"loaded":["weekly-review"],"restart_required":true}"#
+        let transport = TaskTransport(baseURL: URL(string: "https://example.com")!) { request in
+            #expect(request.httpMethod == "PUT")
+            #expect(request.url?.path == "/api/v1/assistant/modules")
+            #expect(request.value(forHTTPHeaderField: "X-Persona-Manager") == "personal-manager")
+            let response = HTTPURLResponse(url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)
+            return (Data(receipt.utf8), try #require(response))
+        }
+        let moduleSwitch = PersonalTodosModuleSwitch(transport: transport, manager: TaskManagerID(rawValue: "personal-manager"))
+        var actions: [String] = []
+        try await PersonalTodosStartingView.enable(moduleSwitch,
+                                                    onLoaded: { actions.append("open") },
+                                                    onRestart: { actions.append("restart") })
+        #expect(actions == [loaded ? "open" : "restart"])
+    }
+
     @Test func aRestartingAssistantIsWaitedForAndAnOlderOneToldToUpdate() {
         #expect(PersonalTodosStartingView.isOffline(TaskRequestError.http(status: 503, code: "assistant_offline", message: nil)))
         #expect(!PersonalTodosStartingView.isOffline(TaskRequestError.http(status: 409, code: "manager_quiesced", message: nil)))

@@ -51,7 +51,7 @@ type book struct {
 	bySession map[string]*modapi.BriefRun
 }
 
-// runner owns one kernel instance's briefing fact gathering, feed writing, fallback and run retention.
+// runner owns one manager's briefing fact gathering, feed writing, fallback and run retention.
 type runner struct {
 	logf     func(format string, args ...any)
 	tasks    modapi.TaskPort

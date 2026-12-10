@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({
   settings: { enabled: false, weekday: 5, time: "17:00", sources: { todos: true, assistant: true, conversations: true, agents: true, chats: true, knowledge: true } },
+  settingsReads: 0,
   puts: [] as unknown[],
   refuse: false,
   deferPut: false,
@@ -29,7 +30,10 @@ vi.mock("../../lib/api", async (orig) => ({
       }
       return hub.refuse ? Promise.reject(new Error("refused")) : Promise.resolve(init.json);
     }
-    if (path === "/weekly-review/settings") return Promise.resolve(hub.settings);
+    if (path === "/weekly-review/settings") {
+      hub.settingsReads++;
+      return Promise.resolve(hub.settings);
+    }
     if (path === "/weekly-reviews" && init.method === "POST") {
       hub.started++;
       if (hub.deferStart) {
@@ -48,7 +52,9 @@ vi.mock("../../lib/router", async (orig) => ({
   navigate: (to: string) => void hub.navigated.push(to),
 }));
 
+import { connectModuleHub, MODULES_FEATURE } from "../../core/module-host";
 import { t } from "../../i18n";
+import { getState, reset, subscribe } from "../../lib/store";
 import { ReviewSettings } from "./ReviewSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +67,8 @@ const flush = async () => {
 const toggle = (label: string) => host.querySelector<HTMLButtonElement>(`[role=switch][aria-label="${label}"]`)!;
 
 beforeEach(() => {
+  connectModuleHub(getState, subscribe);
+  hub.settingsReads = 0;
   hub.puts = [];
   hub.refuse = false;
   hub.deferPut = false;
@@ -76,10 +84,26 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  reset();
   host.remove();
 });
 
 describe("weekly review settings", () => {
+  it("opens kept reviews while the module is off without showing preparation controls", async () => {
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE] });
+    hub.reviews = [{ id: "2026-W40", state: "ready", title: "Earlier review" }];
+    act(() => root.render(<ReviewSettings tab="weekly-review" />));
+    await flush();
+    expect(hub.settingsReads).toBe(0);
+    expect(host.querySelector("[role=switch]")).toBeNull();
+    const buttons = [...host.querySelectorAll("button")];
+    expect(buttons.some((b) => b.textContent === t("weekly-review.review_now"))).toBe(false);
+    const row = buttons.find((b) => b.textContent?.includes("Earlier review"));
+    expect(row).toBeDefined();
+    act(() => row!.click());
+    expect(hub.navigated).toEqual(["/reviews/2026-W40"]);
+  });
+
   it("sends the whole object on each change", async () => {
     act(() => root.render(<ReviewSettings tab="weekly-review" />));
     await flush();

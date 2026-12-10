@@ -7,7 +7,7 @@
   "title": "Personal to-dos",
   "categories": ["apps"],
   "tier": "featured",
-  "hot_reload": false,
+  "hot_reload": true,
   "feature": "module.personal-todos",
   "hub_routes": [
     "GET /api/v1/modules/personal-todos/items",
@@ -30,6 +30,5 @@
     "personal_todo_update",
     "personal_todo_complete",
     "personal_todo_delegate"
-  ],
-  "background_jobs": ["todo-reminders"]
+  ]
 }

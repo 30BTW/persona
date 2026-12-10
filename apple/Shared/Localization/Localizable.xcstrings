@@ -265375,25 +265375,25 @@
         }
       }
     },
-    "Turning it on restarts the assistant once, which takes about a minute. [To-dos Split]": {
+    "Turning it on may require restarting the assistant, which takes about a minute. [To-dos Split]": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turning it on restarts the assistant once, which takes about a minute."
+            "value": "Turning it on may require restarting the assistant, which takes about a minute."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オンにするとアシスタントが一度再起動します（1分ほど）。"
+            "value": "アシスタントの再起動が必要な場合は、1分ほどかかります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开后助手会重启一次，大约一分钟。"
+            "value": "如果助手需要重启，这一步大约需要一分钟。"
           }
         }
       }

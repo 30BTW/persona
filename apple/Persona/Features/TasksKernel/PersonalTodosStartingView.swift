@@ -4,9 +4,8 @@ import SwiftUI
 import TasksKernel
 
 /// Personal To-dos' page while its module is not up, once To-dos has split (#24893): never To-dos again and never an
-/// empty page. It says how far Personal To-dos is, in plain words, with the one step left — turn it on (saved, then the
-/// assistant restarts) or restart the assistant — a spinner while the assistant restarts, and why, with Try Again, when
-/// it does not come up. The web's Personal To-dos page says the same (`web/src/views/PersonalTodosStarting.tsx`).
+/// empty page. It offers to turn the module on or restart an assistant that has yet to load it. It shows progress
+/// while the page gets ready and offers Try Again on failure, like the web's Personal To-dos page.
 struct PersonalTodosStartingView: View {
     /// The module's switch on the assistant this place shows; nil before discovery picked one.
     let moduleSwitch: PersonalTodosModuleSwitch?
@@ -49,7 +48,7 @@ struct PersonalTodosStartingView: View {
             EmptyStateView(
                 symbol: Theme.Icon.todo,
                 title: String(localized: "Personal To-dos isn't on yet [To-dos Split]"),
-                message: String(localized: "Turning it on restarts the assistant once, which takes about a minute. [To-dos Split]"),
+                message: String(localized: "Turning it on may require restarting the assistant, which takes about a minute. [To-dos Split]"),
                 action: (title: String(localized: "Turn On Personal To-dos [To-dos Split]"), run: { Task { await turnOn() } })
             )
             .padding(Theme.Space.xl)
@@ -97,12 +96,25 @@ struct PersonalTodosStartingView: View {
     private func turnOn() async {
         guard let moduleSwitch else { return }
         Haptics.tap()
-        phase = .starting
+        phase = .checking
         do {
-            _ = try await moduleSwitch.turnOn()
-            await restart()
+            try await Self.enable(moduleSwitch, onLoaded: up, onRestart: restart)
         } catch {
             phase = .failed(TasksKernelFormat.errorMessage(error))
+        }
+    }
+
+    /// Opens as soon as the selected assistant lists Personal To-dos in the enable receipt.
+    @MainActor
+    static func enable(
+        _ moduleSwitch: PersonalTodosModuleSwitch,
+        onLoaded: @MainActor () async -> Void,
+        onRestart: @MainActor () async -> Void
+    ) async throws {
+        if try await moduleSwitch.turnOn().isLoaded {
+            await onLoaded()
+        } else {
+            await onRestart()
         }
     }
 
@@ -141,7 +153,7 @@ struct PersonalTodosStartingView: View {
     /// The module runs: the place reads again and its page takes over, which ends this view. Should the place still
     /// not offer it a while later, the page says so with Try Again rather than spinning on.
     private func up() async {
-        phase = .starting
+        phase = .checking
         onUp()
         try? await Task.sleep(for: .seconds(12))
         if !Task.isCancelled { phase = .failed(String(localized: "Personal To-dos is ready, but this page hasn't caught up yet. Try again. [To-dos Split]")) }

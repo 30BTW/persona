@@ -51,7 +51,7 @@ public actor PersonalTodosModuleSwitch {
         try await transport.request(["assistant", "modules"], manager: manager).decode(State.self)
     }
 
-    /// Saves the module switched on; it runs after the assistant's next restart.
+    /// Saves the module switched on and returns whether the selected assistant loaded it.
     public func turnOn() async throws -> State {
         let body = try JSONEncoder().encode(["module": Self.moduleID, "state": "enabled"])
         return try await transport.request(["assistant", "modules"], method: "PUT", manager: manager, body: body)

@@ -17,24 +17,25 @@ final class WeeklyReviewModel {
 
     init(api: @escaping () -> APIClient? = { AppModel.shared.api }) { self.api = api }
 
-    func load() async {
+    func load(active: Bool) async {
         #if DEBUG
         if let sample = WeeklyReviewSample.current {
-            settings = sample.settings
+            settings = active ? sample.settings : nil
             reviews = sample.list
             return
         }
         #endif
         guard let api = api() else { return }
         do {
-            async let s = api.weeklyReviewSettings()
             async let l = api.weeklyReviews()
-            let (settings, list) = try await (s, l)
+            let settings = active ? try await api.weeklyReviewSettings() : nil
+            let list = try await l
+            guard !Task.isCancelled else { return }
             self.settings = settings
             reviews = list.reviews
             loadError = nil
         } catch {
-            loadError = error.localizedDescription
+            if !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 
@@ -94,7 +95,7 @@ final class WeeklyReviewViewer {
 
     init(api: @escaping () -> APIClient? = { AppModel.shared.api }) { self.api = api }
 
-    func follow(_ id: WeeklyReviewID) async {
+    func follow(_ id: WeeklyReviewID, pollPreparing: Bool) async {
         #if DEBUG
         if let sample = WeeklyReviewSample.current {
             review = sample.review
@@ -105,10 +106,11 @@ final class WeeklyReviewViewer {
             guard let api = api() else { return }
             do {
                 let r = try await api.weeklyReview(id)
+                guard !Task.isCancelled else { return }
                 review = r
                 error = nil
                 Self.takeCalls(for: r.meeting)
-                if r.state != .preparing { return }
+                if !pollPreparing || r.state != .preparing { return }
             } catch is CancellationError {
                 return
             } catch {

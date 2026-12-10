@@ -126,6 +126,8 @@ type Task struct {
 	RunIf  *RoutineCheck `json:"run_if,omitempty"`
 	// FactsText is the run's facts as the model is given them (briefing.go); set on the copy a run is made from, never stored.
 	FactsText string `json:"-"`
+	// PreparedBriefing keeps the admission decision for this attempt through delivery and settlement.
+	PreparedBriefing bool `json:"-"`
 	// QuietOK: this run may end as nothing to report (schedule_quiet.go); set on the copy a run is made from, never stored.
 	QuietOK bool `json:"-"`
 	// Contributions belong to this run snapshot and never enter the stored routine.
@@ -3458,7 +3460,7 @@ func (c *Component) OneOffFailed(ctx context.Context, t Task, run ScheduleRun) {
 // retry the unchanged parameters automatically.
 func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun, cause error) {
 	retry := !taskConfigurationRefusal(cause)
-	if (t.Facts || t.Report) && c.host.BriefingOn() {
+	if t.PreparedBriefing {
 		c.host.BriefNotStarted(ctx, t, run, retry && !run.Retried)
 		return
 	}
@@ -3587,8 +3589,10 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 	c.sched.Mu.Lock()
 	delete(c.sched.WaitTold, t.ID) // it runs again: a later wait on the user is news again
 	c.sched.Mu.Unlock()
-	if t.Facts || t.Report {
+	if t.PreparedBriefing {
 		c.host.BriefSent(run)
+	}
+	if t.Facts || t.Report {
 		c.host.WriteAgedDecisionBrief(run, t)
 		c.host.WriteRoutineContributionNotice(run, t)
 	}
@@ -3750,7 +3754,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	sessionCode := c.host.SessionTurnErrorCode(failedSession)
 	textCode := c.host.TurnErrorCode(full)
 	backoffCode := schedulebackoff.Code(sessionCode, textCode)
-	briefing := (t.Facts || t.Report) && c.host.BriefingOn()
+	briefing := t.PreparedBriefing
 	now := time.Now()
 	hasPendingWake := c.hasPendingTransientWake(m.ID, run.SessionID)
 	rec := scheduledRecovery{}

@@ -327,9 +327,6 @@ func toBriefInboxSignals(items []InboxItem) []modapi.BriefInboxSignal {
 
 type briefLaterPort struct{ s *Service }
 
-func (p briefLaterPort) Handle(ctx context.Context, id string) (bool, error) {
-	return p.s.laterHandled(ctx, id, time.Now())
-}
 func (p briefLaterPort) Rows(ctx context.Context, lang, web string, now time.Time, limit int) ([]modapi.BriefBoardRow, int) {
 	rows, total := p.s.laterRows(ctx, i18n.Lang(lang), web, now, limit)
 	return toBriefBoardRows(rows), total
@@ -540,7 +537,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 		// Feishu failure can retry, but a newer answer still makes this old occurrence too late to post.
 		_, answer, turn, _ := s.channelLastTurnOf(ctx, req.Device.ID, req.Run.SessionID)
 		to := s.larkMirror(req.Device.ID, req.Run.SessionID, req.Label, false, answer, turn, delivery)
-		if r, ok := s.briefingRunner(ctx); ok {
+		if r := s.retainedBriefingRunner(); r != nil {
 			r.PostMirror(ctx, to, string(l), cards, "f"+req.ID, func() { s.briefAsked(req.Facts, shown) })
 		}
 	}

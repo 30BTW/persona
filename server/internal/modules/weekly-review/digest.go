@@ -177,8 +177,10 @@ func (s *service) digestDaily(ctx context.Context) {
 		return
 	}
 	if _, err := s.digestFor(ctx, on, s.lang(ctx), loc, day, today); err != nil {
-		s.logf("digest %s: %v", date, err)
-		s.digestRetryAt = now.Add(digestRetry)
+		if ctx.Err() == nil {
+			s.logf("digest %s: %v", date, err)
+			s.digestRetryAt = now.Add(digestRetry)
+		}
 		return
 	}
 	s.digested = date

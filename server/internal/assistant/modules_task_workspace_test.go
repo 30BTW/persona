@@ -69,28 +69,22 @@ func TestTaskWorkspaceModuleSwitch(t *testing.T) {
 			t.Errorf("unknown module route = %d %s, want 404", w.Code, w.Body)
 		}
 	}
-	put := func(key string, value any) {
-		t.Helper()
-		if err := st.PutSetting(t.Context(), key, value); err != nil {
-			t.Fatal(err)
-		}
+	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": false}))
+	live := taskWorkspaceEnv(t, st)
+	assert(live, false)
+	if !compiled {
+		return
 	}
-	assert(taskWorkspaceEnv(t, st), false)
-	put(modulesKey, ModuleSwitch{Enabled: []string{taskWorkspaceID}})
-	put(settingsKey, map[string]bool{"tasks_kernel": false})
-	on := taskWorkspaceEnv(t, st)
-	if err := on.s.ensureTodosLoaded(t.Context()); err != nil {
-		t.Fatal(err)
+	mustDo(t, live.s.ensureTodosLoaded(t.Context()))
+	for _, enabled := range []bool{true, false, true} {
+		switchTestModule(t, live.s, taskWorkspaceID, enabled)
+		assert(live, enabled)
+		live.must(http.MethodGet, "/api/v1/todos", "")
 	}
-	assert(on, compiled)
 	st.FailKey(settingsKey, errors.New("cannot read settings"))
-	if got := slices.Contains(taskWorkspaceEnv(t, st).s.moduleFeatures(), "module."+taskWorkspaceID); got != compiled {
-		t.Fatalf("published Workspace flag with an unreadable profile = %v, want %v", got, compiled)
+	if !slices.Contains(taskWorkspaceEnv(t, st).s.moduleFeatures(), "module."+taskWorkspaceID) {
+		t.Fatal("an unreadable profile hid the saved Workspace flag")
 	}
-	st.FailKey(settingsKey, nil)
-	put(modulesKey, ModuleSwitch{Disabled: []string{taskWorkspaceID}})
-	assert(on, compiled)
-	assert(taskWorkspaceEnv(t, st), false)
 }
 
 func TestTaskWorkspaceBoardPostgres(t *testing.T) {

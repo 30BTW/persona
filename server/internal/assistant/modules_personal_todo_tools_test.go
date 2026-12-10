@@ -50,26 +50,25 @@ func TestPersonalTodoToolsStayDeferred(t *testing.T) {
 		}
 		return standing
 	}
-	off := personalTodoEnv(t, st)
-	check(list(off), nil, true)
-	if _, err := off.s.runTool(t.Context(), "macbook", "owner", "personal_todo_list", nil); err == nil || !strings.Contains(err.Error(), "unknown tool") {
-		t.Fatalf("module-off tool call error = %v", err)
-	}
+	setPersonalModule(t, st, true, ModuleSwitch{})
+	live := personalTodoEnv(t, st)
+	baseline := check(list(live), nil, true)
 	if !personalModuleCompiled() {
 		return
 	}
-	setPersonalModule(t, st, true, ModuleSwitch{})
-	baseline := check(list(personalTodoEnv(t, st)), nil, true)
-	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
-	if standing := check(list(personalTodoEnv(t, st)), names, true); !slices.Equal(standing, baseline) {
+	switchTestModule(t, live.s, personalModuleID, true)
+	if standing := check(list(live), names, true); !slices.Equal(standing, baseline) {
 		t.Fatalf("enabling Personal To-dos changed the standing tools: %v -> %v", baseline, standing)
 	}
-	if err := st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true, "load_all_tools": true}); err != nil {
-		t.Fatal(err)
+	switchTestModule(t, live.s, personalModuleID, false)
+	check(list(live), nil, true)
+	if _, err := live.s.runTool(t.Context(), "macbook", "owner", "personal_todo_list", nil); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+		t.Fatalf("hot-disabled tool call error = %v", err)
 	}
+	switchTestModule(t, live.s, personalModuleID, true)
+	check(list(live), names, true)
+	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true, "load_all_tools": true}))
 	check(list(personalTodoEnv(t, st)), names, false)
-	setPersonalModule(t, st, true, ModuleSwitch{Disabled: []string{personalModuleID}})
-	check(list(personalTodoEnv(t, st)), nil, true)
 }
 
 func TestPersonalTodoToolsUseTheChecklistAndDelegation(t *testing.T) {

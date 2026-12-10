@@ -410,11 +410,6 @@ func (p personalTodoPort) ImportReminders(ctx context.Context, items []modapi.Im
 
 func (p personalTodoPort) Location(ctx context.Context) *time.Location { return p.s.location(ctx) }
 
-func (p personalTodoPort) RunReminders(ctx context.Context) error {
-	p.s.remindLoop(ctx)
-	return nil
-}
-
 func personalTodoError(err error) error {
 	switch {
 	case errors.Is(err, db.ErrTodoNotFound):

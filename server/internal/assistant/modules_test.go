@@ -149,7 +149,7 @@ func assertBriefingAbsent(t *testing.T, s *Service) {
 		path   string
 		status int
 	}{
-		{"/api/v1/later/old/handled", http.StatusNotFound},
+		{"/api/v1/later/old/handled", http.StatusConflict},     // still served: the owner can close stored questions
 		{"/api/v1/todos/review/accept", http.StatusBadRequest}, // still served: requires asked_at
 	} {
 		w := httptest.NewRecorder()

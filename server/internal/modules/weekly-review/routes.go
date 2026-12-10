@@ -11,34 +11,20 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // settingsBodyMax bounds a settings body.
 const settingsBodyMax = 8 << 10
 
-// GET /api/v1/weekly-reviews: the kept reviews, newest first (WeeklyReviewList).
-func (s *service) listRoute(w http.ResponseWriter, r *http.Request) {
-	if s.port == nil {
-		unavailable(w)
-		return
-	}
-	idx, err := s.records().list(r.Context())
-	if err != nil {
-		s.logf("list: %v", err)
-		unavailable(w)
-		return
-	}
-	apierr.WriteJSON(w, idx)
-}
-
-// GET /api/v1/weekly-reviews/{id}: one review (WeeklyReview); 404 for an id that is none.
+// GET /api/v1/weekly-reviews/{id}: the active module adds current meeting information to the stored pages.
 func (s *service) getRoute(w http.ResponseWriter, r *http.Request) {
 	if s.port == nil {
 		unavailable(w)
 		return
 	}
 	id := assistantwire.WeeklyReviewID(r.PathValue("id"))
-	if !idPattern.MatchString(string(id)) {
+	if !modapi.ValidWeeklyReviewID(id) {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("http-status.not_found"))
 		return
 	}
@@ -74,7 +60,7 @@ func (s *service) meetingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := assistantwire.WeeklyReviewID(r.PathValue("id"))
-	if !idPattern.MatchString(string(id)) {
+	if !modapi.ValidWeeklyReviewID(id) {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("http-status.not_found"))
 		return
 	}

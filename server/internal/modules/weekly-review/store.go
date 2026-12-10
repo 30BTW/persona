@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -15,13 +16,13 @@ import (
 // first; each review whole under its own key; the week the schedule last prepared one for; the week the owner was last
 // pushed about; and what the meeting's clock did about the newest booked meeting (call.go).
 const (
-	indexKey    = "index"
 	scheduleKey = "schedule"
 	pushedKey   = "pushed"
 	meetingKey  = "meeting"
-	reviewKey   = "review."
 	// keptReviews is how many reviews the index keeps; an older one's record is cleared when it leaves.
 	keptReviews = 26
+	// recordTimeout bounds the writes that finish after an admitted review or meeting step is cancelled.
+	recordTimeout = 10 * time.Second
 )
 
 // records reads and writes the module's records. Callers that change the index hold the service's lock.
@@ -29,43 +30,28 @@ type records struct{ port modapi.WeeklyReviewPort }
 
 // review is the review id names, false when there is none.
 func (s records) review(ctx context.Context, id assistantwire.WeeklyReviewID) (assistantwire.WeeklyReview, bool, error) {
-	var r assistantwire.WeeklyReview
-	raw, err := s.port.Load(ctx, reviewKey+string(id))
-	raw = bytes.TrimSpace(raw)
-	if err != nil || len(raw) == 0 || string(raw) == "null" {
-		return r, false, err
-	}
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return r, false, err
-	}
-	return r, true, nil
+	return modapi.ReadWeeklyReview(ctx, s.port.Load, id)
 }
 
 // list is the index, newest first.
 func (s records) list(ctx context.Context) (assistantwire.WeeklyReviewList, error) {
-	out := assistantwire.WeeklyReviewList{Reviews: []assistantwire.WeeklyReviewSummary{}}
-	raw, err := s.port.Load(ctx, indexKey)
-	raw = bytes.TrimSpace(raw)
-	if err != nil || len(raw) == 0 || string(raw) == "null" {
-		return out, err
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, err
-	}
-	if out.Reviews == nil {
-		out.Reviews = []assistantwire.WeeklyReviewSummary{}
-	}
-	return out, nil
+	return modapi.ReadWeeklyReviewList(ctx, s.port.Load)
 }
 
 // put saves r and its line in the index (replacing the same id's), and clears the record of a review that leaves the
 // index.
 func (s records) put(ctx context.Context, r assistantwire.WeeklyReview) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A switch may cancel preparation, but once saved the review and its index entry must agree.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	if err := s.port.Save(ctx, reviewKey+string(r.ID), raw); err != nil {
+	if err := s.port.Save(ctx, modapi.WeeklyReviewRecordKey(r.ID), raw); err != nil {
 		return err
 	}
 	idx, err := s.list(ctx)
@@ -86,11 +72,11 @@ func (s records) put(ctx context.Context, r assistantwire.WeeklyReview) error {
 	if err != nil {
 		return err
 	}
-	if err := s.port.Save(ctx, indexKey, raw); err != nil {
+	if err := s.port.Save(ctx, modapi.WeeklyReviewIndexKey, raw); err != nil {
 		return err
 	}
 	for _, g := range gone {
-		if err := s.port.Save(ctx, reviewKey+string(g.ID), json.RawMessage("null")); err != nil {
+		if err := s.port.Save(ctx, modapi.WeeklyReviewRecordKey(g.ID), json.RawMessage("null")); err != nil {
 			return err
 		}
 	}

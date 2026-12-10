@@ -28,9 +28,6 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 	needsLarkLayer(t)
 	s := newTestService(t, newFakeHub())
 	got, want := s.Routes(), slices.Concat(assistantwire.Routes, assistantwire.InboxRoutes)
-	if !s.briefingOn() {
-		want = slices.DeleteFunc(want, func(r string) bool { return r == "POST /api/v1/later/{id}/handled" })
-	}
 	if !s.recordingOn() { // the recording module's routes are served only with it (recording.go)
 		want = slices.DeleteFunc(want, func(r string) bool {
 			// Stored photos and shared artifacts' lists and images are the core's own routes (kb_recording_media.go): they stay.
@@ -47,9 +44,9 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 				path != "/api/v1/assistant/health/tell" && path != "/api/v1/assistant/health/workouts"
 		})
 	}
-	if !s.moduleRuntime.Current().Kernel().Loaded("weekly-review") { // the weekly review's routes are its module's (internal/modules/weekly-review)
+	if !s.moduleRuntime.Current().Kernel().Loaded("weekly-review") {
 		want = slices.DeleteFunc(want, func(r string) bool {
-			return strings.Contains(r, " /api/v1/weekly-review")
+			return strings.Contains(r, " /api/v1/weekly-review") && r != assistantwire.WeeklyReviewsRoute && r != assistantwire.WeeklyReviewRoute
 		})
 	}
 	if !s.moduleRuntime.Current().Kernel().Loaded("personal-todos") {

@@ -22,8 +22,7 @@ type stubTodoPort struct {
 func (p stubTodoPort) Personal() modapi.PersonalTodoPort { return p.personal }
 
 type spyPersonalPort struct {
-	calls        atomic.Int64
-	reminderRuns atomic.Int64
+	calls atomic.Int64
 }
 
 func (p *spyPersonalPort) List(context.Context) ([]modapi.PersonalTodo, error) {
@@ -89,11 +88,6 @@ func (p *spyPersonalPort) ImportReminders(context.Context, []modapi.ImportedRemi
 func (p *spyPersonalPort) Location(context.Context) *time.Location {
 	p.calls.Add(1)
 	return time.UTC
-}
-
-func (p *spyPersonalPort) RunReminders(context.Context) error {
-	p.reminderRuns.Add(1)
-	return nil
 }
 
 func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
@@ -254,7 +248,7 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 	})
 }
 
-func TestNilPersonalPortSkipsReminderJobAndServesUnavailable(t *testing.T) {
+func TestNilPersonalPortServesUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		todos modapi.TodoPort
@@ -266,9 +260,6 @@ func TestNilPersonalPortSkipsReminderJobAndServesUnavailable(t *testing.T) {
 			h := &manifestHost{mux: http.NewServeMux(), todos: tc.todos}
 			if err := (Module{}).Register(h); err != nil {
 				t.Fatalf("Register: %v", err)
-			}
-			if len(h.jobs) != 0 {
-				t.Fatalf("jobs=%v, want none when personal port is nil", h.jobs)
 			}
 			// Rejected role header still returns 403 before 503.
 			badReq := httptest.NewRequest(http.MethodGet, modapi.PersonalTodosPath+"/items", nil)

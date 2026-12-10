@@ -9,7 +9,9 @@ import SwiftUI
 struct WeeklyReviewModule: PersonaModule {
     typealias Host = PersonaHostApp
 
-    let descriptor = ModuleDescriptor(id: "weekly-review", hubGated: true, slots: [.settings, .launchHooks, .deepLinks, .capabilities])
+    let descriptor = ModuleDescriptor(id: "weekly-review", hubGated: true, slots: [.settings, .launchHooks, .deepLinks, .capabilities], keepsHistory: true)
+
+    static var isActive: Bool { Modules.registry.isActive("weekly-review") }
 
     /// Built into every build that compiles the module (apple/modules.yml).
     var isAvailable: Bool { true }

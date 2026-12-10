@@ -62,7 +62,6 @@ type Host interface {
 	// BriefSent is Service.briefSent (1 uses).
 	BriefSent(run ScheduleRun)
 	// BriefingOn is Service.briefingOn (4 uses).
-	BriefingOn() bool
 	// CleanOrphanPageRoutines is Service.cleanOrphanPageRoutines (1 uses).
 	CleanOrphanPageRoutines(ctx context.Context)
 	// ClearConversationOriginDevice is Service.clearConversationOriginDevice (2 uses).
