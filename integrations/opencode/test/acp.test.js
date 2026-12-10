@@ -306,3 +306,57 @@ test('OpencodeAcpClient._start() rejects and preserves clean state when stop() o
   assert.deepEqual(client2.agentInfo, { version: 'new-v2' })
   await client2.stop()
 })
+
+test('sync stdin.write throw retires broken child and fails other pending calls fast', async () => {
+  const child = makeFakeChild()
+  const logs = []
+  child.stdin.on('data', (buf) => {
+    for (const line of String(buf).split('\n').filter(Boolean)) {
+      const msg = JSON.parse(line)
+      if (msg.method === 'initialize') {
+        child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } })}\n`)
+      }
+    }
+  })
+  const client = new OpencodeAcpClient({ spawn: () => child, log: (m) => logs.push(m) })
+  await client.ensureStarted()
+
+  const inFlight = client._callRaw('session/prompt', { sessionId: 's1' }, 5_000)
+  child.stdin.write = () => { throw new Error('broken pipe in write') }
+
+  await assert.rejects(client._callRaw('session/list', {}, 5_000), /broken pipe in write/)
+  await assert.rejects(inFlight, /broken pipe in write/)
+  assert.equal(client.proc, null, 'sync stdin.write throw must clear this.proc')
+  assert.ok(child.kills.includes('SIGTERM'), 'sync stdin.write throw must terminate the broken child')
+  assert.ok(logs.some((l) => l.includes('broken pipe in write')))
+  await client.stop()
+})
+
+test('stdout and stderr error events do not crash and stdout error retires the child', async () => {
+  const child = makeFakeChild()
+  const logs = []
+  child.stdin.on('data', (buf) => {
+    for (const line of String(buf).split('\n').filter(Boolean)) {
+      const msg = JSON.parse(line)
+      if (msg.method === 'initialize') {
+        child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } })}\n`)
+      }
+    }
+  })
+  const client = new OpencodeAcpClient({ spawn: () => child, log: (m) => logs.push(m) })
+  await client.ensureStarted()
+
+  // stderr error logs without crashing or killing a healthy child.
+  assert.doesNotThrow(() => child.stderr.emit('error', new Error('stderr reset')))
+  assert.equal(client.proc, child)
+  assert.ok(logs.some((l) => l.includes('stderr reset')))
+
+  // stdout error fails pending calls, clears proc, and terminates the child without crashing.
+  const inFlight = client._callRaw('session/prompt', { sessionId: 's1' }, 5_000)
+  assert.doesNotThrow(() => child.stdout.emit('error', new Error('stdout reset')))
+  await assert.rejects(inFlight, /stdout reset/)
+  assert.equal(client.proc, null)
+  assert.ok(child.kills.includes('SIGTERM'))
+  await client.stop()
+})
+
