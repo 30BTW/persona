@@ -204,7 +204,8 @@ func modelRunAgentSupported(agent string) bool {
 
 // modelRunSourceSupported reports whether a launcher with the given source, agent, and built-in companion provenance
 // can answer API-kind background purposes via model.run. Shell/PATH/built-in/Persona CLIs are permitted for supported
-// agents; among runtime-backed launchers, only the verified built-in Antigravity companion is permitted.
+// agents; among runtime-backed launchers, only an Antigravity companion the node verified to run on its own agy is
+// permitted: the built-in one, or an external one on the node's own agy sign-in (proto.Launcher.ModelRun, #28936).
 func modelRunSourceSupported(source, agent string, builtinCompanion bool) bool {
 	if !modelRunAgentSupported(agent) {
 		return false

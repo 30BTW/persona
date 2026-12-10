@@ -67,6 +67,10 @@ type runtimeHello struct {
 	CompanionSource  string `json:"companion_source,omitempty"`
 	CompanionHash    string `json:"companion_hash,omitempty"`
 	CompanionVersion string `json:"companion_version,omitempty"`
+	// DataDir is the CLI data directory the runtime runs its agent with (the agy companion's agy directory): with it
+	// the node can tell an external agy companion on its own agy account from one on another (localAgyAccount).
+	// Empty from older runtimes and from ones that run no local CLI.
+	DataDir string `json:"data_dir,omitempty"`
 	// Launcher, when set, is offered in the new-session form; session.start with it goes to this runtime.
 	Launcher string `json:"launcher,omitempty"`
 	// LauncherModel is what the form shows next to the launcher (e.g. the runtime's default model).
@@ -238,6 +242,9 @@ type runtimeConn struct {
 	// builtinAgy is true only when RuntimeHost.registerRuntime verified this connection matches the built-in
 	// Antigravity companion instance it spawned (agybridge.go).
 	builtinAgy bool
+	// localAgy is true only when RuntimeHost.registerRuntime verified this external agy companion is, for model.run,
+	// the node's own local agy sign-in (localAgyAccount): model.run may answer for its launcher with the node's agy.
+	localAgy bool
 	// updateOnly is true when an outdated external agy companion advertising a self-updatable agy package
 	// completed an update-only runtime.hello without registering as the active runtime: it may fetch
 	// updatePackage via runtime.package to converge while events are ignored and other RPCs are refused.
@@ -249,6 +256,7 @@ type runtimeConn struct {
 	// (mcpAssistantOf). hostPIDs optionally records verified sibling desktop host PIDs (runtime.host_pids).
 	pid         int
 	procID      osproc.ProcIdentity
+	sameUser    bool // the process at the other end of the runtime socket runs as this node's user
 	hostPIDs    []int
 	hostProcIDs map[int]osproc.ProcIdentity
 	// superseded is true once a newer runtime.hello of the same runtime replaced this connection as stale (guarded by

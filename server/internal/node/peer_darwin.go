@@ -40,3 +40,6 @@ func terminalOutputPeerOwner(c net.Conn) bool {
 	err = raw.Control(func(fd uintptr) { cred, credErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED) })
 	return err == nil && credErr == nil && cred != nil && cred.Uid == uint32(os.Geteuid())
 }
+
+// peerSameUser: the process at the other end of a unix socket connection runs as this process's user.
+func peerSameUser(c net.Conn) bool { return terminalOutputPeerOwner(c) }

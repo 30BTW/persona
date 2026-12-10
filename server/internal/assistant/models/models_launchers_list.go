@@ -249,8 +249,10 @@ func (c *Component) launcherViewsFrom(ctx context.Context, zshrc []ZshrcLauncher
 				v.builtinCompanion = true
 			}
 			agent := viewAgent(LauncherView{Name: l.Name, Agent: l.Agent})
-			// agy on remote agents runs only in a terminal pane; the node refuses model requests through it.
-			if modelRunSourceSupported(l.Source, agent, l.BuiltinCompanion) && !l.RemoteAgent && !slices.Contains(v.ModelRunMachines, m.MachineID) {
+			// agy on remote agents runs only in a terminal pane; the node refuses model requests through it. ModelRun: the
+			// node answers model.run for this runtime launcher with its own CLI, an external agy companion on its own agy
+			// sign-in too (#28936).
+			if modelRunSourceSupported(l.Source, agent, l.BuiltinCompanion || l.ModelRun) && !l.RemoteAgent && !slices.Contains(v.ModelRunMachines, m.MachineID) {
 				v.ModelRunMachines = append(v.ModelRunMachines, m.MachineID)
 			}
 			if l.Assistant && !slices.Contains(v.assistantMachines, m.MachineID) {

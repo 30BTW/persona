@@ -69,6 +69,7 @@ type ModelProvider struct {
 	Status       string              `json:"status,omitempty"`
 	// Internal provenance for model.run, assistant, and inbox compatibility checks (never serialized).
 	builtinCompanion         bool
+	modelRun                 bool // the node answers model.run for this runtime launcher (proto.Launcher.ModelRun)
 	companionMachines        []string
 	modelRunMachines         []string
 	assistantMachines        []string

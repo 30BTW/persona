@@ -646,9 +646,11 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	peer.TrackReplies = true
 	peer.Cancels = map[string]bool{"session.start": true, "session.items": true, "session.item": true, "session.image": true}
 	pid := 0
+	sameUser := false
 	var procID osproc.ProcIdentity
 	if nc, ok := c.(net.Conn); ok {
 		pid, _ = peerPID(nc) // 0 for a pipe, or where the system does not tell
+		sameUser = peerSameUser(nc)
 	}
 	// This node or an ancestor of it is a relay, not the runtime's own process: the manager's egress proxy leads an
 	// extension's sandbox here (extmgr/extension_sandbox.go), and the manager may run this node, so everything the node
@@ -665,6 +667,7 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	h.daemon = daemon
 	h.pid = pid
 	h.procID = procID
+	h.sameUser = sameUser
 	h.mu.Unlock()
 	peer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		return rh.request(ctx, h, method, params)
@@ -864,8 +867,10 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	if yieldedOpencode != nil && !slices.Contains(stale, yieldedOpencode) {
 		stale = append(stale, yieldedOpencode)
 	}
+	localAgy := !isBuiltinAgy && rh.localAgyAccount(h, hello)
 	h.mu.Lock()
 	h.builtinAgy = isBuiltinAgy
+	h.localAgy = localAgy
 	h.updateOnly = false
 	h.updatePackage = ""
 	h.updateRuntime = ""

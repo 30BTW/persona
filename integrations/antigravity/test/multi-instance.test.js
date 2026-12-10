@@ -42,6 +42,19 @@ test('createAgyRuntime validates custom runtime, launcher, prefix, and assistant
   assert.throws(() => createAgyRuntime({ runtime: 'agy-wrap', assistantFor: '1bad' }), /Unsupported Antigravity assistant-for launcher/)
 })
 
+test('hello names the agy directory the companion runs agy with: the environment, else ~/.gemini/antigravity-cli', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-data-dir-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const [env, want] of [[{}, join(home, '.gemini', 'antigravity-cli')], [{ ANTIGRAVITY_CLI_CONFIG_DIR: join(home, 'env-agy') }, join(home, 'env-agy')]]) {
+    const node = await startFakeNode(t)
+    const runtime = createAgyRuntime({ home, env, agyBin: join(home, 'none'), socketPath: node.path, log: () => {} })
+    runtime.start()
+    await node.ready
+    await runtime.stop()
+    assert.equal(node.hello.data_dir, want)
+  }
+})
+
 test('custom runtime instance scopes hello, launcher, session prefix, history, and ANTIGRAVITY_CLI_CONFIG_DIR', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'agy-multi-'))
   const agyDir = join(home, 'custom-agy-dir')
@@ -81,6 +94,7 @@ test('custom runtime instance scopes hello, launcher, session prefix, history, a
   assert.equal(node.hello.companion_source, 'external')
   assert.equal(node.hello.companion_hash, 'test-hash')
   assert.equal(node.hello.companion_version, '0.2.0')
+  assert.equal(node.hello.data_dir, agyDir, 'the agy directory it runs agy with, so the node can tell its account')
   assert.equal(node.hello.name, 'Antigravity Wrapped')
   assert.equal(node.hello.agent, 'agy')
   assert.equal(node.hello.launcher, 'agy-corp')
@@ -157,6 +171,7 @@ async function testCompanionFlags(t, flags, source) {
   assert.equal(node.hello.companion_source, source)
   assert.match(node.hello.companion_hash, /^[a-f0-9]{64}$/)
   assert.equal(node.hello.companion_version, '0.1.0')
+  assert.equal(node.hello.data_dir, agyDir, '--agy-dir is the agy directory hello names')
   assert.equal(node.hello.runtime, 'agy-alt')
   assert.equal(node.hello.name, 'Alt Agy')
   assert.equal(node.hello.agent, 'agy')

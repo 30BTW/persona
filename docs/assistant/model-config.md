@@ -207,6 +207,15 @@ only the prompt and the answer travel.
   its own address and key, as before; direct API connections are unchanged. Other CLIs/runtimes without a verified
   zero-tool contract (such as `omp` or external runtimes) are not offered. A launcher deleted since it was picked fails
   with "can't call this provider", never a run.
+- **An external Antigravity companion on the node's own sign-in** (#28936): the node yields to an external `agy`
+  companion (`docs/integrations/runtimes.md`, "Antigravity CLI"), and its `agy` launcher is then offered here too when the
+  node verified, as the companion said hello, that the run would be the same account: the companion's own process
+  connected on the node's `runtime.sock` (not a daemon's link, a named pipe or a relay) as the node's user, it is the
+  default `agy` runtime (not a custom runtime id nor a remote-agent instance) on the node's own companion package, and
+  the agy directory its hello names (`data_dir`) is the node's. The node then lists the launcher with `model_run: true`
+  and answers `model.run` with its own `agy`, as for the built-in companion; nothing runs through the companion. Without
+  any one of these the launcher stays refused, so a companion on another agy directory never runs on the node's
+  sign-in (#12120). Code: `localAgyAccount` in `server/internal/node/agybridge.go`.
 - **Which computer**: the main chat's (Settings › Assistant), which the purpose's `machine_id` in
   `GET /api/v1/model-config` names. With none set, the purpose says so.
 - **What is sent**: the manager resolves the purpose as always, then sends one `model.run` call to that computer's node

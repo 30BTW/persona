@@ -72,6 +72,11 @@ type Launcher struct {
 	// BuiltinCompanion: this runtime launcher is backed by the node's own built-in Antigravity companion (wrapping the
 	// local `agy` CLI), not an external runtime. Set only by the node when the verified built-in companion registers.
 	BuiltinCompanion bool `json:"builtin_companion,omitempty"`
+	// ModelRun: an API purpose's model.run may run on this runtime launcher: the node answers it with its own local
+	// CLI (docs/assistant/model-config.md "Running API purposes on a launcher"). Set only by the node, for the built-in
+	// Antigravity companion's launcher and for an external Antigravity companion's that is the node's own local agy
+	// sign-in (#28936). Older nodes leave it out: BuiltinCompanion alone then says it.
+	ModelRun bool `json:"model_run,omitempty"`
 	// RemoteAgent: an Antigravity CLI launcher whose conversations run on remote agents (`agy --remote-agent`): the
 	// node's built-in agy-remote-cli row, or a wrapper or alias that passes the flag (docs/integrations/launchers.md
 	// "Work agents: pi, the Cursor CLI, the Antigravity CLI"). It starts only in a terminal pane: never on a companion,

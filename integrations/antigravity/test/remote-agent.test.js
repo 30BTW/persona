@@ -163,6 +163,7 @@ test('a remote-agent instance declares remote_agent and drops the local-only cap
   assert.equal(node.hello.agent, 'agy')
   assert.equal(node.hello.caps.assistant, true)
   assert.equal(node.hello.caps.remote_agent, true)
+  assert.equal(node.hello.data_dir, undefined, 'a remote agent runs on no local agy directory')
   assert.equal(node.hello.caps.assistant_environment, undefined, 'a remote agent has no local environment')
   assert.equal(node.hello.caps.inbox_policy, undefined, 'Inbox isolation is local-only')
   assert.equal(node.hello.caps.guest_isolation, undefined, 'guest isolation is local-only')
@@ -187,6 +188,7 @@ test('the local agy instance keeps its local capabilities and never declares rem
   runtime.start()
   await node.ready
   assert.equal(node.hello.runtime, 'agy')
+  assert.equal(node.hello.data_dir, join(home, 'agy'))
   assert.equal(node.hello.caps.remote_agent, undefined)
   assert.equal(node.hello.caps.assistant_environment, true)
   assert.equal(node.hello.caps.inbox_policy, true)

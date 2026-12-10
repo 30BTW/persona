@@ -22,6 +22,9 @@ func terminalOutputPeerOwner(c net.Conn) bool {
 	return err == nil && cred.Uid == uint32(os.Geteuid())
 }
 
+// peerSameUser: the process at the other end of a unix socket connection runs as this process's user.
+func peerSameUser(c net.Conn) bool { return terminalOutputPeerOwner(c) }
+
 func peerUcred(c net.Conn) (*unix.Ucred, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

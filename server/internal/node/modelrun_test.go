@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
 func runModel(t *testing.T, p proto.ModelRunParams) (any, error) {
@@ -813,6 +814,100 @@ printf '\n'
 		}
 		if _, err := os.Stat(ranFile); !os.IsNotExist(err) {
 			t.Fatal("other runtime agy launcher unexpectedly invoked local findAgyExecutable()")
+		}
+	})
+
+	// 4. An external agy companion that is the node's own agy sign-in (#28936): this computer's user on the node's own
+	// socket, the default agy runtime on the node's companion package, naming the node's agy directory. model.run runs
+	// the node's own agy for it, as for the built-in companion; with any one of these missing it stays refused.
+	t.Run("external agy companion on the node's own agy sign-in", func(t *testing.T) {
+		pkgs := t.TempDir()
+		writeAgy(t, filepath.Join(pkgs, agyPackage, "antigravity", "package.json"), `{"type":"module","version":"0.2.0"}`)
+		t.Setenv(runtimepkg.OverrideEnv, pkgs)
+		t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+		pkg, err := runtimepkg.Load(agyPackage)
+		if err != nil || pkg == nil {
+			t.Fatalf("load companion package: %v", err)
+		}
+		agyDir := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(agyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		linkedHome := filepath.Join(t.TempDir(), "home")
+		if err := os.Symlink(home, linkedHome); err != nil {
+			t.Fatal(err)
+		}
+		lineageWas := nodeLineage
+		t.Cleanup(func() { nodeLineage = lineageWas })
+		for _, tc := range []struct {
+			name     string
+			edit     func(map[string]any)
+			relayed  bool // the peer is a relay in the node's own lineage, so not the runtime's process
+			inHome   bool // run from home, where a relative agy directory would name the node's
+			admitted bool
+		}{
+			{name: "the node's agy directory", admitted: true},
+			{name: "the node's agy directory through a symlinked home", edit: func(h map[string]any) {
+				h["data_dir"] = filepath.Join(linkedHome, ".gemini", "antigravity-cli")
+			}, admitted: true},
+			{name: "another agy directory", edit: func(h map[string]any) { h["data_dir"] = filepath.Join(home, "other-agy") }},
+			{name: "no agy directory (an older companion)", edit: func(h map[string]any) { delete(h, "data_dir") }},
+			{name: "a relative agy directory", edit: func(h map[string]any) { h["data_dir"] = ".gemini/antigravity-cli" }, inHome: true},
+			{name: "another companion package", edit: func(h map[string]any) { h["companion_hash"] = "old" }},
+			{name: "no companion package", edit: func(h map[string]any) { delete(h, "companion_hash") }},
+			{name: "a custom runtime id", edit: func(h map[string]any) { h["runtime"] = "agy-alt" }},
+			{name: "a remote-agent instance", edit: func(h map[string]any) {
+				h["caps"] = map[string]any{"start": true, "send": true, "assistant": true, "remote_agent": true}
+			}},
+			{name: "a relayed connection", relayed: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_ = os.Remove(ranFile)
+				if tc.inHome {
+					t.Chdir(home)
+				}
+				if tc.relayed {
+					nodeLineage = lineageWas
+				} else {
+					nodeLineage = func() []int { return nil } // this test's process is the runtime's
+				}
+				withShellLaunchers(t)
+				launcherCache.Lock()
+				launcherCache.list = []proto.Launcher{{Name: "agy", Source: "zshrc", Agent: "agy", RuntimeFallback: true}}
+				launcherCache.Unlock()
+				n, _ := runtimeNode(t)
+				n.home = home
+				hello := map[string]any{
+					"runtime": "agy", "agent": "agy", "instance": "external-agy", "launcher": "agy",
+					"companion_source": "external", "companion_hash": pkg.Hash, "data_dir": agyDir,
+					"caps": map[string]any{"start": true},
+				}
+				if tc.edit != nil {
+					tc.edit(hello)
+				}
+				dialRuntime(t, n, hello)
+				ls := n.runtimes.launchers()
+				if len(ls) != 1 || ls[0].Name != "agy" || ls[0].BuiltinCompanion || ls[0].ModelRun != tc.admitted {
+					t.Fatalf("want ModelRun=%v and BuiltinCompanion=false, got %+v", tc.admitted, ls)
+				}
+				got, err := runModelWithNode(t, n, proto.ModelRunParams{Launcher: "agy", Prompt: "ping"})
+				_, statErr := os.Stat(ranFile)
+				if tc.admitted {
+					if a, ok := got.(proto.ModelRunAnswer); err != nil || !ok || a.Text != "builtin-agy-ok" {
+						t.Fatalf("model.run on the node's own agy: %#v %v", got, err)
+					}
+					if statErr != nil {
+						t.Fatal("model.run did not run the node's own agy")
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "can't answer these requests") {
+					t.Fatalf("want the runtime refusal, got %#v %v", got, err)
+				}
+				if !os.IsNotExist(statErr) {
+					t.Fatal("a refused runtime still ran the node's agy")
+				}
+			})
 		}
 	})
 }

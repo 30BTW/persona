@@ -98,10 +98,12 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	rt := n.runtimeOf(p.Launcher)
 	builtinAgyBacked := false
 	// Permit runtime-backed execution only for the verified built-in Antigravity companion (which wraps the local `agy`
-	// CLI directly). Refuse all other non-managed runtimes (external agy runtimes, Paseo, DSH, etc.) so model.run
-	// never silently executes on a different local account or unsupported runtime backend.
+	// CLI directly) and an external one verified to be the node's own local agy sign-in (localAgyAccount, #28936):
+	// either way the run is the node's own agy. Refuse all other non-managed runtimes (external agy runtimes on
+	// another account, Paseo, DSH, etc.) so model.run never silently executes on a different local account or
+	// unsupported runtime backend.
 	if rt != nil && !managed {
-		if agent != agyAgent || !n.isBuiltinAgyRuntime(rt) {
+		if agent != agyAgent || !n.isBuiltinAgyRuntime(rt) && !rt.localAgyRuntime() {
 			return nil, fmt.Errorf("model.run: %s runs on runtime %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, rt.label())
 		}
 		builtinAgyBacked = true
@@ -150,6 +152,17 @@ func (n *Node) isBuiltinAgyRuntime(h *runtimeConn) bool {
 		}
 	}
 	return true
+}
+
+// localAgyRuntime: h is a ready external agy companion verified to be the node's own local agy sign-in when it said
+// hello (RuntimeHost.localAgyAccount).
+func (h *runtimeConn) localAgyRuntime() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ready && h.localAgy
 }
 
 func (n *Node) builtinAgyExecutable() string {

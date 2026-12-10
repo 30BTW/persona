@@ -762,6 +762,34 @@ func builtinAgyPackageHash() string {
 	return pkg.Hash
 }
 
+// localAgyAccount reports whether an external agy companion that said hello is, for model.run, the node's own local
+// agy sign-in (#28936). model.run runs the node's own agy CLI over the node's agy directory and nothing through the
+// runtime, so it may answer for that runtime's launcher only when the launcher is that same account on this computer
+// (#12120: a runtime on another account or backend never runs on the local sign-in). All of these hold: the runtime's
+// own process connected on this node's socket (not a daemon's link, a pipe or a relay, whose peer is not the runtime)
+// as the node's user; it is the default agy runtime, not a custom runtime id (another agy directory or wrapper,
+// docs/integrations/runtimes.md "Antigravity CLI") nor a remote-agent instance; it runs this node's own companion
+// package; and the agy directory it declares (data_dir) is the node's.
+func (rh *RuntimeHost) localAgyAccount(h *runtimeConn, hello runtimeHello) bool {
+	if hello.Runtime != agyRuntimeID || hello.Caps.RemoteAgent || !filepath.IsAbs(hello.DataDir) {
+		return false
+	}
+	h.mu.Lock()
+	local := h.daemon == "" && h.pid > 0 && h.sameUser
+	h.mu.Unlock()
+	if !local {
+		return false
+	}
+	if hash := builtinAgyPackageHash(); hash == "" || hello.CompanionHash != hash {
+		return false
+	}
+	home := userHome()
+	if n := rh.current(); n != nil && n.home != "" {
+		home = n.home
+	}
+	return sameDir(hello.DataDir, agyDataRootIn(home))
+}
+
 // isOutdatedExternalAgy reports whether hello is an external agy companion whose companion_hash differs from the
 // node's built-in package (a missing hash identifies a legacy external companion).
 func isOutdatedExternalAgy(hello runtimeHello, builtinHash string) bool {

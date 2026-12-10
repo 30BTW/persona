@@ -271,6 +271,8 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 		"server": {
 			{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: true},
 			{Name: "ext-agy", Source: "agy", Agent: "agy", BuiltinCompanion: false},
+			// An external companion the node verified to be its own agy sign-in (#28936).
+			{Name: "local-agy", Source: "agy", Agent: "agy", ModelRun: true},
 			{Name: "paseo-agy", Source: "paseo", Agent: "agy"},
 			{Name: "paseo-codex", Source: "paseo", Agent: "codex"},
 			{Name: "codex", Source: "zshrc", Agent: "codex"},
@@ -287,7 +289,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 	})
 
 	p := purposeOf(t, s, "kb")
-	for _, want := range []string{"launcher.agy", "launcher.codex"} {
+	for _, want := range []string{"launcher.agy", "launcher.local-agy", "launcher.codex"} {
 		if !slices.Contains(p.ProviderIDs, want) {
 			t.Fatalf("expected %s in provider_ids, got %v", want, p.ProviderIDs)
 		}
@@ -311,6 +313,14 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 	if r := modelRequest(s, http.MethodPatch, "kb", fmt.Sprintf(`{"revision":%d,"provider":"launcher.agy"}`, p.Revision)); r.Code != http.StatusOK {
 		t.Fatalf("PATCH built-in agy companion: %d %s", r.Code, r.Body.String())
 	}
+	// So is an external companion the node reports model_run for: the node runs its own agy for it.
+	if c, err := s.models().ApiConfig(ctx, ModelBinding{Provider: "launcher.local-agy"}); err != nil || c.RunLauncher != "local-agy" || c.ViaMachine != "server" {
+		t.Fatalf("apiConfig for model_run agy companion: %+v %v", c, err)
+	}
+	p = purposeOf(t, s, "kb")
+	if r := modelRequest(s, http.MethodPatch, "kb", fmt.Sprintf(`{"revision":%d,"provider":"launcher.local-agy"}`, p.Revision)); r.Code != http.StatusOK {
+		t.Fatalf("PATCH model_run agy companion: %d %s", r.Code, r.Body.String())
+	}
 
 	// modelLauncherCompatible also rejects external agy and runtime-backed codex for API purposes while admitting
 	// built-in companion agy and shell codex.
@@ -326,6 +336,7 @@ func TestAPIPurposeRuntimeProvenanceFiltering(t *testing.T) {
 	}{
 		{"builtin agy companion", ConfiguredLauncher{Launcher: proto.Launcher{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: true}}, true},
 		{"external agy runtime", ConfiguredLauncher{Launcher: proto.Launcher{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: false}}, false},
+		{"external agy runtime on the node's agy sign-in", ConfiguredLauncher{Launcher: proto.Launcher{Name: "agy", Source: "agy", Agent: "agy", ModelRun: true}}, true},
 		{"paseo agy runtime", ConfiguredLauncher{Launcher: proto.Launcher{Name: "paseo-agy", Source: "paseo", Agent: "agy"}}, false},
 		{"paseo codex runtime", ConfiguredLauncher{Launcher: proto.Launcher{Name: "paseo-codex", Source: "paseo", Agent: "codex"}}, false},
 		{"zshrc codex launcher", ConfiguredLauncher{Launcher: proto.Launcher{Name: "codex", Source: "zshrc", Agent: "codex"}}, true},
