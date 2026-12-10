@@ -105,8 +105,10 @@ struct NotificationSettingsView: View {
                 .disabled(prefs == nil)
                 SettingsSwitchRow(title: String(localized: "Show Details on Lock Screen"),
                                   detail: String(localized: "When off, the Lock Screen shows only counts and “A permission is waiting”, not agent names or content"),
-                                  symbol: Theme.Icon.view, tint: Theme.Hue.gray, iconColor: .secondary, isOn: binding(\.lockDetails))
+                                  symbol: Theme.Icon.view, tint: Theme.Hue.gray, iconColor: .secondary,
+                                  accessibilityID: "notify.lock-details", isOn: binding(\.lockDetails))
                 .disabled(prefs?.liveActivity != true)
+                LockScreenDetailsSettingsPreview(showDetails: prefs?.liveActivity == true ? prefs?.lockDetails : nil)
                 NavigationLink {
                     IslandSettingsView(island: binding(\.island))
                 } label: {

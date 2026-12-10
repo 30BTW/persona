@@ -6042,6 +6042,29 @@
       },
       "extractionState": "manual"
     },
+    "%@, %@ [Agent Icon Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，%@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@、%@"
+          }
+        }
+      }
+    },
     "%@, %@, %@": {
       "extractionState": "manual",
       "localizations": {
@@ -17850,6 +17873,29 @@
         }
       }
     },
+    "1 Action Needs You [Lock Screen Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 action needs you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 1 项操作待确认"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認が必要な操作が1件"
+          }
+        }
+      }
+    },
     "1 Hour": {
       "localizations": {
         "en": {
@@ -20049,6 +20095,29 @@
       },
       "extractionState": "manual"
     },
+    "A permission is waiting. [Lock Screen Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A permission is waiting."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一项权限待确认。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可の確認待ちです。"
+          }
+        }
+      }
+    },
     "A permission prompt is open on that Mac. Follow the steps below to allow it.": {
       "localizations": {
         "en": {
@@ -22009,6 +22078,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "所有 Agent 都已停止"
+          }
+        }
+      }
+    },
+    "Allow sharing the draft? [Lock Screen Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow sharing the draft?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许分享草稿吗？"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きの共有を許可しますか？"
           }
         }
       }
@@ -35313,6 +35405,29 @@
       },
       "extractionState": "manual"
     },
+    "Approve a Batch by Replying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve a Batch by Replying"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复指定短语即可批量批准"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信でまとめて承認"
+          }
+        }
+      }
+    },
     "Approve a Batch with an Exact Reply": {
       "extractionState": "manual",
       "localizations": {
@@ -41225,6 +41340,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Badge Off [Agent Icon Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Badge off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无角标"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バッジなし"
+          }
+        }
+      }
+    },
+    "Badge On [Agent Icon Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Badge on"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有角标"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バッジあり"
+          }
+        }
+      }
     },
     "Balanced": {
       "localizations": {
@@ -92334,6 +92495,29 @@
         }
       }
     },
+    "Enter one phrase per line. Your whole reply must match a phrase. Leave the list empty to use the approval buttons only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter one phrase per line. Your whole reply must match a phrase. Leave the list empty to use the approval buttons only."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行写一条短语，回复正文必须与一整条短语匹配。留空后，只能使用卡片上的审批按钮。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行に1つのフレーズを入力します。返信全体がいずれかのフレーズと一致する必要があります。空欄にすると、カードの承認ボタンだけを使えます。"
+          }
+        }
+      }
+    },
     "Enter password (not saved)": {
       "localizations": {
         "en": {
@@ -96598,6 +96782,75 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Fold Background Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fold Background Updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折叠后台进展"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンドの進捗を折りたたむ"
+          }
+        }
+      }
+    },
+    "Fold Routine Replies from Other Chats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fold Routine Replies from Other Chats"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折叠其他对话的常规回复"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの会話からの通常の返信を折りたたむ"
+          }
+        }
+      }
+    },
+    "Fold routine replies from other chats into one line in the main chat and skip their completion notifications. Questions and replies marked for you stay visible. Turn this off to use your usual display and notification settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fold routine replies from other chats into one line in the main chat and skip their completion notifications. Questions and replies marked for you stay visible. Turn this off to use your usual display and notification settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把其他对话的常规回复在主对话中折成一行，并跳过完成通知。提问和标记给你的回复照常显示。关闭后，按平时的设置展示回复和发送通知。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの会話からの通常の返信はメイン会話で1行にまとめ、完了通知を省きます。質問やあなた宛ての返信はそのまま表示します。オフにすると、通常の表示と通知の設定に戻ります。"
+          }
+        }
+      }
     },
     "From [Held Message]": {
       "comment": "A message Claude Code held on the computer, as its own card (the web's chat-heldmessage): before the sender's name",
@@ -112104,6 +112357,29 @@
       },
       "extractionState": "manual"
     },
+    "In the main chat and chats that follow tasks, fold updates from other chats, scheduled tasks, and follow-ups into one expandable line. Updates that need your attention stay open. Turn this off to show background updates in full.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the main chat and chats that follow tasks, fold updates from other chats, scheduled tasks, and follow-ups into one expandable line. Updates that need your attention stay open. Turn this off to show background updates in full."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在主对话和跟进任务的对话里，把其他对话、定时任务和跟进发来的进展折成一行，点开可看详情。需要你关注的内容照常展开。关闭后，后台进展会完整显示。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メイン会話とタスクをフォローする会話では、ほかの会話や定期タスク、フォローアップの進捗を開閉できる1行にまとめます。確認が必要な内容はそのまま表示します。オフにすると、進捗をすべて表示します。"
+          }
+        }
+      }
+    },
     "In the window that just opened on this Mac, choose Open System Settings, then turn on Persona Input (Privacy & Security › Accessibility). Until then, scrolling still works.": {
       "extractionState": "manual",
       "localizations": {
@@ -118659,6 +118935,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "继续录"
+          }
+        }
+      }
+    },
+    "Keep Unanswered Approval Cards": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Unanswered Approval Cards"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留未处理的审批卡片"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未回答の承認カードを残す"
           }
         }
       }
@@ -132803,6 +133102,29 @@
       },
       "extractionState": "manual"
     },
+    "Message [Settings Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写消息"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージ"
+          }
+        }
+      }
+    },
     "Message [Task Views 7e7db6]": {
       "localizations": {
         "en": {
@@ -136278,6 +136600,29 @@
         }
       }
     },
+    "Preview of %@ [Settings Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview of %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@预览"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のプレビュー"
+          }
+        }
+      }
+    },
     "Primary setup": {
       "localizations": {
         "en": {
@@ -136524,6 +136869,29 @@
         }
       }
     },
+    "Release Notes [Lock Screen Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布说明"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リリースノート"
+          }
+        }
+      }
+    },
     "Remove File [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -136589,6 +136957,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "更换"
+          }
+        }
+      }
+    },
+    "Replay Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replay Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重播预览"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを再生"
           }
         }
       }
@@ -136725,6 +137116,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "按标题搜索任务"
+          }
+        }
+      }
+    },
+    "See you [Reply Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一会儿"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "また"
           }
         }
       }
@@ -136955,6 +137369,29 @@
         }
       }
     },
+    "Supported cards stay until you answer, even after a timeout or restart. Turn this off to let cards expire as usual. This setting works whether reply approval is on or off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supported cards stay until you answer, even after a timeout or restart. Turn this off to let cards expire as usual. This setting works whether reply approval is on or off."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，支持保留的卡片即使超时或重启也会等你处理。关闭后，卡片按原定时间失效。这个开关独立生效。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、対応するカードは時間切れや再起動の後も回答するまで残ります。オフにすると通常どおり期限切れになります。返信での承認がオフでも使えます。"
+          }
+        }
+      }
+    },
     "System roles": {
       "localizations": {
         "en": {
@@ -137040,6 +137477,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务仍在暂停"
+          }
+        }
+      }
+    },
+    "The meeting starts at three. [Settings Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting starts at three."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会议三点开始。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会議は3時に始まります。"
           }
         }
       }
@@ -137272,6 +137732,29 @@
         }
       }
     },
+    "Turn on Fold Background Updates to fold routine replies and skip their completion notifications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Fold Background Updates to fold routine replies and skip their completion notifications."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启「折叠后台进展」后，才能折叠常规回复并跳过完成通知。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通常の返信を折りたたんで完了通知を省くには、「バックグラウンドの進捗を折りたたむ」をオンにしてください。"
+          }
+        }
+      }
+    },
     "Turn this off anytime to switch back to the previous renderer. [Settings Labs]": {
       "localizations": {
         "en": {
@@ -137290,6 +137773,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "いつでもオフにして、従来の描画方法に戻せます。"
+          }
+        }
+      }
+    },
+    "Turn this on to approve the actions on a card by replying with one full saved phrase. With it off, use the approval buttons.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this on to approve the actions on a card by replying with one full saved phrase. With it off, use the approval buttons."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，回复任一完整的已保存短语，就能批准卡片上的操作。关闭后，请使用卡片上的审批按钮。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、保存したフレーズと完全に一致する返信で、カードの操作をまとめて承認できます。オフの場合はカードの承認ボタンを使います。"
           }
         }
       }
@@ -276701,6 +277207,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "soon. [Reply Preview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "soon."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "见。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで。"
+          }
+        }
+      }
     },
     "waiting for a scheduled wake at %@ [Still Running]": {
       "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*); the wake's time",

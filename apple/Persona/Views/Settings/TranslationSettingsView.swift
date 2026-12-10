@@ -50,6 +50,9 @@ struct TranslationSettingsView: View {
                     ForEach(ReplyTranslationMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("settings.translation.replyMode")
+                #if os(iOS)
+                TranslationDisplaySettingsPreview(mode: replyMode)
+                #endif
             } header: {
                 Text("Translating Replies")
             } footer: {

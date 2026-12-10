@@ -98,17 +98,24 @@ struct AppearanceSection: View {
                                   detail: String(localized: "Show the hosting runtime icon (Orca, herdr, Paseo, T3 Code) in the bottom corner of Agent icons"),
                                   symbol: Theme.Icon.byApp, tint: Theme.Hue.blue,
                                   accessibilityID: "settings-agent-engine-badge", isOn: $agentEngineBadge)
+                #if os(iOS)
+                AgentIconSettingsPreview(backdrop: agentBackdropBinding.wrappedValue, badge: agentEngineBadge)
+                #endif
                 if ComposerGlowPrefs.isAvailable {
                     SettingsSwitchRow(title: String(localized: "Glow While Replying"),
                                       detail: String(localized: "Light up the input box while Persona writes a reply"),
                                       symbol: Theme.Icon.composerGlow, tint: Theme.Hue.purple,
                                       accessibilityID: "settings-composer-glow", isOn: $composerGlow)
+                    #if os(iOS)
+                    ComposerGlowSettingsPreview(enabled: composerGlow)
+                    #endif
                 }
                 SettingsSwitchRow(title: String(localized: "Reply Animation"),
                                   detail: String(localized: "New replies appear word by word. Off when the system's Reduce Motion is on."),
                                   symbol: Theme.Icon.replyMotion, tint: Theme.Hue.pink,
                                   accessibilityID: "settings-reply-motion", isOn: $replyMotion)
                 #if os(iOS)
+                ReplyMotionSettingsPreview(enabled: replyMotion)
                 SettingsSwitchRow(title: String(localized: "Return Key Sends"),
                                   detail: String(localized: "Send with Return; Shift-Return starts a new line"),
                                   symbol: Theme.Icon.enter, tint: Theme.Hue.blue,
@@ -120,6 +127,7 @@ struct AppearanceSection: View {
                                       detail: String(localized: "Screenshots and screen recordings of chats show your assistant's picture and name at the top"),
                                       symbol: Theme.Icon.screenshotBanner, tint: Theme.persona,
                                       accessibilityID: "settings-screenshot-banner", isOn: $screenshotBanner)
+                    CaptureHeaderSettingsPreview(enabled: screenshotBanner)
                 }
                 #endif
             }

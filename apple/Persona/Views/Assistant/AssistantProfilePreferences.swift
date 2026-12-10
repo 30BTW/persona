@@ -42,7 +42,7 @@ struct AssistantProfilePreferences: View {
             if let folded = backgroundFolded {
                 Section {
                     Toggle(isOn: folded) {
-                        Label(Self.foldTitle, systemImage: Theme.Icon.collapseAll).lineLimit(1)
+                        Label(Self.foldTitle, systemImage: Theme.Icon.collapseAll)
                     }
                     .accessibilityIdentifier("assistant-main-background-folded")
                 } footer: {
@@ -67,9 +67,11 @@ struct AssistantProfilePreferences: View {
             if let relay = routineRelayReplies {
                 Section {
                     Toggle(isOn: relay) { Label(Self.relayTitle, systemImage: Theme.Icon.collapseAll) }
-                        .disabled(savingRelayReplies)
+                        .disabled(savingRelayReplies || !model.mainBackgroundFolded)
                         .accessibilityIdentifier("assistant-fold-routine-relays")
-                } footer: { Text(Self.relayFooter) }
+                } footer: {
+                    Text(model.mainBackgroundFolded ? Self.relayFooter : Self.relayPrerequisite)
+                }
             }
             if let recent = recentTaskChats {
                 Section {
@@ -155,16 +157,17 @@ struct AssistantProfilePreferences: View {
     private static let followUpFooter = String(localized: "Choose what happens when you send another message while Persona is still replying. Queue waits until the current reply finishes; Send immediately delivers it right away.")
     private var routineRelayReplies: Binding<Bool>? {
         guard let current = model.assistantConfig?.foldRoutineRelayReplies else { return nil }
-        return Binding(get: { current }, set: { value in
-            guard !savingRelayReplies else { return }
+        return Binding(get: { model.assistantConfig?.foldRoutineRelayReplies ?? current }, set: { value in
+            guard model.mainBackgroundFolded, !savingRelayReplies else { return }
             savingRelayReplies = true
             Task { await model.setRoutineRelayReplies(value); savingRelayReplies = false }
         })
     }
-    private static let relayTitle = String(localized: "Fold routine replies from other chats")
-    private static let relayFooter = String(localized: "When background rounds are folded, routine replies from other chats stay in an expandable row in the main chat and skip the finished notification. Questions and replies marked for you still appear.")
-    private static let foldTitle = String(localized: "Fold background rounds")
-    private static let foldFooter = String(localized: "Rounds that another conversation, a scheduled task or a follow-up started in the main chat or a leader conversation show as one line you can open. Rounds that ask or tell you something stay shown.")
+    private static let relayTitle = String(localized: "Fold Routine Replies from Other Chats")
+    private static let relayFooter = String(localized: "Fold routine replies from other chats into one line in the main chat and skip their completion notifications. Questions and replies marked for you stay visible. Turn this off to use your usual display and notification settings.")
+    private static let relayPrerequisite = String(localized: "Turn on Fold Background Updates to fold routine replies and skip their completion notifications.")
+    private static let foldTitle = String(localized: "Fold Background Updates")
+    private static let foldFooter = String(localized: "In the main chat and chats that follow tasks, fold updates from other chats, scheduled tasks, and follow-ups into one expandable line. Updates that need your attention stay open. Turn this off to show background updates in full.")
 
     /// The sidebar's Recent lists the scheduled tasks' chats too (#8324), one value for all of the user's devices; nil
     /// (no switch) from a hub without the setting. All Chats' menu has the same switch (`AutoConversationsView`).

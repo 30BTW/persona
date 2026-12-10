@@ -460,6 +460,31 @@ import PersonaWire
 
     // MARK: The setting
 
+    @Test func routineReplyPreferenceDoesNotWriteWhileBackgroundFoldingIsOff() async throws {
+        let hub = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        let path = "/api/v1/assistant"
+        let expanded = #"{"machine_id":"m","launcher":"","cwd":"/tmp","conversations":[],"main_background_folded":false,"fold_routine_relay_replies":true}"#
+        let folded = #"{"machine_id":"m","launcher":"","cwd":"/tmp","conversations":[],"main_background_folded":true,"fold_routine_relay_replies":true}"#
+        let relayOff = #"{"machine_id":"m","launcher":"","cwd":"/tmp","conversations":[],"main_background_folded":true,"fold_routine_relay_replies":false}"#
+        model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(expanded.utf8)))
+
+        await model.setRoutineRelayReplies(false)
+        #expect(hub.sent("PUT", path).isEmpty)
+        #expect(model.assistantConfig?.foldRoutineRelayReplies == true)
+
+        hub.on("PUT", path, json: folded)
+        await model.setMainBackgroundFolded(true)
+        #expect(model.assistantConfig?.foldRoutineRelayReplies == true)
+
+        hub.on("PUT", path, json: relayOff)
+        await model.setRoutineRelayReplies(false)
+        #expect(hub.sent("PUT", path).count == 2)
+        #expect(model.assistantConfig?.foldRoutineRelayReplies == false)
+    }
+
     @Test func settingDecodesOnWhenMissing() throws {
         func decode(_ json: String) throws -> APIClient.AssistantState {
             try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(json.utf8))
