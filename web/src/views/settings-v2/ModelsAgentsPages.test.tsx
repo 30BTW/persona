@@ -256,6 +256,89 @@ describe("ModelsPageV2", () => {
     expect(host.querySelector("[data-sv2-models-compaction]")).toBeNull();
   });
 
+  it("rejects wrong-assistant compaction replies and ignores late saves after manager switch in ModelsPageV2 (#28109)", async () => {
+    let putReply!: (response: Response) => void;
+    let putCount = 0;
+    let wrongAssistant = true;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/assistant") && !url.includes("/repositories")) {
+          const mgr = new Headers(init?.headers).get("X-Persona-Manager") ?? "default";
+          if (init?.method === "PUT") {
+            putCount++;
+            const patch = JSON.parse(String(init.body));
+            if (wrongAssistant) {
+              return json({ manager: "other-assistant", ...patch });
+            }
+            return new Promise<Response>((resolve) => {
+              putReply = resolve;
+            });
+          }
+          return json({
+            manager: mgr,
+            main_compact_window: mgr === "default" ? 400_000 : 600_000,
+            idle_auto_compact: true,
+            idle_auto_compact_minutes: 30,
+            idle_auto_compact_tokens: 300_000,
+            agy_idle_auto_compact: true,
+            agy_idle_auto_compact_minutes: 10,
+            agy_idle_auto_compact_tokens: 200_000,
+            idle_release_minutes: mgr === "default" ? 20 : 35,
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    const onNavigate = vi.fn();
+    await act(async () => {
+      root.render(
+        <ModelsPageV2 requested="connections" manager="default" linkedManager="default" purpose={null} onNavigate={onNavigate} />,
+      );
+    });
+    await flush();
+
+    const releaseInput = () =>
+      host.querySelector<HTMLInputElement>('[data-settings-group="idle-release"] input')!;
+    const submitBtn = () =>
+      host.querySelector<HTMLButtonElement>('[data-settings-chapter="auto-compaction"] button[type="submit"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    await act(async () => {
+      setter.call(releaseInput(), "25");
+      releaseInput().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => submitBtn().click());
+    await flush();
+
+    // 1. Wrong-assistant reply must show an error and must NOT display Saved or overwrite state.
+    const alert = host.querySelector('[data-settings-chapter="auto-compaction"] [role="alert"]')?.textContent;
+    expect(alert).toContain("selected assistant");
+    expect(releaseInput().valueAsNumber).toBe(25);
+    expect(putCount).toBe(1);
+
+    // 2. Switching linkedManager while a PUT is in flight resets draft/feedback and ignores the late reply.
+    wrongAssistant = false;
+    await act(async () => submitBtn().click());
+    await flush();
+    expect(putCount).toBe(2);
+
+    await act(async () => {
+      root.render(
+        <ModelsPageV2 requested="connections" manager="secondary" linkedManager="secondary" purpose={null} onNavigate={onNavigate} />,
+      );
+    });
+    await flush();
+    expect(releaseInput().valueAsNumber).toBe(35);
+
+    await act(async () => putReply(json({ manager: "default", idle_release_minutes: 25 })));
+    await flush();
+    expect(releaseInput().valueAsNumber).toBe(35);
+  });
+
   it("mounts cleanly in SettingsV2Shell, preserves General -> Translation jump, and updates right-rail TOC across Models sub-views", async () => {
     installMockObservers(840);
     history.replaceState(null, "", "/settings?tab=models");

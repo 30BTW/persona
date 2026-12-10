@@ -243,3 +243,39 @@ it("does not display another assistant's response as confirmation", async () => 
   expect(status()).not.toBe("Saved");
   expect(save().disabled).toBe(false);
 });
+
+it("guards against same-tick double-submit, malformed replies, and unmount while saving (#28109)", async () => {
+  let reply!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { reply = resolve; });
+  answer = () => pending;
+  await render();
+  await edit(input("release"), "25");
+
+  // Same-tick double submit (two form submit events before React flushes saving state) sends only one PUT.
+  const form = panel().querySelector<HTMLFormElement>("form")!;
+  await act(async () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(writes).toHaveLength(1);
+  await act(async () => reply(json({ ...stored, idle_release_minutes: 25 })));
+  expect(status()).toBe("Saved");
+
+  // Malformed (null) reply reports unconfirmed instead of throwing a TypeError or locking main_compact_window.
+  answer = () => json(null);
+  await edit(input("main"), "500000");
+  await click(save());
+  expect(error()).toContain("The Hub did not confirm every change");
+  expect(input("main").disabled).toBe(false);
+
+  // Unmounting while a PUT is in flight does not throw or warn on late settlement.
+  let lateReply!: (response: Response) => void;
+  const latePending = new Promise<Response>((resolve) => { lateReply = resolve; });
+  answer = () => latePending;
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  await click(save());
+  await act(async () => root.unmount());
+  await act(async () => lateReply(json({ ...stored, main_compact_window: 500_000 })));
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});

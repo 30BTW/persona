@@ -949,10 +949,13 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
 
   const saveAutoCompact = async (patch: AutoCompactProfile) => {
     const saved = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: patch });
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return saved as unknown as AutoCompactProfile;
     if (saved.manager !== manager) throw new Error(t("settings-autocompact.wrong_assistant"));
-    const fields = Object.keys(patch) as (keyof AutoCompactProfile)[];
-    const confirmed = Object.fromEntries(fields.map((field) => [field, saved[field]]));
-    setInfo((current) => current && { ...current, ...confirmed });
+    if (mountedRef.current) {
+      const fields = Object.keys(patch) as (keyof AutoCompactProfile)[];
+      const confirmed = Object.fromEntries(fields.map((field) => [field, saved[field]]));
+      setInfo((current) => current && { ...current, ...confirmed });
+    }
     return saved;
   };
 
@@ -1488,7 +1491,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
       )}
       </SettingsChapter>
 
-      {info && <AutoCompactSettings profile={info} readOnly={info.manager !== manager} onSave={saveAutoCompact} />}
+      {info && <AutoCompactSettings key={manager} profile={info} readOnly={info.manager !== manager} onSave={saveAutoCompact} />}
 
       <SettingsChapter id="outbound-auth" title={t("settings-toc.assistant_outbound_auth")}>
       <PageBoundary page="outbound-messages">

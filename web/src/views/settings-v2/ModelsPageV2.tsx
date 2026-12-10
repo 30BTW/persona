@@ -2,7 +2,7 @@
 // Reuses native ModelsSettings + Models (preserving sub-view switching, purpose/translation jumps,
 // and ProviderWizard/ProviderImport lazy boundaries) with unified 13.5px L2 headings, compact
 // captions, and a consolidated Context Compaction card when the assistant profile exposes it.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
@@ -75,6 +75,14 @@ function ModelsAutoCompactBlock({ manager }: { manager?: string }) {
 
 function ModelsAutoCompactInner({ manager }: { manager: string }) {
   const [info, setInfo] = useState<AssistantCompactionState | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let dead = false;
@@ -99,7 +107,17 @@ function ModelsAutoCompactInner({ manager }: { manager: string }) {
       json: patch,
       headers: { [MANAGER_HEADER]: manager },
     });
-    setInfo((cur) => (cur ? { ...cur, ...saved } : saved));
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+      return saved as unknown as AutoCompactProfile;
+    }
+    if ((saved.manager || info.manager) && saved.manager !== manager) {
+      throw new Error(t("settings-autocompact.wrong_assistant"));
+    }
+    if (mountedRef.current) {
+      const fields = Object.keys(patch) as (keyof AutoCompactProfile)[];
+      const confirmed = Object.fromEntries(fields.map((field) => [field, saved[field]]));
+      setInfo((cur) => (cur ? { ...cur, ...confirmed } : saved));
+    }
     return saved;
   };
 
@@ -108,6 +126,7 @@ function ModelsAutoCompactInner({ manager }: { manager: string }) {
       <Group title={t("settings-v2.section_context_compaction")} anchor="auto-compaction">
         <div className="sv2-flat-groups" data-sv2-flat-groups="">
           <AutoCompactSettings
+            key={manager}
             profile={info}
             readOnly={Boolean(info.manager && info.manager !== manager)}
             onSave={saveAutoCompact}

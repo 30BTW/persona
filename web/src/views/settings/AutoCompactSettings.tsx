@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { Button } from "../../ui/atoms";
@@ -57,7 +57,16 @@ export function AutoCompactSettings({ profile, readOnly, onSave }: {
   const [draft, setDraft] = useState<Draft>({});
   const [feedback, setFeedback] = useState<Feedback>({ kind: "idle" });
   const [mainUnsupported, setMainUnsupported] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
   const saving = feedback.kind === "saving";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const toggleOn = (field: ToggleField) => draft[field] ?? profile[field] ?? true;
   const hasToggle = (field: ToggleField) => typeof profile[field] === "boolean";
@@ -79,9 +88,10 @@ export function AutoCompactSettings({ profile, readOnly, onSave }: {
   for (const field of NUMBER_FIELDS) {
     const value = draft[field];
     if (value === undefined || !canEditNumber(field)) continue;
-    const parsed = Number(value);
+    const trimmed = value.trim();
+    const parsed = Number(trimmed);
     const { min, max } = NUMBERS[field];
-    const valid = value !== "" && Number.isInteger(parsed) &&
+    const valid = trimmed !== "" && Number.isInteger(parsed) &&
       ((parsed >= min && parsed <= max) || (field === "main_compact_window" && parsed === 0));
     if (!valid) invalid.add(field);
     else if (parsed !== savedNumber(field)) patch[field] = parsed;
@@ -91,25 +101,34 @@ export function AutoCompactSettings({ profile, readOnly, onSave }: {
   const canSave = !saving && fields.length > 0 && invalid.size === 0;
   const legacy = readOnly || NUMBER_FIELDS.some((field) => !hasNumber(field)) || TOGGLE_FIELDS.some((toggle) => !hasToggle(toggle));
   const edit = (change: Draft) => {
+    if (savingRef.current) return;
     setDraft((current) => ({ ...current, ...change }));
     setFeedback({ kind: "idle" });
   };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSave) return;
+    if (!canSave || savingRef.current) return;
+    savingRef.current = true;
     setFeedback({ kind: "saving" });
     try {
       const result = await onSave(patch);
-      if (fields.some((field) => result[field] !== patch[field])) {
-        if (patch.main_compact_window !== undefined && result.main_compact_window == null) setMainUnsupported(true);
+      if (!mountedRef.current) return;
+      const validReply = !!result && typeof result === "object" && !Array.isArray(result);
+      if (!validReply || fields.some((field) => result[field] !== patch[field])) {
+        if (validReply && patch.main_compact_window !== undefined && result.main_compact_window == null) {
+          setMainUnsupported(true);
+        }
         setFeedback({ kind: "error", text: t("settings-autocompact.unconfirmed") });
         return;
       }
       setDraft({});
       setFeedback({ kind: "saved" });
     } catch (error) {
+      if (!mountedRef.current) return;
       setFeedback({ kind: "error", text: t("settings-autocompact.save_error", { error: errorText(error) }) });
+    } finally {
+      savingRef.current = false;
     }
   }
 
@@ -152,6 +171,7 @@ export function AutoCompactSettings({ profile, readOnly, onSave }: {
             {saving ? t("settings-autocompact.saving") : feedback.kind === "saved" ? t("settings-autocompact.saved") : ""}
           </span>
           {(fields.length > 0 || invalid.size > 0) && <Button tone="quiet" className="min-h-11" disabled={saving} onClick={() => {
+            if (savingRef.current) return;
             setDraft({});
             setFeedback({ kind: "idle" });
           }}>{t("common.cancel")}</Button>}
