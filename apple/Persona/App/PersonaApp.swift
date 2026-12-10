@@ -155,6 +155,9 @@ struct PersonaApp: App {
                 Task { await HealthIntakeSync.shared.refresh(model: model) }
                 SiriCalls.askOnce(paired: model.hub != nil) // a build with app.siri_calls only (#9290)
                 BackgroundLocation.shared.cameToFront() // offers Always once after a read refused in the background
+                // A system call this app or an earlier process of it left on the call UI (the in-call screen, the Dynamic
+                // Island) ends now (#28350); with nothing left over no call manager is made.
+                PersonaCalls.shared.recoverLeftovers()
                 #endif
             } else if new == .background {
                 #if os(iOS)

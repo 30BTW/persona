@@ -160,12 +160,18 @@ extension PersonaCalls {
             if !call.assistant.retake(assistant(), name: assistantName(), owner: assistantOwner()) {
                 Self.log.notice("call \(call.id.uuidString, privacy: .public): another assistant was picked meanwhile; the call keeps its own")
             }
+            // From here the system may hold a conversation for the call (#28350): a hang-up tells it, and the ledger
+            // keeps the id until the system says it left, so nothing of it outlives the call, nor the app.
+            dispatch(call, .startRequested)
+            ledger.insert(call.id)
             do {
                 try await system.start(call.id, handle: .outgoing(name: call.name, kind: handleKind(), conversation: call.conversation?.title))
                 // Hung up while the system took it: its call ends too.
                 if call.phase.isEnded { try? await system.perform(.end, for: call.id) }
                 return
             } catch {
+                // Refused: the system has no conversation for it.
+                ledger.remove(call.id)
                 let why = CallSystemError(error)
                 Self.log.notice("call \(call.id.uuidString, privacy: .public): the system did not start it: \(why.description, privacy: .public)")
                 if why.isTooEarly, again {

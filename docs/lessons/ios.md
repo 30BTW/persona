@@ -3773,3 +3773,17 @@ and the web offered it. Reading the capability alone would have given agy Move U
 (`queue_edit: false`). When the node advertises a control, read that capability first and keep the agent guess only for
 an older node that omits it; when one client flag stands for two controls the node grants separately, split it
 (`steersQueue` for Send Now, `reordersQueue` for the moves) before widening either.
+
+## A system call outlives the call that asked for it, and the app's process (2026-12-10, #28350)
+
+A call hung up before it connected left LiveCommunicationKit's call UI up (the in-call screen, the Dynamic Island) with
+an End button that did nothing, past a force-quit, until the phone restarted. The app's own call was over; the system's
+conversation was not, and nothing was left to end it. Three things lined up: an ended report waits until the system
+lists the conversation, and was dropped with the call 2 s after it ended; a Hang Up before the Start asked the system to
+End a conversation it did not have; and after a relaunch the app made no `ConversationManager` (only the next call made
+one, #9264), so the system UI's End reached nobody and nothing ended the leftover. Keep a ledger, on disk, of the
+conversations the system may still hold (in before the Start or the ring, out on `left`); after a call ends, and on
+every launch and return to the front, end what no live call of ours has (answer its pending actions, report it ended,
+ask for End) and, if the system still holds it a moment later with no call on, `invalidate()` the manager (cut its
+handler first) and make a new one for the next call. A launch with an empty ledger still makes no manager. Persona has no
+Live Activity for calls: the Dynamic Island there is the system's call, not an activity to end.

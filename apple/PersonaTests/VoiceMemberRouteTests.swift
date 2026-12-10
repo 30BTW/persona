@@ -408,6 +408,44 @@ struct VoiceMemberRouteTests {
         #expect(rig.sockets.isEmpty, "late route resolution after end must not open a socket")
     }
 
+    /// Hang Up on "Calling…" while the call waits for the hub's route (#28350): the call ends at once, nothing is asked of
+    /// the system (it has no call yet), and once the route is picked no Start, no hub request and no socket follow.
+    @Test func hangUpWhileTheRouteIsWaitedForEndsAtOnceAndPlacesNothing() async throws {
+        let group = "g-owner-hangup-" + UUID().uuidString
+        let model = makeModel(group: group)
+        let link = try #require(model.link(group))
+        defer { VoiceSupport.shared.forget(group: group) }
+        let fake = FakeHub(url: member.url.absoluteString)
+        link.transportForTests = fake.client.transport
+        let gate = HeldRoute()
+        link.live.route = { await gate.pick() }
+        defer { gate.finish(nil); link.live.disconnect() }
+
+        let rig = CallRig()
+        let liveCalls = PersonaCalls(system: { rig.system }, clock: rig.voice.clock, voiceCalls: rig.voiceCalls,
+                                     ownerAudio: { rig.voice.audio }, callCategory: {},
+                                     assistant: { CallRig.persona(named: "Persona") }, assistantName: { "Persona" },
+                                     assistantOwner: { CallAssistant.Owner(group: group, manager: nil) },
+                                     prepareSystem: {}, handleKind: { .generic })
+        let placing = Task {
+            await liveCalls.call(nil, group: group, origin: .app, model: model, routeTimeout: .seconds(5), micPermission: { true })
+        }
+        try await waitUntil { gate.isWaiting }
+        let call = try #require(liveCalls.ownerCall)
+        #expect(call.phase == .dialing && liveCalls.presented)
+
+        liveCalls.hangUp()
+        #expect(call.phase == .ended(.hungUp), "the tap ends it at once")
+        #expect(rig.system.requests.isEmpty, "nothing asked of a system that has no call")
+
+        gate.finish(member)
+        await placing.value
+        #expect(rig.system.starts.isEmpty, "no Start after the hang-up")
+        #expect(fake.sent("GET", "/api/v1/assistant").isEmpty && rig.voice.sockets.isEmpty)
+        #expect(liveCalls.refusal == nil, "a hang-up is no refusal")
+        #expect(liveCalls.ledger.ids.isEmpty, "nothing the system may hold")
+    }
+
     /// Cold-starting `OwnerCall` from Recents or Siri while route selection is undecided waits for `ensureRoute`
     /// before issuing `/api/v1/assistant`, refreshing `VoiceSupport`, and opening the call's voice WebSocket on the
     /// selected member hub with its token.

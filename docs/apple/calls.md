@@ -180,6 +180,7 @@ and nothing in the app ends a live call by itself ("Nothing in the app ends a ca
 | `CallScreen`, `CallAvatar`, `CallControls`, `CallDetailsSheet`, `UrgentCallView` | The pages. The assistant in the middle of the call screen is `CallAvatar` (its look moving with the call, a ring of the voice's level). What the call screen and the bar shorten (a long title, a long answer) stays whole for VoiceOver and in Call Details (`CallDetailsSheet`, a tap on the name or the caption: the whole name, whose it is, the call's line and every caption); why a call ended and every word of the urgent call's page wrap whole (#9887 polish, docs/design/DESIGN_SYSTEM.md "Call screen"). Who a call is with is the call's own `CallAssistant` (`PersonaCall.assistant`): the look and name taken together when the call is made and once more just before the system's Start, then fixed, so the face beside the name never follows an avatar chosen during the call; a package's frames and face are read and decoded off the main actor into it (`PersonaStore.decodedFrames`, `decodedFace`), and the pages (`CallAssistantDot`, `CallAssistantFace`) only arrange what is there, the built-in drawing meanwhile. Every control goes through `PersonaCalls`, never to the voice directly, so the system's call UI and AirPods say the same. |
 | `CallWindow` (`CallWindow.swift`) | The call screen and the bar back to a minimised call, in a passthrough window at `.normal + 0.75` over the app's windows (the + panel's, the screen viewer's) and under the toasts', the system's alerts and the keyboard. It takes touches only where it shows something: the whole screen for the call screen and a refusal's alert (or the hub's speech setup steps, #23926), the bar alone while minimised. The pages under the bar get its room (`additionalSafeAreaInsets` on the app's root, and on every sheet or cover whose content would start under it; never on an alert or action sheet, `CallWindow.takesRoom`; the toasts' window above the call's gets it too, so a toast stays just below the top bars, `TakesCallBarRoom`), looked at again four times a second while the bar shows and the app is active; the watch is cancelled as the app leaves the front (Home, the lock, another app) and the room put right at once as it comes back (`CallWindow.watchesRoom`, docs/apple/performance.md P9). |
 | `CallIcon` (`CallIcon.swift`) | The system call UI's template icon: Mochi's silhouette, 40 pt at 3×, drawn and encoded off the main actor before the manager is made (`PersonaCalls.readySystem`, the first call placed or rung), which only takes the finished PNG. |
+| `CallLedger`, the sweep (`CallLeftovers.swift`) | The conversations the system may still hold, on disk, and the sweep that ends what no live call of ours has, after a call, on launch and on return to the front ("Leftover system calls" below, #28350). |
 | `CallGuards` (`CallGuards.swift`), `LiveCallGate` (`apple/Shared/Recording/LiveCallGate.swift`) | What keeps in-app actions from ending a live call: the manager answers whether a call is live (`guardsLive`), the assistant's name for the questions, the call's own conversation; web pages' media waits (`CallMediaGuard`). |
 
 The voice side of a call to Persona (the `.call` surface, the system's audio session, `surface` in `start`, hold frames)
@@ -291,9 +292,38 @@ the call's (`audioActive`). `held` is "any hold reason".
   fulfils `CXEndCallAction`. Before #12341 the fulfil came first and the voice-processing engine went on for about
   200 ms on the main actor after it, while the system tore the call down. The engine ending
   by itself reports `conversationEnded`: `failed` for failures (`VoiceEnd.failsCall`), `remoteEnded` otherwise. The page's
-  Hang Up goes through the system, ending here if it refuses. A conversation that left without an End action, or a
-  manager reset, ends the call without a report. Each side ends exactly once. An ended call stays in the list 2 s so the
-  page can say why, then leaves.
+  Hang Up goes through the system, ending here if it refuses, or if neither its End nor a refusal comes back within 2 s
+  (`CallTimer.hangUp`, #28350: tapping Hang Up always ends the call, and the system hears it). A call to Persona still
+  being placed and not yet asked of the system (`CallEvent.startRequested` not seen: the hub's route, the main
+  conversation, the voice probe, the microphone prompt) ends here at once with nothing said to the system, which has no
+  call; no Start follows. A conversation that left without an End action, or a manager reset, ends the call without a
+  report. Each side ends exactly once. An ended call stays in the list 2 s so the page can say why, then leaves; whatever
+  the system still holds of it is ended a moment later ("Leftover system calls" below).
+
+## Leftover system calls (#28350)
+
+A LiveCommunicationKit conversation can outlive the call that asked for it: once the app's own call is over, nothing ends
+the system's side unless the app does, and a force-quit does not end it either (seen on a device: the in-call screen and
+the Dynamic Island stayed, their End did nothing, and only a restart cleared them). It used to happen with a call hung
+up before it connected: an ended report waited for the system to list the conversation and was dropped with the call 2 s
+later, a Hang Up asked the system to End a conversation it did not have, and after a relaunch the app made no
+`ConversationManager` until the next call, so nothing could receive the system UI's End or end the leftover. Persona has
+no Live Activity for calls: the Dynamic Island is the system's call.
+
+- **The ledger** (`CallLedger`, `CallLeftovers.swift`): the ids of the conversations the system may hold, one added just
+  before its Start is asked for (`place`) or its ring reported (`ring`), removed when the system says `left` (or refused
+  the Start or the ring), cleared on a manager reset. The app's own ledger is kept on disk (`StateCache`
+  `call-leftovers`, read once off the main actor), so a launch after a force-quit or a crash knows what was left.
+- **The sweep** (`PersonaCalls.sweepLeftovers`): every conversation in the ledger or in the system's list that no live
+  call of ours has is ended once (`CallSystem.endLeftover`: its pending actions answered, an End acknowledged and
+  anything else refused; `conversationEnded` reported if the system lists it, with the call's own reason or `failed`; an
+  End asked for all the same). If the system still holds one `PersonaCalls.leftoverGrace` (3 s) later and no call of
+  ours is on, the manager is invalidated (`ConversationManager.invalidate()`: every conversation of the app ends, every
+  pending action fails; its handler is cut first so its late callbacks reach nothing) and the next call makes a new one.
+  While a call is on the manager stays.
+- **When**: 3 s after a call that reached the system ended (`finish`), when the system speaks of a conversation no call
+  of ours holds (a `conversationChanged` or an action for it), and on every launch and return to the front
+  (`recoverLeftovers`, from the scene's `active`): with nothing in the ledger and no manager yet, it makes none (#9264).
 
 ## Placing a call (`callPersona`, `callConversation`)
 
@@ -531,7 +561,13 @@ All are listed in `scripts/release/debug_switches.txt`; `release.sh` fails a Rel
   largest size, the bar's time kept; the phone icon's label in both shapes and three languages); `CallMachineTests`
   (every rule above), `PersonaCallsTests` (the manager with `FakeCallSystem` and fake voices: start, reports, activation
   and the watchdog, mute, hold, interruptions, our own second call, end paths, refusals before Start, tunnels, the
-  urgent exclusion), `CallSourceTests` (one manager, no CallKit, the system's session left alone), `CallScreenTests`
+  urgent exclusion), `CallPreConnectEndTests` (#28350: a hang-up before the Start, while it is on its way and while the
+  voice connects; the system's End while connecting; a hang-up the system never answers; an urgent call declined or hung
+  up while it rings; a conversation the system still holds, one no call holds, one it will not let go and the next call
+  after it; a stuck leftover never ending a live call; an earlier process's leftovers ended on launch, the manager
+  invalidated for one that stays, no manager for a launch with nothing left; the ledger on disk), `VoiceMemberRouteTests`
+  (a hang-up while the hub's route is waited for places nothing), `CallSourceTests` (one manager, no CallKit, the
+  system's session left alone), `CallScreenTests`
   (the screen's states and layout), `CallPersonaIntentTests`, the `UrgentCall*Tests` suites, `VoiceCallsTests`,
   `VoiceConversationTests` (`.call`, hold frames, `surface`), `LocalProxyRouteTests` and the CarPlay suites;
   `CallRecentsTests` (#9887: the outgoing call's members update before `startedConnecting` once the system has the
@@ -583,6 +619,11 @@ All are listed in `scripts/release/debug_switches.txt`; `release.sh` fails a Rel
   the system keeping an ended conversation: report it with that line). `local member none` on the final `left` line is
   expected. With no Recents row and `local member none` while the call was on, Developing Persona's Call Handle set to
   Email and a new call is the next check.
+- A call hung up before it connects (#28350), each way: the app's Hang Up on "Calling…" (before and after the Dynamic
+  Island shows the call), the Dynamic Island's, the Lock Screen's and the system call screen's End while it connects, an
+  urgent call declined from the Lock Screen: the in-call screen and the Dynamic Island go at once, and a new call
+  connects. A phone still showing a call from an earlier build: opening the app ends it within a few seconds (the log's
+  `call: … conversations left over on the system (the app came to the front)`, then `invalidated` if it stayed).
 - When `didActivate` arrives for an outgoing call, and whether the 5 s watchdog ever fires.
 - The engine-start system mute and its 0.5 s window; Mute and hang-up from AirPods and from the system's call UI.
 - Hold & Accept with an urgent call; whether a cellular call arrives as a pause or as an interruption, and the resume.

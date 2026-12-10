@@ -117,7 +117,7 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
 @MainActor @Observable final class PersonaCalls {
     /// The app's: it also answers the app's guards (`guardTheApp`: nothing in the app ends a live call by itself).
     static let shared: PersonaCalls = {
-        let calls = PersonaCalls()
+        let calls = PersonaCalls(ledger: CallLedger(persists: true))
         calls.guardTheApp()
         return calls
     }()
@@ -169,6 +169,17 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
     /// A system call became live, or the last one ended (`guardsLive`): the app's media guard follows (`guardTheApp`).
     @ObservationIgnored var onLiveChange: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var wasLive = false
+    /// The conversations the system may still hold for the app (#28350, `CallLedger`): on disk for the app's own manager,
+    /// in memory for the tests'.
+    @ObservationIgnored let ledger: CallLedger
+    /// How long a leftover sweep waits (`PersonaCalls.leftoverGrace`, #28350; the tests' own).
+    @ObservationIgnored var leftoverWait: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// A leftover sweep is waiting to run, or running (`sweepSoon`, `sweepLeftovers`).
+    @ObservationIgnored var sweepScheduled = false
+    @ObservationIgnored var sweeping = false
+    /// Leftovers this process ended already (`CallSystem.endLeftover`): a later sweep only decides whether the system let
+    /// them go.
+    @ObservationIgnored var leftoversEnded: Set<UUID> = []
 
     init(system: @escaping @MainActor () -> any CallSystem = PersonaCalls.makeSystem, clock: any VoiceClock = SystemVoiceClock(),
          voiceCalls: VoiceCalls = .shared,
@@ -182,8 +193,10 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
              CallAssistant.Owner(group: AppModel.shared.hub?.group ?? "", manager: AppModel.shared.assistantManagerID)
          },
          prepareSystem: @escaping @MainActor () async -> Void = { await CallIcon.prepare() },
-         handleKind: @escaping @MainActor () -> CallHandleKind = { DevMode.shared.callHandleInUse }) {
+         handleKind: @escaping @MainActor () -> CallHandleKind = { DevMode.shared.callHandleInUse },
+         ledger: CallLedger = CallLedger()) {
         makeSystem = system
+        self.ledger = ledger
         self.handleKind = handleKind
         self.assistant = assistant
         self.assistantName = assistantName
@@ -231,6 +244,18 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
 
     /// Whether the system's side was made (the tests: launching makes none).
     var systemMade: Bool { made != nil }
+
+    /// `system` is the side in use now, not one retired since.
+    func isCurrent(_ system: any CallSystem) -> Bool { made.map { $0 === system } ?? false }
+
+    /// The last resort for leftovers the system never let go (#28350, `sweepLeftovers`): the system's side is
+    /// invalidated (every conversation of the app ends, every pending action fails) and the next call makes a new one.
+    /// Only while no call of ours is on.
+    func retireSystem() {
+        guard let made else { return }
+        made.invalidate()
+        self.made = nil
+    }
 
     /// Before the system's side is first made (a call placed, an urgent call rung): what it needs is made off the main
     /// actor (the call UI's icon, whose drawing and PNG encoding would otherwise run as the manager is made, on the main
@@ -383,6 +408,9 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
                 Self.log.notice("call \(other.id.uuidString, privacy: .public): our other call ended, resuming it")
                 perform(.pause(false), other)
             }
+            // The system was asked for it: once it had a moment to let the conversation go, whatever it still holds is
+            // ended (#28350: an end the system never heard, before it listed the conversation, leaves it on its call UI).
+            if ledger.ids.contains(call.id) { sweepSoon(why: "a call ended") }
         }
         if !calls.contains(where: { $0.kind.isUrgent && $0.phase.isLive }) { stopWatchingInterruptions() }
         if !call.sample, let owner = call.engine as? OwnerCallEngine, owner.voice != nil { callLeft(owner.key.group) }
@@ -572,10 +600,12 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
         // sets the category then (`readyToAnswer`).
         if !audioReady(call), !voiceChatOn { await prepareAudio(call) }
         let system = system
+        ledger.insert(id)
         do {
             // The handle is the assistant's name, as for a call to Persona; the call's own name only its display name.
             try await system.reportIncoming(id, name: call.name, title: name)
         } catch {
+            ledger.remove(id)
             call.unshown = true
             noteLive()
             throw error
@@ -841,12 +871,14 @@ extension PersonaCalls: CallSystemHandler {
     func system(perform action: CallSystemAction, for id: UUID, fulfil: @escaping @MainActor () -> Void,
                 fail: @escaping @MainActor () -> Void) {
         guard let call = call(id) else {
-            // Not one of ours (any more): an End or a mute does no harm, anything else is refused.
+            // Not one of ours (any more): an End or a mute does no harm, anything else is refused. The system still holds
+            // a conversation no call of ours has (one left over, #28350): it is ended.
             Self.log.notice("call \(id.uuidString, privacy: .public): \(String(describing: action), privacy: .public) for no call of ours")
             switch action {
             case .end, .mute: fulfil()
             default: fail()
             }
+            sweepSoon(why: "an action for no call of ours")
             return
         }
         let event: CallEvent = switch action {
@@ -873,7 +905,14 @@ extension PersonaCalls: CallSystemHandler {
     }
 
     func system(changed id: UUID, state: CallSystemState) {
-        guard let call = call(id) else { return }
+        // The system let it go: nothing of it is left over.
+        if state == .left { ledger.remove(id) }
+        guard let call = call(id) else {
+            // A conversation no call of ours holds (#28350): listed only after its call was over and gone, or an earlier
+            // process's. It is ended.
+            if state != .left { sweepSoon(why: "the system has a conversation no call holds") }
+            return
+        }
         if state == .left {
             dispatch(call, .systemEnded)
         } else {
@@ -900,6 +939,8 @@ extension PersonaCalls: CallSystemHandler {
     }
 
     func systemReset() {
+        // Every conversation of the app is gone with the reset.
+        ledger.removeAll()
         for call in calls where call.phase.isLive { dispatch(call, .reset) }
     }
 }
