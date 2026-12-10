@@ -46,6 +46,10 @@ data class ExtensionManifest(
      */
     val icon: String? = null,
     /**
+     * Open category ids for the capability catalog, in primary-first order. Omit to classify by contributions.
+     */
+    val categories: List<String>? = null,
+    /**
      * What the market shows and searches (docs "Extension market"): at most 16, each 1 to 24 characters. Packages and
      * indexes carry the manifest without them (hubs before tags refuse an unknown field); the index entry carries
      * them instead.

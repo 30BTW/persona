@@ -1,0 +1,12 @@
+{
+  "apps": "Apps & Workspaces",
+  "appearance": "Themes & Appearance",
+  "channels": "Channels & Messaging",
+  "data": "Services & Data",
+  "devices_infra": "Devices & Infrastructure",
+  "governance_ops": "Governance & Ops",
+  "invalid_slug": "Invalid category {slug}. Use 2–32 lowercase letters, digits, underscores, or hyphens, starting with a letter.",
+  "models_engines": "Models & Engines",
+  "skills_tools": "Skills & Tools",
+  "voice_media": "Voice & Media"
+}

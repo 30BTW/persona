@@ -44,6 +44,32 @@ func (d Default) Valid() bool {
 	return d == "" || d == DefaultOn || d == DefaultOff
 }
 
+// ModuleTier is the module's presentation tier in the capability catalog.
+type ModuleTier string
+
+const (
+	TierFeatured ModuleTier = "featured"
+	TierAdvanced ModuleTier = "advanced"
+)
+
+// HostTargetKind is a kind of existing catalog resource a built-in module can belong to.
+type HostTargetKind string
+
+const (
+	HostTargetService   HostTargetKind = "service"
+	HostTargetExtension HostTargetKind = "extension"
+	HostTargetConnector HostTargetKind = "connector"
+)
+
+// HostResourceID is the id of a catalog resource within its host target kind.
+type HostResourceID string
+
+// HostTarget identifies the catalog resource the host associates with a built-in module.
+type HostTarget struct {
+	Kind HostTargetKind `json:"kind"`
+	ID   HostResourceID `json:"id"`
+}
+
 // Info is a module's manifest: the fields of schema/module.schema.json with the same names on every platform
 // (#13430, section 4). Each list names what the module adds through one kind of slot; a module adds nothing it does
 // not declare, and the host refuses a contribution that is not declared. Slots the server does not serve yet are
@@ -60,6 +86,13 @@ type Info struct {
 	Default Default `json:"default,omitempty"`
 	// Title is a short English label for logs and settings ("Daily briefing"); clients localize by id.
 	Title string `json:"title,omitempty"`
+	// Categories are open catalog slugs, with the primary category first.
+	Categories []string   `json:"categories,omitempty"`
+	Tier       ModuleTier `json:"tier,omitempty"`
+	// HostTarget is set by the host for a built-in module that belongs to an existing catalog resource.
+	HostTarget *HostTarget `json:"host_target,omitempty"`
+	// HotReload declares that the running manager can apply changes to this module. It defaults to false.
+	HotReload bool `json:"hot_reload,omitempty"`
 	// Needs are module ids that must be loaded for this one to load (it may import them); Wants are ones it uses
 	// when they are, through the kernel only: a wanted module may be left out of the build.
 	Needs []string `json:"needs,omitempty"`

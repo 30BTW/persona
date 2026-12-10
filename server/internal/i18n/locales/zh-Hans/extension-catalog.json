@@ -1,0 +1,12 @@
+{
+  "apps": "应用与工作区",
+  "appearance": "主题与外观",
+  "channels": "渠道与消息",
+  "data": "外部服务与数据",
+  "devices_infra": "设备与基础设施",
+  "governance_ops": "权限与系统诊断",
+  "invalid_slug": "分类 {slug} 无效。请以小写英文字母开头，使用 2 至 32 个小写英文字母、数字、下划线或连字符。",
+  "models_engines": "模型与引擎",
+  "skills_tools": "技能与工具",
+  "voice_media": "语音与多媒体"
+}

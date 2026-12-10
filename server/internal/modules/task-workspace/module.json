@@ -5,6 +5,9 @@
   "origin": "builtin",
   "default": "off",
   "title": "Task Workspace",
+  "categories": ["apps"],
+  "tier": "featured",
+  "hot_reload": false,
   "feature": "module.task-workspace",
   "settings": ["assistant.progress_away_hours", "assistant.owner_words_triage_enabled"],
   "hub_routes": [

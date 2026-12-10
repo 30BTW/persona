@@ -1090,7 +1090,7 @@ func TestManifestTags(t *testing.T) {
 			t.Errorf("tags %s: no error", bad)
 		}
 	}
-	packed, err := PackagedManifest([]byte(tagged))
+	packed, err := PackagedManifest([]byte(tagged), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1101,7 +1101,7 @@ func TestManifestTags(t *testing.T) {
 	if p, err := Parse(packed); err != nil || p.ID != m.ID || p.Tags != nil {
 		t.Fatalf("packaged reads back as %+v %v", p, err)
 	}
-	if same, _ := PackagedManifest([]byte(exampleManifest)); string(same) != exampleManifest {
+	if same, _ := PackagedManifest([]byte(exampleManifest), false); string(same) != exampleManifest {
 		t.Fatal("a manifest without tags is changed")
 	}
 }

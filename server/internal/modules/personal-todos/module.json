@@ -5,6 +5,9 @@
   "origin": "builtin",
   "default": "off",
   "title": "Personal to-dos",
+  "categories": ["apps"],
+  "tier": "featured",
+  "hot_reload": false,
   "feature": "module.personal-todos",
   "hub_routes": [
     "GET /api/v1/modules/personal-todos/items",

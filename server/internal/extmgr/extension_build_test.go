@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 )
 
@@ -111,6 +112,65 @@ func TestPackWritesTheManifestForOlderHubs(t *testing.T) {
 	}
 	if src, _ := os.ReadFile(filepath.Join(dir, "persona-extension.json")); !strings.Contains(string(src), `"tags"`) {
 		t.Fatal("pack changed the source manifest")
+	}
+}
+
+func TestPackCategoryCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	src := `{"manifest_version":1,"id":"example","name":"Example","version":"1.0.0","categories":["sample_tools"],
+ "contributes":{"prompts":[{"id":"hi","kind":"quick","title":"Hi","text":"Say hi."}]}}`
+	if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []assistantwire.IntegrationCategoryID
+	}{
+		{"current", []string{"pack", dir}, []assistantwire.IntegrationCategoryID{"sample_tools"}},
+		{"legacy", []string{"pack", "--legacy-manifest", dir}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := extensionBuildCommand(t.Context(), tc.args, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(dir, "dist", "example-1.0.0.tar.gz")
+			root, err := extension.Stage(t.Context(), extension.Source{Kind: "file", Path: archive}, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(extension.ManifestPath(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacy, err := os.ReadFile(filepath.Join(root, extension.LegacyManifestFile))
+			if err != nil || !bytes.Equal(raw, legacy) {
+				t.Fatal("both package manifest names must carry the same contents")
+			}
+			m, err := extension.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.Categories, tc.want) || (tc.want == nil && bytes.Contains(raw, []byte(`"categories"`))) {
+				t.Fatalf("packaged categories = %v, want %v", m.Categories, tc.want)
+			}
+			want := tc.want
+			if want == nil {
+				want = []assistantwire.IntegrationCategoryID{"skills_tools"}
+			}
+			if got := m.CatalogCategories(); !slices.Equal(got, want) {
+				t.Fatalf("package catalog categories = %v, want %v", got, want)
+			}
+			index := fmt.Sprintf(`{"market_version":1,"name":"Example","extensions":[{"manifest":%s,"packages":[
+				{"url":"example-1.0.0.tar.gz","sha256":%q}]}]}`, raw, strings.Repeat("a", 64))
+			catalog, warnings, err := extension.ParseIndex([]byte(index))
+			if err != nil || len(warnings) != 0 || len(catalog.Extensions) != 1 {
+				t.Fatalf("catalog = %+v, warnings = %v, error = %v", catalog, warnings, err)
+			}
+			if got := catalog.Extensions[0].Parsed.CatalogCategories(); !slices.Equal(got, want) {
+				t.Fatalf("market categories = %v, package categories = %v", got, want)
+			}
+		})
 	}
 }
 
@@ -258,7 +318,7 @@ func TestPackExtensionRejectsInvalidWebShellBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.tarball(nil); err == nil {
+	if _, err := p.tarball(nil, false); err == nil {
 		t.Fatal("expected tarball to fail when declared web_shell dir is missing")
 	}
 }

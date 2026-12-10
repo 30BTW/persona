@@ -4,6 +4,9 @@
   "api": 1,
   "origin": "builtin",
   "title": "Weekly review",
+  "categories": ["apps"],
+  "tier": "featured",
+  "hot_reload": false,
   "feature": "module.weekly-review",
   "settings": ["assistant.weekly_review"],
   "hub_routes": [

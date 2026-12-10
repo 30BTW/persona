@@ -2,6 +2,7 @@ package modapi
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -25,6 +26,26 @@ func TestDefaultValidityAndHelper(t *testing.T) {
 		if got := info.DefaultOff(); got != tc.defaultOff {
 			t.Errorf("Info{Default:%q}.DefaultOff() = %v, want %v", tc.raw, got, tc.defaultOff)
 		}
+	}
+}
+
+func TestInfoCatalogMetadata(t *testing.T) {
+	var info Info
+	if err := json.Unmarshal([]byte(`{
+		"id":"sample", "api":1, "origin":"builtin",
+		"categories":["my-category","voice_media"], "tier":"advanced",
+		"host_target":{"kind":"service","id":"example"}
+	}`), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(info.Categories, []string{"my-category", "voice_media"}) || info.Tier != TierAdvanced {
+		t.Fatalf("catalog metadata = %+v", info)
+	}
+	if want := (HostTarget{Kind: HostTargetService, ID: "example"}); info.HostTarget == nil || *info.HostTarget != want {
+		t.Fatalf("host target = %+v, want %+v", info.HostTarget, want)
+	}
+	if info.HotReload {
+		t.Fatal("omitting hot_reload should leave it disabled")
 	}
 }
 

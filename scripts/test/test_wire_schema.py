@@ -231,6 +231,14 @@ def task_contracts(schema):
             yield c["expected"]["definition"], where, c["expected"]["value"]
 
 
+def capabilities_catalogs():
+    """Catalog and detail samples for the assistant's Capabilities API."""
+    for where, c in domain_cases("capabilities-catalog"):
+        for key, name in (("catalog", "CapabilityCatalog"), ("detail", "CapabilityDetail")):
+            if key in c["expected"]:
+                yield name, f"{where}.expected.{key}", c["expected"][key]
+
+
 def integrations_projections():
     """Catalog and detail samples for the owning assistant's Integrations API."""
     for where, c in domain_cases("integrations-projection"):
@@ -358,6 +366,7 @@ def voice_lint_values():
 
 
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+           "capabilities-catalog.schema.json": capabilities_catalogs,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,
            "criterion-evidence.schema.json": criterion_evidence,

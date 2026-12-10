@@ -4,6 +4,9 @@
   "api": 1,
   "origin": "builtin",
   "title": "Knowledge history import",
+  "categories": ["skills_tools"],
+  "tier": "advanced",
+  "hot_reload": false,
   "feature": "module.knowledge-history",
   "mcp_tools": ["kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"]
 }

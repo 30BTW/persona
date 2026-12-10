@@ -34,6 +34,8 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
     /// Source-only square PNG artwork: 256–4096 pixels, at most 2 MiB. Catalog entry icon carries this path; strip it
     /// from packaged and runtime manifests for compatibility.
     public var icon: String?
+    /// Open category ids for the capability catalog, in primary-first order. Omit to classify by contributions.
+    public var categories: [String]?
     /// What the market shows and searches (docs "Extension market"): at most 16, each 1 to 24 characters. Packages
     /// and indexes carry the manifest without them (hubs before tags refuse an unknown field); the index entry
     /// carries them instead.
@@ -74,7 +76,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
     public var hostIntegrations: [ExtensionHostIntegrationSpec]?
     public var upgrade: ExtensionUpgradeSpec?
 
-    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, tags: [String]? = nil, clients: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, hostIntegrations: [ExtensionHostIntegrationSpec]? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
+    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, categories: [String]? = nil, tags: [String]? = nil, clients: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, hostIntegrations: [ExtensionHostIntegrationSpec]? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
         self.manifestVersion = manifestVersion
         self.id = id
         self.name = name
@@ -83,6 +85,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.publisher = publisher
         self.homepage = homepage
         self.icon = icon
+        self.categories = categories
         self.tags = tags
         self.clients = clients
         self.engines = engines
@@ -114,6 +117,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         case publisher
         case homepage
         case icon
+        case categories
         case tags
         case clients
         case engines
@@ -146,6 +150,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.publisher = try? c.decodeIfPresent(String.self, forKey: .publisher)
         self.homepage = try? c.decodeIfPresent(String.self, forKey: .homepage)
         self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        self.categories = try? c.decodeIfPresent([String].self, forKey: .categories)
         self.tags = try? c.decodeIfPresent([String].self, forKey: .tags)
         self.clients = try? c.decodeIfPresent([String].self, forKey: .clients)
         self.engines = try? c.decodeIfPresent(ExtensionEngines.self, forKey: .engines)

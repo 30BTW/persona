@@ -4,6 +4,9 @@
   "api": 1,
   "origin": "builtin",
   "title": "Plan & decision second opinion",
+  "categories": ["skills_tools"],
+  "tier": "advanced",
+  "hot_reload": false,
   "feature": "module.second-opinion",
   "hub_routes": [
     "POST /api/v1/modules/second-opinion/review",

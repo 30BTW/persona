@@ -42,7 +42,7 @@ writing one:
                                     its files change, its log and the hub's calls to it printed here; Ctrl-C ends
                                     (settings and secrets from extension.dev.json: {"config": {…}, "secrets": {…}})
   test [<directory>]                build it for this machine and hold it to the hub's checks
-  pack [<directory>] [--platforms linux-amd64,…] [--out dist] [--split]
+  pack [<directory>] [--platforms linux-amd64,…] [--out dist] [--split] [--legacy-manifest]
                                     build every platform and pack it; prints the sha256 and the index entry
 publishing a private market:
   keygen --out <file>               a new Ed25519 signing key: the private key to <file> (0600, PKCS #8 PEM), its
@@ -80,7 +80,7 @@ func buildFlags(args []string) (map[string]string, []string) {
 		}
 		if k, v, ok := strings.Cut(name, "="); ok {
 			opts[k] = v
-		} else if name == "split" || i+1 >= len(args) {
+		} else if name == "split" || name == "legacy-manifest" || i+1 >= len(args) {
 			opts[name] = "true"
 		} else {
 			opts[name] = args[i+1]
@@ -666,7 +666,7 @@ func packExtension(ctx context.Context, dir string, opts map[string]string, stdo
 			name += "-" + group[0]
 		}
 		name += ".tar.gz"
-		data, err := p.tarball(group)
+		data, err := p.tarball(group, opts["legacy-manifest"] == "true")
 		if err != nil {
 			return err
 		}
@@ -695,14 +695,13 @@ func packExtension(ctx context.Context, dir string, opts map[string]string, stdo
 
 // tarball packs the manifest, the programs of these platforms and the package's own files (skills, assistant,
 // assets, Web pages, translations, README, LICENSE) under one top directory; source code and the SDK copy stay out.
-func (p *devProject) tarball(platforms []string) ([]byte, error) {
-	// The manifest goes in under both names, without its tags (extension.PackagedManifest): hubs from before the
-	// rename (#1844) read only persona-plugin.json, and hubs from before tags refuse a manifest with them.
+func (p *devProject) tarball(platforms []string, legacyManifest bool) ([]byte, error) {
+	// Hubs from before the rename (#1844) read only persona-plugin.json. Both names get the same manifest.
 	raw, err := os.ReadFile(extension.ManifestPath(p.dir))
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := extension.PackagedManifest(raw)
+	manifest, err := extension.PackagedManifest(raw, legacyManifest)
 	if err != nil {
 		return nil, err
 	}

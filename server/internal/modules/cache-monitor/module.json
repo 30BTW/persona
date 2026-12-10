@@ -4,6 +4,10 @@
   "api": 1,
   "origin": "builtin",
   "title": "Cache monitor",
+  "categories": ["governance_ops"],
+  "tier": "advanced",
+  "host_target": {"kind": "extension", "id": "cache-monitor"},
+  "hot_reload": false,
   "feature": "module.cache-monitor",
   "default": "off"
 }

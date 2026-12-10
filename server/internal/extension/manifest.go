@@ -10,6 +10,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -21,7 +22,8 @@ const ManifestMost = 256 << 10
 const SecretsMost = 32
 
 var (
-	idPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	idPattern           = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	categorySlugPattern = lazyre.New(`^[a-z][a-z0-9_-]{1,31}$`)
 	// textLookupID is an extension-point item id that may be longer than a manifest id (up to 64).
 	textLookupID  = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	secretPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
@@ -46,6 +48,8 @@ type Manifest struct {
 	// Tags are what the market shows and searches (docs/extensions/extensions.md "Extension market"). Packages and indexes carry the
 	// manifest without them (PackagedManifest): hubs before tags read manifests strictly and would refuse it.
 	Tags []string `json:"tags,omitempty"`
+	// Categories are explicit capability catalog slugs, with the primary category first.
+	Categories []assistantwire.IntegrationCategoryID `json:"categories,omitempty"`
 	// Clients describes where the extension's UI can be drawn. Omitted means all client platforms.
 	Clients          clientPlatforms            `json:"clients,omitempty"`
 	Engines          Engines                    `json:"engines,omitzero"`
@@ -259,20 +263,24 @@ func checkTags(tags []string) error {
 	return nil
 }
 
-// PackagedManifest removes source-only tags and icon metadata for strict older hubs.
-// Catalog entries carry these fields instead; both package manifest names use the same bytes.
-func PackagedManifest(data []byte) ([]byte, error) {
+// PackagedManifest removes source-only tags and icon metadata. Legacy mode omits categories too, for hubs
+// that predate category support. Both package manifest names and the corresponding catalog manifest use these fields.
+func PackagedManifest(data []byte, legacy bool) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := strict(data, &fields); err != nil {
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}
 	_, tags := fields["tags"]
 	_, icon := fields["icon"]
-	if !tags && !icon {
+	_, categories := fields["categories"]
+	if !tags && !icon && !(legacy && categories) {
 		return data, nil
 	}
 	delete(fields, "tags")
 	delete(fields, "icon")
+	if legacy {
+		delete(fields, "categories")
+	}
 	out, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
 		return nil, err

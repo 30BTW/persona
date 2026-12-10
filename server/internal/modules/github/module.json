@@ -4,5 +4,9 @@
   "api": 1,
   "origin": "builtin",
   "title": "GitHub",
+  "categories": ["data"],
+  "tier": "featured",
+  "host_target": {"kind": "connector", "id": "github"},
+  "hot_reload": false,
   "feature": "module.github"
 }
