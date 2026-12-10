@@ -19,7 +19,7 @@ import (
 // Bounds for outbound prepare fan-out and single-channel dispatch. Variables
 // so tests can tighten timeouts deterministically without sleeping.
 var (
-	outboundPrepareTimeout = 4 * time.Second
+	outboundPrepareTimeout = 8 * time.Second
 	outboundSendTimeout    = 30 * time.Second
 )
 
@@ -78,7 +78,7 @@ func outboundChannelFamily(channel string) string {
 // blocks other connectors.
 //
 // When phase 1 yields a single unambiguous canonical_target differing from the
-// requested target, a second phase runs within the same shared 4-second budget
+// requested target, a second phase runs within the same shared 8-second budget
 // only for supported connectors that did not already produce an enabled or
 // resolved option (or emit a canonical_target) in phase 1. Each returned option
 // carries its server-bound DispatchTarget (original target for phase 1,

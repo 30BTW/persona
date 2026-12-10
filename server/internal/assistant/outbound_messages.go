@@ -39,8 +39,8 @@ func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceG
 // can tighten it for deterministic timeout fallback verification.
 var (
 	outboundChatTitleTimeout = 1500 * time.Millisecond
-	outboundReplyChatTimeout = 5 * time.Second
-	outboundPrepareWait      = 5 * time.Second
+	outboundReplyChatTimeout = 10 * time.Second
+	outboundPrepareWait      = 10 * time.Second
 )
 
 var (

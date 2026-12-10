@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1266,4 +1267,807 @@ func TestLarkCLIOutboundAndInboxReplyCard2Rendering(t *testing.T) {
 			}
 		}
 	}
+}
+
+func countCLILogLines(t *testing.T, logPath, substr string) int {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0
+		}
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line != "" && strings.Contains(line, substr) {
+			count++
+		}
+	}
+	return count
+}
+
+func writeBarrierOutboundCLI(t *testing.T, logPath, readyDir, goDir string) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "fake-lark-barrier.sh")
+	script := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "` + logPath + `"
+if [ "${1:-}" = "--profile" ]; then
+  shift 2
+fi
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
+  printf 'ready\n' > "` + readyDir + `/auth.fifo"
+  IFS= read -r _ < "` + goDir + `/auth.fifo"
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
+  printf 'ready\n' > "` + readyDir + `/chat.fifo"
+  IFS= read -r _ < "` + goDir + `/chat.fifo"
+  printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_example_group","name":"Example Team","chat_mode":"group","chat_type":"group"}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "+messages-mget" ]; then
+  printf 'ready\n' > "` + readyDir + `/mget.fifo"
+  IFS= read -r _ < "` + goDir + `/mget.fifo"
+  printf '%s\n' '{"ok":true,"data":{"messages":[{"message_id":"om_example_parent_1","chat_id":"oc_example_group","msg_type":"text","sender":{"name":"Example Peer"},"content":"{\"text\":\"Can we ship today?\"}"}]}}'
+  exit 0
+fi
+printf '%s\n' '{"ok":true,"data":{}}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func startFIFOBarrier(t *testing.T, names []string) (readyDir, goDir string, arrived <-chan string, release func(...string), cleanup func()) {
+	t.Helper()
+	dir := t.TempDir()
+	readyDir = filepath.Join(dir, "ready")
+	goDir = filepath.Join(dir, "go")
+	if err := os.MkdirAll(readyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(goDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	readyFiles := make(map[string]*os.File, len(names))
+	goFiles := make(map[string]*os.File, len(names))
+	closeAll := func() {
+		for _, f := range readyFiles {
+			_ = f.Close()
+		}
+		for _, f := range goFiles {
+			_ = f.Close()
+		}
+	}
+	for _, name := range names {
+		rp := filepath.Join(readyDir, name+".fifo")
+		gp := filepath.Join(goDir, name+".fifo")
+		if err := makeThreadTestFIFO(rp); err != nil {
+			closeAll()
+			t.Fatal(err)
+		}
+		if err := makeThreadTestFIFO(gp); err != nil {
+			closeAll()
+			t.Fatal(err)
+		}
+		// Open both FIFOs synchronously with O_RDWR before launching readers or
+		// returning: writes to readyF/goF never block even if a subprocess exits
+		// early, and cleanup wakes every blocked Read without ENXIO races.
+		rf, err := os.OpenFile(rp, os.O_RDWR, 0)
+		if err != nil {
+			closeAll()
+			t.Fatal(err)
+		}
+		readyFiles[name] = rf
+		gf, err := os.OpenFile(gp, os.O_RDWR, 0)
+		if err != nil {
+			closeAll()
+			t.Fatal(err)
+		}
+		goFiles[name] = gf
+	}
+
+	arrCh := make(chan string, len(names))
+	var readyWG sync.WaitGroup
+	for _, name := range names {
+		rf := readyFiles[name]
+		readyWG.Add(1)
+		go func(k string, f *os.File) {
+			defer readyWG.Done()
+			buf := make([]byte, 32)
+			n, err := f.Read(buf)
+			if err == nil && n > 0 && strings.HasPrefix(string(buf[:n]), "ready") {
+				arrCh <- k
+			}
+		}(name, rf)
+	}
+
+	var (
+		mu       sync.Mutex
+		released = make(map[string]bool, len(names))
+		closed   bool
+	)
+	release = func(targets ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return
+		}
+		if len(targets) == 0 {
+			targets = names
+		}
+		for _, name := range targets {
+			if released[name] {
+				continue
+			}
+			if gf, ok := goFiles[name]; ok {
+				released[name] = true
+				_, _ = gf.WriteString("go\n")
+			}
+		}
+	}
+
+	var cleanupOnce sync.Once
+	cleanup = func() {
+		cleanupOnce.Do(func() {
+			mu.Lock()
+			if !closed {
+				for _, name := range names {
+					if !released[name] {
+						released[name] = true
+						_, _ = goFiles[name].WriteString("go\n")
+					}
+					_, _ = readyFiles[name].WriteString("abort\n")
+				}
+			}
+			mu.Unlock()
+			readyWG.Wait()
+			mu.Lock()
+			if !closed {
+				closed = true
+				closeAll()
+			}
+			mu.Unlock()
+		})
+	}
+	t.Cleanup(cleanup)
+	return readyDir, goDir, arrCh, release, cleanup
+}
+
+func TestLarkCLIOutboundPreparePreflightConcurrencyAndReuse(t *testing.T) {
+	requirePOSIXThreadTest(t)
+
+	logPath := filepath.Join(t.TempDir(), "barrier.log")
+	names := []string{"chat", "auth", "mget"}
+	readyDir, goDir, arrived, release, cleanup := startFIFOBarrier(t, names)
+	bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
+
+	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+	c := NewWithRunner(r)
+
+	prepCtx, cancel := context.WithTimeout(i18n.With(context.Background(), i18n.En), 5*time.Second)
+	defer cancel()
+
+	type prepOutcome struct {
+		res connectorwire.OutboundPrepareResult
+		err error
+	}
+	done := make(chan prepOutcome, 1)
+	go func() {
+		res, err := c.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "Shipping now.",
+			ReplyTo: "om_example_parent_1",
+		})
+		done <- prepOutcome{res: res, err: err}
+	}()
+
+	// Deterministic 3-way concurrency proof: GetChatAs, AuthStatus, and MessageAs
+	// MUST all enter simultaneously before any of them is released. Serial
+	// execution would block on the first call's go FIFO and fail here.
+	seen := map[string]bool{}
+	deadline := time.After(4 * time.Second)
+	for len(seen) < len(names) {
+		select {
+		case k := <-arrived:
+			seen[k] = true
+		case <-deadline:
+			release()
+			cancel()
+			<-done
+			_, _ = r.AuthStatus(context.Background())
+			cleanup()
+			t.Fatalf("preflight calls did not execute concurrently; arrived=%v want=%v", seen, names)
+		}
+	}
+
+	release()
+	out := <-done
+	cleanup()
+
+	if out.err != nil || !out.res.Supported || len(out.res.Options) != 2 {
+		t.Fatalf("concurrent PrepareOutbound = %+v, err=%v", out.res, out.err)
+	}
+	for _, opt := range out.res.Options {
+		if opt.Disabled {
+			t.Fatalf("expected enabled option %s, got %+v", opt.OptionKey, opt)
+		}
+		if opt.ResolvedName != "Example Team" {
+			t.Fatalf("option %s ResolvedName = %q, want Example Team", opt.OptionKey, opt.ResolvedName)
+		}
+	}
+	if out.res.ReplyPreview != "Example Peer: Can we ship today?" {
+		t.Fatalf("ReplyPreview = %q, want %q", out.res.ReplyPreview, "Example Peer: Can we ship today?")
+	}
+	// Prefetched MessageAs("bot") MUST be reused without spawning a second mget.
+	if got := countCLILogLines(t, logPath, "+messages-mget"); got != 1 {
+		t.Fatalf("+messages-mget invoked %d times, want 1", got)
+	}
+}
+
+func TestLarkCLIOutboundPreparePreflightExclusionZeroLeakage(t *testing.T) {
+	requirePOSIXThreadTest(t)
+	enCtx := i18n.With(context.Background(), i18n.En)
+	wantExcluded := i18n.T(i18n.En, "assistant-outbound.larkcli_chat_excluded")
+
+	t.Run("direct-chats exclusion skips speculative mget and leaks zero metadata", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "excl-dm.log")
+		bin := writeFakeOutboundCLI(t, logPath)
+		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+		if err := c.SetManagedInboxVisibility(nil, true); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_bot_dm",
+			Text:    "Private reply",
+			ReplyTo: "om_example_bot_dm",
+		})
+		if err != nil || !res.Supported || len(res.Options) != 2 {
+			t.Fatalf("direct-excluded prepare = %+v, err=%v", res, err)
+		}
+		if res.ReplyPreview != "" {
+			t.Fatalf("direct-excluded chat leaked ReplyPreview: %q", res.ReplyPreview)
+		}
+		for _, opt := range res.Options {
+			if !opt.Disabled || opt.UnavailableReason != wantExcluded ||
+				opt.ResolvedName != "" || opt.Detail != "" || opt.Hint != "" ||
+				opt.ChatScope != connectorwire.OutboundChatScopeUnknown {
+				t.Fatalf("direct-excluded option leaked metadata: %+v", opt)
+			}
+		}
+		if got := countCLILogLines(t, logPath, "+messages-mget"); got != 0 {
+			t.Fatalf("direct-chats excluded DM invoked +messages-mget %d times, want 0", got)
+		}
+	})
+
+	t.Run("concurrent TOCTOU exclusion cancels blocked MessageAs promptly and leaks zero metadata", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "excl-toctou-cancel.log")
+		names := []string{"chat", "auth", "mget"}
+		readyDir, goDir, arrived, release, cleanup := startFIFOBarrier(t, names)
+		bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
+
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		prepCtx, cancel := context.WithTimeout(enCtx, 5*time.Second)
+		defer cancel()
+
+		type prepOutcome struct {
+			res connectorwire.OutboundPrepareResult
+			err error
+		}
+		done := make(chan prepOutcome, 1)
+		go func() {
+			res, err := c.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+				Channel: "larkcli",
+				Target:  "oc_example_group",
+				Text:    "Sensitive reply",
+				ReplyTo: "om_example_parent_1",
+			})
+			done <- prepOutcome{res: res, err: err}
+		}()
+
+		seen := map[string]bool{}
+		deadline := time.After(4 * time.Second)
+		for len(seen) < len(names) {
+			select {
+			case k := <-arrived:
+				seen[k] = true
+			case <-deadline:
+				release()
+				cancel()
+				<-done
+				_, _ = r.AuthStatus(context.Background())
+				cleanup()
+				t.Fatalf("TOCTOU preflight calls did not enter concurrently; arrived=%v", seen)
+			}
+		}
+
+		// Exclude the target chat while GetChatAs and MessageAs are both in flight.
+		if err := c.SetManagedInboxVisibility([]string{"oc_example_group"}, false); err != nil {
+			release()
+			cancel()
+			<-done
+			_, _ = r.AuthStatus(context.Background())
+			cleanup()
+			t.Fatal(err)
+		}
+
+		// Release ONLY chat and auth, keeping mget blocked on go/mget.fifo:
+		// GetChatAs must observe the exclusion and cancel prefetchCtx promptly
+		// so preflightWG.Wait() does not hang on the blocked MessageAs subprocess.
+		release("chat", "auth")
+		var out prepOutcome
+		select {
+		case out = <-done:
+		case <-time.After(3 * time.Second):
+			release()
+			cancel()
+			<-done
+			_, _ = r.AuthStatus(context.Background())
+			cleanup()
+			t.Fatal("PrepareOutbound hung waiting on blocked MessageAs after TOCTOU exclusion")
+		}
+		release()
+		cleanup()
+
+		if out.err != nil || !out.res.Supported || len(out.res.Options) != 2 {
+			t.Fatalf("TOCTOU-excluded prepare = %+v, err=%v", out.res, out.err)
+		}
+		if out.res.ReplyPreview != "" {
+			t.Fatalf("TOCTOU-excluded chat leaked prefetched ReplyPreview: %q", out.res.ReplyPreview)
+		}
+		for _, opt := range out.res.Options {
+			if !opt.Disabled || opt.UnavailableReason != wantExcluded ||
+				opt.ResolvedName != "" || opt.Detail != "" || opt.Hint != "" ||
+				opt.ChatScope != connectorwire.OutboundChatScopeUnknown {
+				t.Fatalf("TOCTOU-excluded option leaked metadata: %+v", opt)
+			}
+		}
+	})
+
+	t.Run("concurrent TOCTOU exclusion discards already-completed prefetched preview and metadata", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "excl-toctou-completed.log")
+		names := []string{"chat", "auth", "mget"}
+		readyDir, goDir, arrived, release, cleanup := startFIFOBarrier(t, names)
+		bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
+
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		prepCtx, cancel := context.WithTimeout(enCtx, 5*time.Second)
+		defer cancel()
+
+		type prepOutcome struct {
+			res connectorwire.OutboundPrepareResult
+			err error
+		}
+		done := make(chan prepOutcome, 1)
+		go func() {
+			res, err := c.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+				Channel: "larkcli",
+				Target:  "oc_example_group",
+				Text:    "Sensitive reply",
+				ReplyTo: "om_example_parent_1",
+			})
+			done <- prepOutcome{res: res, err: err}
+		}()
+
+		seen := map[string]bool{}
+		deadline := time.After(4 * time.Second)
+		for len(seen) < len(names) {
+			select {
+			case k := <-arrived:
+				seen[k] = true
+			case <-deadline:
+				release()
+				cancel()
+				<-done
+				_, _ = r.AuthStatus(context.Background())
+				cleanup()
+				t.Fatalf("TOCTOU preflight calls did not enter concurrently; arrived=%v", seen)
+			}
+		}
+
+		// Let MessageAs finish first so it populates botReplyPrefetch with real preview
+		// content, then exclude the chat before releasing GetChatAs and AuthStatus.
+		release("mget")
+		if err := c.SetManagedInboxVisibility([]string{"oc_example_group"}, false); err != nil {
+			release()
+			cancel()
+			<-done
+			_, _ = r.AuthStatus(context.Background())
+			cleanup()
+			t.Fatal(err)
+		}
+		release("chat", "auth")
+		out := <-done
+		cleanup()
+
+		if out.err != nil || !out.res.Supported || len(out.res.Options) != 2 {
+			t.Fatalf("TOCTOU-excluded prepare = %+v, err=%v", out.res, out.err)
+		}
+		if out.res.ReplyPreview != "" {
+			t.Fatalf("TOCTOU-excluded chat leaked completed ReplyPreview: %q", out.res.ReplyPreview)
+		}
+		for _, opt := range out.res.Options {
+			if !opt.Disabled || opt.UnavailableReason != wantExcluded ||
+				opt.ResolvedName != "" || opt.Detail != "" || opt.Hint != "" ||
+				opt.ChatScope != connectorwire.OutboundChatScopeUnknown {
+				t.Fatalf("TOCTOU-excluded option leaked metadata: %+v", opt)
+			}
+		}
+	})
+}
+
+func TestLarkCLIOutboundPreparePreflightCacheHitSkipsMessagePrefetch(t *testing.T) {
+	requirePOSIXThreadTest(t)
+	logPath := filepath.Join(t.TempDir(), "cache-hit.log")
+	bin := writeFakeOutboundCLI(t, logPath)
+	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+	c := NewWithRunner(r)
+	enCtx := i18n.With(context.Background(), i18n.En)
+
+	c.inboxMu.Lock()
+	c.inboxThings = map[string]connectorwire.InboxThing{
+		"larkcli:chat:oc_example_group": {
+			Last:    "om_example_cached_1",
+			Sender:  "Cached Peer",
+			Preview: "Already in memory",
+			Kind:    "group",
+			Tags:    []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_group"}},
+		},
+		"larkcli:chat:oc_example_other": {
+			Last:    "om_example_cached_other",
+			Sender:  "Other Peer",
+			Preview: "Wrong chat",
+			Kind:    "group",
+			Tags:    []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_other"}},
+		},
+	}
+	c.inboxMu.Unlock()
+
+	res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+		Channel: "larkcli",
+		Target:  "oc_example_group",
+		Text:    "Replying to cached message",
+		ReplyTo: "om_example_cached_1",
+	})
+	if err != nil || !res.Supported || len(res.Options) != 2 {
+		t.Fatalf("cache-hit prepare = %+v, err=%v", res, err)
+	}
+	for _, opt := range res.Options {
+		if opt.Disabled {
+			t.Fatalf("cache-hit option unexpectedly disabled: %+v", opt)
+		}
+	}
+	if res.ReplyPreview != "Cached Peer: Already in memory" {
+		t.Fatalf("cache-hit ReplyPreview = %q, want %q", res.ReplyPreview, "Cached Peer: Already in memory")
+	}
+	if got := countCLILogLines(t, logPath, "+messages-mget"); got != 0 {
+		t.Fatalf("cache-hit PrepareOutbound invoked +messages-mget %d times, want 0", got)
+	}
+
+	// Cross-chat cache hit must still disable options with zero +messages-mget calls.
+	mismatch, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+		Channel: "larkcli",
+		Target:  "oc_example_group",
+		Text:    "Wrong chat cached reply",
+		ReplyTo: "om_example_cached_other",
+	})
+	if err != nil || len(mismatch.Options) != 2 {
+		t.Fatalf("cache-hit mismatch prepare = %+v, err=%v", mismatch, err)
+	}
+	for _, opt := range mismatch.Options {
+		if !opt.Disabled || opt.UnavailableReason != i18n.T(i18n.En, "assistant-outbound.larkcli_reply_target_mismatch") {
+			t.Fatalf("cache-hit mismatch option = %+v", opt)
+		}
+	}
+	if mismatch.ReplyPreview != "" {
+		t.Fatalf("cache-hit mismatch leaked ReplyPreview: %q", mismatch.ReplyPreview)
+	}
+	if got := countCLILogLines(t, logPath, "+messages-mget"); got != 0 {
+		t.Fatalf("cache-hit mismatch invoked +messages-mget %d times, want 0", got)
+	}
+}
+
+func TestLarkCLIOutboundPreparePreflightBotErrorScopeFallbackAndCrossChatParity(t *testing.T) {
+	requirePOSIXThreadTest(t)
+	enCtx := i18n.With(context.Background(), i18n.En)
+
+	t.Run("bot error preserves user fallback and reply verification", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "bot-err.log")
+		bin := writeFakeOutboundCLI(t, logPath)
+		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_owner_dm",
+			Text:    "Reply in owner DM",
+			ReplyTo: "om_example_owner_dm",
+		})
+		if err != nil || !res.Supported || len(res.Options) != 2 {
+			t.Fatalf("owner dm reply prepare = %+v, err=%v", res, err)
+		}
+		if botOpt := res.Options[0]; !botOpt.Disabled || botOpt.ChatScope != connectorwire.OutboundChatScopeOwnerDM ||
+			botOpt.UnavailableReason != i18n.T(i18n.En, "assistant-outbound.bot_not_in_dm") {
+			t.Fatalf("bot option = %+v, want disabled bot_not_in_dm", botOpt)
+		}
+		if userOpt := res.Options[1]; userOpt.Disabled || userOpt.ChatScope != connectorwire.OutboundChatScopeOwnerDM {
+			t.Fatalf("user option = %+v, want enabled owner_dm", userOpt)
+		}
+		if res.ReplyPreview != "Example Peer: Owner DM msg" {
+			t.Fatalf("ReplyPreview = %q, want %q", res.ReplyPreview, "Example Peer: Owner DM msg")
+		}
+	})
+
+	t.Run("bot missing_scope falls back to user once and caches user outcome", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "scope-fallback.log")
+		bin := writeFakeOutboundCLI(t, logPath)
+		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+		t.Setenv("LARKCLI_OUTBOUND_MGET_BOT", "missing_scope")
+		t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "ok")
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		okRes, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "Scope fallback ok",
+			ReplyTo: "om_example_parent_1",
+		})
+		if err != nil || len(okRes.Options) != 2 || okRes.Options[0].Disabled || okRes.Options[1].Disabled {
+			t.Fatalf("scope fallback ok prepare = %+v, err=%v", okRes, err)
+		}
+		if okRes.ReplyPreview != "Example Peer: Can we ship today? Please confirm." {
+			t.Fatalf("scope fallback ok ReplyPreview = %q", okRes.ReplyPreview)
+		}
+		if got := countCLILogLines(t, logPath, "+messages-mget"); got != 2 {
+			t.Fatalf("scope fallback ok invoked +messages-mget %d times, want 2 (1 bot + 1 user)", got)
+		}
+
+		// When user also lacks scope: bot stays enabled, user fails closed, and user mget is not duplicated.
+		logPath2 := filepath.Join(t.TempDir(), "scope-both-missing.log")
+		bin2 := writeFakeOutboundCLI(t, logPath2)
+		t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "missing_scope")
+		r2 := adapter.New(adapter.Config{Bin: bin2, Profile: "example", Timeout: 5 * time.Second})
+		c2 := NewWithRunner(r2)
+
+		bothRes, err := c2.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "Both missing scope",
+			ReplyTo: "om_example_parent_1",
+		})
+		if err != nil || len(bothRes.Options) != 2 {
+			t.Fatalf("both missing scope prepare = %+v, err=%v", bothRes, err)
+		}
+		if bothRes.Options[0].Disabled {
+			t.Fatalf("bot option unexpectedly disabled: %+v", bothRes.Options[0])
+		}
+		if !bothRes.Options[1].Disabled || bothRes.Options[1].UnavailableReason != i18n.T(i18n.En, "assistant-outbound.larkcli_missing_permission") {
+			t.Fatalf("user option = %+v, want disabled missing_permission", bothRes.Options[1])
+		}
+		if bothRes.ReplyPreview != "" {
+			t.Fatalf("unconfirmed scope fallback leaked ReplyPreview: %q", bothRes.ReplyPreview)
+		}
+		if got := countCLILogLines(t, logPath2, "+messages-mget"); got != 2 {
+			t.Fatalf("both missing scope invoked +messages-mget %d times, want 2 (1 bot + 1 reused user)", got)
+		}
+	})
+
+	t.Run("cross-chat mismatch reuses prefetched bot mget without duplicate call", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "cross-chat.log")
+		bin := writeFakeOutboundCLI(t, logPath)
+		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "Cross-chat mismatch",
+			ReplyTo: "om_example_other_chat",
+		})
+		if err != nil || len(res.Options) != 2 {
+			t.Fatalf("cross-chat prepare = %+v, err=%v", res, err)
+		}
+		for _, opt := range res.Options {
+			if !opt.Disabled || opt.UnavailableReason != i18n.T(i18n.En, "assistant-outbound.larkcli_reply_target_mismatch") {
+				t.Fatalf("cross-chat option = %+v, want disabled mismatch", opt)
+			}
+		}
+		if res.ReplyPreview != "" {
+			t.Fatalf("cross-chat mismatch leaked ReplyPreview: %q", res.ReplyPreview)
+		}
+		if got := countCLILogLines(t, logPath, "+messages-mget"); got != 2 {
+			t.Fatalf("cross-chat mismatch invoked +messages-mget %d times, want 2 (1 prefetched bot + 1 user)", got)
+		}
+	})
+}
+
+func TestLarkCLIOutboundPrepareChatMembersTimeoutAndErrorDegradation(t *testing.T) {
+	requirePOSIXThreadTest(t)
+	enCtx := i18n.With(context.Background(), i18n.En)
+
+	t.Run("slow ChatMembers degrades mention hints cleanly without disabling options or failing prepare", func(t *testing.T) {
+
+		prevTimeout := prepareChatMembersTimeout
+		prepareChatMembersTimeout = 150 * time.Millisecond
+		t.Cleanup(func() { prepareChatMembersTimeout = prevTimeout })
+
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "members-slow.log")
+		names := []string{"bot", "user"}
+		readyDir, goDir, arrived, release, cleanup := startFIFOBarrier(t, names)
+
+		bin := filepath.Join(dir, "fake-lark-slow-members.sh")
+		script := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "` + logPath + `"
+if [ "${1:-}" = "--profile" ]; then
+  shift 2
+fi
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
+  printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_example_group","name":"Example Team","chat_mode":"group","chat_type":"group"}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "+chat-members-list" ]; then
+  ident=""
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = "--as" ]; then ident="$arg"; fi
+    prev="$arg"
+  done
+  printf 'ready\n' > "` + readyDir + `/${ident}.fifo"
+  IFS= read -r _ < "` + goDir + `/${ident}.fifo"
+  printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_example_group","users":[{"member_id":"ou_synthetic_alice","name":"Alice Chen"}],"bots":[],"user_total":1,"bot_total":0,"has_more":false}}'
+  exit 0
+fi
+printf '%s\n' '{"ok":true,"data":{}}'
+`
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		prepCtx, cancel := context.WithTimeout(enCtx, 4*time.Second)
+		defer cancel()
+
+		// Intentionally do NOT release go/*.fifo before calling PrepareOutbound:
+		// ListChatMembersAs must hit prepareChatMembersTimeout and degrade cleanly.
+		res, err := c.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "@Alice Chen please review",
+			Mentions: []connectorwire.OutboundMention{
+				{Ref: "7000000000000000001", Name: "Alice Chen"},
+			},
+		})
+		// Wait for both detached singleflight subprocesses to reach ready, then
+		// release and join them before evaluating assertions so zero subprocesses
+		// outlive TempDir cleanup even on failure.
+		seen := map[string]bool{}
+		waitDeadline := time.After(4 * time.Second)
+		for len(seen) < len(names) {
+			select {
+			case k := <-arrived:
+				seen[k] = true
+			case <-waitDeadline:
+				release()
+				for _, ident := range names {
+					_, _ = r.ListChatMembersAs(context.Background(), ident, "oc_example_group")
+				}
+				cleanup()
+				t.Fatalf("timed out waiting for detached ChatMembers calls; arrived=%v", seen)
+			}
+		}
+		release()
+		for _, ident := range names {
+			if _, joinErr := r.ListChatMembersAs(context.Background(), ident, "oc_example_group"); joinErr != nil {
+				cleanup()
+				t.Fatalf("joining detached ListChatMembersAs(%s) err = %v", ident, joinErr)
+			}
+		}
+		cleanup()
+
+		if err != nil || !res.Supported || len(res.Options) != 2 {
+			t.Fatalf("slow ChatMembers prepare = %+v, err=%v", res, err)
+		}
+		if prepCtx.Err() != nil {
+			t.Fatalf("slow ChatMembers exhausted parent prepare context: %v", prepCtx.Err())
+		}
+		for _, opt := range res.Options {
+			if opt.Disabled {
+				t.Fatalf("slow ChatMembers unexpectedly disabled option %s: %+v", opt.OptionKey, opt)
+			}
+			if !strings.Contains(opt.Hint, "@Alice Chen") {
+				t.Fatalf("slow ChatMembers option %s missing degraded mention hint: %q", opt.OptionKey, opt.Hint)
+			}
+		}
+	})
+
+	t.Run("failing ChatMembers degrades mention hints cleanly without disabling options", func(t *testing.T) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "members-err.log")
+		bin := filepath.Join(dir, "fake-lark-err-members.sh")
+		script := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "` + logPath + `"
+if [ "${1:-}" = "--profile" ]; then
+  shift 2
+fi
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user"]}}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
+  printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_example_group","name":"Example Team","chat_mode":"group","chat_type":"group"}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "+chat-members-list" ]; then
+  printf '%s\n' '{"error":{"type":"rate_limit","subtype":"rate_limited","message":"too many requests"}}' >&2
+  exit 4
+fi
+printf '%s\n' '{"ok":true,"data":{}}'
+`
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
+		c := NewWithRunner(r)
+
+		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "@Alice Chen please review",
+			Mentions: []connectorwire.OutboundMention{
+				{Ref: "7000000000000000001", Name: "Alice Chen"},
+			},
+		})
+		if err != nil || !res.Supported || len(res.Options) != 2 {
+			t.Fatalf("erroring ChatMembers prepare = %+v, err=%v", res, err)
+		}
+		for _, opt := range res.Options {
+			if opt.Disabled {
+				t.Fatalf("erroring ChatMembers unexpectedly disabled option %s: %+v", opt.OptionKey, opt)
+			}
+			if !strings.Contains(opt.Hint, "@Alice Chen") {
+				t.Fatalf("erroring ChatMembers option %s missing degraded mention hint: %q", opt.OptionKey, opt.Hint)
+			}
+		}
+
+		// Without mentions, PrepareOutbound skips ChatMembers completely.
+		before := countCLILogLines(t, logPath, "+chat-members-list")
+		noMentionRes, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "Plain update",
+		})
+		if err != nil || len(noMentionRes.Options) != 2 {
+			t.Fatalf("no-mention prepare = %+v, err=%v", noMentionRes, err)
+		}
+		if after := countCLILogLines(t, logPath, "+chat-members-list"); after != before {
+			t.Fatalf("no-mention PrepareOutbound unexpectedly invoked +chat-members-list (%d -> %d)", before, after)
+		}
+	})
 }

@@ -43,6 +43,9 @@ func (c *testOutboundConnector) SendOutbound(ctx context.Context, req connector.
 }
 
 func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
+	if outboundPrepareTimeout != 8*time.Second {
+		t.Fatalf("default outboundPrepareTimeout = %v, want 8s", outboundPrepareTimeout)
+	}
 	prevTimeout := outboundPrepareTimeout
 	outboundPrepareTimeout = 150 * time.Millisecond
 	t.Cleanup(func() { outboundPrepareTimeout = prevTimeout })

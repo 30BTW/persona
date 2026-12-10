@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -70,6 +71,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	visInvalid := c.managedInboxVisibilityInvalid
 	_, visExcluded := c.inboxExcludeChats[target]
 	_, visManagedExcluded := c.managedInboxExcludeChats[target]
+	visDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats
 	c.inboxMu.Unlock()
 	explicitlyExcluded := visInvalid || visExcluded || visManagedExcluded
 	if explicitlyExcluded {
@@ -98,8 +100,53 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}, nil
 	}
 
-	botChat, botErr := c.runner.GetChatAs(ctx, "bot", target)
-	auth, authErr := c.runner.AuthStatus(ctx)
+	replyTo := strings.TrimSpace(req.ReplyTo)
+	shouldPrefetchReply := !visDirect && validLarkReplyMessageID(replyTo)
+	if shouldPrefetchReply {
+		if _, _, known := c.knownReplyMessage(replyTo); known {
+			shouldPrefetchReply = false
+		}
+	}
+
+	var (
+		botChat          adapter.Chat
+		botErr           error
+		auth             adapter.AuthStatus
+		authErr          error
+		botReplyPrefetch *replyMessageLookup
+		prefetchCanceled atomic.Bool
+	)
+
+	prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
+	defer cancelPrefetch()
+
+	var preflightWG sync.WaitGroup
+	preflightWG.Add(2)
+	go func() {
+		defer preflightWG.Done()
+		botChat, botErr = c.runner.GetChatAs(ctx, "bot", target)
+		if botErr != nil || c.replyChatExcluded(target, botChat.ChatType, botChat.ChatMode) {
+			prefetchCanceled.Store(true)
+			cancelPrefetch()
+		}
+	}()
+	go func() {
+		defer preflightWG.Done()
+		auth, authErr = c.runner.AuthStatus(ctx)
+	}()
+	if shouldPrefetchReply {
+		preflightWG.Add(1)
+		go func() {
+			defer preflightWG.Done()
+			msg, found, err := c.runner.MessageAs(prefetchCtx, "bot", replyTo)
+			botReplyPrefetch = &replyMessageLookup{
+				msg:   msg,
+				found: found,
+				err:   err,
+			}
+		}()
+	}
+	preflightWG.Wait()
 
 	var (
 		chatType string
@@ -219,7 +266,6 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}, nil
 	}
 
-	replyTo := strings.TrimSpace(req.ReplyTo)
 	replyPreview := ""
 	if (replyTo != "" || req.ReplyInThread) && !validLarkReplyMessageID(replyTo) {
 		if req.ReplyInThread {
@@ -243,6 +289,10 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 			}
 		}
 	} else if replyTo != "" {
+		replyCache := map[string]replyMessageLookup{}
+		if botReplyPrefetch != nil && !prefetchCanceled.Load() {
+			replyCache["bot"] = *botReplyPrefetch
+		}
 		confirmedSameChat := false
 		enabledRemaining := false
 		for i := range options {
@@ -253,7 +303,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 				enabledRemaining = true
 				continue
 			}
-			preview, confirmed, failRes := c.verifyAndPreviewReplyTarget(ctx, lang, options[i].OptionKey, target, replyTo)
+			preview, confirmed, failRes := c.verifyAndPreviewReplyTargetWithCache(ctx, lang, options[i].OptionKey, target, replyTo, replyCache)
 			if failRes != nil {
 				options[i].Disabled = true
 				options[i].UnavailableReason = failRes.Reason
@@ -557,6 +607,12 @@ func (c *Connector) verifyReplyTarget(ctx context.Context, lang i18n.Lang, ident
 	return failRes
 }
 
+type replyMessageLookup struct {
+	msg   adapter.Message
+	found bool
+	err   error
+}
+
 // verifyAndPreviewReplyTarget verifies that replyTo belongs to target via
 // in-memory inboxThings or read-only `im +messages-mget`, returning a concise
 // preview when verified.
@@ -572,6 +628,10 @@ func (c *Connector) verifyReplyTarget(ctx context.Context, lang i18n.Lang, ident
 //     or ErrMessageReadScopeMissing), may a bot-only setup proceed once target
 //     itself has passed chat-ID and visibility checks (confirmedSameChat=false).
 func (c *Connector) verifyAndPreviewReplyTarget(ctx context.Context, lang i18n.Lang, identity, target, replyTo string) (preview string, confirmedSameChat bool, failRes *connectorwire.OutboundSendResult) {
+	return c.verifyAndPreviewReplyTargetWithCache(ctx, lang, identity, target, replyTo, nil)
+}
+
+func (c *Connector) verifyAndPreviewReplyTargetWithCache(ctx context.Context, lang i18n.Lang, identity, target, replyTo string, cache map[string]replyMessageLookup) (preview string, confirmedSameChat bool, failRes *connectorwire.OutboundSendResult) {
 	refuse := func(reason string) (string, bool, *connectorwire.OutboundSendResult) {
 		return "", false, &connectorwire.OutboundSendResult{
 			Outcome: connectorwire.OutboundOutcomeRefused,
@@ -592,10 +652,23 @@ func (c *Connector) verifyAndPreviewReplyTarget(ctx context.Context, lang i18n.L
 		return knownPreview, true, nil
 	}
 
-	msg, found, err := c.runner.MessageAs(ctx, identity, replyTo)
+	fetchMessage := func(ident string) (adapter.Message, bool, error) {
+		if cache != nil {
+			if cached, ok := cache[ident]; ok {
+				return cached.msg, cached.found, cached.err
+			}
+		}
+		msg, found, err := c.runner.MessageAs(ctx, ident, replyTo)
+		if cache != nil {
+			cache[ident] = replyMessageLookup{msg: msg, found: found, err: err}
+		}
+		return msg, found, err
+	}
+
+	msg, found, err := fetchMessage(identity)
 	if err != nil {
 		if identity == "bot" && errors.Is(err, adapter.ErrMessageReadScopeMissing) {
-			userMsg, userFound, userErr := c.runner.MessageAs(ctx, "user", replyTo)
+			userMsg, userFound, userErr := fetchMessage("user")
 			if userErr == nil {
 				if !userFound || userMsg.ChatID != target {
 					return refuse(i18n.T(lang, "assistant-outbound.larkcli_reply_target_mismatch"))
