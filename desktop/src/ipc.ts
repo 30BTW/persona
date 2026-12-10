@@ -82,13 +82,18 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   /** Electron Tier 1 native HTML sandbox controller (ADR-2); omitted defaults fail closed (`verified: false`). */
   readonly htmlSandbox?: DesktopHtmlSandboxIPC;
 }): () => void {
+  const webContentsAlive = (): boolean => !window.isDestroyed() && !window.webContents.isDestroyed();
   const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
-    if (window.isDestroyed()) return false;
+    if (!webContentsAlive() || event.sender !== window.webContents) return false;
+    if (!event.senderFrame || event.senderFrame.detached || event.senderFrame !== event.sender.mainFrame) return false;
     const hub = deps.hub();
-    return event.sender === window.webContents && event.senderFrame === event.sender.mainFrame && !!hub && inHub(hub, event.senderFrame.url);
+    return !!hub && inHub(hub, event.senderFrame.url);
   };
-  const dictation = new DesktopDictation(event => { if (!window.isDestroyed()) window.webContents.send("desktop:dictation-event", event); }, dictationHelperPath(app.getAppPath()));
-  const meetingTranscription = new DesktopMeetingTranscription(event => { if (!window.isDestroyed()) window.webContents.send("desktop:meeting-transcribe-event", event); }, meetingTranscriptionHelperPath(app.getAppPath()));
+  const send = (channel: string, event: unknown): void => {
+    if (webContentsAlive()) window.webContents.send(channel, event);
+  };
+  const dictation = new DesktopDictation(event => send("desktop:dictation-event", event), dictationHelperPath(app.getAppPath()));
+  const meetingTranscription = new DesktopMeetingTranscription(event => send("desktop:meeting-transcribe-event", event), meetingTranscriptionHelperPath(app.getAppPath()));
   // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls, recordings and detached HTML views with it.
   const cleanupDictation = () => { dictation.cancel(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); };
   const onNavigation = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) cleanupDictation(); };
@@ -217,7 +222,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   });
   return () => {
     cleanupDictation();
-    if (!window.isDestroyed()) {
+    if (webContentsAlive()) {
       window.webContents.removeListener("did-start-navigation", onNavigation);
       window.webContents.removeListener("render-process-gone", cleanupDictation);
     }

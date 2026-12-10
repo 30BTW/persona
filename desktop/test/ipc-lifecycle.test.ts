@@ -41,9 +41,16 @@ class FakeNotification extends EventEmitter {
   }
 }
 
+interface FakeFrame {
+  url: string;
+  detached?: boolean;
+}
+
 interface FakeWindow extends EventEmitter {
   readonly webContents: EventEmitter & {
-    readonly mainFrame: { url: string };
+    mainFrame: FakeFrame | null;
+    destroyed: boolean;
+    isDestroyed(): boolean;
     readonly sent: Array<{ channel: string; payload: unknown }>;
     send(channel: string, payload: unknown): void;
   };
@@ -52,15 +59,35 @@ interface FakeWindow extends EventEmitter {
 }
 
 function createFakeWindow(url: string): FakeWindow {
-  const mainFrame = { url };
+  let currentMainFrame: FakeFrame | null = { url, detached: false };
   const sent: Array<{ channel: string; payload: unknown }> = [];
-  const webContents = Object.assign(new EventEmitter(), {
-    mainFrame,
+  const emitter = new EventEmitter();
+  const baseRemoveListener = emitter.removeListener.bind(emitter);
+  const webContents = Object.assign(emitter, {
+    destroyed: false,
+    isDestroyed() { return webContents.destroyed; },
     sent,
-    send(channel: string, payload: unknown) { sent.push({ channel, payload }); },
+    send(channel: string, payload: unknown) {
+      if (webContents.destroyed) throw new TypeError("Object has been destroyed");
+      sent.push({ channel, payload });
+    },
+    removeListener(eventName: string | symbol, listener: (...args: unknown[]) => void) {
+      if (webContents.destroyed) throw new TypeError("Object has been destroyed");
+      return baseRemoveListener(eventName, listener);
+    },
+  });
+  Object.defineProperty(webContents, "mainFrame", {
+    enumerable: true,
+    get() {
+      if (webContents.destroyed) throw new TypeError("Object has been destroyed");
+      return currentMainFrame;
+    },
+    set(value: FakeFrame | null) {
+      currentMainFrame = value;
+    },
   });
   const win = Object.assign(new EventEmitter(), {
-    webContents,
+    webContents: webContents as FakeWindow["webContents"],
     destroyed: false,
     isDestroyed() { return win.destroyed; },
   });
@@ -383,4 +410,70 @@ test("meeting transcription IPC forwards events to renderer and cancels helper o
   cleanup();
   assert.equal(state.ipcMain.listeners.has("desktop:meeting-transcribe-supported"), false);
   assert.equal(state.ipcMain.handlers.has("desktop:meeting-transcribe-start"), false);
+});
+
+test("IPC authorization rejects null or detached senderFrame without throwing", async (t) => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {})));
+
+  // Both senderFrame and mainFrame can be null when an IPC races with frame destruction/navigation.
+  win.webContents.mainFrame = null;
+  assert.deepEqual(sendSync(state, win, "desktop:presence"), { active: false, notifies: false });
+  assert.equal(sendSync(state, win, "desktop:notify", { title: "Alert", body: "b", tag: "t", route: "/s/1" }), false);
+  assert.deepEqual(await invoke(state, win, "desktop:dictation-start", { lang: "en-US" }), { ok: false, error: "unavailable" });
+  assert.deepEqual(await invoke(state, win, "desktop:island-get"), { supported: false, enabled: false });
+
+  // A detached main frame must not be authorized even if its last URL was on the hub origin.
+  win.webContents.mainFrame = { url: hubUrl, detached: true };
+  assert.deepEqual(sendSync(state, win, "desktop:presence"), { active: false, notifies: false });
+  assert.equal(sendSync(state, win, "desktop:notify", { title: "Alert", body: "b", tag: "t", route: "/s/1" }), false);
+  assert.deepEqual(await invoke(state, win, "desktop:dictation-start", { lang: "en-US" }), { ok: false, error: "unavailable" });
+  assert.equal(state.children.length, 0);
+
+  cleanup();
+});
+
+test("destroyed webContents does not throw during IPC authorization, helper event forwarding, or cleanup", async (t) => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  const liveFrame = win.webContents.mainFrame;
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {})));
+
+  // Start both helpers while the window and webContents are alive.
+  assert.deepEqual(await invoke(state, win, "desktop:dictation-start", { lang: "en-US" }), { ok: true });
+  assert.deepEqual(await invoke(state, win, "desktop:meeting-transcribe-start", { lang: "en-US" }), { ok: true });
+  assert.equal(state.children.length, 2);
+  const dictationChild = state.children[0]!;
+  const meetingChild = state.children[1]!;
+
+  // Simulate webContents tearing down before BrowserWindow.isDestroyed() flips to true.
+  win.webContents.destroyed = true;
+
+  // IPC calls with the stale sender must return unauthorized fallbacks instead of throwing.
+  const presenceEvent: { sender: FakeWindow["webContents"]; senderFrame: FakeFrame | null; returnValue?: unknown } = {
+    sender: win.webContents,
+    senderFrame: liveFrame,
+  };
+  for (const fn of state.ipcMain.listeners.get("desktop:presence") ?? []) fn(presenceEvent);
+  assert.deepEqual(presenceEvent.returnValue, { active: false, notifies: false });
+  const startHandler = state.ipcMain.handlers.get("desktop:dictation-start")!;
+  assert.deepEqual(await startHandler({ sender: win.webContents, senderFrame: liveFrame }, { lang: "en-US" }), { ok: false, error: "unavailable" });
+
+  // Helper stdout/close events arriving after webContents destruction must be dropped instead of throwing.
+  assert.doesNotThrow(() => {
+    dictationChild.stdout.write(JSON.stringify({ type: "ready" }) + "\n");
+    meetingChild.stdout.write(JSON.stringify({ type: "ready" }) + "\n");
+  });
+  assert.deepEqual(win.webContents.sent, []);
+
+  // Cleanup must not throw when removing listeners from an already-destroyed webContents,
+  // while still cancelling helpers and releasing IPC channels.
+  assert.doesNotThrow(() => cleanup());
+  assert.equal(dictationChild.killed, true);
+  assert.equal(meetingChild.killed, true);
+  assert.equal(state.ipcMain.listeners.has("desktop:presence"), false);
+  assert.equal(state.ipcMain.handlers.has("desktop:dictation-start"), false);
 });

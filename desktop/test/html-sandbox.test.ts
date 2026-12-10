@@ -165,6 +165,7 @@ function createFakeMainWindow(hubUrl: string, hubSession: FakeSession) {
     mainFrame,
     session: hubSession,
     sent,
+    isDestroyed: () => false,
     getURL: () => mainFrame.url,
     send(channel: string, payload: unknown) { sent.push({ channel, payload }); },
   });
