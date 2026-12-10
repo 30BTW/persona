@@ -12,10 +12,11 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const home = join(root, 'home')
   const personaDir = join(home, '.persona')
+  const assistantDir = join(personaDir, 'assistant')
   const dataDir = join(personaDir, 'data')
   const personaSkills = join(personaDir, 'skills')
   const claudeSkills = join(home, '.claude', 'skills')
-  for (const d of [dataDir, personaSkills, claudeSkills]) mkdirSync(d, { recursive: true })
+  for (const d of [assistantDir, dataDir, personaSkills, claudeSkills]) mkdirSync(d, { recursive: true })
   const kbFile = join(dataDir, 'chats', 'c1.json')
   mkdirSync(join(dataDir, 'chats'), { recursive: true })
   writeFileSync(kbFile, '{}')
@@ -38,7 +39,7 @@ function fixture(t) {
   writeFileSync(outside, 'secret')
   const secretInData = join(dataDir, 'secret.key')
   writeFileSync(secretInData, 'key')
-  return { root, home, personaDir, dataDir, personaSkills, claudeSkills, kbFile, skillFile, claudeSkillFile, linkedViaSymlink, outside, secretInData }
+  return { root, home, personaDir, assistantDir, dataDir, personaSkills, claudeSkills, kbFile, skillFile, claudeSkillFile, linkedViaSymlink, outside, secretInData }
 }
 
 function call(toolName, toolInput, rawToolCall) {
@@ -84,5 +85,91 @@ test('isInboxKnowledgeReadAllowed: fails closed outside roots, escapes, writes a
   ]
   for (const [label, c] of bad) {
     assert.equal(isInboxKnowledgeReadAllowed({ ...c, baseCwd: f.personaDir, home: f.home, knowledge: scope }), false, label)
+  }
+})
+
+test('isInboxKnowledgeReadAllowed: allows filename-filtered grep and cwd-relative Read ../ titles from assistant dir', (t) => {
+  const f = fixture(t)
+  const scope = { personaDir: f.personaDir, home: f.home }
+  const good = [
+    [
+      'grep_search inside data with filename Includes filter',
+      call('grep_search', { pattern: 'token', path: f.dataDir, include: '*.json' }, {
+        name: 'grep_search', kind: 'search',
+        rawInput: { Query: 'token', SearchPath: f.dataDir, Includes: ['*.json'] },
+      }),
+    ],
+    [
+      'Grep inside persona skills with filename glob filter',
+      call('Grep', { pattern: 'skill', path: f.personaSkills, glob: '*.md' }, {
+        name: 'grep_search', kind: 'search',
+        rawInput: { Query: 'skill', SearchPath: f.personaSkills, Includes: ['*.md'] },
+      }),
+    ],
+    [
+      'agy 1.5.26 nameless Read ../data title from assistant baseCwd',
+      call('Read', { file_path: f.kbFile }, {
+        kind: 'read', title: 'Read ../data/chats/c1.json',
+        locations: [{ path: f.kbFile }], rawInput: { Path: f.kbFile },
+      }),
+    ],
+    [
+      'view_file Read ../skills title from assistant baseCwd',
+      call('view_file', { file_path: f.skillFile }, {
+        name: 'view_file', kind: 'read', title: 'Read ../skills/my-skill/SKILL.md',
+        locations: [{ path: f.skillFile }], rawInput: { AbsolutePath: f.skillFile },
+      }),
+    ],
+    [
+      'Read ../skills/linked-skill title through bounded one-level skill symlink',
+      call('Read', { file_path: f.linkedViaSymlink }, {
+        kind: 'read', title: 'Read ../skills/linked-skill/SKILL.md',
+        locations: [{ path: f.linkedViaSymlink }], rawInput: { Path: f.linkedViaSymlink },
+      }),
+    ],
+  ]
+  for (const [label, c] of good) {
+    assert.equal(isInboxKnowledgeReadAllowed({ ...c, baseCwd: f.assistantDir, home: f.home, knowledge: scope }), true, label)
+  }
+
+  const bad = [
+    [
+      'grep_search with traversal Includes filter',
+      call('grep_search', { pattern: 'secret', path: f.dataDir }, {
+        name: 'grep_search', kind: 'search',
+        rawInput: { Query: 'secret', SearchPath: f.dataDir, Includes: ['../outside/*'] },
+      }),
+    ],
+    [
+      'Grep with absolute glob filter',
+      call('Grep', { pattern: 'secret', path: f.dataDir, glob: '/etc/*' }, {
+        name: 'grep_search', kind: 'search',
+        rawInput: { Query: 'secret', SearchPath: f.dataDir },
+      }),
+    ],
+    [
+      'Grep with path-bearing include filter',
+      call('Grep', { pattern: 'secret', path: f.dataDir, include: 'sub/*.json' }, {
+        name: 'grep_search', kind: 'search',
+        rawInput: { Query: 'secret', SearchPath: f.dataDir },
+      }),
+    ],
+    [
+      'Read with escaping relative ../ title from assistant baseCwd',
+      call('Read', { file_path: f.kbFile }, {
+        kind: 'read', title: 'Read ../../outside/secret.txt',
+        locations: [{ path: f.kbFile }], rawInput: { Path: f.kbFile },
+      }),
+    ],
+    [
+      'Read with escaping absolute title',
+      call('Read', { file_path: f.kbFile }, {
+        kind: 'read', title: `Read ${f.outside}`,
+        locations: [{ path: f.kbFile }], rawInput: { Path: f.kbFile },
+      }),
+    ],
+  ]
+  for (const [label, c] of bad) {
+    assert.equal(isInboxKnowledgeReadAllowed({ ...c, baseCwd: f.assistantDir, home: f.home, knowledge: scope }), false, label)
   }
 })
