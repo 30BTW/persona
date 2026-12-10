@@ -31,6 +31,13 @@ import (
 // can turn it off per machine (hub.json machines[].herdr_autostart false), and then herdr stays down after
 // `herdr server stop` as before.
 
+// herdrRecycleFlight tracks an in-flight classic-herdr recycle so concurrent pane_not_found starts wait for it
+// instead of probing the still-dying degraded server socket.
+type herdrRecycleFlight struct {
+	done chan struct{}
+	err  error
+}
+
 // herdrStarter is the node's state of starting herdr.
 type herdrStarter struct {
 	mu   sync.Mutex  // one start at a time
@@ -40,9 +47,11 @@ type herdrStarter struct {
 	init sync.Once
 	// started is the socket of a server this node process started itself (startHerdr); n.hstart.mu.
 	started string
-	// lastRecycle is when the #19711 pane_not_found recovery last stopped/restarted the classic server; n.hstart.mu.
-	// It rate-limits recycling so a burst of concurrent failed starts shares one recycle.
+	// lastRecycle is when the #19711 pane_not_found recovery last successfully stopped and restarted the classic
+	// server; recycle holds the currently in-flight recycle so concurrent failed starts share it. Both guarded by
+	// n.hstart.mu.
 	lastRecycle time.Time
+	recycle     *herdrRecycleFlight
 }
 
 func (s *herdrStarter) saidCh() chan struct{} {
