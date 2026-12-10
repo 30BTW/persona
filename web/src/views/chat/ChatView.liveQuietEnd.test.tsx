@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A Persona conversation's live text ends at its empty delta or its reply item, both of which come through the
-// session's subscription. When neither arrives, the page reads its newest items once the session row says the turn is
-// over and no delta came for LIVE_QUIET_MS, and ends the live text if they hold the turn's end or a reply (#28694).
+// session's subscription. When neither arrives, a preview that stalls after the session becomes idle is released.
+// The page checks its newest items when it still needs the saved reply (#28633, #28694).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ const thinking: Item = { id: "p#thinking", seq: 11, role: "assistant", kind: "th
 const reply: Item = { id: "p#text", seq: 12, role: "assistant", kind: "text", text: "FINAL ANSWER all merged changes are released.", ts: "2026-01-02T03:01:00Z" };
 const turnEnd = { id: "d#12", seq: 12, role: "system", kind: "turn_duration", turn_duration: { duration_ms: 60000 }, ts: "2026-01-02T03:01:00Z" } as unknown as Item;
 const PREVIEW = "PREVIEW half of the";
-const QUIET_MS = 10_000;
+const QUIET_MS = 2_000;
 
 const startSession: Partial<Session> = { status: "working", assistant: true };
 
@@ -187,7 +187,7 @@ describe("a Persona conversation's live text when its turn's end never arrives (
     expect(debugLines.some((line) => line.includes("fallback"))).toBe(false);
   });
 
-  it("keeps the live text when the newest items hold neither the turn's end nor a reply", async () => {
+  it("ends the preview even when the newest page has no turn-end item or reply", async () => {
     const reads = await mount();
     await streamPreview();
     await rowSays("done");
@@ -195,8 +195,8 @@ describe("a Persona conversation's live text when its turn's end never arrives (
     const before = reads.count;
     await settle(QUIET_MS * 5);
     expect(reads.count).toBeGreaterThan(before);
-    expect(shows(PREVIEW)).toBe(true);
-    expect(debugLines.some((line) => line.includes("fallback"))).toBe(false);
+    expect(shows(PREVIEW)).toBe(false);
+    expect(debugLines.some((line) => line.includes("live text ended by fallback"))).toBe(true);
   });
 
   it("starts the live text again when a later turn's delta comes after the fallback ended it", async () => {

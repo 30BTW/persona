@@ -19,7 +19,7 @@ vi.hoisted(() => {
 vi.mock("../../ui/model-panel/ModelPanel", () => ({ ModelPanel: ({ currentExtra }: { currentExtra?: React.ReactNode }) => <div data-testid="panel">{currentExtra}</div> }));
 
 const { AgentModelPill } = await import("./ModelPill");
-const { UltracodeLostNote } = await import("./Ultracode");
+const { UltracodeLostNote } = await import("./UltracodeLostNote");
 const { UltracodeStartRow, UltracodeSwitchRow } = await import("./UltracodeControls");
 const { SessionRow } = await import("../Sidebar");
 

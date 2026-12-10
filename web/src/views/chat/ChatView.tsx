@@ -148,8 +148,7 @@ import { permissionsCommand } from "../../lib/permissions-command";
 import { agentMenuLayout, isSpatialUi, openAgentSpatial } from "../AgentMenus";
 import { ChatSidebarButton } from "../ShellSwitch";
 import { useArchived } from "../../lib/agent-archives";
-import { UltracodeLostNote } from "./Ultracode";
-import { isUltracodeQueued, ultracodeQueueDone } from "../../lib/ultracode";
+import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode";
 import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
 import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
 import { agentQueuesFollowUp, followUpDeliveryMode, type FollowUpDeliveryMode } from "./follow-up-delivery";
@@ -249,6 +248,7 @@ const StoppedAgentLine = lazy(() => import("./StoppedAgentLine").then((m) => ({ 
 const CodexReadOnlyLine = lazy(() => import("./CodexReadOnlyLine").then((m) => ({ default: m.CodexReadOnlyLine })));
 const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine"));
 const RunningStatusBar = lazy(() => import("./RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
+const UltracodeLostNote = lazy(() => import("./UltracodeLostNote").then((m) => ({ default: m.UltracodeLostNote })));
 const ChatNavRail = lazy(() => import("./ChatNavRail").then((m) => ({ default: m.ChatNavRail })));
 const CommentMarks = lazy(() => import("./CommentMarks").then((m) => ({ default: m.CommentMarks })));
 const TranscriptWindowPager = lazy(() => import("./TranscriptWindowPager"));
@@ -557,6 +557,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     };
   }, [embeddedSub, embeddedParent, mid, sid]);
   const session = syntheticEmbedded ?? (detail.missing && heldSubRow ? heldSubRow : runtimeSession ?? heldSubRow);
+  const state = session ? activityOf(session) : "unknown";
+  const idle = state === "idle" || state === "unread";
   const known = Boolean(syntheticEmbedded) || runtimeKnown || Boolean(heldSubRow);
   // Read the same ask as Needs you. The session's current task link wins after a move, including across managers.
   const decisionTodo = useStore((s) => {
@@ -666,7 +668,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     onNewestItemsRequested?.();
     warmMarkdown();
   }, [onNewestItemsRequested]);
-  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing, busy: !session || session.status === "working" || session.status === "blocked" });
+  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, idle, onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing });
   const hubFeatures = useStore((s) => s.features);
   const sessionClearScope = `${mid}/${sid}`;
   const clearTargetOnline = useStore((s) => s.machines.find((m) => m.id === displayMachineId)?.online);
@@ -754,7 +756,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // what other pages sent here ("Ask Persona", "Hand to AI"…): shown like this page's own sending bubbles (lib/outbox.ts)
   const outbox = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? []);
   const online = useStore((s) => s.conn === "online");
-  const state = session ? activityOf(session) : "unknown";
   const cancelBeforePost = useRef(new Map<string, () => void>());
   const cancelQueued = useCallback((id: string) => {
     const cancel = cancelBeforePost.current.get(id);
@@ -836,7 +837,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const inputKey = lastSeg?.user ? `${mid}/${sid}/${lastSeg.user.id}` : undefined;
   const status = {
     chat: `${mid}/${sid}`, inputKey, since: session?.state_since, updatedAt: session?.updated_at, seenAt: session?.seen_at,
-    foreground: state === "working" && !session?.background_working, idle: state === "idle" || state === "unread",
+    foreground: state === "working" && !session?.background_working, idle,
   };
   const previousStatus = useRef<(typeof status & { priorWorking: boolean; priorExit: boolean; outcomeSince?: string }) | undefined>(undefined);
   const previous = previousStatus.current?.chat === status.chat ? previousStatus.current : undefined;
@@ -4664,7 +4665,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </Suspense>
         )}
         {/* a resume turned ultracode off (#3428): one line with "Turn back on" */}
-        {session && !assistant && <UltracodeLostNote session={session} />}
+        {session && !assistant && lostShown(session, hubFeatures) && (
+          <Suspense fallback={null}><UltracodeLostNote session={session} /></Suspense>
+        )}
         {chatBar.bar("dock")}
         {/* the error the chat stopped on, right over the composer as cindy places it (#5313); keyed by the error, so a new
             one opens with its details folded */}

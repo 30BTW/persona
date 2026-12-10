@@ -51,8 +51,9 @@ const { useTranscript } = await import("./useTranscript");
 
 let tr: Transcript;
 let assistant = false;
+let idle = false;
 function Probe() {
-  tr = useTranscript("macbook", "a1f3c2d4-0000-4000-8000-000000000001", { assistant });
+  tr = useTranscript("macbook", "a1f3c2d4-0000-4000-8000-000000000001", { assistant, idle });
   return null;
 }
 
@@ -65,6 +66,7 @@ const mount = async () => {
 beforeEach(() => {
   vi.useFakeTimers();
   assistant = false;
+  idle = false;
   apiOverride = undefined;
 });
 afterEach(() => {
@@ -191,6 +193,69 @@ describe("the assistant's live text", () => {
     expect(tr.streaming).toBe("");
   });
 
+  it("keeps later words streaming when the preceding narration and its tools arrive together", async () => {
+    await delta("All checks passed.");
+    items([said(6, "I'll check the files."), ...call(7)], 5);
+    expect(tr.streaming).toBe("All checks passed.");
+
+    items([said(9, "All checks passed. Nothing else needs changing.")], 8);
+    expect(tr.streaming).toBe("");
+    expect(tr.items.at(-1)?.id).toBe("a9#0");
+  });
+
+  it("hands off to the final answer even when the covered cursor is already past its sequence", async () => {
+    items([said(6, "I'll check the files."), ...call(7)], 5);
+    act(() => listener!.items!({
+      machine_id: "macbook", session_id: "a1f3c2d4-0000-4000-8000-000000000001",
+      items: [], from_seq: 8, to_seq: 10,
+    }));
+    await delta("I'll");
+
+    items([said(9, "All checks passed. Nothing else needs changing.")], 8);
+    expect(tr.streaming).toBe("");
+    expect(tr.items.at(-1)?.id).toBe("a9#0");
+  });
+
+  it("lets a saved answer update in place without treating an unchanged replay as a new answer", async () => {
+    const short = said(6, "All checks");
+    items([short], 5);
+    await delta("All checks passed.");
+    items([short], 5);
+    expect(tr.streaming).toBe("All checks passed.");
+
+    items([{ ...short, text: "All checks passed. Nothing else needs changing." }], 5);
+    expect(tr.streaming).toBe("");
+    expect(tr.items.at(-1)?.text).toBe("All checks passed. Nothing else needs changing.");
+  });
+
+  it("gives growing text a fresh grace period while idle and expires duplicate snapshots", async () => {
+    idle = true;
+    act(() => root.render(<Probe />));
+    await delta("Checking");
+    await act(async () => void vi.advanceTimersByTime(900));
+    await delta("Checking the draft");
+    await act(async () => void vi.advanceTimersByTime(750));
+    expect(tr.streaming).toBe("Checking the draft");
+
+    await delta("Checking the draft"); // replaying the same text does not extend the wait
+    await act(async () => void vi.advanceTimersByTime(500));
+    expect(tr.streaming).toBe("");
+  });
+
+  it("keeps streaming when the session returns to work during the idle grace period", async () => {
+    await delta("Checking the draft");
+    idle = true;
+    act(() => root.render(<Probe />));
+    await act(async () => void vi.advanceTimersByTime(1000));
+
+    idle = false;
+    act(() => root.render(<Probe />));
+    await act(async () => void vi.advanceTimersByTime(3000));
+    expect(tr.streaming).toBe("Checking the draft");
+    items([said(6, "The draft is ready.")], 5);
+    expect(tr.streaming).toBe("");
+  });
+
   it("stays while an older page loads", async () => {
     await delta("Writing the reply");
     await act(() => tr.loadEarlier());
@@ -233,7 +298,7 @@ describe("the assistant's live text", () => {
   });
 
   it("preserves an ended assistant preview across a history-rotating refresh until the persisted reply lands", async () => {
-    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h1" } as ItemsPage);
+    apiOverride = () => Promise.resolve({ items: [prompt, said(6, "Checking the files."), ...call(7)], to_seq: 8, has_more: false, history: "h1" } as ItemsPage);
     act(() => root.unmount());
     await mount();
 
@@ -243,14 +308,14 @@ describe("the assistant's live text", () => {
     expect(tr.streamEnded).toBe(true);
 
     // History rotates on turn end before the final assistant text is persisted.
-    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h2" } as ItemsPage);
+    apiOverride = () => Promise.resolve({ items: [prompt, said(6, "Checking the files."), ...call(7)], to_seq: 8, has_more: false, history: "h2" } as ItemsPage);
     await act(() => tr.refresh!());
     expect(tr.streaming).toBe("Checks complete.");
     expect(tr.streamEnded).toBe(true);
-    expect(tr.streamEndedThrough).toBe(7);
+    expect(tr.streamEndedThrough).toBe(8);
 
     // Final persisted answer lands under the rotated history and takes over cleanly.
-    act(() => listener!.items!({ items: [said(8, "Checks complete.")], from_seq: 7, to_seq: 8, history: "h2" } as ItemsEvent));
+    act(() => listener!.items!({ items: [said(9, "Checks complete.")], from_seq: 8, to_seq: 9, history: "h2" } as ItemsEvent));
     expect(tr.streaming).toBe("");
     expect(tr.streamEnded).toBe(false);
     expect(tr.items.at(-1)?.text).toBe("Checks complete.");

@@ -12,8 +12,10 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
+type SessionListener = Parameters<typeof import("../../lib/store").listenSession>[2];
+
 const renders = vi.hoisted(() => ({ info: 0, chips: 0, modes: 0 }));
-const live = vi.hoisted(() => ({ listeners: new Set<{ items?: (e: ItemsEvent) => void }>() }));
+const live = vi.hoisted(() => ({ listeners: new Set<SessionListener>() }));
 vi.mock("./SessionDialogs", async (load) => {
   const real = await load<typeof import("./SessionDialogs")>();
   const { createElement } = await import("react");
@@ -36,7 +38,7 @@ vi.mock("../link/ContextChips", async (load) => {
 vi.mock("../../lib/store", async (load) => ({
   ...(await load<typeof import("../../lib/store")>()),
   // the socket is not there: the test pushes to the chat's listeners itself
-  listenSession: (_mid: string, _sid: string, l: { items?: (e: ItemsEvent) => void }) => {
+  listenSession: (_mid: string, _sid: string, l: SessionListener) => {
     live.listeners.add(l);
     return () => live.listeners.delete(l);
   },
@@ -57,7 +59,7 @@ vi.mock("./chat-actions", async (load) => {
 vi.mock("../../lib/panel", async (load) => ({ ...(await load<typeof import("../../lib/panel")>()), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-import { applyCompleteSessions, applyMachine, getSession, getState, refreshTodos, reset, type ItemsEvent } from "../../lib/store";
+import { applyCompleteSessions, applyMachine, getSession, getState, refreshTodos, reset } from "../../lib/store";
 import { runtimeAgents, SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
 import { whenComposer } from "../../lib/links";
 import { closePanel, getPanel, openPanel } from "../../lib/panel";
@@ -609,6 +611,63 @@ it("the main conversation's composer has the model pill, without an effort chip 
   expect(host.querySelector("button[data-model-pill]")).not.toBeNull();
   expect(host.querySelector(`button[title="${t("chat-sessioninfo.effort")}"]`)).toBeNull(); // no effort chip
 });
+
+it.each(["already in the transcript", "only on the newest page", "pushed during the grace period"])(
+  "settles the main conversation without an empty delta when the saved answer is %s",
+  async (delivery) => {
+    const session = row({ assistant: true, agent: "agy", launcher: "agy" });
+    getState().assistant = { machine_id: "mac", launcher: "agy", main: "s1", conversations: [] };
+    await open(<ChatView mid="mac" sid="s1" assistant />, session);
+    const prompt = item(1, { role: "user", text: "Check the draft and give me a summary." });
+    const tool = item(2, { kind: "tool_use", tool_name: "Read", tool_use_id: "read-draft", text: undefined });
+    const result = item(3, { role: "user", kind: "tool_result", tool_use_id: "read-draft", text: "Draft read." });
+    const reply = item(4, { text: "The draft is ready. The checklist is complete." });
+    const sendItems = (rows: Item[], from: number) => live.listeners.forEach((l) => l.items?.({
+      machine_id: "mac", session_id: "s1", items: rows, from_seq: from, to_seq: rows.at(-1)!.seq,
+    }));
+    await act(async () => sendItems([prompt, tool, result], 0));
+    if (delivery === "already in the transcript") {
+      // A stale delta can replay after the saved answer, as when a watch is reattached.
+      await act(async () => sendItems([reply], 3));
+    }
+
+    const fallback = fetcher.getMockImplementation()!;
+    if (delivery === "only on the newest page") {
+      fetcher.mockImplementation((url, init) => String(url).includes("/items?")
+        ? Promise.resolve(Response.json({ items: [prompt, tool, result, reply], to_seq: 4 }))
+        : fallback(url, init));
+    }
+    const preview = () => host.querySelector('[data-answer="streaming"]');
+    const saved = () => host.querySelector(`[data-answer="true"][data-items="${reply.id}"]`);
+    const reads = () => fetcher.mock.calls.filter(([url]) => String(url).includes("/items?")).length;
+    const before = reads();
+    await act(async () => {
+      live.listeners.forEach((l) => l.delta?.("Let me"));
+      await vi.dynamicImportSettled();
+    });
+    expect(preview()?.textContent).toContain("Let me");
+    expect(saved()).toBeNull();
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    await act(async () => applyCompleteSessions([{ ...session, state: "idle", status: "idle" }]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(preview()?.textContent).toContain("Let me");
+    expect(reads()).toBe(before);
+
+    if (delivery === "pushed during the grace period") {
+      await act(async () => sendItems([reply], 3));
+      expect(saved()?.textContent).toContain(reply.text);
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+      await vi.dynamicImportSettled();
+    });
+    expect(preview()).toBeNull();
+    expect(saved()?.textContent).toContain(reply.text);
+    expect(host.querySelector('[data-work-group="live"]')).toBeNull();
+    expect(reads() - before).toBe(delivery === "only on the newest page" ? 1 : 0);
+  },
+);
 
 it("a Persona conversation that is not the main one has the model pill too, as the hub keeps its pick (#9248)", async () => {
   getState().assistant = { machine_id: "mac", launcher: "claude", main: "other", conversations: [] };

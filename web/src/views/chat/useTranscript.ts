@@ -40,6 +40,8 @@ function preloadReconcile(): Promise<ReconcileHistoryTail | undefined> {
 
 /** How often a page checks whether it is behind (a pure comparison; nothing is asked unless it is, lib/stale-page.ts). */
 const STALE_TICK_MS = 2000;
+// Give the reply item time to follow the idle status when the stream's end event is missing.
+const IDLE_PREVIEW_GRACE_MS = 2000;
 /** When each session was last asked for what its stream may have lost: kept across remounts, so reopening a page does not ask again at once. */
 const lastPulls = new Map<string, number>();
 /** After an older page fails, loadEarlier waits this long before asking again (scrolling at the top calls it on every tick), doubling up to the cap. */
@@ -296,21 +298,11 @@ function cachedPage(mid: string, sid: string, cache?: TranscriptCache): FeedCach
 
 /** `updatedAt` and `rev`: the session's `updated_at` and `rev` from the list (a subagent's `updated_at` from its parent's;
  *  it has no rev), what the stale-page check compares; the hub's `revs` event moves the rev too.
- *  `assistant`: a Persona conversation, whose live text is the headless assistant's whole reply so far (any reply item
- *  ends it); otherwise it is an agent's message as Claude shows it, which the transcript replaces by its start. */
+ *  `assistant`: a Persona conversation hands the preview over to the latest saved reply. An Agent's transcript
+ *  replaces its live words by their start. */
 const NO_TAIL_BRANCHES: BranchSummary[] = [];
 
-/** How long a Persona conversation's live text may go without a delta while its session row says the turn is not
- *  running, before the page reads its newest items to see whether it missed the turn's end (#28694): its empty delta
- *  and its reply item come through the same subscription, and a subscription that drops after the first deltas leaves
- *  the preview and the running status up. Ten seconds: the row stays `working` through a pause between chunks and a
- *  tool round, so those never get here; ten quiet seconds on a row that already says the turn is over is enough time for
- *  a late push to land first. */
-const LIVE_QUIET_MS = 10_000;
-/** The reads one live text gets that way; a turn whose end the newest items never show is left as it is. */
-const LIVE_QUIET_READS = 3;
-
-export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; readOnly?: boolean; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; isFollowing?: () => boolean; busy?: boolean } = {}): Transcript {
+export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; idle?: boolean; readOnly?: boolean; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; isFollowing?: () => boolean } = {}): Transcript {
   const [initial] = useState(() => cachedPage(mid, sid, opts.cache));
   const [items, setItems] = useState<Item[]>(initial?.items ?? []);
   const [loading, setLoading] = useState(!initial);
@@ -341,10 +333,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   const [liveUpdatedAfterPage, setLiveUpdatedAfterPage] = useState(false);
   const [streaming, setStreaming] = useState("");
   const [streamEndedThrough, setStreamEndedThrough] = useState<number>();
+  const expireIdlePreview = useRef<((preview: string) => void) | undefined>(undefined);
   const reread = useRef<(silent?: boolean) => Promise<void>>(() => Promise.resolve());
-  // The session row's own word on whether the turn runs (working or blocked); unknown counts as running.
-  const busy = useRef(opts.busy ?? true);
-  busy.current = opts.busy ?? true;
   const replacing = useRef(false);
   const [isReplacing, setIsReplacing] = useState(false);
   const setReplacing = useCallback((next: boolean) => {
@@ -459,9 +449,6 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let pendingDelta: string | undefined;
     let pendingEnd = false;
     let handoffTimer: number | undefined;
-    let quietTimer: number | undefined;
-    let quietReads = 0;
-    let quietReading = false;
     let savePending = false;
     let saveTimer: number | undefined;
     let saveIdle: number | undefined;
@@ -799,50 +786,37 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       i.role === "assistant" || i.kind === "tool_use" || i.kind === "tool_result" || i.kind === "thinking" || i.kind === "fold";
     const isAssistantAnswer = (i: Item) =>
       i.role === "assistant" && i.kind === "text" && Boolean(i.text?.trim());
+    const savedReply = (rows: readonly Item[], prior?: Item) => {
+      // Narration before later work belongs in the tool summary. A late tool result by itself can
+      // follow a finished reply. The item cursor can also advance without carrying the reply.
+      const tail = rows.findLast((i) => isAssistantAnswer(i) || i.kind === "tool_use" ||
+        i.kind === "thinking" || i.kind === "fold" || i.wake || (!i.queued && !i.withdrawn && isUserInput(i)));
+      return tail && isAssistantAnswer(tail) && !tail.narration && !tail.codex_heartbeat_quiet &&
+        (tail.id !== prior?.id || tail.text !== prior?.text) ? tail : undefined;
+    };
     const endLive = () => {
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
-      clearTimeout(quietTimer);
-      quietTimer = undefined;
       liveInput = undefined;
       liveInputClientMsgId = undefined;
-      livePriorAnswerId = undefined;
+      livePriorAnswer = undefined;
       liveRaw.current = liveShown.current = "";
       deltas.current.flush("");
       setStreamEndedThrough(undefined);
     };
-    // Where a Persona conversation's live text ended, for whoever opens the browser console (#28694); nothing is sent.
     const noteLiveEnd = (how: "end delta" | "reply item" | "fallback") => {
       if (assistant) console.debug(`[live] ${mid}/${sid}: live text ended by ${how}`);
     };
-    // The live text's last resort (#28694): quiet for LIVE_QUIET_MS while the row says the turn is over, read the newest
-    // items, and end it when they hold the turn's end or a reply after it began.
-    const armQuiet = () => {
-      clearTimeout(quietTimer);
-      quietTimer = assistant ? window.setTimeout(() => void checkQuiet(), LIVE_QUIET_MS) : undefined;
-    };
-    // A turn's end is the node's turn_duration item (proto.Item.TurnDuration), a kind lib/types.ts does not list.
-    const turnOver = () => latest.some((i) => i.seq >= liveThrough &&
-      ((i.kind as string) === "turn_duration" || (isAssistantAnswer(i) && i.id !== livePriorAnswerId)));
-    const checkQuiet = async () => {
-      quietTimer = undefined;
-      if (dead || !liveRaw.current || handoffTimer !== undefined) return;
-      if (busy.current) return armQuiet();
-      if (quietReads >= LIVE_QUIET_READS) return;
-      quietReads++;
-      quietReading = true;
-      try {
-        await reread.current(true);
-      } finally {
-        quietReading = false;
-      }
-      if (dead || !liveRaw.current) return;
-      if (turnOver()) {
-        endLive();
-        noteLiveEnd("fallback");
-        return;
-      }
-      armQuiet();
+    expireIdlePreview.current = (preview) => {
+      // The stream throttle may already hold newer text than the value that armed this timer.
+      if (dead || liveShown.current !== preview || handoffTimer !== undefined) return;
+      itemCoalescer.flush();
+      endLive();
+      noteLiveEnd("fallback");
+      // A newest-page read can recover a missing reply even at an already covered sequence.
+      if (replacing.current || pageHub.reading.size) return;
+      const reply = assistant ? savedReply(latest) : undefined;
+      if (!reply || partialPage) void reread.current(true);
     };
     // Preserve an active or ended live preview across a history rotation (such as tail graduation)
     // when the replacement page still ends on the same unanswered turn.
@@ -856,11 +830,11 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const matchesInput = liveInput === undefined
         ? (handoffTimer === undefined || tail.some(isTurnWork))
         : (inputMessage === liveInput || (liveInputClientMsgId !== undefined && lastInput.client_msg_id === liveInputClientMsgId));
-      const answered = assistant ? tail.some(isAssistantAnswer) : !unlandedLive(liveRaw.current, nextItems);
+      const answered = assistant ? savedReply(tail, livePriorAnswer) : !unlandedLive(liveRaw.current, nextItems);
       if (!matchesInput || answered) return endLive();
       liveInput = inputMessage;
       liveInputClientMsgId = lastInput.client_msg_id;
-      livePriorAnswerId = undefined;
+      livePriorAnswer = savedReply(tail);
       liveThrough = Math.max(pageToSeq, nextItems.at(-1)?.seq ?? lastInput.seq);
       if (handoffTimer !== undefined) setStreamEndedThrough(liveThrough);
     };
@@ -874,14 +848,17 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         if (message !== liveInput && (liveInput !== undefined || (handoffTimer !== undefined && !sameBatchWork))) return endLive();
         liveInput = message;
         liveInputClientMsgId = input.client_msg_id;
-        livePriorAnswerId = undefined;
+        livePriorAnswer = undefined;
         liveThrough = input.seq;
         if (handoffTimer !== undefined) setStreamEndedThrough(liveThrough);
       }
       if (assistant) {
-        if (liveRaw.current && batch?.some((i) => isAssistantAnswer(i) && i.seq >= liveThrough && i.id !== livePriorAnswerId)) {
-          endLive();
-          noteLiveEnd(quietReading ? "fallback" : "reply item");
+        if (liveRaw.current && batch?.length) {
+          const reply = savedReply(latest, livePriorAnswer);
+          if (reply && batch.some((i) => i.id === reply.id)) {
+            endLive();
+            noteLiveEnd("reply item");
+          }
         }
         return;
       }
@@ -896,7 +873,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let liveThrough = 0;
     let liveInput: string | undefined;
     let liveInputClientMsgId: string | undefined;
-    let livePriorAnswerId: string | undefined;
+    let livePriorAnswer: Item | undefined;
     const onDelta = (text: string) => {
       if (dead) return;
       if (replacing.current) {
@@ -914,8 +891,6 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         // The end marker and saved words travel separately. If a run ended without an item, release its preview.
         setStreamEndedThrough(liveThrough);
         deltas.current.flush(liveShown.current);
-        clearTimeout(quietTimer);
-        quietTimer = undefined;
         handoffTimer = window.setTimeout(endLive, READ_TIMEOUT_MS);
         noteLiveEnd("end delta");
         return;
@@ -926,14 +901,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           (isUserInput(item) || isAssistantAnswer(item)));
         liveInput = boundary && isUserInput(boundary) ? boundary.id.split("#")[0] : undefined;
         liveInputClientMsgId = boundary && isUserInput(boundary) ? boundary.client_msg_id : undefined;
-        livePriorAnswerId = boundary && !isUserInput(boundary) ? boundary.id : undefined;
+        livePriorAnswer = boundary && !isUserInput(boundary) ? boundary : undefined;
       }
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
       setStreamEndedThrough(undefined);
-      if (!liveRaw.current) quietReads = 0;
       liveRaw.current = text;
-      armQuiet();
       if (assistant) {
         liveShown.current = text;
         applyDelta(deltas.current, text);
@@ -1922,8 +1895,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       offPageReads();
       clearTimeout(refused);
       clearTimeout(handoffTimer);
-      clearTimeout(quietTimer);
       itemCoalescer.cancel();
+      expireIdlePreview.current = undefined;
       if (coalescer.current === itemCoalescer) coalescer.current = null;
       deltas.current.cancel();
       clearTimeout(gapTimer.current);
@@ -1940,6 +1913,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   }, [mid, sid, cacheScope, memoryScope, cacheManager, assistant, readOnly, invalidateHistoryReads, updateHasMore]);
 
   useLayoutEffect(() => { trimVisible.current?.(items); }, [items]);
+
+  useLayoutEffect(() => {
+    if (!opts.idle || !streaming || streamEndedThrough !== undefined) return;
+    const timer = window.setTimeout(() => expireIdlePreview.current?.(streaming), IDLE_PREVIEW_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [mid, sid, opts.idle, streaming, streamEndedThrough]);
 
   useEffect(() => {
     if (!hasMore) onFirstVisibleItems?.();
