@@ -70,6 +70,7 @@ internal/assistant/chatsearch core-primitive-signature 11
 internal/assistant/chatsearch core-test-package 1
 internal/assistant/convswitch app-exported-record 9
 internal/assistant/durablehistory app-exported-record 2
+internal/assistant/feed app-exported-record 2
 internal/assistant/inboxtranslate app-exported-record 3
 internal/assistant/kblark app-exported-record Config #13449
 internal/assistant/kblark app-exported-record Doc #13449

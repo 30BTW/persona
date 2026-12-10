@@ -154,6 +154,7 @@ go server/internal/assistant/externalsourcestore core
 go server/internal/assistant/externalwatch core
 go server/internal/assistant/exttools core
 go server/internal/assistant/factbooks core
+go server/internal/assistant/feed core
 go server/internal/assistant/feedwindow core
 go server/internal/assistant/feishutier core
 go server/internal/assistant/filetransfer core

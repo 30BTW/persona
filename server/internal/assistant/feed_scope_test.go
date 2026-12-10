@@ -23,7 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// What an extension's token (assistant.ask) is shown of the assistant's conversations (feed_scope.go, #10941): none of
+// What an extension's token (assistant.ask) is shown of the assistant's conversations (assistant/feed, #10941): none of
 // the health space's, listed or read by id, and of a conversation it is shown, nothing of a to-do it is not shown, no
 // answered card, and digests (routine brief, Today card) filtered row by row. A device reads every word. The names,
 // titles and words below are made up.

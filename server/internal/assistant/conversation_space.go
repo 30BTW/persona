@@ -13,7 +13,7 @@ import (
 )
 
 // The space each of the assistant's conversations is in, as the manager noted it (#10941, docs/extensions/extensions.md
-// "Never shown to extensions"): what keeps the health space's words from an extension (todo_scope.go, feed_scope.go)
+// "Never shown to extensions"): what keeps the health space's words from an extension (todo_scope.go, assistant/feed)
 // tells a conversation by its space, and a computer lists a quiet assistant conversation only for a week and only its
 // 100 newest, and nothing before it is back after a restart. So the space is noted when the manager starts a
 // conversation (startConversationOn) and whenever a computer lists one (SessionsChanged), kept in the store

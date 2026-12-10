@@ -148,6 +148,12 @@ var movedClusters = []struct {
 	// follow-ups, owner quotes and snapshot read that share the book match no prefix; the root's integration tests
 	// keep their files' names.
 	{"assistant", "assistant/notifylog", []string{"notifications_log"}, nil},
+	// A conversation feed's pages and what an extension's token is shown of it (#7891): the window, the cursor and the
+	// open cards of a read, and the scope of the conversations, a feed, its items, plans, digests and task cards.
+	// feed_wire.go (the Host, the clear window and the feed as the apps read it, and the forwarders tasks.go and
+	// profile.go call) is the root's side and matches neither prefix; the root's integration tests keep their files'
+	// names.
+	{"assistant", "assistant/feed", []string{"feed_scope", "feed_pagination"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
