@@ -15,6 +15,7 @@ import { providerTitle } from "./provider-names";
 import { AUTO_EFFORT, currentModelRow, defaultRunsName, pillModel, sessionModelHost, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
 import { speedId, startSpeedTier } from "./session-speed";
 import type { ModelPick, Session } from "./types";
+import type { TrackDispatchDefaults } from "./tracks";
 
 /** The hub keeps a Persona chat's pick (`model_pick`, PUT / DELETE …/conversations/{id}/model). */
 export const ASSISTANT_MODEL_PICK_FEATURE = "assistant_model_pick";
@@ -189,6 +190,41 @@ function sameId(a: string | undefined, b: string | undefined): boolean {
   return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
 }
 
+/** Mirrors proto.IsExternalLauncher / ExternalLauncherSource: external adapters are disallowed in Health dispatch. */
+export function isExternalAssistantLauncher(name?: string, source?: string): boolean {
+  if (source === "external") return true;
+  return Boolean(name && /^persona_ext_[0-9a-f]{32}$/.test(name.trim()));
+}
+
+/** Maps a space's dispatch defaults into a LauncherDefault for a new conversation pill.
+ *  Returns undefined when no conversation dispatch field is set, so callers fall back to the global default. */
+export function resolveSpaceDispatchDefault(
+  dispatch: TrackDispatchDefaults | null | undefined,
+  fallback?: LauncherDefault | null,
+): LauncherDefault | undefined {
+  if (!dispatch) return undefined;
+  const launcher = dispatch.launcher?.trim() || "";
+  const runtime = dispatch.runtime?.trim() || "";
+  const channel = dispatch.channel?.trim() || "";
+  const model = dispatch.model?.trim() || undefined;
+  const effort = dispatch.effort?.trim() || undefined;
+  if (!launcher && !runtime && !channel && !model && !effort) return undefined;
+  if (launcher) {
+    return { provider: launcher, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+  if (runtime && channel) {
+    return { provider: executionProviderId(channel, runtime), runtime, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+  if (runtime) {
+    return { provider: runtime, runtime, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+  return {
+    ...(fallback ?? {}),
+    ...(model ? { model, model_source: undefined } : {}),
+    ...(effort ? { effort } : {}),
+  };
+}
+
 export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | undefined): AssistantSetup {
   const s = c.session;
   const pick = assistantPick(c);
@@ -205,10 +241,18 @@ export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | unde
   if (!s || (c.followsDefault ?? c.isMain)) {
     const actual = s ? sessionActualLauncher(s) : undefined;
     const provider = def?.provider || c.config || actual || "claude";
+    const execRoute = parseExecutionProviderId(provider);
     const sameActual = Boolean(s && (s.launcher === provider || (!s.launcher && actual && canonicalLauncher(actual) === canonicalLauncher(provider))));
     const model = (sameActual && s && runsDefault(s, def) ? s.model : undefined) || def?.model || (sameActual ? s?.model : undefined);
     const effort = sessionEffort(model);
-    return { provider, model, effort: c.isMain ? def?.effort || effort : effort ?? (def?.effort || undefined), ...speed, source: "default" };
+    return {
+      provider,
+      ...(execRoute ? { runtime: execRoute.runtime, channel: execRoute.channel } : {}),
+      model,
+      effort: c.isMain ? def?.effort || effort : effort ?? (def?.effort || undefined),
+      ...speed,
+      source: "default",
+    };
   }
   // The catalog lists launchers for new Assistant chats. An existing chat can run an Inbox-only or hidden launcher.
   const actual = sessionActualLauncher(s);

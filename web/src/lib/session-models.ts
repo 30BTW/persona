@@ -90,8 +90,10 @@ function refreshHealthModels(msg: unknown): void {
   }
 }
 type CatalogScope = { owner: string; manager?: string };
-const catalogScope = (purpose?: "assistant"): CatalogScope => ({ owner: credentialOwner(),
-  manager: (purpose === "assistant" ? chosenManager() : null) ?? (defaultKnown() ? defaultManager() : undefined) });
+const catalogScope = (purpose?: "assistant", defaultManagerOnly = false): CatalogScope => ({
+  owner: credentialOwner(),
+  manager: (purpose === "assistant" && !defaultManagerOnly ? chosenManager() : null) ?? (defaultKnown() ? defaultManager() : undefined),
+});
 const launcherKeyParts = (mid: string, launcher: string, scope: CatalogScope) =>
   [scope.owner, scope.manager ?? "", mid, launcher];
 const listKey = (mid: string, launcher: string, purpose?: "assistant", scope = catalogScope(purpose), host = "") =>
@@ -99,8 +101,8 @@ const listKey = (mid: string, launcher: string, purpose?: "assistant", scope = c
 const machineKey = (mid: string, scope = catalogScope()) => JSON.stringify([scope.owner, scope.manager ?? "", mid]);
 
 /** The assistant's catalog scope, once a manager is picked or the roster has settled (including the old-hub fallback). */
-export function assistantCatalogScope(): string | undefined {
-  const scope = catalogScope("assistant");
+export function assistantCatalogScope(defaultManagerOnly = false): string | undefined {
+  const scope = catalogScope("assistant", defaultManagerOnly);
   return scope.manager ? JSON.stringify(scope) : undefined;
 }
 export const agentCatalogScope = (): string => JSON.stringify(catalogScope());
@@ -113,8 +115,8 @@ export function useModelLists(): number {
   return useSyncExternalStore(subscribe, () => version, () => version);
 }
 
-export const modelList = (mid: string, launcher: string, purpose?: "assistant", host?: string): ModelList =>
-  !launcher || isExecutionProviderId(launcher) ? {} : (lists.get(listKey(mid, launcher, purpose, undefined, host)) ?? {});
+export const modelList = (mid: string, launcher: string, purpose?: "assistant", host?: string, defaultManagerOnly = false): ModelList =>
+  !launcher || isExecutionProviderId(launcher) ? {} : (lists.get(listKey(mid, launcher, purpose, catalogScope(purpose, defaultManagerOnly), host)) ?? {});
 
 /** The launchers of `mid` as last read; undefined before the first answer. */
 export const machineLauncherList = (mid: string): Launcher[] | undefined => machines.get(machineKey(mid))?.launchers;
@@ -132,9 +134,9 @@ const assistantReads = new Map<string, Promise<void>>();
 
 /** The Persona chats' launchers of `mid` as last read (`info` undefined before the first answer), plus the in-flight
  *  read's identity for a caller that must know whether its refresh joined that exact request. */
-export const assistantLaunchers = (mid: string): { info?: AssistantLaunchers; loading?: boolean; error?: string; read?: Promise<void> } => ({
-  ...(assistantMachines.get(machineKey(mid, catalogScope("assistant"))) ?? {}),
-  read: assistantReads.get(machineKey(mid, catalogScope("assistant"))),
+export const assistantLaunchers = (mid: string, defaultManagerOnly = false): { info?: AssistantLaunchers; loading?: boolean; error?: string; read?: Promise<void> } => ({
+  ...(assistantMachines.get(machineKey(mid, catalogScope("assistant", defaultManagerOnly))) ?? {}),
+  read: assistantReads.get(machineKey(mid, catalogScope("assistant", defaultManagerOnly))),
 });
 
 const mainDefaults = new Map<string, LauncherDefault | null>();
@@ -183,8 +185,8 @@ function readPurposeDefault(mid: string, purpose: string, defaults: Map<string, 
 }
 
 /** Reads them: once (a pill that needs the default), or `again` behind the ones shown (an opening of the panel). */
-export function readAssistantLaunchers(mid: string, o: { again?: boolean } = {}): Promise<void> {
-  const scope = catalogScope("assistant");
+export function readAssistantLaunchers(mid: string, o: { again?: boolean; defaultManagerOnly?: boolean } = {}): Promise<void> {
+  const scope = catalogScope("assistant", Boolean(o.defaultManagerOnly));
   const key = machineKey(mid, scope);
   const reading = assistantReads.get(key);
   if (reading) return reading;
@@ -278,9 +280,9 @@ function slot(first: boolean): Promise<() => void> {
 }
 
 /** Reads a launcher's list once, `again` on opening, or with `refresh` to skip the computer's cache. */
-export function readModels(mid: string, launcher: string, o: { again?: boolean; first?: boolean; purpose?: "assistant"; host?: string; refresh?: boolean } = {}): Promise<void> {
+export function readModels(mid: string, launcher: string, o: { again?: boolean; first?: boolean; purpose?: "assistant"; host?: string; refresh?: boolean; defaultManagerOnly?: boolean } = {}): Promise<void> {
   if (!launcher || isExecutionProviderId(launcher)) return Promise.resolve();
-  const scope = catalogScope(o.purpose);
+  const scope = catalogScope(o.purpose, Boolean(o.defaultManagerOnly));
   const key = listKey(mid, launcher, o.purpose, scope, o.host);
   const reading = reads.get(key);
   if (reading) return reading.promise;

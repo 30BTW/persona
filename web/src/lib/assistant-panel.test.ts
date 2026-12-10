@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { t } from "../i18n";
 import { agentName } from "./agent-kind";
 import { NEW_CONVERSATION, pickEffort, pickLauncher, pickModel } from "./assistant-chat";
-import { assistantPick, assistantPillView, assistantSetup, type AssistantChat } from "./assistant-models";
+import { assistantPick, assistantPillView, assistantSetup, resolveSpaceDispatchDefault, type AssistantChat } from "./assistant-models";
 import { assistantPanel, assistantPickOf } from "./assistant-panel";
 import type { LauncherModels } from "./launcher-models";
 import { panelSections } from "./model-panel";
@@ -627,4 +627,38 @@ it("projects hub model quota metadata without disabling AGY", () => {
   expect(result.providers[0].models?.[0].unavailable).toContain(t("ui-modelpanel.quota_exhausted"));
   expect(result.providers[0].models?.[0].unavailable).toContain(t("ui-modelpanel.quota_reset_estimate", { reset: "" }).trim());
   expect(result.providers[0].models?.[1].unavailable).toBeUndefined();
+});
+
+describe("resolveSpaceDispatchDefault", () => {
+  const globalDef = { provider: "claude", model: "claude-opus-4-6", effort: "medium" };
+
+  it("returns undefined when dispatch is empty or null so callers fall back to global default", () => {
+    expect(resolveSpaceDispatchDefault(null, globalDef)).toBeUndefined();
+    expect(resolveSpaceDispatchDefault({}, globalDef)).toBeUndefined();
+  });
+
+  it("uses space launcher without leaking global model or effort across launchers", () => {
+    expect(resolveSpaceDispatchDefault({ launcher: "codex" }, globalDef)).toEqual({ provider: "codex" });
+    expect(resolveSpaceDispatchDefault({ launcher: "codex", model: "gpt-5.4", effort: "high" }, globalDef)).toEqual({
+      provider: "codex",
+      model: "gpt-5.4",
+      effort: "high",
+    });
+  });
+
+  it("maps runtime+channel routes into synthetic execution provider IDs", () => {
+    const def = resolveSpaceDispatchDefault({ runtime: "claude", channel: "gw", model: "opus", effort: "high" }, globalDef);
+    expect(def).toEqual({ provider: "execution:gw:claude", runtime: "claude", model: "opus", effort: "high" });
+    const setup = assistantSetup({ session: undefined, isMain: false, kept: true, def }, info);
+    expect(setup).toMatchObject({ provider: "execution:gw:claude", runtime: "claude", channel: "gw", model: "opus", effort: "high", source: "default" });
+  });
+
+  it("inherits global provider when only model or effort is overridden", () => {
+    expect(resolveSpaceDispatchDefault({ model: "claude-sonnet-4-6", effort: "low" }, globalDef)).toEqual({
+      provider: "claude",
+      model: "claude-sonnet-4-6",
+      model_source: undefined,
+      effort: "low",
+    });
+  });
 });

@@ -41,6 +41,21 @@ export interface TrackSidebar {
   icon?: string;
 }
 
+/** assistantwire.TrackDispatchDefaults: space-scoped conversation dispatch defaults. */
+export interface TrackDispatchDefaults {
+  machine?: string;
+  pool?: string;
+  workdir?: string;
+  host?: string;
+  runtime?: string;
+  channel?: string;
+  launcher?: string;
+  model?: string;
+  effort?: string;
+  speed?: string;
+  capability?: string;
+}
+
 /** assistantwire.TrackKindConfig: what a track of a kind does. */
 export interface TrackKindConfig {
   schema: number;
@@ -57,6 +72,7 @@ export interface TrackKindConfig {
   capture_target: boolean;
   channels: string[];
   sidebar: TrackSidebar;
+  dispatch?: TrackDispatchDefaults | null;
 }
 
 /** assistantwire.Track: one track with its effective config. */
@@ -72,6 +88,8 @@ export interface Track {
   builtin: boolean;
   archived: boolean;
   revision: number;
+  /** Whether the hub allows updating this track's config_override.dispatch. Absent/false on older hubs. */
+  dispatch_editable?: boolean;
 }
 
 /** assistantwire.TrackKind. `disabled`: why its tracks are left out ("schema", "invalid"). */
@@ -104,6 +122,7 @@ export interface TrackChange {
   description?: string;
   default_categories?: string[];
   archived?: boolean;
+  config_override?: Record<string, unknown>;
 }
 
 /** GET / PUT /assistant/tracks/{slug}/space-md: the whole file, its digest, and the managed state block's text. */
@@ -202,6 +221,24 @@ export class TracksUnsupported extends Error {
 }
 
 // ---- pure helpers ----
+
+/** Mirrors proto.IsExternalLauncher / ExternalLauncherSource: external adapters are disallowed in Health dispatch. */
+export function isExternalLauncher(name?: string, source?: string): boolean {
+  if (source === "external") return true;
+  return Boolean(name && /^persona_ext_[0-9a-f]{32}$/.test(name.trim()));
+}
+
+/** Whether a track's dispatch defaults carry any conversation execution field. */
+export function hasTrackDispatch(dispatch?: TrackDispatchDefaults | null): boolean {
+  if (!dispatch) return false;
+  return Boolean(
+    dispatch.launcher?.trim() ||
+    dispatch.runtime?.trim() ||
+    dispatch.channel?.trim() ||
+    dispatch.model?.trim() ||
+    dispatch.effort?.trim(),
+  );
+}
 
 /** The tracks the sidebar's Spaces section lists: not archived, in the spaces group, the health space left out (it keeps
  *  its own entry). Ordered by the kind's sidebar order, then by title. */

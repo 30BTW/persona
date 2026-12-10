@@ -23,6 +23,8 @@ import {
   changeTrack,
   createTrack,
   formSlug,
+  hasTrackDispatch,
+  isExternalLauncher,
   listExtensionTrust,
   listTracks,
   sidebarSpaces,
@@ -179,5 +181,22 @@ describe("the client", () => {
       ["/assistant/extension-trust", "GET", undefined],
       ["/assistant/extension-trust/notes", "PUT", { trust: "third_party", categories: ["finance"] }],
     ]);
+  });
+
+  it("supports config_override on changeTrack and detects external launchers and dispatch presence", async () => {
+    await changeTrack("health", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } });
+    await changeTrack("health", { revision: 5, config_override: { dispatch: null } });
+    expect(calls.map((c) => [c.init?.method ?? "GET", c.path, c.init?.json])).toEqual([
+      ["PUT", "/assistant/tracks/health", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } }],
+      ["PUT", "/assistant/tracks/health", { revision: 5, config_override: { dispatch: null } }],
+    ]);
+    expect(isExternalLauncher("persona_ext_0123456789abcdef0123456789abcdef")).toBe(true);
+    expect(isExternalLauncher("custom", "external")).toBe(true);
+    expect(isExternalLauncher("persona_ext_short")).toBe(false);
+    expect(isExternalLauncher("claude", "builtin")).toBe(false);
+    expect(hasTrackDispatch(null)).toBe(false);
+    expect(hasTrackDispatch({})).toBe(false);
+    expect(hasTrackDispatch({ launcher: "codex" })).toBe(true);
+    expect(hasTrackDispatch({ model: "opus" })).toBe(true);
   });
 });

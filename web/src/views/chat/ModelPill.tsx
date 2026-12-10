@@ -21,7 +21,8 @@ import { dropPick, launcherOffered, pickServiceTier, usePickedEffort, usePickedL
 import { isBackgroundSupervisor } from "../../lib/background-supervisor";
 import { launcherTitle } from "../../lib/provider-names";
 import { executionMachineId } from "../../lib/mesh";
-import { ASSISTANT_MODEL_PICK_FEATURE, ASSISTANT_START_SERVICE_TIER_FEATURE, assistantModelHost, assistantPickKey, assistantPillView, assistantSetup, canonicalLauncher, findAssistantLauncher, type AssistantChat } from "../../lib/assistant-models";
+import { ASSISTANT_MODEL_PICK_FEATURE, ASSISTANT_START_SERVICE_TIER_FEATURE, assistantModelHost, assistantPickKey, assistantPillView, assistantSetup, canonicalLauncher, findAssistantLauncher, isExternalAssistantLauncher, resolveSpaceDispatchDefault, type AssistantChat } from "../../lib/assistant-models";
+import type { TrackDispatchDefaults } from "../../lib/tracks";
 import { isExecutionProviderId } from "../../lib/execution-id";
 import { whenFirstMessages } from "../../lib/first-screen-gate";
 import {
@@ -326,57 +327,91 @@ export function useAssistantTurnFix(session: Session | undefined, on: boolean): 
  *  what it started with: lib/assistant-models.ts), opening the unified panel (scope "assistant"). `session` absent: the
  *  new-conversation page, whose pick goes with the start. Every Persona chat has one (#9248) and switches whatever its
  *  state: the hub applies a pick from the next message. */
-export const AssistantModelPill = memo(function AssistantModelPill({ session, mainStart = false }: { session?: Session; mainStart?: boolean }) {
+export const AssistantModelPill = memo(function AssistantModelPill({
+  session,
+  mainStart = false,
+  machineId,
+  defaultDispatch,
+  fixedMachine = false,
+  useDefaultManager = false,
+  excludeExternal = false,
+}: {
+  session?: Session;
+  mainStart?: boolean;
+  /** Fixed machine for a new space conversation (e.g. Health on the default manager). */
+  machineId?: string;
+  /** Optional space-level default dispatch for a new conversation. */
+  defaultDispatch?: TrackDispatchDefaults | null;
+  /** Disables the target-computer picker in the panel for spaces bound to one machine. */
+  fixedMachine?: boolean;
+  /** Anchors launcher/model catalog reads to the default manager rather than the chosen manager. */
+  useDefaultManager?: boolean;
+  /** Filters external adapters from offered launchers (Health space disallows external adapters). */
+  excludeExternal?: boolean;
+}) {
   const version = useModelLists();
-  const scope = assistantCatalogScope();
+  const scope = useDefaultManager ? assistantCatalogScope(true) : assistantCatalogScope();
   const assistant = useStore((s) => s.assistant);
   const kept = useStore((s) => hubHas(s.features, ASSISTANT_MODEL_PICK_FEATURE));
   const startServiceTier = useStore((s) => hubHas(s.features, ASSISTANT_START_SERVICE_TIER_FEATURE));
   const startMachine = usePickedStartMachine();
   const logicalMid = session?.machine_id ?? "";
-  const mid = (session ? executionMachineId(session) : ((!mainStart && startMachine) || assistant?.machine_id)) || "";
+  const mid = (session ? executionMachineId(session) : (machineId || ((!mainStart && !fixedMachine && startMachine) || assistant?.machine_id))) || "";
   const isMain = mainStart || Boolean(session && assistant?.main === session.session_id);
   // Without a pick, what the next message runs on is a default: Main chat's for the main conversation, a leader and a
   // scheduled task's own conversation (origin "task"); the supervisor's own model purpose for the background supervisor.
   const supervisor = Boolean(session && isBackgroundSupervisor(assistant, session.session_id));
   const followsDefault = Boolean(session && followsDefaultOf(assistant, session));
-  const chat: AssistantChat = { session, isMain, followsDefault, kept, config: assistant?.launcher, ...(isMain ? { def: mainDefault(mid) } : supervisor ? { def: superviseDefault(mid) } : {}) };
+  const { info: rawInfo, read: renderedRead } = useDefaultManager ? assistantLaunchers(mid, true) : assistantLaunchers(mid);
+  const info = rawInfo && excludeExternal
+    ? { ...rawInfo, launchers: rawInfo.launchers.filter((l) => !isExternalAssistantLauncher(l.name, l.source)) }
+    : rawInfo;
+  const spaceDef = !session && !isMain && !supervisor ? resolveSpaceDispatchDefault(defaultDispatch, info?.def) : undefined;
+  const chat: AssistantChat = {
+    session,
+    isMain,
+    followsDefault,
+    kept,
+    config: assistant?.launcher,
+    ...(isMain ? { def: mainDefault(mid) } : supervisor ? { def: superviseDefault(mid) } : spaceDef ? { def: spaceDef } : {}),
+  };
   const key = assistantPickKey(chat);
   // this page's picks (an older hub, the new-conversation page) draw it again
   const picked = usePickedLauncher(key);
   usePickedModel(key);
   usePickedEffort(key);
   const tier = usePickedServiceTier();
-  const { info, read: renderedRead } = assistantLaunchers(mid);
   // Read the defaults and launchers once the request can name the effective manager.
   useEffect(() => {
     if (!mid || !scope) return;
     return whenFirstMessages(() => {
-      void readAssistantLaunchers(mid);
+      void (useDefaultManager ? readAssistantLaunchers(mid, { defaultManagerOnly: true }) : readAssistantLaunchers(mid));
       if (isMain) void readMainDefault(mid);
       if (supervisor) void readSuperviseDefault(mid);
     });
-  }, [mid, scope, supervisor, isMain]);
+  }, [mid, scope, supervisor, isMain, useDefaultManager]);
   // A queued revision may outlive the catalog target it was rendered with.
-  const rereadTarget = useRef({ mid, scope, isMain, supervisor });
+  const rereadTarget = useRef({ mid, scope, isMain, supervisor, useDefaultManager });
   useLayoutEffect(() => {
-    rereadTarget.current = { mid, scope, isMain, supervisor };
-  }, [mid, scope, isMain, supervisor]);
+    rereadTarget.current = { mid, scope, isMain, supervisor, useDefaultManager };
+  }, [mid, scope, isMain, supervisor, useDefaultManager]);
   // A long-open page must still show the effective Main chat model after a hub-side change (#6542): a push that moves
   // this conversation's revision re-reads the picker, so the pill can't keep an old model the hub no longer resolves.
   // Once per turn: the revision moves with every write while the turn streams (useRevisionReread).
   useRevisionReread(session, Boolean(mid && scope), () => {
     let active = true;
     const cancel = whenFirstMessages(() => {
-      const { mid, scope, isMain, supervisor } = rereadTarget.current;
-      if (!mid || !scope || scope !== assistantCatalogScope()) return;
-      const read = readAssistantLaunchers(mid, { again: true });
+      const { mid, scope, isMain, supervisor, useDefaultManager } = rereadTarget.current;
+      const currentScope = useDefaultManager ? assistantCatalogScope(true) : assistantCatalogScope();
+      if (!mid || !scope || scope !== currentScope) return;
+      const read = readAssistantLaunchers(mid, useDefaultManager ? { again: true, defaultManagerOnly: true } : { again: true });
       if (isMain) void readMainDefault(mid, { again: true });
       if (supervisor) void readSuperviseDefault(mid, { again: true });
       // If this revision joined an older read, refresh after it settles. The gated initial read already covers it.
       if (isMain && read === renderedRead) {
         void read.then(() => {
-          if (active && scope === assistantCatalogScope()) void readAssistantLaunchers(mid, { again: true });
+          const settledScope = useDefaultManager ? assistantCatalogScope(true) : assistantCatalogScope();
+          if (active && scope === settledScope) void readAssistantLaunchers(mid, useDefaultManager ? { again: true, defaultManagerOnly: true } : { again: true });
         });
       }
     });
@@ -404,16 +439,16 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
       return;
     }
     if (!realCatalogLauncher) return;
-    const list = modelList(mid, catalogLauncher, "assistant", modelHost).list;
+    const list = (useDefaultManager ? modelList(mid, catalogLauncher, "assistant", modelHost, true) : modelList(mid, catalogLauncher, "assistant", modelHost)).list;
     if (!list) return;
     if (!startSpeedTier(currentModelRow(list.models, setup.model), speedId(tier))) pickServiceTier(undefined);
-  }, [key, mid, session, catalogLauncher, realCatalogLauncher, modelHost, setup.model, tier, startServiceTier, version]);
+  }, [key, mid, session, catalogLauncher, realCatalogLauncher, modelHost, setup.model, tier, startServiceTier, version, useDefaultManager]);
   useEffect(() => {
     if (!mid || !scope || !realCatalogLauncher) return;
     return whenFirstMessages(() => {
-      void readModels(mid, catalogLauncher, { purpose: "assistant", first: true, host: modelHost });
+      void readModels(mid, catalogLauncher, { purpose: "assistant", first: true, host: modelHost, ...(useDefaultManager ? { defaultManagerOnly: true } : {}) });
     });
-  }, [mid, scope, catalogLauncher, realCatalogLauncher, modelHost]);
+  }, [mid, scope, catalogLauncher, realCatalogLauncher, modelHost, useDefaultManager]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setAnchor(null), []);
@@ -425,12 +460,16 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
   // every list again behind the one shown, once per opening
   useEffect(() => {
     if (!shown || !scope) return;
-    if (realCatalogLauncher) void readModels(mid, catalogLauncher, { purpose: "assistant", again: true, first: true, host: modelHost });
+    if (realCatalogLauncher) void readModels(mid, catalogLauncher, { purpose: "assistant", again: true, first: true, host: modelHost, ...(useDefaultManager ? { defaultManagerOnly: true } : {}) });
     if (isMain) void readMainDefault(mid, { again: true });
     if (supervisor) void readSuperviseDefault(mid, { again: true });
-    void readAssistantLaunchers(mid, { again: true }).then(() => {
-      if (scope !== assistantCatalogScope()) return;
-      for (const l of assistantLaunchers(mid).info?.launchers ?? []) if (l.name !== catalogLauncher) void readModels(mid, l.name, { purpose: "assistant", again: true, host: assistantModelHost(session, l.name) });
+    void readAssistantLaunchers(mid, useDefaultManager ? { again: true, defaultManagerOnly: true } : { again: true }).then(() => {
+      const currentScope = useDefaultManager ? assistantCatalogScope(true) : assistantCatalogScope();
+      if (scope !== currentScope) return;
+      for (const l of (useDefaultManager ? assistantLaunchers(mid, true) : assistantLaunchers(mid)).info?.launchers ?? []) {
+        if (excludeExternal && isExternalAssistantLauncher(l.name, l.source)) continue;
+        if (l.name !== catalogLauncher) void readModels(mid, l.name, { purpose: "assistant", again: true, host: assistantModelHost(session, l.name), ...(useDefaultManager ? { defaultManagerOnly: true } : {}) });
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
   }, [shown, mid, scope]);
@@ -441,12 +480,23 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
     }
   }, [mid]);
   if (!mid) return null;
-  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? modelList(mid, catalogLauncher, "assistant", modelHost) : {});
+  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? (useDefaultManager ? modelList(mid, catalogLauncher, "assistant", modelHost, true) : modelList(mid, catalogLauncher, "assistant", modelHost)) : {});
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
       <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
-      {shown && anchor && <AssistantModelPanel chat={chat} mid={mid} defaultMachineId={assistant?.machine_id} anchor={anchor} onClose={close} />}
+      {shown && anchor && (
+        <AssistantModelPanel
+          chat={chat}
+          mid={mid}
+          defaultMachineId={machineId ?? assistant?.machine_id}
+          fixedMachine={fixedMachine}
+          useDefaultManager={useDefaultManager}
+          excludeExternal={excludeExternal}
+          anchor={anchor}
+          onClose={close}
+        />
+      )}
     </>
   );
 });

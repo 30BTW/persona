@@ -4,6 +4,8 @@
 // so the assistant's other conversations don't see them and its memory is its own (`?space=health`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
+import { dropPick, NEW_CONVERSATION, pickedEffort, pickedExecutionRoute, pickedLauncher, pickedModel, pickedServiceTier } from "../../lib/assistant-chat";
+import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../../lib/assistant-models";
 import { ago } from "../../lib/format";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
 import { safeDraftWrite } from "../../lib/drafts";
@@ -11,13 +13,16 @@ import { noteSent } from "../../lib/outbox";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import type { ModulePageProps } from "../../core/module-host";
-import { onHubEvent, useStore } from "../../lib/store";
-import { noteConversation, onDefaultManager } from "../../lib/manager-choice";
+import { hubHas, onHubEvent, useStore } from "../../lib/store";
+import { chosenManager, noteConversation, onDefaultManager } from "../../lib/manager-choice";
+import { HEALTH_TRACK, loadTracks, useTrack } from "../../lib/tracks";
 import type { Session } from "../../lib/types";
 import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { ChatView } from "../../views/chat/ChatView";
 import { Composer, type Outgoing } from "../../views/chat/Composer";
+import { AssistantModelPill } from "../../views/chat/ModelPill";
+import { lazyOverlay } from "../../views/LazyOverlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
 import { HealthReports } from "./HealthReports";
 import { HealthToday } from "./HealthToday";
@@ -28,6 +33,8 @@ import { Empty, SectionTitle } from "../../views/assistant/parts";
 import { t } from "../../i18n";
 
 export const HEALTH_SPACE = "health";
+
+const HealthDispatchDialog = lazyOverlay(() => import("./HealthDispatchDialog").then((m) => m.HealthDispatchDialog));
 
 const SUGGESTIONS = [t("health.suggestion_sleep"), t("health.suggestion_steps"), t("health.suggestion_heart"), t("health.suggestion_log")];
 
@@ -156,23 +163,49 @@ function HealthConversation({ sid, at, onToggleSidebar }: { sid: string; at?: st
 function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // a report picked in the box goes to the space's machine, into its reports/
   const { list, mid, error, reload } = useHealthConversations();
+  const assistant = useStore((s) => s.assistant);
+  const startServiceTier = useStore((s) => hubHas(s.features, ASSISTANT_START_SERVICE_TIER_FEATURE));
+  const healthTrack = useTrack(HEALTH_TRACK);
+  const dispatchEditable = healthTrack?.dispatch_editable === true;
+  const healthDispatch = healthTrack?.config?.dispatch ?? null;
   const [seed, setSeed] = useState(0);
   // what Health tracks (#14716): only on a hub that keeps the list; without it Today is drawn as it always was
   const items = useHealthItems();
   const [editing, setEditing] = useState(false);
+  const [editingDispatch, setEditingDispatch] = useState(false);
   // the list went (the default manager moved): an open edit of it ends rather than coming back by itself on the new one
   useEffect(() => {
     if (!items.state) setEditing(false);
   }, [items.state]);
+  useEffect(() => {
+    if (!dispatchEditable) setEditingDispatch(false);
+  }, [dispatchEditable]);
+  useEffect(() => onDefaultManager((was) => {
+    if (!was.settled) return;
+    setEditingDispatch(false);
+    void loadTracks();
+  }), []);
+  const pillMid = mid || (!chosenManager() ? assistant?.machine_id : undefined);
 
   // one conversation per message: the box empties at once (Composer), so a second send would start a second one
   const [starting, setStarting] = useState(false);
   const start = async (out: Outgoing): Promise<boolean> => {
     setStarting(true);
+    const launcher = pickedLauncher(NEW_CONVERSATION);
+    const route = pickedExecutionRoute(NEW_CONVERSATION);
     try {
-      const r = await startHealthConversation({ prompt: out.text, images: out.images.length ? out.images : undefined });
+      const r = await startHealthConversation({
+        ...route,
+        prompt: out.text,
+        images: out.images.length ? out.images : undefined,
+        launcher,
+        model: launcher || route ? pickedModel(NEW_CONVERSATION) : undefined,
+        effort: pickedEffort(NEW_CONVERSATION),
+        service_tier: startServiceTier ? pickedServiceTier() : undefined,
+      });
       noteConversation(r.session.session_id, undefined);
       noteSent(r.session.machine_id, r.session.session_id, out);
+      dropPick(NEW_CONVERSATION);
       navigate(healthRoute({ sid: r.session.session_id }));
       return true;
     } catch (e) {
@@ -210,10 +243,22 @@ function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
           <Icon name="heart" size={14} className="text-accent-ink" />
           {t("health.title")}
         </h1>
+        {dispatchEditable && (
+          <IconButton
+            icon="gear"
+            label={t("health.dispatch_edit")}
+            onClick={() => setEditingDispatch(true)}
+            active={editingDispatch}
+            testId="health-dispatch-trigger"
+          />
+        )}
         {items.enabled && <IconButton icon="sliders" label={t("health.items_edit")} onClick={() => setEditing(true)} disabled={!items.state} active={editing} />}
         <IconButton icon="retry" label={t("health.refresh")} onClick={() => void reload()} />
       </header>
       {items.enabled && <HealthItemsEditor items={items} open={editing && Boolean(items.state)} onClose={() => setEditing(false)} />}
+      {dispatchEditable && editingDispatch && healthTrack && (
+        <HealthDispatchDialog open={editingDispatch} track={healthTrack} mid={pillMid} onClose={() => setEditingDispatch(false)} />
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-8" style={{ animation: `fade-up 320ms ${EASE} backwards` }}>
           {items.enabled && items.ask && <HealthItemsAsk items={items} />}
@@ -226,7 +271,26 @@ function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
             <p className="mt-1.5 max-w-[520px] text-[13px] leading-relaxed text-ink-2">{t("health.hero_body")}</p>
           </div>
 
-          <Composer key={seed} draftKey="health-new" placeholder={t("health.ask_placeholder")} machineId={mid} uploadDest={HEALTH_SPACE} onSend={start} disabled={starting} autoFocus commands={[]} />
+          <Composer
+            key={seed}
+            draftKey="health-new"
+            placeholder={t("health.ask_placeholder")}
+            machineId={mid}
+            uploadDest={HEALTH_SPACE}
+            onSend={start}
+            disabled={starting}
+            autoFocus
+            commands={[]}
+            trailing={pillMid && !starting ? (
+              <AssistantModelPill
+                machineId={pillMid}
+                defaultDispatch={healthDispatch}
+                fixedMachine
+                useDefaultManager
+                excludeExternal
+              />
+            ) : undefined}
+          />
           <input ref={picker} type="file" multiple hidden accept={REPORT_FILES} data-testid="health-report-input" onChange={(e) => void upload(Array.from(e.target.files ?? [])).finally(() => (e.target.value = ""))} />
           <button type="button" disabled={uploading || !mid} onClick={() => picker.current?.click()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-control bg-surface px-3 py-2.5 text-[13px] font-medium whitespace-nowrap text-ink shadow-btn transition-colors hover:bg-hover disabled:opacity-60">
             <Icon name="upload" size={14} className="shrink-0" />

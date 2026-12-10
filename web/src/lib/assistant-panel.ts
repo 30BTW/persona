@@ -84,9 +84,9 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
     const kind = agentId(providerAgent(l.agent_type || l.agent || "claude", l.name));
     const normalizedKind = assistantEngineId(kind);
     const e = listOf(l.name);
-    const isDefault = info?.def?.provider === l.name;
+    const isDefault = Boolean(def?.provider && def.provider === l.name);
     const configuredModel = explicitLauncherModel(l.model);
-    const configured = (isDefault && explicitLauncherModel(info?.def?.model)) || configuredModel;
+    const configured = (isDefault && explicitLauncherModel(def?.model)) || configuredModel;
     const { defaultRuns, rows } = followDefault(e.list, kind, l.name, configuredModel);
     const p: PanelProvider = { id: l.name, name: providerTitle(l), engine: kind, models: null, isDefault, defaultModel: defaultRuns || undefined };
     if (e.error) p.error = e.error;
