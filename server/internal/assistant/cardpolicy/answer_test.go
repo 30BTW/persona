@@ -104,3 +104,61 @@ func TestInteractionAnswersTakeAnOptionWrittenOut(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckOptionsAndAnswersPreserveLabelsContainingCommaSpace(t *testing.T) {
+	single := proto.Question{
+		Question: "Continue with rollout?",
+		Options: []proto.QuestionOption{
+			{Label: "Yes, proceed"},
+			{Label: "No, skip"},
+		},
+	}
+	multi := proto.Question{
+		Question:    "Which safeguards should apply?",
+		MultiSelect: true,
+		Options: []proto.QuestionOption{
+			{Label: "Yes, log metrics"},
+			{Label: "No, skip email"},
+			{Label: "Dry run"},
+		},
+	}
+
+	if err := CheckOptions(single, "Yes, proceed"); err != nil {
+		t.Fatalf("CheckOptions rejected single-select label with comma-space: %v", err)
+	}
+	if err := CheckOptions(single, "Yes, proceed, No, skip"); err == nil || !strings.Contains(err.Error(), "takes one option") {
+		t.Fatalf("CheckOptions single-select multiple options = %v, want takes one option error", err)
+	}
+
+	singleRaw, err := AnswerRaw(
+		proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{single}},
+		nil,
+		json.RawMessage(`[{"question":"Continue with rollout?","options":["Yes, proceed"]}]`),
+	)
+	if err != nil {
+		t.Fatalf("AnswerRaw single-select failed: %v", err)
+	}
+	gotSingle, err := Answers(proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{single}}, singleRaw)
+	if err != nil || gotSingle[single.Question] != "Yes, proceed" {
+		t.Fatalf("Answers single-select = (%v, %v), want Yes, proceed", gotSingle, err)
+	}
+
+	multiRaw, err := AnswerRaw(
+		proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{multi}},
+		nil,
+		json.RawMessage(`[{"question":"Which safeguards should apply?","options":["Yes, log metrics","No, skip email"]}]`),
+	)
+	if err != nil {
+		t.Fatalf("AnswerRaw multi-select failed: %v", err)
+	}
+	gotMulti, err := Answers(proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{multi}}, multiRaw)
+	if err != nil || gotMulti[multi.Question] != "Yes, log metrics, No, skip email" {
+		t.Fatalf("Answers multi-select = (%v, %v), want both comma-containing options", gotMulti, err)
+	}
+	if err := CheckOptions(multi, "Yes, log metrics, Dry run"); err != nil {
+		t.Fatalf("CheckOptions rejected multi-select comma-containing option: %v", err)
+	}
+	if err := CheckOptions(multi, "Yes, log metrics, Unknown"); err == nil {
+		t.Fatal("CheckOptions accepted unknown option alongside comma-containing option")
+	}
+}

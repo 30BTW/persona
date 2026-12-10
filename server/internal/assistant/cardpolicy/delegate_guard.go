@@ -209,7 +209,11 @@ func PicksRisky(ix proto.Interaction, answers map[string]string, isRisky func(..
 		raw := answers[q.Question]
 		labels := []string{raw}
 		if q.MultiSelect {
-			labels = strings.Split(raw, ", ")
+			if parsed, ok := splitOptionLabels(q.Options, raw); ok {
+				labels = parsed
+			} else {
+				labels = strings.Split(raw, ", ")
+			}
 		}
 		for _, label := range labels {
 			var matched *proto.QuestionOption

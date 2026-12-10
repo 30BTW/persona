@@ -183,6 +183,34 @@ func TestDelegateBlockedInteractionWebPublishAndP0Allowlists(t *testing.T) {
 	if !PicksRisky(actionOpt, map[string]string{"Which shard?": "4 shards"}, isRisky) {
 		t.Fatal("PicksRisky allowed option with Action != empty")
 	}
+	multiCommaAction := proto.Interaction{
+		ID: "ix_multi_comma_action", Kind: proto.IxQuestion,
+		Questions: []proto.Question{{
+			Question:    "Which follow-up steps?",
+			MultiSelect: true,
+			Options: []proto.QuestionOption{
+				{Label: "Wait, skip", Action: "delete_all"},
+				{Label: "Hold"},
+			},
+		}},
+	}
+	if !PicksRisky(multiCommaAction, map[string]string{"Which follow-up steps?": "Wait, skip"}, isRisky) {
+		t.Fatal("PicksRisky bypassed Action check for multi-select option label containing comma-space")
+	}
+	multiCommaDesc := proto.Interaction{
+		ID: "ix_multi_comma_desc", Kind: proto.IxQuestion,
+		Questions: []proto.Question{{
+			Question:    "Which follow-up steps?",
+			MultiSelect: true,
+			Options: []proto.QuestionOption{
+				{Label: "Wait, skip", Description: "run production deploy"},
+				{Label: "Hold"},
+			},
+		}},
+	}
+	if !PicksRisky(multiCommaDesc, map[string]string{"Which follow-up steps?": "Hold, Wait, skip"}, isRisky) {
+		t.Fatal("PicksRisky bypassed risky description check for multi-select option label containing comma-space")
+	}
 }
 
 // The picks a red line leaves to the owner are recommended in one line, in question order, joined by the separator the
