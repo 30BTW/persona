@@ -93,6 +93,7 @@ go server/internal/assistant/a2adirectory core
 go server/internal/assistant/a2ahop core
 go server/internal/assistant/admissionapi core
 go server/internal/assistant/admissionline core
+go server/internal/assistant/admissionline/integration core
 go server/internal/assistant/agentdays core
 go server/internal/assistant/agentdelivery core
 go server/internal/assistant/agenthighlights core
@@ -115,8 +116,10 @@ go server/internal/assistant/asktimeout core
 go server/internal/assistant/askround core
 go server/internal/assistant/askround/askroundwire core
 go server/internal/assistant/attentionmetrics core
+go server/internal/assistant/attentionmetrics/integration core
 go server/internal/assistant/autofresh core
 go server/internal/assistant/autonomy core
+go server/internal/assistant/autonomy/integration core
 go server/internal/assistant/autopull core
 go server/internal/assistant/availability core
 go server/internal/assistant/callerror core
@@ -125,6 +128,7 @@ go server/internal/assistant/capability/capabilityadapt core
 go server/internal/assistant/cardanswer core
 go server/internal/assistant/clientapps core
 go server/internal/assistant/cardburst core
+go server/internal/assistant/cardburst/integration core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/channelimages core
@@ -160,6 +164,7 @@ go server/internal/assistant/exttools core
 go server/internal/assistant/factbooks core
 go server/internal/assistant/feed core
 go server/internal/assistant/feedwindow core
+go server/internal/assistant/feedwindow/integration core
 go server/internal/assistant/feishutier core
 go server/internal/assistant/filetransfer core
 go server/internal/assistant/fleetcount core
@@ -174,6 +179,7 @@ go server/internal/assistant/githubdiag core
 go server/internal/assistant/idleness core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/histguard core
+go server/internal/assistant/histguard/integration core
 go server/internal/assistant/hometerm core
 go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxfollow core
@@ -187,11 +193,13 @@ go server/internal/assistant/inboxview core
 go server/internal/assistant/inboxvisibility core
 go server/internal/assistant/infotagwait core
 go server/internal/assistant/instprep core
+go server/internal/assistant/instprep/integration core
 go server/internal/assistant/inturn core
 go server/internal/assistant/isolatedreview core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
 go server/internal/assistant/keptwatch core
+go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/knowledge core
@@ -201,6 +209,7 @@ go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
 go server/internal/assistant/freshness core
+go server/internal/assistant/integrationcatalog/integration core
 go server/internal/assistant/lifecycle core
 go server/internal/assistant/linkroles core
 go server/internal/assistant/localimage core
@@ -214,6 +223,7 @@ go server/internal/assistant/memorydream core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
+go server/internal/assistant/modruntime/integration core
 go server/internal/assistant/navprefs core
 go server/internal/assistant/nodeupdate core
 go server/internal/assistant/northstar core
@@ -239,6 +249,7 @@ go server/internal/assistant/outboundtext core
 go server/internal/assistant/outboundvoice core
 # Ranks the computers for every Agent start (automatic placement, the machines list); only the assistant core calls it.
 go server/internal/assistant/placement core
+go server/internal/assistant/placement/integration core
 go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core
 go server/internal/assistant/ports core
@@ -250,6 +261,7 @@ go server/internal/assistant/pushgrade core
 go server/internal/assistant/readiness core
 go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
+go server/internal/assistant/reconcile/integration core
 go server/internal/assistant/relaypriority core
 go server/internal/assistant/repomirrors core
 go server/internal/assistant/repository core
@@ -272,10 +284,12 @@ go server/internal/assistant/searchindex core
 go server/internal/assistant/secondopinionadapt core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/selfcheck core
+go server/internal/assistant/selfcheck/integration core
 go server/internal/assistant/sessionauth core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
+go server/internal/assistant/settings/integration core
 go server/internal/assistant/sharedelegation core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
@@ -285,6 +299,7 @@ go server/internal/assistant/startdefaults core
 go server/internal/assistant/startfailure core
 go server/internal/assistant/startops core
 go server/internal/assistant/supervisequeue core
+go server/internal/assistant/supervisequeue/integration core
 go server/internal/assistant/supervisionrole core
 go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/task core
@@ -293,9 +308,11 @@ go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/links core
 go server/internal/assistant/task/links/linksadapt core
 go server/internal/assistant/task/projection core
+go server/internal/assistant/task/projection/integration core
 # The Task Kernel HTTP catalog includes reads and commands on the shared ledger.
 go server/internal/assistant/task/routes core
 go server/internal/assistant/task/taskapp core
+go server/internal/assistant/task/taskapp/integration core
 go server/internal/assistant/threadguard core
 go server/internal/assistant/titleguard core
 go server/internal/assistant/titlelang core
@@ -304,6 +321,7 @@ go server/internal/assistant/todo/conflict core
 go server/internal/assistant/todo/duegroups core
 go server/internal/assistant/todo/mergetrain core
 go server/internal/assistant/todo/journey core
+go server/internal/assistant/todo/journey/integration core
 go server/internal/assistant/todo/projection core
 go server/internal/assistant/todo/queuedplans core
 go server/internal/assistant/todo/roundread core
@@ -314,6 +332,7 @@ go server/internal/assistant/todo/statestore core
 go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
 go server/internal/assistant/todo/visual core
+go server/internal/assistant/todo/visual/integration core
 go server/internal/assistant/todocategory core
 go server/internal/assistant/tododir core
 go server/internal/assistant/todohandoff core
@@ -325,6 +344,7 @@ go server/internal/assistant/tonecards core
 go server/internal/assistant/topics core
 go server/internal/assistant/topicsnapshot core
 go server/internal/assistant/trackdispatch core
+go server/internal/assistant/trackdispatch/integration core
 go server/internal/assistant/translatesegment core
 go server/internal/assistant/tray core
 go server/internal/assistant/traytell core
@@ -340,6 +360,7 @@ go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core
 go server/internal/assistant/webbundlereview core
 go server/internal/assistant/webpublishadapt core
+go server/internal/assistant/webpublishadapt/integration core
 go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
 go server/internal/assistantshare core

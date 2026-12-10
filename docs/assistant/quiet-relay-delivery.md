@@ -10,4 +10,4 @@ The existing relay drain wakes idle receivers and waits behind busy turns. Its d
 
 Web parses both `（不唤醒）` and `（稍后唤醒）` queue labels. iOS and Android queue-strip controls are follow-up work tracked by #28393 in `spec/cross-client-tracking.yaml`; both can use the same owner endpoint. No mobile runtime behavior or default wake behavior changes in this implementation. <!-- i18n-ignore: queue labels match the hub wire text -->
 
-Verification lives in `server/internal/assistant/keptwatch/deliver_test.go`, `server/internal/db/assistant_relay_promote_test.go`, `web/src/lib/queue-relayed.test.ts` and `web/src/views/chat/QueuePanel.interact.test.tsx`.
+Verification lives in `server/internal/assistant/keptwatch/integration/deliver_test.go`, `server/internal/db/assistant_relay_promote_test.go`, `web/src/lib/queue-relayed.test.ts` and `web/src/views/chat/QueuePanel.interact.test.tsx`.

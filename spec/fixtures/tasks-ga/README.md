@@ -37,7 +37,7 @@ usage. The first GA boot seeds the choices and inherits both optional modules wh
 separate case keeps Task Workspace off when it was explicitly disabled. A second boot retains the inherited choice
 after removal of the evidence. Both boots preserve the saved `false` values. The broader seeding test also covers
 fresh databases, undated plain-text items, and saved directions without notes.
-[Upgrade fixture](../../../server/internal/assistant/task/taskapp/tasks_ga_inheritance_baseline_test.go) · [Module seeding tests](../../../server/internal/assistant/task/taskapp/module_seeding_integration_test.go) · [HTTP rollback regression](../../../server/internal/hub/todo_v2_rollback_e2e_test.go)
+[Upgrade fixture](../../../server/internal/assistant/task/taskapp/integration/tasks_ga_inheritance_baseline_test.go) · [Module seeding tests](../../../server/internal/assistant/task/taskapp/integration/module_seeding_integration_test.go) · [HTTP rollback regression](../../../server/internal/hub/todo_v2_rollback_e2e_test.go)
 
 ## Manager and address samples
 
