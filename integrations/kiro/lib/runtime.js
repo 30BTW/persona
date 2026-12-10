@@ -624,7 +624,11 @@ export function createKiroRuntime({
       if (!turn.acp.writable) {
         // Retain the dispatched turn locally until a fresh native replay can tell
         // whether Kiro had saved its input before the disconnect.
-        const localOnly = s.failures.filter((failure) => !failure.persisted).length
+        // Only unsaved user text occupies no native position; an image-only failure
+        // adds items to the transcript but never a native user-text turn.
+        const localOnly = s.failures
+          .filter((failure) => !failure.persisted)
+          .reduce((n, failure) => n + failure.items.filter(isUserText).length, 0)
         const userIndex = s.content.items.slice(0, turn.from).filter(isUserText).length - localOnly
         s.failures.push({ userIndex, items: s.content.items.slice(turn.from) })
       }
