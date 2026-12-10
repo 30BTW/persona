@@ -18,8 +18,12 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
     return widthOf(this);
   });
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return widthOf(this);
+  });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return { width: widthOf(this), height: 28, top: 0, left: 0, right: widthOf(this), bottom: 28, x: 0, y: 0, toJSON() {} } as DOMRect;
+    const width = widthOf(this) * Number(host.style.scale || 1);
+    return { width, height: 28, top: 0, left: 0, right: width, bottom: 28, x: 0, y: 0, toJSON() {} } as DOMRect;
   });
   vi.stubGlobal("ResizeObserver", class {
     constructor(cb: () => void) {
@@ -68,9 +72,10 @@ describe("header actions", () => {
     expect(dots()).toBeNull();
   });
 
-  it("fold from the end into ⋯, which lists them with their words", () => {
+  it.each([1, 0.54])("fold from the end into ⋯ in the same order at scale %s", (scale) => {
+    host.style.scale = String(scale);
     // room for the switch, one button and ⋯ beside the title's least
-    header(28 + TITLE_MIN + 100 + 28 + 28 + 28);
+    header(28 + TITLE_MIN + 100 + 28 + 28 + 28 + 8);
     expect(shown()).toEqual(["view", "edit"]);
     expect(dots()).not.toBeNull();
     act(() => dots()!.click());

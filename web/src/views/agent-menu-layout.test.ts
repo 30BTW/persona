@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { MenuItem } from "../ui/menu-model";
 import { groupAgentMenu, groupAssistantMenu } from "./agent-menu-layout";
+import { CONVERSATION_TASKS } from "./chat/conversation-header-placements";
 
 const action = (key: string): MenuItem => ({ key, label: key, onSelect: () => {} });
 const keys = (items: MenuItem[]) => items.map((item) => item.key);
@@ -45,8 +46,8 @@ it("lays a Persona conversation's menu out with Share first and the developer it
   expect(keys(developer)).toEqual(["info", "compact", "cwd", "copyinfo", "sid", "resume"]);
   expect(developer.some((item) => item.divider)).toBe(false);
   // the main conversation: no way back, no Archive, its context section whole
-  const main = groupAssistantMenu(["profile", "kb", "compact", "clear", "newmain", "copyinfo", "background-activity", "info", "sid", "cwd", "share"].map(action));
-  expect(keys(main)).toEqual(["share", "kb", "profile", "background-activity", "clear", "newmain", "developer"]);
+  const main = groupAssistantMenu(["profile", "kb", "compact", "clear", "newmain", "copyinfo", "background-activity", "info", "sid", "cwd", "share", CONVERSATION_TASKS].map(action));
+  expect(keys(main)).toEqual(["share", "kb", "profile", "background-activity", CONVERSATION_TASKS, "clear", "newmain", "developer"]);
   expect(main.filter((item) => item.divider).map((item) => item.key)).toEqual(["clear", "developer"]);
   // Ask on the side… heads the context section
   const side = groupAssistantMenu(["profile", "kb", "side-chat", "compact", "copyinfo", "info"].map(action));

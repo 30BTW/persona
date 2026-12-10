@@ -4,7 +4,8 @@
 // TITLE_MIN before anything folds; × and the header's other buttons never do.
 //
 // What fits is measured, not guessed: each button's width while all show (when the set of buttons changes), the
-// header's room as it resizes. Before the header is laid out (a test's DOM) everything shows.
+// header's room as it resizes. All sizes are layout widths so CSS transforms don't change what fits.
+// Before the header is laid out (a test's DOM) everything shows.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconButton, Menu, useMenu } from "./atoms";
 import type { MenuItem } from "./menu-model";
@@ -31,7 +32,7 @@ export function fitting(header: HTMLElement, slot: HTMLElement, widths: number[]
   let room = width - (parseFloat(hs.paddingLeft) || 0) - (parseFloat(hs.paddingRight) || 0);
   for (const c of header.children) {
     if (c === slot || !(c instanceof HTMLElement)) continue;
-    room -= gap + (c.dataset.headerTitle !== undefined ? TITLE_MIN : c.getBoundingClientRect().width);
+    room -= gap + (c.dataset.headerTitle !== undefined ? TITLE_MIN : c.offsetWidth);
   }
   const inner = parseFloat(getComputedStyle(slot).columnGap) || 0;
   const sum = (n: number) => widths.slice(0, n).reduce((s, w) => s + w, 0) + inner * Math.max(0, n - 1);
@@ -62,7 +63,7 @@ export function HeaderActions({ items, menu = [], label }: {
     const box = slot.current;
     const header = box?.parentElement;
     if (!box || !header) return;
-    for (const el of box.querySelectorAll<HTMLElement>(":scope > [data-header-action]")) widths.current.set(el.dataset.headerAction!, el.getBoundingClientRect().width);
+    for (const el of box.querySelectorAll<HTMLElement>(":scope > [data-header-action]")) widths.current.set(el.dataset.headerAction!, el.offsetWidth);
     const keys = sig ? sig.split("\u0000") : [];
     const place = () => {
       const n = fitting(header, box, keys.map((k) => widths.current.get(k) ?? 0), dots);

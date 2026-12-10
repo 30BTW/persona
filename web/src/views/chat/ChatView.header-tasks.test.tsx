@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Conversation tasks on a phone (#11511): under 640 px the header's button gives way, so the title keeps its room, and
-// ⋯ offers the panel instead; from 640 px the button is there and ⋯ is as it was. The "Loading earlier messages" row
+// Conversation tasks (#11511): when the header is under 640 px, ⋯ offers the panel so the title keeps its room.
+// At 640 px the button appears. The "Loading earlier messages" row
 // is drawn over the chat's top padding, out of the flow: an older page starting or landing moves nothing on screen.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,7 +10,7 @@ import { REVIEW_FEATURE, type Item, type Session } from "../../lib/types";
 
 // a phone (under 640 px, touch) or a desktop (a mouse), as the test says
 const media = vi.hoisted(() => {
-  const state = { phone: false };
+  const state = { phone: false, headerWidth: 0 };
   const g = globalThis as Record<string, unknown>;
   g.matchMedia = (query: string) => ({
     media: query,
@@ -28,12 +28,14 @@ vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
 const { ChatView, Header } = await import("./ChatView");
+const { chooseManager } = await import("../../lib/manager-choice");
 const { applyCompleteSessions, reset, upsertSession } = await import("../../lib/store");
 const { closePanel, getPanel, openPanel } = await import("../../lib/panel");
 const { initI18n, t } = await import("../../i18n");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TASKS = t("sidepanel.conversation_tasks");
+const TASK_MANAGER = "example-assistant";
 const REVIEW = t("chat-chatview.review_changes");
 const agent = { machine_id: "mac", session_id: "s1", title: "Checks", cwd: "/code", status: "idle", state: "idle" } as Session;
 const main = { machine_id: "hub", session_id: "c1", title: "Persona", status: "idle", state: "idle", assistant: true, agent: "claude" } as Session;
@@ -56,6 +58,11 @@ const openHeaderMenu = async () => {
 
 beforeEach(async () => {
   await initI18n("zh-Hans");
+  media.headerWidth = 0;
+  const offsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!.get!;
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.tagName === "HEADER" ? media.headerWidth || (media.phone ? 390 : 640) : offsetWidth.call(this);
+  });
   localStorage.clear();
   Object.assign(transcript, { items: [reply], hasMore: false, loadingEarlier: false });
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })));
@@ -69,6 +76,8 @@ afterEach(() => {
   act(() => closePanel());
   host.remove();
   reset();
+  chooseManager(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -148,18 +157,17 @@ describe("the single-Agent header menu", () => {
 describe("conversation tasks in the header", () => {
   it("on a phone, the button gives way and ⋯ opens the panel", async () => {
     media.phone = true;
-    upsertSession(agent);
+    upsertSession({ ...agent, manager: TASK_MANAGER });
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
-    expect(tasksButton()!.className).toMatch(/(^| )hidden( |$)/);
-    expect(tasksButton()!.className).toContain("sm:flex");
+    expect(tasksButton()).toBeNull();
     await openHeaderMenu();
     openAgentMore();
     const row = tasksRow()!;
     expect(row).toBeDefined();
     act(() => row.click());
     await flush();
-    expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "mac", sid: "s1" });
+    expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
   });
 
   it("on a phone, the main conversation's menu (its title) has it too", async () => {
@@ -167,7 +175,7 @@ describe("conversation tasks in the header", () => {
     upsertSession(main);
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant mainCache={{ scope: "test" }} onToggleSidebar={() => {}} />));
     await flush();
-    expect(tasksButton()!.className).toContain("sm:flex");
+    expect(tasksButton()).toBeNull();
     act(() => header().querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
     await flush();
     act(() => tasksRow()!.click());
@@ -175,21 +183,38 @@ describe("conversation tasks in the header", () => {
     expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "hub", sid: "c1" });
   });
 
-  it("on a phone, ⋯ has it before the session is in (a chat opened by link, a new one starting)", async () => {
-    media.phone = true;
+  it("folds the unloaded conversation's entry at 639 px in a desktop window", async () => {
+    media.phone = false;
+    media.headerWidth = 639;
+    chooseManager(TASK_MANAGER);
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
-    expect(tasksButton()!.className).toContain("sm:flex");
+    expect(tasksButton()).toBeNull();
     await openHeaderMenu();
     expect(menuRows().map((r) => r.textContent)).toEqual([TASKS]);
     act(() => tasksRow()!.click());
     await flush();
-    expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "mac", sid: "s1" });
+    expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
+  });
+
+  it("offers only the toolbar button at 640 px before the session is loaded", async () => {
+    media.phone = false;
+    chooseManager(TASK_MANAGER);
+    act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
+    await flush();
+    const buttons = header().querySelectorAll<HTMLButtonElement>(`button[aria-label="${TASKS}"]`);
+    expect(buttons).toHaveLength(1);
+    expect(header().querySelector(`button[aria-label="${t("chat-chatview.more_actions")}"]`)).toBeNull();
+    act(() => buttons[0].click());
+    expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    act(() => buttons[0].click());
+    expect(getPanel()).toBeNull();
   });
 
   it("from 640 px, the button opens it and ⋯ omits duplicate desktop panel items", async () => {
     media.phone = false;
-    applyCompleteSessions([{ ...agent, branch: "feat/header-cleanup" }], [], { features: [REVIEW_FEATURE] });
+    applyCompleteSessions([{ ...agent, manager: TASK_MANAGER, branch: "feat/header-cleanup" }], [], { features: [REVIEW_FEATURE] });
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
     expect(header().querySelector("[data-chat-branch]")).toBeNull();
@@ -206,7 +231,7 @@ describe("conversation tasks in the header", () => {
     // ui/menu-grow.test.tsx proves it with real geometry, including the right-aligned case
     act(() => tasksButton()!.click());
     await flush();
-    expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "mac", sid: "s1" });
+    expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
   });
 
   it("on a phone, ⋯ retains Files, Git, and Review changes alongside Conversation tasks", async () => {

@@ -5,6 +5,7 @@ import { closeAgentAction } from "../lib/close-agent-menu";
 import type { Session } from "../lib/types";
 import type { ArchiveCloseActions, NoticeTone } from "./AgentMenus";
 import type { MenuItem } from "../ui/menu-model";
+import { CONVERSATION_TASKS } from "./chat/conversation-header-placements";
 
 // DESIGN_SYSTEM §3.4: both Web entry points lay out the actions they actually offer.
 // Keep Web-specific session actions in their original order within their section.
@@ -58,7 +59,7 @@ export function groupAssistantMenu(items: MenuItem[]): MenuItem[] {
   const back = take("main");
   const places = [
     ...share,
-    ...take("kb", "profile", "background-activity", "search", "important-turns", "conversation-tasks", "sides",
+    ...take("kb", "profile", "background-activity", "search", "important-turns", CONVERSATION_TASKS, "sides",
       "files", "git", "review", "preview", "todo-detail", "relink-todo", "unlink-todo", "link-todo", "move-to-direction", "attach", "feishu"),
     ...remaining.values(),
     ...back,
