@@ -48,11 +48,12 @@ const (
 // pending card it asks by (asksBefore; nil: none the hub holds). s and card point into the facts: a session is 1.5 KB,
 // and every read of the list makes a run of each active link.
 type run struct {
-	link  Agent
-	s     *proto.Session
-	found bool
-	kind  runKind
-	card  *proto.Interaction
+	link     Agent
+	s        *proto.Session
+	found    bool
+	orphaned bool
+	kind     runKind
+	card     *proto.Interaction
 }
 
 // noSession is the session of a run the hub does not list: the zero session, never written.
@@ -133,12 +134,13 @@ func linkedParkCard(f *Facts, a Agent) *proto.Interaction {
 // its session. A released, archived or deleted worker with the park's exact pending card remains for that request.
 func activeRuns(f *Facts, now time.Time) []run {
 	var out []run
+	orphaned := f.OrphanReason == "closed" || f.OrphanReason == "error"
 	for _, a := range f.Agents {
 		linked := linkedParkCard(f, a)
 		if (a.ReleasedAt != nil || a.DismissedAt != nil || a.StartError != "") && linked == nil {
 			continue // a run whose start failed counts as stopped
 		}
-		r := run{link: a, s: &noSession}
+		r := run{link: a, s: &noSession, orphaned: orphaned}
 		for i := range f.Sessions {
 			if s := &f.Sessions[i]; s.MachineID == a.MachineID && s.SessionID == a.SessionID {
 				r.s, r.found = s, true
@@ -268,9 +270,9 @@ func runReading(r run, now time.Time) runKind {
 		return runPersona
 	case st == proto.StateWorking && !s.BackgroundWorking:
 		return runRunning
-	case runningBackground(s):
+	case runningBackground(s) && (!r.orphaned || st == proto.StateWorking || s.Status == proto.StatusWorking):
 		return runBackground
-	case s.Work != nil && s.Work.Phase == proto.WorkWorking:
+	case !r.orphaned && s.Work != nil && s.Work.Phase == proto.WorkWorking:
 		return runRunning
 	case usageLimited(s, now):
 		return runLimited

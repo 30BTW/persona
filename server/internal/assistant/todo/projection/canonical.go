@@ -26,33 +26,42 @@ var canonicalListSections = map[string]struct {
 	"cancelled":      {assistantwire.TodoPhaseDone, assistantwire.TodoListSectionDone, assistantwire.TodoReasonCanceled},
 }
 
-// unsettledStop reads an open to-do recorded as running that no supervisor oversees, once every run linked to it has
-// stopped (#27083). Linking an Agent records the run as started whether or not it works, and only a supervisor's
-// judgment of a stop moves the record back to idle (settleSupervisedExecution): an Agent linked by hand after its turn
-// ended starts no turn the hub hears, and one moved to another to-do leaves no run behind, so the record says running
-// for good. Its runs then say how it stands, as each Agent's own row does. stop is the run that leads: the first whose
-// finished turn nobody has seen (the newest link first), else the one that stopped last; unread says it is such a
-// turn; nil when every linked Agent has left, which reads as idle. ok is false while any run works, starts, asks,
-// waits or was cut off, or the hub does not list its session; for a to-do bound to an external run, which may be what
-// runs it (#16160); and for one no Agent was ever linked to.
+// unsettledStop reads an open to-do recorded as running once every linked run has stopped: unsupervised to-dos
+// (#27083), and any open to-do whose linked agents the orphan watch confirmed closed/gone (`OrphanReason` "closed"
+// or "error") while no run is live again. Linking an Agent records the run as started whether or not it works, and
+// normally only a supervisor's judgment of a stop moves the record back to idle (settleSupervisedExecution). When every
+// linked agent is orphaned closed, no stop judgment is coming, so keeping it as running would spin forever. Its runs
+// then say how it stands: stop is the leading stopped run (nil for supervised or orphaned-closed unlisted/error runs,
+// which read as idle in To do); ok is false while any run works, starts, asks, waits or (when not orphaned) was cut off
+// or unlisted, for a to-do bound to an external run (#16160), or for one no Agent was ever linked to.
 func (r *reading) unsettledStop() (stop *run, unread, ok bool) {
 	f, state := r.f, r.f.Canonical
-	if state.Lifecycle != "open" || state.ExecutionState != "running" || r.supervised() || f.ExternalRun != nil || len(f.Agents) == 0 {
+	orphaned := f.OrphanReason == "closed" || f.OrphanReason == "error"
+	if state.Lifecycle != "open" || state.ExecutionState != "running" || f.ExternalRun != nil || len(f.Agents) == 0 ||
+		(r.supervised() && !orphaned) {
 		return nil, false, false
 	}
+	recordStop := !r.supervised() && f.OrphanReason != "error"
 	for i := range r.runs {
 		rn := &r.runs[i]
 		if !rn.found {
+			if orphaned {
+				continue
+			}
 			return nil, false, false
 		}
 		switch runReading(*rn, r.now) {
 		case runUnread:
-			if !unread {
+			if recordStop && !unread {
 				stop, unread = rn, true
 			}
 		case runIdle:
-			if !unread && (stop == nil || rn.since().After(stop.since())) {
+			if recordStop && !unread && (stop == nil || rn.since().After(stop.since())) {
 				stop = rn
+			}
+		case runInterrupted:
+			if !orphaned {
+				return nil, false, false
 			}
 		default:
 			return nil, false, false
