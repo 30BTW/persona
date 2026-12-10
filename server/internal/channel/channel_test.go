@@ -360,6 +360,7 @@ func TestPluginRunReplyDestinations(t *testing.T) {
 		{"different topics", false, Message{Chat: "Chat", Topic: "First"}, Message{Chat: "Chat", Topic: "Second"}, false},
 		{"same chat name", false, Message{Chat: "Chat", ChatID: "first"}, Message{Chat: "Chat", ChatID: "second"}, false},
 		{"top-level requests", true, Message{Chat: "Chat"}, Message{Chat: "Chat"}, false},
+		{"bare larkx direct messages", true, Message{}, Message{}, false},
 		{"shared thread", true, Message{Thread: "root"}, Message{Thread: "root"}, true},
 		{"different threads", true, Message{Thread: "first"}, Message{Thread: "second"}, false},
 		{"shared structured topic", true, Message{ChatID: "chat", TopicID: "topic"}, Message{ChatID: "chat", TopicID: "topic"}, true},
