@@ -28,7 +28,8 @@ import {
   ToneRow,
   TurnLoadingStyleRows,
 } from "../settings/LookSettings";
-import { Group, Row, Switch } from "../settings/SettingsParts";
+import { ConversationPreview } from "../settings/AppearanceVisualPreviews";
+import { CompactRowHints, Group, Row, Switch } from "../settings/SettingsParts";
 import { SidebarPagesGroup } from "../settings/SidebarPages";
 import { UsageSettingsRow } from "../settings/UsageSettingsRow";
 import { WebShellPicker } from "../settings/WebShellPicker";
@@ -82,8 +83,13 @@ export function AppearancePage() {
         <SidebarUsageRow />
         <UsageSettingsRow />
         <PhoneNavRow />
-        <ConversationTopicsBarRow />
-        <NavRailSideRow />
+        <div>
+          <CompactRowHints.Provider value={false}>
+            <ConversationTopicsBarRow />
+            <NavRailSideRow />
+          </CompactRowHints.Provider>
+          <ConversationPreview />
+        </div>
         <Row
           anchor="scroll-mode"
           label={t("settings-v2.scroll_mode_label")}

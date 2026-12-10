@@ -1,0 +1,211 @@
+import { useId, type ReactNode } from "react";
+import { t } from "../../i18n";
+import { useConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
+import { hue } from "../../lib/extension-ui-colors";
+import { useNavRailSide } from "../../lib/nav-rail-side";
+import { PHONE_NAV_MODES, type PhoneNavMode } from "../../lib/phone-nav";
+import { BUILTIN_PAGE_COLORS, SIDEBAR_ICON_MODES, type SidebarIconMode } from "../../lib/sidebar-icons";
+import { Collapse, cx } from "../../ui/atoms";
+import { CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
+import { Icon, type IconName } from "../../ui/icons";
+import { onSegmentKey } from "../../ui/Segmented";
+
+const previewPanel = "mx-4 mb-3.5 rounded-card border border-line bg-inset/70 px-3.5 py-3";
+
+const agentExamples = [
+  { name: "Claude", session: { agent: "claude", host: "orca" } },
+  { name: "Codex", session: { agent: "codex", host: "herdr" } },
+  { name: "Antigravity", session: { agent: "agy", host: "paseo" } },
+];
+
+export function AgentIconPreview() {
+  return (
+    <div className={previewPanel} data-appearance-preview="agent-icons" aria-hidden="true">
+      <p className="text-submeta font-medium text-ink-3">{t("ui-look.appearance_preview")}</p>
+      <div className="mx-auto mt-2 grid max-w-sm grid-cols-3 gap-2 text-center">
+        {agentExamples.map(({ name, session }) => (
+          <div key={name} className="flex min-w-0 flex-col items-center gap-1.5">
+            <CodingAgentAvatar session={session} size={20} ring="surface" decorative />
+            <span className="text-submeta text-ink-2">{name}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type ChoiceProps<T> = { value: T; onChange: (value: T) => void };
+
+function PreviewChoices<T extends string>({
+  anchor, label, hint, value, onChange, options,
+}: ChoiceProps<T> & {
+  anchor: string;
+  label: string;
+  hint: string;
+  options: readonly { value: T; label: string; sketch: ReactNode }[];
+}) {
+  const hintId = useId();
+  return (
+    <div className="px-4 py-3" data-settings-row={anchor}>
+      <div className="text-meta text-ink">{label}</div>
+      <p id={hintId} data-row-hint="" className="mt-0.5 text-submeta leading-snug text-ink-3">{hint}</p>
+      <div
+        role="radiogroup"
+        aria-label={label}
+        aria-describedby={hintId}
+        data-appearance-preview={anchor}
+        className="mt-3 grid grid-cols-2 gap-2"
+      >
+        {options.map((option, index) => {
+          const selected = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={option.label}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onChange(option.value)}
+              onKeyDown={(event) => onSegmentKey(event, index, options.length, (next) => onChange(options[next].value))}
+              className={cx(
+                "flex min-w-0 flex-col gap-2 rounded-card border p-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                selected ? "border-accent bg-accent-tint ring-1 ring-accent" : "border-line bg-inset/70 hover:bg-hover",
+              )}
+            >
+              <span className="flex items-center justify-between gap-1">
+                <span className="text-label font-medium text-ink">{option.label}</span>
+                <Icon name="check" size={14} stroke={2.4} className={cx("shrink-0 text-accent", !selected && "invisible")} />
+              </span>
+              <span aria-hidden="true" className="block w-full">{option.sketch}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const sidebarRows = [
+  { icon: "home", label: "sidebar.main_chat", color: undefined },
+  { icon: "inbox", label: "sidebar.nav_inbox", color: BUILTIN_PAGE_COLORS.inbox },
+  { icon: "todo", label: "sidebar.nav_todos", color: BUILTIN_PAGE_COLORS.todos },
+  { icon: "book", label: "sidebar.nav_kb", color: BUILTIN_PAGE_COLORS.kb },
+] as const;
+
+function SidebarSketch({ colored }: { colored: boolean }) {
+  return (
+    <span className="mx-auto flex max-w-36 flex-col gap-1 rounded-control border border-line bg-surface p-2">
+      {sidebarRows.map(({ icon, label, color }) => (
+        <span key={icon} className="flex min-w-0 items-center gap-1.5 text-submeta leading-snug text-ink-2">
+          <Icon name={icon} size={14} className="shrink-0 text-ink-3" style={colored && color ? { color: hue(color) } : undefined} />
+          {t(label)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function SidebarIconPreviews(props: ChoiceProps<SidebarIconMode>) {
+  return (
+    <PreviewChoices
+      {...props}
+      anchor="sidebar-icons"
+      label={t("ui-look.sidebar_icons")}
+      hint={t("ui-look.sidebar_icons_hint")}
+      options={SIDEBAR_ICON_MODES.map((value) => ({
+        value,
+        label: t(`ui-look.sidebar_icons_${value}`),
+        sketch: <SidebarSketch colored={value === "colored"} />,
+      }))}
+    />
+  );
+}
+
+const messageTicks = ["w-1.5", "w-2.5", "w-2", "w-1.5"];
+
+export function ConversationPreview() {
+  const topicsShown = useConversationTopicsBarShown();
+  const side = useNavRailSide();
+
+  return (
+    <div className={previewPanel} data-appearance-preview="conversation" aria-hidden="true">
+      <p className="text-submeta font-medium text-ink-3">{t("ui-look.appearance_preview")}</p>
+      <div className="mx-auto mt-2.5 flex aspect-video max-w-xs flex-col overflow-hidden rounded-control border border-line bg-surface">
+        <div data-topics-shown={topicsShown}>
+          <Collapse open={topicsShown} className="motion-reduce:transition-none">
+            <div className="flex items-center justify-between gap-2 border-b border-line bg-inset px-2.5 py-1.5 text-submeta text-ink-2">
+              {t("ui-look.appearance_preview_topic")}
+              <Icon name="chevron" size={10} className="shrink-0" />
+            </div>
+          </Collapse>
+        </div>
+        <div className="relative flex min-h-0 flex-1 flex-col justify-center gap-2 px-6 py-2">
+          <div className="mr-auto flex w-2/3 flex-col gap-1 rounded-control bg-hover px-2.5 py-2">
+            <span className="h-1 w-full rounded-full bg-line-strong" />
+            <span className="h-1 w-2/3 rounded-full bg-line-strong" />
+          </div>
+          <div className="ml-auto flex w-1/2 flex-col gap-1 rounded-control bg-user-bubble px-2.5 py-2">
+            <span className="h-1 w-full rounded-full bg-accent/20" />
+            <span className="h-1 w-2/3 rounded-full bg-accent/20" />
+          </div>
+          <div
+            data-message-rail={side}
+            className={cx(
+              "absolute inset-y-0 flex flex-col justify-center gap-1.5",
+              side === "left" ? "left-1.5 items-start" : "right-1.5 items-end",
+            )}
+          >
+            {messageTicks.map((width, index) => (
+              <span key={index} className={cx("h-0.5 rounded-full", width, index === 1 ? "bg-accent" : "bg-ink-3/40")} />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const phoneTabs = ["home", "agent", "at", "gear"] satisfies IconName[];
+
+function PhoneSketch({ mode }: { mode: PhoneNavMode }) {
+  return (
+    <span className="mx-auto flex h-24 w-16 flex-col overflow-hidden rounded-card border border-line-strong bg-surface">
+      {mode === "switch" && (
+        <span className="mx-2 mt-2 flex gap-0.5 rounded-full bg-hover p-0.5">
+          <span className="h-1.5 flex-1 rounded-full bg-accent" />
+          <span className="h-1.5 flex-1 rounded-full bg-line-strong" />
+        </span>
+      )}
+      <span className="flex flex-1 flex-col gap-1.5 px-2 py-2">
+        <span className="h-2 w-2/3 rounded-full bg-inset" />
+        <span className="ml-auto h-2 w-1/2 rounded-full bg-accent-tint" />
+        <span className="h-2 w-2/3 rounded-full bg-inset" />
+        <span className="mt-auto h-2 rounded-full border border-line bg-inset/70" />
+      </span>
+      {mode === "tabs" && (
+        <span className="grid grid-cols-4 border-t border-line-strong bg-hover py-1">
+          {phoneTabs.map((icon, index) => (
+            <Icon key={icon} name={icon} size={10} className={cx("mx-auto", index === 0 ? "text-accent" : "text-ink-2")} />
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function PhoneNavPreviews(props: ChoiceProps<PhoneNavMode>) {
+  return (
+    <PreviewChoices
+      {...props}
+      anchor="phone-nav"
+      label={t("ui-look.phone_nav")}
+      hint={t("ui-look.phone_nav_hint")}
+      options={PHONE_NAV_MODES.map((value) => ({
+        value,
+        label: t(`ui-look.phone_nav_${value}`),
+        sketch: <PhoneSketch mode={value} />,
+      }))}
+    />
+  );
+}
