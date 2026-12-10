@@ -3,9 +3,10 @@
 // Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
 // changes, internal debug controls and placeholder demos out of Labs. ConfigurationForm draws each trial's source.
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { t } from "../../i18n";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
+import { ConfigurationController } from "../../lib/configuration/controller";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
 import { ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
@@ -20,13 +21,14 @@ import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-ve
 import { todoDetailLayoutLabsSource } from "../../lib/labs-todo-detail-layout";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
-import { visualAnswersLabsSource } from "../../lib/labs-visual-answers";
+import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Dialog, Loading } from "../../ui/atoms";
-import { ConfigurationForm } from "./configuration/ConfigurationForm";
+import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
+import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
 
 export interface LabsModule {
@@ -55,6 +57,33 @@ function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): str
   return group.title || doc.title || undefined;
 }
 
+function VisualAnswersLab({ manager }: { manager: string }) {
+  const [ctl, setCtl] = useState<ConfigurationController | null>(null);
+  useEffect(() => {
+    const controller = new ConfigurationController(visualAnswersLabsSource(manager));
+    setCtl(controller);
+    controller.start();
+    return () => controller.dispose();
+  }, [manager]);
+
+  if (!ctl) return <Group><div className="px-4 py-3"><Loading /></div></Group>;
+
+  return (
+    <ConfigurationFormView
+      ctl={ctl}
+      tocTitle={labTocTitle}
+      fieldExtra={(field, _ctl, state) => {
+        const value = state.fields[field.id]?.pending ?? state.doc?.values[field.id];
+        if (field.id === "visual_answers_density") {
+          const density = normalizeVisualAnswersDensity(value);
+          return <VisualDensityPreview key={density} density={density} />;
+        }
+        if (field.id === "intelligent_ui_v1") return <VisualCardStylePreview frameless={value === true} />;
+      }}
+    />
+  );
+}
+
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
     <div key={source.key} className="mb-6">
@@ -74,7 +103,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
         <>
           {ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager)))}
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">
-            <ConfigurationForm source={visualAnswersLabsSource(manager)} tocTitle={labTocTitle} />
+            <VisualAnswersLab manager={manager} />
           </div>
           <div key={`labs:assistant-worktree-build-cache:${manager}`} className="mb-6">
             <ConfigurationForm source={worktreeBuildCacheLabsSource(manager)} tocTitle={labTocTitle} />

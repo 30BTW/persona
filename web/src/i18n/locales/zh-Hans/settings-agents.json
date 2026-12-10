@@ -1,0 +1,11 @@
+{
+  "sidebar_terminals": "在电脑分组下显示命令行",
+  "sidebar_terminals_off": "关闭后，每台电脑下面只列出 Agent。",
+  "sidebar_shell": "在侧栏添加「终端」入口",
+  "sidebar_shell_hint": "开启后在「历史记录」旁增加一个「终端」入口，可以继续使用电脑上的命令行。关闭后侧栏收起这个入口。仅当前浏览器。",
+  "turn_changes_hint": "开启后，Agent 某次回答修改了文件，就会在回复末尾显示改动文件卡。关闭后省略这张卡。设定会跨设备同步。",
+  "preview_agent_title": "更新登录页面",
+  "preview_agent_details": "上下文 {percent}% · Claude · {minutes} 分钟前 · app",
+  "preview_agent_done": "已完成",
+  "preview_reply": "我更新了登录页面和相关测试。"
+}

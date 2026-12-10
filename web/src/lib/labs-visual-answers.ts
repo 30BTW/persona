@@ -20,7 +20,7 @@ interface VisualAnswersSettings {
 
 const VALID_DENSITIES: readonly VisualAnswersDensity[] = ["auto", "compact", "text_only"];
 
-function normalizeDensity(raw: unknown): VisualAnswersDensity {
+export function normalizeVisualAnswersDensity(raw: unknown): VisualAnswersDensity {
   return typeof raw === "string" && (VALID_DENSITIES as readonly string[]).includes(raw)
     ? (raw as VisualAnswersDensity)
     : "auto";
@@ -31,7 +31,7 @@ function visualAnswersDocument(manager: string, state: VisualAnswersSettings, sa
   const densitySupported = typeof state.visual_answers_density === "string" && state.visual_answers_density !== "";
   const v1Supported = typeof state.intelligent_ui_v1 === "boolean";
   const lane2bSupported = typeof state.visual_answers_lane2b === "boolean";
-  const density = normalizeDensity(state.visual_answers_density);
+  const density = normalizeVisualAnswersDensity(state.visual_answers_density);
   const v1 = state.intelligent_ui_v1 === true;
   const lane2b = state.visual_answers_lane2b === true;
   const revision = `${density}|${String(v1)}|${String(lane2b)}`;
@@ -87,7 +87,7 @@ function visualAnswersDocument(manager: string, state: VisualAnswersSettings, sa
             description: t("settings-labs.visual_answers_lane2b_hint"),
             ...(!lane2bSupported && { read_only: true, disabled_reason: t("settings-labs.visual_answers_unsupported") }),
             details: [
-              { title: t("settings-labs.scope"), description: t("settings-labs.visual_answers_scope") },
+              { title: t("settings-labs.scope"), description: t("settings-labs.visual_answers_browser_scope") },
               { title: t("settings-labs.activation"), description: t("settings-labs.visual_answers_activation") },
               { title: t("settings-labs.rollback"), description: t("settings-labs.visual_answers_lane2b_rollback") },
             ],
@@ -109,7 +109,7 @@ function visualAnswersDocument(manager: string, state: VisualAnswersSettings, sa
 function parseRevision(revision: string): { density: VisualAnswersDensity; v1: boolean; lane2b: boolean } {
   const [d, v1, lane2b] = revision.split("|");
   return {
-    density: normalizeDensity(d),
+    density: normalizeVisualAnswersDensity(d),
     v1: v1 === "true",
     lane2b: lane2b === "true",
   };
@@ -141,7 +141,7 @@ export function visualAnswersLabsSource(manager: string): ConfigurationSource {
       if (update.reset?.includes("visual_answers_density") || update.changes?.visual_answers_density !== undefined) {
         const nextDensity = update.reset?.includes("visual_answers_density")
           ? "auto"
-          : normalizeDensity(update.changes?.visual_answers_density);
+          : normalizeVisualAnswersDensity(update.changes?.visual_answers_density);
         payload.visual_answers_density = nextDensity;
         payload.expected_visual_answers_density = prev.density;
         changedField = "visual_answers_density";
@@ -170,7 +170,7 @@ export function visualAnswersLabsSource(manager: string): ConfigurationSource {
         });
         if (sameManager(manager, shownManager())) {
           patchAssistant({
-            visual_answers_density: normalizeDensity(state.visual_answers_density),
+            visual_answers_density: normalizeVisualAnswersDensity(state.visual_answers_density),
             intelligent_ui_v1: state.intelligent_ui_v1 === true,
             visual_answers_lane2b: state.visual_answers_lane2b === true,
           });

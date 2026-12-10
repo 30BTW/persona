@@ -21,11 +21,12 @@ import { Spinner, toast } from "../../ui/atoms";
 import { Tabs } from "../../ui/Tabs";
 import { AgentOpenRow } from "../settings/AgentOpenSetting";
 import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
+import { AgentDetailsPreview } from "../settings/AgentSettingPreviews";
 import { AgentSettings } from "../settings/AgentSettings";
 import { HerdrSessions } from "../settings/HerdrSessions";
 import { HiddenAgentDirs } from "../settings/HiddenAgentDirs";
 import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
-import { Group, Row, RowFailed, Switch } from "../settings/SettingsParts";
+import { CompactRowHints, Group, Row, RowFailed, Switch } from "../settings/SettingsParts";
 import { TerminalModeRow } from "../settings/TerminalModeSetting";
 
 export interface AgentsPageProps {
@@ -74,24 +75,31 @@ function AgentPreferencesCard() {
     <Group title={t("settings.agent_preferences")} anchor="agent-preferences">
       <AgentOpenRow />
       <TerminalModeRow />
-      {!workBrowserReady && (
-        <Row label={t("settings.sidebar_terminals")} hint={t("settings.sidebar_terminals_hint")} wrapHint>
-          <Switch on={sidebarTerminals} onChange={setSidebarTerminals} label={t("settings.sidebar_terminals")} />
-        </Row>
-      )}
-      {homeShells && (
-        <Row label={t("settings.sidebar_shell")} hint={t("settings.sidebar_shell_hint")} wrapHint anchor="sidebar-shell">
-          <Switch on={shellEntry} onChange={setShellEntry} label={t("settings.sidebar_shell")} />
-        </Row>
-      )}
+      <CompactRowHints.Provider value={false}>
+        {!workBrowserReady && (
+          <Row label={t("settings-agents.sidebar_terminals")} hint={<>{t("settings.sidebar_terminals_hint")}{" "}{t("settings-agents.sidebar_terminals_off")}</>} wrapHint wrapLabel>
+            <Switch on={sidebarTerminals} onChange={setSidebarTerminals} label={t("settings-agents.sidebar_terminals")} />
+          </Row>
+        )}
+        {homeShells && (
+          <Row label={t("settings-agents.sidebar_shell")} hint={t("settings-agents.sidebar_shell_hint")} wrapHint wrapLabel anchor="sidebar-shell">
+            <Switch on={shellEntry} onChange={setShellEntry} label={t("settings-agents.sidebar_shell")} />
+          </Row>
+        )}
+      </CompactRowHints.Provider>
       {homeShells && (
         <Row label={t("settings.put_in_terminal")} hint={t("settings.put_in_terminal_hint")} wrapHint anchor="put-in-terminal">
           <Switch on={putInTerminal} onChange={setPutInTerminal} label={t("settings.put_in_terminal")} />
         </Row>
       )}
-      <Row label={t("context.details")} hint={t("context.details_hint")} wrapHint anchor="agent-details">
-        <Switch on={agentDetails} onChange={setAgentDetails} label={t("context.details")} />
-      </Row>
+      <CompactRowHints.Provider value={false}>
+        <div>
+          <Row label={t("context.details")} hint={t("context.details_hint")} wrapHint wrapLabel anchor="agent-details">
+            <Switch on={agentDetails} onChange={setAgentDetails} label={t("context.details")} />
+          </Row>
+          <AgentDetailsPreview shown={agentDetails} />
+        </div>
+      </CompactRowHints.Provider>
       <WorkflowBoardRow />
     </Group>
   );

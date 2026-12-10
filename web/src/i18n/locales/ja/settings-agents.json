@@ -1,0 +1,11 @@
+{
+  "sidebar_terminals": "パソコンごとにシェルを表示",
+  "sidebar_terminals_off": "オフにすると各パソコンの下には Agent だけが表示されます。",
+  "sidebar_shell": "サイドバーに「ターミナル」を追加",
+  "sidebar_shell_hint": "オンにすると「履歴」の隣に「ターミナル」が追加され、パソコンのコマンド入力を再開できます。オフにすると入口が消えます。このブラウザーのみに適用されます。",
+  "turn_changes_hint": "オンにすると、ファイルを変更した Agent の返信の下に変更ファイルのカードが出ます。オフではカードを省きます。端末間で同期されます。",
+  "preview_agent_title": "ログイン画面を更新",
+  "preview_agent_details": "コンテキスト {percent}% · Claude · {minutes} 分前 · app",
+  "preview_agent_done": "完了",
+  "preview_reply": "ログイン画面とそのテストを更新しました。"
+}

@@ -7,7 +7,8 @@ import { href } from "../../lib/router";
 import { refreshTurnChangesSetting, retryTurnChangesSetting, setTurnChangesShown, useTurnChangesSetting } from "../../lib/turn-changes-shown";
 import { Spinner } from "../../ui/atoms";
 import { DisclosureSection } from "../../ui/DisclosureSection";
-import { Row, RowFailed, SettingsHint, Switch } from "./SettingsParts";
+import { ChangedFilesPreview } from "./AgentSettingPreviews";
+import { CompactRowHints, Row, RowFailed, SettingsHint, Switch } from "./SettingsParts";
 
 // Only while botmux sessions are shown, and only from a hub that has it.
 const BotmuxOwnerField = lazy(() => import("./BotmuxOwnerField").then((m) => ({ default: m.BotmuxOwnerField })));
@@ -19,10 +20,15 @@ export function AgentsDisplayRow() {
   useEffect(() => { void refreshAgentsDisplay(); void refreshTurnChangesSetting(); }, []);
   return <>
     {/* the hub's, every device's (lib/turn-changes-shown.ts); an older hub has none: off, and nothing to turn on */}
-    <Row label={t("settings.turn_changes_card")} hint={t(turnChanges.unsupported ? "settings.turn_changes_card_unsupported" : "settings.turn_changes_card_hint")} wrapHint anchor="turn-changes-card">
-      {turnChanges.shown === null && turnChanges.error === undefined ? <Spinner /> :
-        <Switch on={turnChanges.shown === true} disabled={turnChanges.saving || !turnChanges.canWrite} onChange={(on) => void setTurnChangesShown(on)} label={t("settings.turn_changes_card")} />}
-    </Row>
+    <CompactRowHints.Provider value={false}>
+      <div>
+        <Row label={t("settings.turn_changes_card")} hint={t(turnChanges.unsupported ? "settings.turn_changes_card_unsupported" : "settings-agents.turn_changes_hint")} wrapHint wrapLabel anchor="turn-changes-card">
+          {turnChanges.shown === null && turnChanges.error === undefined ? <Spinner /> :
+            <Switch on={turnChanges.shown === true} disabled={turnChanges.saving || !turnChanges.canWrite} onChange={(on) => void setTurnChangesShown(on)} label={t("settings.turn_changes_card")} />}
+        </Row>
+        {turnChanges.shown !== null && <ChangedFilesPreview shown={turnChanges.shown} />}
+      </div>
+    </CompactRowHints.Provider>
     {turnChanges.error !== undefined && <RowFailed text={errorText(turnChanges.error)} retry={t("app.retry")} onRetry={() => void retryTurnChangesSetting()} />}
     <Row label={t("settings.show_botmux")} hint={t("settings.show_botmux_hint")} wrapHint anchor="botmux-display">
       {value ? <Switch on={value.show_botmux} disabled={saving} onChange={(on) => void saveAgentsDisplay(on)} label={t("settings.show_botmux")} /> : !error && <Spinner />}
