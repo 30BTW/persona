@@ -321,7 +321,9 @@ Pitfalls, odd behavior, and the tradeoffs made at the time (originally in `CLAUD
 - `-openAssistantSharing YES` opens the share sheet one second after the conversation key is known, which on a warm
   launch is before the assistant's manager is: the sheet then says the conversation "has to be readable now"
   (`authority_unavailable`) instead of showing the form (2026-12-09, #27435). Launch through the runtime CLI, wait for
-  `personactl.py online`, then `personactl.py tap --id assistant-top-share`. The app also switches its icon when
+  `personactl.py online`, then `personactl.py tap --id assistant-top-share` in the Assistant | Agents switch layout
+  (`-app.navigation separate`); the Tab Bar layout's bar has no Share button (#29040), its Share conversation is the
+  title menu's (`persona-avatar`, then `assistant-share`). The app also switches its icon when
   `-ui.scheme` changes between launches, and the system's "You have changed the icon" alert covers the first screenshot
   in the new appearance: launch once in that appearance and dismiss the alert before the shots.
 - `MOCK_EXTENSIONS=1` keeps plugin settings, secrets, and switches in process memory (2026-11-04, #1711). After light-mode `ExtensionSettingsTests`, "Example Notes" is configured;

@@ -220,7 +220,8 @@ struct AssistantTopBar: View {
 
     /// The Sidebar layout's bar on a phone (#6332), the shell's without the switch: the persona's face opens the drawer
     /// (the inbox's mark on it, how many Agents need the user at its corner), the conversation's name in the middle with
-    /// the face's menu (Knowledge, details, copy…), New Chat.
+    /// the face's menu (Share conversation first, Knowledge, details, copy…), New Chat. No Share button of its own
+    /// (#29040): the title takes its room, as wide as the name up to the space between the face and New Chat.
     private var drawerRow: some View {
         let link = model.connection.shown
         return HStack(alignment: .top) {
@@ -228,7 +229,7 @@ struct AssistantTopBar: View {
                 .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
             Spacer(minLength: Theme.Space.s)
             Menu { menuItems(link) } label: {
-                Self.pill {
+                Self.pill(fillsRoom: true) {
                     if link != .online {
                         ConnectionLabel(phase: link, compact: true)
                     } else {
@@ -244,17 +245,12 @@ struct AssistantTopBar: View {
             .accessibilityIdentifier("persona-avatar")
             .connectionDetails($showLink)
             .overlay(alignment: .bottom) { AssistantWorkingSubtitle(key: key, connection: link) }
+            // Offered the row less the face, New Chat and the spacers' least, before they share what is left.
+            .layoutPriority(1)
             Spacer(minLength: Theme.Space.s)
-            HStack(spacing: Theme.Space.s) {
-                if canShare {
-                    ShellCircleButton(symbol: Theme.Icon.share, label: String(localized: "Share conversation [Assistant Sharing]"), id: "assistant-top-share") {
-                        showShare = true
-                    }
-                }
-                ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
-                    .disabled(key == nil)
-                    .opacity(key == nil ? 0.4 : 1)
-            }
+            ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"), id: "assistant-new", action: newConversation)
+                .disabled(key == nil)
+                .opacity(key == nil ? 0.4 : 1)
         }
         .shellTopBarScaled()
         .padding(.horizontal, Theme.Space.l)
@@ -467,16 +463,18 @@ struct AssistantTopBar: View {
         .task(id: hint) { await clearHint() }
     }
 
-    /// The capsule of a name pill: one line, at most 240 pt, a finger's height.
-    static func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: Theme.Space.xs) { content() }
+    /// The capsule of a name pill: one line, a finger's height, at most 240 pt. `fillsRoom` (the phone's drawer bar):
+    /// no cap, as wide as its name up to what the row offers it, the name truncated past that.
+    static func pill<Content: View>(fillsRoom: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+        let capsule = HStack(spacing: Theme.Space.xs) { content() }
             .padding(.horizontal, Theme.Space.l)
             .scaledFrame(height: Theme.Size.tapTarget)
-            .scaledFrame(maxWidth: Theme.Size.box240)
-            .fixedSize()
-            // Not the glass `surface`: inside a Menu's label it spreads over the whole label (the face's menu).
-            .background(.regularMaterial, in: .capsule)
-            .contentShape(.capsule)
+        return Group {
+            if fillsRoom { capsule } else { capsule.scaledFrame(maxWidth: Theme.Size.box240).fixedSize() }
+        }
+        // Not the glass `surface`: inside a Menu's label it spreads over the whole label (the face's menu).
+        .background(.regularMaterial, in: .capsule)
+        .contentShape(.capsule)
     }
 
     /// The face over the name pill. A copy's confirmation covers the pill for a moment.

@@ -115,6 +115,30 @@ final class TabBarLayoutTests: XCTestCase {
         shot("more-health")
     }
 
+    /// The conversation's bar keeps New Chat alone on its right: Share conversation is the title menu's first item, and
+    /// it opens the sharing sheet the bar's own button did (#29040).
+    @MainActor func testShareIsTheTitleMenusFirstItem() {
+        launch(["-tab", "assistant", "-openAssistant", "server/b2e4d6f8-0000-4000-8000-000000000001"])
+        let title = element("persona-avatar")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "no title on the conversation's bar:\n\(app.debugDescription)")
+        XCTAssertTrue(element("assistant-new").waitForExistence(timeout: 5), "no New Chat on the bar:\n\(app.debugDescription)")
+        XCTAssertFalse(element("assistant-top-share").exists, "the bar still has a Share button of its own")
+        shot("conversation-bar")
+
+        title.tap()
+        // A menu item's identifier does not always reach XCUI: its label too.
+        let share = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "assistant-share", "分享对话")).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "no Share conversation in the title menu:\n\(app.debugDescription)")
+        let knowledge = app.buttons["知识库"].firstMatch
+        XCTAssertTrue(knowledge.exists, "no Knowledge in the title menu:\n\(app.debugDescription)")
+        XCTAssertLessThan(share.frame.minY, knowledge.frame.minY, "Share conversation is not above the menu's other items")
+        shot("title-menu")
+
+        share.tap()
+        XCTAssertTrue(element("agentSharing.sheet").waitForExistence(timeout: 10),
+                      "Share conversation opened no sharing sheet:\n\(app.debugDescription)")
+    }
+
     /// The first screen says where the navigation went, and switching back leaves the phone on the old switch.
     @MainActor func testTheNoticeSwitchesBackToTheOldNavigation() {
         launch(["-tab", "assistant"], layout: nil, noticeSeen: false)
