@@ -150,10 +150,13 @@ func TestDispatchClaudeEnvNeverInheritsNativeAliases(t *testing.T) {
 	if model := dispatchClaudeEnv(env, proto.ModelAliases{"opus_model": "claude-opus-5-5"}, "vendor/main", "", nil); model != "vendor/main" {
 		t.Fatal("dispatch inherited a native default")
 	}
-	for _, key := range []string{"ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL"} {
+	for _, key := range []string{"ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"} {
 		if env[key] != "vendor/main" {
 			t.Fatalf("unexpected automatic model in %s", key)
 		}
+	}
+	if env[workflowSubagentModelEnv] != "inherit" {
+		t.Fatalf("workflow steps must keep the model their agent() call names, got %q", env[workflowSubagentModelEnv])
 	}
 	if env["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] != "1" || env["ANTHROPIC_DEFAULT_OPUS_MODEL"] != "claude-opus-5-5" {
 		t.Fatal("dispatch did not disable native fallback or preserve the explicit opt-in")
@@ -668,9 +671,9 @@ func TestClaudeOverrideRebindsLauncherModelDefaults(t *testing.T) {
 		name, model, wantModel, wantSubagent string
 		aliases                              proto.ModelAliases
 	}{
-		{name: "default", wantModel: launcher.Model, wantSubagent: launcher.Model},
-		{name: "first override", model: "provider/first", wantModel: "provider/first", wantSubagent: "provider/first"},
-		{name: "second override", model: "provider/second", wantModel: "provider/second", wantSubagent: "provider/second"},
+		{name: "default", wantModel: launcher.Model, wantSubagent: "inherit"},
+		{name: "first override", model: "provider/first", wantModel: "provider/first", wantSubagent: "inherit"},
+		{name: "second override", model: "provider/second", wantModel: "provider/second", wantSubagent: "inherit"},
 		{name: "explicit subagent", model: "provider/third", wantModel: "provider/third", wantSubagent: launcher.Model,
 			aliases: proto.ModelAliases{"subagent_model": launcher.Model}},
 	}
@@ -690,7 +693,7 @@ func TestClaudeOverrideRebindsLauncherModelDefaults(t *testing.T) {
 			for key, want := range map[string]string{
 				"ANTHROPIC_MODEL": tc.wantModel, "ANTHROPIC_DEFAULT_OPUS_MODEL": tc.wantModel,
 				"ANTHROPIC_DEFAULT_HAIKU_MODEL": tc.wantModel, "ANTHROPIC_DEFAULT_SONNET_MODEL": launcher.SonnetModel,
-				"CLAUDE_CODE_SUBAGENT_MODEL": tc.wantSubagent, "CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL": tc.wantSubagent,
+				"CLAUDE_CODE_SUBAGENT_MODEL": tc.wantSubagent, "CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL": "inherit",
 				"ANTHROPIC_BASE_URL": launcher.BaseURL, "API_TIMEOUT_MS": "65000", "EXAMPLE_SETTING": "preserve-me",
 			} {
 				if got := env[key]; got != want {
@@ -737,14 +740,14 @@ func TestManagedClaudeLaunchOverridePreservesLastGeneratedSettings(t *testing.T)
 		t.Fatal("overriding the model lost unrelated settings")
 	}
 	for key, want := range map[string]string{
-		"ANTHROPIC_MODEL": "provider/override", "CLAUDE_CODE_SUBAGENT_MODEL": "provider/override",
+		"ANTHROPIC_MODEL": "provider/override", "CLAUDE_CODE_SUBAGENT_MODEL": "inherit",
 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "provider/override", "ANTHROPIC_DEFAULT_SONNET_MODEL": launcher.SonnetModel,
 	} {
 		if got := envValue(gotEnv, key); got != want {
 			t.Errorf("child %s = %q, want %q", key, got, want)
 		}
 	}
-	if env["ANTHROPIC_MODEL"] != "provider/override" || env["CLAUDE_CODE_SUBAGENT_MODEL"] != "provider/override" ||
+	if env["ANTHROPIC_MODEL"] != "provider/override" || env["CLAUDE_CODE_SUBAGENT_MODEL"] != "inherit" ||
 		readSettings(t, base)["env"].(map[string]any)["ANTHROPIC_MODEL"] != launcher.Model {
 		t.Fatal("per-session settings and shared settings must retain their respective models")
 	}
@@ -794,12 +797,101 @@ func TestManagedClaudeLaunchOverrideRepairsLegacyResume(t *testing.T) {
 	}
 	settingsEnv := readSettings(t, settingsArg(args))["env"].(map[string]any)
 	for key, want := range map[string]string{
-		"ANTHROPIC_MODEL": "provider/selected", "CLAUDE_CODE_SUBAGENT_MODEL": "provider/selected",
-		workflowSubagentModelEnv: "provider/selected", "ANTHROPIC_DEFAULT_OPUS_MODEL": "provider/selected",
+		"ANTHROPIC_MODEL": "provider/selected", "CLAUDE_CODE_SUBAGENT_MODEL": "inherit",
+		workflowSubagentModelEnv: "inherit", "ANTHROPIC_DEFAULT_OPUS_MODEL": "provider/selected",
 		"ANTHROPIC_DEFAULT_SONNET_MODEL": "provider/standard",
 	} {
 		if settingsEnv[key] != want || envValue(env, key) != want {
 			t.Errorf("%s: settings = %q, child = %q, want %q", key, settingsEnv[key], envValue(env, key), want)
+		}
+	}
+}
+
+// A gateway start keeps every tier on a model the gateway serves, while its subagent routes inherit (#28427): Claude
+// Code then runs a subagent or workflow agent() that names a model on that model, and one that names none on the
+// session's current model. Only an explicit subagent_model is concrete, and never in the workflow route, which would
+// replace the model an agent() call names. A restart on another model moves the tiers and keeps the subagent routes.
+func TestClaudeAliasSettingsLeaveSubagentModelsToTheirCalls(t *testing.T) {
+	dir := t.TempDir()
+	n := &Node{home: dir, dir: dir}
+	launcher := proto.ManagedLauncher{Name: "test-launcher", BaseURL: "https://gateway.example.com", Model: "provider/default"}
+	n.setManaged([]proto.ManagedLauncher{launcher})
+	base, err := n.mergeManagedSettings(launcher.Name, launcher, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchEnv := managedEnv(launcher)
+	defaults := managedClaudeModelDefaults(launcher, launchEnv)
+	for _, tc := range []struct {
+		name, subagent string
+		aliases        proto.ModelAliases
+	}{
+		{name: "inherited", subagent: "inherit"},
+		{name: "explicit subagent model", subagent: "provider/helper", aliases: proto.ModelAliases{"subagent_model": "provider/helper"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, _, err := n.claudeModelAliasSettings(t.Context(), launcher.Name, dir, base, tc.aliases, "provider/selected")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, model := range []string{"provider/selected", "provider/next"} {
+				args, env, err := managedClaudeLaunchOverride([]string{"--resume", "fixture", "--settings", path, "--model=" + model}, launchEnv, launcher.Model, defaults, dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settingsEnv := readSettings(t, settingsArg(args))["env"].(map[string]any)
+				for key, want := range map[string]string{
+					"ANTHROPIC_MODEL": model, "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+					"ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "ANTHROPIC_DEFAULT_FABLE_MODEL": model, "ANTHROPIC_SMALL_FAST_MODEL": model,
+					"CLAUDE_CODE_SUBAGENT_MODEL": tc.subagent, workflowSubagentModelEnv: "inherit",
+				} {
+					if settingsEnv[key] != want || envValue(env, key) != want {
+						t.Errorf("--model %s: %s: settings = %q, child = %q, want %q", model, key, settingsEnv[key], envValue(env, key), want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A start written before #28427 pinned its subagent routes to the start model and listed them as inherited; its
+// restart writes them as inherit and keeps the tiers on the model it runs.
+func TestManagedClaudeLaunchOverrideReleasesPinnedSubagentRoutes(t *testing.T) {
+	dir := t.TempDir()
+	launcher := proto.ManagedLauncher{Name: "test-launcher", BaseURL: "https://gateway.example.com", Model: "provider/default"}
+	routes := []string{"ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", workflowSubagentModelEnv}
+	env := map[string]string{"ANTHROPIC_MODEL": "provider/selected", claudeInheritedModelRoutesEnv: strings.Join(routes, ","), "EXAMPLE_SETTING": "keep"}
+	for _, key := range routes {
+		env[key] = "provider/selected"
+	}
+	raw, err := json.Marshal(map[string]any{"model": "provider/selected", "env": env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := writeSettings(dir, "model-aliases-old.json", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchEnv := managedEnv(launcher)
+	args, childEnv, err := managedClaudeLaunchOverride([]string{"--resume", "fixture", "--settings", old, "--model=provider/selected"},
+		launchEnv, launcher.Model, managedClaudeModelDefaults(launcher, launchEnv), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := readSettings(t, settingsArg(args))
+	settingsEnv := settings["env"].(map[string]any)
+	if settingsArg(args) == old || settings["model"] != "provider/selected" || settingsEnv["EXAMPLE_SETTING"] != "keep" ||
+		settingsEnv[claudeInheritedModelRoutesEnv] != env[claudeInheritedModelRoutesEnv] {
+		t.Fatalf("the restart must write its own settings from the old file: %v", settings)
+	}
+	for _, key := range append(routes, "ANTHROPIC_MODEL") {
+		want := "provider/selected"
+		if key == "CLAUDE_CODE_SUBAGENT_MODEL" || key == workflowSubagentModelEnv {
+			want = "inherit"
+		}
+		if settingsEnv[key] != want || envValue(childEnv, key) != want {
+			t.Errorf("%s: settings = %q, child = %q, want %q", key, settingsEnv[key], envValue(childEnv, key), want)
 		}
 	}
 }
@@ -817,9 +909,9 @@ func TestManagedClaudeLaunchOverrideWithEmptyDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	settingsEnv := readSettings(t, settingsArg(args))["env"].(map[string]any)
-	for _, key := range []string{"ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"} {
-		if settingsEnv[key] != "provider/selected" || envValue(env, key) != "provider/selected" {
-			t.Errorf("%s: settings = %q, child = %q", key, settingsEnv[key], envValue(env, key))
+	for key, want := range map[string]string{"ANTHROPIC_MODEL": "provider/selected", "CLAUDE_CODE_SUBAGENT_MODEL": "inherit"} {
+		if settingsEnv[key] != want || envValue(env, key) != want {
+			t.Errorf("%s: settings = %q, child = %q, want %q", key, settingsEnv[key], envValue(env, key), want)
 		}
 	}
 }
@@ -891,8 +983,8 @@ func TestClaudeOverrideRebindsLegacySettingsWithLauncherDefaults(t *testing.T) {
 				"ANTHROPIC_DEFAULT_FABLE_MODEL": selected,
 				"ANTHROPIC_DEFAULT_HAIKU_MODEL": "provider/legacy-explicit",
 				"ANTHROPIC_SMALL_FAST_MODEL":    selected,
-				"CLAUDE_CODE_SUBAGENT_MODEL":    selected,
-				workflowSubagentModelEnv:        selected,
+				"CLAUDE_CODE_SUBAGENT_MODEL":    "inherit",
+				workflowSubagentModelEnv:        "inherit",
 			} {
 				if aliasEnv[key] != want || resumeEnv[key] != want || envValue(env, key) != want {
 					t.Errorf("%s: alias = %q, resume = %q, child = %q, want %q", key, aliasEnv[key], resumeEnv[key], envValue(env, key), want)
@@ -1048,9 +1140,9 @@ func TestManagedClaudeLaunchOverrideRebindsDispatchFallbackModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	settingsEnv := readSettings(t, settingsArg(args))["env"].(map[string]any)
-	for _, key := range []string{"ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", workflowSubagentModelEnv} {
-		if settingsEnv[key] != "provider/selected" || envValue(env, key) != "provider/selected" {
-			t.Errorf("%s: settings = %q, child = %q", key, settingsEnv[key], envValue(env, key))
+	for key, want := range map[string]string{"ANTHROPIC_MODEL": "provider/selected", "CLAUDE_CODE_SUBAGENT_MODEL": "inherit", workflowSubagentModelEnv: "inherit"} {
+		if settingsEnv[key] != want || envValue(env, key) != want {
+			t.Errorf("%s: settings = %q, child = %q, want %q", key, settingsEnv[key], envValue(env, key), want)
 		}
 	}
 }
@@ -1107,7 +1199,10 @@ printf '%s\n' "$settings"
 		{withArgs.Name, []string{"-m", "provider/override"}, "provider/override"},
 	} {
 		args := append([]string{"launch", tc.launcher}, tc.args...)
-		want := tc.want
+		want, wantSubagent := tc.want, "inherit"
+		if want == launcher.Model {
+			wantSubagent = launcher.Model // the shared settings, which no start rewrote
+		}
 		out, err := exec.CommandContext(ctx, n.bin, args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("managed launch failed: %v\n%s", err, out)
@@ -1116,15 +1211,15 @@ printf '%s\n' "$settings"
 		if len(lines) != 3 {
 			t.Fatalf("unexpected child output: %q", out)
 		}
-		if lines[0] != want || lines[1] != want {
-			t.Errorf("child models = %q, want %q", lines[:2], want)
+		if lines[0] != want || lines[1] != wantSubagent {
+			t.Errorf("child models = %q, want %q and %q", lines[:2], want, wantSubagent)
 		}
 		if (lines[2] == shared) != (want == launcher.Model) {
 			t.Error("only an override should need its own settings file")
 		}
 		env := readSettings(t, lines[2])["env"].(map[string]any)
-		if env["ANTHROPIC_MODEL"] != want || env["CLAUDE_CODE_SUBAGENT_MODEL"] != want {
-			t.Errorf("settings models do not match %q", want)
+		if env["ANTHROPIC_MODEL"] != want || env["CLAUDE_CODE_SUBAGENT_MODEL"] != wantSubagent {
+			t.Errorf("settings models do not match %q and %q", want, wantSubagent)
 		}
 		if env["ANTHROPIC_AUTH_TOKEN"] != launcher.APIKey || env["ANTHROPIC_BASE_URL"] != launcher.BaseURL ||
 			env["API_TIMEOUT_MS"] != "65000" || env["EXAMPLE_SETTING"] != "preserve-me" {

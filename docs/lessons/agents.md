@@ -73,6 +73,17 @@ result as its error and kept the launcher failing (#24079), and the PR watch scr
 take its last `"type":"result"` element (`claudeResult`), since a launcher alias or a configured command can add
 `--verbose` itself. `stream-json` callers already pass `--verbose` and read line by line, so they are unaffected.
 
+## A concrete sub-Agent variable is a pin, not a default (2026-12-10, #28427)
+
+Gateway starts wrote the start model into every model variable so a gateway never got a Claude ID it lacks. For the
+tiers that is right: an unset `ANTHROPIC_DEFAULT_HAIKU_MODEL` makes a sub-Agent that asks for `haiku` send
+`claude-haiku-…`. For the sub-Agent routes it was wrong: a concrete `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL` replaces the
+model every workflow `agent()` names, and a concrete `CLAUDE_CODE_SUBAGENT_MODEL` keeps every step that names none on
+the start model after `/model` (Claude Code 2.1.341). `inherit` already keeps them on a model the gateway serves, the
+session's own. Before pinning a variable to guard a gateway, check with a fake gateway what Claude Code does with it set,
+set to `inherit` and unset, and whether a model the caller names still wins; the table is in
+`docs/integrations/claude-integration.md` ("Sub-Agent and workflow models").
+
 ## A background probe that limits the setting sources must carry the directory's own sign-in keys (2026-12-08, #25907)
 
 The Claude Code usage probe polls every config directory with `--setting-sources ""` so none of the owner's setup reaches

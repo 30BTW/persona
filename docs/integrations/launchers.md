@@ -900,7 +900,9 @@ Antigravity (`agy`) Orchestrator models (`gemini-pro-orchestrator*` or catalog r
 {"model_aliases":{"sonnet_model":"vendor/standard","haiku_model":"vendor/fast","subagent_model":"vendor/helper"}}
 ```
 
-The other keys are `opus_model` and `fable_model`. For these starts and managed Claude gateway terminal starts,
+The other keys are `opus_model` and `fable_model`. `subagent_model` is the model of a sub-Agent or workflow step that
+names none; one that names a model runs it, and without `subagent_model` such a step follows the session's current
+model, `/model` included (`docs/integrations/claude-integration.md`, "Sub-Agent and workflow models"). For these starts and managed Claude gateway terminal starts,
 omitted aliases keep non-Claude launcher values, then use the non-Claude default model (`deepseek-chat` if none
 is configured). Claude Code's own refusal fallback is disabled. A concrete Claude ID can still be named explicitly
 for this start; a preset (tier) names its model this way on every start path, `dispatch_start` and `a2a_send` included,

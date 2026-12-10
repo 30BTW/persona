@@ -94,8 +94,10 @@ func dispatchClaudeEnv(env map[string]any, aliases proto.ModelAliases, model, la
 	for key, value := range aliases.Env() {
 		env[key] = value
 	}
+	// Workflow steps that name no model follow CLAUDE_CODE_SUBAGENT_MODEL by themselves; a concrete value here would
+	// replace the model an agent() call names (#28427). Set, so a value the environment carries cannot pin them.
 	if _, set := env[workflowSubagentModelEnv]; !set {
-		env[workflowSubagentModelEnv] = get("CLAUDE_CODE_SUBAGENT_MODEL")
+		env[workflowSubagentModelEnv] = "inherit"
 	}
 	env["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] = "1"
 	return configured
@@ -161,6 +163,12 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 		}
 	}
 	if defaults != nil || settingsInherited != nil {
+		// Also when no model is requested: an inherited subagent route follows the session's model (claudeOverrideEnv).
+		for _, key := range inherited {
+			if key == "CLAUDE_CODE_SUBAGENT_MODEL" || key == workflowSubagentModelEnv {
+				env[key] = "inherit"
+			}
+		}
 		// Dispatch can replace inherited values with its fallback, and an explicit alias can equal the default.
 		slices.Sort(inherited)
 		env[claudeInheritedModelRoutesEnv] = strings.Join(inherited, ",")
@@ -244,7 +252,11 @@ func managedClaudeModelDefaults(l proto.ManagedLauncher, env []string) map[strin
 }
 
 // claudeOverrideEnv moves the model and its inherited routes together. For a native tier request, Claude keeps
-// its tier definitions and subagents follow the selected tier through its own inherit setting.
+// its tier definitions. An inherited subagent route is always "inherit" (#28427): Claude Code then runs a subagent or
+// workflow step that names no model on the session's current model, which follows /model and which the gateway
+// serves, and one that names a model on that model. A concrete CLAUDE_CODE_SUBAGENT_MODEL would hold every such
+// step on the start model, and a concrete CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL replaces even a model agent() names
+// (Claude Code 2.1.341). Tier routes keep the start model: an unset tier sends the gateway Claude's own ID.
 func claudeOverrideEnv(model string, get func(string) string, inherits func(string) bool) map[string]string {
 	return claudeOverrideEnvFor(model, get, inherits, false)
 }
@@ -254,17 +266,12 @@ func claudeOverrideEnvFor(model string, get func(string) string, inherits func(s
 	model = resolveTierFor(model, get, disableSuffix)
 	out := map[string]string{"ANTHROPIC_MODEL": model}
 	for _, key := range overrideModelEnvVars {
-		if key == "ANTHROPIC_MODEL" || !inherits(key) {
-			continue
-		}
-		subagent := key == "CLAUDE_CODE_SUBAGENT_MODEL" || key == workflowSubagentModelEnv
-		if get(key) == "" && !subagent {
-			continue
-		}
-		if !nativeTier && !isTierAlias(model) {
-			out[key] = model
-		} else if subagent {
+		switch {
+		case key == "ANTHROPIC_MODEL" || !inherits(key):
+		case key == "CLAUDE_CODE_SUBAGENT_MODEL" || key == workflowSubagentModelEnv:
 			out[key] = "inherit"
+		case get(key) != "" && !nativeTier && !isTierAlias(model):
+			out[key] = model
 		}
 	}
 	return out

@@ -119,6 +119,31 @@ provider with `disable_one_million_suffix: true`, where tier-alias resolution, p
 shell launchers and providers on Anthropic's own API keep the alias (`TestProviderEnvNeverWritesTierAlias`,
 `TestProviderModelArg`, `TestManagedAliasModelArg`, `TestHerdrSetModelMapsATierAliasOnAGatewayProvider`).
 
+### Sub-Agent and workflow models (tested 2.1.341, #28427)
+
+Measured with `claude -p` against a local fake gateway that logs each request's model, with a stream-json
+`set_model` request standing in for a typed `/model`:
+
+| Setting | A sub-Agent or workflow `agent()` that names no model | The Agent tool's `model`, an agent file's `model:` | A workflow `agent({model})` |
+| --- | --- | --- | --- |
+| `CLAUDE_CODE_SUBAGENT_MODEL` unset or `inherit` | the session's current model, `/model` included | that model | that model |
+| `CLAUDE_CODE_SUBAGENT_MODEL=<id>` | `<id>` | that model | that model |
+| `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL` unset or `inherit` | `CLAUDE_CODE_SUBAGENT_MODEL`'s | — | that model |
+| `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL=<id>` | `<id>` | — | `<id>`; the debug log says `Workflow agent model "…" ignored` |
+
+`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` (the provider's `subagent_force`) makes `CLAUDE_CODE_SUBAGENT_MODEL` win over a
+named model too. A tier alias a sub-Agent names (`haiku`, `sonnet`) runs its `ANTHROPIC_DEFAULT_*_MODEL`; with that
+unset Claude Code sends its own ID (`claude-haiku-…`), which a gateway serving other models refuses, so the per-start
+settings of a gateway start keep every tier and the small model on a model the gateway serves. Its sub-Agent routes are
+`inherit` instead (`claudeOverrideEnv`, `claudeModelAliasSettings`): a step that names no model runs the session's model,
+which the gateway serves and `/model` moves, and a named model is used as named. `subagent_model` (a provider field or a
+start's `model_aliases`) sets `CLAUDE_CODE_SUBAGENT_MODEL` only; the workflow variable stays `inherit` unless the
+provider's own `env` sets it. A restart rewrites the routes of a settings file written before
+(`TestManagedClaudeLaunchOverrideReleasesPinnedSubagentRoutes`). A session on Anthropic's own API started on its
+provider's default model, with no per-start settings, still has `CLAUDE_CODE_SUBAGENT_MODEL` set to that model by
+`providerEnv`; starting it with a model, or `CLAUDE_CODE_SUBAGENT_MODEL=inherit` in the provider's `env`, lets its
+sub-Agents follow `/model`.
+
 ## What a gateway reports about a model (tested 2.1.325, #8798)
 
 Model discovery saves what a gateway says of each model (`docs/integrations/launchers.md`, "Provider model and gateway
