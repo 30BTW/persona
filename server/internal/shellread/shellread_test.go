@@ -202,3 +202,82 @@ func quote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestCommandReadOnlyFalsePositives(t *testing.T) {
+	for _, line := range []string{
+		// Pure stdout readers missing from plainReaders.
+		"tac notes.txt",
+		"fmt -w 80 notes.txt",
+		"nproc",
+		"nproc --all",
+		// uniq long and bundled value options with a single input operand.
+		"uniq --skip-fields 1 notes.txt",
+		"uniq --skip-chars 2 notes.txt",
+		"uniq --check-chars 5 notes.txt",
+		"uniq -cf 1 notes.txt",
+		"uniq -cs 2 notes.txt",
+		"uniq -cw 5 notes.txt",
+		// End-of-options -- and rg -e / --regexp pattern arguments.
+		"rg -- --pre notes.txt",
+		"rg -- --hostname-bin notes.txt",
+		"rg -e --pre notes.txt",
+		"rg --regexp --pre notes.txt",
+		"rg -ne --pre notes.txt",
+		"sort -- -output.txt",
+		"sort -- --output",
+		"sort -- --compress-program",
+		"file -- -C",
+		"file -- --compile",
+		"tree -- -o",
+		"tree -- -R",
+		"tree -- --output",
+		// Read-only hostname and space-separated date --rfc-3339 forms.
+		"hostname -d",
+		"hostname -i",
+		"hostname -I",
+		"hostname --domain",
+		"hostname --ip-address",
+		"hostname --all-ip-addresses",
+		"date --rfc-3339 seconds",
+		"date --rfc-3339 date",
+		"date --rfc-3339 ns",
+	} {
+		if !Command(line) {
+			t.Errorf("Command(%q) = false, want read-only", line)
+		}
+	}
+
+	// Ensure write/exec forms remain rejected.
+	for _, line := range []string{
+		"uniq --skip-fields 1 in.txt out.txt",
+		"uniq --skip-chars 2 in.txt out.txt",
+		"uniq --check-chars 5 in.txt out.txt",
+		"uniq --skip-fields",
+		"uniq -cf 1 in.txt out.txt",
+		"uniq -cf1 in.txt out.txt",
+		"rg -e --pre --pre cat .",
+		"rg -e -- --pre cat .",
+		"rg -fe --pre cat .",
+		"rg -g -- --pre cat .",
+		"rg --glob -- --pre cat .",
+		"rg -A -e --pre cat .",
+		"rg --glob -e --pre cat .",
+		"rg --pre cat -- notes.txt",
+		"sort -o out.txt -- notes.txt",
+		"sort --output=out.txt -- notes.txt",
+		"sort -T -- -o out.txt in.txt",
+		"sort --temporary-directory -- -o out.txt in.txt",
+		"file -C -- magic",
+		"file -m -- -C magic",
+		"tree -o out.txt -- .",
+		"tree -I -- -o out.txt .",
+		"hostname -F /etc/hostname",
+		"hostname newname",
+		"date --rfc-3339 2020-01-01",
+		"date --rfc-3339",
+	} {
+		if Command(line) {
+			t.Errorf("Command(%q) = true, want not proven", line)
+		}
+	}
+}
