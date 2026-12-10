@@ -447,7 +447,10 @@ func TestDistBudget(t *testing.T) {
 	// Canonicalizing mixed-case hub conversation IDs across Desktop start/listHistory/rename/unarchive
 	// and GetConversation exclusion probes (`integrations/antigravity/lib/desktop.js`, #28049)
 	// adds 47 B packed (497,243 B -> 497,290 B).
-	const budget = 497_290
+	// Preserving Desktop hub cascadeId casing across send/interrupt/waiting/resolveCall, persisting
+	// initial send model overrides, and canonicalizing disk brain IDs in listHistory
+	// (`integrations/antigravity/lib/desktop.js`, #28090) adds 305 B packed (497,290 B -> 497,595 B).
+	const budget = 497_595
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
