@@ -16,8 +16,8 @@
   "closeout_not_said": "Not said",
   "closeout_confirmed": "Persona server confirmed",
   "closeout_unchecked": "Not checked by the Persona server",
-  "closeout_found_merged_yes": "Persona server found it merged",
+  "closeout_found_merged_yes": "Persona server: merged",
   "closeout_found_merged_no": "Persona server: not merged",
-  "closeout_found_deployed_yes": "Persona server found it deployed",
-  "closeout_found_deployed_no": "Persona server found it isn't deployed"
+  "closeout_found_deployed_yes": "Persona server: deployed",
+  "closeout_found_deployed_no": "Persona server: not deployed"
 }

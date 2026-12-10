@@ -16,8 +16,8 @@
   "closeout_not_said": "報告なし",
   "closeout_confirmed": "Persona サーバーが確認済み",
   "closeout_unchecked": "Persona サーバーは未確認",
-  "closeout_found_merged_yes": "Persona サーバーの確認ではマージ済み",
+  "closeout_found_merged_yes": "Persona サーバー確認：マージ済み",
   "closeout_found_merged_no": "Persona サーバー確認：未マージ",
-  "closeout_found_deployed_yes": "Persona サーバーの確認ではデプロイ済み",
-  "closeout_found_deployed_no": "Persona サーバーの確認では未デプロイ"
+  "closeout_found_deployed_yes": "Persona サーバー確認：デプロイ済み",
+  "closeout_found_deployed_no": "Persona サーバー確認：未デプロイ"
 }
