@@ -76,6 +76,8 @@
   "push_route_relay": "经推送中继",
   "push_way_direct": "hub 有自己的 APNs key（apns.json），直连 APNs",
   "push_way_relay": "hub 没有 apns.json，经各台设备登记的推送中继",
+  "push_way_mixed": "部分设备直连 APNs，其余经各自登记的推送中继",
+  "push_way_relay_devices": "hub 有自己的 APNs key，但每台设备都经它登记的推送中继",
   "reach_unverified": "未验证。本机连自己的地址走环回，不能证明公网可达。",
   "reason_dad_failed": "重复地址检测失败",
   "reason_deprecated": "已废弃地址",

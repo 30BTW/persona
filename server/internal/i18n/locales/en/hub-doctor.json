@@ -76,6 +76,8 @@
   "push_route_relay": "Through the push relay",
   "push_way_direct": "The hub has its own APNs key (apns.json) and pushes straight to APNs",
   "push_way_relay": "The hub has no apns.json, so it pushes through the relay each device registered with",
+  "push_way_mixed": "Some devices go straight to APNs and others through the relay each registered with",
+  "push_way_relay_devices": "The hub has its own APNs key, but every device goes through the relay it registered with",
   "reach_unverified": "Not verified. This machine reaches its own address over loopback, which doesn’t prove the internet can reach it.",
   "reason_dad_failed": "duplicate address detection failed",
   "reason_deprecated": "deprecated address",

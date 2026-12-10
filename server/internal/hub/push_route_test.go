@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -325,6 +327,58 @@ func TestDoctorListsPushRoutes(t *testing.T) {
 		if got := pushRouteLine(i18n.En, tc.route); got != tc.want {
 			t.Errorf("existing route wording %q, want %q", got, tc.want)
 		}
+	}
+}
+
+// The hub-wide direct flag no longer decides the doctor summary once #28466 routes per device: with an apns.json
+// topic, a device on another topic goes through its relay. The summary must follow the devices' routes (#28602).
+func TestDoctorPushSummaryFollowsDeviceRoutes(t *testing.T) {
+	body := func(direct bool, routes ...string) string {
+		devs := ""
+		for _, r := range routes {
+			if devs != "" {
+				devs += ","
+			}
+			devs += `{"device_id":"` + r + `","name":"` + r + `","push":{"route":"` + r + `"}}`
+		}
+		return `{"direct":` + strconv.FormatBool(direct) + `,"devices":[` + devs + `],"web":[]}`
+	}
+	get := func(payload string) func(context.Context, string) (*http.Response, error) {
+		return func(ctx context.Context, _ string) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(payload)),
+			}, nil
+		}
+	}
+	cases := []struct {
+		name    string
+		lang    i18n.Lang
+		direct  bool
+		routes  []string
+		want    string
+		notWant string
+	}{
+		{name: "mixed en", lang: i18n.En, direct: true, routes: []string{pushDirect, pushRelay}, want: "Some devices go straight to APNs and others"},
+		{name: "all relay despite key en", lang: i18n.En, direct: true, routes: []string{pushRelay, pushRelay}, want: "every device goes through the relay", notWant: "pushes straight to APNs"},
+		{name: "all direct en", lang: i18n.En, direct: true, routes: []string{pushDirect}, want: "pushes straight to APNs"},
+		{name: "no routable falls back to hub flag en", lang: i18n.En, direct: false, routes: []string{pushNone}, want: "has no apns.json"},
+		{name: "mixed zh", lang: i18n.ZhHans, direct: true, routes: []string{pushDirect, pushRelay}, want: "部分设备直连 APNs，其余"},
+		{name: "mixed ja", lang: i18n.Ja, direct: true, routes: []string{pushDirect, pushRelay}, want: "一部の端末は APNs に直接"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &doctorReport{l: tc.lang}
+			d.pushRoutes(context.Background(), get(body(tc.direct, tc.routes...)))
+			text := reportText(d)
+			if !strings.Contains(text, tc.want) {
+				t.Fatalf("summary missing %q:\n%s", tc.want, text)
+			}
+			if tc.notWant != "" && strings.Contains(text, tc.notWant) {
+				t.Fatalf("summary still says %q:\n%s", tc.notWant, text)
+			}
+		})
 	}
 }
 
