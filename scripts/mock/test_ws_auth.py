@@ -117,5 +117,79 @@ class HandshakeTests(unittest.TestCase):
         self.assertFalse([line for line in lines if line.lower().startswith("sec-websocket-protocol")], lines)
 
 
+class PairTokenGateTests(unittest.TestCase):
+    """The desktop smoke runs the mock with MOCK_PAIR_TOKEN; the pre-handler token_refused gate must accept the
+    persona-auth subprotocol credential too (#28192). Before the fix the upgrade was 401'd before the WS handler."""
+
+    PAIR = "jp_ws_gate_test_pair"
+
+    @classmethod
+    def setUpClass(cls):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        cls.log = tempfile.TemporaryFile()
+        env = dict(os.environ, PORT=str(cls.port), MOCK_PAIR_TOKEN=cls.PAIR, MOCK_PAIR_GRACE="60")
+        cls.process = subprocess.Popen(["python3", "-I", str(Path(__file__).with_name("mock_hub.py"))],
+                                       env=env, stdout=cls.log, stderr=cls.log)
+        cls.addClassCleanup(cls.stop)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if cls.process.poll() is not None:
+                raise RuntimeError("mock hub exited before startup")
+            try:
+                with urlopen(f"http://127.0.0.1:{cls.port}/api/v1/health", timeout=1):
+                    return
+            except (URLError, TimeoutError, ConnectionError):
+                time.sleep(0.1)
+        raise RuntimeError("mock hub startup timed out")
+
+    @classmethod
+    def stop(cls):
+        cls.process.terminate()
+        try:
+            cls.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            cls.process.kill()
+            cls.process.wait(timeout=5)
+        cls.log.close()
+
+    def upgrade(self, protocols, path="/api/v1/ws"):
+        conn = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(conn.close)
+        reader = conn.makefile("rb")
+        self.addCleanup(reader.close)
+        conn.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n"
+                      f"Sec-WebSocket-Protocol: {protocols}\r\n\r\n").encode())
+        lines = []
+        while (line := reader.readline()) not in (b"\r\n", b""):
+            lines.append(line.decode().strip())
+        return lines
+
+    def test_the_pair_token_in_the_subprotocol_passes_the_gate_and_upgrades(self):
+        lines = self.upgrade("persona, " + credential(self.PAIR))
+        self.assertIn("101", lines[0], lines)
+        self.assertIn("Sec-WebSocket-Protocol: persona", lines)
+
+    def test_an_upgrade_without_any_credential_is_still_refused(self):
+        lines = self.upgrade("persona")
+        self.assertIn("401", lines[0], lines)
+
+    def test_the_query_token_keeps_working_as_before(self):
+        # Legacy fixture sockets still authenticate via ?token=; the gate must not regress that path.
+        conn = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(conn.close)
+        reader = conn.makefile("rb")
+        self.addCleanup(reader.close)
+        conn.sendall((f"GET /api/v1/ws?token={self.PAIR} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n"
+                      "Connection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        lines = []
+        while (line := reader.readline()) not in (b"\r\n", b""):
+            lines.append(line.decode().strip())
+        self.assertIn("101", lines[0], lines)
+
+
 if __name__ == "__main__":
     unittest.main()
