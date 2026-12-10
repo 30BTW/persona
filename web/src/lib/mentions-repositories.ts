@@ -155,7 +155,7 @@ export interface RepositoryMentionRow {
   name: string;
   detail: string;
   repository: MentionRepository;
-  context: Omit<ContextRef, "id">;
+  toContext: () => Omit<ContextRef, "id">;
 }
 
 /** Fetches the assistant's bound repositories on demand, passing X-Persona-Manager when known. */
@@ -175,6 +175,6 @@ export function repositoryMentionRows(repositories: readonly MentionRepository[]
     name: repositoryTitle(r),
     detail: repositoryDetail(r),
     repository: r,
-    context: repositoryContext(r),
+    toContext: () => repositoryContext(r),
   }));
 }

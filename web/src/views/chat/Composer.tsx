@@ -798,17 +798,11 @@ export const Composer = memo(function Composer({
       return;
     }
     let ref: ContextRef | undefined;
-    if (r.kind === "session") {
-      const q = r.toContext();
-      ref = newContext("context", q.title, q.url, q.text);
+    if ("toContext" in r) {
+      const { kind, title, url, text, attrs } = r.toContext();
+      ref = { ...newContext(kind, title, url, text), attrs };
     } else if (r.kind === "skill") {
       ref = skillContext(r.skill);
-    } else if (r.kind === "workspace") {
-      const w = r.toContext();
-      ref = { ...newContext("workspace", w.title, w.url, w.text), attrs: w.attrs };
-    } else if (r.kind === "repository") {
-      const c = r.context;
-      ref = { ...newContext("repository", c.title, c.url, c.text), attrs: c.attrs };
     } else if (r.kind === "file") {
       if (r.dir && mention?.referenceFiles) return;
       ref = fileReference(r.insert.slice(1, r.dir ? undefined : -1), r.name);
@@ -1128,7 +1122,7 @@ export const Composer = memo(function Composer({
     input.current?.focus({ preventScroll: true });
   };
 
-  const MentionPanel = mention?.workspaces || mention?.repositories ? AssistantComposerPanel : ComposerPanel;
+  const MentionPanel = mention?.workspaces || mention?.repositories || mention?.directions ? AssistantComposerPanel : ComposerPanel;
   const slashProps = {
     rows, active, onHover: setActive, onPick: pick, onClose: closeSlash,
     query, source: mention, machineId, within: box, memory: catalogMemory, ime: ime.tracker,

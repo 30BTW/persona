@@ -15,6 +15,7 @@ import { SkillCatalogStatus } from "./SkillCatalogStatus";
 import type { FsListing } from "../../lib/files";
 import { displayTitle } from "../../lib/mentions";
 import { browseTarget, byPrefix, nameMatches, otherSessions, pageSessions, relPath, sessionDetail, sessionQuote } from "../../lib/mentions-panel";
+import type { ContextRef } from "../../lib/links";
 import type { RepositoryMentionRow } from "../../lib/mentions-repositories";
 import type { ModelRoles } from "../../lib/model-profiles";
 import { permissionModeLook } from "../../lib/header-mode";
@@ -106,6 +107,8 @@ export interface MentionSource {
   files: () => string[];
   /** Offer the hub's workspaces (GET /workspaces): the Persona assistant, which works on any computer. */
   workspaces?: boolean;
+  /** Offer directions from this chat's Assistant, or the current Assistant when true. */
+  directions?: string | true;
   /** Offer the assistant's bound repositories (GET /assistant/repositories); string names the manager for X-Persona-Manager. */
   repositories?: string | boolean;
   /** Collaboration roles from the conversation's assistant manager. */
@@ -114,13 +117,16 @@ export interface MentionSource {
   skills?: SkillSource;
 }
 
+type MentionContext = Pick<ContextRef, "kind" | "title" | "url" | "text" | "attrs">;
+
 export type MentionRow =
   | { kind: "skill"; id: string; skill: MentionSkill }
   | { kind: "role"; id: string; handle: string; name: string; detail: string }
   | { kind: "file"; id: string; name: string; detail: string; insert: string; dir: boolean }
-  | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace; toContext: () => { title: string; url: string; text: string; attrs: Record<string, string> } }
+  | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace; toContext: () => MentionContext }
+  | { kind: "direction"; id: string; name: string; detail: string; toContext: () => MentionContext }
   | RepositoryMentionRow
-  | { kind: "session"; id: string; name: string; detail: string; session: Session; toContext: () => { title: string; url: string; text: string } };
+  | { kind: "session"; id: string; name: string; detail: string; session: Session; toContext: () => MentionContext };
 
 /** The panel's own rows: the box's file picker and the session's Plan mode. */
 export type PanelAction = "attach" | "plan";
@@ -265,7 +271,7 @@ function useMentionRowsCore(
       out.push(...assistant.rows(query));
     }
     for (const s of source.sessions === false ? [] : otherSessions([...candidateSessions], source.self, q)) {
-      out.push({ kind: "session", id: `session:${s.machine_id}/${s.session_id}`, name: displayTitle(s), detail: sessionDetail(s), session: s, toContext: () => sessionQuote(s) });
+      out.push({ kind: "session", id: `session:${s.machine_id}/${s.session_id}`, name: displayTitle(s), detail: sessionDetail(s), session: s, toContext: () => ({ kind: "context", ...sessionQuote(s) }) });
     }
     // A large skill inventory must not crowd the existing resource groups out of the empty panel.
     const matches: MentionRow[] = matchingSkills(skills ?? [], q).map(skill => ({ kind: "skill", id: `skill:${skill.id}`, skill }));
@@ -481,7 +487,7 @@ function ComposerPanelView({
   resolvedLoading: loading,
   skillStatus,
 }: ComposerPanelViewProps) {
-  const searchLabel = t(source?.skills || hasSkillStatus ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
+  const searchLabel = t(source?.directions ? "chat-composerpanel.search_assistant" : source?.skills || hasSkillStatus ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
   const browsing = Boolean(source && browseTarget(q, source.cwd));
   const empty = !q.trim();
   const rolesFirst = from === "at" && empty && rows.some((row) => row.kind === "role");
@@ -572,6 +578,7 @@ function ComposerPanelView({
     if (e.kind === "action") return t("chat-composerpanel.add");
     return t(({ skill: "chat-composerpanel.skills", role: "chat-composerpanel.roles", file: "chat-composerpanel.files",
       session: "chat-composerpanel.sessions", workspace: "chat-composerpanel.workspaces",
+      direction: "chat-composerpanel.directions",
       repository: "chat-composerpanel.repositories" } as const)[e.row.kind]);
   };
   const row = (e: Entry, common: PickerButton) => {
@@ -608,7 +615,7 @@ function ComposerPanelView({
           if (folder && (event.target as Element).closest("[data-browse-folder]")) browse(r.insert);
           else common.onClick?.(event);
         }}>
-        <Icon name={r.kind === "session" ? "chat" : r.kind === "repository" ? "git" : r.kind === "workspace" || r.dir ? "folder" : "file"} size={16} className="shrink-0 text-ink-3" />
+        <Icon name={r.kind === "session" || r.kind === "direction" ? "chat" : r.kind === "repository" ? "git" : r.kind === "workspace" || r.dir ? "folder" : "file"} size={16} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1 truncate">{r.name}</span>
         {r.detail && <span className="ml-auto max-w-[min(240px,50%)] shrink-0 truncate pl-2 text-[12px] text-ink-3">{r.detail}</span>}
         {folder && <span data-browse-folder title={t("chat-composerpanel.browse_folder")} aria-hidden className="-mr-2 flex h-full w-11 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover-2"><Icon name="chevronRight" size={14} /></span>}

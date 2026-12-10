@@ -559,6 +559,8 @@ on-demand model panel, not the everyday Assistant home (#6887).
   from its bottom left with a pill search box on top. Typing @ anchors it above the box when space permits. A 24 px
   header (12 px medium, `ink-3`) names each populated group. Rows are 36 px tall (44 px on touch), with a 16 px icon,
   a 14 px name and 12 px secondary text. The slash menu's glide fill marks the active row. A quiet status line reports pending data while local options stay usable. An empty search shows "No matching items".
+  The Assistant panel lists other directions under Directions when their conversation or linked Agent is known (#29051).
+  A pick inserts the same inline chip as a session reference and sends it with the user's words and attachments to their current chat.
 - Web permission picker (#5324, `PermissionPicker.tsx`): the mode's symbol (14 px), its name (13 px, truncates) and a
   chevron; Full access tints the words `red`, Auto-review `mode-acts`; under a 300 px composer (a 320 px phone) only
   the symbol. A mode not reported yet is named by no value: the raised hand and "Permission mode", no tooltip (#5756). Its menu is the shared `Menu` (300 px) with each mode's symbol, name and check; descriptions are tooltips

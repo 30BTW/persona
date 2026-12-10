@@ -8321,6 +8321,10 @@ the current Manager cannot serve the contract.
 
 The web composer writes the reference's display name at its position in the prose. Files and folders keep the native
 `@path` spelling. Workspace, repository, session and skill selections use the existing leading context blocks.
+An Assistant direction pick (#29051) uses the session reference block with the friendly name as `title` and the
+resolved session as `url`. Its attributes carry `direction_id`, `machine_id`, `session_id`, `conversation_id` for
+an Assistant target, and `manager` when known. The body can carry the session's available excerpt. The message
+still goes to the current chat, regardless of where its direction chip appears in the text.
 Scheduled file selections also lead the prompt, with `path`, `machine`, `cwd`, `launcher` and `runtime` as before.
 A live chat places each picked file's `kind="file"` display block after the prose. The server only executes scoped
 file selections from the leading envelope of a scheduled prompt.

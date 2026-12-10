@@ -5,12 +5,10 @@
 // #4610's own. A leader the tree does not list (an older hub, a leader made a moment ago) keeps the plain row.
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { availableConversation } from "../lib/conversation-deleted";
-import { isAside } from "../lib/conversation-origins";
+import type { SidebarDirectionEntry } from "../lib/direction-conversations";
 import { useDirectionSessionsOn } from "../lib/direction-sessions-gate";
-import { useDirectionTree, type Direction, type DirectionTree, type ExternalDirection } from "../lib/direction-tree";
+import { useDirectionTree, type Direction, type DirectionTree } from "../lib/direction-tree";
 import { sidebarMainTasks, subscribeSidebarMainTasks } from "../lib/labs";
-import { sameManager } from "../lib/manager-choice";
 import { useAgentSessions } from "../lib/sessions";
 import type { Session } from "../lib/types";
 import { useFolded } from "../lib/use-folded";
@@ -21,85 +19,7 @@ import { SubHeading } from "./SidebarRows";
 // Loaded lazily when a direction row expands while `direction_sessions` is active, keeping the cold first screen lean.
 const SidebarDirectionContents = lazy(() => import("./SidebarDirectionContents"));
 
-export type SidebarDirectionEntry = {
-  id: string;
-  conversation?: Session;
-  external?: ExternalDirection;
-};
-
-/**
- * Unarchived Persona conversations visible to the sidebar: combines the assistant snapshot with live
- * assistant rows on the same machine and manager while preserving object references from `listed` so
- * memoized sidebar rows do not re-render on unrelated pushes.
- */
-export function sidebarConversations(
-  listed: readonly Session[],
-  live: readonly Session[],
-  manager?: string,
-): Session[] {
-  const liveById = new Map<string, Session>();
-  for (const s of live) {
-    if (!s.assistant || s.space || !sameManager(s.manager, manager)) continue;
-    liveById.set(s.session_id, s);
-  }
-  const out: Session[] = [];
-  const seen = new Set<string>();
-  for (const c of listed) {
-    seen.add(c.session_id);
-    // a side chat is only in its parent's Side sessions panel (lib/side-chat.ts)
-    if (!availableConversation(c) || isAside(c)) continue;
-    const pushed = liveById.get(c.session_id);
-    if (pushed) {
-      if (!availableConversation(pushed) || pushed.archived === true) continue;
-      out.push(c.archived ? { ...c, ...pushed, archived: false } : c);
-    } else if (!c.archived) {
-      out.push(c);
-    }
-  }
-  for (const s of liveById.values()) {
-    if (seen.has(s.session_id) || !availableConversation(s) || s.archived === true || isAside(s)) continue;
-    out.push(s);
-  }
-  return out;
-}
-
-/**
- * Resolves every unarchived pinned direction in hub leader order without truncation: excludes the main
- * chat and built-in background supervisor, prefers a real unarchived conversation, and falls back only
- * to explicitly external directions (never fabricating rows for archived or removed leaders).
- */
-export function resolveSidebarDirections({
-  leaders,
-  main,
-  backgroundSupervisor,
-  conversations,
-  externalOf,
-}: {
-  leaders: readonly string[];
-  main?: string;
-  backgroundSupervisor?: string;
-  conversations: readonly Session[];
-  externalOf: (id: string) => ExternalDirection | undefined;
-}): SidebarDirectionEntry[] {
-  const byId = new Map<string, Session>();
-  for (const c of conversations) {
-    if (!c.archived && availableConversation(c) && !byId.has(c.session_id)) byId.set(c.session_id, c);
-  }
-  const seen = new Set<string>();
-  const out: SidebarDirectionEntry[] = [];
-  for (const id of leaders) {
-    if (!id || seen.has(id) || id === main || (backgroundSupervisor && id === backgroundSupervisor)) continue;
-    seen.add(id);
-    const conversation = byId.get(id);
-    if (conversation) {
-      out.push({ id, conversation });
-      continue;
-    }
-    const external = externalOf(id);
-    if (external) out.push({ id, external });
-  }
-  return out;
-}
+export { resolveSidebarDirections, sidebarConversations, type SidebarDirectionEntry } from "../lib/direction-conversations";
 
 // Inline drop indicator style (matches PinnedRows in Sidebar.tsx so no new classes enter the first-screen stylesheet).
 const DIRECTION_DRAG_MIME = "application/x-persona-direction";
