@@ -21,6 +21,8 @@ ci_run 'Web design tokens' 60 python3 scripts/ci/web_token_ratchet.py
 ci_run 'Web e2e networkidle waits' 60 python3 scripts/ci/web_e2e_wait_ratchet.py
 # Disables of web/src's feature-module boundary (web/eslint.modules.config.mjs) may stay or fall, never rise (#13434).
 ci_run 'Web module boundary disables' 60 python3 scripts/ci/web_module_boundary_ratchet.py
+# Migrated Web placement hosts and the old default-visible navigation and Overview entries (#28869).
+ci_run 'UI placement ratchet' 60 python3 scripts/ci/ui_placement_ratchet.py
 # Engineering jargon and UI anti-patterns in everyday web copy may stay or fall, never rise (#18027).
 ci_run 'Everyday web copy' 60 python3 scripts/ci/everyday_copy_ratchet.py
 # Lines of Chinese, Japanese or Korean text in docs/, and CLAUDE.md's length, may stay or fall, never rise (#22564).

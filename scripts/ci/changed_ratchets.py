@@ -17,6 +17,9 @@ baseline merges.
 
 A Go test file the change adds under a review-round name (`*_review8_test.go`, `*_r6_fix_test.go`) is refused (#22918).
 
+The UI placement gate (#28869) reads the merged host inventory and freezes legacy default entry identities.
+It also keeps migrated hosts guarded and holds their raw action counts to the base's counts or lower.
+
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
 (.json or .txt), the prompt sizes and Android lint's baseline, read as counts by baseline_counts below. No entry may
 rise and no new entry, line or list item may appear; a renamed source file keeps its entry, and new entries keyed by a
@@ -65,6 +68,7 @@ import wire_types_ratchet  # noqa: E402
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
 CONFLICT = object()  # a file the two sides change in ways a merge cannot combine
+UI_PLACEMENT_BASELINE = "scripts/ci/ui_placement_baseline.json"
 
 
 class CheckError(Exception):
@@ -356,6 +360,53 @@ def global_failures(change):
             + wire_types_ratchet.exceptions_grow(candidate[0], candidate[1], previous[0], previous[1], change.base[:12])), []
 
 
+def ui_placement_failures(change):
+    """Check the merged config and sources with the trusted UI placement counter."""
+    rel = UI_PLACEMENT_BASELINE
+    base_text = change.repo.blobs(change.base, [rel]).get(rel)
+    if base_text is None:
+        return [], []  # The base predates the guard.
+    import ui_placement_ratchet as placement
+
+    config = change.as_merged([rel, placement.REGIONS_REL])
+    if CONFLICT in config.values():
+        return [], ["UI placement configuration conflicts with the base"]
+    missing = [path for path, data in config.items() if data is None]
+    if missing:
+        return [f"{path}: the merge removes UI placement configuration" for path in missing], []
+    try:
+        before = placement.parse_baseline(base_text.decode("utf-8"))
+        allowed = placement.parse_baseline(config[rel].decode("utf-8"))
+        old_regions = change.repo.blobs(change.base, [placement.REGIONS_REL])[placement.REGIONS_REL]
+        old_active = placement.migrated_hosts(placement.parse_regions(old_regions.decode("utf-8")))
+        active = placement.migrated_hosts(placement.parse_regions(config[placement.REGIONS_REL].decode("utf-8")))
+        failures, notes = placement.baseline_raises(before, allowed), []
+        edited = {p for p in before.keys() | allowed.keys() if before.get(p) != allowed.get(p)}
+        paths = sorted({p for p in change.touched if p in active or placement.legacy_source(p)}
+                       | edited | (old_active ^ active))
+        required = placement.required_sources(active)
+        base_files = change.repo.blobs(change.base, paths)
+        for path, data in change.as_merged(paths).items():
+            if data is CONFLICT:
+                notes.append(f"{path}: conflicts with the base; UI placement guard could not read the merge")
+                continue
+            if data is None:
+                if path in required:
+                    failures.append(f"{path}: the merge removes a source required by the UI placement guard")
+                continue
+            if path in old_active - active:
+                failures.append(f"{placement.REGIONS_REL}: {path} loses its migrated guard")
+                continue
+            findings = placement.findings_for(path, data.decode("utf-8"), active)
+            limit = allowed.get(path, {})
+            if path in base_files and (path in old_active or placement.legacy_source(path)):
+                limit = placement.held(path, limit, base_files[path].decode("utf-8"), old_active)
+            failures.extend(placement.violations(path, findings, limit))
+        return failures, notes
+    except (placement.PlacementError, UnicodeDecodeError) as error:
+        raise CheckError(str(error)) from error
+
+
 # Go test files named for the review round that added them, not for what they test (#22918): a file per round, next to
 # the feature's own, left the same scenario tested in several places (73 such files were folded back in 12-2026). A new
 # one is refused; the files the tree has stay. A segment of the name before _test.go: reviewN, roundN, rN_fix,
@@ -390,7 +441,8 @@ def round_files(change):
 
 # Baselines with their own never-raise check above (wire types, fixed sleeps, everyday copy), and files named like a
 # baseline that hold no counts (source files, Android's baseline profile, test fixtures).
-OWN_CHECK = {wire_types_ratchet.BASELINE_REL, sleep_ratchet.BASELINE_REL, everyday_copy_ratchet.BASELINE_REL}
+OWN_CHECK = {wire_types_ratchet.BASELINE_REL, sleep_ratchet.BASELINE_REL, everyday_copy_ratchet.BASELINE_REL,
+             UI_PLACEMENT_BASELINE}
 NOT_COUNTS = re.compile(r"(^|/)baseline-prof\.txt$|^spec/fixtures/")
 PROMPT_SIZES = "server/internal/assistant/testdata/prompt_sizes.json"
 LINT_BASELINE = re.compile(r"(^|/)lint-baseline\.xml$")
@@ -815,7 +867,7 @@ def check(root, base, head):
     """(failure lines, notes, number of files checked) for merging head onto base."""
     change = Change(Repository(root), base, head)
     failures, notes, checked = [], [], set()
-    for gate in (global_failures, baseline_raises, round_files):
+    for gate in (global_failures, ui_placement_failures, baseline_raises, round_files):
         found, skipped = gate(change)
         failures.extend(found)
         notes.extend(skipped)
