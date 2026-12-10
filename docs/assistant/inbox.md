@@ -292,7 +292,9 @@ Handled by the Lark plugin (formerly hub `inbox_docs.go`). Mentions / comments t
 (Lark gateway `GET /documents/notifications`). Each document has one card with only its latest activity (`summary`, such as "A colleague mentioned you"), `atMe`, `url`, `type`
 (drive object types: 3 sheet, 8 base, 22 docx, 2 legacy document, 16 wiki). Read once per Lark collection.
 
-- Included: `atMe` or kind mention / comment / reply, within 7 days, not muted. Shares and likes do not count. `kind = "doc"`, fallback Needs you, included in the Mentions filter.
+- Included: `atMe` or kind mention / comment / reply, within 7 days, not muted. Shares and likes do not count. `kind = "doc"`,
+  fallback Needs you only when the notice is `mention` (comment / reply / share fall back to FYI: a comment thread or a
+  share may never be about the user), included in the Mentions filter.
 - Cards do not identify the row mentioning me, so hub reads the document to find it (wiki links first use `documents/header` to resolve the underlying sheet / base / docx):
   - **Sheets**: on each tab (at most 6), the first nonempty row is the header. A row containing "@<my name>" in any cell is a mentioning row.
     Columns with state-like headers (状态 / 进度 / 进展 / 阶段—status / progress / progress / stage—or status / stage, etc.) are **status columns**. Allowed values come from the cell's dropdown (data validation), or existing column values if no dropdown exists.
@@ -361,13 +363,17 @@ a summary up to 40 characters, and a short reason:
   else or a bot / on-call assistant / agent, group discussions that neither @ nor name the owner, automated alerts, monitoring
   and capacity reports, on-call and ticket notices (unless one assigns the owner to act now), @all notices, small talk, threads
   already answered or closed (or answered by the owner), and Persona's own Lark bot pushes and cards ("要你批准", "在问你",
-  "请验收", "任务进展" and the like, which the app handles). When unsure, the question is whether someone waits on the owner or
-  the owner's own work slips (it used to be "choose action"). @me no longer makes something Needs you by itself.
+  "请验收", "任务进展" and the like, which the app handles). When unsure, Needs you requires naming specifically who is
+  waiting and for what; "maybe relevant" is FYI (it used to be "will someone wait or something slip" — too easy to answer
+  yes to anything). @me no longer makes something Needs you by itself.
   A real person's direct message stays Needs you by default, even without a question, unless it is plainly small talk.
   The tier criteria (`tiers.md`, shared by triage and grouping) spell out what the `（@了我）` / `（@所有人）` markers mean:
   a message marked with both counts as @-ing the owner; a Lark group message (the Feishu plugin's batches and the `larkcli`
-  connector's context) without them did not @ the owner, and a name @'d in the text is someone else. Other sources write
-  no markers, so their absence there says nothing and the kind and text decide (#9124). Grouping's input names the other side of a direct chat in
+  connector's context) without them did not @ the owner, and a name @'d in the text is someone else. Only this marker, or an
+  explicit line stating the owner themselves is the one named, counts as an @mention; other sources write no markers at all,
+  so their absence there defaults to FYI rather than assuming a personal mention (#9124). A reply that directly answers the
+  owner, quotes them or names them is addressed to them; merely continuing the same topic or thread the owner took part in
+  earlier is not, and defaults to FYI on its own. Grouping's input names the other side of a direct chat in
   the connector's kind words (`group_input.md`: a person, a bot or an app), so a bot's "在问你" isn't read as a person asking.
   The user's own rules are unchanged and still come last and win.
   For a `larkcli` human DM, the triage input also names the newest message's preview separately from the conversation.
@@ -385,7 +391,7 @@ a summary up to 40 characters, and a short reason:
   usual (an FYI one the owner already read elsewhere is then filed as read, like any FYI item). A model error leaves the item as it
   was (no rule tier replaces the model's) and it is tried once a run; a model that is held, missing or too slow gives the try
   back for a later pass.
-- If the model cannot triage (unconfigured, no quota / concurrency full, error, timeout), use fallback rules (private chat / mention of me → action; everyone-only mention without me → fyi, an announcement; group → fyi; direct mail → fyi; others → noise), with reason "Rule-based."
+- If the model cannot triage (unconfigured, no quota / concurrency full, error, timeout), use fallback rules (private chat → action; a Lark group mention → action only with an actual @me, else fyi — including an everyone-only mention; a document notice → action only when it is a mention of the owner, else fyi — a reply, a comment or a share may not even be about them; group → fyi; direct mail → fyi; others → noise), with reason "Rule-based."
   **A rule tier given because the model failed (an error such as a 404 for a removed model, or a timeout) is provisional**
   (#8298): the item keeps `triaged_at` behind and records `rule_of` (its `last` then; kept, not listed), and later
   passes ask the model again until it answers, then take its tier as for any triage. The retries are capped: up to 8 a

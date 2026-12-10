@@ -163,11 +163,19 @@ func TestInboxRuleTier(t *testing.T) {
 		want string
 	}{
 		{InboxItem{Kind: KindDM}, TierAction},
-		{InboxItem{Kind: KindMention}, TierAction},
+		{InboxItem{Kind: KindMention}, TierFYI},                                               // no Lark block: not known to be an @me
+		{InboxItem{Kind: KindMention, Lark: &InboxLark{}}, TierFYI},                           // neither flag set
 		{InboxItem{Kind: KindMention, Lark: &InboxLark{AtAll: true}}, TierFYI},                // only @all: an announcement
+		{InboxItem{Kind: KindMention, Lark: &InboxLark{AtMe: true}}, TierAction},              // @me alone
 		{InboxItem{Kind: KindMention, Lark: &InboxLark{AtAll: true, AtMe: true}}, TierAction}, // @me as well
 		{InboxItem{Kind: KindGroup}, TierFYI},
 		{InboxItem{Kind: KindBot}, TierNoise},
+		{InboxItem{Kind: KindDoc}, TierFYI},                                       // no Doc block: not known to mention the user
+		{InboxItem{Kind: KindDoc, Doc: &InboxDoc{Notice: "mention"}}, TierAction}, // someone @ed the user in the document
+		{InboxItem{Kind: KindDoc, Doc: &InboxDoc{Notice: "comment"}}, TierFYI},    // a new comment, not addressed to the user
+		{InboxItem{Kind: KindDoc, Doc: &InboxDoc{Notice: "reply"}}, TierFYI},      // a reply in a thread the user joined
+		{InboxItem{Kind: KindDoc, Doc: &InboxDoc{Notice: "share"}}, TierFYI},      // shared with the user
+		{InboxItem{Kind: KindDoc, Doc: &InboxDoc{}}, TierFYI},                     // unlabeled notice
 		{InboxItem{Kind: KindMail, Mail: &InboxMail{Direct: true}}, TierFYI},
 		{InboxItem{Kind: KindMail, Mail: &InboxMail{}}, TierNoise},
 	}

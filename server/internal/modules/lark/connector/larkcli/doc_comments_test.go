@@ -54,6 +54,11 @@ func TestDocumentCommentsMentionParticipationCursorAndDedup(t *testing.T) {
 	if !strings.Contains(first.URL, "comment_id=comment_example") || first.Extra == nil || len(first.Extra.Doc) == 0 {
 		t.Fatalf("comment link/block missing: %+v", first)
 	}
+	// The mention renders as "@某人", marked "（@了我）" because this mention_user is the watching user themself
+	// (documentRawText); the comment's notice kind is carried into Context for the model to read.
+	if !strings.Contains(first.Preview, "@某人（@了我）") || !strings.Contains(first.Context, "Notice: mention") {
+		t.Fatalf("mention rendering/notice missing: %+v", first)
+	}
 	if c.pollDocuments(context.Background()) {
 		t.Fatal("same comments were collected twice")
 	}
@@ -69,6 +74,9 @@ func TestDocumentCommentsMentionParticipationCursorAndDedup(t *testing.T) {
 	things, _ = c.Collect(context.Background())
 	if len(things) != 1 || things[0].Thread != first.Thread || things[0].Last == first.Last || !strings.Contains(things[0].Preview, "missing step") {
 		t.Fatalf("reply did not update one thread: %+v", things)
+	}
+	if !strings.Contains(things[0].Context, "Notice: reply") {
+		t.Fatalf("a plain reply's notice: %+v", things[0])
 	}
 }
 

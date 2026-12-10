@@ -18,6 +18,13 @@ type InboxItem struct {
 	Context   string
 	// Latest is the newest Lark DM's preview, separate from the older conversation; "" for other sources.
 	Latest string
+	// DocNotice is a doc item's notice kind: mention | comment | reply | share; "" when not known.
+	DocNotice string
+	// AtMe and AtAll are a Lark item's own @ flags (InboxLark), so the model (and ruleTier) can tell an @all
+	// announcement from an @me asking for the user, and a group @ from a tagged mention elsewhere in the body.
+	AtMe, AtAll bool
+	// MomentNotice is a Moments item's notice kind: comment | reply | atInPost | atInComment; "" when not known.
+	MomentNotice string
 }
 
 func RenderInboxItem(it InboxItem) string { return render("inbox/item", it) }

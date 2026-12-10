@@ -403,6 +403,33 @@ func TestInboxFallbackIsRetried(t *testing.T) {
 	}
 }
 
+// A connector thing whose rules only give a fallback (Extra.RuleTier, not Tier) is sorted by the model first, like
+// iMessage's direct chats (persona.go thing(), #8298): the fallback stands in only once the model fails, not before.
+func TestInboxRuleTierExtraIsNotForcedWhileTheModelAnswers(t *testing.T) {
+	model, client := newTriageModel(t, "ok", `{"tier":"fyi","summary":"示例","reason":"示例"}`)
+	th := connector.InboxThing{Thread: "example-org/example-repo#9", Kind: KindDM, Title: "示例", Sender: "bob", Preview: "在吗",
+		Context: "在吗", At: time.Now().Add(-time.Minute), Last: "a", Extra: &connector.ThingExtra{RuleTier: string(TierAction)}}
+	gen := &inboxConnector{things: []connector.InboxThing{th}}
+	h, _ := admitHub(t, client, gen)
+
+	collectAndAdmit(h)
+	waitTriage(h)
+	it := itemOf(h, "example", th.Thread)
+	if it == nil || it.Tier != TierFYI || it.Connector.RuleTier != string(TierAction) {
+		t.Fatalf("the model's own tier should stand (the fallback is only kept for later use): %+v", it)
+	}
+
+	// The model fails: the fallback tier (Extra.RuleTier, carried as Connector.RuleTier) stands in until it answers.
+	model.mode.Store("fail")
+	th.Last = "b"
+	gen.things = []connector.InboxThing{th}
+	collectAndAdmit(h)
+	waitTriage(h)
+	if it = itemOf(h, "example", th.Thread); it == nil || it.Tier != TierAction || it.Reason != "按规则" {
+		t.Fatalf("the fallback should give action once the model fails: %+v", it)
+	}
+}
+
 // A plugin connector's item in the list without a fallback whose new version the model can't sort keeps what it
 // shows (no silent "Noise") and is asked again by the next pass.
 func TestInboxConnectorItemIsNotSilentlyNoise(t *testing.T) {

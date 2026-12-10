@@ -110,17 +110,20 @@ func TestInboxGroupFallbackTierOrdinaryAppendNoRiseBranches(t *testing.T) {
 	}
 }
 
-// With no explicit eventRuleTier, an ordinary append uses the same fallbackEventTier default as fallback-new. A
-// mention therefore defaults to action, while a bot conversation defaults to noise rather than a blanket action floor.
+// With no explicit eventRuleTier, an ordinary append uses the same fallbackEventTier default as fallback-new, which
+// falls through to ruleTier(it): a mention without an actual @me is only FYI like a bot conversation (neither raises
+// an existing FYI event), while a mention whose item does carry an @me still raises to action.
 func TestInboxGroupFallbackTierUsesFallbackEventDefault(t *testing.T) {
 	tests := []struct {
 		name             string
 		kind             string
+		atMe             bool
 		want             string
 		wantByRules      bool
 		wantTriagedCount int
 	}{
-		{name: "mention default", kind: KindMention, want: TierAction, wantByRules: true, wantTriagedCount: 1},
+		{name: "mention default without atMe", kind: KindMention, want: TierFYI},
+		{name: "mention default with atMe", kind: KindMention, atMe: true, want: TierAction, wantByRules: true, wantTriagedCount: 1},
 		{name: "bot default", kind: KindBot, want: TierFYI},
 	}
 	for _, tc := range tests {
@@ -135,6 +138,9 @@ func TestInboxGroupFallbackTierUsesFallbackEventDefault(t *testing.T) {
 				thing.Kind = tc.kind
 				thing.Tier = ""
 				thing.Extra.RuleTier = ""
+				// The item's Lark block is set from the thing's own extra (fillMigrated/setBlocks), not left over
+				// from before the append: an @me has to travel with the thing to reach ruleTier.
+				thing.Extra.Lark = rawJSON(InboxLark{AccountID: 1, FeedID: "F1", AtMe: tc.atMe})
 			})
 
 			wantReason := "Original reason"
@@ -149,6 +155,21 @@ func TestInboxGroupFallbackTierUsesFallbackEventDefault(t *testing.T) {
 				t.Fatalf("%d triaged entries, want %d; chain %v", got, tc.wantTriagedCount, chainKinds(it))
 			}
 		})
+	}
+}
+
+// A connector item whose source the hub does not yet know as built in (ruleTier(it) itself returns "", not a tier:
+// inbox_triage.go's doc comment) still resolves to a real tier through fallbackEventTier's own final default: FYI,
+// not action, now that nothing says otherwise.
+func TestInboxGroupFallbackTierDefaultsConnectorWithNoRuleToFYI(t *testing.T) {
+	h := newInboxHub(t)
+	it := &InboxItem{Connector: &InboxConnector{Thread: "t1"}, Source: "not-yet-known"}
+
+	if got := h.Service.inbox.ruleTier(it); got != "" {
+		t.Fatalf("ruleTier(it) = %q, want \"\" (the source is neither a known extension nor a known built-in yet)", got)
+	}
+	if got := h.Service.inbox.fallbackEventTier(connector.InboxThing{}, it); got != TierFYI {
+		t.Fatalf("fallbackEventTier with nothing from the connector or the rules = %q, want %q", got, TierFYI)
 	}
 }
 

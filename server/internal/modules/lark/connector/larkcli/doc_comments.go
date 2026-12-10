@@ -899,7 +899,7 @@ func (c *Connector) documentThing(doc *watchedDocument, comment adapter.Comment,
 	if at.IsZero() {
 		at = time.Now()
 	}
-	preview := oneLine(documentRawText(event.Content))
+	preview := oneLine(documentRawText(event.Content, me, lang))
 	if preview == "" {
 		preview = oneLine(comment.Quote)
 	}
@@ -922,6 +922,7 @@ func (c *Connector) documentThing(doc *watchedDocument, comment adapter.Comment,
 	if event.UserID != "" && event.UserID != me {
 		contextText += "\nAuthor: " + event.UserID
 	}
+	contextText += "\nNotice: " + notice
 	last := event.ID + "@" + eventRevision(event)
 	thing := connectorwire.InboxThing{
 		Thread: thread, Kind: "doc", Label: i18n.T(lang, "hub-connectors.doc_comment_label"), Title: documentFirstNonEmpty(docTitle, docURL), Sender: event.UserID,
@@ -991,38 +992,49 @@ func rawMentions(raw json.RawMessage, me string) bool {
 		}
 		return false
 	}
-	var walk func(any) bool
-	walk = func(v any) bool {
-		switch x := v.(type) {
-		case map[string]any:
-			for key, value := range x {
-				switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
-				case "userid", "openid", "unionid":
-					if fmt.Sprint(value) == me {
-						return true
-					}
-				}
-				if walk(value) {
+	return valueMentions(value, me)
+}
+
+// valueMentions reports whether a decoded JSON value names id anywhere in its tree: a userid/openid/unionid-shaped
+// key with that value, or a string containing it. Shared by rawMentions (an already-unmarshaled raw block) and
+// documentRawText (a mention element found while rendering a comment's content).
+func valueMentions(v any, id string) bool {
+	if id == "" {
+		return false
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for key, value := range x {
+			switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+			case "userid", "openid", "unionid":
+				if fmt.Sprint(value) == id {
 					return true
 				}
 			}
-		case []any:
-			for _, value := range x {
-				if walk(value) {
-					return true
-				}
-			}
-		case string:
-			if x != me && strings.Contains(x, me) {
+			if valueMentions(value, id) {
 				return true
 			}
 		}
-		return false
+	case []any:
+		for _, value := range x {
+			if valueMentions(value, id) {
+				return true
+			}
+		}
+	case string:
+		if x != id && strings.Contains(x, id) {
+			return true
+		}
 	}
-	return walk(value)
+	return false
 }
 
-func documentRawText(raw json.RawMessage) string {
+// documentRawText renders a document comment's raw content to plain text. It feeds both the model's Context and the
+// user-visible Preview, so its own words are localized (lang); an inline @ mention (mention_user) has only an id
+// here, no readable display name, so it renders as an anonymous placeholder. The one case this function can resolve
+// is the user themselves, flagged the same way the Lark context lines flag it: that marker (i18n-ignore below) is
+// the established stored source marker (tiers.md), not localized UI text, unlike the placeholder around it.
+func documentRawText(raw json.RawMessage, me string, lang i18n.Lang) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -1047,7 +1059,15 @@ func documentRawText(raw json.RawMessage) string {
 						continue
 					}
 				}
-				if lower == "type" || strings.HasSuffix(lower, "_id") || lower == "id" || lower == "mention_user" {
+				if lower == "mention_user" {
+					label := i18n.T(lang, "hub-connectors.doc_mention_placeholder")
+					if valueMentions(value, me) {
+						label += "（@了我）" // i18n-ignore: the established stored source marker, read by tiers.md
+					}
+					parts = append(parts, label)
+					continue
+				}
+				if lower == "type" || strings.HasSuffix(lower, "_id") || lower == "id" {
 					continue
 				}
 				walk(value)

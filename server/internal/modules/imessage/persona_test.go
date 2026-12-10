@@ -125,11 +125,14 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 		t.Fatalf("%d things, scopes %v", len(things), scopes)
 	}
 	zhang, group, alice, li := things[0], things[1], things[2], things[3]
-	if zhang.Kind != "dm" || zhang.Tier != "action" || zhang.OpenURL != "sms:+15550100" || zhang.CanReply || zhang.Read || zhang.Done != "" ||
+	// A direct chat's tier is left to the model: Extra.RuleTier only stands in as the fallback once it fails
+	// (fillConnectorItem, ruleTier), so a notification sent from a number is not forced into Needs you (#8298).
+	if zhang.Kind != "dm" || zhang.Tier != "" || zhang.Extra == nil || zhang.Extra.RuleTier != "action" ||
+		zhang.OpenURL != "sms:+15550100" || zhang.CanReply || zhang.Read || zhang.Done != "" ||
 		zhang.Preview != "示例：验证码 •••• 别告诉别人" || zhang.Context != "我（10-30 07:58）：在吗\n张三（10-30 07:59）：示例：验证码 •••• 别告诉别人" {
 		t.Errorf("张三 = %+v", zhang)
 	}
-	if group.Kind != "group" || group.Label != "群聊" || group.Tier != "fyi" || group.OpenURL != "" || group.Sender != "张三" {
+	if group.Kind != "group" || group.Label != "群聊" || group.Tier != "fyi" || group.Extra != nil || group.OpenURL != "" || group.Sender != "张三" {
 		t.Errorf("group = %+v", group)
 	}
 	if alice.Done != connectorwire.DoneReplied || alice.Context != "" || !li.Read || li.Context != "" {
@@ -151,6 +154,27 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 	}
 	if err := c.Reply(ctx, connectorwire.InboxReply{Thread: "imessage-000000000001", Text: "好"}); err == nil {
 		t.Error("Persona sent a message")
+	}
+}
+
+// When the Mac's history read fails (or has not caught up yet), an unread direct chat has no text for the model to
+// sort by; the rule applies directly instead of leaving the item stranded with no tier until the next message
+// (triageInbox only asks the model, or falls back, for an item with a non-empty Context).
+func TestTheInboxAppliesTheRuleWhenHistoryIsUnavailable(t *testing.T) {
+	ctx := context.Background()
+	c, _ := personaRemote(t, map[string]string{"connector.chats": chatsPage(time.Now())}) // no "connector.older" answer: the read fails
+	c.look(ctx, func(connectorwire.Scope) {})
+	things, _ := c.Collect(ctx)
+	if len(things) != 4 {
+		t.Fatalf("%d things", len(things))
+	}
+	zhang, group := things[0], things[1]
+	if zhang.Kind != "dm" || zhang.Tier != connectorwire.TierAction || zhang.Context != "" {
+		t.Errorf("张三 = %+v", zhang)
+	}
+	// A group's own fixed FYI tier and a read/replied chat never read history at all; unaffected either way.
+	if group.Kind != "group" || group.Tier != "fyi" {
+		t.Errorf("group = %+v", group)
 	}
 }
 

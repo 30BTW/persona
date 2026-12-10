@@ -136,11 +136,16 @@ func TestInboxReplayKeepsEachSelectedActivityInSameConversation(t *testing.T) {
 					!strings.Contains(it.Context, "Context only") {
 					t.Fatalf("activity lost its source or shared context: %+v", it)
 				}
-				wantTier := connectorwire.Tier("")
+				// A plain @ of the bot is sorted by the model (Extra.RuleTier fallback), not a forced Tier.
+				wantRuleTier := connectorwire.Tier("")
 				if tc.name == "mention followed by reply" && i == 0 {
-					wantTier = connectorwire.TierAction
+					wantRuleTier = connectorwire.TierAction
 				}
-				if it.Tier != wantTier {
+				var ruleTier connectorwire.Tier
+				if it.Extra != nil {
+					ruleTier = connectorwire.Tier(it.Extra.RuleTier)
+				}
+				if it.Tier != "" || ruleTier != wantRuleTier {
 					t.Fatalf("activity inherited another message's tier: %+v", it)
 				}
 			}
@@ -208,18 +213,19 @@ func TestInboxReplayRespectsSourceTimestampPrecision(t *testing.T) {
 func TestInboxReplayDropsBoundAppMessagesButKeepsEligibleOtherSenders(t *testing.T) {
 	for _, tc := range []struct {
 		name, chatType, content, kind string
-		tier                          connectorwire.Tier
+		tier, ruleTier                connectorwire.Tier
 		mention, owner, otherApp      bool
 		assigned                      bool
 	}{
-		{"addressed bound app message", "group", `"Please review"`, "", "", true, false, false, false},
-		{"bound app responsibility card", "group", `{"elements":[{"tag":"plain_text","text":"On-call:"},{"tag":"person","user_id":"ou_example_user"}]}`, "", "", false, false, false, false},
-		{"direct bound app message", "p2p", `"Bot update"`, "", "", false, false, false, false},
-		{"unaddressed bound app group message", "group", `"Routine update"`, "", "", false, false, false, false},
-		{"owner identity with app metadata", "group", `"Please review"`, "bot_handoff", connectorwire.TierFYI, true, true, false, false},
-		{"addressed other app message", "group", `"Please review"`, "mention", connectorwire.TierAction, true, false, true, false},
-		{"other app responsibility card", "group", `{"elements":[{"tag":"plain_text","text":"On-call:"},{"tag":"person","user_id":"ou_example_user"}]}`, "mention", connectorwire.TierAction, false, false, true, true},
-		{"direct other app message", "p2p", `"Bot update"`, "bot", "", false, false, true, false},
+		{"addressed bound app message", "group", `"Please review"`, "", "", "", true, false, false, false},
+		{"bound app responsibility card", "group", `{"elements":[{"tag":"plain_text","text":"On-call:"},{"tag":"person","user_id":"ou_example_user"}]}`, "", "", "", false, false, false, false},
+		{"direct bound app message", "p2p", `"Bot update"`, "", "", "", false, false, false, false},
+		{"unaddressed bound app group message", "group", `"Routine update"`, "", "", "", false, false, false, false},
+		{"owner identity with app metadata", "group", `"Please review"`, "bot_handoff", connectorwire.TierFYI, "", true, true, false, false},
+		// A plain @ of the bot (no role-labeled card) is sorted by the model: Extra.RuleTier, not a forced Tier.
+		{"addressed other app message", "group", `"Please review"`, "mention", "", connectorwire.TierAction, true, false, true, false},
+		{"other app responsibility card", "group", `{"elements":[{"tag":"plain_text","text":"On-call:"},{"tag":"person","user_id":"ou_example_user"}]}`, "mention", connectorwire.TierAction, "", false, false, true, true},
+		{"direct other app message", "p2p", `"Bot update"`, "bot", "", "", false, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			selected := addressedMessage("om_example_selected", "cli_example", "Example Bot", tc.content, "", nil)
@@ -261,8 +267,12 @@ func TestInboxReplayDropsBoundAppMessagesButKeepsEligibleOtherSenders(t *testing
 				}
 				return
 			}
+			var ruleTier connectorwire.Tier
+			if items[0].Extra != nil {
+				ruleTier = connectorwire.Tier(items[0].Extra.RuleTier)
+			}
 			if len(items) != 1 || items[0].Last != selected.MessageID || items[0].Kind != tc.kind ||
-				items[0].Tier != tc.tier || items[0].OwnerAssigned != tc.assigned || items[0].Done != "" {
+				items[0].Tier != tc.tier || ruleTier != tc.ruleTier || items[0].OwnerAssigned != tc.assigned || items[0].Done != "" {
 				t.Fatalf("selected identity or activity was lost: items=%+v", items)
 			}
 			if !strings.Contains(items[0].Context, "Context only") {
@@ -282,8 +292,13 @@ func TestInboxReplayMixedSelectionDoesNotPromoteBoundAppMessage(t *testing.T) {
 	c := addressedTestConnector(t, []adapter.Message{bot, peer}, []adapter.Message{bot, peer})
 	items, err := c.ReplayMessages(context.Background(), peer.ChatID, "2030-01-01T00:00:00Z",
 		"2030-01-01T00:05:00Z", []string{bot.MessageID, peer.MessageID})
+	var ruleTier connectorwire.Tier
+	if items[0].Extra != nil {
+		ruleTier = connectorwire.Tier(items[0].Extra.RuleTier)
+	}
+	// A plain @ of the bot (no role-labeled card) is sorted by the model: Extra.RuleTier, not a forced Tier.
 	if err != nil || len(items) != 1 || items[0].Last != peer.MessageID || items[0].Kind != "mention" ||
-		items[0].Tier != connectorwire.TierAction || !strings.Contains(items[0].Context, "Bot request") {
+		items[0].Tier != "" || ruleTier != connectorwire.TierAction || !strings.Contains(items[0].Context, "Bot request") {
 		t.Fatalf("selected bot became activity or displaced peer/context: items=%+v err=%v", items, err)
 	}
 }

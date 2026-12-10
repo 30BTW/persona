@@ -1065,8 +1065,12 @@ func (b *inboxBook) fallbackEventTier(thing connector.InboxThing, it *InboxItem)
 	if tier == "" {
 		tier = b.ruleTier(it)
 	}
-	if tier == "" { // nothing says: the user looks (when unsure, pick action)
-		tier = TierAction
+	if tier == "" {
+		// Nothing says: default to FYI, not action — over-calling is the worse failure mode when no rule or the
+		// model itself can place it yet. This does not strand a genuinely actionable event: raiseFallbackFloor only
+		// ever raises what is written here (never lowers it), so new activity, an explicit connector rule, or the
+		// connector's own later classification (byModel) still escalates it to action.
+		tier = TierFYI
 	}
 	return tier
 }

@@ -29,7 +29,14 @@ const triageConcurrency = 4
 // TestInboxFallbackIsRetried); one given with no model or a held connection stays.
 // 1: "Needs you" is only what is aimed at the owner; pushes, alerts, chatter, @all notices and requests to others or to
 // bots are FYI (#7986).
-const inboxTriageRev = 1
+// 2: the rule fallback stops over-calling action: a Lark group mention needs an actual @me (not merely @all, and not a
+// mention kind with no @me flag at all) to be Needs you, and a doc notice is Needs you only when it is a mention of the
+// owner (a reply, a comment or a share falls back to FYI, since the owner may not even be the one being asked).
+// 3: tiers.md narrows "continuing a conversation" and "an @ in the body" to what actually names the owner (absent that,
+// default FYI), and narrows the "when unsure" default itself to needing a specific person waiting on a specific thing;
+// a plain card @ or bot @ in a lark-cli group (not a role-labeled card) now only sorts through the model, and an event
+// with nothing else to go on (fallbackEventTier) defaults to FYI instead of Needs you.
+const inboxTriageRev = 3
 
 // retriagePerPass is how many stale items one triage pass sorts again, besides the items with new content (which it
 // keeps waiting no longer than a couple of model calls). Rule-tiered items (RuleOf) get as many of their own.
@@ -362,13 +369,21 @@ func (b *inboxBook) ruleTier(it *InboxItem) string {
 	}
 	switch it.Kind {
 	case KindMention:
-		// An @all without an @me is an announcement: worth knowing, not waiting on me.
-		if it.Lark != nil && it.Lark.AtAll && !it.Lark.AtMe {
-			return TierFYI
+		// Only an unread @me (not only @all, and not merely a name mentioned somewhere in the body) is aimed at me.
+		if it.Lark != nil && it.Lark.AtMe {
+			return TierAction
 		}
+		return TierFYI
+	case KindDM:
 		return TierAction
-	case KindDM, KindDoc:
-		return TierAction
+	case KindDoc:
+		// mention: someone @ed me in the document. comment/reply/share and anything unlabeled may not be about me
+		// at all (the doc may not even involve me) — see docs/assistant/inbox.md "Docs: mentions in sheets, bases,
+		// and documents".
+		if it.Doc != nil && it.Doc.Notice == "mention" {
+			return TierAction
+		}
+		return TierFYI
 	case KindMoment: // an @ asks for me; a comment or a reply is mostly chatter
 		if it.Moment != nil && strings.HasPrefix(it.Moment.Notice, "atIn") {
 			return TierAction
@@ -443,6 +458,15 @@ func (b *inboxBook) promptItemIn(it *InboxItem, language string) prompts.InboxIt
 	if it.Connector != nil {
 		p.Source = it.Source
 		p.Described = b.kindWords(it.Source, it.Kind)
+	}
+	if it.Doc != nil {
+		p.DocNotice = it.Doc.Notice
+	}
+	if it.Lark != nil {
+		p.AtMe, p.AtAll = it.Lark.AtMe, it.Lark.AtAll
+	}
+	if it.Moment != nil {
+		p.MomentNotice = it.Moment.Notice
 	}
 	return p
 }
