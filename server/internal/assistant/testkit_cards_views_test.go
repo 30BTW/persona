@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -245,13 +244,11 @@ type memViewError struct {
 
 type memInlineViewStore struct {
 	*memStore
-	vmu                  sync.Mutex
-	blocks               map[string]map[string]db.AssistantViewBlockRow
-	viewErrs             map[[3]string]*memViewError
-	passMarks            map[[2]string]time.Time
-	failRegisterKey      string
-	registrationAttempts []string
-	errorWrites          int
+	vmu         sync.Mutex
+	blocks      map[string]map[string]db.AssistantViewBlockRow
+	viewErrs    map[[3]string]*memViewError
+	passMarks   map[[2]string]time.Time
+	errorWrites int
 }
 
 var (
@@ -262,11 +259,6 @@ var (
 func (m *memInlineViewStore) RegisterAssistantViewBlock(_ context.Context, row db.AssistantViewBlockRow) (bool, error) {
 	m.vmu.Lock()
 	defer m.vmu.Unlock()
-	m.registrationAttempts = append(m.registrationAttempts, row.Key)
-	if m.failRegisterKey != "" && row.Key == m.failRegisterKey {
-		m.failRegisterKey = ""
-		return false, errors.New("transient block store failure")
-	}
 	conv := m.blocks[row.Conversation]
 	if conv == nil {
 		conv = map[string]db.AssistantViewBlockRow{}

@@ -48,13 +48,6 @@ func (c *Component) PageRefreshOf(id string) (state string, startAt time.Time, w
 // PagesPreempted counts the tap deliveries that would have interrupted a turn (pages_actions.go: it must stay 0).
 func (c *Component) PagesPreempted() int64 { return c.pages.preempted.Load() }
 
-// ViewMemoConversations counts the conversations whose cards the feed snapshot's memo holds (views.go).
-func (c *Component) ViewMemoConversations() int {
-	c.viewMemo.mu.Lock()
-	defer c.viewMemo.mu.Unlock()
-	return len(c.viewMemo.index)
-}
-
 // ViewActionWaits are the card actions' retry waits (view_actions.go): the tick, which the root's wake-up test
 // lengthens so only a wake-up retries, and the give-up age, which its expiry tests date their actions past.
 func ViewActionWaits() (tick, giveUp *time.Duration) { return &viewActionTick, &viewActionGiveUp }
