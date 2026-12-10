@@ -235,6 +235,21 @@ struct ExtensionDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { scroller in
+            content(scroller)
+        }
+    }
+
+    /// The "Still needs" line's target: a secret's sheet, or a settings field the form scrolls to and focuses
+    /// (`ExtensionFieldRow` takes the keyboard when `askedField` names it).
+    private func openSetup(_ target: ExtensionSetupTarget) {
+        switch target {
+        case .secret(let secret): editingSecret = EditingSecret(secret: secret, title: ExtensionText.secretSheetTitle(secret))
+        case .field(let name): page.askedField = ExtensionModel.fieldPath([name])
+        }
+    }
+
+    @ViewBuilder private func content(_ scroller: ScrollViewProxy) -> some View {
         let connectorKey = connectorSectionsKey
         SettingsForm {
             header
@@ -341,6 +356,12 @@ struct ExtensionDetailView: View {
             await declarations.refreshWhileActive(api: AppModel.shared.api?.manager(page.manager))
         }
         .refreshable { await page.load() }
+        // What a voice extension says it lacks, for the "Still needs" line, again whenever what it needs changes.
+        .task(id: page.detail?.plugin.needsSetup) { await page.loadSetup() }
+        .onChange(of: page.askedField) { _, field in
+            guard let field else { return }
+            withAnimation { scroller.scrollTo(ExtensionFieldRow.scrollID(field), anchor: .center) }
+        }
         // What the page read is the hub's latest word on the sign-in too; an install that ended waiting for a sign-in
         // opens it here (`next: "auth"`).
         .onChange(of: page.detail?.plugin.auth, initial: true) { _, a in
@@ -389,9 +410,10 @@ struct ExtensionDetailView: View {
             }
             if let needs = page.detail?.plugin.needsSetup, !needs.isEmpty {
                 let line = Text(String(localized: "Still needs: \(ExtensionText.list(needs))")).font(Theme.Font.label).foregroundStyle(Theme.caution)
-                if let d = page.detail, !d.readOnly, let target = ExtensionText.setupSecret(needs: needs, secrets: d.secrets) {
-                    // What is missing is a secret to set here: the line opens it (#8853).
-                    Button { editingSecret = EditingSecret(secret: target, title: ExtensionText.secretSheetTitle(target)) } label: {
+                if let d = page.detail, let target = ExtensionText.setupTarget(d, setup: page.setupCodes) {
+                    // What is missing can be set here: the line opens its secret's sheet (#8853), or takes the form to
+                    // its field (#28972).
+                    Button { openSetup(target) } label: {
                         HStack(spacing: Theme.Space.xs) {
                             line
                             ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.captionStrong).foregroundStyle(Theme.caution)
@@ -557,6 +579,7 @@ struct ExtensionDetailView: View {
                     ForEach(plain) { f in
                         ExtensionFieldRow(field: f, path: [f.name], page: page, templates: declarations.templates, numberFocus: $focusedNumber,
                                           scopeFields: d.form)
+                            .id(ExtensionFieldRow.scrollID(ExtensionModel.fieldPath([f.name])))
                     }
                 } header: {
                     SettingsHeading(String(localized: "Settings"))
@@ -748,6 +771,11 @@ struct ExtensionFieldRow: View {
     var scopeFields: [ExtensionField] = []
     /// A switch with x-confirm waiting on its alert before it is turned on.
     @State private var asking = false
+    /// Its text field, focused when the header's "Still needs" line asks for this field (`ExtensionModel.askedField`).
+    @FocusState private var textFocused: Bool
+
+    /// The row's id in the page's list, which the "Still needs" line scrolls to.
+    static func scrollID(_ fieldKey: String) -> String { "plugin-field-row-" + fieldKey }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -768,6 +796,14 @@ struct ExtensionFieldRow: View {
         // On the whole row, except for a list of machines: there it would replace its machines' own (their setup links,
         // #2446), so the list puts it on its title and switches itself.
         .modifier(ExtensionFieldIdentifier(id: field.items?.format == "machine" ? nil : identifier))
+        // Asked for by the "Still needs" line (#28972): its field takes the keyboard once the row is drawn.
+        .onChange(of: page.askedField == fieldKey, initial: true) { _, asked in
+            guard asked else { return }
+            page.askedField = nil
+            Task { @MainActor in
+                if field.type == "integer" || field.type == "number" { numberFocus.wrappedValue = fieldKey } else { textFocused = true }
+            }
+        }
     }
 
     private var fieldKey: String { ExtensionModel.fieldPath(path) }
@@ -839,6 +875,7 @@ struct ExtensionFieldRow: View {
             } else {
                 labeled {
                     TextField(placeholder, text: page.textBinding(field, at: path, scopeFields: scopeFields))
+                        .focused($textFocused)
                         .keyboardType(field.format == "uri" ? .URL : field.format == "email" ? .emailAddress : .default)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
