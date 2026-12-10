@@ -497,6 +497,127 @@ struct IntegrationsAdapterTests {
         }
     }
 
+    @Test func needsSetupIsNeutralForAttentionAndStaysFoldedWhenAdvanced() {
+        let manager = CapabilityManagerID("assistant")
+        let optionalUnconfigured = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .extension, id: CapabilityResourceID("optional-ext")),
+            name: "Optional Extension",
+            origin: .installedExtension,
+            categories: [IntegrationCategoryID("tools")],
+            tier: .featured,
+            availability: CapabilityAvailability(state: .needsSetup)
+        )
+        let advancedNeedsSetup = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .builtinModule, id: CapabilityResourceID("execution-pools")),
+            name: "Execution Pools",
+            origin: .builtinModule,
+            categories: [IntegrationCategoryID("models_engines")],
+            tier: .advanced,
+            availability: CapabilityAvailability(state: .needsSetup)
+        )
+        let advancedDisabled = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .builtinModule, id: CapabilityResourceID("cache-monitor")),
+            name: "Cache Diagnostics",
+            origin: .builtinModule,
+            categories: [IntegrationCategoryID("diagnostics")],
+            tier: .advanced,
+            availability: CapabilityAvailability(state: .disabled)
+        )
+        let advancedNotCompiled = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .builtinModule, id: CapabilityResourceID("engines-extra")),
+            name: "Extra Terminal Engines",
+            origin: .builtinModule,
+            categories: [IntegrationCategoryID("models_engines")],
+            tier: .advanced,
+            availability: CapabilityAvailability(state: .moduleOff),
+            moduleLifecycle: CapabilityModuleLifecycle(
+                moduleId: CapabilityModuleID("engines-extra"),
+                enabled: false,
+                loaded: false,
+                compiled: false,
+                restartRequired: true,
+                hotReload: false
+            )
+        )
+        let pendingRestartAdvanced = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .builtinModule, id: CapabilityResourceID("office")),
+            name: "Office Documents",
+            origin: .builtinModule,
+            categories: [IntegrationCategoryID("data")],
+            tier: .advanced,
+            availability: CapabilityAvailability(state: .moduleOff),
+            moduleLifecycle: CapabilityModuleLifecycle(
+                moduleId: CapabilityModuleID("office"),
+                enabled: true,
+                loaded: false,
+                compiled: true,
+                restartRequired: true,
+                hotReload: false
+            )
+        )
+        let brokenRuntime = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .connector, id: CapabilityResourceID("mail-broken")),
+            name: "Broken Mail",
+            origin: .standaloneConnector,
+            categories: [IntegrationCategoryID("channels")],
+            tier: .featured,
+            availability: CapabilityAvailability(state: .unavailable, reason: .runtimeError)
+        )
+        let needsSetupWithConflict = CapabilityCatalogItem(
+            ref: CapabilityRef(manager: manager, kind: .service, id: CapabilityResourceID("conflicted")),
+            name: "Conflicted Service",
+            origin: .builtinService,
+            categories: [IntegrationCategoryID("channels")],
+            tier: .advanced,
+            availability: CapabilityAvailability(state: .needsSetup),
+            relationshipIssue: .ownerConflict
+        )
+
+        #expect(IntegrationsPresentation.alertTone(for: optionalUnconfigured) == nil)
+        #expect(IntegrationsPresentation.alertTone(for: advancedNeedsSetup) == nil)
+        #expect(IntegrationsPresentation.alertTone(for: advancedDisabled) == nil)
+        #expect(IntegrationsPresentation.alertTone(for: advancedNotCompiled) == nil)
+        #expect(IntegrationsPresentation.alertTone(for: pendingRestartAdvanced) == .caution)
+        #expect(IntegrationsPresentation.alertTone(for: brokenRuntime) == .danger)
+        #expect(IntegrationsPresentation.alertTone(for: needsSetupWithConflict) == .caution)
+
+        let neutralCatalog = CapabilityCatalog(
+            categories: [],
+            items: [optionalUnconfigured, advancedNeedsSetup, advancedDisabled, advancedNotCompiled],
+            total: 4
+        )
+        let neutralCounts = IntegrationsPresentation.capabilitySourceCounts(in: neutralCatalog.items)
+        #expect(neutralCounts.attention == 0)
+        #expect(neutralCounts.hasDangerAttention == false)
+
+        let neutralAttention = IntegrationsPresentation.filteredCapabilities(
+            from: neutralCatalog, source: .attention, category: nil, query: ""
+        )
+        #expect(neutralAttention.primary.isEmpty)
+        #expect(neutralAttention.advancedBuiltins.isEmpty)
+
+        let defaultAll = IntegrationsPresentation.filteredCapabilities(
+            from: neutralCatalog, source: .all, category: nil, query: ""
+        )
+        #expect(defaultAll.primary.map(\.ref.id.rawValue) == ["optional-ext"])
+        #expect(defaultAll.advancedBuiltins.map(\.ref.id.rawValue) == ["execution-pools", "cache-monitor", "engines-extra"])
+
+        let mixedCatalog = CapabilityCatalog(
+            categories: [],
+            items: [optionalUnconfigured, advancedNeedsSetup, pendingRestartAdvanced, brokenRuntime, needsSetupWithConflict],
+            total: 5
+        )
+        let mixedCounts = IntegrationsPresentation.capabilitySourceCounts(in: mixedCatalog.items)
+        #expect(mixedCounts.attention == 3)
+        #expect(mixedCounts.hasDangerAttention == true)
+
+        let mixedDefaultAll = IntegrationsPresentation.filteredCapabilities(
+            from: mixedCatalog, source: .all, category: nil, query: ""
+        )
+        #expect(mixedDefaultAll.primary.map(\.ref.id.rawValue) == ["optional-ext", "office", "mail-broken", "conflicted"])
+        #expect(mixedDefaultAll.advancedBuiltins.map(\.ref.id.rawValue) == ["execution-pools"])
+    }
+
     @Test func hostNegotiatesCapabilitiesWithLangAndIsolatesOlderManagerFallback() async throws {
         actor NegotiatingHub {
             var requests: [(method: String, path: String, lang: String?, manager: String?)] = []

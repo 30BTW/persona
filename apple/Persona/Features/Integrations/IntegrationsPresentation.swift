@@ -205,9 +205,14 @@ nonisolated enum IntegrationsPresentation {
 
     /// Highest alert tone for a capability item; unconfigured (`needs_setup`) and off (`module_off` / `disabled`) items are neutral.
     static func alertTone(for item: CapabilityCatalogItem) -> IntegrationStatusTone? {
-        let status = status(for: item.availability, ref: item.ref, moduleLifecycle: item.moduleLifecycle)
-        if status.tone == .danger { return .danger }
-        if status.tone == .caution || item.relationshipIssue != nil { return .caution }
+        let state = item.availability.state
+        let isNeutralState = state == .needsSetup || state == .disabled || state == .moduleOff
+        if !isNeutralState {
+            let status = status(for: item.availability, ref: item.ref, moduleLifecycle: item.moduleLifecycle)
+            if status.tone == .danger { return .danger }
+            if status.tone == .caution { return .caution }
+        }
+        if item.relationshipIssue != nil { return .caution }
         if item.moduleLifecycle?.compiled == true && item.moduleLifecycle?.restartRequired == true {
             return .caution
         }
