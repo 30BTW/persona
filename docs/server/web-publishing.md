@@ -212,6 +212,7 @@ The `guest-append` scope (#27556) is for pages that take input from the people t
 - **Caps**, enforced on the center hub: an entry's compacted JSON at most 4 KiB, a request body at most 16 KiB, 10 appends per minute with a burst of 5 per client address (IPv6 per /64) per page on top of the anonymous limits, and at most 1000 entries and 1 MiB per page. Guest entries have their own caps apart from the owner's page quota, and also count toward the owner's and the hub's totals. Through an entry hub, the center charges the client's address, which the entry hub forwards.
 - **Opaque.** The hub stores entries as JSON and never renders them; every `__state` answer is JSON with `nosniff` and a `default-src 'none'` CSP. Pages must render entries as text, never as HTML.
 - **Previews** take entries into their temporary data without the switch, so the owner can try a page's input before publishing it; they never reach the page.
+- **The owner's view** (#28512). The web app's page data dialog has a Visitors tab while the page takes entries or holds any: each entry's value as plain text (never HTML), who added it (`by`) and when, with prefix search, delete and clear (scope `guest-append`). The dialog's page usage and its breakdown count the entries, and its export (scope `all`) and read-only lock cover them. The iPhone app's page data sheet does not list them yet.
 
 A page uses it like this:
 

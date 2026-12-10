@@ -10,9 +10,11 @@ export type ArtifactExpiryChoice = ArtifactExpiryDays | null;
 export type ArtifactStatus = "active" | "revoked";
 export type ArtifactDraftStatus = "pending" | "published" | "declined" | "withdrawn" | "expired";
 export type ArtifactSourceKind = "owner_upload" | "assistant_tool" | "agent_session";
-export type ArtifactStateScope = "mine" | "public-read";
+export type ArtifactStateScope = "mine" | "public-read" | "guest-append";
+export const ARTIFACT_STATE_SCOPES: readonly ArtifactStateScope[] = ["mine", "public-read", "guest-append"];
 export type ArtifactStateExportScope = "all" | ArtifactStateScope;
-export type ArtifactStateWriter = "owner_page" | "owner_app" | "assistant";
+export type ArtifactStateWriter = "owner_page" | "owner_app" | "assistant" | "guest";
+export type ArtifactGuestEntryAuthor = "guest" | "owner";
 
 export interface ArtifactWarning {
   kind: "secret_suspected" | "absolute_asset_path" | string;
@@ -99,6 +101,8 @@ export interface ArtifactDTO {
   state_bytes?: number;
   state_key_count?: number;
   owner_state_locked?: boolean;
+  /** Whether anyone with the link may add entries to the page's guest-append scope (#27556). */
+  guest_append_enabled?: boolean;
 }
 
 export interface ArtifactOwnerSessionResponse {
@@ -115,6 +119,8 @@ export interface ArtifactStateItemDTO {
   bytes: number;
   updated_at: string;
   updated_by?: ArtifactStateWriter | string;
+  /** Who added a guest-append entry: a visitor, or the owner's own page. The hub sets it; a page cannot forge it. */
+  by?: ArtifactGuestEntryAuthor | string;
 }
 
 export interface ArtifactStateUsageDTO {
@@ -122,6 +128,9 @@ export interface ArtifactStateUsageDTO {
   mine_keys: number;
   public_read_bytes: number;
   public_read_keys: number;
+  /** Absent from hubs that predate guest entries (#27556); read as 0. */
+  guest_append_bytes?: number;
+  guest_append_keys?: number;
 }
 
 export interface ArtifactStateLimitsDTO {
@@ -138,6 +147,32 @@ export interface ArtifactStateListResponse {
   owner_bytes: number;
   limits: ArtifactStateLimitsDTO;
   locked: boolean;
+}
+
+/** A page's stored data in one scope, or across every scope. */
+export interface ArtifactStateScopeUsage {
+  bytes: number;
+  keys: number;
+}
+
+/** What a page stores in one scope. */
+export function artifactStateScopeUsage(usage: ArtifactStateUsageDTO, scope: ArtifactStateScope): ArtifactStateScopeUsage {
+  switch (scope) {
+    case "mine":
+      return { bytes: usage.mine_bytes, keys: usage.mine_keys };
+    case "public-read":
+      return { bytes: usage.public_read_bytes, keys: usage.public_read_keys };
+    case "guest-append":
+      return { bytes: usage.guest_append_bytes ?? 0, keys: usage.guest_append_keys ?? 0 };
+  }
+}
+
+/** What a page stores across every scope, visitors' entries included (the hub's `state_bytes` / `state_key_count`). */
+export function artifactStatePageUsage(usage: ArtifactStateUsageDTO): ArtifactStateScopeUsage {
+  return ARTIFACT_STATE_SCOPES.reduce<ArtifactStateScopeUsage>((sum, scope) => {
+    const part = artifactStateScopeUsage(usage, scope);
+    return { bytes: sum.bytes + part.bytes, keys: sum.keys + part.keys };
+  }, { bytes: 0, keys: 0 });
 }
 
 export interface ArtifactDraftDTO {
@@ -177,45 +212,6 @@ export interface ArtifactDraftDTO {
   state_bytes?: number;
   state_key_count?: number;
   owner_state_locked?: boolean;
-}
-
-export interface ArtifactOwnerSessionResponse {
-  public_url: string;
-  claim_url: string;
-  claim_expires_at: string;
-}
-
-export interface ArtifactStateItemDTO {
-  key: string;
-  scope: ArtifactStateScope;
-  value?: unknown;
-  rev: number;
-  bytes: number;
-  updated_at: string;
-  updated_by?: ArtifactStateWriter | string;
-}
-
-export interface ArtifactStateUsageDTO {
-  mine_bytes: number;
-  mine_keys: number;
-  public_read_bytes: number;
-  public_read_keys: number;
-}
-
-export interface ArtifactStateLimitsDTO {
-  max_value_bytes: number;
-  max_page_bytes: number;
-  max_page_keys: number;
-  max_owner_bytes: number;
-}
-
-export interface ArtifactStateListResponse {
-  items: ArtifactStateItemDTO[];
-  next_cursor: string | null;
-  usage: ArtifactStateUsageDTO;
-  owner_bytes: number;
-  limits: ArtifactStateLimitsDTO;
-  locked: boolean;
 }
 
 export interface ArtifactVersionDTO {

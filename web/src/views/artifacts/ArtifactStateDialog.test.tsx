@@ -275,4 +275,255 @@ describe("ArtifactStateDialog", () => {
     expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/artifacts/art_data_1/state")).toBe(true);
     expect(onUsageChanged).toHaveBeenCalledWith("art_data_1", 0, 0, true);
   });
+
+  it("shows visitors' entries in their own tab as text, counts them in this page's usage, deletes, clears and exports them", async () => {
+    const calls: { method: string; path: string; search: string }[] = [];
+    let mineItems: { key: string; scope: string; rev: number; bytes: number; updated_at: string; updated_by: string }[] = [];
+    let guestItems = [
+      {
+        key: "thread-1/1765360800000-0123456789ab",
+        scope: "guest-append",
+        rev: 1,
+        bytes: 233,
+        updated_at: "2026-12-10T09:00:00Z",
+        updated_by: "guest",
+        by: "guest",
+        value: { name: "Ann", text: "<img src=x onerror=alert(1)><b>Count me in</b>" },
+      },
+      {
+        key: "thread-1/1765364400000-ba9876543210",
+        scope: "guest-append",
+        rev: 1,
+        bytes: 188,
+        updated_at: "2026-12-10T10:00:00Z",
+        updated_by: "owner_page",
+        by: "owner",
+        value: "Thanks, see you there",
+      },
+    ];
+    const usage = () => ({
+      mine_bytes: mineItems.reduce((sum, x) => sum + x.bytes, 0),
+      mine_keys: mineItems.length,
+      public_read_bytes: 0,
+      public_read_keys: 0,
+      guest_append_bytes: guestItems.reduce((sum, x) => sum + x.bytes, 0),
+      guest_append_keys: guestItems.length,
+    });
+
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:mock-export"), revokeObjectURL: vi.fn() }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ method, path: url.pathname, search: url.search });
+      if (url.pathname === "/api/v1/artifacts/art_data_1/state" && method === "GET") {
+        const sc = url.searchParams.get("scope") || "mine";
+        const prefix = url.searchParams.get("prefix") || "";
+        const withValues = url.searchParams.get("include_values") === "1";
+        const source = sc === "guest-append" ? guestItems : sc === "mine" ? mineItems : [];
+        const items = source
+          .filter((it) => it.key.startsWith(prefix))
+          .map((it) => {
+            if (withValues || !("value" in it)) return it;
+            const { value: _value, ...rest } = it;
+            return rest;
+          });
+        return jsonResponse({
+          items,
+          next_cursor: null,
+          usage: usage(),
+          owner_bytes: usage().mine_bytes + usage().guest_append_bytes,
+          limits: { max_value_bytes: 262_144, max_page_bytes: 10_485_760, max_page_keys: 5000, max_owner_bytes: 104_857_600 },
+          locked: false,
+        });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_data_1/state/item" && method === "DELETE") {
+        const key = url.searchParams.get("key");
+        if (url.searchParams.get("scope") === "guest-append") guestItems = guestItems.filter((it) => it.key !== key);
+        return jsonResponse({ deleted: true });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_data_1/state" && method === "DELETE") {
+        const sc = url.searchParams.get("scope");
+        if (sc === "guest-append" || sc === "all") guestItems = [];
+        if (sc === "mine" || sc === "all") mineItems = [];
+        return jsonResponse({ deleted: 1 });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_data_1/state/export" && method === "GET") {
+        return jsonResponse({ format: "persona.artifact.state.v1", scopes: {} }, 200, {
+          "Content-Disposition": 'attachment; filename="page-data-art_data_1.json"',
+        });
+      }
+      return jsonResponse({});
+    }));
+
+    const onUsageChanged = vi.fn();
+    act(() =>
+      root.render(
+        <ArtifactStateDialog
+          artifact={{ ...SAMPLE_ARTIFACT, guest_append_enabled: true }}
+          onClose={vi.fn()}
+          onArtifactUpdated={vi.fn()}
+          onUsageChanged={onUsageChanged}
+        />,
+      ),
+    );
+    await flush();
+
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    // This page's usage counts the visitors' 2 entries (421 B), and the breakdown has a Visitors part.
+    expect(onUsageChanged).toHaveBeenLastCalledWith("art_data_1", 421, 2, false);
+    expect(dialog.textContent).toContain(t("artifacts.state_quota_keys", { used: 2, max: 5000 }));
+    expect(dialog.textContent).toContain(t("artifacts.state_quota_breakdown_guest", { mine: "0 B", pub: "0 B", guest: "421 B" }));
+    expect(dialog.textContent).toContain("421 B / 10.0 MB");
+
+    const guestTab = dialog.querySelector<HTMLButtonElement>('[data-state-scope="guest-append"]')!;
+    expect(guestTab).not.toBeNull();
+    expect(guestTab.textContent).toContain(t("artifacts.state_scope_guest"));
+    expect(guestTab.textContent).toContain("(2)");
+    act(() => guestTab.click());
+    await flush();
+
+    // The list asks for the values and shows them as text, with who added each entry.
+    expect(calls.some((c) => c.method === "GET" && c.search.includes("scope=guest-append") && c.search.includes("include_values=1"))).toBe(true);
+    expect(dialog.textContent).toContain(t("artifacts.state_scope_guest_hint"));
+    const texts = [...dialog.querySelectorAll("[data-guest-entry-text]")].map((el) => el.textContent);
+    expect(texts).toEqual([
+      "name: Ann · text: <img src=x onerror=alert(1)><b>Count me in</b>",
+      "Thanks, see you there",
+    ]);
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(dialog.querySelector("[data-guest-entry-text] b")).toBeNull();
+    const writers = [...dialog.querySelectorAll("[data-state-writer]")].map((el) => el.textContent);
+    expect(writers).toEqual([t("artifacts.state_author_visitor"), t("artifacts.state_author_owner")]);
+
+    // Selecting an entry shows its whole value without another request.
+    const itemReads = () => calls.filter((c) => c.path.endsWith("/state/item") && c.method === "GET").length;
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-state-key="thread-1/1765360800000-0123456789ab"]')!.click());
+    await flush();
+    expect(itemReads()).toBe(0);
+    expect(dialog.querySelector("[data-state-json-viewer]")?.textContent).toContain('"name": "Ann"');
+    expect(dialog.textContent).toContain(t("artifacts.state_added_by", { who: t("artifacts.state_author_visitor") }));
+
+    // Prefix search works on visitors' entries.
+    const searchInput = dialog.querySelector<HTMLInputElement>("input")!;
+    vi.useFakeTimers();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(searchInput, "thread-1/");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    vi.useRealTimers();
+    await flush();
+    expect(calls.some((c) => c.method === "GET" && c.search.includes("scope=guest-append") && c.search.includes("prefix=thread-1%2F"))).toBe(true);
+
+    // Export covers every scope, visitors' entries included, though Mine and Public are empty.
+    const exportBtn = dialog.querySelector<HTMLButtonElement>('[data-action="export-state"]')!;
+    expect(exportBtn.disabled).toBe(false);
+    act(() => exportBtn.click());
+    await flush();
+    expect(calls.some((c) => c.path === "/api/v1/artifacts/art_data_1/state/export" && c.search === "?scope=all")).toBe(true);
+
+    // Delete one entry with the inline confirmation.
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="delete-state-item"][data-state-key="thread-1/1765364400000-ba9876543210"]')!.click());
+    await flush();
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="confirm-delete-state-item"][data-state-key="thread-1/1765364400000-ba9876543210"]')!.click());
+    await flush();
+    const del = calls.find((c) => c.method === "DELETE" && c.path === "/api/v1/artifacts/art_data_1/state/item");
+    expect(del?.search).toContain("scope=guest-append");
+    expect(del?.search).toContain("key=thread-1%2F1765364400000-ba9876543210");
+    expect(onUsageChanged).toHaveBeenLastCalledWith("art_data_1", 233, 1, false);
+
+    // Clear all visitors' entries through the same confirmation the other scopes use.
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="clear-state"]')!.click());
+    await flush();
+    const confirm = dialog.querySelector("[data-clear-confirm]")!;
+    expect(confirm.textContent).toContain(t("artifacts.state_clear_confirm_body", { count: 1, size: "233 B" }));
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="confirm-clear-state"]')!.click());
+    await flush();
+    expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/artifacts/art_data_1/state" && c.search === "?scope=guest-append")).toBe(true);
+    expect(onUsageChanged).toHaveBeenLastCalledWith("art_data_1", 0, 0, false);
+    // The tab stays while the page takes entries.
+    expect(dialog.querySelector('[data-state-scope="guest-append"]')).not.toBeNull();
+  });
+
+  it("offers Visitors only or everything when clearing visitors' entries on a page that also holds other data", async () => {
+    const calls: { method: string; search: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ method, search: url.search });
+      if (method === "GET") {
+        return jsonResponse({
+          items: url.searchParams.get("scope") === "guest-append"
+            ? [{ key: "e/1", scope: "guest-append", rev: 1, bytes: 40, updated_at: "2026-12-10T09:00:00Z", updated_by: "guest", by: "guest", value: { votes: ["a", "b"] } }]
+            : [],
+          next_cursor: null,
+          usage: { mine_bytes: 100, mine_keys: 3, public_read_bytes: 0, public_read_keys: 0, guest_append_bytes: 40, guest_append_keys: 1 },
+          owner_bytes: 140,
+          limits: { max_value_bytes: 262_144, max_page_bytes: 10_485_760, max_page_keys: 5000, max_owner_bytes: 104_857_600 },
+          locked: false,
+        });
+      }
+      return jsonResponse({ deleted: 1 });
+    }));
+    act(() =>
+      root.render(
+        <ArtifactStateDialog artifact={SAMPLE_ARTIFACT} onClose={vi.fn()} onArtifactUpdated={vi.fn()} onUsageChanged={vi.fn()} />,
+      ),
+    );
+    await flush();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-state-scope="guest-append"]')!.click());
+    await flush();
+    // A value that is not a flat object reads as compact JSON text.
+    expect(dialog.querySelector("[data-guest-entry-text]")?.textContent).toBe('{"votes":["a","b"]}');
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="clear-state"]')!.click());
+    await flush();
+    const options = [...dialog.querySelectorAll("[data-clear-scope]")].map((el) => el.textContent);
+    expect(options).toEqual([t("artifacts.state_clear_option_guest", { count: 1 }), t("artifacts.state_clear_option_all", { count: 4 })]);
+    act(() => dialog.querySelector<HTMLButtonElement>('[data-action="confirm-clear-state"]')!.click());
+    await flush();
+    expect(calls.some((c) => c.method === "DELETE" && c.search === "?scope=guest-append")).toBe(true);
+  });
+
+  it("shows the Visitors tab for a page that stopped taking entries but still holds some, and hides it on a page with none", async () => {
+    let guestKeys = 1;
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      jsonResponse({
+        items: [],
+        next_cursor: null,
+        usage: { mine_bytes: 0, mine_keys: 0, public_read_bytes: 96, public_read_keys: 1, guest_append_bytes: guestKeys * 50, guest_append_keys: guestKeys },
+        owner_bytes: 96 + guestKeys * 50,
+        limits: { max_value_bytes: 262_144, max_page_bytes: 10_485_760, max_page_keys: 5000, max_owner_bytes: 104_857_600 },
+        locked: false,
+      })));
+    act(() =>
+      root.render(
+        <ArtifactStateDialog artifact={SAMPLE_ARTIFACT} onClose={vi.fn()} onArtifactUpdated={vi.fn()} onUsageChanged={vi.fn()} />,
+      ),
+    );
+    await flush();
+    let dialog = document.body.querySelector('[role="dialog"]')!;
+    const guestTab = dialog.querySelector<HTMLButtonElement>('[data-state-scope="guest-append"]')!;
+    expect(guestTab).not.toBeNull();
+    act(() => guestTab.click());
+    await flush();
+    expect(dialog.textContent).toContain(t("artifacts.state_scope_guest_closed_hint"));
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    guestKeys = 0;
+    act(() =>
+      root.render(
+        <ArtifactStateDialog artifact={SAMPLE_ARTIFACT} onClose={vi.fn()} onArtifactUpdated={vi.fn()} onUsageChanged={vi.fn()} />,
+      ),
+    );
+    await flush();
+    dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('[data-state-scope="guest-append"]')).toBeNull();
+    expect(dialog.querySelectorAll("[data-state-scope]").length).toBe(2);
+    // Without visitors' entries the breakdown keeps its two parts.
+    expect(dialog.textContent).toContain(t("artifacts.state_quota_breakdown", { mine: "0 B", pub: "96 B" }));
+  });
 });
