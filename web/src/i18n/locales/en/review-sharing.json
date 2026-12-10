@@ -53,7 +53,7 @@
   "error": "Request failed. Check connection and try again.",
   "manage_invites": "Manage invites & comments",
   "invites_heading": "Named reviewer invites ({count})",
-  "invites_help": "Create traceable links per reviewer. Hub only stores token hashes, so paste your base review link below to assemble full 1-click invite URLs for older snapshots.",
+  "invites_help": "Create traceable links per reviewer. The Persona server only stores token hashes, so paste your base review link below to assemble full 1-click invite URLs for older snapshots.",
   "invite_base_url_label": "Base review link (optional)",
   "invite_base_url_placeholder": "Paste /r/... or https://.../r/...",
   "invite_reviewer_label": "Reviewer label",

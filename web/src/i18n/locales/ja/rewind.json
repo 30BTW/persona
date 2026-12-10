@@ -3,7 +3,7 @@
   "conversation": "会話のみ",
   "code_and_conversation": "コードと会話",
   "confirm_code": "コードの巻き戻しを確定",
-  "hub_unsupported": "このハブはまだ巻き戻しに対応していません。更新してください。",
+  "hub_unsupported": "この Persona サーバーはまだ巻き戻しに対応していません。更新してください。",
   "needs_full_device": "巻き戻しにはフルアクセスのデバイスが必要です。",
   "done_conversation": "会話を巻き戻しました",
   "done_code_and_conversation": "コードと会話を巻き戻しました",

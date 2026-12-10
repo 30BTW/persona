@@ -1,5 +1,5 @@
 {
-  "hub_unreachable": "Can't reach the hub",
+  "hub_unreachable": "Can't reach the Persona server",
   "load_failed": "The terminal didn't load. Refresh the page and try again.",
   "not_running_in": "The session isn't running in {engine}",
   "watch_only_computer": "This computer only allows watching, not control",

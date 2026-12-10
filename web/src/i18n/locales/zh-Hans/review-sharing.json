@@ -53,7 +53,7 @@
   "error": "操作失败，请检查网络后重试。",
   "manage_invites": "管理专属邀请与批注",
   "invites_heading": "命名评审人邀请链接（{count}）",
-  "invites_help": "可为每位评审人创建可追踪的专属邀请。Hub 仅保存令牌哈希，若管理历史快照，可在下方粘贴原链接以自动拼接完整邀请 URL。",
+  "invites_help": "可为每位评审人创建可追踪的专属邀请。Persona 服务器仅保存令牌哈希，若管理历史快照，可在下方粘贴原链接以自动拼接完整邀请 URL。",
   "invite_base_url_label": "原评审链接（可选，用于拼接完整 URL）",
   "invite_base_url_placeholder": "粘贴 /r/... 或 https://.../r/...",
   "invite_reviewer_label": "评审人名称 / 标签",

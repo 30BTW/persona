@@ -249,7 +249,7 @@ describe("TodoTimeline", () => {
     apiMock.mockResolvedValueOnce({ rounds: [round("actors", "background", [hub, lead, future as TodoTimelineEntry])] });
 
     await draw();
-    expect(section()?.textContent).toContain("Hub");
+    expect(section()?.textContent).toContain("Persona server");
     expect(section()?.textContent).toContain("Lead");
     expect(rows()).toHaveLength(2);
   });

@@ -17,6 +17,6 @@
   "why_not_stopped": "元のプロセスが終了しませんでした",
   "why_start_failed": "新しいプロセスが起動せず、セッションは元のモードのまま続いています",
   "why_stopped": "新しいプロセスが起動せず、セッションは停止しました",
-  "by_hub": "ハブ",
+  "by_hub": "Persona サーバー",
   "by_unknown": "デバイス"
 }

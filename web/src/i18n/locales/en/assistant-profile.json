@@ -13,7 +13,7 @@
   "next_up": "Next {day} {time}",
   "upcoming": "Up next",
   "avatar": "Appearance",
-  "avatar_footer": "Changing the avatar changes Persona's name, face, the site's logo and tab icon, and the moving state in conversations, on all your devices when the hub supports it. With the theme color set to follow the avatar, the site's colors change too.",
+  "avatar_footer": "Changing the avatar changes Persona's name, face, the site's logo and tab icon, and the moving state in conversations, on all your devices when the Persona server supports it. With the theme color set to follow the avatar, the site's colors change too.",
   "access": "Access",
   "edit_name": "Edit name",
   "name_dialog_title": "Change the assistant's name",

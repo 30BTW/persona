@@ -70,7 +70,7 @@
   "privacy_title": "隐私",
   "privacy_separate": "健康对话仅保存在这里，Persona 的其他对话无法查看或读取。",
   "privacy_memory": "健康记忆单独存放，不会同步至其他对话。你可以随时查看或删除。",
-  "privacy_where": "对话与记忆仅保存在 hub 所在的机器上，不会进入知识库。",
+  "privacy_where": "对话与记忆仅保存在运行 Persona 服务器的电脑上，不会进入知识库。",
   "privacy_doctor": "这里仅提供健康解读与参考建议，不能替代专业医生的诊断和治疗。",
   "report_upload": "上传体检报告",
   "report_uploading": "正在上传…",

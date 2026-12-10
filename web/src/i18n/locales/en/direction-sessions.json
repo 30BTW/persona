@@ -9,7 +9,7 @@
   "undo": "Undo",
   "undone": "Restored previous placement",
   "undo_failed": "Couldn't undo: {error}",
-  "not_available": "Not available on this hub",
+  "not_available": "Not available on this Persona server",
   "not_available_page": "This direction is no longer available.",
   "agent_fallback": "Agent",
   "added_here": "Added here",

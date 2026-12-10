@@ -41,10 +41,10 @@ describe("正文卡片", () => {
     const text = "结论\n" + fence(decision);
     const before = draw(text);
     expect(before).toContain('data-card-key="item-1/0"');
-    expect(before).toContain("待回复完成并经 hub 确认后即可回复");
+    expect(before).toContain("待回复完成并经 Persona 服务器确认后即可回复");
     applyBlock("c1", "item-1/0");
     const after = draw(text);
-    expect(after).not.toContain("待回复完成并经 hub 确认后即可回复");
+    expect(after).not.toContain("待回复完成并经 Persona 服务器确认后即可回复");
     expect(enabledButtons(after)).toBeGreaterThan(enabledButtons(before));
   });
 
@@ -57,18 +57,18 @@ describe("正文卡片", () => {
     applySnapshot("other-conversation", { view_blocks: [`${item}/0`] });
     const before = draw(text, { conversation, item });
     expect(before).toContain(`data-card-key="${item}/0"`);
-    expect(before).toContain("待回复完成并经 hub 确认后即可回复");
+    expect(before).toContain("待回复完成并经 Persona 服务器确认后即可回复");
 
     applySnapshot(conversation, { view_blocks: [previous, `${item}/0`] });
     const after = draw(text, { conversation, item });
-    expect(after).not.toContain("待回复完成并经 hub 确认后即可回复");
+    expect(after).not.toContain("待回复完成并经 Persona 服务器确认后即可回复");
     expect(enabledButtons(after)).toBeGreaterThan(enabledButtons(before));
   });
 
   it("a hub without assistant_views takes no answer", () => {
     Object.assign(getState(), { features: ["lark"] });
     applyBlock("c1", "item-1/0");
-    expect(draw(fence(decision))).toContain("当前 hub 暂不支持在卡片上直接回复");
+    expect(draw(fence(decision))).toContain("当前 Persona 服务器暂不支持在卡片上直接回复");
   });
 
   it("an agent's chat (no assistant conversation) draws the card, nothing answers", () => {

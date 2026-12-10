@@ -1,7 +1,7 @@
 {
   "sidebar": "Sidebar",
   "title": "Bots",
-  "subtitle": "Bot endpoints linked to your hub",
+  "subtitle": "Bot endpoints linked to your Persona server",
   "search_placeholder": "Search chats",
   "no_match": "No matching chats",
   "empty": "No bot chats yet",

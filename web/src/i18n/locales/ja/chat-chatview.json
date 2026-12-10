@@ -23,7 +23,7 @@
   "preparing": "準備中",
   "loading_chat": "チャットを読み込み中",
   "retry": "再試行",
-  "waiting_for_hub": "ハブの復帰を待っています",
+  "waiting_for_hub": "Persona サーバーの復帰を待っています",
   "view_only": "このセッションは閲覧のみです",
   "ask_placeholder": "今日は{name}に何をお願いしましょうか〜",
   "reply_placeholder": "{name}に返信…",

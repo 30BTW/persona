@@ -1,5 +1,5 @@
 {
-  "hub_unreachable": "ハブに接続できません",
+  "hub_unreachable": "Persona サーバーに接続できません",
   "load_failed": "ターミナルを読み込めませんでした。ページを再読み込みしてください",
   "not_running_in": "セッションは{engine}で実行されていません",
   "watch_only_computer": "このコンピューターは表示のみで、操作できません",

@@ -45,7 +45,7 @@
   "capture_source_feishu": "飞书",
   "capture_source_shortcut": "快捷指令",
   "attention_title": "专注模式",
-  "attention_intro": "专注模式是整个 hub 的设置。定时模式会自动结束；紧急来电始终会响铃。",
+  "attention_intro": "专注模式是整个 Persona 服务器的设置。定时模式会自动结束；紧急来电始终会响铃。",
   "attention_current": "当前模式",
   "attention_readonly": "当前客户端无权修改专注模式。",
   "mode_normal": "普通",

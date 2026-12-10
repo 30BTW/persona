@@ -22,7 +22,7 @@
   "hour_grid": "最近 7 天每小时的 token 用量，可使用方向键选择时段。",
   "hour_line": "{day} {hour} · {tokens} token",
   "count_note": "由输入、输出、缓存写入与缓存读取四项合计，与本页顶部「今日 Token」的统计一致。",
-  "failed": "无法连接 hub，恢复连接后页面将自动刷新。",
+  "failed": "无法连接 Persona 服务器，恢复连接后页面将自动刷新。",
   "by_project": "按项目",
   "days_3": "近 3 天",
   "days_7": "近 7 天",

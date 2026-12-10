@@ -45,7 +45,7 @@
   "capture_source_feishu": "Feishu",
   "capture_source_shortcut": "Shortcuts",
   "attention_title": "Focus mode",
-  "attention_intro": "Attention mode is a hub-wide setting. Timed modes end on their own; urgent calls always ring through.",
+  "attention_intro": "Attention mode is a setting for the whole Persona server. Timed modes end on their own; urgent calls always ring through.",
   "attention_current": "Current mode",
   "attention_readonly": "This client can't change the attention mode.",
   "mode_normal": "Normal",

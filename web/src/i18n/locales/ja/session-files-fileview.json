@@ -1,5 +1,5 @@
 {
-  "hub_too_old_preview": "ファイルが2MBを超えており、ハブのバージョンが古いためプレビューできません。ハブを更新してください",
+  "hub_too_old_preview": "ファイルが2MBを超えており、Persona サーバーのバージョンが古いためプレビューできません。Persona サーバーを更新してください",
   "sheet_parse_failed": "表を解析できませんでした",
   "more_failed": "続きを読み込めませんでした：{error}",
   "view_mode": "表示方法",
@@ -49,8 +49,8 @@
   "image_fallback": "ブラウザがこの形式に対応していないため、そのコンピューターで作成したプレビューを表示しています（長辺1024ピクセル）",
   "zoomed": "{scale}×に拡大",
   "view_large": "拡大表示",
-  "hub_too_old_media": "ハブのバージョンが古いため、大きなファイルを再生できません",
-  "hub_too_old_media_detail": "{size}・ハブを更新すると直接再生できます。先にダウンロードすることもできます。",
+  "hub_too_old_media": "Persona サーバーのバージョンが古いため、大きなファイルを再生できません",
+  "hub_too_old_media_detail": "{size}・Persona サーバーを更新すると直接再生できます。先にダウンロードすることもできます。",
   "empty_folder": "空のフォルダ",
   "folder_truncated": "最初の500項目のみ表示しています",
   "file_changed": "読み込み中にファイルが変更されました",

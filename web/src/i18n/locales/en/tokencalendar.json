@@ -22,7 +22,7 @@
   "hour_grid": "Tokens by the hour, the last 7 days. Arrow keys pick an hour.",
   "hour_line": "{day} {hour} · {tokens} tokens",
   "count_note": "Input, output, cache write and cache read added up: the same count as Today's tokens at the top of this page.",
-  "failed": "Can't reach the hub. This refreshes automatically once it's back.",
+  "failed": "Can't reach the Persona server. This refreshes automatically once it's back.",
   "by_project": "By project",
   "days_3": "3 days",
   "days_7": "7 days",

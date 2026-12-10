@@ -9,7 +9,7 @@
   "undo": "撤销",
   "undone": "已恢复原归属",
   "undo_failed": "撤销失败：{error}",
-  "not_available": "当前 Hub 暂不支持此操作",
+  "not_available": "当前 Persona 服务器暂不支持此操作",
   "not_available_page": "此方向已不可用。",
   "agent_fallback": "Agent",
   "added_here": "关联会话",

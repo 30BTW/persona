@@ -17,6 +17,6 @@
   "why_not_stopped": "Agent 未退出",
   "why_start_failed": "新进程启动失败，会话将继续以原模式运行",
   "why_stopped": "新进程启动失败，会话已停止",
-  "by_hub": "hub",
+  "by_hub": "Persona 服务器",
   "by_unknown": "某台设备"
 }

@@ -23,7 +23,7 @@
   "preparing": "Preparing",
   "loading_chat": "Loading chat",
   "retry": "Retry",
-  "waiting_for_hub": "Waiting for the hub to come back",
+  "waiting_for_hub": "Waiting for the Persona server to come back",
   "view_only": "This session is view-only",
   "ask_placeholder": "What can {name} do for you today?",
   "reply_placeholder": "Reply to {name}…",

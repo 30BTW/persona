@@ -1,5 +1,5 @@
 {
-  "hub_unreachable": "无法连接到 hub",
+  "hub_unreachable": "无法连接到 Persona 服务器",
   "load_failed": "终端加载失败，请刷新页面后重试。",
   "not_running_in": "此会话未在 {engine} 中运行",
   "watch_only_computer": "这台电脑仅支持查看，不支持接管。",

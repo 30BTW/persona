@@ -1,6 +1,6 @@
 {
   "title": "Rule for {name}",
-  "intro": "{what}. The hub applies it in code to what comes in from here, after the AI sorts it; a mute still wins.",
+  "intro": "{what}. The Persona server applies it in code to what comes in from here, after the AI sorts it; a mute still wins.",
   "tier": "Where it goes",
   "twin": "AI twin",
   "twin_note": "To use these rules, turn on AI twin for this assistant in Settings › Assistant preferences.",

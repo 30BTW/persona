@@ -54,7 +54,7 @@
   "details_copy_failed": "复制失败",
   "loading": "正在加载记录…",
   "load_failed": "加载历史记录失败：{error}",
-  "fallback_notice": "当前连接到较旧版本的 Hub：正在展示定时任务运行记录、活跃请求与待办决策。",
+  "fallback_notice": "当前连接到较旧版本的 Persona 服务器：正在展示定时任务运行记录、活跃请求与待办决策。",
   "empty_all_title": "还没有记录",
   "empty_all_body": "Persona 的提醒、定时任务的结果，以及你答过的请求，都会出现在这里。",
   "empty_filtered": "没有符合筛选条件的记录",

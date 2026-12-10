@@ -3,7 +3,7 @@
   "conversation": "Conversation only",
   "code_and_conversation": "Code and conversation",
   "confirm_code": "Confirm code rewind",
-  "hub_unsupported": "This hub can't rewind yet. Update it first.",
+  "hub_unsupported": "This Persona server can't rewind yet. Update it first.",
   "needs_full_device": "Rewinding needs a device with full access.",
   "done_conversation": "Conversation rewound",
   "done_code_and_conversation": "Code and conversation rewound",

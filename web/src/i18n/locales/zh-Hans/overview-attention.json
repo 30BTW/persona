@@ -25,7 +25,7 @@
   "reconcile_unavailable": "此版本尚无对账提案数据。",
   "load_failed": "注意力度量加载失败。",
   "retry": "重试",
-  "metrics_unavailable": "此 hub 的注意力度量数据源均不可用。",
+  "metrics_unavailable": "此 Persona 服务器的注意力度量数据源均不可用。",
   "no_activity": "此时间范围内没有可绘制的活动。",
   "refresh_failed": "刷新失败，仍显示上次数据。",
   "push_partial": "30 天视图中的推送拦截数据仅覆盖最近 14 天。",

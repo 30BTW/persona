@@ -45,7 +45,7 @@
   "capture_source_feishu": "Feishu",
   "capture_source_shortcut": "ショートカット",
   "attention_title": "集中モード",
-  "attention_intro": "集中モードはハブ全体の設定です。時間制限のあるモードは自動で終了し、緊急通報は常に鳴ります。",
+  "attention_intro": "集中モードは Persona サーバー全体の設定です。時間制限のあるモードは自動で終了し、緊急通報は常に鳴ります。",
   "attention_current": "現在のモード",
   "attention_readonly": "このクライアントは集中モードを変更できません。",
   "mode_normal": "通常",

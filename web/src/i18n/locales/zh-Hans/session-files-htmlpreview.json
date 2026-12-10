@@ -3,7 +3,7 @@
   "state_scripts": "已开启脚本，联网保持关闭",
   "state_network": "已开启联网，脚本保持关闭",
   "state_none": "已关闭脚本和联网",
-  "local_hint": "页面引用的同目录文件（图片、样式、字体、脚本）会通过 hub 读取并注入页面，沙箱本身仍保持离线。",
+  "local_hint": "页面引用的同目录文件（图片、样式、字体、脚本）会通过 Persona 服务器读取并注入页面，沙箱本身仍保持离线。",
   "loaded_one": "已从该电脑读取 {count} 个同目录文件",
   "loaded_other": "已从该电脑读取 {count} 个同目录文件",
   "missing_one": "{count} 个无法读取",

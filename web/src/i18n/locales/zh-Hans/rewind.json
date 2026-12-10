@@ -3,7 +3,7 @@
   "conversation": "仅回退对话",
   "code_and_conversation": "回退代码和对话",
   "confirm_code": "确认回退代码",
-  "hub_unsupported": "当前 hub 暂不支持回退功能，请先更新 hub。",
+  "hub_unsupported": "当前 Persona 服务器暂不支持回退功能，请先更新 Persona 服务器。",
   "needs_full_device": "回退操作需要在具备完整权限的设备上执行。",
   "done_conversation": "已回退对话",
   "done_code_and_conversation": "已回退代码和对话",

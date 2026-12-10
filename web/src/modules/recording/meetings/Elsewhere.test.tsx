@@ -96,7 +96,7 @@ describe("ending one from here", () => {
     act(() => click('[data-testid="meeting-elsewhere-end"]'));
     await act(async () => click('[data-testid="meeting-elsewhere-end-confirm"]'));
     await act(async () => {});
-    expect(toasts).toEqual(["hub 还没更新，这里结束不了。请到正在录音的那台设备上结束。"]);
+    expect(toasts).toEqual(["Persona 服务器还没更新，这里结束不了。请到正在录音的那台设备上结束。"]);
     expect(host.querySelector('[data-testid="meeting-elsewhere-end"]')).not.toBeNull();
   });
 

@@ -70,7 +70,7 @@
   "privacy_title": "Privacy",
   "privacy_separate": "Health chats stay here: Persona's other chats can't see or read them.",
   "privacy_memory": "Health memory is kept on its own and never flows into other chats; you can view and delete it any time.",
-  "privacy_where": "Chats and memory stay on the hub's machine and don't go into the knowledge base.",
+  "privacy_where": "Chats and memory stay on the computer running the Persona server and don't go into the knowledge base.",
   "privacy_doctor": "This gives explanations and suggestions; it doesn't replace a doctor's diagnosis or treatment.",
   "report_upload": "Upload a checkup report",
   "report_uploading": "Uploading…",

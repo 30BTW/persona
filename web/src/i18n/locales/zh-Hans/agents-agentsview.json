@@ -1,7 +1,7 @@
 {
   "sidebar": "侧边栏",
   "title": "机器人",
-  "subtitle": "已连接到你 hub 的机器人",
+  "subtitle": "已连接到你的 Persona 服务器的机器人",
   "search_placeholder": "搜索会话",
   "no_match": "未找到匹配的会话",
   "empty": "暂无机器人会话",

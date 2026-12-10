@@ -1,6 +1,6 @@
 {
   "retry": "重试",
-  "hub_unsupported": "当前 hub 暂不支持形象功能，请更新 hub 后再试。",
+  "hub_unsupported": "当前 Persona 服务器暂不支持形象功能，请更新 Persona 服务器后再试。",
   "load_failed": "无法加载形象列表：{error}",
   "no_colors": "无配色",
   "mochi": "团子",
@@ -21,6 +21,6 @@
   "delete": "删除",
   "delete_label": "删除「{name}」",
   "delete_title": "删除「{name}」？",
-  "delete_body": "此形象将从 hub 及你的所有设备中移除。",
-  "delete_body_current": "将从 hub 及所有设备移除此形象，并恢复默认形象。"
+  "delete_body": "此形象将从 Persona 服务器及你的所有设备中移除。",
+  "delete_body_current": "将从 Persona 服务器及所有设备移除此形象，并恢复默认形象。"
 }

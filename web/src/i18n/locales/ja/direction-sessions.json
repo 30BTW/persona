@@ -9,7 +9,7 @@
   "undo": "元に戻す",
   "undone": "元の配置に戻しました",
   "undo_failed": "元に戻せませんでした：{error}",
-  "not_available": "このハブでは利用できません",
+  "not_available": "この Persona サーバーでは利用できません",
   "not_available_page": "この方向は利用できなくなりました。",
   "agent_fallback": "エージェント",
   "added_here": "ここに追加したセッション",

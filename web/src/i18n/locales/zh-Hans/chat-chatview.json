@@ -23,7 +23,7 @@
   "preparing": "正在准备",
   "loading_chat": "正在加载对话",
   "retry": "重试",
-  "waiting_for_hub": "等待 hub 恢复连接",
+  "waiting_for_hub": "等待 Persona 服务器恢复连接",
   "view_only": "此会话仅可查看",
   "ask_placeholder": "今天想让 {name} 帮你做些什么？",
   "reply_placeholder": "回复 {name}…",

@@ -25,7 +25,7 @@
   "reconcile_unavailable": "Reconcile proposals are not available in this build.",
   "load_failed": "Attention metrics could not be loaded.",
   "retry": "Retry",
-  "metrics_unavailable": "No attention-metric sources are available on this hub.",
+  "metrics_unavailable": "No attention-metric sources are available on this Persona server.",
   "no_activity": "No chartable activity in this window.",
   "refresh_failed": "Refresh failed. Showing last loaded data.",
   "push_partial": "Push intercepts cover only the last 14 days in this 30-day view.",

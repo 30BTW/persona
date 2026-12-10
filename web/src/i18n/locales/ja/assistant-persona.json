@@ -1,6 +1,6 @@
 {
   "retry": "再試行",
-  "hub_unsupported": "このハブはまだアバターに対応していません。ハブを更新してから確認してください。",
+  "hub_unsupported": "この Persona サーバーはまだアバターに対応していません。Persona サーバーを更新してから確認してください。",
   "load_failed": "アバターの一覧を取得できませんでした：{error}",
   "no_colors": "配色なし",
   "mochi": "だんご",
@@ -21,6 +21,6 @@
   "delete": "削除",
   "delete_label": "「{name}」を削除",
   "delete_title": "「{name}」を削除しますか？",
-  "delete_body": "このアバターはハブとすべてのデバイスから削除されます。",
-  "delete_body_current": "ハブと全デバイスから削除し、デフォルトのアバターに戻します。"
+  "delete_body": "このアバターは Persona サーバーとすべてのデバイスから削除されます。",
+  "delete_body_current": "Persona サーバーと全デバイスから削除し、デフォルトのアバターに戻します。"
 }

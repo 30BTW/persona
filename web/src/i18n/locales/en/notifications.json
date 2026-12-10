@@ -54,7 +54,7 @@
   "details_copy_failed": "Could not copy",
   "loading": "Loading history…",
   "load_failed": "Could not load history: {error}",
-  "fallback_notice": "Connected to an older hub: showing scheduled run history, active requests, and decisions.",
+  "fallback_notice": "Connected to an older Persona server: showing scheduled run history, active requests, and decisions.",
   "empty_all_title": "Nothing here yet",
   "empty_all_body": "Reminders from Persona, scheduled task results, and the requests you've answered will show here.",
   "empty_filtered": "No records match this filter",
