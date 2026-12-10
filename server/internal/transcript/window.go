@@ -506,12 +506,15 @@ func (f *File) loadOlder() int64 {
 	}
 	if f.coldInputs != nil || f.coldHighlights != nil {
 		older = withoutLines(older, f.tree.hidden)
+		f.tree.syncWithdrawn(older)
 	} else {
 		if len(f.tree.prepend(pre.recs)) > 0 || len(pre.hidden) > 0 {
 			older = withoutLines(older, f.tree.hidden)
 			f.items = withoutLines(f.items, f.tree.hidden)
 		}
-		f.tree.drainFlips(older, f.items) // withdrawn messages as the whole tree has them (withdrawn.go)
+		f.tree.syncWithdrawn(older)
+		f.tree.syncWithdrawn(f.items)
+		f.tree.flips = nil
 	}
 	f.items = append(older, f.items...)
 	f.base = b - 1

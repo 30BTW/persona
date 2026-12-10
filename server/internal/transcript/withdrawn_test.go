@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"context"
 	"fmt"
 	"hash/crc32"
 	"strings"
@@ -269,4 +270,116 @@ func TestWithdrawnMarksEveryItemOfTheMessage(t *testing.T) {
 	if marked != 2 || pictures != 1 {
 		t.Fatalf("%d items marked, %d pictures", marked, pictures)
 	}
+}
+
+func TestWithdrawnSyncedAcrossColdScanAndLoadOlder(t *testing.T) {
+	pad := strings.Repeat("x", 900)
+
+	t.Run("cold_scan_then_loadOlder_marks_cross_window_withdrawal", func(t *testing.T) {
+		defer func(w int64) { windowBytes = w }(windowBytes)
+		l := &tline{}
+		l.user("u1", "", "first", 1)
+		l.reply("a1", "u1", pad, 2)
+		l.turnEnd("t1", "a1", 3)
+		l.user("u2", "t1", "taken back across window", 4)
+		l.attachment("x2", "u2", "environment", 4)
+		// Replacement sibling arrives in the tail window while u2 stays in the cold prefix.
+		l.user("u3", "t1", "replacement", 5)
+		l.reply("a3", "u3", pad, 6)
+		p := writeLines(t, l)
+
+		windowBytes = 1200
+		f := NewFile(p)
+		if _, err := f.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		baseBefore := f.base
+		f.mu.Unlock()
+		if baseBefore == 0 {
+			t.Fatal("expected paged tail window with f.base > 0")
+		}
+		if _, err := f.CompactUserInputs(context.Background(), 0); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		flipsLeft := len(f.tree.flips)
+		coldInstalled := f.coldInputs != nil
+		f.mu.Unlock()
+		if !coldInstalled {
+			t.Fatal("expected coldInputs to be installed")
+		}
+		if flipsLeft != 0 {
+			t.Errorf("installColdScan left %d undrained flips", flipsLeft)
+		}
+		if !f.IsWithdrawn("u2") {
+			t.Fatal("expected u2 to be withdrawn in tree after cold scan")
+		}
+		wantWithdrawn(t, allItems(f), "taken back across window")
+	})
+
+	t.Run("cold_scan_then_loadOlder_clears_cross_window_unwithdrawal", func(t *testing.T) {
+		defer func(w int64) { windowBytes = w }(windowBytes)
+		l := &tline{}
+		l.user("u1", "", "first", 1)
+		l.reply("a1", "u1", pad, 2)
+		l.turnEnd("t1", "a1", 3)
+		// Within the cold chunk alone, u3 beside u2 makes u2 look withdrawn.
+		l.user("u2", "t1", "answered later", 4)
+		l.attachment("x2", "u2", "environment", 4)
+		l.user("u3", "t1", "sibling", 5)
+		l.reply("a3", "u3", pad, 6)
+		// A later reply in the tail window grows from u2, taking back the withdrawal.
+		l.reply("a2", "x2", pad, 7)
+		p := writeLines(t, l)
+
+		windowBytes = 1200
+		f := NewFile(p)
+		if _, err := f.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		baseBefore := f.base
+		f.mu.Unlock()
+		if baseBefore == 0 {
+			t.Fatal("expected paged tail window with f.base > 0")
+		}
+		if _, err := f.CompactUserInputs(context.Background(), 0); err != nil {
+			t.Fatal(err)
+		}
+		if f.IsWithdrawn("u2") {
+			t.Fatal("expected u2 to be un-withdrawn once tail reply is in tree")
+		}
+		wantWithdrawn(t, allItems(f))
+	})
+
+	t.Run("loadOlder_without_cold_scan_syncs_cross_window_unwithdrawal", func(t *testing.T) {
+		defer func(w int64) { windowBytes = w }(windowBytes)
+		l := &tline{}
+		l.user("u1", "", "first", 1)
+		l.reply("a1", "u1", pad, 2)
+		l.turnEnd("t1", "a1", 3)
+		l.user("u2", "t1", "answered later", 4)
+		l.attachment("x2", "u2", "environment", 4)
+		l.user("u3", "t1", "sibling", 5)
+		l.reply("a3", "u3", pad, 6)
+		l.reply("a2", "x2", pad, 7)
+		p := writeLines(t, l)
+
+		windowBytes = 1200
+		f := NewFile(p)
+		if _, err := f.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		baseBefore := f.base
+		f.mu.Unlock()
+		if baseBefore == 0 {
+			t.Fatal("expected paged tail window with f.base > 0")
+		}
+		wantWithdrawn(t, allItems(f))
+		if f.IsWithdrawn("u2") {
+			t.Fatal("expected u2 to be un-withdrawn after loadOlder")
+		}
+	})
 }

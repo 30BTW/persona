@@ -196,6 +196,8 @@ func (f *File) installColdScan(s *coldScan) error {
 			}
 		}
 		f.items = withoutLines(f.items, tree.hidden)
+		tree.syncWithdrawn(f.items)
+		tree.flips = nil
 		f.tree = tree
 	}
 	if s.highlights {

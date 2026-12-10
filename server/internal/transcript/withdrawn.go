@@ -156,6 +156,22 @@ func (t *branchTree) drainFlips(slices ...[]proto.Item) {
 	t.flips = nil
 }
 
+// syncWithdrawn sets Withdrawn on every item in items to match the tree's current withdrawn set.
+func (t *branchTree) syncWithdrawn(items []proto.Item) {
+	if t == nil || len(items) == 0 {
+		return
+	}
+	if len(t.withdrawn) == 0 {
+		for i := range items {
+			items[i].Withdrawn = false
+		}
+		return
+	}
+	for i := range items {
+		items[i].Withdrawn = t.withdrawn[uuidOf(items[i].ID)]
+	}
+}
+
 // Unanswered is the newest message of the user's when nothing but its own attachments was written since: its line
 // (uuid), its words as an item shows them, and the line's time. That is what a turn Claude Code took back leaves, and
 // also what a turn just started looks like: only the terminal tells the two apart (node/withdrawn.go). False when the
