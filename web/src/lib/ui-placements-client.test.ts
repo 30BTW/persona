@@ -4,7 +4,9 @@ import { READ_TIMEOUT_MS, setPairedToken } from "./api";
 import { UI_PLACEMENTS_FEATURE } from "./early-contract";
 import { chooseManager, fromShownManager, setRosterDefault } from "./manager-choice";
 import { connect, reset } from "./store";
-import { patchPublicUIPlacements, publicPlacementsSnapshot, type PublicPlacements } from "./ui-placements-client";
+import {
+  patchPublicUIPlacements, publicPlacementsReadOnly, publicPlacementsSnapshot, type PublicPlacements,
+} from "./ui-placements-client";
 import { copyUIPlacementRegion, type UIPlacementEdit } from "./ui-placements-edits";
 import { projectUIPlacements, webUIPlacementScope } from "./ui-placements-projection";
 import {
@@ -398,18 +400,22 @@ describe("atomic public UI placement writes", () => {
 
   it("blocks an older Hub and a 503 carrier without falling back to old navigation writes", async () => {
     hello(open());
+    expect(publicPlacementsReadOnly()).toBe("unsupported");
     expect(await edit()).toEqual({ status: "read_only", reason: "unsupported" });
     expect(reads).toHaveLength(0);
     expect(writes).toHaveLength(0);
     hello(open(), { ...owner });
+    expect(publicPlacementsReadOnly()).toBe("owner_unavailable");
     expect(await edit()).toEqual({ status: "read_only", reason: "owner_unavailable" });
     expect(writes).toHaveLength(0);
 
     const socket = await load();
+    expect(publicPlacementsReadOnly()).toBeUndefined();
     invalidate(socket);
     const saving = edit();
     writes[0].finish(unavailable());
     expect(await saving).toEqual({ status: "read_only", reason: "owner_unavailable" });
+    expect(publicPlacementsReadOnly()).toBe("owner_unavailable");
     reads.at(-1)!.finish(Response.json(state("pre-outage")));
     await settle();
     expect(await edit()).toEqual({ status: "read_only", reason: "owner_unavailable" });
@@ -420,6 +426,7 @@ describe("atomic public UI placement writes", () => {
     const recovered = state("owner-returned");
     reads.at(-1)!.finish(Response.json(recovered));
     await vi.waitFor(() => expect(revision()).toBe("owner-returned"));
+    expect(publicPlacementsReadOnly()).toBeUndefined();
     const editing = edit(recovered);
     expect(sent(1).revision).toBe("owner-returned");
     writes[1].finish(unavailable());

@@ -132,6 +132,7 @@ describe("Settings v2 search destinations", () => {
     const extraOwners: Record<string, SettingsV2Route["category"]> = {
       // AppearanceCustomization + AppearancePage (and its Show in sidebar & More group)
       "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance", "sidebar-visibility": "appearance",
+      "interface-layout": "interface-layout",
       // MemoryPage, RepositoriesPage, SkillsPage, AutomationPage (Admission subpage)
       knows: "memory", repositories: "repositories", "main-tool-surface": "skills", "tools-mcp": "skills", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
     };

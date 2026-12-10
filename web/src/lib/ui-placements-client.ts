@@ -12,7 +12,8 @@ import {
 
 export type PublicPlacements = { layout: UIPlacementLayout; recommendation: UIPlacementRecommendation };
 
-type ReadOnly = "not_ready" | "unsupported" | "owner_unavailable" | "owner_changed";
+export type PublicPlacementReadOnlyReason = "not_ready" | "unsupported" | "owner_unavailable" | "owner_changed";
+type ReadOnly = PublicPlacementReadOnlyReason;
 type Conflict = "conflict" | "revision_conflict" | "recommendation_conflict" | "anchor_unavailable" | "outcome_unknown";
 
 export type PublicPlacementPatchResult =
@@ -46,18 +47,36 @@ export function publicPlacementsSnapshot() {
   return snapshot;
 }
 
-function publish(next: PublicPlacements | undefined) {
-  if (snapshot === next) return;
-  snapshot = next;
+export function publicPlacementsReadOnly(): PublicPlacementReadOnlyReason | undefined {
+  return readOnly;
+}
+
+function notify() {
   listeners.forEach((listener) => listener());
 }
 
-function retire(reason: ReadOnly = "not_ready") {
+function setReadOnly(reason: ReadOnly | undefined, silent = false) {
+  if (readOnly === reason) return false;
+  readOnly = reason;
+  if (!silent) notify();
+  return true;
+}
+
+function publish(next: PublicPlacements | undefined, forceNotify = false) {
+  if (snapshot === next) {
+    if (forceNotify) notify();
+    return;
+  }
+  snapshot = next;
+  notify();
+}
+
+function retire(reason: ReadOnly = "not_ready", silent = false) {
   pending?.abort();
   pending = undefined;
   live?.lifetime.abort();
   live = undefined;
-  readOnly = reason;
+  return setReadOnly(reason, silent);
 }
 
 function isCurrent(connection: Connection) {
@@ -90,14 +109,14 @@ async function read(connection: Connection, signal = connection.lifetime.signal)
     if (started < connection.observation) return snapshot;
     const next = { layout: answer.layout, recommendation: answer.recommendation };
     connection.observation = started;
-    readOnly = undefined;
+    const statusChanged = setReadOnly(undefined, true);
     cache.set(key, next);
-    publish(next);
+    publish(next, statusChanged);
     return next;
   } catch (error) {
     if (current() && started >= connection.observation && isUnavailable(error)) {
       connection.observation = started;
-      readOnly = "owner_unavailable";
+      setReadOnly("owner_unavailable");
     }
     throw error;
   }
@@ -116,12 +135,12 @@ function refresh(connection: Connection) {
 onUIPlacementMessage((message) => {
   if (message.type === "hello") {
     const { owner, readable } = publicPlacementSource(message);
-    retire(readable ? "not_ready" : owner ? "owner_unavailable" : "unsupported");
+    const statusChanged = retire(readable ? "not_ready" : owner ? "owner_unavailable" : "unsupported", true);
     if (owner && readable) {
       live = { owner, credential: credentialOwner(), lifetime: new AbortController(), observation: 0 };
       refresh(live);
     }
-    publish(owner && cache.get(ownerKey(owner)));
+    publish(owner && cache.get(ownerKey(owner)), statusChanged);
     return;
   }
   const owner = publicPlacementOwner(message.owner);
@@ -133,9 +152,9 @@ onAppSocket((connected) => {
 });
 
 if (typeof window !== "undefined") subscribeCredentialOwner(() => {
-  retire();
+  const statusChanged = retire("not_ready", true);
   cache.clear();
-  publish(undefined);
+  publish(undefined, statusChanged);
 });
 
 function blocked(reason: ReadOnly): PublicPlacementPatchResult {
@@ -175,7 +194,7 @@ async function sendPatch(connection: Connection, patch: UIPlacementPatch): Promi
     if (!isCurrent(connection)) return blocked("owner_changed");
     if (isUnavailable(error)) {
       connection.observation = ++observation;
-      readOnly = "owner_unavailable";
+      setReadOnly("owner_unavailable");
       return blocked("owner_unavailable");
     }
     const reason = patchConflict(error);
@@ -240,4 +259,8 @@ function subscribe(listener: () => void) {
 
 export function usePublicUIPlacements() {
   return useSyncExternalStore(subscribe, publicPlacementsSnapshot, publicPlacementsSnapshot);
+}
+
+export function usePublicUIPlacementsReadOnly() {
+  return useSyncExternalStore(subscribe, publicPlacementsReadOnly, publicPlacementsReadOnly);
 }

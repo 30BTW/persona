@@ -4,7 +4,7 @@ import type { AgentTab, CoreTab } from "../settings-href";
 import { decodeURIComponentSafe } from "../uri";
 
 export const SETTINGS_CATEGORY_GROUPS = {
-  preferences: ["general", "appearance", "notifications", "shortcuts"],
+  preferences: ["general", "appearance", "interface-layout", "notifications", "shortcuts"],
   intelligence: ["assistant", "memory", "knowledge", "automation", "safety"],
   capabilities: ["models", "agents", "repositories", "skills", "integrations"],
   system: ["devices", "hub", "labs"],
@@ -58,6 +58,7 @@ const ANCHORED_CATEGORIES = {
     "phone-nav", "turn-loading", "turn-loading-icon", "turn-loading-surface", "conversation-topics-bar", "nav-rail-side",
     "recent-chats", "sidebar-usage", "sidebar-usage-alert", "usage",
   ],
+  "interface-layout": ["interface-layout"],
   notifications: ["messages-entry", "messages-sources", "messages-collab", "messages-collab-lark", "messages-collab-lark-template", "messages-agents", "system", "notify-system", "notify-quiet", "done", "extension-alerts"],
   shortcuts: ["shortcuts-all", "shortcuts-terminal"],
   assistant: ["avatar", "managers"],

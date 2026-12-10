@@ -1,8 +1,10 @@
-// Settings v2 information architecture registry (#23352, #24153):
-// - 17 categories across 4 groups, matching SETTINGS_CATEGORY_GROUPS
+// Settings v2 information architecture registry (#23352, #24153, #28869):
+// - 18 categories across 4 groups, matching SETTINGS_CATEGORY_GROUPS
 // - Zero compound "A & B" / "与" labels; zero group/item name collisions
 import { readModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
+import { chosen, getSidebarPrefs } from "../../lib/sidebar-pages";
+import { publicPlacementsSnapshot } from "../../lib/ui-placements-client";
 import {
   resolveSettingsV2Route,
   SETTINGS_CATEGORY_GROUPS,
@@ -45,11 +47,12 @@ export const V2_GROUPS: readonly V2GroupMeta[] = [
   { id: "system", labelKey: "settings-v2.group_system" },
 ];
 
-/** Strictly 17 concise categories: 4 + 5 + 5 + 3. */
+/** Strictly 18 concise categories: 5 + 5 + 5 + 3. */
 export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
-  // Preferences (4)
+  // Preferences (5)
   { id: "general", group: "preferences", icon: "gear", labelKey: "settings-v2.cat_general", hintKey: "settings-v2.hint_general" },
   { id: "appearance", group: "preferences", icon: "sun", labelKey: "settings-v2.cat_appearance", hintKey: "settings-v2.hint_appearance" },
+  { id: "interface-layout", group: "preferences", icon: "window", labelKey: "settings-v2.cat_interface_layout", hintKey: "settings-v2.hint_interface_layout" },
   { id: "notifications", group: "preferences", icon: "bell", labelKey: "settings-v2.cat_notifications", hintKey: "settings-v2.hint_notifications" },
   { id: "shortcuts", group: "preferences", icon: "keyboard", labelKey: "settings-v2.cat_shortcuts", hintKey: "settings-v2.hint_shortcuts" },
 
@@ -99,6 +102,7 @@ export const V2_EXTRA_SEARCH: readonly {
   keywordsKey: string;
 }[] = [
   { category: "appearance", anchor: "ui-customization", labelKey: "settings-v2.presets_title", keywordsKey: "settings-v2.search_presets_keywords" },
+  { category: "interface-layout", anchor: "interface-layout", labelKey: "settings-v2.cat_interface_layout", keywordsKey: "settings-v2.search_interface_layout_keywords" },
   { category: "appearance", anchor: "safe-ui-escape", labelKey: "settings-v2.safe_ui_title", keywordsKey: "settings-v2.search_safe_ui_keywords" },
   { category: "appearance", anchor: "scroll-mode", labelKey: "settings-v2.scroll_mode_label", keywordsKey: "settings-v2.search_scroll_mode_keywords" },
   { category: "appearance", anchor: "sidebar-visibility", labelKey: "sidebar-display.nav_header", keywordsKey: "settings-v2.search_sidebar_visibility_keywords" },
@@ -187,6 +191,9 @@ export function detectModifiedCategories(
     if (read("persona.language") && read("persona.language") !== "system") modified.add("general");
     if (read("persona.startPage")) modified.add("general");
     if (read("persona.shortcuts")) modified.add("shortcuts");
+    if (chosen(getSidebarPrefs()) || (publicPlacementsSnapshot()?.layout.overrides.length ?? 0) > 0) {
+      modified.add("interface-layout");
+    }
   } catch {
     // ignore storage failures
   }

@@ -142,6 +142,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const [extensionPageWide, setExtensionPageWide] = useState(false);
   const [wideIntegrations, setWideIntegrations] = useState(false);
   const [spiedCategory, setSpiedCategory] = useState<V2CategoryId | null>(null);
+  const [layoutReturn, setLayoutReturn] = useState<{ sourceLabel: string } | null>(null);
   const resolvedRoute = useMemo(() => {
     return resolveSettingsV2Route(new URL(loc.path + loc.search + loc.hash, "https://example.invalid"), { taskWorkspace });
   }, [loc.path, loc.search, loc.hash, taskWorkspace]);
@@ -335,6 +336,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   }, [loc, routeCategory, resolvedRoute?.anchor, listed, streamActive, integrationUnavailable]);
 
   const navigateCategory = (cat: V2CategoryId, opts?: CategoryNavigationOptions) => {
+    setLayoutReturn(cat === "interface-layout" ? null : (opts?.returnToLayout ?? null));
     const to = buildV2Href(cat, opts);
     if (streamActive && !opts?.manager && !opts?.sub && !opts?.view && opts?.anchor !== "hub-recovery" && opts?.anchor !== "admission") {
       history.replaceState(categoryState(history.state), "", BASE + to);
@@ -440,7 +442,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   // Integrations owns its detail routes and keeps their shared host mounted as the address changes.
   const page = routeCategory === "integrations" ? routeCategory : `${routeCategory}/${sub ?? ""}`;
   const pageKey = effectiveAssistantScoped ? `${page}@${explicitManager ?? targetManager}` : page;
-  const widePage = routeCategory === "integrations";
+  const widePage = routeCategory === "integrations" || routeCategory === "interface-layout";
   const useTocLayout = !listed && !widePage && !streamActive;
   // An anchor scroll must measure the page without the entrance transform.
   const pageAnimation = resolvedRoute?.anchor ? undefined : { animation: `fade-up 240ms ${EASE} both` };
@@ -518,6 +520,34 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
       </Button>
     </div>
   ) : null;
+
+  const layoutReturnBanner =
+    layoutReturn && routeCategory !== "interface-layout" ? (
+      <div
+        data-layout-return-banner=""
+        className="mb-4 flex items-center justify-between gap-2 rounded-control border border-line bg-inset px-3 py-2 text-label text-ink-2"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline"
+            onClick={() => navigateCategory("interface-layout")}
+          >
+            <Icon name="chevronLeft" size={12} stroke={2.2} />
+            <span>{t("settings-v2.back_to_interface_layout")}</span>
+          </button>
+          <span className="text-ink-3" aria-hidden="true">·</span>
+          <span className="truncate">{t("settings-v2.return_layout_from", { source: layoutReturn.sourceLabel })}</span>
+        </div>
+        <IconButton
+          icon="x"
+          label={t("settings.clear")}
+          size={24}
+          iconSize={12}
+          onClick={() => setLayoutReturn(null)}
+        />
+      </div>
+    ) : null;
 
   const pageHeader = !phone ? (
     <div data-settings-page-header="" className="sv2-page-header">
@@ -682,18 +712,24 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
                 contentStyle={pageAnimation}
               >
                 {safeUiBanner}
+                {layoutReturnBanner}
                 {scopeBar}
                 {renderCategory(routeCategory, true)}
               </SettingsTocLayout>
             ) : (
               <div
                 key={pageKey}
-                data-extra-wide={integration?.view.kind === "page" && extensionPageWide ? "true" : undefined}
+                data-extra-wide={
+                  (integration?.view.kind === "page" && extensionPageWide) || routeCategory === "interface-layout"
+                    ? "true"
+                    : undefined
+                }
                 className={integrationsSplit ? "flex h-full min-h-0 min-w-0 flex-1 overflow-hidden" : "sv2-wide-wrap"}
                 style={pageAnimation}
               >
                 <div className="min-w-0 flex-1">
                   {!integrationsSplit && pageHeader && <div className="mb-5">{pageHeader}</div>}
+                  {!integrationsSplit && layoutReturnBanner}
                   {integrationUnavailable ? (
                     <Group>
                       <div className="px-4 py-3" data-integrations-unavailable="">

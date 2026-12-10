@@ -1,8 +1,9 @@
-// Category content renderer for Settings v2 (#23352, #23508, #24153):
-// Routes all 17 Settings v2 categories and in-place subpages to their pages
+// Category content renderer for Settings v2 (#23352, #23508, #24153, #28869):
+// Routes all 18 Settings v2 categories and in-place subpages to their pages
 // while preserving lazy boundaries for heavy tabs.
 import { Suspense } from "react";
 import { lazyPage } from "../../lib/lazy-page";
+import type { SettingsV2Route } from "../../lib/settings/compat-routes";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import { Loading } from "../../ui/atoms";
 import { PageBoundary } from "../PageBoundary";
@@ -28,11 +29,16 @@ const AdmissionSettingsPage = lazyPage(() =>
   import("./AdmissionSettingsPage").then((m) => m.AdmissionSettingsPage),
 );
 
+const InterfaceLayoutPage = lazyPage(() =>
+  import("./InterfaceLayoutPage").then((m) => m.InterfaceLayoutPage),
+);
+
 export interface CategoryNavigationOptions {
   sub?: string | null;
   view?: ModelsPage;
   anchor?: string;
   manager?: string;
+  returnToLayout?: { sourceLabel: string };
 }
 
 export interface CategoryContentProps {
@@ -83,7 +89,23 @@ export function CategoryContent({
     case "general":
       return <GeneralPage onModel={() => onNavigate("models", { sub: "translate", view: "uses" })} />;
     case "appearance":
-      return <AppearancePage />;
+      return <AppearancePage onOpenInterfaceLayout={() => onNavigate("interface-layout")} />;
+    case "interface-layout":
+      return (
+        <PageBoundary page="interface-layout">
+          <Suspense fallback={<Loading />}>
+            <InterfaceLayoutPage
+              onNavigate={(route: SettingsV2Route, opts) =>
+                onNavigate(route.category, {
+                  sub: route.integrationSub,
+                  anchor: route.anchor,
+                  returnToLayout: opts?.returnToLayout,
+                })
+              }
+            />
+          </Suspense>
+        </PageBoundary>
+      );
     case "notifications":
       return <NotificationsPage />;
     case "shortcuts":
