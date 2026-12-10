@@ -24,14 +24,14 @@ import (
 // memoryDreams is the Service's memory dreaming (internal/assistant/memorydream). A Service gets it at its first use,
 // including a Service a test builds as a literal, so Loop, Routes, and recovery share in-flight operation tracking.
 func (s *Service) memoryDreams() *memorydream.Component {
-	if c := s.memoryDreamComponent.Load(); c != nil {
+	if c := s.backgroundComponents.memoryDream.Load(); c != nil {
 		return c
 	}
 	c := memorydream.New(memoryDreamHost{s, s, s})
-	if s.memoryDreamComponent.CompareAndSwap(nil, c) {
+	if s.backgroundComponents.memoryDream.CompareAndSwap(nil, c) {
 		return c
 	}
-	return s.memoryDreamComponent.Load()
+	return s.backgroundComponents.memoryDream.Load()
 }
 
 // memoryDreamLoop runs the memory dreaming until ctx ends (service_run.go).

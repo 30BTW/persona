@@ -1,5 +1,9 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Stateful lazy components must stay shared by routes, background loops and recovery, even on a zero-value
+  `Service` (#29102). Group related component pointers without changing their atomic initialization; preserve
+  in-flight tracking and check both the Service-field limit and root source/test line deltas before merging.
+
 - An inherited Antigravity variant model still obeys an explicit segment effort (#29106). When the effort selects
   another variant, assert the resulting model ID and absence of the separate effort key, not the original configured
   ID paired with a conflicting effort. Keep non-variant and non-Antigravity coverage in the models subpackage so
