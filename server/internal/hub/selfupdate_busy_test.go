@@ -62,7 +62,7 @@ func TestUpdateBusyItemsCarryClosedCodes(t *testing.T) {
 	setSessions(m,
 		proto.Session{SessionID: "working", Status: proto.StatusWorking, State: proto.StateNeedsYou},
 		proto.Session{SessionID: "waiting", Status: proto.StatusIdle, State: proto.StateNeedsYou})
-	got := map[string]busyCode{}
+	got := map[string]string{}
 	for _, b := range h.updateBusy() {
 		got[b.SessionID] = b.Code
 	}
@@ -77,7 +77,7 @@ func TestUpdateBusyItemsCarryClosedCodes(t *testing.T) {
 	if len(busy) != 1 || busy[0].Code != busyMachineRedeploying {
 		t.Fatalf("redeploy code: %+v", busy)
 	}
-	for _, c := range []busyCode{busyConversationTurn, busyConversationNeedsYou, busyMachineRedeploying} {
+	for _, c := range []string{busyConversationTurn, busyConversationNeedsYou, busyMachineRedeploying} {
 		if c == "" || c == "other" {
 			t.Fatalf("code %q outside the closed set", c)
 		}

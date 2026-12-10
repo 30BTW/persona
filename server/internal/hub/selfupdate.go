@@ -101,23 +101,21 @@ type updateSettings struct {
 
 func (s updateSettings) auto() bool { return s.Auto == nil || *s.Auto }
 
-// busyCode is why a busy[] item blocks the restart. The set is closed (docs/assistant/manager-handover.md §11, the hub
-// layer's rows of the blocker codes); a client shows an unknown code as "other".
-type busyCode string
-
+// The busy codes say why a busy[] item blocks the restart. The set is closed (docs/assistant/manager-handover.md §11, the
+// hub layer's rows of the blocker codes); a client shows an unknown code as "other".
 const (
-	busyConversationTurn     busyCode = "conversation_turn"      // a conversation is working on a turn
-	busyConversationNeedsYou busyCode = "conversation_needs_you" // a conversation waits for the owner
-	busyMachineRedeploying   busyCode = "machine_redeploying"    // a machine is being redeployed
+	busyConversationTurn     = "conversation_turn"      // a conversation is working on a turn
+	busyConversationNeedsYou = "conversation_needs_you" // a conversation waits for the owner
+	busyMachineRedeploying   = "machine_redeploying"    // a machine is being redeployed
 )
 
 // busyItem is something the restart would interrupt.
 type busyItem struct {
-	MachineID string   `json:"machine_id"`
-	Machine   string   `json:"machine"`
-	SessionID string   `json:"session_id,omitempty"`
-	Title     string   `json:"title"`
-	Code      busyCode `json:"code"`
+	MachineID string `json:"machine_id"`
+	Machine   string `json:"machine"`
+	SessionID string `json:"session_id,omitempty"`
+	Title     string `json:"title"`
+	Code      string `json:"code"` // one of the busy codes above
 }
 
 type updater struct {
