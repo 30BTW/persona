@@ -183,6 +183,13 @@ func mkdir(t *testing.T, p string) string {
 	return p
 }
 
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // session.start (async, the app's path): a new tab, not focused, in the workspace named after the directory and in
 // that directory; the launcher runs the session in its mode and effort, within the Agent's bounds; the trust dialog is
 // accepted, then the first message prompted once. The pane is bound to the session from then on, and herdr resumes it

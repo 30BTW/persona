@@ -40,13 +40,6 @@ func preflightHome(t *testing.T) (home, claude, work string) {
 	return home, claude, work
 }
 
-func symlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // testPreflightEnv reads with a short stall; the child (the test binary) gets the tests' long start (TestMain).
 func testPreflightEnv(home string) preflightEnv {
 	env := preflightEnv{goos: "linux", home: home, via: "", exe: "/x/personad", stall: 400 * time.Millisecond,
