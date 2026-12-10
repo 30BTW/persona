@@ -452,9 +452,9 @@ def resolve(request):
     source.mkdir()
     run(["git", "init", "--quiet", str(source)])
     run(["git", "-C", str(source), "remote", "add", "origin", REPOSITORY])
-    # Read the committer date of the captured object, not a later branch head or check time.
-    run(["git", "-C", str(source), "fetch", "--depth=1", "--filter=blob:none", "--no-tags", "origin", match[1]])
-    updated_at = run(["git", "-C", str(source), "show", "-s", "--format=%cI", match[1]], output=True).strip()
+    run(["git", "-C", str(source), "fetch", "--depth=1", "--filter=tree:0", "--no-tags", "origin", match[1]])
+    # Read the pinned commit's date without the lazy tree fetch that git show can trigger.
+    updated_at = run(["git", "-C", str(source), "log", "-1", "--format=%cI", match[1]], output=True).strip()
     return {"branch": "main", "commit": match[1], "updated_at": updated_at}
 
 
