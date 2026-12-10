@@ -279,6 +279,23 @@ struct AssistantTopBarTests {
                 == ["bg", "inbox", "task", "a", "lark"])
     }
 
+    /// Recent is the first five of one list (#28723): the rest of it, in its order, is what Forward To lists past Recent
+    /// (Other Persona Chats), so the two never disagree on an order.
+    @Test func recentIsTheFirstOfTheListForwardToContinues() throws {
+        func s(_ id: String, hoursAgo: Double) throws -> Session {
+            var x = try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject:
+                ["session_id": id, "machine_id": "hub", "status": "idle", "title": id, "assistant": true]))
+            x.updatedAt = Date(timeIntervalSince1970: 1_800_000_000 - hoursAgo * 3600)
+            return x
+        }
+        let all = try (0..<8).map { try s("c\($0)", hoursAgo: Double($0)) } + [try s("main", hoursAgo: 0)]
+        let main = all.last?.key
+        let list = AssistantSidebarGroups.ordered(all, leaders: ["c1"], main: main, background: nil, order: ["c6"])
+        #expect(list.map(\.sessionID) == ["c6", "c0", "c2", "c3", "c4", "c5", "c7"], "the user's order first, then the newest; no main, no direction")
+        #expect(AssistantSidebarGroups.recent(all, leaders: ["c1"], main: main, background: nil, order: ["c6"]).map(\.key)
+                == list.prefix(AssistantSidebarGroups.recentLimit).map(\.key))
+    }
+
     /// Waiting for You and Recent (#28606, as on the web): the waiting chats above Recent; the running and unread ones
     /// in Recent, in its order; none of them takes one of Recent's five places. Together they show at most the limit,
     /// the waiting ones first, then in Recent's order; the rest fold into one row, under Waiting for You when the limit

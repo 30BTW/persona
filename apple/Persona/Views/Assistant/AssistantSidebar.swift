@@ -1997,12 +1997,12 @@ extension AssistantSidebar {
     // MARK: Conversations
 
     @ViewBuilder private func conversations(_ all: [Session], archived: Int) -> some View {
-        let main = model.assistantMain
         // The leader conversations are the Directions group, in the hub's order, under each direction's name
         // (docs/assistant/unified-entry.md "Leader conversations"); then Recent, the newest few of the other chats,
-        // whoever opened them (#4873, #5195); everything else is one tap away in All Chats (#4331).
-        let directions = AssistantSidebarGroups.directions(
-            all, leaders: model.assistantLeaders, main: main, outside: model.outsideDirections)
+        // whoever opened them (#4873, #5195), under Waiting for You (#28606); everything else is one tap away in All Chats
+        // (#4331). One function lists them, which Forward To lists Persona's chats by too (#28723).
+        let chats = AssistantSidebarGroups.chats(all, model: model, tasks: taskChats.known(on: model.api), open: attentionOpen)
+        let directions = chats.directions
         if !directions.isEmpty {
             let directionIDs = directions.map(\.id)
             let canReorderDirections = directions.count > 1
@@ -2028,10 +2028,7 @@ extension AssistantSidebar {
             }
             .onMove { model.moveLeader(in: directionIDs, from: $0, to: $1) }
         }
-        let sections = AssistantSidebarGroups.sections(all, leaders: model.assistantLeaders, main: main,
-                                                       background: model.assistantConfig?.backgroundSupervisor,
-                                                       tasks: taskChats.known(on: model.api), withTasks: model.recentTaskChats,
-                                                       order: model.conversationOrder, open: attentionOpen)
+        let sections = chats.sections
         waitingSection(sections)
         if !sections.recent.isEmpty || sections.foldAt == .recent {
             recentHeading(sections.recent, fold: sections.foldAt == .recent ? sections.folded : nil)
@@ -2890,6 +2887,29 @@ nonisolated enum AssistantSidebarGroups {
                 && (withTasks || ($0.sessionID != background && AutoConversations.source(of: $0, tasks: tasks) != .task))
         }
         return ConversationOrder.sorted(newestFirst(rest), by: order)
+    }
+
+    /// The sidebar's Persona chats as it lists them (#28723): Directions, then Waiting for You and Recent (`sections`),
+    /// then the rest of Recent's list (`ordered`, All Chats' only). The sidebar draws Directions, Waiting for You and
+    /// Recent from it, and Forward To lists Persona's chats by it.
+    struct Chats {
+        var directions: [DirectionEntry]
+        var sections: Sections
+        var rest: [Session]
+    }
+
+    /// `all`: the open conversations the sidebar shows; `tasks`: the scheduled tasks' chats it knows (`AssistantTaskChatsStore`);
+    /// `open`: the rows past the attention limit are shown too (Forward To lists them in their place).
+    @MainActor static func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool) -> Chats {
+        let main = model.assistantMain
+        let background = model.assistantConfig?.backgroundSupervisor
+        let drawn = Self.sections(all, leaders: model.assistantLeaders, main: main, background: background, tasks: tasks,
+                                  withTasks: model.recentTaskChats, order: model.conversationOrder, open: open)
+        let shown = Set((drawn.waiting + drawn.recent).map(\.sessionID))
+        let list = ordered(all, leaders: model.assistantLeaders, main: main, background: background, tasks: tasks,
+                           withTasks: model.recentTaskChats, order: model.conversationOrder)
+        return Chats(directions: directions(all, leaders: model.assistantLeaders, main: main, outside: model.outsideDirections),
+                     sections: drawn, rest: list.filter { !shown.contains($0.sessionID) })
     }
 
     /// Newest first, a fixed order for equal times (the sidebar's Recent).

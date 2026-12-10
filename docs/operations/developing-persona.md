@@ -243,8 +243,8 @@ Version** (`manifest.json`, `README.md`, always).
 ## Send to Agent
 
 The export page's first button. It builds the package and opens **Send To**, the targets of Forward To
-(`ForwardTargets`, the same rows `ForwardFixedRow` / `ForwardSessionRow`): Persona's main chat, the recent targets, each
-computer's live Agents, and search. Picking one opens that chat with the zip as a file card over its box, uploaded to the
+(`ForwardTargets`, the same rows `ForwardFixedRow` / `ForwardSessionRow`): Persona's main chat, then Persona's chats and the
+Agents in the order the app lists them elsewhere (#28723), and search. Picking one opens that chat with the zip as a file card over its box, uploaded to the
 computer the chat runs on as any picked file is (`ComposerAttachments.files`), and a note in the box ("Here are the Persona
 diagnostics from my device (since …). Please find out what is using the battery and what is failing.") unless the box
 already holds words. Nothing is sent until the owner sends it; the Agent reads the zip from that computer. Persona with no

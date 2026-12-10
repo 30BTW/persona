@@ -169772,6 +169772,29 @@
         }
       }
     },
+    "Other Persona Chats": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other Persona Chats"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他のPersonaのチャット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Persona 对话"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Other Settings (%lld)": {
       "localizations": {
         "en": {
