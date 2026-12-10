@@ -64,6 +64,8 @@
   "request_changes": "退回修改",
   "approve": "批准",
   "permission_kicker": "等待你的批准",
+  "permission_context_label": "触发背景",
+  "permission_context_jump": "查看来源消息",
   "permission_title": "允许使用 {tool}？",
   "gated_script_unknown": "此脚本涉及需要审批的工具。",
   "gated_local_files": "可能访问本地文件",

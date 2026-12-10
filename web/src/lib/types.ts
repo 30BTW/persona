@@ -1325,6 +1325,8 @@ export interface Interaction {
   tool_name_title?: string;
   /** Why another agent asks for the permission, in its own words (a Codex and compatible variants approval read off the terminal). */
   reason?: string;
+  /** The assistant's own explanation immediately before the call, supplied by the node hook as card background. */
+  context_text?: string;
   /** An MCP form or link (kind elicitation, docs/protocol/protocol.md "MCP elicitation"): the server, where it is configured, and
    *  the subagent that asks, when the hook says. */
   mcp_server_name?: string;

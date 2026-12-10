@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { PlanNote } from "../../lib/plan-review";
+import type { PermissionContext } from "../../lib/permission-context";
 import type { Interaction } from "../../lib/types";
 
 export type QuestionDraft = { version: string; page: number; picks: Record<number, string[]>; custom: Record<number, string> };
@@ -28,6 +29,8 @@ export const DecisionCardContext = createContext<{
   position?: ReactNode;
   /** The task the card is for, as its header's source (#23279). */
   source?: string;
+  /** The transcript-derived background for a permission card, when the dock has the conversation items. */
+  permissionContext?: PermissionContext;
   onCollapse?: () => void;
   skipHint?: string;
 } | null>(null);

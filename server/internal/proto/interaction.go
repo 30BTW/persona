@@ -332,6 +332,10 @@ type Interaction struct {
 	Agent string `json:"agent,omitempty"`
 	// Reason: why the agent asks for this permission, in its words (Codex's "Reason: …").
 	Reason string `json:"reason,omitempty"`
+	// ContextText is the assistant's own explanation immediately before the call that raised the card
+	// (the hook's last_assistant_message), bounded by the node. It lets a detached card show the background
+	// without the transcript; clients that have the conversation loaded prefer their own message anchor.
+	ContextText string `json:"context_text,omitempty"`
 	// AlwaysLabel names what "always allow" does for this request ("don't ask about this command again in this session", in Chinese); a permission card offers it
 	// only when set or for Claude.
 	AlwaysLabel string `json:"always_label,omitempty"`

@@ -524,6 +524,7 @@ func (n *Node) runCCPluginPermission(entry *ccPluginPerm, claude claudeProc, in 
 		AgentType:       in.AgentType,
 		MCPServerName:   in.MCPServerName,
 		MCPConfigSource: in.MCPConfigSource,
+		ContextText:     approvalContextText(in.LastAssistantMessage),
 	}
 	if in.MCPServer != nil {
 		ix.MCPServerName, ix.MCPConfigSource = in.MCPServer.Name, in.MCPServer.Source

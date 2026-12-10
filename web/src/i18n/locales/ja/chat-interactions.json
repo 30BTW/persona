@@ -64,6 +64,8 @@
   "request_changes": "修正を依頼",
   "approve": "承認",
   "permission_kicker": "承認を待っています",
+  "permission_context_label": "実行の経緯",
+  "permission_context_jump": "元のメッセージを表示",
   "permission_title": "{tool}の使用を許可しますか？",
   "gated_script_unknown": "このスクリプトには承認が必要なツールが含まれます。",
   "gated_local_files": "ローカルファイルにアクセスする可能性があります",

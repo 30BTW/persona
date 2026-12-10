@@ -65,6 +65,8 @@
   "request_changes": "Request changes",
   "approve": "Approve",
   "permission_kicker": "Waiting for your approval",
+  "permission_context_label": "Why this is asked",
+  "permission_context_jump": "View source message",
   "permission_title": "Allow {tool}?",
   "gated_script_unknown": "A tool named in this script needs approval.",
   "gated_local_files": "May access local files",

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { blockedDecisionSkip, decisionSource } from "../../lib/decision-details";
 import { decisionCards, type DecisionCard } from "../../lib/decision-pager";
+import { permissionContext } from "../../lib/permission-context";
 import type { Interaction, Item } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -20,7 +21,10 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   if (!card) return null;
   const task = card.taskTitle !== undefined;
   const otherConversation = Boolean(conversation && card.interaction.session_id && card.interaction.session_id !== conversation);
-  const target = task || otherConversation ? undefined : decisionSource(card.interaction, items, false);
+  const permCtx = card.interaction.kind === "permission" && !task && !otherConversation ? permissionContext(card.interaction, items) : undefined;
+  const target = task || otherConversation ? undefined
+    : card.interaction.kind === "permission" ? permCtx?.sourceItemId
+    : decisionSource(card.interaction, items, false);
   const blocked = blockedDecisionSkip(card.interaction);
   const skipHint = blocked && blocked !== "permission" ? t(`chat-interactions.decision_skip_${blocked}`) : undefined;
   const viewSource = (task || target || otherConversation) ? () => openSource(card, target) : undefined;
@@ -61,7 +65,7 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
         if (Math.abs(x) >= 48 && Math.abs(x) > 2 * Math.abs(y)) pager.go(pager.at + (x < 0 ? 1 : -1));
       }}>
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, position, source: card.taskTitle, onCollapse: collapseAction, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, position, source: card.taskTitle, permissionContext: permCtx, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>

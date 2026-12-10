@@ -1,6 +1,6 @@
 // Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
 // as CommandScreenCard does. Its optional question editor is a further chunk loaded only when that action opens.
-import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
@@ -9,17 +9,19 @@ import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
+import type { PermissionContext } from "../../lib/permission-context";
 import { draftSha256 } from "../../lib/sha256";
 import { cardToolName } from "../../lib/turns";
 import type { Interaction } from "../../lib/types";
 import { Button, cx, Kbd, SECRET_INPUT, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText } from "../../ui/ErrorNotice";
 import { useClamped } from "../../ui/use-clamped";
 import { isCommandInput, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
 import { DIFF_TOOLS, DiffBlocks, diffStats, editDiffs, lineDiff } from "./ActionRow";
 import { useChatCardTapGuard } from "./card-tap-guard";
-import { useDecisionEditor } from "./decision-card";
+import { DecisionCardContext, useDecisionEditor } from "./decision-card";
 import { CommandInputCard } from "./CommandInputCard";
 import { RowConfirm } from "../settings/SettingsParts";
 import { Card, permissionFrom, resolve, useCardKeys } from "./Interactions";
@@ -62,6 +64,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   const anyBusy = busy !== null || replyBusy;
   const sender = usePermissionSender(ix, { busy: anyBusy });
   const review = useApprovalReview(ix, sender.reviewToken);
+  const decisionCard = useContext(DecisionCardContext);
   const action = approvalAction(ix);
   const impactLine = action.impact;
   const confirming = review.choice !== null;
@@ -254,6 +257,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         </>
       }
     >
+      <PermissionContextBlock ix={ix} context={decisionCard?.permissionContext} onJump={decisionCard?.viewSource} />
       <VoiceLintBanner
         report={ix.lint_report}
         acked={ackHardBlocks}
@@ -354,6 +358,45 @@ export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, comp
       {ix.gated_command || (ix.tool_name !== "persona_settings" && ix.tool_input && Object.keys(ix.tool_input).length > 0)
         ? <ApprovalDetails ix={ix} complex={complex} />
         : <ToolPermissionDetails ix={ix} />}
+    </div>
+  );
+}
+
+/** The background that motivated the call: the assistant's own explanation just before it (or the node-supplied
+ *  context_text when the transcript is not loaded), with a jump to that message in the chat. Detached dock cards
+ *  otherwise show only the command and leave the owner guessing why it runs. */
+function PermissionContextBlock({ ix, context, onJump }: { ix: Interaction; context?: PermissionContext; onJump?: () => void }) {
+  const rationale = context?.rationale?.text?.trim() ?? "";
+  const request = context?.request?.text?.trim() ?? "";
+  const serverText = ix.context_text?.trim() ?? "";
+  // Prefer the transcript-derived text (it anchors a real message); the hook's context_text covers surfaces without items.
+  const text = rationale || serverText || request;
+  if (!text) return null;
+  const jumpable = Boolean(onJump && context?.sourceItemId);
+  return (
+    <div data-permission-context="" className="flex min-w-0 flex-col gap-1 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
+      <div className="flex min-w-0 items-center gap-1 text-submeta font-medium text-ink-3">
+        <Icon name="quote" size={12} className="shrink-0" />
+        <span className="truncate">{t("chat-interactions.permission_context_label")}</span>
+        {jumpable && (
+          <button
+            type="button"
+            data-permission-context-jump=""
+            onClick={onJump}
+            className="touch-hit ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm font-sans font-medium whitespace-nowrap text-ink-3 transition-colors hover:text-ink focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            <Icon name="cornerDownRight" size={12} />
+            {t("chat-interactions.permission_context_jump")}
+          </button>
+        )}
+      </div>
+      <CardText
+        id={`${ix.id}:context-background`}
+        title={detailsTitle(ix)}
+        text={text}
+        look="markdown"
+        lines={3}
+      />
     </div>
   );
 }
