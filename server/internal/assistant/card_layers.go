@@ -122,7 +122,7 @@ const (
 	cardAskEscalatedIrreversible = "ask_escalated_irreversible" // ask_route.go: ask_escalate with why_owner irreversible
 
 	// Producer-stamped decision-class sources (untagged legacy sources above stay category 0).
-	cardHealthTellFailed     = "health_tell_failed"    // health_tell.go: isolated Health track unconfirmed failure; owner must inspect in person
+	cardHealthTellFailed     = "health_tell_failed"    // healthtell_wire.go: isolated Health track unconfirmed failure; owner must inspect in person
 	cardSettingsDirection    = "settings_direction"    // persona_settings: goals, direction, delivery bar or autonomy rules
 	cardSettingsOwnerKnows   = "settings_owner_knows"  // persona_settings: personal facts, triage rules, notification or privacy preferences
 	cardSettingsOutward      = "settings_outward"      // persona_settings: outward identity or reply-relay settings

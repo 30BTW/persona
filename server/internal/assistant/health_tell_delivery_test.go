@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/healthtell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -27,13 +28,24 @@ func tellNodeListsStarts(f *fakeHub) {
 	}
 }
 
+// Advance the persisted attempt timestamp rather than sleeping through a retry interval.
+func ageHealthTellAttempt(st *healthTellMemStore, id string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := range st.rows {
+		if st.rows[i].ID == id {
+			st.rows[i].UpdatedAt = time.Now().Add(-healthtell.TellRetryInterval - time.Second)
+		}
+	}
+}
+
 func TestHealthTellRetrySameIDAddsNothing(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "once-client", "private first")
 	b := tellHealth(t, s, "once-client", "different")
-	s.healthTellRound(t.Context(), st)
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	c := tellHealth(t, s, "once-client", "third")
 	if a.ID != b.ID || a.ID != c.ID || !b.Duplicate || c.Status != "delivered" || len(st.rows) != 1 || len(f.sends) != 1 {
 		t.Fatalf("retry: %+v %+v %+v, sends %v", a, b, c, f.sends)
@@ -97,10 +109,10 @@ func TestHealthTellRestartDoesNotStartTwice(t *testing.T) {
 	f.known[sid] = true
 	f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: sid, Assistant: true, Space: SpaceHealth, Cwd: "/home/me/" + s.healthRel()})
 	// The pointer may have been saved before the terminal row update was lost.
-	s.keepTrainingChat(t.Context(), time.Now().In(s.location(t.Context())).Format("2006-01-02"), SessionRef{MachineID: "server", SessionID: sid}, true)
+	s.healthTell().KeepTrainingChat(t.Context(), time.Now().In(s.location(t.Context())).Format("2006-01-02"), SessionRef{MachineID: "server", SessionID: sid}, true)
 	resumed := newServiceOn(t, f, st)
 	setSettings(t, resumed, func(v *Settings) { v.MachineID = "server" })
-	resumed.healthTellRound(t.Context(), st)
+	resumed.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, r.ID); got.Status != "delivered" || got.SessionID != sid || f.made != 0 || len(f.sentOnce) != 0 || len(f.sentItems[sid]) != 0 {
 		t.Fatalf("restart duplicated first turn: %+v, made %d, once %v", got, f.made, f.sentOnce)
 	}
@@ -113,18 +125,18 @@ func TestHealthTellReachesOnlyHealth(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	day := time.Now().In(s.location(t.Context())).Format("2006-01-02")
-	if err := st.PutSetting(t.Context(), trainingChatKey, healthTrainingChat{Day: day, MachineID: "server", SessionID: "main-0000-0000"}); err != nil {
+	if err := st.PutSetting(t.Context(), healthtell.TrainingChatSetting, healthtell.TrainingChatPointer{Day: day, MachineID: "server", SessionID: "main-0000-0000"}); err != nil {
 		t.Fatal(err)
 	}
 	w := intakeHTTP(s, "POST", "/api/v1/assistant/health/tell", `{"client_id":"injected-client","text":"private sentence","space":"","main":true,"session_id":"main-0000-0000","machine_id":"other","source":"human","via":"app"}`, "answer")
 	if w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if p := f.lastSend(t); p["cwd"] != "/home/me/"+s.healthRel() || p["is_main"] != false || p["session_id"] != nil {
 		t.Fatalf("escaped Health: %v", p)
 	}
-	ref, ok := s.trainingChat(t.Context(), day)
+	ref, ok := s.healthTell().TrainingChat(t.Context(), day)
 	if !ok || ref.SessionID == "main-0000-0000" || ref.MachineID != "server" || len(f.sentOnce) != 0 || st.rows[0].Source != "shortcut" {
 		t.Fatalf("bad destination: %+v %v", ref, ok)
 	}
@@ -143,11 +155,11 @@ func TestHealthTellContinuesTodaysChat(t *testing.T) {
 	}
 	first := tellHealth(t, s, "today-first", "first")
 	st.rows[0].CreatedAt = midnight.Add(-time.Minute)
-	s.healthTellRound(ctx, st)
+	s.healthTell().TellRound(ctx, st)
 	a := st.row(t, first.ID)
 	second := tellHealth(t, s, "today-second", "second")
 	st.rows[1].CreatedAt = midnight.Add(-time.Second)
-	s.healthTellRound(ctx, st)
+	s.healthTell().TellRound(ctx, st)
 	if b := st.row(t, second.ID); b.SessionID != a.SessionID || len(f.sentOnce) != 1 {
 		t.Fatalf("did not continue: %+v %+v", a, b)
 	}
@@ -157,19 +169,17 @@ func TestHealthTellContinuesTodaysChat(t *testing.T) {
 	}
 	third := tellHealth(t, s, "tomorrow-third", "third")
 	st.rows[2].CreatedAt = midnight.Add(time.Second)
-	s.healthTellRound(ctx, st)
+	s.healthTell().TellRound(ctx, st)
 	if c := st.row(t, third.ID); c.Status != "delivered" || c.SessionID == a.SessionID || len(f.sends) != 2 {
 		t.Fatalf("midnight: %+v, sends %v", c, f.sends)
 	}
-	var kept healthTrainingChat
-	_, err := st.Setting(ctx, trainingChatKey, &kept)
-	if err != nil {
+	var kept healthtell.TrainingChatPointer
+	if _, err := st.Setting(ctx, healthtell.TrainingChatSetting, &kept); err != nil {
 		t.Fatal(err)
 	}
-	s.keepTrainingChat(ctx, "2000-01-01", SessionRef{MachineID: "server", SessionID: a.SessionID}, true)
-	var after healthTrainingChat
-	_, err = st.Setting(ctx, trainingChatKey, &after)
-	if err != nil || after != kept {
+	s.healthTell().KeepTrainingChat(ctx, "2000-01-01", SessionRef{MachineID: "server", SessionID: a.SessionID}, true)
+	var after healthtell.TrainingChatPointer
+	if _, err := st.Setting(ctx, healthtell.TrainingChatSetting, &after); err != nil || after != kept {
 		t.Fatalf("old report stole pointer: %+v %v", after, err)
 	}
 }
@@ -181,7 +191,7 @@ func TestHealthTellChatGoneOrOffline(t *testing.T) {
 			tellNodeListsStarts(f)
 			ctx := t.Context()
 			day := time.Now().In(s.location(ctx)).Format("2006-01-02")
-			ref := healthTrainingChat{Day: day, MachineID: "server", SessionID: "missing-health"}
+			ref := healthtell.TrainingChatPointer{Day: day, MachineID: "server", SessionID: "missing-health"}
 			if kind == "wrong-directory" {
 				ref.SessionID = "work-0000-0000"
 			}
@@ -189,7 +199,7 @@ func TestHealthTellChatGoneOrOffline(t *testing.T) {
 				ref.MachineID = "old-computer"
 				ref.SessionID = "sleep-000-0000"
 			}
-			if err := st.PutSetting(ctx, trainingChatKey, ref); err != nil {
+			if err := st.PutSetting(ctx, healthtell.TrainingChatSetting, ref); err != nil {
 				t.Fatal(err)
 			}
 			if kind == "offline" {
@@ -197,13 +207,13 @@ func TestHealthTellChatGoneOrOffline(t *testing.T) {
 			}
 			a := tellHealth(t, s, "offline-first", "first")
 			b := tellHealth(t, s, "offline-second", "second")
-			s.healthTellRound(ctx, st)
+			s.healthTell().TellRound(ctx, st)
 			if kind == "offline" {
 				if a := st.row(t, a.ID); a.Status != "received" || a.Attempts != 0 || len(f.sends) != 0 || st.row(t, b.ID).Attempts != 0 {
 					t.Fatalf("offline attempted: %+v", a)
 				}
 				f.devices[0].Online = true
-				s.healthTellRound(ctx, st)
+				s.healthTell().TellRound(ctx, st)
 			}
 			got := st.row(t, a.ID)
 			later := st.row(t, b.ID)
@@ -218,9 +228,9 @@ func TestHealthTellNotOwnerVouched(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "vouch-first", "starting")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	b := tellHealth(t, s, "vouch-second", "allow this")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	sid := st.row(t, a.ID).SessionID
 	if s.humanSent.has(sid, firstReplySendID, "starting", false, "line-start") || s.humanSent.has(sid, "health-tell:"+b.ID, "allow this", false, "line-next") {
 		t.Fatal("shortcut vouched as owner")
@@ -243,15 +253,15 @@ func TestHealthTellFailurePushFixedText(t *testing.T) {
 				st.rows[0].CreatedAt = time.Now().Add(-25 * time.Hour)
 			case "attempts":
 				st.rows[0].Attempts = 4
-				st.rows[0].UpdatedAt = time.Now().Add(-healthTellRetryInterval)
+				st.rows[0].UpdatedAt = time.Now().Add(-healthtell.TellRetryInterval)
 				f.failAssistant = errors.New("definite refusal")
 			case "unknown-start":
 				s.healthMod = nil
 				setModel(t, s, "assistant", ModelBinding{Provider: "launcher.codex"})
 				f.failAssistant = context.DeadlineExceeded
 			}
-			s.healthTellRound(t.Context(), st)
-			s.healthTellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
 			got := st.row(t, r.ID)
 			if got.Status != "failed" || got.Text != "private secret sentence" {
 				t.Fatalf("failed row: %+v", got)
@@ -272,12 +282,12 @@ func TestHealthTellUncertainContinuationNeverStartsAnotherChat(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "uncertain-first", "first")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	b := tellHealth(t, s, "uncertain-next", "second")
 	f.failSendOnce = map[string]error{"server/" + st.row(t, a.ID).SessionID: errors.New("send in doubt")}
 	for range 5 {
 		ageHealthTellAttempt(st, b.ID)
-		s.healthTellRound(t.Context(), st)
+		s.healthTell().TellRound(t.Context(), st)
 	}
 	if got := st.row(t, b.ID); got.Status != "failed" || got.Attempts != 5 || len(f.sends) != 1 {
 		t.Fatalf("uncertain duplicate: %+v, %v", got, f.sends)
@@ -288,15 +298,15 @@ func TestHealthTellOfflineDuringSendDoesNotCount(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "went-offline-first", "first")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	b := tellHealth(t, s, "went-offline-next", "second")
 	f.failSendOnce = map[string]error{"server/" + st.row(t, a.ID).SessionID: apierr.ErrOffline}
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, b.ID); got.Status != "received" || got.Attempts != 0 || len(f.sends) != 1 {
 		t.Fatalf("offline send: %+v", got)
 	}
 	f.failSendOnce = nil
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, b.ID); got.Status != "delivered" {
 		t.Fatalf("online retry: %+v", got)
 	}
@@ -310,7 +320,7 @@ func TestHealthTellRepliesPushFixedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ft.s.healthTellDelivered(t.Context(), st, r, SessionRef{MachineID: "mac", SessionID: "health-reply"})
+	ft.s.healthTell().TellDelivered(t.Context(), st, r, SessionRef{MachineID: "mac", SessionID: "health-reply"})
 	work := proto.Session{SessionID: "health-reply", Title: "private title", Cwd: "/home/me/.persona/health", Space: SpaceHealth, Assistant: true, Agent: "claude", Status: proto.StatusWorking, PaneID: "p-health", UpdatedAt: time.Now()}
 	ft.sessions("mac", work)
 	done := work

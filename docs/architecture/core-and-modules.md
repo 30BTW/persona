@@ -836,7 +836,7 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
   aliases); the `health_intake` table and its SQL stay in `internal/db`; the tool's description stays in
   `server/internal/prompts/mcp/health`. The Health *space* (its conversations' directory, policies and outbound
   confirmation, `server/internal/assistant/health.go`) is core: every core tool's space check reads it.
-  Tell Health (#14714, `server/internal/assistant/health_tell.go`) also belongs to the core, alongside workout uploads:
+  Tell Health (#14714, `server/internal/assistant/healthtell`) also belongs to the core, alongside workout uploads:
   it stores receipts and controls Health conversations, their delivery and their training-chat pointer. Its route
   and `health_tell` capability remain available when the Health data module is absent or switched off.
 - **Tests**: the module's tests run on a fake core (`fakecore_test.go`); the water import's acceptance also runs on the

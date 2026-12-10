@@ -188,7 +188,7 @@ func (h scheduleHost) KeepNoticeLater(to string, src string, title string, text 
 }
 
 func (h scheduleHost) KeepTrainingChat(ctx context.Context, day string, ref SessionRef, replace bool) {
-	h.s.keepTrainingChat(ctx, day, ref, replace)
+	h.s.healthTell().KeepTrainingChat(ctx, day, ref, replace)
 }
 
 func (h scheduleHost) KeepWorkoutReceipt(ctx context.Context, t schedule.Task) error {
@@ -375,7 +375,7 @@ func (h scheduleHost) TitleFixed(machine string, id string, started time.Time, k
 func (h scheduleHost) TodosLoaded() bool { return h.s.todosLoaded() }
 
 func (h scheduleHost) TrainingChat(ctx context.Context, day string) (SessionRef, bool) {
-	return h.s.trainingChat(ctx, day)
+	return h.s.healthTell().TrainingChat(ctx, day)
 }
 
 func (h scheduleHost) TransientTriageOn(ctx context.Context) bool { return h.s.transientTriageOn(ctx) }

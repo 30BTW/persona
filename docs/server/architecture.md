@@ -1514,14 +1514,14 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   root's one device-call path (`callDevice`) stays there too; the component only waits out a task execution's
   compatibility refusals (`WaitTaskExecution`). The briefing (`briefing.go`, `briefing_waits.go`, `later.go`,
   `today.go`), the north-star readout (`north_star.go`, now moved) and the health files (`health.go`, `health_tell.go`,
-  `workouts.go`) stay in the root for moves of their own: each is a cluster of its own that reads the schedule or
-  answers its `Host`, and moving it with the schedule would widen the `Host` (`schedule.map` lists them with the
-  numbers); the availability metrics, which name nothing of the schedule, moved next (below). The root's integration tests
-  seed and read the schedule's state through its `hooks.go`; its tests that need no root production code are internal
-  tests of the component. A root test that built a `Service` only to reach the schedule moves there too and runs on
-  `serviceHost` (`server/internal/assistant/schedule/service_host_test.go`), a `Host` that answers as that `Service`
-  does; one whose check goes through the root's wiring stays (a task view's request memo, the root's push path, or a
-  task route's model resolution, which reaches the schedule again through the models' `Host`).
+  now moved, `workouts.go`) stay in the root for moves of their own: each is a cluster of its own that reads the
+  schedule or answers its `Host`, and moving it with the schedule would widen the `Host` (`schedule.map` lists them with
+  the numbers); the availability metrics, which name nothing of the schedule, moved next (below). The root's integration
+  tests seed and read the schedule's state through its `hooks.go`; its tests that need no root production code are
+  internal tests of the component. A root test that built a `Service` only to reach the schedule moves there too and
+  runs on `serviceHost` (`server/internal/assistant/schedule/service_host_test.go`), a `Host` that answers as that
+  `Service` does; one whose check goes through the root's wiring stays (a task view's request memo, the root's push
+  path, or a task route's model resolution, which reaches the schedule again through the models' `Host`).
 - **The availability component** is `assistant/availability` (#24055): the owner's wait for an assistant
   conversation's reply, what its rounds are spent on, how long system messages wait in its queue, who answers the
   cards, and what supervision costs per accepted task, two files moved with the same codemod
@@ -1965,6 +1965,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   and revision books, the reports' stage book and the fleet's interactions under their locks, and `task_writes.go` and
   `task_links.go` hold the root's side of `assistant/task/taskapp`'s `Host`. The root's integration tests of the tools
   stay in the root; the tools' own tests are the component's, on a `platformtest.FakeBase`.
+- **Tell Health** is `assistant/healthtell` (#7891, #14714): the receipt route (`POST /api/v1/assistant/health/tell`),
+  the training chat's pointer, and the single worker that delivers the kept sentences in order to the day's training
+  chat or to a new Health conversation. `health_tell.go` moved with the codemod
+  (`server/scripts/assistant_extract/healthtell.map` has the replay command and the hand edits). The loop's wake and
+  the pointer's lock, once two `Service` fields, are the component's; the root reaches it through `s.healthTell()`
+  (`healthtell_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it on first use in
+  one atomic pointer field, so the `Service` has one field fewer. Its `Host` asks in its own words: the settings'
+  machine as a value rather than the settings, whether a training chat is still open in the Health space (the
+  conversations and the schedule's directory check behind one answer), one send, a signed-in start, whether the
+  Health space's start runs in Claude Code, and the watch's answer-only role. The failure push stays in the root
+  (`TellUnconfirmed`), with its card source, where `TestAllAssistantPushesTagCardSource` reads it. `service.go` calls
+  the routes through a one-line forwarder in the wire file, and the schedule's adapter asks the component for the
+  training chat. The Health module's adapter (`health_layer.go`, `health_deep.go`) stays in the root. The root's
+  integration tests run the delivery through a whole `Service` and reach it through `hooks.go`; the component's own
+  tests run on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

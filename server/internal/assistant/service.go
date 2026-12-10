@@ -425,8 +425,7 @@ type Service struct {
 	infoTags             infotagcap.Cache       // info_tag.go
 	infoTagWaiting       infotagwait.Book       // info_use.go
 	captures             captureWork            // capture_sort.go: wakes the loop that sorts quick captures
-	healthTells          captureWork            // health_tell.go: wakes ordered Health delivery
-	trainingChatMu       sync.Mutex
+	healthTells          healthTellRef
 	spaceFill            spaceBackfill  // conversation_space_backfill.go
 	outcomeLines         outcomeLines   // todo_outcome.go
 	workerOutcomes       workerOutcomes // worker_memory.go

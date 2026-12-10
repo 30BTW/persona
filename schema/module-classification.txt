@@ -178,6 +178,7 @@ go server/internal/assistant/foldadapt core
 go server/internal/assistant/githubdiag core
 go server/internal/assistant/idleness core
 go server/internal/assistant/handoffstats core
+go server/internal/assistant/healthtell core
 go server/internal/assistant/histguard core
 go server/internal/assistant/histguard/integration core
 go server/internal/assistant/hometerm core

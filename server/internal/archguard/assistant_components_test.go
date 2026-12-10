@@ -51,6 +51,7 @@ var componentHooks = []struct {
 	{"internal/assistant/convattention/hooks.go", 2},  // the root's attention tests that run the scan through the session lists: a revision's cached verdict and its type (#7891)
 	{"internal/assistant/autofresh/hooks.go", 1},      // the root's idle rotation test: the cooldown a restarted manager reads from the saved batches (#7891)
 	{"internal/assistant/sessionreview/hooks.go", 16}, // the root's session review tests: the book's key and stored form, a review's id prefix, the send answer, the delivery mark, two answered states, a lost write's error, a restart's forgetting, the runs a turn end holds, a review written, failed, finished or answered, and two lookups (#7891)
+	{"internal/assistant/healthtell/hooks.go", 6},     // the root's Tell Health tests: a round and a delivery on their own store, the store's interface, the training chat's setting and pointer, and the retry interval (#7891)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

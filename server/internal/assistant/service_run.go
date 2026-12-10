@@ -74,7 +74,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.interactiveTurnsLoop(ctx) // accepted app starts and Inbox handoffs
 	go s.keptMessages().Loop(ctx)  // the owner's messages that could not go in (assistant/undelivered)
 	go s.captureLoop(ctx)          // sorting and filing quick captures (capture_sort.go)
-	go s.healthTellLoop(ctx)
+	go s.healthTell().Loop(ctx)
 	go s.schedule().FailureNoticeLoop(ctx) // retrying scheduled failure/recovery notices (schedule_failure_notices.go)
 	go s.schedule().WakeOnLoop(ctx)        // follow-ups that wait for a reply in a chat (schedule_wake_on.go)
 	go s.commandGate.Run(ctx)

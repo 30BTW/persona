@@ -13,24 +13,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Advance the persisted attempt timestamp rather than sleeping through a retry interval.
-func ageHealthTellAttempt(st *healthTellMemStore, id string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for i := range st.rows {
-		if st.rows[i].ID == id {
-			st.rows[i].UpdatedAt = time.Now().Add(-healthTellRetryInterval - time.Second)
-		}
-	}
-}
-
 func TestHealthTellContinuationKeepsItsTarget(t *testing.T) {
 	for _, scenario := range []string{"pointer-changed", "lookup-misses", "restart-after-send"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, f, st := healthTellService(t)
 			tellNodeListsStarts(f)
 			a := tellHealth(t, s, "pinned-first", "first")
-			s.healthTellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
 			original := st.row(t, a.ID).SessionID
 			b := tellHealth(t, s, "pinned-second", "second")
 			typed, calls := 0, 0
@@ -61,7 +50,7 @@ func TestHealthTellContinuationKeepsItsTarget(t *testing.T) {
 			if scenario == "restart-after-send" {
 				st.resultFailures = 1
 			}
-			s.healthTellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
 			pending := st.row(t, b.ID)
 			if pending.Status != "received" || pending.SessionID != original || pending.MachineID != "server" || typed != 1 {
 				t.Fatalf("lost pending target: %+v typed=%d", pending, typed)
@@ -72,7 +61,7 @@ func TestHealthTellContinuationKeepsItsTarget(t *testing.T) {
 			if scenario != "lookup-misses" {
 				day := pending.CreatedAt.In(s.location(t.Context())).Format("2006-01-02")
 				f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "replacement-chat", Assistant: true, Space: SpaceHealth, Cwd: "/home/me/" + s.healthRel()})
-				s.keepTrainingChat(t.Context(), day, SessionRef{MachineID: "server", SessionID: "replacement-chat"}, true)
+				s.healthTell().KeepTrainingChat(t.Context(), day, SessionRef{MachineID: "server", SessionID: "replacement-chat"}, true)
 			}
 			if scenario == "lookup-misses" {
 				miss := true
@@ -101,7 +90,7 @@ func TestHealthTellContinuationKeepsItsTarget(t *testing.T) {
 			}
 			for range 3 {
 				ageHealthTellAttempt(st, b.ID)
-				s.healthTellRound(t.Context(), st)
+				s.healthTell().TellRound(t.Context(), st)
 				if len(f.sends) != 1 || st.row(t, b.ID).NewSessionID != "" {
 					t.Fatalf("uncertain continuation started another chat: %+v sends=%v", st.row(t, b.ID), f.sends)
 				}
@@ -121,15 +110,15 @@ func TestHealthTellContinuationWaitsForDurableTarget(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "target-first", "first")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	b := tellHealth(t, s, "target-second", "second")
 	st.targetFailure = true
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, b.ID); got.Attempts != 0 || got.SessionID != "" || len(f.sentOnce) != 0 || len(f.sends) != 1 {
 		t.Fatalf("sent without target write: %+v", got)
 	}
 	st.targetFailure = false
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, b.ID); got.Status != "delivered" || got.SessionID != st.row(t, a.ID).SessionID {
 		t.Fatalf("target recovery: %+v", got)
 	}
@@ -141,23 +130,23 @@ func TestHealthTellDeletedTrainingChatIsReplaced(t *testing.T) {
 			s, f, st := healthTellService(t)
 			tellNodeListsStarts(f)
 			a := tellHealth(t, s, "deleted-first", "first")
-			s.healthTellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
 			original := st.row(t, a.ID).SessionID
 			b := tellHealth(t, s, "deleted-second", "second")
 			if pinned {
 				f.failSendOnce = map[string]error{"server/" + original: errors.New("send in doubt")}
-				s.healthTellRound(t.Context(), st)
+				s.healthTell().TellRound(t.Context(), st)
 				ageHealthTellAttempt(st, b.ID)
 			}
 			if w := serve(s, "DELETE", "/api/v1/assistant/conversations/"+original, `{"machine_id":"server"}`); w.Code != 200 {
 				t.Fatalf("delete: %d %s", w.Code, w.Body)
 			}
-			s.healthTellRound(t.Context(), st)
+			s.healthTell().TellRound(t.Context(), st)
 			got := st.row(t, b.ID)
 			if got.Status != "delivered" || got.SessionID == original || got.NewSessionID == "" || len(f.sends) != 2 || len(f.pushes) != 0 {
 				t.Fatalf("deleted target: %+v starts=%d pushes=%v", got, len(f.sends), f.pushes)
 			}
-			ref, ok := s.trainingChat(t.Context(), got.CreatedAt.In(s.location(t.Context())).Format("2006-01-02"))
+			ref, ok := s.healthTell().TrainingChat(t.Context(), got.CreatedAt.In(s.location(t.Context())).Format("2006-01-02"))
 			if !ok || ref.SessionID != got.SessionID {
 				t.Fatalf("pointer not replaced: %+v %v", ref, ok)
 			}
@@ -178,8 +167,8 @@ func TestHealthTellExpiredBurstPushesOncePerRound(t *testing.T) {
 		st.mu.Unlock()
 	}
 	f.devices[0].Online = false
-	s.healthTellRound(t.Context(), st)
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	for _, r := range st.rows {
 		if r.Status != "failed" || r.Text != "private sentence" {
 			t.Fatalf("expired row: %+v", r)
@@ -194,14 +183,14 @@ func TestHealthTellNewReceiptsDoNotAccelerateRetry(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	a := tellHealth(t, s, "cooldown-first", "first")
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	b := tellHealth(t, s, "cooldown-blocked", "second")
 	attempts := 0
 	f.answerNode(assistantwire.DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) { attempts++; return nil, errors.New("send in doubt") })
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	for i := range 5 {
 		tellHealth(t, s, fmt.Sprintf("cooldown-new-%d", i), "later")
-		s.healthTellRound(t.Context(), st)
+		s.healthTell().TellRound(t.Context(), st)
 	}
 	if got := st.row(t, b.ID); got.Attempts != 1 || attempts != 1 || got.SessionID != st.row(t, a.ID).SessionID || len(f.sends) != 1 {
 		t.Fatalf("accelerated retry: %+v attempts=%d starts=%d", got, attempts, len(f.sends))
@@ -212,7 +201,7 @@ func TestHealthTellNewReceiptsDoNotAccelerateRetry(t *testing.T) {
 		}
 	}
 	ageHealthTellAttempt(st, b.ID)
-	s.healthTellRound(t.Context(), st)
+	s.healthTell().TellRound(t.Context(), st)
 	if got := st.row(t, b.ID); got.Attempts != 2 || attempts != 2 {
 		t.Fatalf("retry did not resume after interval: %+v attempts=%d", got, attempts)
 	}

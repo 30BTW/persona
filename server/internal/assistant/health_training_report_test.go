@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/healthtell"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -49,7 +50,7 @@ func putTrainingReportChat(t *testing.T, s *Service, f *fakeHub, day, sid string
 	t.Helper()
 	f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: sid, Space: SpaceHealth, Assistant: true, Cwd: "/home/me/" + s.healthRel(), Launcher: "claude", Agent: "claude"})
 	f.known[sid] = true
-	s.keepTrainingChat(t.Context(), day, SessionRef{MachineID: "server", SessionID: sid}, true)
+	s.healthTell().KeepTrainingChat(t.Context(), day, SessionRef{MachineID: "server", SessionID: sid}, true)
 }
 
 func TestStrengthReportContinuesTrainingChat(t *testing.T) {
@@ -94,9 +95,8 @@ func TestStrengthReportStartsTrainingChat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var kept healthTrainingChat
-			ok, err := d.Setting(t.Context(), trainingChatKey, &kept)
-			if err != nil || !ok || kept.Day != day || kept.SessionID != sess.SessionID || kept.SessionID == "gone-training" || kept.MachineID != "server" {
+			var kept healthtell.TrainingChatPointer
+			if ok, err := d.Setting(t.Context(), healthtell.TrainingChatSetting, &kept); err != nil || !ok || kept.Day != day || kept.SessionID != sess.SessionID || kept.SessionID == "gone-training" || kept.MachineID != "server" {
 				t.Fatalf("new training pointer: %+v %v", kept, err)
 			}
 			if p := f.lastSend(t); p["session_id"] != nil || p["cwd"] != "/home/me/"+s.healthRel() {
@@ -121,8 +121,8 @@ func TestStrengthReportReplacesDeletedTrainingChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var kept healthTrainingChat
-	if ok, err := d.Setting(t.Context(), trainingChatKey, &kept); err != nil || !ok || kept.SessionID != sess.SessionID || kept.SessionID == "deleted-training-report" || kept.Day != day {
+	var kept healthtell.TrainingChatPointer
+	if ok, err := d.Setting(t.Context(), healthtell.TrainingChatSetting, &kept); err != nil || !ok || kept.SessionID != sess.SessionID || kept.SessionID == "deleted-training-report" || kept.Day != day {
 		t.Fatalf("deleted report chat was not replaced: %+v %v", kept, err)
 	}
 	if p := f.lastSend(t); p["session_id"] != nil {
@@ -150,8 +150,8 @@ func TestNonStrengthReportUnchanged(t *testing.T) {
 			}
 			day := w.Start.In(s.location(t.Context())).Format("2006-01-02")
 			putTrainingReportChat(t, s, f, day, "unrelated-training")
-			var kept healthTrainingChat
-			if _, err := s.store().Setting(t.Context(), trainingChatKey, &kept); err != nil {
+			var kept healthtell.TrainingChatPointer
+			if _, err := s.store().Setting(t.Context(), healthtell.TrainingChatSetting, &kept); err != nil {
 				t.Fatal(err)
 			}
 			got, selectedDay := s.workoutPromptNow(t.Context(), task)
@@ -164,8 +164,8 @@ func TestNonStrengthReportUnchanged(t *testing.T) {
 			if p := f.lastSend(t); p["session_id"] != nil {
 				t.Fatalf("non-strength used training pointer: %v", p)
 			}
-			var after healthTrainingChat
-			if _, err := s.store().Setting(t.Context(), trainingChatKey, &after); err != nil || after != kept {
+			var after healthtell.TrainingChatPointer
+			if _, err := s.store().Setting(t.Context(), healthtell.TrainingChatSetting, &after); err != nil || after != kept {
 				t.Fatalf("ordinary report changed pointer: %+v %v", after, err)
 			}
 		})

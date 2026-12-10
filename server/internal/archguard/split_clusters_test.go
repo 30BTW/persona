@@ -221,6 +221,11 @@ var movedClusters = []struct {
 	// calls) is the root's side and matches no prefix; the rest of the Core Task's reads, writes, links and stages
 	// (task_reads.go, task_writes.go, task_links.go, task_stages.go, task_stage_kind.go) stays in the root.
 	{"assistant", "assistant/task/records", []string{"task_tool_records"}, nil},
+	// Tell Health (#7891, #14714): the receipt route, the training chat's pointer and the single worker that delivers
+	// the sentences in order. healthtell_wire.go (the Host, the failure push with its card source and the routes'
+	// forwarder service.go calls) matches no prefix, and health_layer.go and health_deep.go (the Health module's
+	// adapter) stay in the root; the root's integration tests keep their files' names.
+	{"assistant", "assistant/healthtell", []string{"health_tell"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
