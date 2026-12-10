@@ -486,11 +486,18 @@ func (n *Node) assistantHome(id, cwd string) string {
 	return cwd
 }
 
+var formerProjectPrefix = sync.OnceValue(func() string {
+	return "-" + nonAlnum.ReplaceAllString(compat.StateDir, "-")
+})
+
+var meetingProjectMarkers = sync.OnceValue(func() [2]string {
+	return [2]string{"--persona-guest-meeting-", formerProjectPrefix() + "-guest-meeting-"}
+})
+
 // isMeetingRoomProject: base is the projects folder of a meeting room's directory (guest-meeting/<recording id> in the
 // node's state directory, either spelling).
 func isMeetingRoomProject(base string) bool {
-	former := "-" + nonAlnum.ReplaceAllString(compat.StateDir, "-")
-	for _, mark := range []string{"--persona-guest-meeting-", former + "-guest-meeting-"} {
+	for _, mark := range meetingProjectMarkers() {
 		if i := strings.LastIndex(base, mark); i >= 0 && uuidRe.MatchString(base[i+len(mark):]) {
 			return true
 		}

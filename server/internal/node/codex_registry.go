@@ -1119,7 +1119,7 @@ func (p *codexListPass) ownPersona(n *Node) ownPersona {
 	}
 	if p.persona == nil {
 		homeReal := n.listHomeAlias.resolve(n.home, time.Now(), realHome)
-		o := ownPersonaWithHome(n.home, homeReal, p, n.dir, identity.DataDir(n.home))
+		o := ownPersonaWithHome(n.home, homeReal, p, guestPathCaseFold(), n.dir, identity.DataDir(n.home))
 		p.persona = &o
 	}
 	return *p.persona

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -515,9 +516,9 @@ func (n *Node) guestSessionInfoLookup(id, fallbackCwd string, lookDisk bool, pas
 		if tid == "" || !validID(tid) {
 			return
 		}
-		if src := n.claudeTranscript(tid, lookDisk); src != "" && n.isGuestTranscriptPathIn(src, pass) {
+		if guest, room := n.guestTranscriptPathIn(n.claudeTranscript(tid, lookDisk), pass); guest {
 			isGuest = true
-			if n.isMeetingRoomTranscriptPathIn(src, pass) {
+			if room {
 				isRoom = true
 				if kind == "" {
 					kind = guestMeeting
@@ -907,37 +908,8 @@ func (n *Node) isMeetingRoomTranscriptPath(src string) bool {
 }
 
 func (n *Node) isMeetingRoomTranscriptPathIn(src string, pass *codexListPass) bool {
-	if src == "" {
-		return false
-	}
-	base := filepath.Base(filepath.Dir(src))
-	matchBase := base
-	if guestPathCaseFold() {
-		matchBase = strings.ToLower(base)
-	}
-	if isMeetingRoomProject(base) || (guestPathCaseFold() && isMeetingRoomProject(matchBase)) {
-		return true
-	}
-	matchMeetingRest := func(rest string) bool {
-		if guestPathCaseFold() {
-			rest = strings.ToLower(rest)
-		}
-		if uuidRe.MatchString(rest) {
-			return true
-		}
-		// Nested subdirectories inside guest-meeting/<uuid>/<sub> encode as `<prefix><uuid>-<sub>`.
-		return len(rest) > 36 && rest[36] == '-' && uuidRe.MatchString(rest[:36])
-	}
-	for _, prefix := range pass.ownPersona(n).meetings {
-		cmpPrefix := prefix
-		if guestPathCaseFold() {
-			cmpPrefix = strings.ToLower(prefix)
-		}
-		if rest, ok := strings.CutPrefix(matchBase, cmpPrefix); ok && matchMeetingRest(rest) {
-			return true
-		}
-	}
-	return false
+	_, meeting := n.guestTranscriptPathIn(src, pass)
+	return meeting
 }
 
 // isGuestTranscriptPath reports whether Claude transcript file src lives inside a meeting room or extension guest
@@ -947,35 +919,55 @@ func (n *Node) isGuestTranscriptPath(src string) bool {
 }
 
 func (n *Node) isGuestTranscriptPathIn(src string, pass *codexListPass) bool {
+	guest, _ := n.guestTranscriptPathIn(src, pass)
+	return guest
+}
+
+// guestTranscriptPathIn reports guest and meeting-room status for the list and fork guards, using a fresh ownPersona as needed when pass is nil.
+func (n *Node) guestTranscriptPathIn(src string, pass *codexListPass) (guest, meeting bool) {
+	return guestTranscriptPath(src, guestPathCaseFold(), func() ownPersona { return pass.ownPersona(n) })
+}
+
+// Both state directory spellings produce lowercase ASCII markers.
+var guestProjectSuffixes = sync.OnceValue(func() [2]struct{ exact, nested string } {
+	current, former := "--persona-guest", formerProjectPrefix()+"-guest"
+	return [2]struct{ exact, nested string }{{current, current + "-"}, {former, former + "-"}}
+})
+
+// guestTranscriptPath uses the supplied fold mode and asks for the matching project names only after the generic
+// meeting check. A state root can itself contain a guest marker, so owned meetings take priority over guest suffixes.
+func guestTranscriptPath(src string, fold bool, own func() ownPersona) (guest, meeting bool) {
 	if src == "" {
-		return false
-	}
-	if n.isMeetingRoomTranscriptPathIn(src, pass) {
-		return true
+		return false, false
 	}
 	base := filepath.Base(filepath.Dir(src))
-	if guestPathCaseFold() {
-		base = strings.ToLower(base)
+	matchBase := base
+	if fold {
+		matchBase = strings.ToLower(base)
 	}
-	former := "-" + nonAlnum.ReplaceAllString(compat.StateDir, "-")
-	for _, suffix := range []string{"--persona-guest", former + "-guest"} {
-		if guestPathCaseFold() {
-			suffix = strings.ToLower(suffix)
-		}
-		if strings.HasSuffix(base, suffix) || strings.Contains(base, suffix+"-") {
-			return true
-		}
+	if isMeetingRoomProject(base) || (fold && isMeetingRoomProject(matchBase)) {
+		return true, true
 	}
-	for _, dir := range pass.ownPersona(n).dirs {
-		pfx := projectName(filepath.Join(dir, "guest"))
-		if guestPathCaseFold() {
-			pfx = strings.ToLower(pfx)
-		}
-		if base == pfx || strings.HasPrefix(base, pfx+"-") {
-			return true
+	persona := own()
+	for _, prefix := range persona.meetingProjects {
+		if rest, ok := strings.CutPrefix(matchBase, prefix); ok {
+			// Nested directories encode as `<prefix><uuid>-<sub>`.
+			if uuidRe.MatchString(rest) || (len(rest) > 36 && rest[36] == '-' && uuidRe.MatchString(rest[:36])) {
+				return true, true
+			}
 		}
 	}
-	return false
+	for _, suffix := range guestProjectSuffixes() {
+		if strings.HasSuffix(matchBase, suffix.exact) || strings.Contains(matchBase, suffix.nested) {
+			return true, false
+		}
+	}
+	for _, pfx := range persona.guestProjects {
+		if strings.HasPrefix(matchBase, pfx) && (len(matchBase) == len(pfx) || matchBase[len(pfx)] == '-') {
+			return true, false
+		}
+	}
+	return false, false
 }
 
 // roomCwd: cwd is (or is nested inside) a meeting room's directory on this node, guest-meeting/<recording id> in any
