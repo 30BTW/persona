@@ -616,6 +616,69 @@ func TestGlobalBoundaryStorePriorUndosReplay(t *testing.T) {
 	}
 }
 
+func TestGlobalBoundaryStoreUndoRestoresPriorGuidance(t *testing.T) {
+	ctx := t.Context()
+	st := newMemRevisionStore()
+	bs := GlobalBoundariesAt(st)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	pattern := assistantwire.MemoryDreamBoundaryPatternUnpromptedCommitment
+	g1 := "Do not promise delivery dates without owner approval."
+	g2 := "Never promise delivery dates or scope commitments without owner approval."
+	g3 := "Confirm delivery dates with the owner before committing."
+
+	if state, err := bs.Apply(ctx, pattern, "op-1", "", g1, now); err != nil || state != Applied {
+		t.Fatalf("Apply op-1 = (%q, %v), want applied", state, err)
+	}
+	if state, err := bs.Apply(ctx, pattern, "op-2", g1, g2, now.Add(time.Minute)); err != nil || state != Applied {
+		t.Fatalf("Apply op-2 = (%q, %v), want applied", state, err)
+	}
+	if state, err := bs.Undo(ctx, pattern, "op-2", g1, g2); err != nil || state != Undone {
+		t.Fatalf("Undo op-2 = (%q, %v), want undone", state, err)
+	}
+
+	// Undoing op-2 must keep g1 active in CurrentGuidance and ActiveGuidance.
+	if cur, err := bs.CurrentGuidance(ctx, pattern); err != nil || cur != g1 {
+		t.Fatalf("CurrentGuidance after undo = (%q, %v), want %q", cur, err, g1)
+	}
+	if active, err := bs.ActiveGuidance(ctx); err != nil || len(active) != 1 || active[0] != g1 {
+		t.Fatalf("ActiveGuidance after undo = (%v, %v), want [%q]", active, err, g1)
+	}
+	if rec, err := bs.Receipt(ctx, pattern, "op-2"); err != nil || rec != Undone {
+		t.Fatalf("Receipt(op-2) after undo = (%q, %v), want undone", rec, err)
+	}
+
+	// Replaying the undone op-2 with matching before/after stays Undone, while mismatched payloads Conflict.
+	if state, err := bs.Undo(ctx, pattern, "op-2", g1, g2); err != nil || state != Undone {
+		t.Fatalf("Replay Undo(op-2) = (%q, %v), want undone", state, err)
+	}
+	if state, err := bs.Undo(ctx, pattern, "op-2", "wrong", g2); err != nil || state != Conflict {
+		t.Fatalf("Mismatched Undo(op-2) = (%q, %v), want conflict", state, err)
+	}
+	if state, err := bs.Apply(ctx, pattern, "op-2", g1, g2, now.Add(2*time.Minute)); err != nil || state != Undone {
+		t.Fatalf("Replay Apply(op-2) = (%q, %v), want undone", state, err)
+	}
+	if state, err := bs.Apply(ctx, pattern, "op-2", "wrong", g2, now.Add(2*time.Minute)); err != nil || state != Conflict {
+		t.Fatalf("Mismatched Apply(op-2) = (%q, %v), want conflict", state, err)
+	}
+
+	// Subsequent CAS Apply must match the restored g1 and reject an empty before value.
+	if state, err := bs.Apply(ctx, pattern, "op-3", "", g3, now.Add(3*time.Minute)); err != nil || state != Conflict {
+		t.Fatalf("Apply op-3 with empty before = (%q, %v), want conflict", state, err)
+	}
+	if state, err := bs.Apply(ctx, pattern, "op-3", g1, g3, now.Add(3*time.Minute)); err != nil || state != Applied {
+		t.Fatalf("Apply op-3 from restored g1 = (%q, %v), want applied", state, err)
+	}
+	if cur, err := bs.CurrentGuidance(ctx, pattern); err != nil || cur != g3 {
+		t.Fatalf("CurrentGuidance after op-3 = (%q, %v), want %q", cur, err, g3)
+	}
+	if rec, err := bs.Receipt(ctx, pattern, "op-2"); err != nil || rec != Undone {
+		t.Fatalf("Receipt(op-2) after op-3 = (%q, %v), want undone", rec, err)
+	}
+	if state, err := bs.Undo(ctx, pattern, "op-2", g1, g2); err != nil || state != Undone {
+		t.Fatalf("PriorUndos Undo(op-2) after op-3 = (%q, %v), want undone", state, err)
+	}
+}
+
 func TestDismissPendingForEntityAndIndependentPruneCaps(t *testing.T) {
 	ctx := t.Context()
 	st := newMemRevisionStore()

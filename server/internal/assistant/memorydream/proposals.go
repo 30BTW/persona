@@ -391,21 +391,21 @@ func (s GlobalBoundaryStore) load(ctx context.Context) (assistantwire.MemoryDrea
 	return book, err
 }
 
-// CurrentGuidance returns the currently active guidance for pattern, or "" when inactive/undone.
+// CurrentGuidance returns the currently active guidance for pattern, or "" when none is active.
 func (s GlobalBoundaryStore) CurrentGuidance(ctx context.Context, pattern assistantwire.MemoryDreamBoundaryPattern) (string, error) {
 	book, err := s.load(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, entry := range book.Entries {
-		if entry.Pattern == pattern && !entry.Undone {
+		if entry.Pattern == pattern {
 			return entry.Guidance, nil
 		}
 	}
 	return "", nil
 }
 
-// ActiveGuidance returns all owner-approved active (non-undone) global boundary rules sorted deterministically
+// ActiveGuidance returns all owner-approved active global boundary rules sorted deterministically
 // by pattern. Rules are persisted in GlobalBoundariesKey ready for outbound prompt and boundary consumers.
 func (s GlobalBoundaryStore) ActiveGuidance(ctx context.Context) ([]string, error) {
 	book, err := s.load(ctx)
@@ -414,7 +414,7 @@ func (s GlobalBoundaryStore) ActiveGuidance(ctx context.Context) ([]string, erro
 	}
 	var entries []assistantwire.MemoryDreamGlobalBoundaryEntry
 	for _, e := range book.Entries {
-		if !e.Undone && strings.TrimSpace(e.Guidance) != "" {
+		if strings.TrimSpace(e.Guidance) != "" {
 			entries = append(entries, e)
 		}
 	}
@@ -448,7 +448,11 @@ func (s GlobalBoundaryStore) Apply(
 			cur := &book.Entries[i]
 			if cur.OperationID == opID {
 				if cur.Undone {
-					state = Undone
+					if cur.Guidance == before && cur.PriorGuidance == after {
+						state = Undone
+					} else {
+						state = Conflict
+					}
 				} else if cur.Guidance == after {
 					state = Applied
 				} else {
@@ -464,11 +468,7 @@ func (s GlobalBoundaryStore) Apply(
 				}
 				return false, nil
 			}
-			curActive := ""
-			if !cur.Undone {
-				curActive = cur.Guidance
-			}
-			if curActive != before {
+			if cur.Guidance != before {
 				state = Conflict
 				return false, nil
 			}
@@ -561,7 +561,11 @@ func (s GlobalBoundaryStore) Undo(
 				return false, nil
 			}
 			if cur.Undone {
-				state = Undone
+				if cur.Guidance == before && cur.PriorGuidance == after {
+					state = Undone
+				} else {
+					state = Conflict
+				}
 				return false, nil
 			}
 			if cur.Guidance != after {
