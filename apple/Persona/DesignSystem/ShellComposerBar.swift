@@ -318,7 +318,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 )
             input
         }
-        .modifier(ComposerSurface(glass: true))
+        .modifier(ComposerSurface(glass: true, flat: focused.wrappedValue))
         #if os(iOS)
         .overlay { ComposerHoldOverlay(hold: hold, meter: dictation.meter) }
         .coordinateSpace(.named(ComposerHold.space))
@@ -847,24 +847,36 @@ private struct ComposerBoxLayout: Layout {
 /// docs/assistant/voice.md 6.2): Liquid Glass in the glass styles. Everything else that wears the composer's shape (search,
 /// the attach and image sheets, the meeting question, the held mic's card) keeps the solid card, so nothing under it reads
 /// through: the held mic's card covers the composer's own stop and send (#28095).
+///
+/// `flat` (the shell composer while it has the keyboard, #28160): the glass is switched off and the card is the composer's
+/// fill and hairline with no shadow. With the keyboard up the list rests at its newest message and a scroll dismisses the
+/// keyboard, so nothing is ever behind the glass: all it drew was a frosted plate and the system's shadow, a gray halo
+/// out to the screen's edges and down into the keyboard, the whole reading as a masked bottom bar.
 struct ComposerSurface: ViewModifier {
     var glass = false
+    var flat = false
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous)
         if AppStyle.current.usesBeautifulUI {
             content.buiSurface(radius: Theme.Shell.composerRadius, elevation: .raised)
         } else if glass, StyleSpec.current.usesGlass {
             // The token rounds the single line into a capsule and gives taller cards (including queue banners) room.
-            content.surface(in: RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous))
+            // The fill and stroke fade rather than come and go, and the glass is switched off rather than left out: a
+            // different view tree would remake the text field inside and drop its focus as it is taken.
+            content
+                .background { shape.fill(Theme.Shell.composer).opacity(flat ? 1 : 0) }
+                .overlay { shape.strokeBorder(Theme.Shell.composerStroke, lineWidth: Theme.Size.hairline).opacity(flat ? 1 : 0) }
+                .surface(flat: flat, in: shape)
         } else {
             content
                 .background {
-                    RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous)
+                    shape
                         .fill(Theme.Shell.composer)
                         .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous)
+                    shape
                         .strokeBorder(Theme.Shell.composerStroke, lineWidth: Theme.Size.hairline)
                 }
         }

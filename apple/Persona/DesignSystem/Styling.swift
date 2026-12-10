@@ -5,8 +5,10 @@ import SwiftUI
 
 extension View {
     /// A floating panel (composer, interaction panel, status strips, toasts).
-    func surface<S: Shape>(tint: Color? = nil, interactive: Bool = false, in shape: S) -> some View {
-        modifier(Surface(shape: shape, tint: tint, interactive: interactive))
+    /// `flat` switches the glass off (`Glass.identity`) and keeps the same view tree, for a surface that draws its own
+    /// opaque card while nothing is behind it (the focused composer, #28160); the other styles ignore it.
+    func surface<S: Shape>(tint: Color? = nil, interactive: Bool = false, flat: Bool = false, in shape: S) -> some View {
+        modifier(Surface(shape: shape, tint: tint, interactive: interactive, flat: flat))
     }
 
     /// A lens gliding over a bar's items (iPhone Duo's tab bar, #9837): clear Liquid Glass in the glass styles, over the
@@ -57,6 +59,7 @@ private struct Surface<S: Shape>: ViewModifier {
     var shape: S
     var tint: Color?
     var interactive: Bool
+    var flat = false
 
     func body(content: Content) -> some View {
         switch StyleSpec.current.surface {
@@ -70,7 +73,7 @@ private struct Surface<S: Shape>: ViewModifier {
                 .hoverEffect(isEnabled: interactive)
             #else
             if #available(iOS 26.0, *) {
-                content.glassEffect(glass, in: shape)
+                content.glassEffect(flat ? .identity : glass, in: shape)
             } else {
                 // iOS 18 has no Liquid Glass (#6730): visionOS's material, the tint washed over it.
                 content
