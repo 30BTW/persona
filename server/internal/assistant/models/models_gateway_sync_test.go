@@ -102,6 +102,14 @@ func decodeGatewayView(t *testing.T, r *httptest.ResponseRecorder) LauncherView 
 	return data.Launcher
 }
 
+func modelIDs(models []proto.ProviderModel) []string {
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
 // Stop a recursive catalog read at its second scan so a regression fails the test before the stack overflows.
 type gatewayBindingReadStore struct {
 	platformtest.MemStore
@@ -201,20 +209,45 @@ func TestManagedGatewayModelSyncReconcilesCatalog(t *testing.T) {
 	if v.ModelSync == nil || v.ModelSync.State != "ready" || v.ModelSync.SyncedAt.IsZero() || !slices.Equal(v.ModelSync.Unlisted, wantMissing) {
 		t.Fatalf("sync status = %+v, want unlisted %v", v.ModelSync, wantMissing)
 	}
-	if len(v.Models) != 10 || v.Models[0].Name != "My stable model" || v.Models[1].ID != "vendor/new-model" || v.Models[1].ContextWindow != 32000 || !v.Models[2].Manual {
-		t.Fatalf("catalog = %+v", v.Models)
+	// The catalog is the offered universe: reconciled rows carry fresh metadata in gateway order.
+	if len(v.CatalogModels) != 10 || v.CatalogModels[0].Name != "My stable model" || v.CatalogModels[1].ID != "vendor/new-model" || v.CatalogModels[1].ContextWindow != 32000 || !v.CatalogModels[2].Manual {
+		t.Fatalf("catalog universe = %+v", v.CatalogModels)
+	}
+	// Models stays the durable checked selection (saved order), enriched but never expanded to the whole catalog.
+	wantSelected := []string{"former-pick", "former-default", "typed-model", "live-stable"}
+	if got := modelIDs(v.Models); !slices.Equal(got, wantSelected) {
+		t.Fatalf("selected models = %v, want %v", got, wantSelected)
+	}
+	if v.Models[3].Name != "My stable model" {
+		t.Fatalf("selected row was not enriched from catalog: %+v", v.Models[3])
 	}
 	picker, err := s.AskLauncherModels(t.Context(), "server", l.Name, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, catalog := range []any{s.ModelProviders(t.Context()), picker} {
-		raw, err := json.Marshal(catalog)
-		body := string(raw)
-		if err != nil || !strings.Contains(body, "\"id\":\"vendor/new-model\"") || !strings.Contains(body, "\"id\":\"former-kb\"") ||
-			strings.Contains(body, "\"id\":\"former-pick\"") || strings.Contains(body, "\"id\":\"former-preset\"") || strings.Contains(body, "\"id\":\"former-alias\"") {
-			t.Fatalf("catalog = %s (%v)", body, err)
-		}
+	// Binding candidates follow the durable selection (the settings checkboxes), not the whole catalog.
+	mpRaw, err := json.Marshal(s.ModelProviders(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mpBody := string(mpRaw)
+	if !strings.Contains(mpBody, "\"id\":\"former-pick\"") || strings.Contains(mpBody, "\"id\":\"vendor/new-model\"") {
+		t.Fatalf("binding candidates should be the selected set: %s", mpBody)
+	}
+	// The usage picker offers the checked selection plus models pinned by active bindings/slots, but not
+	// catalog-only models the user never checked.
+	pickerRaw, err := json.Marshal(picker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pickerBody := string(pickerRaw)
+	if !strings.Contains(pickerBody, "\"id\":\"former-pick\"") || !strings.Contains(pickerBody, "\"id\":\"former-kb\"") ||
+		strings.Contains(pickerBody, "\"id\":\"vendor/new-model\"") || strings.Contains(pickerBody, "\"id\":\"former-preset\"") || strings.Contains(pickerBody, "\"id\":\"former-alias\"") {
+		t.Fatalf("picker should offer selection + pinned models only: %s", pickerBody)
+	}
+	// The full catalog remains available to the settings browser.
+	if !strings.Contains(func() string { b, _ := json.Marshal(v.CatalogModels); return string(b) }(), "\"id\":\"vendor/new-model\"") {
+		t.Fatalf("catalog universe missing from CatalogModels: %+v", v.CatalogModels)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("sent %d gateway requests during the TTL", calls.Load())
@@ -256,16 +289,22 @@ func TestManagedGatewayModelSyncKeepsLastGood(t *testing.T) {
 	defer gw.Close()
 	putGatewayTestLauncher(t, s, gatewayTestLauncher(gw.URL))
 	good := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models")
-	if good.ModelSync == nil || good.ModelSync.State != "ready" || good.Models[0].ID != "last-good-model" {
+	if good.ModelSync == nil || good.ModelSync.State != "ready" || good.CatalogModels[0].ID != "last-good-model" {
 		t.Fatalf("first refresh = %+v", good)
+	}
+	if got := modelIDs(good.Models); len(got) != 4 || got[0] != "former-pick" {
+		t.Fatalf("refresh changed the saved selection: %v", got)
 	}
 	for _, name := range []string{"empty", "bad status", "later page failure", "timeout", "incomplete envelope"} {
 		t.Run(name, func(t *testing.T) {
 			mode.Add(1)
 			view := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models")
 			if view.ModelSync == nil || view.ModelSync.State != "failed" || !view.ModelSync.SyncedAt.Equal(good.ModelSync.SyncedAt) ||
-				view.Models[0].ID != "last-good-model" || len(view.Models) != len(good.Models) {
+				view.CatalogModels[0].ID != "last-good-model" || len(view.CatalogModels) != len(good.CatalogModels) {
 				t.Fatalf("refresh replaced the last good catalog: %+v", view)
+			}
+			if !slices.Equal(modelIDs(view.Models), modelIDs(good.Models)) {
+				t.Fatalf("failed refresh changed the saved selection: %v vs %v", modelIDs(view.Models), modelIDs(good.Models))
 			}
 			before := calls.Load()
 			view = gatewayView(t, s, http.MethodGet, gatewayTestPath)
@@ -280,7 +319,7 @@ func TestManagedGatewayModelSyncKeepsLastGood(t *testing.T) {
 	putGatewayTestLauncher(t, s, stored)
 	reopened, _ := newGatewaySyncTest(t, f.store)
 	view := gatewayView(t, reopened, http.MethodGet, gatewayTestPath)
-	if view.ModelSync == nil || view.ModelSync.State != "failed" || !view.ModelSync.SyncedAt.Equal(stored.GatewayCatalog.SyncedAt) || view.Models[0].ID != "last-good-model" {
+	if view.ModelSync == nil || view.ModelSync.State != "failed" || !view.ModelSync.SyncedAt.Equal(stored.GatewayCatalog.SyncedAt) || view.CatalogModels[0].ID != "last-good-model" {
 		t.Fatalf("restart with an expired catalog and a failing gateway: %+v", view)
 	}
 }
@@ -326,7 +365,9 @@ func TestManagedGatewayModelSyncDoesNotOverwriteConcurrentSave(t *testing.T) {
 	if stored.BaseURL != newGateway.URL || stored.GatewayCatalog != nil || len(stored.Models) != 2 || !stored.Models[0].Manual || !stored.Models[1].Manual {
 		t.Fatalf("save was overwritten: %+v", stored)
 	}
-	if v := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models"); v.ModelSync.State != "ready" || v.Models[0].ID != "new-gateway-list" {
+	if v := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models"); v.ModelSync.State != "ready" || v.CatalogModels[0].ID != "new-gateway-list" {
 		t.Fatalf("new gateway did not get its own refresh: %+v", v)
+	} else if got := modelIDs(v.Models); !slices.Equal(got, []string{"typed-model", "new-manual"}) {
+		t.Fatalf("refresh changed the saved selection after concurrent save: %v", got)
 	}
 }

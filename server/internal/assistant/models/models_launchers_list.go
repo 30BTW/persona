@@ -798,7 +798,11 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 		l, _ = s.gatewayModelSnapshot(ctx, l, false, false)
 		if l.GatewayCatalog != nil {
 			if bindings := s.gatewayModelBindings(ctx); bindings != nil {
-				l.Models, _ = reconcileGatewayCatalog(l, bindings[l.Name])
+				catalogRows, _ := reconcileGatewayCatalog(l, bindings[l.Name])
+				// Usage surfaces (chat/new-Agent picker) offer only the checked selection, enriched from the
+				// catalog, plus models currently bound to a purpose or a tier slot. The full catalog stays in
+				// LauncherView.CatalogModels for the settings browser (#25509 conflated the two).
+				l.Models = offeredGatewayModels(l, catalogRows, bindings[l.Name])
 				res = gatewayLauncherModelRows(res, l)
 			} else {
 				l.GatewayCatalog = nil // the active bindings could not be read; keep the old list for this read

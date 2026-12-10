@@ -196,6 +196,20 @@ describe("providerBody", () => {
     expect(providerBody({ ...f, display_name: " 团队中转 " }, named).display_name).toBe("团队中转");
     expect(providerBody({ ...f, display_name: "" }, named).display_name).toBe("");
   });
+  it("renders the full catalog as rows but checks only the durable selection", () => {
+    const v: ProviderView = {
+      name: "gw", base_url: "https://gw.example.com", model: "a",
+      models: [{ id: "a" }, { id: "b" }],
+      catalog_models: [{ id: "a" }, { id: "b" }, { id: "c" }],
+    };
+    const f = formFromView(v);
+    expect(f.models.map((m) => m.id)).toEqual(["a", "b", "c"]);
+    expect(f.models.filter((m) => m.checked).map((m) => m.id)).toEqual(["a", "b"]);
+  });
+  it("without catalog_models it keeps the legacy all-checked behavior", () => {
+    const f = formFromView({ name: "gw", model: "a", models: [{ id: "a" }, { id: "b" }] });
+    expect(f.models.every((m) => m.checked)).toBe(true);
+  });
   it("an unchanged PUT leaves out the #2455 fields, the key and the headers", () => {
     const b = providerBody(formFromView(stored), stored);
     expect(b).toMatchObject({ name: "gw", base_url: "https://gw.example.com", model: "m1", auth: "bearer" });

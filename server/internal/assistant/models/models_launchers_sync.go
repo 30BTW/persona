@@ -345,12 +345,86 @@ func (c *Component) gatewayLauncherView(l StoredLauncher, state assistantwire.Ga
 	if l.GatewayCatalog != nil {
 		v.ModelSync.SyncedAt = l.GatewayCatalog.SyncedAt
 		if active := bindings(); active != nil {
-			v.Models, v.ModelSync.Unlisted = reconcileGatewayCatalog(l, active[l.Name])
+			rows, unlisted := reconcileGatewayCatalog(l, active[l.Name])
+			v.ModelSync.Unlisted = unlisted
+			// The catalog is the offered universe, not the selection. Expose it separately and keep Models the
+			// durable checked set, enriched with the fresh catalog metadata. Returning the whole catalog as Models
+			// made every gateway model render as checked to clients built on the pre-catalog contract (#25509).
+			v.CatalogModels = rows
+			v.Models = selectedGatewayModels(l, rows)
 		} else {
 			v.ModelSync.State = gatewayFailed
 		}
 	}
 	return v
+}
+
+// selectedGatewayModels returns the provider's saved selection in saved order, refreshing each row's metadata from
+// the reconciled catalog row when present. It never adds catalog-only models: the catalog is exposed separately as
+// CatalogModels so clients can render the available universe without treating it as the checked set.
+func selectedGatewayModels(l StoredLauncher, reconciled []proto.ProviderModel) []proto.ProviderModel {
+	byID := make(map[string]proto.ProviderModel, len(reconciled))
+	for _, m := range reconciled {
+		byID[m.ID] = m
+	}
+	selected := make([]proto.ProviderModel, 0, len(l.Models))
+	seen := map[string]bool{}
+	for _, m := range l.Models {
+		if m.ID == "" || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		if r, ok := byID[m.ID]; ok {
+			selected = append(selected, r)
+		} else {
+			selected = append(selected, m)
+		}
+	}
+	return selected
+}
+
+// offeredGatewayModels is the set a usage surface (chat / new-Agent picker) may offer: the durable checked
+// selection in saved order, enriched from the reconciled catalog, plus models currently pinned by a purpose
+// binding or a default/tier slot so an in-use model never disappears from the picker. Catalog-only models the
+// user has not checked are excluded.
+func offeredGatewayModels(l StoredLauncher, reconciled []proto.ProviderModel, activeBindings []string) []proto.ProviderModel {
+	byID := make(map[string]proto.ProviderModel, len(reconciled))
+	for _, m := range reconciled {
+		byID[m.ID] = m
+	}
+	pinned := map[string]bool{}
+	for _, id := range activeBindings {
+		if id != "" {
+			pinned[id] = true
+		}
+	}
+	for _, id := range []string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel} {
+		if id != "" {
+			pinned[id] = true
+		}
+	}
+	out := make([]proto.ProviderModel, 0, len(l.Models)+len(pinned))
+	seen := map[string]bool{}
+	add := func(m proto.ProviderModel) {
+		if m.ID == "" || seen[m.ID] {
+			return
+		}
+		seen[m.ID] = true
+		out = append(out, m)
+	}
+	for _, m := range l.Models {
+		if r, ok := byID[m.ID]; ok {
+			add(r)
+		} else {
+			add(m)
+		}
+	}
+	for _, r := range reconciled {
+		if pinned[r.ID] {
+			add(r)
+		}
+	}
+	return out
 }
 
 func (c *Component) writeGatewayLauncherView(w http.ResponseWriter, ctx context.Context, l StoredLauncher, force bool) {
