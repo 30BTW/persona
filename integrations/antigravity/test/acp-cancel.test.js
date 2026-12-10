@@ -133,6 +133,12 @@ async function agyRuntime(t, options = {}) {
     return session.session_id
   }
   const status = (pid) => n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)?.status
+  // The row lists this reply and the turn is over. Until the runtime has read the fake's last lines, the newest row
+  // can still be the turn before or a 'blocked' one from a gate answer, so "not working" alone is not the end.
+  const replied = (pid, text) => {
+    const row = n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)
+    return row?.last_text === text && row.status !== 'working' && row.status !== 'blocked'
+  }
   // A rename pushes the inventory again: the status as the list reads it now.
   const refresh = async (pid) => {
     const before = n.all('runtime.sessions').length
@@ -140,7 +146,7 @@ async function agyRuntime(t, options = {}) {
     await until('inventory refreshed', () => n.all('runtime.sessions').length > before, SLOW)
     return status(pid)
   }
-  return { n, record, start, status, refresh, idle: () => runtime.idle() }
+  return { n, record, start, status, replied, refresh, idle: () => runtime.idle() }
 }
 
 test('queue edits preserve photos and send-now cancels just the active prompt', async (t) => {
@@ -1039,7 +1045,7 @@ test('permission cards forward always_label, honor always responses, and never s
   })
 
   await t.test('Assistant gate_rule denial cancels ACP permission and delivers one policy follow-up with the reason', async (t) => {
-    const { n, record, start, status } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
+    const { n, record, start, replied } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
     const askSpec = {
       toolCall: { name: 'run_command', rawInput: { CommandLine: 'cat /proc/1/environ' } },
       options: fullOptions,
@@ -1054,7 +1060,7 @@ test('permission cards forward always_label, honor always responses, and never s
     const pid = await start(`ask-full ${JSON.stringify(askSpec)}`, { assistant: true, permission_mode: 'bypassPermissions' })
     await until('gate_rule answered cancelled', () => permissionAnswers(record).length === 1, SLOW)
     assert.deepEqual(permissionAnswers(record)[0].result, cancelled)
-    await until('policy follow-up delivered and settled', () => prompts().length === 2 && status(pid) !== 'working', SLOW)
+    await until('policy follow-up delivered and settled', () => prompts().length === 2 && replied(pid, 'Process environment reads are blocked by policy.'), SLOW)
     const followUpText = prompts()[1].params.prompt[0].text
     assert.match(followUpText, /Persona command policy blocked the command \(not a manual user rejection\)/)
     assert.ok(followUpText.includes(reason), 'follow-up must include the verbatim gate_rule reason')
@@ -1068,7 +1074,7 @@ test('permission cards forward always_label, honor always responses, and never s
   })
 
   await t.test('Assistant gate_rule denial caps automatic follow-ups at one per user turn chain and shows a system notice when blocked again with no reply', async (t) => {
-    const { n, record, start, status } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
+    const { n, record, start, status, replied } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
     const blockedCall = { name: 'run_command', rawInput: { CommandLine: 'env -u LARKSUITE_CLI_PROFILE lark-cli auth status' } }
     const askSpec = {
       toolCall: blockedCall,
@@ -1114,13 +1120,13 @@ test('permission cards forward always_label, honor always responses, and never s
     }
     n.resolve = () => ({ allow: false, message: 'Blocked on next turn.', reason: 'gate_rule' })
     await n.peer.call('session.send', { session_id: pid, text: `ask-full ${JSON.stringify(nextSpec)}`, assistant: true })
-    await until('next user turn policy follow-up recovered', () => prompts().length === 4 && status(pid) !== 'working', SLOW)
+    await until('next user turn policy follow-up recovered', () => prompts().length === 4 && replied(pid, 'Recovered on the next user turn.'), SLOW)
     assert.ok(prompts()[3].params.prompt[0].text.includes('Blocked on next turn.'))
     assert.equal(n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)?.last_text, 'Recovered on the next user turn.')
   })
 
   await t.test('Assistant gate_rule second block omits the fallback notice when the follow-up still produces a reply', async (t) => {
-    const { n, record, start, status } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
+    const { n, record, start, replied } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
     const blockedCall = { name: 'run_command', rawInput: { CommandLine: 'cat /proc/self/environ' } }
     const askSpec = {
       toolCall: blockedCall,
@@ -1140,7 +1146,7 @@ test('permission cards forward always_label, honor always responses, and never s
     n.resolve = () => ({ allow: false, message: 'Environment read blocked.', reason: 'gate_rule' })
 
     const pid = await start(`ask-full ${JSON.stringify(askSpec)}`, { assistant: true, permission_mode: 'bypassPermissions' })
-    await until('follow-up replied after second block', () => received(record).filter((m) => m.ended === SESSION).length === 2 && status(pid) !== 'working', SLOW)
+    await until('follow-up replied after second block', () => received(record).filter((m) => m.ended === SESSION).length === 2 && replied(pid, 'That command is blocked, so I skipped it.'), SLOW)
     assert.equal(prompts().length, 2)
     assert.equal(n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)?.last_text, 'That command is blocked, so I skipped it.')
     const items = await n.peer.call('session.items', { session_id: pid })
