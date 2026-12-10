@@ -1,8 +1,7 @@
 // Settings v2 polished Automation page (#23508):
 // Organizes proactive runs (routines, watches, lazy AI twin), consolidated conversation/follow-up flow,
 // task dispatch & trust rules, agent follow-up, flat supervision & orchestration, session triage,
-// and consolidated session compaction & idle release — with uniform 13.5px dark L2 <Group title>
-// headings (1:1 right-rail TOC), zero orphan cards, and compact single-line row hints.
+// and consolidated session compaction & idle release.
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { moduleOn, useModuleStates } from "../../core/module-host";
 import { currentLanguage, t } from "../../i18n";
@@ -201,6 +200,10 @@ function AutomationPageInner({
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [busyField, setBusyField] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [inboxTwinEnabled, setInboxTwinEnabled] = useState<boolean>();
+  const relayHintId = useId();
+  const inboxSignalsHintId = useId();
+  const triageHintId = useId();
 
   const scopedApi: typeof api = useCallback(
     (path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } }),
@@ -436,6 +439,7 @@ function AutomationPageInner({
     ? AGENT_CARD_SUPERVISION_SCOPES
     : LEGACY_AGENT_CARD_SUPERVISION_SCOPES;
   const supervisionMode = supervisionModeOf(info);
+  const routineMessagesOff = supervisionMode !== undefined && supervisionMode !== "all";
   const supervisionChoices: readonly string[] = typeof info?.auto_supervision_mode === "string"
     ? SUPERVISION_MODES
     : LEGACY_SUPERVISION_MODES;
@@ -474,6 +478,8 @@ function AutomationPageInner({
   );
 
   const readOnly = !info || info.manager !== manager;
+  const relayNeedsBackground = info?.main_background_folded === false;
+  const inboxSignalsNeedTwin = inboxTwinEnabled === false;
 
   return (
     <>
@@ -516,7 +522,7 @@ function AutomationPageInner({
         />
         <PageBoundary page="inbox-twin">
           <Suspense fallback={<div className="px-4 py-3"><Loading /></div>}>
-            <InboxTwinSettings manager={manager} bare />
+            <InboxTwinSettings manager={manager} bare onEnabledChange={setInboxTwinEnabled} />
           </Suspense>
         </PageBoundary>
       </Group>
@@ -548,6 +554,7 @@ function AutomationPageInner({
             label={t("settings-assistantsettings.background_folded")}
             hint={t("settings-assistantsettings.background_folded_footer")}
             wrapHint
+            wrapLabel
           >
             <Switch
               on={info.main_background_folded ?? true}
@@ -556,6 +563,33 @@ function AutomationPageInner({
               label={t("settings-assistantsettings.background_folded")}
             />
           </Row>
+          {typeof info.fold_routine_relay_replies === "boolean" && (
+            <Row
+              anchor="relay-replies"
+              label={t("settings-assistantsettings.relay_replies")}
+              hint={t(relayNeedsBackground ? "settings-assistantsettings.relay_replies_inactive_hint" : "settings-assistantsettings.relay_replies_footer")}
+              hintId={relayHintId}
+              indented
+              muted={relayNeedsBackground}
+              wrapHint
+              wrapLabel
+            >
+              <Switch
+                on={info.fold_routine_relay_replies}
+                disabled={busyField === "fold_routine_relay_replies"}
+                className={relayNeedsBackground ? "opacity-60" : undefined}
+                describedBy={relayHintId}
+                onChange={(on) => void patchConfirmed(
+                  "fold_routine_relay_replies",
+                  { fold_routine_relay_replies: on },
+                  (r) => r.fold_routine_relay_replies === on,
+                  "settings-assistantsettings.relay_unconfirmed",
+                  { refresh: true },
+                )}
+                label={t("settings-assistantsettings.relay_replies")}
+              />
+            </Row>
+          )}
           {typeof info.interject_background === "boolean" && (
             <Row
               anchor="follow-up-behavior"
@@ -583,27 +617,6 @@ function AutomationPageInner({
                 <option value="queue">{t("settings-assistantsettings.follow_up_behavior_queue")}</option>
                 <option value="immediate">{t("settings-assistantsettings.follow_up_behavior_immediate")}</option>
               </select>
-            </Row>
-          )}
-          {typeof info.fold_routine_relay_replies === "boolean" && (
-            <Row
-              anchor="relay-replies"
-              label={t("settings-assistantsettings.relay_replies")}
-              hint={t("settings-assistantsettings.relay_replies_footer")}
-              wrapHint
-            >
-              <Switch
-                on={info.fold_routine_relay_replies}
-                disabled={busyField === "fold_routine_relay_replies"}
-                onChange={(on) => void patchConfirmed(
-                  "fold_routine_relay_replies",
-                  { fold_routine_relay_replies: on },
-                  (r) => r.fold_routine_relay_replies === on,
-                  "settings-assistantsettings.relay_unconfirmed",
-                  { refresh: true },
-                )}
-                label={t("settings-assistantsettings.relay_replies")}
-              />
             </Row>
           )}
           {typeof info.recent_task_chats === "boolean" && (
@@ -897,12 +910,17 @@ function AutomationPageInner({
           {typeof info.inbox_signals === "boolean" && (
             <Row
               label={t("settings-assistantsettings.inbox_signals")}
-              hint={t("settings-assistantsettings.inbox_signals_hint")}
+              hint={t(inboxSignalsNeedTwin ? "settings-assistantsettings.inbox_signals_inactive_hint" : "settings-assistantsettings.inbox_signals_hint")}
+              hintId={inboxSignalsHintId}
+              muted={inboxSignalsNeedTwin}
               wrapHint
+              wrapLabel
             >
               <Switch
                 on={info.inbox_signals}
                 disabled={busyField === "inbox_signals"}
+                className={inboxSignalsNeedTwin ? "opacity-60" : undefined}
+                describedBy={inboxSignalsHintId}
                 onChange={(on) => void patchOptimistic("inbox_signals", { inbox_signals: on })}
                 label={t("settings-assistantsettings.inbox_signals")}
               />
@@ -1029,12 +1047,17 @@ function AutomationPageInner({
             <Row
               anchor="supervision-triage"
               label={t("settings-assistantsettings.supervision_triage")}
-              hint={t("settings-assistantsettings.supervision_triage_hint")}
+              hint={t(routineMessagesOff ? "settings-assistantsettings.supervision_routine_inactive_hint" : "settings-assistantsettings.supervision_triage_hint")}
+              hintId={triageHintId}
+              muted={routineMessagesOff}
               wrapHint
+              wrapLabel
             >
               <Switch
                 on={info.supervision_triage}
                 disabled={readOnly || busyField === "supervision_triage"}
+                className={routineMessagesOff ? "opacity-60" : undefined}
+                describedBy={triageHintId}
                 onChange={(on) => void patchConfirmed(
                   "supervision_triage",
                   { supervision_triage: on },
@@ -1048,6 +1071,7 @@ function AutomationPageInner({
           <SupervisionDigestRows
             info={info}
             disabled={readOnly || busyField === "supervision_digest"}
+            routineMessagesOff={routineMessagesOff}
             onSave={(patch) => void saveDigest(patch)}
           />
           {typeof info.stale_todo_enabled === "boolean" && (
@@ -1352,6 +1376,7 @@ function SessionCompactionGroup({
           label={t("settings-autocompact.idle_enabled")}
           hint={t("settings-autocompact.idle_hint")}
           wrapHint
+          wrapLabel
         >
           <Switch
             on={toggleOn("idle_auto_compact")}
@@ -1366,6 +1391,7 @@ function SessionCompactionGroup({
           value={canEditNumber("idle_auto_compact_minutes") ? draft.idle_auto_compact_minutes ?? String(savedNumber("idle_auto_compact_minutes")) : String(savedNumber("idle_auto_compact_minutes"))}
           invalid={invalid.has("idle_auto_compact_minutes")}
           disabled={!canEditNumber("idle_auto_compact_minutes") || saving}
+          muted={!toggleOn("idle_auto_compact")}
           onChange={(v) => edit({ idle_auto_compact_minutes: v })}
         />
         <CompactNumberRow
@@ -1374,6 +1400,7 @@ function SessionCompactionGroup({
           value={canEditNumber("idle_auto_compact_tokens") ? draft.idle_auto_compact_tokens ?? String(savedNumber("idle_auto_compact_tokens")) : String(savedNumber("idle_auto_compact_tokens"))}
           invalid={invalid.has("idle_auto_compact_tokens")}
           disabled={!canEditNumber("idle_auto_compact_tokens") || saving}
+          muted={!toggleOn("idle_auto_compact")}
           onChange={(v) => edit({ idle_auto_compact_tokens: v })}
         />
         <Row
@@ -1381,6 +1408,7 @@ function SessionCompactionGroup({
           label={t("settings-autocompact.agy_enabled")}
           hint={t("settings-autocompact.agy_hint")}
           wrapHint
+          wrapLabel
         >
           <Switch
             on={toggleOn("agy_idle_auto_compact")}
@@ -1395,6 +1423,7 @@ function SessionCompactionGroup({
           value={canEditNumber("agy_idle_auto_compact_minutes") ? draft.agy_idle_auto_compact_minutes ?? String(savedNumber("agy_idle_auto_compact_minutes")) : String(savedNumber("agy_idle_auto_compact_minutes"))}
           invalid={invalid.has("agy_idle_auto_compact_minutes")}
           disabled={!canEditNumber("agy_idle_auto_compact_minutes") || saving}
+          muted={!toggleOn("agy_idle_auto_compact")}
           onChange={(v) => edit({ agy_idle_auto_compact_minutes: v })}
         />
         <CompactNumberRow
@@ -1403,6 +1432,7 @@ function SessionCompactionGroup({
           value={canEditNumber("agy_idle_auto_compact_tokens") ? draft.agy_idle_auto_compact_tokens ?? String(savedNumber("agy_idle_auto_compact_tokens")) : String(savedNumber("agy_idle_auto_compact_tokens"))}
           invalid={invalid.has("agy_idle_auto_compact_tokens")}
           disabled={!canEditNumber("agy_idle_auto_compact_tokens") || saving}
+          muted={!toggleOn("agy_idle_auto_compact")}
           onChange={(v) => edit({ agy_idle_auto_compact_tokens: v })}
         />
         <CompactNumberRow
@@ -1450,6 +1480,7 @@ function CompactNumberRow({
   value,
   invalid,
   disabled,
+  muted,
   onChange,
 }: {
   anchor?: string;
@@ -1459,6 +1490,7 @@ function CompactNumberRow({
   value: string;
   invalid: boolean;
   disabled: boolean;
+  muted?: boolean;
   onChange: (value: string) => void;
 }) {
   const hintId = useId();
@@ -1475,7 +1507,9 @@ function CompactNumberRow({
     <Row
       anchor={anchor}
       label={label}
+      muted={muted}
       wrapHint
+      wrapLabel
       hint={
         <span id={hintId} title={hintText} className={invalid ? "text-red" : undefined}>
           {hintText}

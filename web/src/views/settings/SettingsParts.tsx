@@ -13,8 +13,8 @@ export const settingsInputClass = `w-full ${FIELD}`;
 /** A field as wide as its content within a row (a select, a time); a finger's height on a touch screen. */
 export const settingsFieldClass = `min-w-0 max-w-full ${FIELD} pointer-coarse:min-h-11`;
 
-/** Settings v2 keeps row hints to a single crisp line with the full text on hover. */
-export const CompactRowHints = createContext(false);
+/** Settings v2 renders every row description in full. Other callers opt in with wrapHint. */
+export const CompactRowHints = createContext(true);
 
 export function Group({
   title,
@@ -168,12 +168,29 @@ export function RowConfirm({ open, trigger, confirm, busy, onCancel, onConfirm, 
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** `wrapHint`: the hint wraps onto more lines instead of being cut at one (a sentence that says what the row does).
- *  `anchor`: the row's `data-settings-row`, where a settings search result (settings/search.ts) scrolls to. */
-export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrapValue, stackOnNarrow, wrapLabel, anchor }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; onClick?: () => void; mono?: boolean; icon?: IconName; wrapHint?: boolean; wrapValue?: boolean; stackOnNarrow?: boolean; wrapLabel?: boolean; anchor?: string }) {
+/** `wrapHint` also allows wrapping outside Settings v2. An indented row shares its card with a parent setting.
+ *  `muted` softens the label. The control still owns its disabled state.
+ *  `anchor` is the row's `data-settings-row`, where a settings search result scrolls to. */
+export function Row({
+  label, hint, children, onClick, mono, icon, wrapHint, wrapValue, stackOnNarrow, wrapLabel, anchor, indented, muted, hintId,
+}: {
+  label: React.ReactNode;
+  hint?: React.ReactNode;
+  children?: React.ReactNode;
+  onClick?: () => void;
+  mono?: boolean;
+  icon?: IconName;
+  wrapHint?: boolean;
+  wrapValue?: boolean;
+  stackOnNarrow?: boolean;
+  wrapLabel?: boolean;
+  anchor?: string;
+  indented?: boolean;
+  muted?: boolean;
+  hintId?: string;
+}) {
   const compactHints = useContext(CompactRowHints);
-  const wraps = wrapHint && !compactHints;
-  const hintTitle = compactHints && typeof hint === "string" ? hint : undefined;
+  const wraps = wrapHint || !compactHints;
   const body = (
     <>
       {icon && (
@@ -182,13 +199,12 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <div data-row-label="" className={cx("text-meta text-ink", wrapLabel ? "whitespace-normal leading-snug" : "truncate")}>{label}</div>
+        <div data-row-label="" className={cx("text-meta", muted ? "text-ink-2" : "text-ink", wrapLabel ? "whitespace-normal leading-snug" : "truncate")}>{label}</div>
         {hint && (
           <div
             data-row-hint=""
-            data-compact-hint={compactHints ? "" : undefined}
-            title={hintTitle}
-            className={cx("mt-0.5 text-submeta text-ink-3", wraps ? "whitespace-normal leading-snug" : "truncate")}
+            id={hintId}
+            className={cx("mt-0.5 text-submeta text-ink-3", wraps ? "whitespace-normal break-words leading-snug" : "truncate")}
           >
             {hint}
           </div>
@@ -203,7 +219,7 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
       {body}
     </button>
   ) : (
-    <div data-row="" data-settings-row={anchor} className={cx("flex gap-3 px-4 py-2.5", stackOnNarrow ? "flex-col items-stretch sm:flex-row sm:items-center" : "items-center")}>{body}</div>
+    <div data-row="" data-settings-row={anchor} className={cx("flex gap-3 px-4 py-2.5", stackOnNarrow ? "flex-col items-stretch sm:flex-row sm:items-center" : "items-center", indented && "pl-7")}>{body}</div>
   );
 }
 

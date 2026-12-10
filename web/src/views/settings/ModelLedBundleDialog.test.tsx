@@ -267,14 +267,14 @@ describe("ModelLedBundleDialog & AssistantSettings integration", () => {
     });
     await openAdvanced();
 
-    expect(host.textContent).toContain("4 recommended settings are not enabled yet");
-    const reviewBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Review bundle")!;
+    expect(host.textContent).toContain("4 recommended changes to review");
+    const reviewBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Review settings")!;
     expect(reviewBtn).toBeTruthy();
     await act(async () => reviewBtn.click());
     await flush();
 
     const dialog = document.body.querySelector("[data-model-led-bundle-dialog]")!;
-    expect(dialog.textContent).toContain("No additional bound project folders need to be trusted.");
+    expect(dialog.textContent).toContain("There are no additional project folders to review.");
     const applySelected = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes("Apply selected (4)"))!;
     expect(applySelected).toBeTruthy();
   });

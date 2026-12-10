@@ -198,6 +198,47 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(readIntegrationsAddress(location.search)?.route.view).toEqual({ kind: "markets" });
   });
 
+  it("explains why auto-end is disabled when the silence reminder is off and preserves its saved value", async () => {
+    let profile = {
+      manager: "m-default",
+      meeting_quiet_minutes: 0,
+      meeting_limit_minutes: 120,
+      meeting_quiet_auto_end: true,
+    };
+    const writes: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/api/v1/assistant")) return json({});
+      if (init?.method === "PUT") {
+        const patch = JSON.parse(String(init.body));
+        writes.push(patch);
+        profile = { ...profile, ...patch };
+      }
+      return json(profile);
+    }));
+    history.replaceState(null, "", "/settings?tab=meetings");
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    const reminders = host.querySelector('[data-settings-group="meeting-reminders"]')!;
+    const quiet = reminders.querySelector("select")!;
+    const autoEnd = reminders.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const description = document.getElementById(autoEnd.getAttribute("aria-describedby") ?? "");
+    expect(quiet.value).toBe("0");
+    expect(autoEnd.disabled).toBe(true);
+    expect(autoEnd.getAttribute("aria-checked")).toBe("true");
+    expect(description?.textContent).toContain(t("settings-assistantsettings.meeting_quiet_auto_end_inactive_hint"));
+
+    await act(async () => {
+      quiet.value = "20";
+      quiet.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(writes).toEqual([{ meeting_quiet_minutes: 20 }]);
+    expect(autoEnd.disabled).toBe(false);
+    expect(autoEnd.getAttribute("aria-checked")).toBe("true");
+    expect(description?.textContent).not.toContain(t("settings-assistantsettings.meeting_quiet_auto_end_inactive_hint"));
+  });
+
   it("renders Modules overview and dedicated voice-meetings, weekly-review, and task-workspace subpages with Back to Modules", async () => {
     registerModule({
       id: "voice",

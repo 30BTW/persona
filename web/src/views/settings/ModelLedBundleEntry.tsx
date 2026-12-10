@@ -25,6 +25,7 @@ export function ModelLedBundleEntryRow({
       label={t("settings-assistantsettings.model_led_bundle_entry_title")}
       hint={hint}
       wrapHint
+      wrapLabel
       stackOnNarrow
     >
       <Button

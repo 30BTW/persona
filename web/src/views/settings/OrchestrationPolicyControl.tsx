@@ -19,7 +19,7 @@ function tierHint(value: string): string {
 }
 
 /**
- * Shared three-tier autonomy selector (Conservative / Balanced / Autonomous) used by both
+ * Shared three-tier autonomy selector used by both
  * Settings v2 AutomationPage and legacy AssistantSettings.
  */
 export function OrchestrationPolicyRow({
@@ -38,6 +38,7 @@ export function OrchestrationPolicyRow({
       label={t("settings-assistantsettings.orchestration_policy")}
       hint={tierHint(value)}
       wrapHint
+      wrapLabel
       stackOnNarrow
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -48,6 +49,7 @@ export function OrchestrationPolicyRow({
           value={known ? value : ""}
           disabled={disabled}
           compact
+          wrap
           options={ORCHESTRATION_POLICIES.map((policy) => ({
             v: policy,
             label: t(`settings-assistantsettings.orchestration_policy_${policy}`),

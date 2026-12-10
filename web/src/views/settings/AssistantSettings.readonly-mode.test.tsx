@@ -65,10 +65,10 @@ it("defaults a missing value to runtime protection and saves the selected mode f
   expect(selector().className).toContain("pointer-coarse:min-h-11");
   expect(selector().classList.contains("text-meta")).toBe(true);
   expect([...selector().options].map((o) => [o.value, o.textContent])).toEqual([
-    ["sandbox", "Runtime protection (default)"], ["prompt", "Instructions only"],
+    ["sandbox", "Write protection (default)"], ["prompt", "Instructions only"],
   ]);
-  expect(host.textContent).toContain("not a security boundary");
-  expect(host.textContent).toContain("new starts and retries only");
+  expect(host.textContent).toContain("The tool’s usual permissions still apply");
+  expect(host.textContent).toContain("This applies to new starts and retries");
   await choose("prompt");
   expect(writes).toEqual([{ manager: "assistant", body: { readonly_mode: "prompt" } }]);
   expect(selector().value).toBe("prompt");

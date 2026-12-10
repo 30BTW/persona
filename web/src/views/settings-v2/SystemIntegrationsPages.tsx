@@ -4,7 +4,7 @@
 //   weekly-review, task-workspace via ModuleSettingsPage) without mounting the monolithic AssistantSettings.
 // - DevicesPage: integrates paired Devices, DesktopSettings, This Browser (About), and local device preference guidance.
 // - HubPage: integrates HubSettings, HubList, RecoverySettings subpage, and AgentGroup.
-import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { moduleFeaturesSource } from "../../core/module-features";
 import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
 import { t } from "../../i18n";
@@ -235,6 +235,7 @@ function VoiceMeetingsInner({ manager, owner }: { manager: string; owner: string
   const [speechServices, setSpeechServices] = useState<HubExtension[]>([]);
   const [busyField, setBusyField] = useState<string | null>(null);
   const [retentionTries, setRetentionTries] = useState(0);
+  const quietEndHintId = useId();
 
   const scopedApi: typeof api = useCallback(
     (path, init) =>
@@ -433,6 +434,7 @@ function VoiceMeetingsInner({ manager, owner }: { manager: string; owner: string
     Array.isArray(info.meeting_glossary);
   const hasReminders =
     typeof info.meeting_quiet_minutes === "number" && typeof info.meeting_limit_minutes === "number";
+  const quietReminderOff = info.meeting_quiet_minutes === 0;
   const hasSplitRetention =
     typeof info.recording_text_days === "number" && typeof info.recording_audio_days === "number";
   const hasLegacyRetention = !hasSplitRetention && typeof info.recording_days === "number";
@@ -598,11 +600,21 @@ function VoiceMeetingsInner({ manager, owner }: { manager: string; owner: string
           </Row>
           <Row
             label={t("settings-assistantsettings.meeting_quiet_auto_end")}
-            hint={t("settings-assistantsettings.meeting_reminders_footer")}
+            hintId={quietEndHintId}
+            hint={
+              <>
+                {quietReminderOff && <span className="block text-ink-2">{t("settings-assistantsettings.meeting_quiet_auto_end_inactive_hint")}</span>}
+                {t("settings-assistantsettings.meeting_reminders_footer")}
+              </>
+            }
+            muted={quietReminderOff}
+            wrapHint
+            wrapLabel
           >
             <Switch
               on={info.meeting_quiet_auto_end === true}
-              disabled={ownerMismatch || busyField === "meeting_guard" || info.meeting_quiet_minutes === 0}
+              disabled={ownerMismatch || busyField === "meeting_guard" || quietReminderOff}
+              describedBy={quietEndHintId}
               onChange={(on) => void saveMeetingGuard({ meeting_quiet_auto_end: on })}
               label={t("settings-assistantsettings.meeting_quiet_auto_end")}
             />

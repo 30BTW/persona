@@ -1,30 +1,39 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { t } from "../../i18n";
 import { Loading, Switch } from "../../ui/atoms";
 import { inboxTwinReadOnly, useInboxTwin } from "./inbox-twin";
 import { Group, Row, RowFailed } from "./SettingsParts";
 
-export function InboxTwinSettings({ manager, bare = false }: { manager: string; bare?: boolean }) {
+export function InboxTwinSettings({ manager, bare = false, onEnabledChange }: {
+  manager: string;
+  bare?: boolean;
+  onEnabledChange?: (enabled: boolean | undefined) => void;
+}) {
   const { state, retry, save, readOnly } = useInboxTwin(manager);
   const [pending, setPending] = useState<boolean | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const description = useId();
+  const ready = state?.kind === "ready" ? state : undefined;
+  const enabled = ready && (pending ?? ready.enabled);
+  useEffect(() => {
+    onEnabledChange?.(enabled);
+  }, [enabled, onEnabledChange]);
 
-  const change = async (enabled: boolean) => {
-    if (state?.kind !== "ready" || !state.writable || pending !== null) return;
-    setPending(enabled);
+  const change = async (nextEnabled: boolean) => {
+    if (!ready?.writable || pending !== null) return;
+    setPending(nextEnabled);
     setSaveFailed(false);
     try {
-      await save(enabled);
+      await save(nextEnabled);
     } catch (error) {
-      if (inboxTwinReadOnly(error)) readOnly(state.enabled);
+      if (inboxTwinReadOnly(error)) readOnly(ready.enabled);
       else setSaveFailed(true);
     } finally {
       setPending(null);
     }
   };
 
-  const readOnlyHint = state?.kind === "ready" && !state.writable ? t("settings-inbox-twin.read_only") : undefined;
+  const readOnlyHint = ready && !ready.writable ? t("settings-inbox-twin.read_only") : undefined;
   const bareHint = readOnlyHint
     ? `${readOnlyHint} ${t("settings-inbox-twin.description")}`
     : t("settings-inbox-twin.description");
@@ -37,8 +46,8 @@ export function InboxTwinSettings({ manager, bare = false }: { manager: string; 
         hint={bare ? <span id={description} title={bareHint}>{bareHint}</span> : readOnlyHint}
       >
         {!state && <Loading />}
-        {state?.kind === "ready" && <Switch label={t("settings-inbox-twin.title")} describedBy={description} on={pending ?? state.enabled} onChange={change}
-          disabled={pending !== null || !state.writable} />}
+        {enabled !== undefined && <Switch label={t("settings-inbox-twin.title")} describedBy={description} on={enabled} onChange={change}
+          disabled={pending !== null || !ready?.writable} />}
         {state?.kind === "legacy" && <span className="text-ink-2">{t("settings-inbox-twin.legacy")}</span>}
       </Row>
       {state?.kind === "unavailable" && <RowFailed text={t("settings-inbox-twin.load_failed")} retry={t("settings-assistantsettings.retry")} onRetry={retry} />}

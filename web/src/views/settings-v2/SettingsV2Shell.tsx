@@ -611,7 +611,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   };
 
   return (
-    <CompactRowHints.Provider value={true}>
+    <CompactRowHints.Provider value={false}>
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden" data-settings-v2="">
         {/* Mobile-only top header (matches repo h-14 px-3 page top bar contract); desktop uses clean in-content header. */}
         {phone && (

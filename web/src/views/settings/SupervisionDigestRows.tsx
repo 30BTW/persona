@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { Row, settingsInputClass, Switch } from "./SettingsParts";
@@ -43,19 +43,24 @@ export function supportsSupervisionDigest<T extends SupervisionDigestState>(
 export function SupervisionDigestRows({
   info,
   disabled,
+  routineMessagesOff,
   onSave,
 }: {
   info: SupervisionDigestState | null | undefined;
   disabled?: boolean;
+  routineMessagesOff?: boolean;
   onSave: (patch: SupervisionDigestPatch) => void;
 }) {
+  const hintId = useId();
   if (!supportsSupervisionDigest(info)) return null;
 
   return (
     <>
       <Row
         label={t("settings-assistantsettings.supervision_digest")}
-        hint={t("settings-assistantsettings.supervision_digest_hint")}
+        hint={t(routineMessagesOff ? "settings-assistantsettings.supervision_routine_inactive_hint" : "settings-assistantsettings.supervision_digest_hint")}
+        hintId={hintId}
+        muted={routineMessagesOff}
         wrapHint
         wrapLabel
         anchor="supervision-digest"
@@ -64,6 +69,8 @@ export function SupervisionDigestRows({
           on={info.supervision_digest_enabled === true}
           onChange={(on) => onSave({ supervision_digest_enabled: on })}
           disabled={disabled}
+          className={routineMessagesOff ? "opacity-60" : undefined}
+          describedBy={hintId}
           label={t("settings-assistantsettings.supervision_digest")}
         />
       </Row>

@@ -149,10 +149,9 @@ describe("Settings v2 GeneralPage", () => {
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(tocItems).toEqual(titles);
 
-    // Compact 1-line hints with hover tooltip titles are active.
-    const compactHints = [...host.querySelectorAll<HTMLElement>("[data-row-hint][data-compact-hint]")];
-    expect(compactHints.length).toBeGreaterThanOrEqual(6);
-    expect(compactHints.every((el) => Boolean(el.getAttribute("title")))).toBe(true);
+    const hints = [...host.querySelectorAll<HTMLElement>("[data-row-hint]")];
+    expect(hints.length).toBeGreaterThanOrEqual(6);
+    expect(hints.every((hint) => hint.classList.contains("whitespace-normal") && !hint.hasAttribute("data-compact-hint"))).toBe(true);
 
     // Cross-domain sections (Approvals, Hub list, This browser, Agent preferences) are absent from General.
     expect(host.querySelector('[data-settings-group="outward-confirmation"]')).toBeNull();
