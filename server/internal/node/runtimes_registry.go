@@ -2393,6 +2393,7 @@ func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, a
 	h.agyPaneBackground = agy.background
 	h.agyNative = agy.native
 	h.agyACPActive = agy.acpActive
+	h.agyACPPIDs = agy.acpPIDs
 	h.inputWaits = b.reconcileInputs(h, list, waits)
 	if h.hello.Runtime == agyRuntimeID && h.daemon == "" {
 		h.agyPreviews = nextAgyPreviews(h.agyPreviews, list)

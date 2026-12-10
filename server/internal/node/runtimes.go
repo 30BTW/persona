@@ -223,6 +223,7 @@ type runtimeConn struct {
 	// (agy_native, agyexited.go). An older companion says nothing, and none is.
 	agyNative    map[string]bool
 	agyACPActive map[string]bool
+	agyACPPIDs   map[string]int
 	agyPreviews  map[string]agyPreview
 	// inputWaits is bound to this connection, guarded by runtimeRegistry.mu.
 	inputWaits map[runtimeInputKey]*runtimeInputWait

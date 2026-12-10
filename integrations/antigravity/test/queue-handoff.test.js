@@ -414,6 +414,102 @@ test('keeps steering after a foreground reply settles while a background command
   await until('the new reply settles', () => fx.runtime.idle() && readFileSync(marker, 'utf8').trim() && readFileSync(marker, 'utf8') !== firstSettlement)
 })
 
+test('publishes foreground completion after repeated background task wakes and accepts a relay', async (t) => {
+  const fx = await startFixture(t, {}, { bgWaitGraceMs: 0, exportPollMs: 20 })
+  const opts = { model: 'test-model', effort: 'high', assistant: true }
+  const request = 'Run the checks.'
+  await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: request, ...opts })
+  const prompts = () => fx.calls().filter((call) => call.method === 'session/prompt')
+  await until('the prompt reached ACP', () => prompts().length === 1)
+  const brain = join(fx.agyDir, 'brain', SESSION)
+  const marker = join(brain, '.persona-turn-completion')
+  const steps = []
+  const step = (type, fields = {}) => steps.push({
+    step_index: steps.length, type, status: 'DONE', created_at: new Date().toISOString(), ...fields,
+  })
+  const exportSteps = () => {
+    const content = steps.map((s) => JSON.stringify(s)).join('\n') + '\n'
+    for (const file of ['transcript.jsonl', 'transcript_full.jsonl']) {
+      writeFileSync(join(brain, '.system_generated', 'logs', file), content)
+    }
+  }
+  const startShell = (description) => {
+    const id = `${SESSION}/task-${steps.length + 1}`
+    const at = new Date().toISOString()
+    step('PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: { CommandLine: 'example-check' } }] })
+    step('GENERIC', {
+      status: 'RUNNING', created_at: at,
+      content: `Created At: ${at}\nTool is running as a background task with task id: ${id}\nTask Description: ${description}`,
+    })
+    return id
+  }
+  const finishShell = (id) => {
+    const at = new Date().toISOString()
+    step('SYSTEM_MESSAGE', { created_at: at,
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${at} sender=${id} priority=MESSAGE_PRIORITY_HIGH content=Task id "${id}" finished with result: OK\n</SYSTEM_MESSAGE>`,
+    })
+    exportSteps()
+  }
+  const reply = (content) => {
+    step('PLANNER_RESPONSE', { content })
+    exportSteps()
+    fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: content } })
+  }
+  const running = () => fx.row()?.background?.map(({ id }) => id) ?? []
+  const ended = () => fx.row()?.background_ended?.map(({ id }) => id) ?? []
+
+  step('USER_INPUT', { content: request, source: 'USER_EXPLICIT' })
+  const long = startShell('Keep the watcher running')
+  const first = startShell('Check the first report')
+  reply('The checks have started.')
+  await until('the first reply was recorded', () => readFileSync(marker, 'utf8').trim())
+  await until('the first foreground reply releases Working', () => fx.row()?.status === 'done', 2500)
+  assert.deepEqual(running(), [long, first])
+  const worker = fx.row().agy_acp_pid
+  assert.ok(Number.isInteger(worker) && worker > 0)
+
+  finishShell(first)
+  await until('the first completion wakes the foreground', () => fx.row()?.status === 'working')
+  const second = startShell('Check the second report')
+  reply('The first report is ready.')
+  await until('the second foreground reply settles', () => fx.row()?.status === 'done' && running().includes(second))
+  assert.deepEqual(running(), [long, second])
+  assert.deepEqual(ended(), [first])
+
+  finishShell(second)
+  await until('the second completion wakes the foreground', () => fx.row()?.status === 'working')
+  reply('Both reports are ready.')
+  await until('the final foreground reply settles', () => fx.row()?.status === 'done')
+  assert.deepEqual(running(), [long])
+  assert.deepEqual(ended(), [first, second])
+  assert.equal(fx.row().agy_acp_pid, worker)
+  assert.equal(fx.runtime.idle(), false, 'the ACP request still owns the background command')
+
+  const relay = 'Please summarize both reports.'
+  assert.deepEqual(await fx.n.peer.call('session.send', {
+    session_id: fx.pid, text: relay, client_msg_id: 'relay-example', ...opts,
+  }), { ok: true })
+  await until('the relay reaches the same ACP as the first prompt', () => prompts().length === 2)
+  const queued = ['Compare the reports.', 'List any follow-up actions.']
+  for (const text of queued) {
+    assert.deepEqual(await fx.n.peer.call('session.send', {
+      session_id: fx.pid, text, ...opts,
+    }), { ok: true, queued: true })
+  }
+  await until('both messages are queued', () => fx.row()?.queued?.length === 2)
+  step('USER_INPUT', { content: relay, source: 'USER_EXPLICIT' })
+  reply('Here is a summary.')
+  await until('the first queued message reaches ACP', () => prompts().length === 3)
+  assert.deepEqual(prompts().map((call) => call.params.prompt[0].text), [request, relay, queued[0]])
+  await until('the second queued message stays queued', () => fx.row()?.queued?.length === 1)
+  assert.deepEqual(fx.row().queued, [queued[1]])
+  step('USER_INPUT', { content: queued[0], source: 'USER_EXPLICIT' })
+  reply('Here is the comparison.')
+  await until('the second queued message reaches ACP after the comparison', () => prompts().length === 4)
+  assert.deepEqual(prompts().map((call) => call.params.prompt[0].text), [request, relay, ...queued])
+  assert.equal(fx.calls().some((call) => call.method === 'session/cancel'), false)
+})
+
 test('queues steer: true instead of steering mid-turn when model, mode, effort, or orchestrator changes', async (t) => {
   for (const tc of [
     { name: 'model changed', patch: { model: 'other-model' } },

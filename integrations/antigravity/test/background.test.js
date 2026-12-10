@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { backgroundRow, extractBackground, runningLimit } from '../lib/background.js'
+import { backgroundRow, extractBackground, isBackgroundReport, runningLimit } from '../lib/background.js'
 
 const conversation = '11111111-2222-4333-8444-555555555555'
 const id = `${conversation}/task-1`
@@ -21,6 +21,23 @@ function bgStep(step_index, status, created_at, taskNum, description, extra = {}
 function systemMessage(step_index, created_at, content) {
   return { step_index, type: 'SYSTEM_MESSAGE', created_at, content }
 }
+
+test('reconciles immutable RUNNING task starts with completion message timestamps', () => {
+  const short = `${conversation}/task-2`
+  const outcome = {
+    type: 'SYSTEM_MESSAGE', step_index: 2, status: 'DONE',
+    content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${fired} sender=system priority=MESSAGE_PRIORITY_HIGH content=Task id "${short}" finished with result: OK\n</SYSTEM_MESSAGE>`,
+  }
+  const { running, ended } = extractBackground([
+    bgStep(0, 'RUNNING', started, 1, 'Still running', { created_at: undefined }),
+    bgStep(1, 'RUNNING', started, 2, 'Check output', { created_at: undefined }),
+    outcome,
+  ], conversation)
+  assert.deepEqual(running.map((task) => [task.id, task.started_at]), [[id, started]])
+  assert.deepEqual(ended.map((task) => [task.id, task.status, task.ended_at]), [[short, 'completed', fired]])
+  assert.equal(isBackgroundReport(outcome, conversation), true)
+  assert.equal(isBackgroundReport(outcome, 'ffffffff-ffff-4fff-8fff-ffffffffffff'), false)
+})
 
 const cases = [
   { name: 'timer duration', args: { DurationSeconds: 60 }, description: 'Check status', completed: true },

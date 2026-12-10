@@ -102,6 +102,107 @@ func TestAgyBackgroundLifecycle(t *testing.T) {
 	}
 }
 
+func TestAgyRuntimeBackgroundWaitingFromQuietShell(t *testing.T) {
+	n := &Node{home: t.TempDir(), runtimes: newRuntimeRegistry()}
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	dir := n.agyDataRoot()
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	started := at.Format(time.RFC3339)
+	planner := fmt.Sprintf(
+		`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":%q,"tool_calls":[{"name":"run_command","args":{"CommandLine":"example-check"}},{"name":"run_command","args":{"CommandLine":"example-format"}}]}`+"\n", started,
+	)
+	starts := agyBackgroundStep(1, "RUNNING", started, 1, "Check report output", "") +
+		agyBackgroundStep(2, "RUNNING", started, 2, "Format the report", "")
+	starts = strings.ReplaceAll(starts, fmt.Sprintf(`,"created_at":%q`, started), "")
+	finished := at.Add(time.Minute)
+	outcome := fmt.Sprintf(`{"step_index":3,"type":"SYSTEM_MESSAGE","status":"DONE","content":%q}`+"\n",
+		fmt.Sprintf(`[Message] timestamp=%s sender=system priority=MESSAGE_PRIORITY_HIGH content=Task id "%s/task-2" finished with result: OK`, finished.Format(time.RFC3339), agyTestID))
+	agyTestFile(t, dir, agyTestID, planner+starts+outcome)
+	logPath := filepath.Join(dir, "brain", agyTestID, ".system_generated", "tasks", "task-1.log")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(logPath, at, at); err != nil {
+		t.Fatal(err)
+	}
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime, h.pid = true, agyRuntimeID, 100
+	s := proto.Session{
+		SessionID: agyAgent + "-" + agyTestID,
+		Status:    proto.StatusDone,
+		Background: []proto.BackgroundTask{{
+			ID: proto.BackgroundTaskID(agyTestID + "/task-1"), Kind: proto.BackgroundTaskKindShell, StartedAt: at,
+		}},
+	}
+	extras := agyRowExtrasFrom(fmt.Appendf(nil, `{"sessions":[{"session_id":%q,"agy_acp_pid":101}]}`, s.SessionID))
+	n.runtimes.setSessionList(h, []proto.Session{s}, extras, nil)
+
+	var cpu time.Duration
+	processes := func(age time.Duration) map[int]psRow {
+		return map[int]psRow{
+			100: {ppid: 1, age: age + time.Minute, args: "node companion.mjs"},
+			101: {ppid: 100, age: age + time.Minute, args: "agy acp"},
+			102: {ppid: 101, age: age, cpu: cpu, args: "example-check"},
+		}
+	}
+	n.bgWait.at = time.Now().Add(-bgWaitEvery)
+	n.bgWait.now = processes(time.Hour)
+	n.bgWait.ps = func() map[int]psRow { return processes(time.Hour + bgWaitEvery) }
+	n.agyRuntimeTaskLogs(&s, agyTestID, nil)
+	if !s.BackgroundWaiting || s.BackgroundStalledSince != 0 {
+		t.Fatalf("quiet background shell with a finished foreground reply: waiting %v, stalled %v", s.BackgroundWaiting, s.BackgroundStalledSince)
+	}
+	meta, ok := n.agyTranscriptMeta(agyTestID)
+	if !ok {
+		t.Fatal("the synthetic transcript is unreadable")
+	}
+	if running, ended := meta.background.running, meta.background.ended; len(running) != 1 ||
+		!running[0].StartedAt.Equal(at) || len(ended) != 1 || !ended[0].EndedAt.Equal(finished) {
+		t.Fatalf("native task times: running %+v, ended %+v", running, ended)
+	}
+	quietSince := n.bgWait.at.Add(-n.bgWait.window)
+	sampleAt := n.bgWait.at
+	probe := func(status string) proto.Session {
+		next := s
+		next.Status, next.BackgroundWaiting, next.BackgroundStalledSince = status, false, 0
+		n.setAgyBackgroundWait(&next, agyTestID, meta.background, sampleAt)
+		return next
+	}
+	for sampleAt.Sub(quietSince) < bgStallAfter {
+		sampleAt = sampleAt.Add(bgWaitEvery)
+		stalled := probe(proto.StatusDone).BackgroundStalledSince
+		if sampleAt.Sub(quietSince) < bgStallAfter && stalled != 0 {
+			t.Fatal("reported a stall before the quiet interval")
+		}
+	}
+	if got := probe(proto.StatusDone); got.BackgroundWaiting || got.BackgroundStalledSince != proto.UnixTime32Of(quietSince) {
+		t.Fatalf("quiet shell after the stall interval: waiting %v, stalled %v", got.BackgroundWaiting, got.BackgroundStalledSince)
+	}
+	if got := probe(proto.StatusWorking); got.BackgroundWaiting || got.BackgroundStalledSince != 0 {
+		t.Fatalf("foreground work: waiting %v, stalled %v", got.BackgroundWaiting, got.BackgroundStalledSince)
+	}
+	if err := os.WriteFile(logPath, []byte("More output\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(logPath, sampleAt, sampleAt); err != nil {
+		t.Fatal(err)
+	}
+	if got := probe(proto.StatusDone); got.BackgroundWaiting || got.BackgroundStalledSince != 0 {
+		t.Fatalf("a new log write left a stall: %+v", got.BackgroundStalledSince)
+	}
+	if err := os.Chtimes(logPath, at, at); err != nil {
+		t.Fatal(err)
+	}
+	cpu = time.Second
+	sampleAt = sampleAt.Add(bgWaitEvery)
+	if got := probe(proto.StatusDone); got.BackgroundWaiting || got.BackgroundStalledSince != 0 {
+		t.Fatalf("CPU activity left a stall: %+v", got.BackgroundStalledSince)
+	}
+}
+
 func TestAgyBackgroundScheduleMessages(t *testing.T) {
 	const started = "2026-06-01T10:00:00Z"
 	const fired = "2026-06-01T10:01:01Z"

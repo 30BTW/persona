@@ -890,6 +890,17 @@ for the live pane only. The companion uses its loaded session to answer whether 
 work. Without a companion row, the pane reads its local export. The node links a task log when
 the local export names the corresponding file in that conversation's task directory.
 
+When the export confirms the foreground reply and only background tasks keep the ACP prompt open, the companion
+publishes the foreground turn as done. A task completion message starts a new foreground round. The next matching
+reply can settle that round, and the companion can deliver the head of the queue through the loaded worker when its
+options match. The tasks keep running and the hub can deliver relays during this background wait.
+
+The companion includes `agy_acp_pid` in its local session update when the foreground is done and background work
+remains. The node checks that the worker belongs to the companion, then samples its command processes and each
+remaining shell's task log. A quiet shell-only session can report `background_waiting`. After ten minutes without
+observed CPU use or new task output, it reports `background_stalled_since`. An intentional waiter keeps the waiting
+state. Foreground work, CPU activity and new log output clear the stall.
+
 A session is listed `unknown` when the evidence cannot say working, idle or done (`transcriptState` in
 `integrations/antigravity/lib/map.js`). It is never guessed as idle: an idle native summary closes a turn only when its
 step count covers the last exported step (or when both the export and an idle summary have zero steps). A freshly

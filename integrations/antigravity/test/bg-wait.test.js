@@ -141,6 +141,17 @@ test('T5 stale ghost background task from before this turn never pauses (mutatio
   assert.equal(isWaitingOnlyOnBackground(blocked.rawId, blocked.turn, blocked.exported, blocked.options), false)
 })
 
+test('a previous prompt in the same ACP worker can own the only remaining background task', () => {
+  const older = fixture({
+    tasks: { running: [{ id: `${RAW}/task-2`, started_at: iso(NOW - 90_000) }] },
+    options: { since: NOW - 120_000 },
+  })
+  assert.equal(isWaitingOnlyOnBackground(older.rawId, older.turn, older.exported, older.options), true)
+  older.turn.lastBgReplyIndex = older.exported.steps.at(-1).step_index
+  assert.equal(isWaitingOnlyOnBackground(older.rawId, older.turn, older.exported, older.options), false,
+    'a resumed foreground must export a new reply before settling again')
+})
+
 // #19389: background work registered in an EARLIER turn must keep the watchdog from ending the prompt, and the watchdog
 // never sends session/cancel (agy kills every background task, subagent and cron on cancel).
 function sessionWrites(inactivityMs, hasLiveBackground) {

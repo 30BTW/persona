@@ -93,10 +93,11 @@ type bgWatch struct {
 	lostAt map[string]map[proto.BackgroundTaskID]time.Time
 	// goneAt: session id → background command judged gone by its missing shell → its last sign of life. It holds across a
 	// turn: a notification that did not come while the agent was idle does not come later.
-	goneAt map[string]map[proto.BackgroundTaskID]time.Time
-	stdout map[int]shellOut                // a task shell's pid → what its stdout is (bgshellfd.go), read once per shell
-	ps     func() map[int]psRow            // a variable for tests
-	fd1    func(pids []int) map[int]string // a variable for tests (shellStdout)
+	goneAt  map[string]map[proto.BackgroundTaskID]time.Time
+	stdout  map[int]shellOut                // a task shell's pid → what its stdout is (bgshellfd.go), read once per shell
+	ps      func() map[int]psRow            // a variable for tests
+	fd1     func(pids []int) map[int]string // a variable for tests (shellStdout)
+	agyIdle map[int]agyIdleObservation      // ACP worker PID → the last observation of its command processes
 }
 
 // shellOut is what a task shell's stdout was found to be: the base name of the task output file it is ("" for none),
@@ -422,7 +423,12 @@ func waitableTasks(tasks []proto.BackgroundTask) bool {
 func (w *bgWatch) look(session string, claudes func() []claudeProc) (now, prev map[int]psRow, window time.Duration, pid int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if t := time.Now(); w.now == nil || t.Sub(w.at) >= bgWaitEvery {
+	w.refreshLocked(time.Now(), claudes)
+	return w.now, w.prev, w.window, w.claudes[session]
+}
+
+func (w *bgWatch) refreshLocked(t time.Time, claudes func() []claudeProc) {
+	if w.now == nil || t.Sub(w.at) >= bgWaitEvery {
 		take := w.ps
 		if take == nil {
 			take = psTable
@@ -462,8 +468,12 @@ func (w *bgWatch) look(session string, claudes func() []claudeProc) (now, prev m
 				delete(w.stdout, pid)
 			}
 		}
+		for pid, seen := range w.agyIdle {
+			if _, live := w.now[pid]; !live || t.Sub(seen.at) > 3*bgWaitEvery {
+				delete(w.agyIdle, pid)
+			}
+		}
 	}
-	return w.now, w.prev, w.window, w.claudes[session]
 }
 
 // psTable is every process (ps -axo …); nil where there is no ps (Windows) or it fails.
