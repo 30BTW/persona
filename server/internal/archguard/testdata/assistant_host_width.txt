@@ -18,6 +18,7 @@ models                59   # embeds platform.Base, platform.Routes, platform.Ses
 views                 53   # embeds platform.Base, platform.Routes, platform.SessionLookup
 knowledge             30   # embeds platform.Base
 topics                28   # embeds platform.Base, platform.Routes
+memorydream           25   # embeds platform.Base, platform.Routes
 logicalhistory        24   # embeds platform.Base, platform.Routes
 convswitch            21   # embeds platform.Base, platform.Routes
 feed                  19   # embeds platform.Base

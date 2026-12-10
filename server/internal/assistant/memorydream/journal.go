@@ -1,6 +1,3 @@
-// Package memorydream records and reconciles automatic memory organization in the assistant manager.
-//
-//persona:layer application
 package memorydream
 
 import (

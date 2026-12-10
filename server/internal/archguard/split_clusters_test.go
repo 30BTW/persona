@@ -173,6 +173,25 @@ var movedClusters = []struct {
 	// (the Host, and the Inbox's side of the boundary, which reads and writes the Inbox's book under its lock) stays in
 	// the root and matches neither prefix; the root's integration tests keep their files' names.
 	{"assistant", "assistant/inboxvisibility", []string{"inbox_visibility_tools", "inbox_visibility_results"}, nil},
+	// The memory dreaming (#7891): the loop that settles the runs a restart left open and runs the preferences and the
+	// style passes, and the review routes of the runs and the proposals. memorydream_wire.go (the Host, the two privacy
+	// gates, the settings switch and the forwarders service_run.go, profile.go and settings_tool.go call) is the
+	// root's side and matches no prefix; the root's integration tests keep their files' names. The names are the
+	// set's own in the root: the component exports Store and Snapshot, which the root also declares (the platform's
+	// Store, the hub's Snapshot).
+	{"assistant", "assistant/memorydream", []string{"memory_dream"}, []string{
+		"memoryDreamProgress", "memoryDreamRun", "memoryDreamChange", "memoryDreamSource", "memoryDreamKind",
+		"memoryDreamState", "memoryDreamReason", "memoryDreamWriteState", "memoryDreamKey", "dreamStyle",
+		"dreamNoChange", "dreamChanged", "dreamFailed", "dreamModel", "dreamMemory", "dreamInterrupted",
+		"dreamWriteUndone", "dreamWriteConflict", "dreamWriteMissing", "dreamBinding", "newDreamBinding", "dreamHost",
+		"memoryDreamStyleKey", "memoryDreamStyleTimeout", "memoryDreamStyleInterval", "memoryDreamStyleMinEdits",
+		"memoryDreamStyleMaxEntities", "memoryDreamStyleMaxDiffs", "memoryDreamStyleMaxPages",
+		"memoryDreamStyleMaxWatermarks", "memoryDreamStyleLookbackDays", "memoryDreamSentStore",
+		"memoryDreamStyleProgress", "memoryDreamStyleEntityState", "dreamStyleEditRow", "dreamStyleEntityRef",
+		"dreamStyleCandidate", "dreamBoundaryBucket", "parseDreamStyleEditRow", "extractDreamStyleTarget",
+		"isDreamStyleNoisePayload", "cleanDreamStyleDiffSide", "cleanDreamStyleDiffPair", "resolveDreamStyleEntity",
+		"expandDreamStylePeopleSiblingsStrict", "verifyDreamStyleProposalRecord", "listMemoryDreamProposals",
+		"approveMemoryDreamProposal", "rejectMemoryDreamProposal", "dreamStyleCheckpointKey", "dreamStyleMaxEntities"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

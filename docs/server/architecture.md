@@ -1620,11 +1620,11 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   target and a Lark chat's feed into `outboundvoice`, the own-device check and the answer-only error into `requestrole`,
   the raw `<at>` tag pattern into `outboundtext`), so the root's names for them are one-line forwarders. The inbox's
   side of owner style stays in the root, because it reads the inbox's book under its lock (the target an inbox item
-  names, and the visibility rules the component asks for through its `Host`), and so do the memory dream's and the
-  entity summary's cold-start checks, which call the component. The root's integration tests of the samples stay in the
-  root while they build a `Service`, setting the tone model and the lookup's timeout and reading the samples' bounds and
-  the tone's model purpose through `hooks.go`; the tone route's own tests, which need no root production code, are the
-  component's.
+  names, and the visibility rules the component asks for through its `Host`), and so does the entity summary's
+  cold-start check, which calls the component; the memory dream's check moved to `assistant/memorydream` with the
+  dreaming. The root's integration tests of the samples stay in the root while they build a `Service`, setting the tone
+  model and the lookup's timeout and reading the samples' bounds and the tone's model purpose through `hooks.go`; the
+  tone route's own tests, which need no root production code, are the component's.
 - **The conversation topics component** is `assistant/topics` (#7891): a conversation's topic board, its organization
   by the model after settled turns, the owner's own topics and corrections, a topic's handoff proof, the board's
   routes and change events, the topics' section of `<persona-context>` and their compaction recovery entry, and the
@@ -1871,6 +1871,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   S9: an item's exclusion with its merged members, the quarantine, the check before a model reads an item, the reply
   preview and the owner style's inbox checks. The root's integration tests of the boundary run it through a whole
   `Service` and stay in the root; the component's own tests run on a `platformtest.FakeBase`.
+- **The memory dreaming** is `assistant/memorydream` (#7891): the loop that settles the runs a restart or a lost reply
+  left open and runs the two passes (the preferences pass, which turns the owner's new words in the idle main
+  conversation into a memory change applied on their computer, and the style pass, which turns the owner's edits of
+  approved sends into style proposals and regression cases), and the review routes of the runs and the proposals.
+  `memory_dream.go` and `memory_dream_style.go` moved with the codemod into the package that already held the journal,
+  the preferences pass's core and the proposals' and the style's stores
+  (`server/scripts/assistant_extract/memorydream.map` has the replay command and the hand edits). It holds no state, so
+  the `Service` gains no field: the root makes it on each use through `s.memoryDreams()` (`memorydream_wire.go`, with
+  its `Host` over `platform.Base` and `platform.Routes`). The owner's settings reach it as a `Binding`, a value with
+  unexported fields that works out the computer confirmed to hold the main conversation only when a pass asks; the
+  rest are narrow questions in its own words, so no root type is in its signatures. The two privacy gates stay in the
+  root, each behind one `Host` method, because they read the guests', the origins', the to-dos' and the Inbox's books
+  under their locks and the info tags: the origin isolation of a source (`OriginBlocked`) and the knowledge base's
+  write check (`KBWriteAllowed`); both read the settings when they run. `service_run.go`, `profile.go` and
+  `settings_tool.go` compile unchanged through one-line forwarders in the wire file. The root's integration tests run
+  the passes through a whole `Service` and reach them through `hooks.go`; the tests that need no root production code
+  are the component's, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

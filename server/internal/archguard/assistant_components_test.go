@@ -47,6 +47,7 @@ var componentHooks = []struct {
 	{"internal/assistant/undelivered/hooks.go", 11},   // the root's kept-message tests: a pass, a send, a change under the held lock and one that takes it, the count, a drop, a delivery, the signed-out error, the compaction wait, a revocation and a look's outcome (#7891)
 	{"internal/assistant/notifylog/hooks.go", 2},      // the root's notification tests: the log's setting key and a restart's forgetting (#7891)
 	{"internal/assistant/fleetlive/hooks.go", 12},     // the root's fleet tests: the snapshot, the inputs a round reads, the telling, the Live Activity's and the summary's builds, and a round of their own and its type (#7891)
+	{"internal/assistant/memorydream/hooks.go", 7},    // the root's memory dreaming tests: the two passes, a tick, the recovery, a change's preparation, the style's checkpoint key and its entity cap (#7891)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +
