@@ -24,6 +24,7 @@ import { Monogram, useFollowEnd } from "./InboxParts";
 import { useLarkWrites } from "./lark-write-gate";
 import { ConnectorPicture } from "./ConnectorPicture";
 import { SignedImg } from "../../ui/SignedImg";
+import { imageAspectRatio, useIntrinsicImageSize } from "../../ui/use-intrinsic-image-size";
 import { LarkInboxContent } from "./LarkInboxContent";
 import { ConnectorReadNotice, ConnectorReplyTarget, conversationFailure, type ConversationFailure } from "./ConnectorReadNotice";
 
@@ -512,22 +513,32 @@ function Picture({ id, media }: { id: string; media: ThreadMedia }) {
 function OtherPicture({ id, media }: { id: string; media: ThreadMedia }) {
   const ref = media.ref || media.thumb!;
   const src = withToken(withManager(mediaURL(id, ref), useItemManager()));
+  const isImage = media.kind === "image";
   const sticker = media.kind === "sticker";
   const [viewing, setViewing] = useState(false);
-  const w = media.width && media.height ? Math.min(sticker ? 140 : 260, media.width) : sticker ? 140 : 260;
-  const ratio = media.width && media.height ? media.height / media.width : 0.75;
-  const size = { width: w, height: Math.round(w * ratio) };
-  const img = <SignedImg src={src} alt={media.emoji || media.name || ""} loading="lazy" className={cx("size-full", sticker ? "object-contain" : "object-cover")} />;
-  // a picture opens full screen (iOS: tap → LarkImageGallery); a sticker or a video stays as it is
-  if (media.kind === "image") {
+  const metadataRatio = imageAspectRatio(media);
+  const { size, imageProps } = useIntrinsicImageSize(isImage && metadataRatio === undefined ? src : undefined);
+  const ratio = metadataRatio ?? imageAspectRatio(size) ?? 4 / 3;
+  const width = Math.min(sticker ? 140 : 260, (metadataRatio === undefined ? size?.width : media.width) ?? 260);
+  const img = (
+    <SignedImg
+      key={src}
+      src={src}
+      alt={media.emoji || media.name || ""}
+      loading="lazy"
+      {...(isImage ? imageProps : undefined)}
+      className={cx("size-full", isImage || sticker ? "object-contain" : "object-cover")}
+    />
+  );
+  if (isImage) {
     return (
       <>
         <button
           type="button"
           onClick={() => setViewing(true)}
           aria-label={t("inbox-connectorthread.view_image")}
-          className="relative block overflow-hidden rounded-[14px] outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] motion-reduce:transition-none"
-          style={size}
+          className="relative block max-w-full overflow-hidden rounded-[14px] outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] motion-reduce:transition-none"
+          style={{ width: Math.min(width, 288 * ratio), aspectRatio: ratio }}
           data-thread-picture
         >
           {img}
@@ -537,7 +548,7 @@ function OtherPicture({ id, media }: { id: string; media: ThreadMedia }) {
     );
   }
   return (
-    <span className="relative block overflow-hidden rounded-[14px]" style={size}>
+    <span className="relative block overflow-hidden rounded-[14px]" style={{ width, height: Math.round(width / ratio) }}>
       {img}
       {media.kind === "video" && (
         <span className="absolute inset-0 flex items-center justify-center">

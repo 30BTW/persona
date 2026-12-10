@@ -186,6 +186,37 @@ afterEach(async () => {
 });
 
 describe("Share-Image Studio UI (#26357)", () => {
+  const previewImage = '[data-share-preview-body] [data-export-block-role="user"] img';
+  function screenshotSource(): ShareImageSource {
+    const picture: Item = { id: "u#2", seq: 2, role: "user", kind: "image", image: { mime: "image/png", lazy: true } };
+    const pick = { ...userPick, images: [picture] };
+    return { kind: "messages", chat: { ...chat, items: [items[0], picture] }, without: [pick], with: [pick] };
+  }
+
+  it("keeps a single screenshot whole in the exported user message", async () => {
+    act(() => root.render(<ExportImage source={screenshotSource()} onClose={() => {}} />));
+    await flushStudio(() => Boolean(document.querySelector(previewImage)));
+
+    const image = document.querySelector<HTMLImageElement>(previewImage);
+    expect(image).not.toBeNull();
+    expect(image!.classList.contains("object-contain")).toBe(true);
+    expect(image!.classList.contains("size-24")).toBe(false);
+  });
+
+  it("refreshes the export preview when an image URL arrives", async () => {
+    act(() => root.render(<ExportImage source={screenshotSource()} onClose={() => {}} />));
+    await flushStudio(() => Boolean(document.querySelector(previewImage)));
+    const staged = document.querySelector('[data-share-source-staging] [data-export-block-role="user"] img')!;
+    const url = "/sample-screenshot.png";
+
+    // The signed image renderer can set src after the preview has cloned the staging content.
+    act(() => staged.setAttribute("src", url));
+    const shownURL = () => document.querySelector(previewImage)?.getAttribute("src");
+    await flushStudio(() => shownURL() === url);
+
+    expect(shownURL()).toBe(url);
+  });
+
   it("renders and copies a user message's quote without either format of recovery block", async () => {
     const text = [
       '<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-1">[state | project] Private state</persona-context>',

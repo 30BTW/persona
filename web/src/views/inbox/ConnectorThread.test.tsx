@@ -230,6 +230,25 @@ describe("连接器会话页", () => {
     expect(viewer!.querySelector("img")?.getAttribute("src")).not.toContain("token=");
   });
 
+  it("fits a non-Lark screenshot without dimensions from its loaded size", async () => {
+    pages.newest = {
+      chat: { id: "g", name: "Sample group", kind: "group" },
+      messages: [msg("1", { text: "", media: [{ kind: "image", ref: "sample-shot" }] })],
+    } satisfies ThreadPage;
+    act(() => root.render(<ConnectorBody item={item} />));
+    await flush();
+    const picture = host.querySelector<HTMLButtonElement>("button[data-thread-picture]")!;
+    const image = picture.querySelector("img")!;
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1200 },
+      naturalHeight: { value: 400 },
+    });
+    act(() => image.dispatchEvent(new Event("load")));
+
+    expect(picture.style.aspectRatio).toBe("3");
+    expect(image.classList.contains("object-contain")).toBe(true);
+  });
+
   describe("when its box changes size", () => {
     // fired by hand for whatever watches the element; jsdom has no layout, so the list's sizes are the test's
     const watchers: { cb: ResizeObserverCallback; targets: Set<Element> }[] = [];

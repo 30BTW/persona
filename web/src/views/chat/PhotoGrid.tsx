@@ -4,7 +4,7 @@
 // while its shape is unknown. Two sit side by side, three in a row, four 2 × 2, five to nine in rows of three, the fuller rows
 // first and each row as wide as the block (5 = 3 + 2); past nine, the ninth says "+N" and opens the viewer there, where
 // all of them are. 3 px seams, the outer corners the bubble's; the block narrows with its column and keeps its shape.
-// The message's own images (Steps.tsx MessagePictures) and its `<attached_images>` photos (AttachedPhotos) both use it.
+// The message's own images (InlinePhotos.tsx MessagePictures) and its `<attached_images>` photos (AttachedPhotos) both use it.
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { cx } from "../../ui/atoms";

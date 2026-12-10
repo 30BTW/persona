@@ -1,25 +1,23 @@
 // The pieces of a trace other than tool calls (those are ActionRow.tsx): notices (a background task reporting back,
-// a wake, a plain line), the compaction divider, pictures and their viewer.
+// a wake, a plain line) and the compaction divider.
 import { useState } from "react";
-import { imageURL } from "../../lib/api";
 import { compactionLabel } from "../../lib/compaction";
 import { clock } from "../../lib/format";
 import { openPanel, useReadOnlyFile } from "../../lib/panel";
-import { getSession, useStore, type State } from "../../lib/store";
+import { getSession } from "../../lib/store";
 import { taskLabel, taskPill, taskSubject, wakeSummary, type Tone } from "../../lib/tasks";
 import type { Item } from "../../lib/types";
 import { Collapse, copyText, cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
-import { SignedImg } from "../../ui/SignedImg";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { FoldedReport } from "./FoldedReport";
 import { useFullText } from "./FullText";
 import { withoutCutMark } from "../../lib/tool-detail";
 import { useChatContext } from "./chat-context";
-import { ChatImageViewer } from "./LazyImageViewer";
-import type { GridPicture } from "./PhotoGrid";
-import { PhotoGrid } from "./LazyPhotos";
 import { t } from "../../i18n";
+
+export { imageSrc, useInlineImageSrc } from "./inline-image-source";
+export { MessagePictures, Thumb } from "./LazyPhotos";
 
 function firstLine(s?: string) {
   return (s ?? "").trim().split("\n")[0].slice(0, 160);
@@ -240,75 +238,5 @@ export function NoticeRow({ item, mid, sid }: { item: Item; mid: string; sid: st
         {full.more}
       </div>
     </div>
-  );
-}
-
-export function imageSrc(item: Item, mid: string, sid: string) {
-  if (item.image?.data) return `data:${item.image.mime};base64,${item.image.data}`;
-  return imageURL(mid, sid, item.id);
-}
-
-const CHAT_IMAGE_PREVIEW = 800;
-
-function inlineImageSrc(item: Item, mid: string, sid: string, state: State): string | undefined {
-  if (item.image?.data) return imageSrc(item, mid, sid);
-  // Logical item URLs keep their public session identity. Capability follows the physical source.
-  const source = item.image?.source_machine ?? (item.id.startsWith("segment:") ? undefined : mid);
-  const machine = state.machines.find((m) => m.id === source);
-  if (!machine && source && !state.loaded) return undefined; // avoid fetching the original while capabilities load
-  // The original route can still serve stored history when the source is offline.
-  return machine?.online && machine.session_image_preview
-    ? imageURL(mid, sid, item.id, { preview: CHAT_IMAGE_PREVIEW, version: item.image?.version })
-    : imageSrc(item, mid, sid);
-}
-
-export function useInlineImageSrc(item: Item | undefined, mid: string, sid: string) {
-  return useStore((state) => item && inlineImageSrc(item, mid, sid, state));
-}
-
-/** A message's own images (image items): the grid, and the chat's image viewer from the one chosen. */
-export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
-  const [open, setOpen] = useState<Item | null>(null);
-  const sources = useStore((state) => items.map((item) => inlineImageSrc(item, mid, sid, state)));
-  if (!items.length) return null;
-  const pictures = items.map((item, i): GridPicture => {
-    const w = item.image?.width,
-      h = item.image?.height;
-    return {
-      key: item.id,
-      label: t("chat-steps.view_image"),
-      ratio: w && h ? w / h : undefined,
-      draw: <SignedImg src={sources[i]} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
-      open: () => setOpen(item),
-    };
-  });
-  return (
-    <>
-      <PhotoGrid pictures={pictures} />
-      {open && <ChatImageViewer item={open} mid={mid} sid={sid} onClose={() => setOpen(null)} />}
-    </>
-  );
-}
-
-export function Thumb({ item, mid, sid, size = 132 }: { item: Item; mid: string; sid: string; size?: number }) {
-  const [open, setOpen] = useState(false);
-  const src = useInlineImageSrc(item, mid, sid);
-  const w = item.image?.width,
-    h = item.image?.height;
-  const ratio = w && h ? w / h : 1;
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="block overflow-hidden rounded-[10px] bg-field shadow-hairline transition-transform duration-150 active:scale-[0.98]"
-        // a phone screenshot (tall) gets more height, so it is not a sliver
-        style={ratio < 1 ? { width: Math.round(size * 1.5 * ratio), height: Math.round(size * 1.5) } : { width: Math.round(Math.min(size * 1.6, size * ratio)), height: size }}
-        aria-label={t("chat-steps.view_image")}
-      >
-        <SignedImg src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
-      </button>
-      {open && <ChatImageViewer item={item} mid={mid} sid={sid} onClose={() => setOpen(false)} />}
-    </>
   );
 }

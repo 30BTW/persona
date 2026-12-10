@@ -56,7 +56,28 @@ afterEach(() => {
 
 const sources = () => Array.from(document.images, (image) => image.getAttribute("src"));
 
+const inlineItem: Item = { ...item, image: { mime: "image/png", data: "cGljdHVyZQ==" } };
+
+function previewBox() {
+  return host.querySelector<HTMLElement>('[data-photo-grid="1"]') ?? host.querySelector("button")!;
+}
+
 describe.each(Object.entries(renderers))("%s", (_name, render) => {
+  it("sizes an image with no metadata from the loaded pixels", async () => {
+    act(() => root.render(render(inlineItem)));
+    await flush();
+    const before = Number.parseFloat(previewBox().style.width);
+    const image = host.querySelector("img")!;
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1200 },
+      naturalHeight: { value: 400 },
+    });
+    act(() => image.dispatchEvent(new Event("load")));
+
+    expect(Number.parseFloat(previewBox().style.width)).toBeGreaterThan(before);
+    expect(image.classList.contains("object-contain")).toBe(true);
+  });
+
   it("uses the preview until the viewer opens the original", async () => {
     act(() => root.render(render(item)));
     await flush();
@@ -81,6 +102,43 @@ describe.each(Object.entries(renderers))("%s", (_name, render) => {
     await flush();
     expect(sources()).toEqual([signed(imageURL("main", "chat", item.id))]);
   });
+});
+
+it("uses a cached portrait's size and drops it when the image source changes", async () => {
+  const complete = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+  const width = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(400);
+  const height = vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(1200);
+  try {
+    act(() => root.render(renderers.MessagePictures(inlineItem)));
+    await flush();
+    expect(previewBox().style.aspectRatio).toBe("120 / 240");
+
+    complete.mockReturnValue(false);
+    const replacement = { ...inlineItem, image: { mime: "image/png", data: "bmV3" } };
+    act(() => root.render(renderers.MessagePictures(replacement)));
+    expect(previewBox().style.aspectRatio).toBe("200 / 200");
+  } finally {
+    complete.mockRestore();
+    width.mockRestore();
+    height.mockRestore();
+  }
+});
+
+it("keeps several message photos in the compact grid after they load", async () => {
+  const second = { ...inlineItem, id: "two#1" };
+  act(() => root.render(<MessagePictures items={[inlineItem, second]} mid="main" sid="chat" />));
+  await flush();
+  const grid = host.querySelector<HTMLElement>('[data-photo-grid="2"]')!;
+  const pictures = [...grid.querySelectorAll("img")];
+  Object.defineProperties(pictures[0], {
+    naturalWidth: { value: 1200 },
+    naturalHeight: { value: 400 },
+  });
+  act(() => pictures[0].dispatchEvent(new Event("load")));
+
+  expect(grid.style.width).toBe("263px");
+  expect(pictures).toHaveLength(2);
+  expect(pictures.every((img) => img.classList.contains("object-cover"))).toBe(true);
 });
 
 it("uses the physical node's capability on a logical session URL", async () => {

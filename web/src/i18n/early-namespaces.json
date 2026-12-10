@@ -216,6 +216,7 @@
   "chat-savedprompts.source",
   "chat-savedprompts.text_rule",
   "chat-sessiondialogs.folder",
+  "chat-steps.view_image",
   "chat-subagentcard.untitled_task",
   "chat-toolviews.notification_label",
   "chat-toolviews.notification_region_label",

@@ -1,8 +1,9 @@
 /// <reference types="node" />
-// The chat's thumbnails are on the first screen and the extension view is in the idle tier; the image viewer they open
-// is in neither: its code and words load on the first open (LazyImageViewer.tsx).
+// Chat thumbnails load with a picture. The image viewer's code and words load when a picture is opened
+// (LazyImageViewer.tsx).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import early from "../../i18n/early-namespaces.json";
 import startup from "../../i18n/startup-namespaces.json";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
@@ -10,7 +11,7 @@ const staticViewer = /^import\s+(?!type\b)[^;]*from\s+["'](\.\/|\.\.\/chat\/)Ima
 
 describe("the image viewer boundary", () => {
   it("keeps the viewer out of the thumbnails' static imports and its namespace out of startup", () => {
-    for (const file of ["./TurnImages.tsx", "./AttachedPhotos.tsx", "./Steps.tsx"]) {
+    for (const file of ["./TurnImages.tsx", "./AttachedPhotos.tsx", "./InlinePhotos.tsx"]) {
       const source = read(file);
       expect(source, file).not.toMatch(staticViewer);
       expect(source, file).toMatch(/from\s+["']\.\/LazyImageViewer["']/);
@@ -22,6 +23,9 @@ describe("the image viewer boundary", () => {
     // the thumbnails' own words left startup too: the photo blocks load as a chunk of their own (LazyPhotos.tsx), and their
     // words with the rest of the catalog (#23435)
     expect(startup).not.toContain("chat-attachedphotos.photo");
+    expect(startup).not.toContain("chat-steps");
+    expect(startup).not.toContain("chat-steps.view_image");
+    expect(early).toContain("chat-steps.view_image");
   });
 
   it("keeps the viewer out of the idle extension view", () => {

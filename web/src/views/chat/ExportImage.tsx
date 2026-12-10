@@ -695,9 +695,10 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     recomputePagination();
   }, [open, messages, recomputePagination]);
 
-  // Re-sync automatically when async Markdown content (Mermaid SVG, highlighted code) settles inside staging.
+  // Re-sync when staged Markdown or a signed image URL arrives. Measure again after a preview image loads.
   useEffect(() => {
     const staging = sourceRef.current;
+    const preview = previewBodyRef.current;
     if (!open || !staging || !messages || typeof MutationObserver === "undefined") return;
     let raf = 0;
     const observer = new MutationObserver(() => {
@@ -707,12 +708,14 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
         syncPreview();
       });
     });
-    observer.observe(staging, { childList: true, subtree: true, characterData: true });
+    observer.observe(staging, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src"] });
+    preview?.addEventListener("load", recomputePagination, true);
     return () => {
       observer.disconnect();
       if (raf) cancelAnimationFrame(raf);
+      preview?.removeEventListener("load", recomputePagination, true);
     };
-  }, [open, messages, syncPreview]);
+  }, [open, messages, syncPreview, recomputePagination]);
 
   // ── Live drag brush overlay & release-to-commit ──
   const addCustomTerms = useCallback((raw: string, skipUndo = false) => {
@@ -1031,6 +1034,10 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     if (!liveSheet || !liveBody) throw new Error(t("chat-exportimage.failed"));
 
     const { toBlob, getFontEmbedCSS } = await import("html-to-image");
+    if (liveBody.querySelector("img")) {
+      await settle(liveBody);
+      recomputePagination();
+    }
     const captureHost = document.createElement("div");
     captureHost.setAttribute("aria-hidden", "true");
     captureHost.style.cssText = `position:fixed;left:-10000px;top:0;width:${metrics.canvasWidth}px;pointer-events:none;`;
@@ -1102,7 +1109,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     } finally {
       captureHost.remove();
     }
-  }, [schemeAttr, prefs.themeMode, prefs.paging, metrics.canvasWidth, scale]);
+  }, [schemeAttr, prefs.themeMode, prefs.paging, metrics.canvasWidth, scale, recomputePagination]);
 
   const handleCopyImage = async () => {
     if (exporting || !messages || failed) return;
@@ -2413,6 +2420,7 @@ function ExportMessageView({
   speakerLabels: { user: string; assistant: string };
 }) {
   if (m.role === "user") {
+    const singleImage = m.images.length === 1;
     return (
       <div
         data-export-block
@@ -2425,7 +2433,13 @@ function ExportMessageView({
         {m.images.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1">
             {m.images.map((im) => (
-              <SignedImg key={im.id} src={imageURL(chat.mid, chat.sid, im.id)} alt="" className="size-24 rounded-control object-cover" />
+              <SignedImg
+                key={im.id}
+                src={imageURL(chat.mid, chat.sid, im.id)}
+                alt=""
+                className={singleImage ? "rounded-control object-contain" : "size-24 rounded-control object-cover"}
+                style={singleImage ? { maxWidth: "min(100%, 320px)", maxHeight: 240 } : undefined}
+              />
             ))}
           </div>
         )}

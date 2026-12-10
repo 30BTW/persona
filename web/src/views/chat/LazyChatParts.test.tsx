@@ -6,7 +6,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { splitQuotes } from "../../lib/drafts";
-import { AttachedPhotos, PhotoGrid } from "./LazyPhotos";
+import type { Item } from "../../lib/types";
+import { AttachedPhotos, MessagePictures, Thumb } from "./LazyPhotos";
 import { QuoteStack } from "./Quote";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,11 +34,13 @@ describe("chunks deferred from the first screen", () => {
   });
 
   it("draws attached photos and a step's photo grid once their chunks are in", async () => {
+    const item: Item = { id: "img", role: "user", kind: "image", seq: 0, image: { mime: "image/png", data: "cGhvdG8=" } };
     act(() => root.render(<><AttachedPhotos paths={["/p/one.png"]} mid="m" sid="s" cwd="/p" />
-      <PhotoGrid pictures={[{ key: "a", label: "A", draw: <i data-grid-picture />, open: () => {} }]} /></>));
+      <MessagePictures items={[item]} mid="m" sid="s" /><Thumb item={item} mid="m" sid="s" /></>));
+    const inlineImages = () => host.querySelectorAll('img[src^="data:"]');
     expect(host.querySelector("[data-attached-photos]")).toBeNull();
-    expect(host.querySelector("[data-grid-picture]")).toBeNull();
-    await vi_waitFor(() => host.querySelector("[data-attached-photos]") !== null && host.querySelector("[data-grid-picture]") !== null);
+    expect(inlineImages()).toHaveLength(0);
+    await vi_waitFor(() => host.querySelector("[data-attached-photos]") !== null && inlineImages().length === 2);
   });
 });
 
