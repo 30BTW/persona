@@ -3,6 +3,7 @@ package larksync
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -255,6 +256,86 @@ func syncHealthCode(health string) connectorwire.SyncReadCode {
 	default:
 		return connectorwire.SyncReadFailed
 	}
+}
+
+// Steps of syncBinding.FullFailed and IncrementalFailed besides the resources a run's errors name.
+const (
+	stepRun     = "run" // the run as a whole: its token, its app, the commit
+	stepUnknown = "*"   // not recorded (a failure from an earlier build, or too many to list): only a run that read everything ends it
+	stepsMost   = 50
+)
+
+// runOutcome is what one run says about the steps of a binding's sync.
+type runOutcome struct {
+	at        time.Time
+	code      connectorwire.SyncReadCode // "" when nothing failed
+	partial   bool                       // the budget ran out before everything was read
+	failed    []string
+	completed []string // steps read to their end
+}
+
+// observe updates the health of the run's own stage, and after a full run without a failure the chat runs' too: a full
+// run reads their steps as well (chats: the binding reads chats at all).
+func (b *syncBinding) observe(imOnly, chats bool, o runOutcome) {
+	health, steps, every := &b.FullSync, &b.FullFailed, time.Duration(0)
+	if imOnly {
+		health, steps, every = &b.IncrementalSync, &b.IncrementalFailed, imEvery
+	}
+	if o.code != "" {
+		first := !health.ActiveFailure()
+		*steps = failedSteps(*health, *steps, o)
+		*health = health.Observe(o.at, every, o.code)
+		if !imOnly && o.code != connectorwire.SyncReadLoginRefused && first && b.NextRunAt.After(o.at) {
+			health.FailureSince = b.NextRunAt // a manual failure cannot make the daily slot overdue early
+		}
+		return
+	}
+	endFailure(health, steps, every, o)
+	if !imOnly && chats && b.IncrementalSync.State != "" {
+		endFailure(&b.IncrementalSync, &b.IncrementalFailed, imEvery, o)
+	}
+}
+
+// endFailure takes a run without a failure into a stage's health. One that read everything is a success. A partial one
+// proves only the steps it read to their end: it ends an active failure when no failed step is left, and changes
+// nothing otherwise.
+func endFailure(health *connectorwire.SyncHealth, steps *[]string, every time.Duration, o runOutcome) {
+	if o.partial {
+		if !health.ActiveFailure() {
+			return
+		}
+		if *steps = failedSteps(*health, *steps, o); len(*steps) > 0 {
+			return
+		}
+	}
+	*steps = nil
+	*health = health.Observe(o.at, every, "")
+}
+
+// failedSteps are the steps behind a stage's failure after a run: those of before (prev, for the active failure h) that
+// it did not read to their end, and those that failed in it.
+func failedSteps(h connectorwire.SyncHealth, prev []string, o runOutcome) []string {
+	switch {
+	case !h.ActiveFailure():
+		prev = nil
+	case len(prev) == 0:
+		prev = []string{stepUnknown}
+	}
+	var out []string
+	for _, step := range prev {
+		if !slices.Contains(o.completed, step) {
+			out = append(out, step)
+		}
+	}
+	for _, step := range o.failed {
+		if !slices.Contains(out, step) {
+			out = append(out, step)
+		}
+	}
+	if len(out) > stepsMost {
+		return []string{stepUnknown}
+	}
+	return out
 }
 
 // QueueSourceSyncNotices shares the binding settings lock with the sync runner.

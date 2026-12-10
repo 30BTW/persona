@@ -13,22 +13,22 @@ import (
 
 // IM reading bounds.
 const (
-	chatsPagesMost     = 20              // 2000 chats
-	chatPagesMost      = 40              // 2000 messages of one chat per full run; the rest next run (ascending order)
-	imChatPagesMost    = 5               // 250 messages of one chat per ModeIM run so one busy chat never starves others
-	threadPagesMost    = 10              // 500 replies of one thread per full run
-	imThreadPagesMost  = 3               // 150 replies of one thread per ModeIM run
-	imChatThreadsMost  = 20              // threads read per chat per ModeIM run
-	searchPagesMost    = 10              // 500 general search hits per run
-	p2pSearchPagesMost = 40              // 2000 p2p search hits per run for single-chat discovery
-	p2pChatsMost       = 2000            // remembered single chats per binding
-	messageOverlap     = 5 * time.Minute // re-read before a chat's cursor: messages that landed late
-	searchResource     = larksyncwire.ResSearch
-	p2pSearchResource  = larksyncwire.ResSearch + ":p2p"
-	chatResourceStem   = larksyncwire.ResIM + ":"
-	threadCursorStem   = "im_thread:"
-	p2pChatsResource   = chatResourceStem + "p2p_chats"
-	imRoundRobinCursor = chatResourceStem + "rr"
+	chatsPagesMost    = 20              // 2000 chats
+	chatPagesMost     = 40              // 2000 messages of one chat per full run; the rest next run (ascending order)
+	imChatPagesMost   = 5               // 250 messages of one chat per ModeIM run so one busy chat never starves others
+	threadPagesMost   = 10              // 500 replies of one thread per full run
+	imThreadPagesMost = 3               // 150 replies of one thread per ModeIM run
+	imChatThreadsMost = 20              // threads read per chat per ModeIM run
+	p2pChatsMost      = 2000            // remembered single chats per binding
+	messageOverlap    = 5 * time.Minute // re-read before a chat's cursor: messages that landed late
+	searchResource    = larksyncwire.ResSearch
+	p2pSearchResource = larksyncwire.ResSearch + ":p2p"
+	// generalSearchErrors names the general message search's failures; single-chat discovery's are under searchResource.
+	generalSearchErrors = larksyncwire.ResSearch + ":general"
+	chatResourceStem    = larksyncwire.ResIM + ":"
+	threadCursorStem    = "im_thread:"
+	p2pChatsResource    = chatResourceStem + "p2p_chats"
+	imRoundRobinCursor  = chatResourceStem + "rr"
 	// searchChatTypeP2P is the chat_type filter for POST /open-apis/search/v2/message to match single (p2p) chats only.
 	// Feishu Open Platform docs: https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/search-v2/message/create
 	// (oapi-sdk-go/v3/service/search/v2 CreateMessageReqBody.ChatType: "group_chat" | "p2p_chat").
@@ -88,6 +88,7 @@ func (r *run) readIM(ctx context.Context) error {
 	if err != nil {
 		return r.settle(ctx, larksyncwire.ResIM, err)
 	}
+	r.complete(larksyncwire.ResIM)
 	seenListed := map[string]bool{}
 	all := make([]chatInfo, 0, len(listed)+len(r.p2pChats))
 	for _, c := range listed {
@@ -402,6 +403,9 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 	if cursor > 0 {
 		r.moveCursor(resource, unixCursor(cursor))
 	}
+	if !capped && !budgetStopped {
+		r.complete(resource)
+	}
 	// Apply im_thread:<th> cursor updates only after committedMsgs have been added so an earlier
 	// error in readChat never persists thread cursors for discarded messages.
 	for _, tc := range committedThreadCursors {
@@ -532,186 +536,6 @@ func (r *run) message(am apiMessage, c chatInfo) larksyncwire.Message {
 		At:       time.UnixMilli(parseUnix(am.CreateTime)).UTC(),
 		Files:    files,
 	}
-}
-
-// readP2PDiscovery runs only the p2p chat discovery step (used by ModeIM incremental syncs to pick up newly started
-// single chats without running the broader unfiltered message search).
-func (r *run) readP2PDiscovery(ctx context.Context) error {
-	_, err := r.discoverP2PChats(ctx)
-	return err
-}
-
-// readSearch first discovers single (p2p) chats via chat_type=p2p_chat search and backfills each discovered chat's
-// full history through GET /open-apis/im/v1/messages (so active group chats cannot crowd p2p chats out of the search
-// results), then runs the general message search for anything else the chat list does not reach (such as a chat the
-// owner left). Best effort: any failure fails only "search".
-func (r *run) readSearch(ctx context.Context) error {
-	if r.b.Tier != larksyncwire.TierFull || r.overBudget() {
-		return nil
-	}
-	ok, err := r.discoverP2PChats(ctx)
-	if err != nil || !ok || r.overBudget() {
-		return err
-	}
-	from := r.backfillFrom().Unix()
-	if old := parseUnix(r.cursors[searchResource]); old > 0 {
-		from = old - int64(messageOverlap/time.Second)
-	}
-	end := r.start.Unix()
-	var found []larksyncwire.Message
-	extraURLs := map[string][]string{}
-	var again []string // hits already read through a chat: only the search source is added
-	tok := ""
-	for range searchPagesMost {
-		if r.overBudget() {
-			r.abandon(searchResource)
-			return nil
-		}
-		var data struct {
-			page
-			Items []string `json:"items"`
-		}
-		q := map[string]string{"page_size": "50", "user_id_type": "open_id"}
-		if tok != "" {
-			q["page_token"] = tok
-		}
-		body := map[string]string{"query": "", "start_time": strconv.FormatInt(from, 10), "end_time": strconv.FormatInt(end, 10)}
-		err := r.sess.getJSON(ctx, request{family: famSearch, op: "search messages", method: "POST", path: "/open-apis/search/v2/message", query: q, body: body}, &data)
-		if err != nil {
-			return r.settle(ctx, searchResource, err)
-		}
-		for _, id := range data.Items {
-			if id == "" {
-				continue
-			}
-			if _, ok := r.msgs[larksyncwire.KeyMessage+id]; ok {
-				if !containsString(again, id) {
-					again = append(again, id)
-				}
-				continue
-			}
-			if containsMessage(found, id) {
-				continue
-			}
-			m, urls, ok, err := r.fetchMessageWithURLs(ctx, id)
-			if err != nil {
-				return r.settle(ctx, searchResource, err)
-			}
-			if ok {
-				found = append(found, m)
-				if len(urls) > 0 {
-					extraURLs[m.ID] = urls
-				}
-			}
-		}
-		if !data.HasMore || data.PageToken == "" {
-			break
-		}
-		tok = data.PageToken
-	}
-	for _, id := range again {
-		st := r.msgs[larksyncwire.KeyMessage+id]
-		if st != nil {
-			r.addMessage(searchResource, st.msg, larksyncwire.EntrySearch)
-		}
-	}
-	r.nameSenders(ctx, found)
-	searchOld := parseUnix(r.cursors[searchResource])
-	for _, m := range found {
-		r.addMessage(searchResource, m, larksyncwire.EntrySearch)
-		backfill := searchOld == 0 && !m.At.IsZero() && r.start.Sub(m.At) > recentLinkWindow
-		r.findMessageLeads(searchResource, larksyncwire.EntryMessage, m.Text, m.At, backfill)
-		for _, u := range extraURLs[m.ID] {
-			r.findMessageLeads(searchResource, larksyncwire.EntryMessage, u, m.At, backfill)
-		}
-	}
-	r.moveCursor(searchResource, unixCursor(end))
-	return nil
-}
-
-// discoverP2PChats searches POST /open-apis/search/v2/message filtered to chat_type="p2p_chat" across all pages in
-// [from, end] to find single chats that GET /open-apis/im/v1/chats omits for user tokens. Each newly discovered chat
-// is immediately backfilled via readChat (im/v1/messages) and remembered in p2pChatsResource so subsequent hits from
-// the same chat skip fetchRawMessage and future runs sync it incrementally without relying on search.
-// ok is true when discovery finished normally and general readSearch may proceed.
-func (r *run) discoverP2PChats(ctx context.Context) (bool, error) {
-	if r.b.Tier != larksyncwire.TierFull || r.overBudget() {
-		return false, nil
-	}
-	r.loadP2PChats()
-	defer r.saveP2PChats()
-	from := r.backfillFrom().Unix()
-	if old := parseUnix(r.cursors[p2pSearchResource]); old > 0 {
-		from = old - int64(messageOverlap/time.Second)
-	}
-	end := r.start.Unix()
-	seen := map[string]bool{}
-	tok := ""
-	for range p2pSearchPagesMost {
-		if r.overBudget() {
-			r.abandon(p2pSearchResource)
-			return false, nil
-		}
-		var data struct {
-			page
-			Items []string `json:"items"`
-		}
-		q := map[string]string{"page_size": "50", "user_id_type": "open_id"}
-		if tok != "" {
-			q["page_token"] = tok
-		}
-		body := map[string]string{
-			"query":      "",
-			"chat_type":  searchChatTypeP2P,
-			"start_time": strconv.FormatInt(from, 10),
-			"end_time":   strconv.FormatInt(end, 10),
-		}
-		err := r.sess.getJSON(ctx, request{family: famSearch, op: "search p2p messages", method: "POST", path: "/open-apis/search/v2/message", query: q, body: body}, &data)
-		if err != nil {
-			return false, r.settle(ctx, searchResource, err)
-		}
-		for _, id := range data.Items {
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			if _, ok := r.msgs[larksyncwire.KeyMessage+id]; ok {
-				continue // already read through readChat in this run
-			}
-			if r.overBudget() {
-				r.abandon(p2pSearchResource)
-				return false, nil
-			}
-			am, ok, err := r.fetchRawMessage(ctx, id)
-			if err != nil {
-				return false, r.settle(ctx, searchResource, err)
-			}
-			if !ok || am.ChatID == "" {
-				continue
-			}
-			if existing, known := r.chats[am.ChatID]; known && existing.kind != "" && existing.kind != "p2p" {
-				continue // never reclassify a group/topic chat returned by listChats
-			}
-			r.recordP2PChat(am.ChatID, r.p2pChats[am.ChatID])
-			if !r.readChats[am.ChatID] {
-				if r.overBudget() {
-					r.abandon(p2pSearchResource)
-					return false, nil
-				}
-				ci := chatInfo{id: am.ChatID, name: r.p2pChats[am.ChatID], kind: "p2p"}
-				r.chats[am.ChatID] = ci
-				if err := r.readChat(ctx, ci); err != nil {
-					return false, err
-				}
-			}
-		}
-		if !data.HasMore || data.PageToken == "" {
-			break
-		}
-		tok = data.PageToken
-	}
-	r.moveCursor(p2pSearchResource, unixCursor(end))
-	return true, nil
 }
 
 // fetchRawMessage reads one API message by id. ok is false for one that cannot be read (deleted, no longer visible to

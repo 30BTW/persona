@@ -559,6 +559,9 @@ type Result struct {
 	Errors   []ResourceError   `json:"errors,omitempty"`
 	// Partial: the budget ran out; the rest is read next time.
 	Partial bool `json:"partial,omitempty"`
+	// Completed are the chat and message search steps read to their end, by the Resource their errors carry. A partial
+	// run has them too: they say which earlier failures are over.
+	Completed []string `json:"completed,omitempty"`
 }
 
 // IndexRecord is the dedup index's line for one canonical key.

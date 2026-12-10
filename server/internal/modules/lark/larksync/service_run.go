@@ -1548,20 +1548,16 @@ func (s *Service) finishRun(ctx context.Context, key, mode string, res larksyncw
 		if health == larksyncwire.HealthNeedsReauth || b.Health == larksyncwire.HealthNeedsReauth && runErr != nil {
 			health = larksyncwire.HealthNeedsReauth
 		}
-		if code := syncHealthCode(health); code != "" || !res.Partial {
-			if imOnly {
-				b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, code)
-			} else {
-				first := !b.FullSync.ActiveFailure()
-				b.FullSync = b.FullSync.Observe(now, 0, code)
-				if code != "" && code != connectorwire.SyncReadLoginRefused && first && b.NextRunAt.After(now) {
-					b.FullSync.FailureSince = b.NextRunAt // a manual failure cannot make the daily slot overdue early
-				}
-				if code == "" && st.effectiveTier(*b) == larksyncwire.TierFull && b.IncrementalSync.State != "" {
-					b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, "")
-				}
+		o := runOutcome{at: now, code: syncHealthCode(health), partial: res.Partial}
+		if failed {
+			o.failed = []string{stepRun}
+		} else {
+			o.completed = append([]string{stepRun}, res.Completed...)
+			for _, e := range errs {
+				o.failed = append(o.failed, e.Resource)
 			}
 		}
+		b.observe(imOnly, st.effectiveTier(*b) == larksyncwire.TierFull, o)
 		if imOnly && health == larksyncwire.HealthOK && b.Health == larksyncwire.HealthScopeMissing {
 			// Keep a full run's missing-scope status (e.g. Drive/Wiki) until the next full run clears it.
 		} else {
@@ -1609,6 +1605,9 @@ func (s *Service) finishRun(ctx context.Context, key, mode string, res larksyncw
 			} else {
 				b.NextRunAt = now.Add(partialNext)
 				b.NextIMRunAt = b.NextRunAt
+				if progress && health == larksyncwire.HealthOK {
+					b.NextIMRunAt = now.Add(imEvery) // a backlog can take many full runs: new messages do not wait for it
+				}
 			}
 		default:
 			b.Failures = 0

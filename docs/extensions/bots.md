@@ -226,6 +226,17 @@ document, wiki and minutes reader still run. It never sets the binding's health;
 again, and the hub's log names it on each run. A search hit in such a chat is skipped like a deleted message. Coverage:
 `TestIMRestrictedChatIsSkippedAndDocumentsStillSync`, `TestLarkSyncRestrictedChatKeepsHealthAndIsListed`.
 
+**Message search** (`POST /open-apis/search/v2/message`) gives at most 100 distinct messages of one time window: past
+them it ends early with `has_more: false`, repeats hits, or refuses a later page with `1278001`. So reaching the last page
+does not prove a window was read. Single-chat discovery and the general search both walk windows of at most a day, newest
+first, and halve one that reaches 100 until the answer is below it. The cursors (`search:p2p`, `search`) keep the spans
+still to search, so a run that runs out of budget or fails part way goes on there; a finished one is the plain end time in
+seconds. Both ends of a window count and neighbours share a second, and the dedup index keeps a message found twice to one
+copy. A single second that still reaches 100 cannot be split: what the platform gives is read, the second is kept in the
+cursor (`dense`, the latest 50; `dense_seen` counts all) and named once in the hub's log, and it is not asked for again. Coverage:
+`TestMessageSearchSplitsWindowsPastThePlatformLimit`, `TestMessageSearchResumesUnfinishedWindows`,
+`TestMessageSearchRecordsASecondPastTheLimit`.
+
 For bindings that include chat history (`full_with_im`), a lightweight incremental chat sync also runs every 15 minutes
 (5-minute budget) after the first full run: it reads only new messages since each chat's cursor, discovers newly started
 single chats (`chat_type: "p2p_chat"`), and follows any newly linked cloud documents and meeting minutes without walking
@@ -375,7 +386,12 @@ Requests are rate-limited per binding and per API family, and a 429, `99991400`,
 asks before trying again. **A read that fails leaves its cursor where it was**: the cursors, the dedup index and what the
 knowledge base will collect are committed together after a run, so nothing is skipped and nothing half-read is kept. A failed
 run tries again 15 minutes later; from the third failure in a row it backs off 1, 6 and then 24 hours. A run that ran out of
-budget or into the rate limit goes on an hour later. An authorization lasts at most 365 days from when the owner gave it;
+budget or into the rate limit goes on an hour later; the 15-minute chat runs keep their pace while a full run that only
+ran out of budget works through a backlog. A recorded sync failure keeps the steps that failed (`full_failed`,
+`incremental_failed`). It ends with a run that read everything, or with one without an error after each of those steps was
+read to its end, even if the budget ran out elsewhere; a step not reached or cut short keeps it. Only chats, the chat
+list and message search report that they were read to the end, so a failure of anything else, or one recorded before the
+steps were kept, ends only with a run that read everything. Coverage: `TestLarkSyncFailureEndsWithItsStep`. An authorization lasts at most 365 days from when the owner gave it;
 14, 7 and 1 day before that end the owner gets a reminder to authorize again, and the page shows it. The refresh token's
 own expiry (`refresh_expires_at`, about a week) rolls forward at every refresh, so it is not counted as the end: it only
 bounds how long the hub can stay down before the authorization is lost. Reminders are counted against the end they were

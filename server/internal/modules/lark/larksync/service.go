@@ -197,6 +197,10 @@ type syncBinding struct {
 	OutageSince     time.Time                `json:"outage_since,omitzero"`
 	FullSync        connectorwire.SyncHealth `json:"full_sync,omitzero"`
 	IncrementalSync connectorwire.SyncHealth `json:"incremental_sync,omitzero"`
+	// FullFailed and IncrementalFailed are the steps behind the active failure of FullSync and IncrementalSync that no
+	// run has read to their end since (failedSteps).
+	FullFailed        []string `json:"full_failed,omitempty"`
+	IncrementalFailed []string `json:"incremental_failed,omitempty"`
 	// BackfillVersion records the highest completed one-time data repair version for this binding (backfillVersion).
 	BackfillVersion int `json:"backfill_version,omitempty"`
 	// LinksBackfillVersion records the highest completed one-time dropped-links remediation version (linksBackfillVersion).
@@ -550,6 +554,8 @@ func (st syncState) clone() syncState {
 		out.bindings[i].GrantedScopes = slices.Clone(st.bindings[i].GrantedScopes)
 		out.bindings[i].SkippedScopes = slices.Clone(st.bindings[i].SkippedScopes)
 		out.bindings[i].RemindedDays = slices.Clone(st.bindings[i].RemindedDays)
+		out.bindings[i].FullFailed = slices.Clone(st.bindings[i].FullFailed)
+		out.bindings[i].IncrementalFailed = slices.Clone(st.bindings[i].IncrementalFailed)
 	}
 	out.accounts = slices.Clone(st.accounts)
 	if r := st.prefs.PrimaryRegistration; r != nil {

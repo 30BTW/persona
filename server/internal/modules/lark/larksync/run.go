@@ -67,6 +67,8 @@ type run struct {
 	docOrder           []string
 	chats              map[string]chatInfo
 	readChats          map[string]bool         // chat ids whose history readChat already attempted this run
+	p2pHits            map[string]bool         // p2p search hits whose chat was already looked at this run
+	completed          map[string]bool         // resources read to their end (complete)
 	p2pChats           map[string]string       // known p2p chat_id -> peer display name (persisted in im:p2p_chats)
 	chatMetaTried      map[string]bool         // p2p chat ids already queried via GET /open-apis/im/v1/chats/:chat_id this run
 	wikiNodes          map[string]wikiNodeInfo // wiki node_token -> resolved object info learned during this run
@@ -180,6 +182,8 @@ func newRun(s *Syncer, b larksyncwire.Binding, token func(context.Context) (stri
 		senderTypes:   map[string]string{},
 		chats:         map[string]chatInfo{},
 		readChats:     map[string]bool{},
+		p2pHits:       map[string]bool{},
+		completed:     map[string]bool{},
 		p2pChats:      map[string]string{},
 		chatMetaTried: map[string]bool{},
 		wikiNodes:     map[string]wikiNodeInfo{},
@@ -256,6 +260,10 @@ func (r *run) moveCursor(resource, cursor string) {
 	}
 	st.move, st.cursor = true, cursor
 }
+
+// complete records that resource, the name its failures go by, was read to its end in this run: nothing failed and
+// nothing was left for the next run. An earlier failure of it is over then (finishRun).
+func (r *run) complete(resource string) { r.completed[resource] = true }
 
 // fatal: an error that ends the whole run (a refused token, a cancelled context) rather than one resource.
 func fatal(err error) bool {
@@ -429,6 +437,11 @@ func (r *run) finish(ctx context.Context) (larksyncwire.Result, error) {
 				res.Cursors = map[string]string{}
 			}
 			res.Cursors[name] = st.cursor
+		}
+	}
+	for _, name := range sortedKeys(r.completed) {
+		if r.valid(name) {
+			res.Completed = append(res.Completed, name)
 		}
 	}
 	res.Errors = r.errs

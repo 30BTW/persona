@@ -267,7 +267,7 @@ func TestSearchAddsSourcesAndFetchesUnlistedMessages(t *testing.T) {
 	f.handle("/open-apis/search/v2/message", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if r.Method != http.MethodPost || body["query"] != "" || body["end_time"] != secs(testNow) {
+		if r.Method != http.MethodPost || body["query"] != "" || body["start_time"] == "" || body["end_time"] == "" {
 			t.Errorf("search %s %v", r.Method, body)
 		}
 		if body["chat_type"] == searchChatTypeP2P {
@@ -805,12 +805,20 @@ func TestP2PDiscoveryFiltersChatTypePaginatesBackfillsAndNamesPeer(t *testing.T)
 		map[string]any{"chat_id": "oc_busy", "name": "Busy Group", "chat_mode": "group"},
 	}})
 
+	// The 48 hours of backfill are searched a day at a time, newest first; every hit is in the newest day.
+	newestDay := [2]string{secs(testNow.Add(-24 * time.Hour)), secs(testNow)}
+	olderDay := [2]string{secs(testNow.Add(-48 * time.Hour)), secs(testNow.Add(-24 * time.Hour))}
 	var p2pTokens []string
 	f.handle("/open-apis/search/v2/message", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if r.Method != http.MethodPost || body["query"] != "" || body["start_time"] != secs(testNow.Add(-48*time.Hour)) || body["end_time"] != secs(testNow) {
+		window := [2]string{body["start_time"], body["end_time"]}
+		if r.Method != http.MethodPost || body["query"] != "" || window != newestDay && window != olderDay {
 			t.Errorf("search %s %v", r.Method, body)
+		}
+		if window == olderDay {
+			writeData(w, map[string]any{"items": []string{}})
+			return
 		}
 		if body["chat_type"] == searchChatTypeP2P {
 			tok := r.URL.Query().Get("page_token")

@@ -366,3 +366,11 @@ user token for the same app, as the meeting bot does when Feishu refuses its app
 refresh: here the user sync's `accessToken`, under the binding's one refresh lock. Never keep a second copy, and never
 read lark-cli's config. An authorization that only one feature needs should not switch on the others: a meeting-only
 grant makes a sync binding with the daily sync off.
+
+## Message search: the last page is not the end (#28799)
+
+`POST /open-apis/search/v2/message` gives at most 100 distinct messages of a time window and then answers
+`has_more: false` as if that were all, or repeats hits and refuses page 5 with `1278001 invalid param`. A cursor moved to
+the window's end after the last page skips messages without an error. Treat an answer that reaches the limit as cut off,
+split the window, and save progress per window (`server/internal/modules/lark/larksync/search_messages.go`). A test fake
+that pages through everything it holds hides this: give it the platform's limit.
