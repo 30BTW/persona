@@ -26,7 +26,6 @@ type highlightEvent struct {
 	role      string
 	kind      string
 	toolUseID string
-	toolName  string
 	isError   bool
 	queued    bool
 	wake      bool
@@ -40,8 +39,7 @@ type highlightEvent struct {
 
 	isSupervisionSource    bool
 	isSupervisionUserLevel bool
-	isDecisionTool         bool
-	isAskUserTool          bool
+	decisionTool           string
 	isDecisionUnanswered   bool
 	isDecisionJSON         bool
 	isAskUserOwnerAnswered bool
@@ -247,7 +245,6 @@ func extractHighlightEvent(it proto.Item) highlightEvent {
 		role:            it.Role,
 		kind:            it.Kind,
 		toolUseID:       it.ToolUseID,
-		toolName:        it.ToolName,
 		isError:         it.IsError,
 		queued:          it.Queued,
 		wake:            it.Wake,
@@ -301,23 +298,23 @@ func extractHighlightEvent(it proto.Item) highlightEvent {
 }
 
 func extractToolUseHighlight(ev *highlightEvent, it proto.Item) {
+	name, input := supervisionToolCall(it)
+	ev.supervisionTool = name
 	canon := compat.CanonicalMCPToolName(it.ToolName)
 	base := bareToolName(canon)
-	ev.supervisionTool = supervisionToolName(it.ToolName)
-	if highlightDecisionTools[canon] || (isPersonaMCPTool(canon) && highlightDecisionTools[base]) {
-		ev.isDecisionTool = true
-		if base == "ask_user" {
-			ev.isAskUserTool = true
-		}
+	if name == "ask_user" {
+		ev.decisionTool = name
+	} else if highlightDecisionTools[canon] || (isPersonaMCPTool(canon) && highlightDecisionTools[base]) {
+		ev.decisionTool = base
 	}
 	if ev.supervisionTool == "task_review" {
-		var input struct {
+		var review struct {
 			Verdict   string `json:"verdict"`
 			UserCheck bool   `json:"user_check"`
 		}
-		if json.Unmarshal(it.ToolInput, &input) == nil {
-			ev.taskReviewVerdict = input.Verdict
-			ev.taskReviewUserCheck = input.UserCheck
+		if json.Unmarshal(input, &review) == nil {
+			ev.taskReviewVerdict = review.Verdict
+			ev.taskReviewUserCheck = review.UserCheck
 		}
 	}
 }
@@ -373,27 +370,29 @@ func extractToolResultHighlight(ev *highlightEvent, it proto.Item) {
 	}
 }
 
-// IsOwnerAnsweredDecisionToolResult reports whether a non-error tool_result for an interactive
-// decision-card tool (AskUserQuestion, ExitPlanMode, ask_user) reflects an answer given directly
-// by the owner rather than a supervisor/assistant answer, deadline default, auto-start, or dismissal.
-func IsOwnerAnsweredDecisionToolResult(toolName string, it proto.Item) bool {
-	if it.IsError {
-		return false
+// OwnerAnsweredDecisionTool names the decision-card tool when its result records
+// an answer from the owner. An error, other answer source, or dismissal returns "".
+func OwnerAnsweredDecisionTool(use, result proto.Item) string {
+	if result.IsError {
+		return ""
 	}
 	var useEv, resEv highlightEvent
-	extractToolUseHighlight(&useEv, proto.Item{Kind: proto.KindToolUse, ToolName: toolName})
-	if !useEv.isDecisionTool {
-		return false
+	extractToolUseHighlight(&useEv, use)
+	if useEv.decisionTool == "" {
+		return ""
 	}
-	extractToolResultHighlight(&resEv, it)
-	return isOwnerAnsweredDecisionResult(useEv, resEv)
+	extractToolResultHighlight(&resEv, result)
+	if isOwnerAnsweredDecisionResult(useEv, resEv) {
+		return useEv.decisionTool
+	}
+	return ""
 }
 
 func isOwnerAnsweredDecisionResult(use, res highlightEvent) bool {
 	if res.isDecisionUnanswered {
 		return false
 	}
-	if (use.supervisionTool == "ask_user" || use.isAskUserTool) && !res.isDecisionJSON {
+	if use.decisionTool == "ask_user" && !res.isDecisionJSON {
 		return res.isAskUserOwnerAnswered
 	}
 	return true
@@ -621,17 +620,12 @@ func evaluateTurnHighlights(turn []highlightEvent, origin string, pendingSet, st
 		if !hasRes || res.isError {
 			continue
 		}
-		if use.isDecisionTool && isOwnerAnsweredDecisionResult(use, res) {
+		if use.decisionTool != "" && isOwnerAnsweredDecisionResult(use, res) {
 			hasDecision = true
 		}
 		switch use.supervisionTool {
-		case "notify_user":
+		case "notify_user", "ask_user":
 			promoted = true
-		case "ask_user":
-			promoted = true
-			if isOwnerAnsweredDecisionResult(use, res) {
-				hasDecision = true
-			}
 		case "supervision_finish":
 			switch res.supervisionFinishVis {
 			case "user":
@@ -746,7 +740,7 @@ func (c *CompactHighlightIndex) pruneIndex(idx int) {
 }
 
 func isRelevantHighlightTool(ev highlightEvent) bool {
-	return ev.isDecisionTool || slices.Contains(supervisionTools, ev.supervisionTool)
+	return ev.decisionTool != "" || slices.Contains(supervisionTools, ev.supervisionTool)
 }
 
 // Add ingests one page of items (in ascending Seq order) and immediately extracts compact

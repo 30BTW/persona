@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -102,15 +101,12 @@ func freshTaskDoneReport(t Todo, items []proto.Item, since time.Time) (text stri
 		if it.Kind != proto.KindToolUse || it.Role != "assistant" || it.ToolUseID == "" || it.TS.IsZero() || it.TS.Before(since) {
 			continue
 		}
-		if it.ToolName != "report_to_supervisor" && !slices.Contains(compat.MCPToolNames([]string{"report_to_supervisor"}), it.ToolName) {
-			continue
-		}
 		var report struct {
 			Kind     string   `json:"kind"`
 			Text     string   `json:"text"`
 			Evidence []string `json:"evidence"`
 		}
-		if json.Unmarshal(it.ToolInput, &report) != nil || report.Kind != upReportDone || strings.TrimSpace(report.Text) == "" ||
+		if json.Unmarshal(workerReportArguments(it), &report) != nil || report.Kind != upReportDone || strings.TrimSpace(report.Text) == "" ||
 			p.Text != clip(oneLine(clip(strings.TrimSpace(report.Text), 2000)), 200) {
 			continue
 		}

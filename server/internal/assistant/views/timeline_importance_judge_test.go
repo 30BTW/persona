@@ -27,7 +27,8 @@ func TestExtractTurnPayloadSkipsTaskPlanAndNonOwnerDecisionCards(t *testing.T) {
 
 	ownerTurn := []proto.Item{
 		{ID: "u2#0", Seq: 7, Role: "user", Kind: proto.KindText, Text: "Confirm target"},
-		{ID: "au2#0", Seq: 8, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c3", ToolName: "mcp__persona__ask_user"},
+		{ID: "au2#0", Seq: 8, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c3", ToolName: "mcp__persona__persona_call",
+			ToolInput: []byte(`{"name":"ask_user","arguments":{}}`)},
 		{ID: "aur2#0", Seq: 9, Role: "user", Kind: proto.KindToolResult, ToolUseID: "c3", Text: "The user answered:\n- Target → Production\n"},
 		{ID: "a2#0", Seq: 10, Role: "assistant", Kind: proto.KindText, Text: "Proceeding with Production."},
 	}

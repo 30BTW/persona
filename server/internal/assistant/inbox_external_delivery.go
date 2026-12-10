@@ -213,7 +213,8 @@ func (s *Service) deliverExternalOwner(ctx context.Context, work w.ExternalInbox
 	// The existing durable relay can append to a live supervisor or queue
 	// the update for it. It does not start a task in another direction.
 	if _, err := s.queueRelayDurable(dest.Session, relayMsg{
-		From: string(dest.Target.ID), Tool: noticeTool, Text: text,
+		From: string(dest.Target.ID), FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source"),
+		Tool: noticeTool, Text: text,
 		At: work.ReceivedAt, OnceID: "external-inbox-" + work.Key,
 	}); err != nil {
 		// The queue write may have committed before its answer was lost.

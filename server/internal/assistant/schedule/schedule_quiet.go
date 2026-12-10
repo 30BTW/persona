@@ -294,7 +294,7 @@ func quietRunItems(items []proto.Item, call quietRunCall) bool {
 	for idx, it := range turn {
 		switch it.Kind {
 		case proto.KindToolUse:
-			uses[it.ToolUseID] = personaTool(it.ToolName)
+			uses[it.ToolUseID] = personaTool(it)
 		case proto.KindToolResult:
 			name, ok := uses[it.ToolUseID]
 			if !ok {
@@ -322,10 +322,13 @@ func quietRunItems(items []proto.Item, call quietRunCall) bool {
 // quietRunReports are Persona's tools that put something in front of the user.
 var quietRunReports = []string{"notify_user", "ask_user", "inbox_post"}
 
-// personaTool is a Persona tool's own name from the name a transcript records its call under ("" for another MCP
-// server's tool of the same name).
-func personaTool(name string) string {
-	name = compat.CanonicalMCPToolName(name)
+// personaTool reads the tool name from a recorded direct or folded Persona
+// call. A call in another MCP namespace yields an empty name.
+func personaTool(use proto.Item) string {
+	if inner, _, ok := compat.FoldInnerCall(use.ToolName, use.ToolInput); ok {
+		return inner
+	}
+	name := compat.CanonicalMCPToolName(use.ToolName)
 	rest, ok := strings.CutPrefix(name, "mcp__")
 	if !ok {
 		return name

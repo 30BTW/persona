@@ -62,6 +62,13 @@ func TestFoldPreservesSupervisionVisibility(t *testing.T) {
 		{"agy-other-server", "mcp_persona_other_notify_user", `{}`, "Not a Persona notification.", false, false},
 		{"decision-review", "task_review", `{"verdict":"needs_user"}`, "Decision card sent.", false, true},
 		{"rework", "task_review", `{"verdict":"rework"}`, "Sent back.", false, false},
+		{"wrapped-question", "persona_tool_call", `{"name":"ask_user","arguments":{}}`, "The user answered.", false, true},
+		{"wrapped-explicit-finish", "mcp__persona__persona_call", `{"name":"supervision_finish","arguments":{"visibility":"user"}}`, `{"visibility":"user"}`, false, true},
+		{"wrapped-user-check", "mcp__persona__persona_tool_call", `{"name":"task_review","arguments":{"verdict":"accepted","user_check":true}}`, `{"background":true}`, false, true},
+		{"wrapped-owner-escalation", "persona_call", `{"name":"ask_escalate","arguments":{}}`, "The user is asked now.", false, true},
+		{"wrapped-internal-escalation", "persona_call", `{"name":"ask_escalate","arguments":{}}`, `{"background":true}`, false, false},
+		{"malformed-wrapper", "persona_tool_call", `{"name":"ask_user","arguments":[]}`, "The user answered.", false, false},
+		{"foreign-wrapper", "mcp__example__persona_tool_call", `{"name":"ask_user","arguments":{}}`, "The user answered.", false, false},
 		{"other-server-notification", "mcp__example__notify_user", `{}`, "Not a Persona notification.", false, false},
 		{"other-server-disposition", "mcp__example__supervision_finish", `{"visibility":"silent"}`, `{"visibility":"silent"}`, false, false},
 		{"ask-escalate-owner", "mcp__persona__ask_escalate", `{"interaction_id":"ix_1","reason":"Owner decision"}`, "The user is asked now, with your reason and recommendation.", false, true},
@@ -129,7 +136,7 @@ func TestFoldKeepsNotificationContentWhileFoldingOtherWork(t *testing.T) {
 		{ID: "thought-before", Seq: 1, Kind: proto.KindThinking, Text: "Checking the result."},
 		{ID: "read-before", Seq: 2, Kind: proto.KindToolUse, ToolUseID: "read-before", ToolName: "Read"},
 		{ID: "read-before-result", Seq: 3, Kind: proto.KindToolResult, ToolUseID: "read-before", Text: "Synthetic source."},
-		{ID: "notify", Seq: 4, Kind: proto.KindToolUse, ToolUseID: "notify", ToolName: "mcp__persona__notify_user", ToolInput: json.RawMessage(`{"title":"Release ready","body":"All checks passed."}`)},
+		{ID: "notify", Seq: 4, Kind: proto.KindToolUse, ToolUseID: "notify", ToolName: "mcp__persona__persona_call", ToolInput: json.RawMessage(`{"name":"notify_user","arguments":{"title":"Release ready","body":"All checks passed."}}`)},
 		{ID: "notify-result", Seq: 5, Kind: proto.KindToolResult, ToolUseID: "notify", Text: "Notification sent."},
 		{ID: "thought-after", Seq: 6, Kind: proto.KindThinking, Text: "Recording the result."},
 		{ID: "read-after", Seq: 7, Kind: proto.KindToolUse, ToolUseID: "read-after", ToolName: "Read"},
@@ -220,6 +227,10 @@ func TestCompletedSilentSupervisionRound(t *testing.T) {
 		want  bool
 	}{
 		{name: "successful silent", items: []proto.Item{input, finish, receipt, close}, want: true},
+		{name: "successful wrapped silent", items: []proto.Item{
+			input, {Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "finish", ToolName: "mcp_persona_00cafe01_persona_tool_call",
+				ToolInput: json.RawMessage(`{"name":"supervision_finish","arguments":{"visibility":"silent"}}`)}, receipt, close,
+		}, want: true},
 		{name: "ordinary reply remains inside the quiet round", items: []proto.Item{input, finish, receipt, {Role: "assistant", Kind: proto.KindText, Text: "Notes retained in Background activity."}, close}, want: true},
 		{name: "agy wrapped silent receipt with fallback OK reply", items: []proto.Item{
 			input,

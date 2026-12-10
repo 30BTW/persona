@@ -376,11 +376,11 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 			},
 		},
 		{
-			name: "truncated supervision_finish tool_result refuses",
+			name: "truncated wrapped supervision_finish tool_result refuses",
 			items: func(at, after time.Time) []proto.Item {
 				return []proto.Item{
 					{ID: "u1", Seq: 1, TS: after, Role: "user", Kind: proto.KindText, Text: "supervision wake", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
-					{ID: "tu1", Seq: 2, TS: after.Add(time.Second), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call-finish", ToolName: "mcp__persona__supervision_finish"},
+					{ID: "tu1", Seq: 2, TS: after.Add(time.Second), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call-finish", ToolName: "mcp__persona__persona_call", ToolInput: json.RawMessage(`{"name":"supervision_finish","arguments":{}}`)},
 					{ID: "tr1", Seq: 3, TS: after.Add(2 * time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "call-finish", Text: `{"visibility":"silent"}`, FullSize: 9000},
 				}
 			},

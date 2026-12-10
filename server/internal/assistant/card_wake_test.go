@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -289,7 +290,7 @@ func TestCardWakeOnlyUsesItsOwnTurnAndSkipsPossibleActions(t *testing.T) {
 	if !wake.Done {
 		t.Fatal("the possible action did not retire the wake")
 	}
-	if cardAnswerAttempted([]proto.Item{{Kind: proto.KindToolUse, ToolName: "Read"}}) {
+	if turnread.ClassifyCardAnswerTurn([]proto.Item{{Kind: proto.KindToolUse, ToolName: "Read"}}) != turnread.CardAnswerReadOnly {
 		t.Fatal("a read alone cannot settle an owner answer")
 	}
 }
@@ -360,126 +361,6 @@ func TestGoldenCardWakeRetry(t *testing.T) {
 	}
 }
 
-func TestCardWakeClassifyOwnerAnswerTurn(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		items       []proto.Item
-		wantHandled bool
-		wantReason  int
-	}{
-		{
-			name:        "plain_text_reply",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "Okay, skipped."}},
-			wantHandled: true,
-			wantReason:  cardWakeReasonNone,
-		},
-		{
-			name: "read_only_then_text",
-			items: []proto.Item{
-				{Role: "assistant", Kind: proto.KindToolUse, ToolName: "Read", ToolUseID: "r1"},
-				{Role: "user", Kind: proto.KindToolResult, ToolUseID: "r1", Text: "ok"},
-				{Role: "assistant", Kind: proto.KindText, Text: "Nothing to change."},
-			},
-			wantHandled: true,
-			wantReason:  cardWakeReasonNone,
-		},
-		{
-			name:        "mutating_tool_without_text",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "b1"}},
-			wantHandled: true,
-			wantReason:  cardWakeReasonNone,
-		},
-		{
-			name:        "clipped_text_starting_like_placeholder",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "No response requested.", FullSize: 4096}},
-			wantHandled: true,
-			wantReason:  cardWakeReasonNone,
-		},
-		{
-			name:        "empty_turn",
-			items:       nil,
-			wantHandled: false,
-			wantReason:  cardWakeReasonNoReply,
-		},
-		{
-			name:        "placeholder_no_response_requested",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "No response requested."}},
-			wantHandled: false,
-			wantReason:  cardWakeReasonNoReply,
-		},
-		{
-			name:        "placeholder_no_content",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "(no content)"}},
-			wantHandled: false,
-			wantReason:  cardWakeReasonNoReply,
-		},
-		{
-			name: "folded_thinking_placeholder_after_text",
-			items: []proto.Item{
-				{Role: "assistant", Kind: proto.KindText, Text: "Earlier text"},
-				{Role: "assistant", Kind: proto.KindThinking, Text: "No response requested."},
-			},
-			wantHandled: false,
-			wantReason:  cardWakeReasonNoReply,
-		},
-		{
-			name: "narration_and_thinking_only",
-			items: []proto.Item{
-				{Role: "assistant", Kind: proto.KindThinking, Text: "considering"},
-				{Role: "assistant", Kind: proto.KindText, Text: "Checking...", Narration: true},
-				{Role: "assistant", Kind: proto.KindText, Text: "   "},
-			},
-			wantHandled: false,
-			wantReason:  cardWakeReasonNoReply,
-		},
-		{
-			name: "pre_tool_text_then_read_only_without_reply",
-			items: []proto.Item{
-				{Role: "assistant", Kind: proto.KindText, Text: "Let me check."},
-				{Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__todo_list", ToolUseID: "r1"},
-				{Role: "user", Kind: proto.KindToolResult, ToolUseID: "r1", Text: "[]"},
-			},
-			wantHandled: false,
-			wantReason:  cardWakeReasonReadOnly,
-		},
-		{
-			name: "read_only_then_placeholder",
-			items: []proto.Item{
-				{Role: "assistant", Kind: proto.KindToolUse, ToolName: "Read", ToolUseID: "r1"},
-				{Role: "user", Kind: proto.KindToolResult, ToolUseID: "r1", Text: "ok"},
-				{Role: "assistant", Kind: proto.KindText, Text: "No response requested."},
-			},
-			wantHandled: false,
-			wantReason:  cardWakeReasonReadOnly,
-		},
-		{
-			name:        "error_reply",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "boom", IsError: true}},
-			wantHandled: false,
-			wantReason:  cardWakeReasonReplyError,
-		},
-		{
-			name:        "model_refusal",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "Refused", ModelRefusal: &proto.ModelRefusal{Category: "policy"}}},
-			wantHandled: false,
-			wantReason:  cardWakeReasonReplyError,
-		},
-		{
-			name:        "cutoff_api_text",
-			items:       []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "Please run /login"}},
-			wantHandled: false,
-			wantReason:  cardWakeReasonReplyError,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := classifyCardAnswerTurn(tc.items)
-			if got.handled != tc.wantHandled || got.reason != tc.wantReason {
-				t.Fatalf("classifyCardAnswerTurn() = %+v, want (%v, %v)", got, tc.wantHandled, tc.wantReason)
-			}
-		})
-	}
-}
-
 func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 	e := newRouteEnvWith(t, nil, false, func(convs []proto.Session) {
 		convs[1].Title = "Daily reminders"
@@ -506,7 +387,7 @@ func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 	}{
 		{
 			lang:      i18n.En,
-			reason:    cardWakeReasonNoReply,
+			reason:    turnread.CardAnswerNoReply,
 			wantTitle: "Persona did not handle your answer: Add tomorrow's event to reminders?",
 			wantParts: []string{
 				"Chat: Daily reminders",
@@ -519,7 +400,7 @@ func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 		},
 		{
 			lang:      i18n.ZhHans,
-			reason:    cardWakeReasonReadOnly,
+			reason:    turnread.CardAnswerReadOnly,
 			wantTitle: "Persona 未处理你的回答：Add tomorrow's event to reminders?",
 			wantParts: []string{
 				"对话：Daily reminders",
@@ -532,7 +413,7 @@ func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 		},
 		{
 			lang:      i18n.Ja,
-			reason:    cardWakeReasonReplyError,
+			reason:    turnread.CardAnswerReplyError,
 			wantTitle: "Personaが回答を未処理のままです：Add tomorrow's event to reminders?",
 			wantParts: []string{
 				"チャット：Daily reminders",
@@ -583,7 +464,7 @@ func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 		To:  "lead1",
 		Msg: relayMsg{From: "ix_legacy", Tool: askAnswerTool, Owner: true, CardRetried: true, Text: legacyText},
 	}
-	legacyTitle, legacyDetails := e.s.cardWakeFollowupCopy(ctx, i18n.En, "server", sess, legacyWake, cardWakeReasonNoReply)
+	legacyTitle, legacyDetails := e.s.cardWakeFollowupCopy(ctx, i18n.En, "server", sess, legacyWake, turnread.CardAnswerNoReply)
 	if !strings.Contains(legacyTitle, "Merge the release PR now? / Tag it?") {
 		t.Errorf("legacy title = %q", legacyTitle)
 	}
@@ -598,7 +479,7 @@ func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 		To:  "conv_unknown",
 		Msg: relayMsg{From: "ix_bare", Tool: askAnswerTool, Owner: true, Text: "The owner chose A."},
 	}
-	bareTitle, bareDetails := e.s.cardWakeFollowupCopy(ctx, i18n.En, "server", proto.Session{SessionID: "conv_unknown"}, bareWake, cardWakeReasonNoReply)
+	bareTitle, bareDetails := e.s.cardWakeFollowupCopy(ctx, i18n.En, "server", proto.Session{SessionID: "conv_unknown"}, bareWake, turnread.CardAnswerNoReply)
 	if bareTitle != "Review the answer Persona did not act on" {
 		t.Errorf("bare title = %q", bareTitle)
 	}

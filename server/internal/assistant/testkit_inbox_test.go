@@ -1647,6 +1647,16 @@ func forwardHub(t *testing.T, vis *assistantwire.InboxVisibilityConfig) (*Servic
 	return s, f, forwardInbox(t, s, f, vis), repoStore
 }
 
+func artifactInboxItem(s *Service, id, url string) *InboxItem {
+	it := &InboxItem{ID: id, Source: "github", Kind: KindMention, Title: "Review update", Sender: "maintainer",
+		Last: id, Count: 1, Preview: "Please check the reported failure.", UpdatedAt: time.Now(),
+		Connector: &InboxConnector{Thread: "example/project#7", URL: url}}
+	s.inbox.mu.Lock()
+	s.inbox.items[id] = it
+	s.inbox.mu.Unlock()
+	return it
+}
+
 // forwardInbox attaches a ready fake inbox (visibility vis) to s and turns the to-do forward switch on.
 func forwardInbox(t *testing.T, s *Service, f *fakeHub, vis *assistantwire.InboxVisibilityConfig) *fakeInbox {
 	t.Helper()

@@ -379,11 +379,12 @@ func TestExternalInboxDirectionReusesTheSupervisorConversation(t *testing.T) {
 	ref := w.ExternalRef{Provider: "github", Container: externalNode("repository", "example/project"), Item: externalNode("pull_request", "17")}
 	f.bind(t, ref, target, externalRealtime())
 	f.hub.mu.Lock()
+	f.hub.hello.Locale = "zh-Hans"
 	f.hub.sessions["server"] = []proto.Session{{SessionID: "dir_source", Assistant: true, Status: proto.StatusWorking}}
 	f.hub.mu.Unlock()
 	f.sweep(t, externalCodeSignal(f, t, "merge_conflict"))
 	queued, ok := f.Service.queuedRelays()
-	if !ok || len(queued["dir_source"]) != 1 || len(f.sent()) != 0 || len(f.feed(t, target)) != 1 {
+	if !ok || len(queued["dir_source"]) != 1 || queued["dir_source"][0] != "收件箱更新的通知" || len(f.sent()) != 0 || len(f.feed(t, target)) != 1 { // i18n-ignore: expected localized notice
 		t.Fatalf("direction update did not append once to its supervisor: %+v", queued)
 	}
 }

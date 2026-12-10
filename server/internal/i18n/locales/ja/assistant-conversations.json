@@ -4,6 +4,8 @@
   "archive_main": "メインチャットはアーカイブできません",
   "archive_background_supervisor": "バックグラウンド監督のチャットはアーカイブできません",
   "supervision_source": "監督",
+  "task_notice_source": "タスク「{title}」",
+  "inbox_notice_source": "受信トレイの更新",
   "background_supervisor": "バックグラウンド監督",
   "notice_delivery_refused": "このチャットが、タスクまたはチャットに関する Persona からの更新を受け取りませんでした。届いておらず、自動では再送しません。",
   "relay_delivery_failed": "メッセージを届けられませんでした",

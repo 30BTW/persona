@@ -14,7 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -644,10 +643,10 @@ func extractTimelineImportanceTurns(items []proto.Item) []timelineTurnMaterial {
 func extractTurnPayload(turn []proto.Item) (ask, answer, card string) {
 	var asks []string
 	var answers []string
-	decisionTools := map[string]string{} // toolUseID -> tool name
+	toolUses := map[string]int{}
 	var cardSummaries []string
 
-	for _, it := range turn {
+	for index, it := range turn {
 		switch it.Kind {
 		case proto.KindText:
 			if it.Role == "user" && it.ToolUseID == "" {
@@ -662,30 +661,17 @@ func extractTurnPayload(turn []proto.Item) (ask, answer, card string) {
 				}
 			}
 		case proto.KindToolUse:
-			canon := compat.CanonicalMCPToolName(it.ToolName)
-			base := canon
-			if idx := strings.LastIndex(canon, "__"); idx >= 0 {
-				base = canon[idx+2:]
-			}
-			switch base {
-			case "AskUserQuestion", "ExitPlanMode", "ask_user":
-				if it.ToolUseID != "" {
-					decisionTools[it.ToolUseID] = it.ToolName
-				}
+			if it.ToolUseID != "" {
+				toolUses[it.ToolUseID] = index
 			}
 		case proto.KindToolResult:
-			if it.IsError || it.ToolUseID == "" {
+			useIndex, ok := toolUses[it.ToolUseID]
+			if !ok || it.IsError {
 				continue
 			}
-			if toolName, ok := decisionTools[it.ToolUseID]; ok && transcript.IsOwnerAnsweredDecisionToolResult(toolName, it) {
+			if name := transcript.OwnerAnsweredDecisionTool(turn[useIndex], it); name != "" {
 				cleaned := strings.TrimSpace(transcript.StripToolResultTimestampHeaders(it.Text))
-				if cleaned != "" {
-					base := compat.CanonicalMCPToolName(toolName)
-					if idx := strings.LastIndex(base, "__"); idx >= 0 {
-						base = base[idx+2:]
-					}
-					cardSummaries = append(cardSummaries, base+": "+collapseSpaces(cleaned))
-				}
+				cardSummaries = append(cardSummaries, name+": "+collapseSpaces(cleaned))
 			}
 		}
 	}

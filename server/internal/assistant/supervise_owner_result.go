@@ -740,12 +740,12 @@ func ownerResultIncompleteItemSafe(it proto.Item, uses map[string]proto.Item, ch
 			return true
 		}
 		use, ok := uses[it.ToolUseID]
-		return ok && !transcript.IsSupervisionToolName(use.ToolName)
+		return ok && !transcript.ToolUseMayAffectSupervision(use)
 	case proto.KindToolUse:
 		if !checkSupervisionTools {
 			return true
 		}
-		return !transcript.IsSupervisionToolName(it.ToolName)
+		return !transcript.ToolUseMayAffectSupervision(it)
 	case proto.KindThinking:
 		return true
 	case proto.KindImage, proto.KindVisualization:

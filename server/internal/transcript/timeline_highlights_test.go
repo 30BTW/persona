@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,6 +192,53 @@ func TestInputPreviewsWithHighlightsSupportsNonUserTurns(t *testing.T) {
 	}
 }
 
+func TestWrappedSupervisionTimelineHighlights(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, input, result string
+		visible, decision         bool
+	}{
+		{"owner answer", "mcp__persona__persona_tool_call", `{"name":"ask_user","arguments":{}}`, "The user answered:\n- Scope → Phase 1", true, true},
+		{"review needs owner", "persona_call", `{"name":"task_review","arguments":{"verdict":"needs_user"}}`, "Decision card sent.", true, false},
+		{"notification", "persona.persona_call", `{"name":"notify_user","arguments":{}}`, "Notification sent.", true, false},
+		{"silent finish", "persona_tool_call", `{"name":"supervision_finish","arguments":{"visibility":"silent"}}`, `{"visibility":"silent"}`, false, false},
+		{"malformed call", "persona_tool_call", `{"name":"ask_user","arguments":[]}`, "The user answered:\n- Scope → Phase 1", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []proto.Item{
+				{ID: "wake", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Check the work.", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+				{Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call", ToolName: tc.tool, ToolInput: json.RawMessage(tc.input)},
+				{Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "call", Text: tc.result},
+			}
+			if tc.name != "silent finish" {
+				items = append(items,
+					proto.Item{Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "finish", ToolName: "supervision_finish"},
+					proto.Item{Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "finish", Text: `{"visibility":"silent"}`},
+				)
+			}
+			got := UserInputPositionsWithHighlights(items, true, nil, []string{"wake"})
+			compact := NewCompactHighlightIndex(nil, []string{"wake"})
+			compact.Add(items[:2])
+			compact.Add(items[2:])
+			if indexed := compact.Index("history").Inputs; !slices.EqualFunc(indexed, got, proto.UserInputPosition.Equal) {
+				t.Fatalf("streaming highlights = %+v, want %+v", indexed, got)
+			}
+			if !tc.visible {
+				if len(got) != 0 {
+					t.Fatalf("silent round is highlighted: %+v", got)
+				}
+				return
+			}
+			want := []string{proto.MarkStarred}
+			if tc.decision {
+				want = append(want, proto.MarkDecision)
+			}
+			if len(got) != 1 || !reflect.DeepEqual(got[0].Marks, want) {
+				t.Fatalf("highlights = %+v, want one turn with %v", got, want)
+			}
+		})
+	}
+}
+
 func TestTranscriptTimelineHighlightsOwnerOnlyDecisions(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -333,8 +381,8 @@ func TestTranscriptTimelineHighlightsOwnerOnlyDecisions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := IsOwnerAnsweredDecisionToolResult(tc.toolName, tc.result); got != tc.want {
-				t.Fatalf("IsOwnerAnsweredDecisionToolResult(%q, %q) = %t, want %t", tc.toolName, tc.result.Text, got, tc.want)
+			if got := OwnerAnsweredDecisionTool(proto.Item{ToolName: tc.toolName}, tc.result); (got != "") != tc.want {
+				t.Fatalf("OwnerAnsweredDecisionTool(%q, %q) = %q, want a decision tool: %t", tc.toolName, tc.result.Text, got, tc.want)
 			}
 		})
 	}

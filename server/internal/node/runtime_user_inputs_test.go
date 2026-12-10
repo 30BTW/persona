@@ -207,8 +207,7 @@ func buildCompactNavEvents(items []proto.Item, pendingIDs, starredIDs []string) 
 		if it.Kind != proto.KindToolUse || it.ToolUseID == "" {
 			continue
 		}
-		if it.ToolName == "AskUserQuestion" || it.ToolName == "ExitPlanMode" || it.ToolName == "ask_user" ||
-			transcript.IsSupervisionToolName(it.ToolName) {
+		if it.ToolName == "AskUserQuestion" || it.ToolName == "ExitPlanMode" || transcript.ToolUseMayAffectSupervision(it) {
 			relevantUse[it.ToolUseID] = true
 		}
 	}

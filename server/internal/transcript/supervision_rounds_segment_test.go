@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -379,10 +380,10 @@ func TestAssistantReplyDeliveryOpenSiblingSupervisionRound(t *testing.T) {
 	})
 }
 
-func TestIsSupervisionToolName(t *testing.T) {
+func TestToolUseMayAffectSupervision(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		want bool
+		name, input      string
+		incomplete, want bool
 	}{
 		{name: "mcp__persona__task_review", want: true},
 		{name: "mcp__persona__supervision_finish", want: true},
@@ -393,10 +394,19 @@ func TestIsSupervisionToolName(t *testing.T) {
 		{name: "Bash", want: false},
 		{name: "Read", want: false},
 		{name: "mcp__other__task_review", want: false},
+		{name: "persona_call", input: `{"name":"task_review","arguments":{"verdict":"needs_user"}}`, want: true},
+		{name: "persona_tool_call", input: `{"name":"todo_create","arguments":{}}`, want: false},
+		{name: "mcp__persona__persona_tool_call", input: `{"name":"task_review","arguments":[] }`, want: false},
+		{name: "mcp__persona__persona_tool_call", incomplete: true, want: true},
+		{name: "mcp__other__persona_tool_call", incomplete: true, want: false},
 		{name: "", want: false},
 	} {
-		if got := IsSupervisionToolName(tc.name); got != tc.want {
-			t.Errorf("IsSupervisionToolName(%q) = %v, want %v", tc.name, got, tc.want)
+		use := proto.Item{ToolName: tc.name, ToolInput: json.RawMessage(tc.input)}
+		if tc.incomplete {
+			use.Stored = &proto.StoredItem{Complete: false}
+		}
+		if got := ToolUseMayAffectSupervision(use); got != tc.want {
+			t.Errorf("ToolUseMayAffectSupervision(%q, %q, incomplete=%t) = %v, want %v", tc.name, tc.input, tc.incomplete, got, tc.want)
 		}
 	}
 }

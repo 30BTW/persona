@@ -4,6 +4,8 @@
   "archive_main": "The main chat can’t be archived",
   "archive_background_supervisor": "The background supervisor can’t be archived",
   "supervision_source": "Supervisor",
+  "task_notice_source": "Task {title}",
+  "inbox_notice_source": "Inbox update",
   "background_supervisor": "Background supervisor",
   "notice_delivery_refused": "This conversation refused an update from Persona about a task or a chat. It was not delivered and will not be sent again.",
   "relay_delivery_failed": "Message could not be delivered",

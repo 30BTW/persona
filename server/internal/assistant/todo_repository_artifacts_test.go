@@ -21,16 +21,6 @@ func artifactCreationProof(f *fakeHub, todo Todo, urls ...string) {
 	f.setItems(artifactCreationItems(todo, urls...)...)
 }
 
-func artifactInboxItem(s *Service, id, url string) *InboxItem {
-	it := &InboxItem{ID: id, Source: "github", Kind: KindMention, Title: "Review update", Sender: "maintainer",
-		Last: id, Count: 1, Preview: "Please check the reported failure.", UpdatedAt: time.Now(),
-		Connector: &InboxConnector{Thread: "example/project#7", URL: url}}
-	s.inbox.mu.Lock()
-	s.inbox.items[id] = it
-	s.inbox.mu.Unlock()
-	return it
-}
-
 func TestTaskRepositoryArtifactsRouteFeedbackToExistingAgent(t *testing.T) {
 	for _, entry := range []string{"closeout", "work artifacts", "scheduled triage artifacts"} {
 		t.Run(entry, func(t *testing.T) {

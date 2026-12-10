@@ -120,29 +120,36 @@ func workerEvidenceLinks(evidence []string) []string {
 	return links
 }
 
-func workerReportEvidenceLinks(it proto.Item) []string {
+func workerReportArguments(it proto.Item) json.RawMessage {
 	if it.Kind != proto.KindToolUse {
 		return nil
 	}
+	name, args := compat.MCPToolIdentity(it.ToolName), it.ToolInput
+	if inner, innerArgs, ok := compat.FoldInnerCall(it.ToolName, args); ok {
+		name, args = inner, innerArgs
+	}
+	if name == "report_to_supervisor" {
+		return args
+	}
+	return nil
+}
+
+func workerReportEvidenceLinks(it proto.Item) []string {
 	var report struct {
 		Evidence []string `json:"evidence"`
 	}
-	if json.Unmarshal(it.ToolInput, &report) != nil {
+	if json.Unmarshal(workerReportArguments(it), &report) != nil {
 		return nil
 	}
 	return workerEvidenceLinks(workerNormalizedEvidence(report.Evidence))
 }
 
 func workerReportText(it proto.Item) string {
-	if it.Kind != proto.KindToolUse ||
-		it.ToolName != "report_to_supervisor" && !slices.Contains(compat.MCPToolNames([]string{"report_to_supervisor"}), it.ToolName) {
-		return ""
-	}
 	var report struct {
 		Kind string `json:"kind"`
 		Text string `json:"text"`
 	}
-	if json.Unmarshal(it.ToolInput, &report) != nil || report.Kind != upReportDone {
+	if json.Unmarshal(workerReportArguments(it), &report) != nil || report.Kind != upReportDone {
 		return ""
 	}
 	return strings.TrimSpace(report.Text)
@@ -171,14 +178,10 @@ func workerOutcomeCandidate(items []proto.Item, index int) bool {
 	if it.Kind == proto.KindText {
 		return index == workerFinalTextIndex(items)
 	}
-	if it.Kind != proto.KindToolUse ||
-		it.ToolName != "report_to_supervisor" && !slices.Contains(compat.MCPToolNames([]string{"report_to_supervisor"}), it.ToolName) {
-		return false
-	}
 	var report struct {
 		Kind string `json:"kind"`
 	}
-	if json.Unmarshal(it.ToolInput, &report) != nil || report.Kind != upReportDone {
+	if json.Unmarshal(workerReportArguments(it), &report) != nil || report.Kind != upReportDone {
 		return false
 	}
 	for _, result := range items[index+1:] {
@@ -779,8 +782,7 @@ func workerReportIndex(items []proto.Item, text string, at time.Time, evidence .
 	bestDelta := time.Duration(1<<63 - 1)
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
-		if it.Kind != proto.KindToolUse || it.Role != "assistant" ||
-			it.ToolName != "report_to_supervisor" && !slices.Contains(compat.MCPToolNames([]string{"report_to_supervisor"}), it.ToolName) {
+		if it.Role != "assistant" {
 			continue
 		}
 		var report struct {
@@ -788,7 +790,7 @@ func workerReportIndex(items []proto.Item, text string, at time.Time, evidence .
 			Text     string   `json:"text"`
 			Evidence []string `json:"evidence"`
 		}
-		if json.Unmarshal(it.ToolInput, &report) != nil || report.Kind != upReportDone {
+		if json.Unmarshal(workerReportArguments(it), &report) != nil || report.Kind != upReportDone {
 			continue
 		}
 		if text != "" && clip(strings.TrimSpace(report.Text), 2000) != text {

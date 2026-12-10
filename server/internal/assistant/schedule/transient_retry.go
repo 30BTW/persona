@@ -407,7 +407,7 @@ func turnItemsHaveNotification(turn []proto.Item) bool {
 		if it.Kind != proto.KindToolUse {
 			continue
 		}
-		name := personaTool(it.ToolName)
+		name := personaTool(it)
 		if name == "" {
 			name = strings.ToLower(strings.TrimSpace(it.ToolName))
 		}

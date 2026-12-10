@@ -956,13 +956,14 @@ func TestWatchScheduledRunNonRetryableAndAlreadyNotifiedNeverRetry(t *testing.T)
 			errCode: proto.TurnErrorModelRoute,
 		},
 		{
-			name:    "transient 503 after notify_user already sent",
+			name:    "transient 503 after a folded notify_user already sent",
 			errText: "API Error: 503 Service Unavailable",
 			errKind: proto.TurnErrorTransient,
 			errCode: proto.TurnErrorUpstreamUnavailable,
 			items: []proto.Item{
 				{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Check status"},
-				{ID: "tu1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__notify_user", ToolUseID: "c1"},
+				{ID: "tu1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__persona_tool_call", ToolUseID: "c1",
+					ToolInput: json.RawMessage(`{"name":"notify_user","arguments":{}}`)},
 				{ID: "tr1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "c1", Text: "sent"},
 				{ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "API Error: 503 Service Unavailable"},
 			},

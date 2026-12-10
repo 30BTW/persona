@@ -135,12 +135,15 @@ func foldWorkKeeping(items []proto.Item, latestPage bool, opening map[int]bool) 
 			// a subagent's call stays on the page: the chat draws it as a card, which never folds (#5602)
 			use, hasUse := taskUses[it.ToolUseID]
 			result, hasResult := results[it.ToolUseID]
+			if it.ToolUseID == "" || !hasUse || !hasResult || agents[it.ToolUseID] {
+				return false
+			}
 			// Keep the silent receipt and its call so even a partial history replay can respect the disposition.
 			// A successful notification's pair also stays: its input is the visible card's content after history reloads.
 			// Clients still collapse the tool execution itself (super rule 2).
-			keepNotification := hasUse && hasResult && !result.IsError && supervisionToolName(use.ToolName) == "notify_user"
-			return it.ToolUseID != "" && hasUse && hasResult && !agents[it.ToolUseID] && !keepNotification &&
-				!silentSupervisionFinish(use.ToolName, *result) && use.ToolName != claudeDesktopWrapUp &&
+			name, _ := supervisionToolCall(use)
+			keepNotification := !result.IsError && name == "notify_user"
+			return !keepNotification && !silentSupervisionFinish(name, *result) && use.ToolName != claudeDesktopWrapUp &&
 				(use.ToolName != claudeDesktopPlan || taskObject(use.ToolInput)["items"] != nil)
 		}
 		return false

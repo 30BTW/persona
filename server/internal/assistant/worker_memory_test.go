@@ -778,8 +778,8 @@ func TestWorkerMemoryReportDoesNotReadSessionAtHandoff(t *testing.T) {
 // live report, even though the transcript retains the original JSON.
 func TestWorkerReportEvidenceLinksUsesAcceptedEvidence(t *testing.T) {
 	input := func(evidence []string) proto.Item {
-		raw, _ := json.Marshal(map[string]any{"kind": "done", "text": workerMemoryConclusion, "evidence": evidence})
-		return proto.Item{Kind: proto.KindToolUse, Role: "assistant", ToolName: "report_to_supervisor", ToolInput: raw}
+		raw, _ := json.Marshal(map[string]any{"name": "report_to_supervisor", "arguments": map[string]any{"kind": "done", "text": workerMemoryConclusion, "evidence": evidence}})
+		return proto.Item{Kind: proto.KindToolUse, Role: "assistant", ToolName: "persona_tool_call", ToolInput: raw}
 	}
 	extra := []string{"one", "two", "three", "four", "five", "six", "seven", "eight", workerMemoryPR}
 	if got := workerReportEvidenceLinks(input(extra)); len(got) != 0 {
@@ -805,11 +805,11 @@ func TestWorkerReportIndexNormalizesEvidence(t *testing.T) {
 			live: []string{clip(strings.Repeat("x", 299)+" https://example.com/after", 300)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, _ := json.Marshal(map[string]any{"kind": "done", "text": workerMemoryConclusion, "evidence": tc.transcript})
+			raw, _ := json.Marshal(map[string]any{"name": "report_to_supervisor", "arguments": map[string]any{"kind": "done", "text": workerMemoryConclusion, "evidence": tc.transcript}})
 			items := []proto.Item{
 				{ID: "prompt", Seq: 1, Kind: proto.KindText, Role: "user", Text: "Start"},
 				{ID: "report", Seq: 2, Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "report-call",
-					ToolName: "report_to_supervisor", ToolInput: raw, TS: turnEnd},
+					ToolName: "mcp__persona__persona_call", ToolInput: raw, TS: turnEnd},
 			}
 			if got := workerReportIndex(items, workerMemoryConclusion, turnEnd, tc.live); got != 1 {
 				t.Fatalf("normalized evidence did not find the accepted report: %d", got)

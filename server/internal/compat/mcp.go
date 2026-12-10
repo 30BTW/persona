@@ -3,6 +3,7 @@ package compat
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strings"
 )
 
@@ -223,8 +224,8 @@ func CodexMCPAliases(args []string) []string {
 
 // foldMetaBare strips any Persona MCP namespace qualification from a tool name
 // and returns the bare wire name. It accepts the double-underscore wire form
-// under either the canonical or the pre-rename server namespace (the latter is
-// the compat.MCPServer constant), Antigravity's single-underscore form
+// under either Persona server namespace, including plugin registrations,
+// Antigravity's single-underscore form
 // (mcp_persona_<hex>_persona_tool_call) and the runtime dot form
 // (persona.persona_tool_call). A non-Persona name is returned as-is.
 func foldMetaBare(name string) string {
@@ -232,7 +233,7 @@ func foldMetaBare(name string) string {
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		if i := strings.LastIndex(rest, "__"); i > 0 {
 			server, tool := rest[:i], rest[i+2:]
-			if IsMCPServer(server) && tool != "" {
+			if IsMCPServer(strings.TrimPrefix(server, "plugin_")) && tool != "" {
 				return tool
 			}
 		}
@@ -260,19 +261,27 @@ func IsFoldMetaTool(name string) bool {
 // canonicalization (#23568). It returns the trimmed inner tool name
 // and the inner arguments as a JSON object (absent or null arguments normalize
 // to {}). ok is false when the call is not a fold meta-tool or the envelope is
-// malformed, the name is empty, or arguments is not a JSON object; callers then
-// keep the original name and input, so untrusted hook/rollout JSON can never
-// panic or guess a mapping.
+// malformed, the name is empty, or arguments is not a JSON object. Callers can
+// then keep the original name and input.
 func FoldInnerCall(toolName string, input json.RawMessage) (inner string, innerArgs json.RawMessage, ok bool) {
-	if !IsFoldMetaTool(toolName) {
+	meta := foldMetaBare(toolName)
+	if meta != FoldCallTool && meta != FoldCallAlias {
 		return "", nil, false
 	}
 	var env struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+		Query     json.RawMessage `json:"query"`
 	}
-	if err := json.Unmarshal(input, &env); err != nil {
+	if err := jsonv2.Unmarshal(input, &env, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return "", nil, false
+	}
+	if len(env.Query) != 0 {
+		// The legacy alias also accepted a search query.
+		var query string
+		if meta != FoldCallAlias || jsonv2.Unmarshal(env.Query, &query) != nil {
+			return "", nil, false
+		}
 	}
 	inner = strings.TrimSpace(env.Name)
 	if inner == "" {
@@ -290,8 +299,7 @@ func FoldInnerCall(toolName string, input json.RawMessage) (inner string, innerA
 
 // FoldCanonicalName maps a fold meta-call's display/tracking name to the real
 // inner tool name. Qualification is preserved in the same form the outer call
-// used (the canonical mcp__persona__<inner> form, the pre-rename namespace
-// form via compat.MCPServer, or persona.<inner>); a bare meta name maps to the
+// used (a Persona MCP or plugin namespace, or persona.<inner>); a bare meta name maps to the
 // bare inner name. Any non-fold or malformed input is returned unchanged. The
 // node's tool views, runtime events and Codex live tools all route through this
 // one function so the card, the live status line and correlation/tracking name
@@ -304,7 +312,7 @@ func FoldCanonicalName(toolName string, input json.RawMessage) string {
 	if canonical := CanonicalMCPToolName(toolName); canonical != toolName || strings.HasPrefix(toolName, "mcp__") {
 		if rest, ok := strings.CutPrefix(canonical, "mcp__"); ok {
 			if i := strings.LastIndex(rest, "__"); i > 0 {
-				if server := rest[:i]; IsMCPServer(server) {
+				if server := rest[:i]; IsMCPServer(strings.TrimPrefix(server, "plugin_")) {
 					return "mcp__" + server + "__" + inner
 				}
 			}
