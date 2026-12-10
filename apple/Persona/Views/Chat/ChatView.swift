@@ -3814,6 +3814,8 @@ struct ChatView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     footerComposer()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(footerRoom.composer - $0) >= 1 { footerRoom.composer = $0 } }
+                        .onDisappear { footerRoom.composer = 0 }
                 }
             }
             return AnyView(column)
@@ -5480,9 +5482,21 @@ struct ChatView: View {
     /// The fog over the list's end: clear `newestGap` above the footer, where the newest message rests, and solid from
     /// the bottom of the capsules behind the footer down to the list's bottom edge. A fixed size at the list's bottom:
     /// scrolling and typing do not draw it again.
+    ///
+    /// Over a floating composer the list runs on under the glass, so the fog stops at the composer's top: it is solid
+    /// behind what the footer holds above the composer (the capsule row, cards, the queue) and the gap down to it, and
+    /// fades out over `newestGap` above them, so scrolled messages do not read through between those (#28095). With
+    /// nothing over the composer there is no fog at all.
     @ViewBuilder private func footerFog(under: CGFloat) -> some View {
         if !floatsComposer {
             FooterFog(height: Self.newestGap + under, solid: under > 0 ? Self.underDockSolid : 0)
+        } else if footerRoom.composer > 0 {
+            // The footer: what is over the composer, `Space.m` (the column's spacing), the composer, `Space.s` (its padding).
+            let above = footerRoom.footer - footerRoom.composer - Theme.Space.s - Theme.Space.m
+            if above > 1 {
+                FooterFog(height: above + Theme.Space.m + Self.newestGap, solid: above + Theme.Space.m)
+                    .padding(.bottom, footerRoom.composer + Theme.Space.s + paneSafeBottom)
+            }
         }
     }
 

@@ -54,7 +54,7 @@ struct VoiceBar: View {
         // As tall as its words need: offered less (cards over it take the page), the line was cut to one and the state
         // beside the orb shrank. The cards scroll instead.
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(ComposerSurface())
+        .modifier(ComposerSurface(glass: true))
         .shellScaled()
         .modifier(VoiceFeedback(call: call, kind: line.kind, text: line.text, cards: cards.map(\.id)))
         .sheet(isPresented: $showCaptions) { VoiceTranscriptSheet(call: call, persona: model.assistantShownName(in: key)) }

@@ -318,7 +318,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 )
             input
         }
-        .modifier(ComposerSurface())
+        .modifier(ComposerSurface(glass: true))
         #if os(iOS)
         .overlay { ComposerHoldOverlay(hold: hold, meter: dictation.meter) }
         .coordinateSpace(.named(ComposerHold.space))
@@ -842,14 +842,18 @@ private struct ComposerBoxLayout: Layout {
     }
 }
 
-/// The composer's surface: Liquid Glass in the glass styles, the white card with its stroke and shadow in the solid ones, or
-/// in the BeautifulUI style its raised surface.
-/// The voice bar wears it too (it takes the composer's place in a call, docs/assistant/voice.md 6.2).
+/// The composer's surface: the white card with its stroke and shadow, or in the BeautifulUI style its raised surface.
+/// `glass` is for what floats over a chat's messages (the shell composer, and the voice bar that takes its place in a call,
+/// docs/assistant/voice.md 6.2): Liquid Glass in the glass styles. Everything else that wears the composer's shape (search,
+/// the attach and image sheets, the meeting question, the held mic's card) keeps the solid card, so nothing under it reads
+/// through: the held mic's card covers the composer's own stop and send (#28095).
 struct ComposerSurface: ViewModifier {
+    var glass = false
+
     func body(content: Content) -> some View {
         if AppStyle.current.usesBeautifulUI {
             content.buiSurface(radius: Theme.Shell.composerRadius, elevation: .raised)
-        } else if StyleSpec.current.usesGlass {
+        } else if glass, StyleSpec.current.usesGlass {
             // The token rounds the single line into a capsule and gives taller cards (including queue banners) room.
             content.surface(in: RoundedRectangle(cornerRadius: Theme.Shell.composerRadius, style: .continuous))
         } else {

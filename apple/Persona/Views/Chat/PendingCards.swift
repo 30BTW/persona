@@ -6,6 +6,9 @@ import SwiftUI
     var height: CGFloat = 0
     /// The footer's own height (the cards, the composer and what is between them): the conversation has the rest.
     var footer: CGFloat = 0
+    /// The composer's own height at the footer's foot, 0 while it is not shown: over a floating composer the fog lies
+    /// only behind what the footer holds above it (`ChatView.footerFog`, #28095).
+    var composer: CGFloat = 0
     /// How short the conversation's list may get besides what the header covers (its margin and the hairline).
     var listFloor: CGFloat = 0
     /// The header over the list: its height now (the Agents header folds to a slim bar), read only while the keyboard is
