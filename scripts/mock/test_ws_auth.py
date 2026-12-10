@@ -1,6 +1,7 @@
 """The mock hub answers the web's WebSocket sign-in as the hub does (#27877, ws_auth.py): it names `persona` when the
 upgrade offers it and never the `persona-auth.` credential, and it reads the token from that credential."""
 import base64
+import json
 from email.message import Message
 import os
 from pathlib import Path
@@ -189,6 +190,75 @@ class PairTokenGateTests(unittest.TestCase):
         while (line := reader.readline()) not in (b"\r\n", b""):
             lines.append(line.decode().strip())
         self.assertIn("101", lines[0], lines)
+
+
+class RefusedBodyKeepAliveTests(unittest.TestCase):
+    """A 401 from the pre-handler gate must not leave a POST body on the wire and desync the next keep-alive request
+    (#28495: the Windows hub-prefix-parent smoke glued the anonymous browser-login start body to the next GET)."""
+
+    PAIR = "jp_keepalive_body_test_pair"
+
+    @classmethod
+    def setUpClass(cls):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        cls.log = tempfile.TemporaryFile()
+        env = dict(os.environ, PORT=str(cls.port), MOCK_PAIR_TOKEN=cls.PAIR, MOCK_PAIR_GRACE="60")
+        cls.process = subprocess.Popen(["python3", "-I", str(Path(__file__).with_name("mock_hub.py"))],
+                                       env=env, stdout=cls.log, stderr=cls.log)
+        cls.addClassCleanup(cls.stop)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if cls.process.poll() is not None:
+                raise RuntimeError("mock hub exited before startup")
+            try:
+                with urlopen(f"http://127.0.0.1:{cls.port}/api/v1/health", timeout=1):
+                    return
+            except (URLError, TimeoutError, ConnectionError):
+                time.sleep(0.1)
+        raise RuntimeError("mock hub startup timed out")
+
+    @classmethod
+    def stop(cls):
+        cls.process.terminate()
+        try:
+            cls.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            cls.process.kill()
+            cls.process.wait(timeout=5)
+        cls.log.close()
+
+    def _read_response(self, reader):
+        status = reader.readline().decode().strip()
+        length = 0
+        while (line := reader.readline()) not in (b"\r\n", b""):
+            if line.lower().startswith(b"content-length:"):
+                length = int(line.split(b":", 1)[1].strip())
+        body = reader.read(length) if length else b""
+        return status, body
+
+    def test_refused_body_post_does_not_desync_the_next_request(self):
+        body = json.dumps({"name": "Web (Chrome · Windows · Dec 10)"}, ensure_ascii=False).encode("utf-8")
+        conn = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(conn.close)
+        reader = conn.makefile("rb")
+        self.addCleanup(reader.close)
+        # The anonymous browser-login start carries no Authorization and a UTF-8 name with multibyte separators.
+        conn.sendall(
+            b"POST /api/v1/auth/browser-login/start HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Content-Type: application/json\r\n" + f"Content-Length: {len(body)}\r\n".encode() +
+            b"Connection: keep-alive\r\n\r\n" + body)
+        status1, resp1 = self._read_response(reader)
+        self.assertIn("401", status1, status1)
+        # A valid GET on the SAME connection must parse as a fresh request, not as the glued body.
+        conn.sendall(
+            f"GET /api/v1/machines HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {self.PAIR}\r\n"
+            "Connection: close\r\n\r\n".encode())
+        status2, resp2 = self._read_response(reader)
+        self.assertIn("200", status2, f"second response was {status2}: {resp2[:200]!r}")
+        self.assertIn(b"machines", resp2)
+        self.assertNotIn(b"Bad request syntax", resp2)
 
 
 if __name__ == "__main__":
