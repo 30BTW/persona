@@ -92,7 +92,7 @@ func TestCapabilityRoutesRelayPersistAndRefreshDiscovery(t *testing.T) {
 	}
 	if !slices.ContainsFunc(usage.Items, func(row assistantwire.CapabilityUsageEntry) bool {
 		return row.Name == extName && row.Source == "extension" && row.CallsFolded == 1 && row.CallsError == 1 &&
-			row.Description == extDescription && row.VisibilityDisabled != nil && *row.VisibilityDisabled && row.EffectiveState == assistantwire.CapabilityStateExcluded
+			row.Description == extDescription && row.Visibility == assistantwire.CapabilityVisibilityDisabled && row.EffectiveState == assistantwire.CapabilityStateExcluded
 	}) {
 		t.Fatal("usage omitted the extension error, description, or updated visibility decision")
 	}

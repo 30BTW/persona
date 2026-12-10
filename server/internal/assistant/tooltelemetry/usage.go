@@ -116,8 +116,10 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 			item.Source = catalog.source(key.name, item.SchemaBytes > 0)
 			item.Description = toolfold.CompactDescription(descriptions[key.name])
 			if visibility.Mode != assistantwire.ToolVisibilityFailClosed {
-				disabled := !visibility.Allows(compat.MCPToolIdentity(key.name))
-				item.VisibilityDisabled = &disabled
+				item.Visibility = assistantwire.CapabilityVisibilityDisabled
+				if visibility.Allows(compat.MCPToolIdentity(key.name)) {
+					item.Visibility = assistantwire.CapabilityVisibilityAllowed
+				}
 			}
 			item.EffectiveState = cmp.Or(states[key.name], assistantwire.CapabilityStateExcluded)
 			item.DefaultState = cmp.Or(defaultStates[key.name], assistantwire.CapabilityStateExcluded)

@@ -134,7 +134,7 @@ export function PersonaToolsMcpSection({
     const list = toolEntries.filter((entry) => {
       if (toolFilter === "eager" && entry.effective_state !== "eager") return false;
       if (toolFilter === "recommended" && entry.recommendation === "none") return false;
-      if (toolFilter === "disabled" && entry.visibility_disabled !== true) return false;
+      if (toolFilter === "disabled" && entry.visibility !== "disabled") return false;
       if (!q) return true;
       const hay = `${entry.name} ${entry.source} ${entry.description ?? ""}`.toLowerCase();
       return hay.includes(q);
@@ -291,7 +291,7 @@ export function PersonaToolsMcpSection({
                   <div className="divide-y divide-line">
                     {filteredTools.map((entry) => {
                       const expanded = expandedTool === entry.name;
-                      const isDisabled = entry.visibility_disabled === true;
+                      const isDisabled = entry.visibility === "disabled";
                       const pinBusy = busyKey === `pin:tool:${entry.name}`;
                       const visBusy = busyKey === `vis:${entry.name}`;
                       const stateBadgeText =
@@ -387,7 +387,7 @@ export function PersonaToolsMcpSection({
                             </button>
 
                             <div className="sv2-cap-row-actions">
-                              {entry.visibility_disabled !== undefined && (
+                              {entry.visibility !== undefined && (
                                 <div className="sv2-cap-switch-wrap">
                                   <Switch
                                     on={!isDisabled}

@@ -27,6 +27,25 @@ afterEach(() => {
 });
 
 describe("capabilities-api", () => {
+  it.each([
+    [{ visibility: "allowed", visibility_disabled: true }, "allowed"],
+    [{ visibility: "disabled", visibility_disabled: false }, "disabled"],
+    [{ visibility: "allowed" }, "allowed"],
+    [{ visibility: "disabled" }, "disabled"],
+    [{ visibility: null, visibility_disabled: true }, undefined],
+    [{ visibility: "unknown", visibility_disabled: true }, undefined],
+    [{ visibility_disabled: false }, "allowed"],
+    [{ visibility_disabled: true }, "disabled"],
+    [{}, undefined],
+  ])("normalizes visibility with the new enum taking precedence: %j", async (fields, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ items: [{ name: "example", ...fields }] })));
+    try {
+      const usage = await getCapabilityUsage("assistant", { window: "7d", scene: "main" });
+      expect(usage.items[0].visibility).toBe(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("maps space scene to ordinary visibility role and all to loading_scene", () => {
     expect(sceneToVisibilityRole("space")).toBe("ordinary");
     expect(sceneToVisibilityRole("ordinary")).toBe("ordinary");

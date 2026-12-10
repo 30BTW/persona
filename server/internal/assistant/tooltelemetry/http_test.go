@@ -166,7 +166,7 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 	}
 	unused := item(seven, assistantwire.CapabilityTool, "ask_user")
 	if unused.CallsTotal != 0 || unused.EffectiveState != assistantwire.CapabilityStateEager || unused.Recommendation != assistantwire.CapabilityRecommendFold ||
-		unused.Description != "Ask a question. Wait for the answer." || unused.VisibilityDisabled == nil || *unused.VisibilityDisabled {
+		unused.Description != "Ask a question. Wait for the answer." || unused.Visibility != assistantwire.CapabilityVisibilityAllowed {
 		t.Fatalf("unused eager tool = %+v", unused)
 	}
 	if large := item(seven, assistantwire.CapabilityTool, "example_large"); !strings.HasSuffix(large.Description, "...") || len(large.Description) > 160 {
@@ -179,12 +179,12 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 	ordinary := get("?scene=ordinary")
 	locked = item(ordinary, assistantwire.CapabilityTool, "example_high")
 	if ordinary.Totals.CallsTotal != 0 || locked.EffectiveState != assistantwire.CapabilityStateExcluded ||
-		locked.DefaultState != assistantwire.CapabilityStateExcluded || locked.VisibilityDisabled == nil || *locked.VisibilityDisabled {
+		locked.DefaultState != assistantwire.CapabilityStateExcluded || locked.Visibility != assistantwire.CapabilityVisibilityAllowed {
 		t.Fatalf("ordinary scene conflated S2 exclusion with a visibility restriction: %+v", locked)
 	}
 	for _, scene := range []string{"ordinary", "space", "leader"} {
 		row := item(get("?scene="+scene), assistantwire.CapabilityTool, "ask_user")
-		if row.EffectiveState != assistantwire.CapabilityStateExcluded || row.VisibilityDisabled == nil || !*row.VisibilityDisabled || row.Description != unused.Description {
+		if row.EffectiveState != assistantwire.CapabilityStateExcluded || row.Visibility != assistantwire.CapabilityVisibilityDisabled || row.Description != unused.Description {
 			t.Fatalf("%s visibility restriction = %+v", scene, row)
 		}
 	}
@@ -192,7 +192,7 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 	if all.Totals.CallsTotal != 11 || all.Scene != "all" || all.LoadingScene != "main" || all.EagerContextBytes != seven.EagerContextBytes {
 		t.Fatalf("30-day all-scenes summary = %+v", all)
 	}
-	if cli := item(all, assistantwire.CapabilityCLITool, "Bash"); cli.Source != "cli" || cli.CallsTotal != 1 || cli.CallsDirect != 1 || cli.AvgDurationMS != 4 || cli.VisibilityDisabled != nil {
+	if cli := item(all, assistantwire.CapabilityCLITool, "Bash"); cli.Source != "cli" || cli.CallsTotal != 1 || cli.CallsDirect != 1 || cli.AvgDurationMS != 4 || cli.Visibility != "" {
 		t.Fatalf("native CLI tool usage = %+v", cli)
 	}
 	for _, kind := range []assistantwire.CapabilityUsageKind{assistantwire.CapabilityMCPServer, assistantwire.CapabilitySkill} {

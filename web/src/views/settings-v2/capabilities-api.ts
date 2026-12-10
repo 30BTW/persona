@@ -6,6 +6,7 @@ import { MANAGER_HEADER } from "../../lib/manager-choice";
 
 export type CapabilityUsageKind = "tool" | "mcp_server" | "skill" | "cli_tool";
 export type CapabilityPinMode = "default" | "pinned" | "folded";
+export type CapabilityVisibility = "allowed" | "disabled";
 export type CapabilityLoadingState = "eager" | "folded" | "excluded";
 export type CapabilityRecommendation = "pin" | "fold" | "none";
 export type CapabilityWindow = "7d" | "30d";
@@ -36,7 +37,8 @@ export interface CapabilityUsageEntry extends CapabilityUsageCounts {
   sensitive_locked: boolean;
   recommendation: CapabilityRecommendation;
   description?: string;
-  visibility_disabled?: boolean;
+  visibility?: CapabilityVisibility;
+  visibility_disabled?: boolean; // Older hubs send only this key.
 }
 
 export interface CapabilityUsage {
@@ -213,7 +215,12 @@ export async function getCapabilityUsage(
   });
   return {
     ...res,
-    items: Array.isArray(res?.items) ? res.items : [],
+    items: Array.isArray(res?.items) ? res.items.map((entry) => ({
+      ...entry,
+      visibility: "visibility" in entry
+        ? (entry.visibility === "allowed" || entry.visibility === "disabled" ? entry.visibility : undefined)
+        : entry.visibility_disabled === undefined ? undefined : entry.visibility_disabled ? "disabled" : "allowed",
+    })) : [],
   };
 }
 

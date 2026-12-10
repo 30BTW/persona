@@ -86,6 +86,7 @@ function deferred<T>() {
 function installHubFetch(opts?: {
   failCodex?: boolean;
   legacy404?: boolean;
+  enumVisibility?: boolean;
   onAssistant?: (count: number, manager: string | null) => Promise<Response> | Response | undefined;
   onLaunchers?: (count: number, machineId: string) => Promise<Response> | Response | undefined;
   onSkills?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
@@ -177,7 +178,7 @@ function installHubFetch(opts?: {
               sensitive_locked: false,
               recommendation: "none",
               description: "List inbox threads for the assistant.",
-              visibility_disabled: false,
+              ...(opts?.enumVisibility ? { visibility: "allowed" } : { visibility_disabled: false }),
             },
             {
               name: "calendar_search",
@@ -198,7 +199,7 @@ function installHubFetch(opts?: {
               sensitive_locked: false,
               recommendation: "pin",
               description: "Search upcoming calendar events.",
-              visibility_disabled: false,
+              ...(opts?.enumVisibility ? { visibility: "allowed" } : { visibility_disabled: false }),
             },
             {
               name: "mail_delete_all",
@@ -218,7 +219,7 @@ function installHubFetch(opts?: {
               sensitive_locked: true,
               recommendation: "none",
               description: "High-sensitivity destructive mail action.",
-              visibility_disabled: false,
+              ...(opts?.enumVisibility ? { visibility: "allowed" } : { visibility_disabled: false }),
             },
             {
               name: "space_only_tool",
@@ -237,7 +238,7 @@ function installHubFetch(opts?: {
               pin_override: "default",
               sensitive_locked: false,
               recommendation: "none",
-              visibility_disabled: false,
+              ...(opts?.enumVisibility ? { visibility: "allowed" } : { visibility_disabled: false }),
             },
             {
               name: "manual_pinned_tool",
@@ -257,7 +258,7 @@ function installHubFetch(opts?: {
               sensitive_locked: false,
               recommendation: "none",
               description: "Manually pinned tool that defaults to on demand.",
-              visibility_disabled: false,
+              ...(opts?.enumVisibility ? { visibility: "allowed" } : { visibility_disabled: false }),
             },
             {
               name: "figma-mcp",
@@ -908,8 +909,8 @@ describe("Settings v2 SkillsPage", () => {
     ]);
   });
 
-  it("distinguishes default_state labels, enforces S2 sensitive lock, sends tri-state pin overrides and space->ordinary tool visibility", async () => {
-    const { requests } = installHubFetch();
+  it.each([false, true])("distinguishes loading policy and preserves visibility controls (enum=%s)", async (enumVisibility) => {
+    const { requests } = installHubFetch({ enumVisibility });
     history.replaceState(null, "", "/settings?tab=skills");
 
     await act(async () => {
@@ -999,6 +1000,35 @@ describe("Settings v2 SkillsPage", () => {
         body: { reset_all: true },
       }),
     );
+  });
+
+  it.each([
+    { visibility: "disabled", visibility_disabled: false },
+    { visibility_disabled: true },
+  ])("filters and renders disabled tools across hub versions: %j", async (visibility) => {
+    installHubFetch({ onUsage: () => json({
+      window: "7d", scene: "main", loading_scene: "main", totals: {},
+      items: [
+        { name: "blocked_tool", kind: "tool", source: "builtin", default_state: "folded",
+          effective_state: "excluded", pin_override: "default", recommendation: "none", ...visibility },
+        { name: "allowed_tool", kind: "tool", source: "builtin", default_state: "eager",
+          effective_state: "eager", pin_override: "default", recommendation: "none", visibility: "allowed" },
+      ],
+    }) });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-cap-filter="disabled"]')!.click());
+    await flush();
+    expect(host.textContent).toContain("blocked_tool");
+    expect(host.textContent).not.toContain("allowed_tool");
+    const row = host.querySelector<HTMLElement>('[data-cap-tool-row="blocked_tool"]')!;
+    expect(row.getAttribute("data-disabled")).toBe("true");
+    await act(async () => row.querySelector<HTMLButtonElement>('[data-cap-tool-expand="blocked_tool"]')!.click());
+    await flush();
+    expect(row.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("manages external MCP with closed enabled/disabled enum, null secret deletion, and extension pin-only updates", async () => {
