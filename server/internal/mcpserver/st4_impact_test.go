@@ -121,7 +121,7 @@ type st4MeasureRow struct {
 // st4BuildManagerReply reproduces the root manager ST4 wiring for one scene: the S2 baseline filter (exclude mode
 // unless modeFold) with the effective allowlist, then the real toolfold folding plan marks. It returns the reply
 // tools in catalog order and the kept names.
-func st4BuildManagerReply(t *testing.T, scene toolfold.Scene, catalog []foldNodeTool, exts []st4CatalogTool, mode string, allowlist []string) ([]foldNodeTool, []string) {
+func st4BuildManagerReply(t *testing.T, scene toolfold.Scene, catalog []foldNodeTool, exts []st4CatalogTool, mode string, allowlist []string, opts ...toolfold.Option) ([]foldNodeTool, []string) {
 	t.Helper()
 	decl := st4DeclCallback(exts)
 	kept := make([]foldNodeTool, 0, len(catalog)+len(exts))
@@ -143,8 +143,8 @@ func st4BuildManagerReply(t *testing.T, scene toolfold.Scene, catalog []foldNode
 	for _, c := range kept {
 		sizes[c.Name] = toolfold.DefinitionBytes(c.Name, c.Description, c.InputSchema)
 	}
-	plan := toolfold.Decide(toolfold.NewInput(scene, names,
-		toolfold.WithFolding(true), toolfold.WithLoadAll(false), toolfold.WithSizes(sizes), toolfold.WithSensitivity(decl)))
+	opts = append(opts, toolfold.WithFolding(true), toolfold.WithSizes(sizes), toolfold.WithSensitivity(decl))
+	plan := toolfold.Decide(toolfold.NewInput(scene, names, opts...))
 	for i := range kept {
 		kept[i].DeferLoading = plan.DeferAt(i)
 	}
@@ -272,6 +272,43 @@ func TestST4MeasuredImpact(t *testing.T) {
 		worst = min(worst, r.reductionPct)
 	}
 	t.Logf("ST4IMPACT_SUMMARY rows=%d worst_reduction_pct=%.2f", len(rows), worst)
+}
+
+func TestST4MainDelegationTools(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	reply, _ := st4BuildManagerReply(t, toolfold.SceneMain, st4BaseCatalog(t), nil,
+		toolfold.SensitiveModeExclude, nil, toolfold.WithTaskKernel(true))
+	body := foldReplyBody(t, "st4-main-delegation", true, reply)
+	listBytes, advertised := st4ListBytes(t, body)
+	t.Logf("Main with Task Kernel: %d declarations, %d compact JSON bytes", len(advertised), listBytes)
+	var names []string
+	for _, tool := range advertised {
+		names = append(names, tool["name"].(string))
+	}
+	if !slices.Contains(names, "task_plan") || slices.Contains(names, "agent_start") {
+		t.Errorf("Main must advertise task_plan and fold agent_start, got %v", names)
+	}
+
+	res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool,
+		map[string]any{"names": []string{"agent_start", "task_plan"}}))
+	if rerr != nil {
+		t.Fatalf("search: %+v", rerr)
+	}
+	text, isError := foldResultText(t, res)
+	if isError {
+		t.Fatalf("search error: %s", text)
+	}
+	var found struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal([]byte(text), &found); err != nil {
+		t.Fatalf("decode search reply: %v", err)
+	}
+	if len(found.Tools) != 1 || found.Tools[0].Name != "agent_start" {
+		t.Errorf("Main discovery must return agent_start alone, got %v", found.Tools)
+	}
 }
 
 // TestST4S2SearchAndCallMatrix drives the meta-tools against manager-shaped replies for the ST4 scenes: excluded

@@ -200,17 +200,18 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     _meta: { 'anthropic/alwaysLoad': true },
   };
 
+  function realAssistantTool(name) {
+    const parsed = JSON.parse(readFileSync(join(GOLDEN_DIR, `${name}.golden`), 'utf8'));
+    return {
+      name: parsed.name,
+      description: parsed.description,
+      inputSchema: parsed.input_schema,
+      _meta: { 'anthropic/alwaysLoad': true },
+    };
+  }
+
   function realLeaderCatalog() {
-    const core = LEADER_CORE.map((name) => {
-      const parsed = JSON.parse(readFileSync(join(GOLDEN_DIR, `${name}.golden`), 'utf8'));
-      return {
-        name: parsed.name,
-        description: parsed.description,
-        inputSchema: parsed.input_schema,
-        _meta: { 'anthropic/alwaysLoad': true },
-      };
-    });
-    return [...core, META_SEARCH, META_CALL];
+    return [...LEADER_CORE.map(realAssistantTool), META_SEARCH, META_CALL];
   }
 
   /**
@@ -328,6 +329,24 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     { name: 'task_retry', group: 'tasks', description: 'Retry a failed supervised task.', inputSchema: { type: 'object', properties: { todo_id: { type: 'string' } } } },
     { name: 'phone_call', group: 'phone', description: 'Check recent phone calls.', inputSchema: { type: 'object', properties: {} } },
   ];
+
+  it('keeps task_plan declared in an oversized main conversation without leader tools (#28225)', async (t) => {
+    // A large send definition competes with the real planning schema for the declaration budget.
+    const agentSend = realAssistantTool('agent_send');
+    agentSend.description = agentSend.description.repeat(13);
+    const catalog = [
+      agentSend, realAssistantTool('ask_user'), realAssistantTool('task_plan'), META_SEARCH, META_CALL,
+    ];
+    const { call } = proxiedFoldedServer(t, [catalog], UPSTREAM_FOLDED);
+
+    const { result: { tools } } = await call('tools/list', {});
+    assert.deepEqual(tools.map((tool) => tool.name), ['ask_user', 'task_plan', META_SEARCH.name, META_CALL.name]);
+    const weighted = tools.reduce((sum, tool) => sum + toolBytes(tool) + 256, 0);
+    assert.ok(weighted <= 26_000, `main declarations (${weighted} B) must stay within 26 KB weighted budget`);
+    const [ask, plan, search, dispatch] = tools;
+    const metaMax = Math.max(toolBytes(search), toolBytes(dispatch));
+    assert.ok(toolBytes(plan) > metaMax && toolBytes(ask) > metaMax, 'meta-tools remain strictly smallest (#10756)');
+  });
 
   it('caps oversized SceneLeader (23 tools, >43 KB) to safe budget, protects core supervision tools and meta-tools (#10756, #26405), and routes hidden core tools directly', async (t) => {
     const catalog = realLeaderCatalog();

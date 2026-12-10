@@ -67,16 +67,16 @@ var GrantSafeTools = map[string]bool{
 	"machines_list": true, "repositories_list": true, "repository_get": true, "todo_repositories_get": true, "notify_user": true,
 }
 
-// sceneCores are the ST1 fixed core sets from the #23568 design, in the design's listed order. Core returns a sorted
-// copy so the advertised list is stable regardless of map/input order (prompt-cache prefix stability, section 3.2).
+// sceneCores are the fixed core sets for protocol-layer folding (#23568). Core returns a sorted copy so the
+// advertised list is stable regardless of map or input order.
 var sceneCores = map[Scene][]string{
 	SceneMain: {
-		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "agent_start",
+		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "task_plan",
 		"todo_list", "todo_get", "todo_update", "kb_search", "kb_get", "conversations_list",
 		"conversation_read", "interaction_answer", "schedule_followup", "list_followups", "supervision_finish",
 	},
 	SceneLeader: {
-		// Main's seventeen, plus the leader planning/progress tools.
+		// Leaders also keep Agent starts, task review, progress, and to-do creation direct.
 		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "agent_start",
 		"todo_list", "todo_get", "todo_update", "kb_search", "kb_get", "conversations_list",
 		"conversation_read", "interaction_answer", "schedule_followup", "list_followups", "supervision_finish",
@@ -114,7 +114,7 @@ func Core(scene Scene) []string {
 	return out
 }
 
-// CoreList returns the scene core in the design's declared order (tests and documentation use it).
+// CoreList returns the scene core in its declared order.
 func CoreList(scene Scene) []string {
 	return sceneCores[scene]
 }

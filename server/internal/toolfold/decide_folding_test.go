@@ -142,13 +142,12 @@ func TestDecideFoldingPageRoutineKeepsPageDirect(t *testing.T) {
 
 // TestDecideFoldingSettingsAndKernelOverridesApply: the special cases adjust the scene-core base too.
 func TestDecideFoldingSettingsAndKernelOverridesApply(t *testing.T) {
-	// Main core contains todo_list/todo_get/todo_update; Task Kernel forces those deferred and task_list eager.
-	names := namesWithExtras(Core(SceneMain), SettingsToolName, "task_list", "task_get", "task_create", "task_update",
-		"agent_archive", "direction_name", "inbox_move", "mail_send", "computer_run", "secret_run",
-		"browser_run", "iphone_do", "cloud_host_action", "model_probe", "machine_redeploy", "launcher_import",
-		"skill_import", "conn_read", "extension_foo", "calendar_create", "mail_read", "phone_notify")
+	names := []string{
+		"ask_user", "task_plan", "agent_start", "todo_list", "todo_get", "todo_update", SettingsToolName,
+		"task_list", "task_get", "task_create", "task_update", "agent_archive", "direction_name",
+	}
 	plan := Decide(NewInput(SceneMain, names, WithFolding(true), WithTaskKernel(true),
-		WithSizes(sizesMap(names, 2000))))
+		WithSizes(sizesMap(names, 4000))))
 	if !plan.Fold() {
 		t.Fatal("fixture should fold")
 	}
@@ -158,12 +157,12 @@ func TestDecideFoldingSettingsAndKernelOverridesApply(t *testing.T) {
 	if !mark(SettingsToolName) {
 		t.Errorf("%s must be deferred", SettingsToolName)
 	}
-	for _, name := range []string{"task_list", "task_get", "task_create", "task_update"} {
+	for _, name := range []string{"task_plan", "task_list", "task_get", "task_create", "task_update"} {
 		if mark(name) {
 			t.Errorf("TaskKernel: %s must be eager", name)
 		}
 	}
-	for _, name := range []string{"todo_list", "todo_get", "todo_update", "agent_archive", "direction_name"} {
+	for _, name := range []string{"agent_start", "todo_list", "todo_get", "todo_update", "agent_archive", "direction_name"} {
 		if !mark(name) {
 			t.Errorf("TaskKernel: %s must be deferred", name)
 		}

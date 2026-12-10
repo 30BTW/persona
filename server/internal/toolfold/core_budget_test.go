@@ -9,13 +9,13 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// TestSceneCoreListsPinned pins the exact ST1 core sets from the #23568 design.
+// TestSceneCoreListsPinned pins the exact sorted core sets for each folding scene.
 func TestSceneCoreListsPinned(t *testing.T) {
 	want := map[Scene][]string{
 		SceneMain: {
-			"agent_read", "agent_send", "agent_start", "agents_list", "ask_user", "conversation_read",
+			"agent_read", "agent_send", "agents_list", "ask_user", "conversation_read",
 			"conversations_list", "interaction_answer", "kb_get", "kb_search", "list_followups",
-			"notify_user", "schedule_followup", "supervision_finish", "todo_get", "todo_list", "todo_update",
+			"notify_user", "schedule_followup", "supervision_finish", "task_plan", "todo_get", "todo_list", "todo_update",
 		},
 		SceneLeader: {
 			"agent_read", "agent_send", "agent_start", "agents_list", "ask_user", "conversation_read",

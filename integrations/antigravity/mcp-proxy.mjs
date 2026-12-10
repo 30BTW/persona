@@ -207,7 +207,7 @@ const ASST_GATE = /_api$/;
 const ASST_CORE = /^(?:ask_user|notify_user|agents_list)$/;
 const ASST_HOT = /^(?:agent_read|todo_list|todo_get|kb_search|kb_get|conversations_list|conversation_read|interaction_answer)$/;
 const ASST_BUDGET = 16e3;
-const LEADER_MARKER = /^(?:task_plan|task_review|leader_progress)$/;
+const LEADER_MARKER = /^(?:task_review|leader_progress)$/;
 const LEADER_PRIORITY = [
   "supervision_finish", "agent_read", "todo_create", "agent_send",
   "task_plan", "task_review", "leader_progress", "todo_update",
@@ -312,7 +312,7 @@ const FOLD_GROUPS = [
 ];
 const foldGroup = (name) => FOLD_GROUPS.find(([re]) => re.test(name))?.[1] ?? "other";
 
-function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, leaderPriority = false) {
+function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, priority = []) {
   let order;
   if (AGENT_MODE) {
     const core = [];
@@ -323,22 +323,22 @@ function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, l
     order = agentBackfill ? [...core, ...overflow] : (core.length ? core : overflow);
   } else {
     const gate = [];
-    const leader = [];
+    const preferred = [];
     const core = [];
     const hot = [];
     const rest = [];
     all.forEach((t, i) => {
       if (!kept.has(i) && size(t) > minSize && eligible(t)) {
         if (ASST_GATE.test(t.name)) gate.push(i);
-        else if (leaderPriority && LEADER_PRIORITY.includes(t.name)) leader.push(i);
+        else if (priority.includes(t.name)) preferred.push(i);
         else if (ASST_CORE.test(t.name)) core.push(i);
         else if (ASST_HOT.test(t.name)) hot.push(i);
         else rest.push(i);
       }
     });
-    leader.sort((x, y) => LEADER_PRIORITY.indexOf(all[x].name) - LEADER_PRIORITY.indexOf(all[y].name));
+    preferred.sort((x, y) => priority.indexOf(all[x].name) - priority.indexOf(all[y].name));
     hot.sort((x, y) => size(all[x]) - size(all[y]));
-    order = [...gate, ...leader, ...core, ...hot, ...rest];
+    order = [...gate, ...preferred, ...core, ...hot, ...rest];
   }
   for (const i of order) {
     const w = size(all[i]) + 256;
@@ -638,8 +638,8 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
               metaMax = Math.max(metaMax, size(t));
             }
           });
-          const leaderPriority = !AGENT_MODE && all.some((t) => LEADER_MARKER.test(t.name));
-          pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true, leaderPriority);
+          const priority = all.some((t) => LEADER_MARKER.test(t.name)) ? LEADER_PRIORITY : ["task_plan"];
+          pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true, priority);
           const advertised = [];
           hidden = new Map();
           all.forEach((t, i) => {
