@@ -8,6 +8,7 @@ import { stateCount, stateName } from "../lib/state-labels";
 import { useAgentRowStyle } from "../lib/agents-display";
 import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, stateOf, tabLabel } from "../lib/format";
 import { useHerdrTabName } from "../lib/agents-display";
+import { useSidebarRowDisplay } from "../lib/sidebar-display";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
 import { pickMainChat } from "../lib/handoff";
@@ -91,6 +92,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   const execMachine = useStore((store) =>
     main && isSwitchedMachine(main, store.assistant?.machine_id) ? machineWithHub(executionMachineId(main), store.machines) : "",
   );
+  const rowDisplay = useSidebarRowDisplay();
   const result = pending > 0 && main?.unseen_result && heldSeen(main, seenMark, Date.now()).unseen_result;
   const description = result ? [t("sidebar.persona_main"), t("sidebar.unseen_result")].join(" · ") : t("sidebar.persona_main");
   const onMenu = main && menuOf ? (anchor: HTMLElement, at?: MenuAt) => menuOf(main, anchor, at) : undefined;
@@ -136,7 +138,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
           {result && <span className="absolute -bottom-1 -right-1 flex rounded-full bg-canvas"><UnseenResultMark small /></span>}
         </span>
         <span className="min-w-(--row-title-min) flex-1 truncate text-meta font-medium text-ink">{label}</span>
-        {execMachine && main && (
+        {rowDisplay.machineBadge && execMachine && main && (
           <span
             data-execution-machine={main.execution_machine_id}
             title={t("chat-chatview.running_on_computer", { computer: execMachine })}
@@ -147,7 +149,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
           </span>
         )}
         {mark}
-        {unarchivedCount !== undefined && unarchivedCount > 0 && (
+        {rowDisplay.secondaryHints && unarchivedCount !== undefined && unarchivedCount > 0 && (
           <span className="shrink-0 text-submeta tabular-nums text-ink-3" title={t("sidebar.unarchived_chat_count", { count: unarchivedCount })}>{unarchivedCount}</span>
         )}
       </a>
@@ -662,6 +664,8 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   // a Persona chat's row (the sidebar's chat mark, the same on every row): no mark before its title, its working arc or
   // unread dot at the end as an Agent row's state
   const chatRow = !showState && icon === "chat";
+  const rowDisplay = useSidebarRowDisplay();
+  const isConvRow = !showState;
   const execMachine = useStore((st) =>
     chatRow && isSwitchedMachine(s, st.assistant?.machine_id) ? machineWithHub(executionMachineId(s), st.machines) : "",
   );
@@ -924,7 +928,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
         </span>
       )}
       {host && <span className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside, asideItemsGiveWay)}>{host}</span>}
-      {showTodoTag && !thin && s.todo && (
+      {(!isConvRow || rowDisplay.secondaryHints) && showTodoTag && !thin && s.todo && (
         <span
           className={cx("flex shrink-0 items-center justify-center rounded bg-hover px-1 py-0.5 text-ink-3", aside, asideItemsGiveWay)}
           title={t("sidebar.todo_tag", { title: s.todo.title })}
@@ -933,8 +937,8 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           <Icon name="todo" size={10} stroke={2} />
         </span>
       )}
-      {pinned && <Icon name="pin" size={10} stroke={2} className={cx("shrink-0 text-ink-3", aside, asideItemsGiveWay)} />}
-      {execMachine && (
+      {(!isConvRow || rowDisplay.secondaryHints) && pinned && <Icon name="pin" size={10} stroke={2} className={cx("shrink-0 text-ink-3", aside, asideItemsGiveWay)} />}
+      {(!isConvRow || rowDisplay.machineBadge) && execMachine && (
         <span
           data-execution-machine={s.execution_machine_id}
           title={t("chat-chatview.running_on_computer", { computer: execMachine })}
@@ -944,9 +948,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           {execMachine}
         </span>
       )}
-      {origin && <OriginMark origin={origin} size={16} className={cx(aside, asideItemsGiveWay)} session={s} />}
+      {(!isConvRow || rowDisplay.originMark) && origin && <OriginMark origin={origin} size={16} className={cx(aside, asideItemsGiveWay)} session={s} />}
       {/* the row's ⋯ takes the end on hover: what is there steps aside instead of showing half under it */}
-      {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside, asideItemsGiveWay)}>{tail}</span>}
+      {(!isConvRow || rowDisplay.secondaryHints) && tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside, asideItemsGiveWay)}>{tail}</span>}
       {/* the row's end says one thing (S-D4): what waits on you when something does (a count, or Awaiting reply, its mark the
           same green), else when it last moved, by the one time rule (<When>, DESIGN_SYSTEM.md "5.8 Times": "Just now",
           minutes, hours within today, the date before it; the exact time on hover), as the phone's list does;
@@ -960,7 +964,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           {pendingBadge}
         </span>
       ) : pendingBadge}
-      {chatRow && !tail && s.updated_at && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside, timeGiveWay)} />}
+      {rowDisplay.timestamp && chatRow && !tail && s.updated_at && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside, timeGiveWay)} />}
     </RowTag>
   );
   // 常驻 rows keep their counts on hover (#6214): the ⋯ lives in a reserved end slot that fades in instead of an

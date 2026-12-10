@@ -1,0 +1,14 @@
+{
+  "row_header": "对话行显示内容",
+  "machine_badge": "机器名胶囊",
+  "origin_mark": "分叉与来源图标",
+  "timestamp": "时间戳",
+  "secondary_hints": "次要状态与计数提示",
+  "nav_header": "侧边栏与更多显示项",
+  "extensions_group": "扩展",
+  "required": "必选",
+  "reset": "恢复默认",
+  "row_reset_done": "对话行显示选项已恢复默认",
+  "nav_reset_done": "导航显示项已恢复默认",
+  "undo": "撤销"
+}

@@ -987,13 +987,13 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
   return (
     <button
       ref={refCb}
-      role={it.radio ? "menuitemradio" : "menuitem"}
+      role={it.radio ? "menuitemradio" : it.checkbox ? "menuitemcheckbox" : "menuitem"}
       type="button"
       title={it.state ? `${it.label} · ${STATE_LABEL[it.state]}` : it.tip}
       disabled={it.disabled}
       aria-haspopup={it.children ? "menu" : undefined}
       aria-keyshortcuts={it.accel}
-      aria-checked={it.radio ? Boolean(it.checked) : undefined}
+      aria-checked={it.radio || it.checkbox ? Boolean(it.checked) : undefined}
       aria-current={it.current ? "page" : undefined}
       aria-expanded={it.expanded}
       aria-describedby={detail ? detailId : undefined}

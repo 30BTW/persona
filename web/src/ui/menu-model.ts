@@ -53,8 +53,10 @@ export interface MenuItem {
   current?: boolean;
   /** The row is one choice of a set and `checked` marks the chosen one (permission mode, effort, model): it is a
    *  menuitemradio with aria-checked, so screen readers say which is selected. A row that sets only `checked` (an
-   *  on/off toggle, a filter) stays a plain menuitem. */
+   *  on/off toggle, a filter) stays a plain menuitem unless `checkbox` is set. */
   radio?: boolean;
+  /** The row is an independent on/off toggle in a checklist menu: it is a menuitemcheckbox with aria-checked. */
+  checkbox?: boolean;
   /** Whether a row expands more items within the same menu. */
   expanded?: boolean;
   danger?: boolean;

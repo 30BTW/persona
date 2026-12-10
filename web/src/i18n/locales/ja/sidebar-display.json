@@ -1,0 +1,14 @@
+{
+  "row_header": "会話行に表示する項目",
+  "machine_badge": "マシンバッジ",
+  "origin_mark": "分岐・発生元アイコン",
+  "timestamp": "タイムスタンプ",
+  "secondary_hints": "補助ステータスと件数",
+  "nav_header": "サイドバーとその他に表示",
+  "extensions_group": "拡張機能",
+  "required": "必須",
+  "reset": "デフォルトに戻す",
+  "row_reset_done": "行の表示オプションをデフォルトに戻しました",
+  "nav_reset_done": "ナビゲーション表示をデフォルトに戻しました",
+  "undo": "元に戻す"
+}
