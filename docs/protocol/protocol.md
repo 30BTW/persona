@@ -3380,8 +3380,10 @@ is logged and discarded. Usage reads include committed batches. By design, `all`
 `loading_scene` reports which scene supplies the loading states and byte budget (`main` for `all`). Loading reports
 use the Manager's current base tool catalog and scene policy. Individual conversations may have their own visibility
 restrictions, available tools, or routine behavior. `schema_bytes` measures the compact tool definition including its
-name, description, and input schema, in the same units as the scene budget. A tool can be `eager`, `folded`, or
-`excluded`. Rows with no execution have no `last_used_at`. Rates are fractions of total calls, with zero for an empty row.
+name, description, and input schema, in the same units as the scene budget. Both `effective_state` and `default_state`
+can be `eager`, `folded`, or `excluded`. `default_state` applies the `loading_scene` policy before any
+`assistant.capability_pinning` overrides. Rows with no execution have no `last_used_at`. Rates are fractions of total
+calls, with zero for an empty row.
 Persona tool rows carry a compact `description` when their current definition supplies one. `visibility_disabled`
 reports whether the owner visibility policy for `loading_scene` denies the tool or leaves it out of an allowlist.
 Space uses the Ordinary role. Session-specific rules and S2 exclusions are independent of this field. An unreadable

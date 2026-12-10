@@ -95,6 +95,7 @@ type CapabilityUsageEntry struct {
 	CapabilityUsageCounts
 	SchemaBytes     int                      `json:"schema_bytes"`
 	EffectiveState  CapabilityLoadingState   `json:"effective_state"`
+	DefaultState    CapabilityLoadingState   `json:"default_state"` // loading policy before owner pinning
 	PinOverride     CapabilityPinMode        `json:"pin_override"`
 	SensitiveLocked bool                     `json:"sensitive_locked"`
 	Recommendation  CapabilityRecommendation `json:"recommendation"`

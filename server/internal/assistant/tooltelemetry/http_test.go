@@ -179,7 +179,7 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 	ordinary := get("?scene=ordinary")
 	locked = item(ordinary, assistantwire.CapabilityTool, "example_high")
 	if ordinary.Totals.CallsTotal != 0 || locked.EffectiveState != assistantwire.CapabilityStateExcluded ||
-		locked.VisibilityDisabled == nil || *locked.VisibilityDisabled {
+		locked.DefaultState != assistantwire.CapabilityStateExcluded || locked.VisibilityDisabled == nil || *locked.VisibilityDisabled {
 		t.Fatalf("ordinary scene conflated S2 exclusion with a visibility restriction: %+v", locked)
 	}
 	for _, scene := range []string{"ordinary", "space", "leader"} {
@@ -199,6 +199,16 @@ func TestCapabilityUsageWindowsScenesAndRecommendations(t *testing.T) {
 		if got := item(all, kind, "example"); got.CallsTotal != 1 || got.EffectiveState != assistantwire.CapabilityStateExcluded {
 			t.Fatalf("passively recorded %s = %+v", kind, got)
 		}
+	}
+	if w := apiRequest(mux, http.MethodPut, assistantwire.CapabilityPinningPath, `{"updates":[{"kind":"tool","name":"ask_user","scene":"main","mode":"folded"},{"kind":"tool","name":"inbox_move","mode":"pinned"}]}`); w.Code != http.StatusOK {
+		t.Fatalf("PUT pinning returned %d %s", w.Code, w.Body)
+	}
+	overridden := get("?scene=all")
+	if row := item(overridden, assistantwire.CapabilityTool, "ask_user"); row.DefaultState != assistantwire.CapabilityStateEager || row.EffectiveState != assistantwire.CapabilityStateFolded {
+		t.Fatalf("manual fold of a default eager tool = %+v", row)
+	}
+	if row := item(overridden, assistantwire.CapabilityTool, "inbox_move"); row.DefaultState != assistantwire.CapabilityStateFolded || row.EffectiveState != assistantwire.CapabilityStateEager {
+		t.Fatalf("manual pin of a default folded tool = %+v", row)
 	}
 	for _, query := range []string{"?window=14d", "?scene=guest"} {
 		if w := apiRequest(mux, http.MethodGet, assistantwire.CapabilityUsagePath+query, ""); w.Code != http.StatusBadRequest {

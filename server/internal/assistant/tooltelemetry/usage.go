@@ -69,6 +69,10 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 	p pins, declared func(string) toolfold.Sensitivity, now time.Time) assistantwire.CapabilityUsage {
 	sizes := foldadapt.Sizes(catalog.tools)
 	states, visibility := catalog.loadingStates(scene, p, declared, now)
+	defaultStates := states
+	if len(p) > 0 {
+		defaultStates, _ = catalog.loadingStates(scene, nil, declared, now)
+	}
 	descriptions := make(map[string]string, len(catalog.tools))
 	for _, tool := range catalog.tools {
 		descriptions[tool.Name] = tool.Description
@@ -103,6 +107,7 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 		item := assistantwire.CapabilityUsageEntry{
 			Name: key.name, Kind: key.kind, CapabilityUsageCounts: usageCounts(rows[key]),
 			EffectiveState: assistantwire.CapabilityStateExcluded, PinOverride: p.mode(key, scene),
+			DefaultState:   assistantwire.CapabilityStateExcluded,
 			Recommendation: assistantwire.CapabilityRecommendNone,
 		}
 		switch key.kind {
@@ -115,6 +120,7 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 				item.VisibilityDisabled = &disabled
 			}
 			item.EffectiveState = cmp.Or(states[key.name], assistantwire.CapabilityStateExcluded)
+			item.DefaultState = cmp.Or(defaultStates[key.name], assistantwire.CapabilityStateExcluded)
 			item.SensitiveLocked = toolfold.SensitivityOf(key.name, declared) == toolfold.SensitivityHigh
 			if catalog.folding && !catalog.loadAll {
 				item.Recommendation = recommend(item, reply.RecommendedBudgetBytes-reply.EagerContextBytes, total.CallsTotal)
