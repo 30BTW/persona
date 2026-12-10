@@ -14,8 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// The model configuration's own tests are the assistant's (internal/assistant/models_test.go); these are the hub's
-// end of it: the routes relayed, the task purposes as the assistant reports them.
+// The model configuration's own tests are the assistant's (internal/assistant/models/models_host_test.go, and
+// internal/assistant/models_test.go for the root-wired ones); these are the hub's end of it: the routes relayed, the
+// task purposes as the assistant reports them.
 
 type modelTestStore struct {
 	sharedStore
