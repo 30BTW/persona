@@ -673,6 +673,7 @@ agents.read          GET /api/v1/workspace-board/activity/{revision}
 -                    GET /api/v1/workspace-board/settings
 agents.read          GET /api/v1/workspaces
 -                    GET /api/v1/ws
+-                    GET /healthz
 -                    GET /i/{code}
 -                    GET /i/{code}/docker
 -                    GET {base}

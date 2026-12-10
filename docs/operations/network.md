@@ -61,7 +61,7 @@ The following values are policy defaults from `config_security.go`, **not measur
 | `auth_log_interval_seconds` | `30` | Minimum security-error logging interval, with skipped counts aggregated in `suppressed` |
 | `proxy_protocol` | Omitted; reads no PROXY headers | Preserves real source classification behind same-machine port forwarding / TCP passthrough; see [PROXY protocol](#proxy-protocol) below |
 
-Public IPv4 counts per address; IPv6 aggregates by /64. Ban checks precede token database lookup, so even valid tokens from banned sources get `429` and a seconds-valued `Retry-After`. The threshold-triggering failure still returns `401`; subsequent requests return `429`. LAN / VPN sources are not counted.
+Public IPv4 counts per address; IPv6 aggregates by /64. The ban applies after the credential is checked (#25557): a valid credential from a banned source is served, and a failed one gets `429` with a seconds-valued `Retry-After`. The threshold-triggering failure still returns `401`; subsequent failures return `429`. On a mesh member a request without any credential from a banned source gets `429` at once; a credential the primary accepted through that member lately goes on to it, and any other only a few times a minute ([mesh.md](../server/mesh.md), #28863). LAN / VPN sources are not counted.
 
 ## TLS and public-key pinning
 

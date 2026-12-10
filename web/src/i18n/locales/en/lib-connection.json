@@ -7,6 +7,7 @@
   "restarting_detail": "The Persona server is restarting (a new version or a planned restart). It drops for a moment and reconnects on its own.",
   "connecting": "Connecting…",
   "unreachable_detail": "The network is up, but the Persona server can't be reached (the computer running it may be off, asleep or offline). It keeps retrying on its own.",
+  "socket_refused": "The Persona server is reachable and your sign-in works, but it didn't open the live connection. Trying again less often.",
   "retry_in_one": "Retrying in {count} second",
   "retry_in_other": "Retrying in {count} seconds",
   "retrying": "Retrying…",

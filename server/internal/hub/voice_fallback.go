@@ -42,6 +42,12 @@ const (
 	// link so the member can serve local voice fallback for primary-issued device tokens without writing them to its
 	// own store. Stripped unconditionally before any response reaches a client.
 	hdrPeerAuth = "X-Persona-Peer-Auth"
+	// peerAuthRefused is hdrPeerAuth's other verdict: the primary's auth layer checked the credential the request
+	// presented and refused it (authFailure). It is the only center 401 a member counts against the source
+	// (memberForward): a center that did not see a credential (one sent in a form it cannot read, a version older than
+	// the member) or a 401 from further on says nothing. Older members strip it as they strip every verdict, and it
+	// never decodes as a principal (decodePeerAuth).
+	peerAuthRefused = "refused"
 	// hdrPeerLocal marks a request originated on a member hub's loopback with that member's master token (for example
 	// the member's local voice subprocess querying sessions/machines while the primary is online but its voice is
 	// unavailable). Stripped unconditionally from client requests and trusted only from a paired member of this group.
@@ -69,11 +75,13 @@ func forwardedLocal(r *http.Request) bool {
 	return ok
 }
 
-// peerAuthVerdict records the principal authenticated by the primary hub's auth middleware on a peer-forwarded request.
+// peerAuthVerdict records the principal authenticated by the primary hub's auth middleware on a peer-forwarded
+// request, or that it refused the credential the request presented.
 type peerAuthVerdict struct {
-	mu  sync.Mutex
-	set bool
-	p   principal
+	mu      sync.Mutex
+	set     bool
+	p       principal
+	refused bool
 }
 
 type peerAuthVerdictKey struct{}
@@ -86,6 +94,17 @@ func notePeerAuth(ctx context.Context, p principal) {
 	v.mu.Lock()
 	v.set = true
 	v.p = p
+	v.mu.Unlock()
+}
+
+// notePeerAuthRefused records that the auth layer refused the credential a peer-forwarded request presented.
+func notePeerAuthRefused(ctx context.Context) {
+	v, ok := ctx.Value(peerAuthVerdictKey{}).(*peerAuthVerdict)
+	if !ok || v == nil {
+		return
+	}
+	v.mu.Lock()
+	v.refused = true
 	v.mu.Unlock()
 }
 
@@ -158,9 +177,11 @@ func (w *peerAuthWriter) stamp(final bool) {
 	w.ResponseWriter.Header().Del(hdrPeerAuth)
 	if w.verdict != nil {
 		w.verdict.mu.Lock()
-		set, p := w.verdict.set, w.verdict.p
+		set, p, refused := w.verdict.set, w.verdict.p, w.verdict.refused
 		w.verdict.mu.Unlock()
-		if set {
+		if refused { // even after the auth layer took it: a pairing code traded already is refused by its handler
+			w.ResponseWriter.Header().Set(hdrPeerAuth, peerAuthRefused)
+		} else if set {
 			if enc := encodePeerAuth(p); enc != "" {
 				w.ResponseWriter.Header().Set(hdrPeerAuth, enc)
 			}
@@ -602,9 +623,11 @@ func (f *fallbackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (f *fallbackWriter) Unwrap() http.ResponseWriter { return f.w }
 
+// writeReplay writes a center's answer kept for a fallback that did not happen. A principal verdict was taken
+// already; a refusal stays for memberForward's codeWriter, which strips it.
 func writeReplay(w http.ResponseWriter, status int, header http.Header, body []byte) {
 	for k, v := range header {
-		if strings.EqualFold(k, hdrPeerAuth) {
+		if strings.EqualFold(k, hdrPeerAuth) && !slices.Equal(v, []string{peerAuthRefused}) {
 			continue
 		}
 		w.Header()[k] = slices.Clone(v)
@@ -680,7 +703,7 @@ func (h *Hub) serveMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, 
 			Transport:     tr,
 			FlushInterval: -1,
 			ModifyResponse: func(res *http.Response) error {
-				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" {
+				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" && rawAuth != peerAuthRefused { // a refusal is memberForward's
 					res.Header.Del(hdrPeerAuth)
 					if p, ok := decodePeerAuth(rawAuth); ok {
 						pCopy := p
@@ -689,6 +712,7 @@ func (h *Hub) serveMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, 
 					}
 				}
 				if res.StatusCode == http.StatusSwitchingProtocols {
+					res.Header.Del(hdrPeerAuth) // written past codeWriter: no verdict of any kind goes on to the client
 					return nil
 				}
 				if res.StatusCode == http.StatusOK {
@@ -876,7 +900,7 @@ func (h *Hub) serveMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reques
 			Transport:     tr,
 			FlushInterval: -1,
 			ModifyResponse: func(res *http.Response) error {
-				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" {
+				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" && rawAuth != peerAuthRefused { // a refusal is memberForward's
 					res.Header.Del(hdrPeerAuth)
 					if p, ok := decodePeerAuth(rawAuth); ok {
 						pCopy := p

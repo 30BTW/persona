@@ -136,6 +136,10 @@ type devTokens struct {
 	extFailures authLimiter
 	// Proxy totals are separate too: unverified extensions must not consume devices' budget.
 	proxyFailures, proxyExtFailures authLimiter
+	// A member's ingress (peer_http.go refuseBlockedSource): the credentials its center accepted lately, and the few
+	// others a blocked source may still have the center check.
+	vouched       vouchedTokens
+	blockedChecks authLimiter
 }
 
 type cachedToken struct {
@@ -499,7 +503,7 @@ func (h *Hub) tokenRoutes(api *http.ServeMux) {
 				// A failed trade is a failed credential, refused and counted as the auth middleware does (http.go
 				// authFailure): a blocked source gets 429. A member that forwarded the request already counts the 401
 				// against the source (peer_http.go memberForward).
-				failures, refused := h.authFailure(w, r, false)
+				failures, refused := h.authFailure(w, r, false, true)
 				if refused {
 					return
 				}

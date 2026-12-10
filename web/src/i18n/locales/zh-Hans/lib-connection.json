@@ -7,6 +7,7 @@
   "restarting_detail": "Persona 服务器正在重启（版本更新或计划内重启），连接会短暂中断，重启完成后将自动重连。",
   "connecting": "连接中…",
   "unreachable_detail": "当前网络正常，但无法连接 Persona 服务器（运行 Persona 服务器的电脑可能已关机、进入休眠状态或断网）。系统将持续自动重试。",
+  "socket_refused": "Persona 服务器可以访问，登录也有效，但没有建立实时连接，将放慢重试频率。",
   "retry_in_one": "{count} 秒后重试",
   "retry_in_other": "{count} 秒后重试",
   "retrying": "正在重试…",

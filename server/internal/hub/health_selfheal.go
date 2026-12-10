@@ -583,6 +583,24 @@ func (h *Hub) ready(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// healthz answers GET /healthz, the path general-purpose monitors probe: GET /api/v1/ready's answer (200 while the
+// hub can serve, else 503, as JSON), and on a member hub also 503 center_unreachable while it has no way to its
+// center, since every app request then fails there. Before it was a route it fell through to the web app, whose
+// index.html answered 200 whatever the hub's state (#28863). /api/v1/health stays the in-memory liveness answer the
+// update watchdog and the container's health check read.
+func (h *Hub) healthz(w http.ResponseWriter, r *http.Request) {
+	if h.isMember() {
+		if l := h.nextLink(h.centerID()); l == nil || l.proxy == nil { // as forwardToCenter finds no way there
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ready": false, "reason": "center_unreachable"})
+			return
+		}
+	}
+	h.ready(w, r)
+}
+
 // healthDeep answers GET /api/v1/health/deep with full three-pool (:fg/:bg/:ctl), aged_idle_in_tx,
 // db_pool_reentrant_acquire_total, extension_lease_renew_age_seconds, and circuit breaker diagnostics.
 // Public unauthenticated callers are denied with 403.
