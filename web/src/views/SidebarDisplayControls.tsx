@@ -95,7 +95,7 @@ export const SidebarNavDisplayButton = memo(function SidebarNavDisplayButton({
         }}
         className={cx(
           TRIGGER_BASE,
-          rail ? "size-9 rounded-[9px]" : "size-6 rounded-chip [@media(pointer:coarse)]:size-11",
+          rail ? "size-9" : "size-6 rounded-chip [@media(pointer:coarse)]:size-11",
           open ? "bg-hover text-ink" : customized ? "text-ink hover:bg-hover" : "text-ink-3 hover:bg-hover hover:text-ink",
           className,
         )}

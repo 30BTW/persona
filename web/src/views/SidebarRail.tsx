@@ -64,7 +64,9 @@ export function PagesTally({ pages }: { pages: NavPage[] }) {
   );
 }
 
-const RAIL_ITEM = "touch-hit relative flex size-9 shrink-0 items-center justify-center rounded-[9px] transition-[background-color,color,transform] duration-150 active:scale-[0.94]";
+/** The rail items' corner, shared with the navigation display button the rail shows (#28251). */
+const RAIL_RADIUS = "rounded-[9px]";
+const RAIL_ITEM = `touch-hit relative flex size-9 shrink-0 items-center justify-center ${RAIL_RADIUS} transition-[background-color,color,transform] duration-150 active:scale-[0.94]`;
 
 /**
  * The sidebar folded on a wide screen: one column of icons, the open page filled, a page's count turned into a dot on
@@ -161,7 +163,7 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
           </button>
         )}
         {moreMenu && <Menu anchor={moreMenu} onClose={() => setMoreMenu(null)} width={220} header={t("sidebar.more_pages")} items={morePagesMenu(more, activeKey)} />}
-        <SidebarNavDisplayButton rail />
+        <SidebarNavDisplayButton rail className={RAIL_RADIUS} />
       </nav>
       {/* what a module keeps live away from its page (a voice call, #20622) */}
       <ShellLive place="rail" />
