@@ -14,7 +14,7 @@ const LAPSED = [model('gemini-flash-medium', 'Gemini Flash (Medium)'), model('ge
 const FULL = [...LAPSED, model('gemini-carbon-medium', 'Gemini Carbon (Medium)'), model('gemini-carbon-high', 'Gemini Carbon (High)')]
 const CARBON = 'gemini-carbon-high'
 
-async function fixture(t, models, configured = 'Gemini Carbon (High)') {
+async function fixture(t, models, configured = 'Gemini Carbon (High)', options = {}) {
   const home = mkdtempSync(join(tmpdir(), 'agy-stale-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const account = (value) => writeFileSync(join(home, 'account.json'), JSON.stringify(value))
@@ -28,7 +28,7 @@ async function fixture(t, models, configured = 'Gemini Carbon (High)') {
   chmodSync(bin, 0o755)
   const n = await startFakeNode(t)
   const logs = []
-  const runtime = createAgyRuntime({ home, agyDir, agyBin: bin, personadBin: join(home, 'no-personad'), jarvisdBin: join(home, 'no-personad'), stateHome: join(home, '.persona'), socketPath: n.path, catalogIdleMs: 50, log: (m) => logs.push(m) })
+  const runtime = createAgyRuntime({ home, agyDir, agyBin: bin, personadBin: join(home, 'no-personad'), jarvisdBin: join(home, 'no-personad'), stateHome: join(home, '.persona'), socketPath: n.path, catalogIdleMs: 50, log: (m) => logs.push(m), ...options })
   t.after(() => runtime.stop())
   runtime.start()
   await n.ready
@@ -138,6 +138,19 @@ test('after the CLI signs in again, its signed-out agy acp process is replaced',
   await until('the replacement', () => f.logs.some((line) => /replacing the process \(the Antigravity CLI signed in again\)/.test(line)))
   assert.equal((await f.check()).ok, true)
   assert.equal(f.processes().length, 2)
+})
+
+test('an agy models timeout is not a sign-out: the next discovery keeps the agy acp process', async (t) => {
+  const f = await fixture(t, FULL, undefined, { modelsTimeoutMs: 2000 })
+  assert.equal((await f.check()).ok, true)
+  f.holdDiscovery(true)
+  // models-hold keeps `agy models` waiting until released, so the 2 s limit always runs out first.
+  await assert.rejects(f.n.peer.call('launchers.models', { refresh: true }), /did not answer within/)
+  f.holdDiscovery(false)
+  await f.n.peer.call('launchers.models', { refresh: true })
+  assert.equal((await f.check()).ok, true)
+  assert.equal(f.processes().length, 1)
+  assert.deepEqual(f.logs.filter((line) => /replacing the process/.test(line)), [])
 })
 
 test('a sign-in seen during a running turn replaces the process only after the turn ends', async (t) => {

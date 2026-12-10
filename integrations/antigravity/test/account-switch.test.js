@@ -356,6 +356,37 @@ test('busy assistant worker on old account is force-replaced after signInGraceMs
   assert.equal(f.processes().length, 2)
 })
 
+test('Verification Required replaces only the agy acp process that reported it', async (t) => {
+  const f = await fixture(t, { tokenFile: false, runtimeOptions: { assistantAcpIdleMs: 600_000 } })
+  const asst = await f.start({ assistant: true, prompt: 'Assistant work' })
+  await f.replied(asst, 'OK (first)')
+  const [idle] = f.processes()
+
+  f.account({ id: 'second', quota: 'verify' })
+  const id = await f.start()
+  await until('the verification error', () => /Verification Required/.test(f.row(id)?.turn_error || ''), WAIT)
+  const failed = f.processes().find((pid) => pid !== idle)
+  await until('the failed agy acp process to exit', () => !f.alive(failed), WAIT)
+  assert.ok(f.logs.some((line) => /replacing the process \(agy reported a quota or sign-in error\)/.test(line)))
+  assert.equal(f.alive(idle), true, 'the idle assistant process keeps running')
+})
+
+test('a Verification Required that keeps coming back replaces the process only once per accountRecycleMs', async (t) => {
+  const f = await fixture(t, { tokenFile: false, quota: 'verify' })
+  const id = await f.start()
+  await until('the verification error', () => /Verification Required/.test(f.row(id)?.turn_error || ''), WAIT)
+  const [old] = f.processes()
+  await until('the first replacement', () => !f.alive(old), WAIT)
+
+  for (const text of ['Again', 'And again']) {
+    await f.send(id, text)
+    await until(`the verification error after ${text}`, () => f.calls().filter((call) => call.method === 'session/prompt').length === (text === 'Again' ? 2 : 3), WAIT)
+    await until('the turn to settle', () => f.row(id)?.status !== 'working', WAIT)
+  }
+  assert.equal(f.processes().length, 2, 'the fresh process on the same account stays')
+  assert.equal(f.logs.filter((line) => /replacing the process/.test(line)).length, 1)
+})
+
 test('new start and new turn during sign-in grace window use fresh new-account worker instead of stale old-account worker', async (t) => {
   const f = await fixture(t, {
     initialToken: oauthJson('alpha@example.com', 'refresh-alpha', 'access-1'),
