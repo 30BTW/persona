@@ -655,8 +655,75 @@ func (n *Node) claudeSessionFileExact(envPID, filePID int) (string, bool) {
 	return best, true
 }
 
+// claudeSessionSearchDirsCacheTTL bounds how long the fan-out root list is
+// reused across the many pid lookups in one agent poll. It is deliberately
+// short: this is a lookup fallback (the byPID/proc fast paths handle known
+// pids), config edits invalidate immediately, and a process-scan generation
+// change recomputes at once.
+const claudeSessionSearchDirsCacheTTL = time.Second
+
 // claudeSessionSearchDirs returns the config-root spellings to fan out a
-// sessions/<pid>.json lookup across. It deliberately does NOT call
+// sessions/<pid>.json lookup across, memoized for claudeSessionSearchDirsCacheTTL
+// so a fleet poll resolves the roots once instead of once per pid.
+func (n *Node) claudeSessionSearchDirs() []string {
+	if n.sessionScope != nil {
+		return []string{n.sessionScope.claude}
+	}
+	if dirs := n.cachedClaudeSearchDirs(); dirs != nil {
+		return dirs
+	}
+	dirs := n.claudeSessionSearchDirsUncached()
+	n.storeClaudeSearchDirs(dirs)
+	return dirs
+}
+
+func (n *Node) cachedClaudeSearchDirs() []string {
+	if n == nil || n.cdirs == nil {
+		return nil
+	}
+	d := n.cdirs
+	d.mu.Lock()
+	gen := d.scanGeneration
+	d.mu.Unlock()
+	n.claudeSearchDirsMu.Lock()
+	defer n.claudeSearchDirsMu.Unlock()
+	if n.claudeSearchDirsCache != nil && n.claudeSearchDirsGen == gen &&
+		time.Since(n.claudeSearchDirsAt) < claudeSessionSearchDirsCacheTTL {
+		return slices.Clone(n.claudeSearchDirsCache)
+	}
+	return nil
+}
+
+func (n *Node) storeClaudeSearchDirs(dirs []string) {
+	if n == nil {
+		return
+	}
+	var gen uint64
+	if n.cdirs != nil {
+		n.cdirs.mu.Lock()
+		gen = n.cdirs.scanGeneration
+		n.cdirs.mu.Unlock()
+	}
+	n.claudeSearchDirsMu.Lock()
+	n.claudeSearchDirsCache = slices.Clone(dirs)
+	n.claudeSearchDirsGen = gen
+	n.claudeSearchDirsAt = time.Now()
+	n.claudeSearchDirsMu.Unlock()
+}
+
+// invalidateClaudeSearchDirsCache drops the memo after a hub config edit so a
+// newly blocked/known root is reflected on the next pid lookup.
+func (n *Node) invalidateClaudeSearchDirsCache() {
+	if n == nil {
+		return
+	}
+	n.claudeSearchDirsMu.Lock()
+	n.claudeSearchDirsCache = nil
+	n.claudeSearchDirsMu.Unlock()
+}
+
+// claudeSessionSearchDirsUncached computes the fan-out root list. It
+// deliberately does NOT call
 // existingClaudeDirs/discoverClaudeDirState: that path can force a fresh
 // /proc scan (refreshClaudeDirsForExpiration) on every miss when the snapshot
 // looks stale, which is the per-miss storm #27065 removes. Instead it reads
@@ -668,7 +735,7 @@ func (n *Node) claudeSessionFileExact(envPID, filePID int) (string, bool) {
 // bounded directory probe (same budget/concurrency guard as discovery) so an
 // offline mount or a stuck permission prompt cannot stall every pid miss.
 // The os.Stat in the caller already checks existence and follows symlinks.
-func (n *Node) claudeSessionSearchDirs() []string {
+func (n *Node) claudeSessionSearchDirsUncached() []string {
 	if n.sessionScope != nil {
 		return []string{n.sessionScope.claude}
 	}
@@ -848,6 +915,7 @@ func (n *Node) setBlockedClaudeDirs(patterns []string) {
 	if slices.Equal(before, patterns) {
 		return
 	}
+	n.invalidateClaudeSearchDirsCache()
 	offlineCache.Lock()
 	offlineCache.at = time.Time{}
 	offlineCache.Unlock()
@@ -898,6 +966,7 @@ func (n *Node) setKnownClaudeDirsWithExplicit(dirs []string, explicit *[]string)
 		n.cdirs.explicitKnown = true
 	}
 	n.cdirs.mu.Unlock()
+	n.invalidateClaudeSearchDirsCache()
 }
 
 // refreshClaudeDirs rescans running claudes when the last scan is old; new directories are reported to the hub.

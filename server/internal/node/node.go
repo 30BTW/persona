@@ -232,6 +232,13 @@ type Node struct {
 	senders            senderIndex           // the sending calls in this disk's transcripts (senders.go)
 	projectDirectories projectDirectoryCache // directory entries shared by session discovery and the usage sweep
 	dirProbes          dirProbeIndex         // bounded availability probes for Claude and Antigravity directories
+	// claudeSearchDirsMemo memoizes claudeSessionSearchDirs, the pid-miss fan-out root list, for a short window: an agent
+	// poll resolves it once per pid, so without the memo a fleet burst re-probes every root for every pid (#27051).
+	// Keyed by the process-scan generation and invalidated by hub config edits; the TTL bounds state/FS changes.
+	claudeSearchDirsMu    sync.Mutex
+	claudeSearchDirsAt    time.Time
+	claudeSearchDirsGen   uint64
+	claudeSearchDirsCache []string
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.
 	liveClaudeScans atomic.Int64
 	listPush        listPush // the list pushes sends ask for, one build at a time (notifySessionsSoon)
