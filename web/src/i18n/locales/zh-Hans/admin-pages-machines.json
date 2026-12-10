@@ -17,7 +17,7 @@
   "via_member": "经由成员「{hub}」",
   "via_proxy": "通过代理 {proxy}",
   "last_seen": "最后在线 {time}",
-  "version_mismatch_hint": "这台电脑的 node 版本与 hub 不一致，请前往该电脑更新 node 服务",
+  "version_mismatch_hint": "这台电脑上的 Persona 与 Persona 服务器版本不一致，请前往该电脑更新 Persona",
   "version_mismatch": "版本不一致",
   "legacy_tag": "旧版 Tailcat",
   "member_only": "此电脑仅配置在成员 hub「{member}」上，中心 hub 会经由它进行连接。如需删除，请前往该成员 hub 的管理界面操作。",

@@ -1,5 +1,5 @@
 {
-  "no_metrics_hub": "此 hub 暂无监控数据。请部署新版 hub 和这台电脑上的 node 后再查看。",
+  "no_metrics_hub": "Persona 服务器暂无监控数据。请更新 Persona 服务器和这台电脑上的 Persona 后再查看。",
   "connected": "已连接",
   "not_connected": "尚未连接",
   "not_connected_error": "尚未连接：{error}",
@@ -119,7 +119,7 @@
   "hosted_assistants_settings": "设置 › 高级 › 助手",
   "manager_pending_restart_hint": "程序已随重新部署更新，该助手将在空闲后自动重启并生效。",
   "manager_older_version": "版本落后",
-  "manager_version_lag_hint": "该助手仍在运行低于本机 node 的旧版本，请重启其管理服务以应用更新。",
+  "manager_version_lag_hint": "该助手仍在运行低于这台电脑上 Persona 的旧版本，请重启其管理服务以应用更新。",
   "configuration": "配置",
   "persona_sessions_only": "仅显示 Persona 会话",
   "persona_sessions_machine_hint": "仅对这台电脑生效。打开后，这台电脑的 Agents 和历史只显示 Persona 启动或派生的会话，在桌面应用或终端里自己开的会被隐藏。",

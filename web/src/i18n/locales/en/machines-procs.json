@@ -22,7 +22,7 @@
   "empty_processes": "No processes matched.",
   "unsupported": "Inspection unavailable: {reason}",
   "load_failed": "Couldn't load data: {error}",
-  "node_outdated": "Update the node on this computer to inspect ports and processes.",
+  "node_outdated": "Update Persona on this computer to inspect ports and processes.",
   "col_port": "Port",
   "col_bind": "Bind",
   "col_proto": "Protocol",

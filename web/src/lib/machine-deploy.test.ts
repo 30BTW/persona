@@ -16,8 +16,8 @@ describe("machine deployment", () => {
   it.each(["link", "service"])("requires advertised capability for %s nodes", (kind) => {
     const legacy = machineDeployment(machine({ kind }));
     expect(legacy).toMatchObject({ supported: false, canDeploy: false });
-    expect(legacy.reason).toContain("手动更新 node");
-    expect(legacy.reason).toContain("hub");
+    expect(legacy.reason).toContain("手动更新 Persona");
+    expect(legacy.reason).toContain("Persona 服务器");
     expect(machineDeployment(machine({ kind, can_deploy: true }))).toMatchObject({ supported: true, canDeploy: true });
   });
 
@@ -30,7 +30,7 @@ describe("machine deployment", () => {
 
   it("never offers to redeploy the hub's local node", () => {
     expect(machineDeployment(machine({ kind: "local" }))).toMatchObject({ supported: false, canDeploy: false });
-    expect(machineDeployment(machine({ kind: "local", can_deploy: true })).reason).toContain("本机更新 hub");
+    expect(machineDeployment(machine({ kind: "local", can_deploy: true })).reason).toContain("运行着 Persona 服务器");
   });
 
   it.each(["link", "service"])("waits for %s nodes to reconnect before starting", (kind) => {

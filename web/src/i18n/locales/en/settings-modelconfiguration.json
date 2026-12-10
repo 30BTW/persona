@@ -33,7 +33,7 @@
   "execution_help": "Execution form for {name}",
   "execution_current": "Current: {backend} ({provider})",
   "execution_headless": "Answers through a background process on the selected computer, without a terminal panel. Runs in the assistant's working directory using the launcher's environment and Claude/Codex configuration directory, which the launcher may override. Choose a launcher available on that computer or a Messages provider. Used for the main chat and scheduled tasks.",
-  "execution_engine": "Opens an interactive agent in the target computer's terminal host. Uses that computer's selected host (such as herdr or Orca), terminal environment and launcher configuration directory. The host is a computer setting, not a provider setting. Choose an available launcher or a Messages provider. Used for new agents.",
+  "execution_engine": "Opens an interactive agent in a terminal on the target computer. Uses that computer's selected engine (such as herdr or Orca), terminal environment and launcher configuration directory. The engine is a computer setting, not a provider setting. Choose an available launcher or a Messages provider. Used for new agents.",
   "lark_headless_inheritance": "Inherits Conversation defaults · Runs as a background process",
   "follows_conversation_defaults": "Follows Conversation defaults",
   "follow_conversation_defaults": "Follow Conversation defaults",

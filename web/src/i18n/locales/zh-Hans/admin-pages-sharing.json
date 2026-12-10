@@ -136,7 +136,7 @@
   "inspect_candidate_notice_title": "等待「{owner}」本人确认",
   "inspect_candidate_notice_body": "此委派会话已记录候选人「{owner}」，对方可直接用已登记设备在网页分享框中预览并一键确认；管理员也可以在此核对完整预览后直接完成归属。",
   "claim_err_node_outdated_title": "这台电脑上的 Persona 需要更新",
-  "claim_err_node_outdated_next": "这台电脑上的 Persona 节点版本过旧，尚不支持核验或分享此会话（例如 Antigravity 会话需要更新节点）。请更新这台电脑上的 Persona，待重新连线后点击「重新预览」。",
+  "claim_err_node_outdated_next": "这台电脑上的 Persona 版本过旧，尚不支持核验或分享此会话（例如 Antigravity 会话需要较新的版本）。请更新这台电脑上的 Persona，待重新连线后点击「重新预览」。",
   "claim_err_source_unsupported_title": "这类会话不支持分享",
   "claim_err_source_unsupported_next": "此会话类型不提供受支持的完整脱敏记录，无法在此认领。助手对话请在「分享所有者 › 助手归属」中管理。",
   "claim_err_source_incomplete_title": "会话记录不完整，暂无法认领",

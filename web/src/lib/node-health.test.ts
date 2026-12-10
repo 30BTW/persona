@@ -202,6 +202,6 @@ describe("classifyConnection", () => {
     expect(classifyConnection(off("Permission denied", { kind: "link" }))?.next).toContain("Persona Link");
     expect(classifyConnection(off("connection refused", { kind: "link" }))?.next).toContain("Persona Link");
     expect(classifyConnection(off("version mismatch", { kind: "ssh" }))?.next).toContain("重新部署");
-    expect(classifyConnection(off("version mismatch", { kind: "local" }))?.next).toContain("本地升级");
+    expect(classifyConnection(off("version mismatch", { kind: "local" }))?.next).toContain("本地更新 Persona");
   });
 });

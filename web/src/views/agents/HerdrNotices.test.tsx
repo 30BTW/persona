@@ -139,7 +139,7 @@ it("restarts a known stopped service even while first messages are still pending
   read.mockClear();
   await act(async () => root.render(<Notices watch={watch} />));
   const row = host.querySelector('[data-testid="herdr-notice"]');
-  expect(row?.textContent).toContain("The agent service (herdr) on Laptop has stopped.");
+  expect(row?.textContent).toContain("The agent service on Laptop has stopped.");
   const action = row?.querySelector("button");
   expect(action?.textContent).toBe("Restart");
   await act(async () => action?.click());

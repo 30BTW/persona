@@ -23,7 +23,7 @@
   "customize_machine": "Customize",
   "tz_source_window": "Window",
   "tz_source_machine": "Computer",
-  "tz_source_node": "Reported by node",
+  "tz_source_node": "Reported by the computer",
   "tz_source_settings": "Global setting",
   "tz_source_assistant": "Assistant",
   "tz_source_utc": "UTC",

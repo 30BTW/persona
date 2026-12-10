@@ -85,7 +85,7 @@
   "knowledge_messages_hint": "上から順に評価され、空欄の日数は既定のテキスト保持期間に従います",
   "knowledge_docs_hint": "上から順に評価され、日数を指定した場合のみ自動削除されます",
   "knowledge_pruning_hint": "ルールをオフにしても保存済み内容は削除されず、新規保存のみ停止します。保存後に適用されます。",
-  "agents_engines_hint": "各パソコンの設定を編集する CLI エンジンを選択",
+  "agents_engines_hint": "各コンピューターの設定を編集する CLI エンジンを選択",
   "module_voice_meetings": "音声と会議",
   "module_voice_meetings_hint": "音声入力、会議の文字起こし、リマインダー、録音の保持期間",
   "presets_title": "テーマプリセット",

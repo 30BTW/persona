@@ -137,7 +137,7 @@
   "persona_notifications_title": "通知とリマインダー設定",
   "persona_notifications_hint": "このデバイスで Persona の通知やリマインダーを受け取る方法を設定します。",
   "persona_devices_title": "ペアリング済みデバイス",
-  "persona_devices_hint": "接続済みのスマートフォン、パソコン、ブラウザを管理します。",
+  "persona_devices_hint": "接続済みのスマートフォン、コンピューター、ブラウザを管理します。",
   "persona_recent_title": "最近のアクティビティ",
   "persona_capabilities_title": "対応機能と対象デバイス",
   "persona_capabilities_count_other": "{count} 件の機能",

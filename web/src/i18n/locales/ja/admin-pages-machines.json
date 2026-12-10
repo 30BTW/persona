@@ -17,7 +17,7 @@
   "via_member": "メンバー「{hub}」経由",
   "via_proxy": "プロキシ{proxy}経由",
   "last_seen": "最終オンライン{time}",
-  "version_mismatch_hint": "このコンピューターのnodeはハブとバージョンが異なります。そのコンピューターでnodeサービスを更新してください",
+  "version_mismatch_hint": "このコンピューターの Persona は Persona サーバーとバージョンが異なります。そのコンピューターで Persona を更新してください",
   "version_mismatch": "バージョン不一致",
   "legacy_tag": "従来の Tailcat",
   "member_only": "メンバー「{member}」でのみ設定されており、メインハブはそれを経由してこのコンピューターに接続します。削除はそのハブの管理画面で行ってください。",

@@ -92,7 +92,7 @@ describe("HerdrWatch", () => {
     await w.refresh([m("mac")]);
     await w.start("mac");
     const failure = w.snapshot().failures.get("mac")!;
-    expect(failure.text).toBe("Agent 服务（herdr）刚启动就退出了。");
+    expect(failure.text).toBe("Agent 服务刚启动就退出了。");
     expect(failure.text).not.toContain("req-42");
     expect(failure.detail).toContain("exit status 1");
     expect(failure.detail).toContain("req-42");
@@ -240,15 +240,15 @@ describe("HerdrWatch", () => {
 
 describe("herdrFailureText", () => {
   it("identifies the service in recovery copy and retains raw errors for copying", () => {
-    expect(herdrFailureText("herdr server stopped right after starting: signal: killed")).toBe("Agent 服务（herdr）刚启动就退出了。");
-    expect(herdrFailureText("herdr server stopped right after starting: exited")).toBe("Agent 服务（herdr）刚启动就退出了。");
-    expect(herdrFailureText("herdr is not installed (no herdr command in PATH or the login shell)")).toBe("这台电脑缺少 Agent 服务（herdr）。");
-    expect(herdrFailureText("herdr did not answer on /tmp/h.sock within 20s")).toBe("Agent 服务（herdr）启动后没有响应。");
+    expect(herdrFailureText("herdr server stopped right after starting: signal: killed")).toBe("Agent 服务刚启动就退出了。");
+    expect(herdrFailureText("herdr server stopped right after starting: exited")).toBe("Agent 服务刚启动就退出了。");
+    expect(herdrFailureText("herdr is not installed (no herdr command in PATH or the login shell)")).toBe("这台电脑缺少 Agent 服务。");
+    expect(herdrFailureText("herdr did not answer on /tmp/h.sock within 20s")).toBe("Agent 服务启动后没有响应。");
     expect(herdrFailureText("unknown method herdr.server.start")).toContain("更新");
     expect(herdrFailureText("MacBook: machine is offline")).toBe("这台电脑已离线。");
     expect(herdrFailureText("context deadline exceeded")).toContain("比平时长");
     expect(herdrFailure(new Error("herdr: unexpected error"))).toEqual({
-      text: "无法重启 Agent 服务（herdr）。请重试。", detail: "herdr: unexpected error",
+      text: "无法重启 Agent 服务。请重试。", detail: "herdr: unexpected error",
     });
   });
 });

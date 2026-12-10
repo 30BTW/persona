@@ -1,5 +1,5 @@
 {
-  "no_metrics_hub": "This hub has no monitoring data yet. Deploy the new hub and the node on this computer, then check again.",
+  "no_metrics_hub": "The Persona server has no monitoring data yet. Update the Persona server and Persona on this computer, then check again.",
   "connected": "Connected",
   "not_connected": "Not connected yet",
   "not_connected_error": "Not connected yet: {error}",
@@ -120,7 +120,7 @@
   "hosted_assistants_settings": "Settings › Advanced › Assistants",
   "manager_pending_restart_hint": "Binary updated with Redeploy. This assistant will restart automatically once idle.",
   "manager_older_version": "Older version",
-  "manager_version_lag_hint": "This assistant is still running an older version than this computer's node. Restart its manager service to apply.",
+  "manager_version_lag_hint": "This assistant is still running an older version than Persona on this computer. Restart its manager service to apply.",
   "configuration": "Configuration",
   "persona_sessions_only": "Only show Persona sessions",
   "persona_sessions_machine_hint": "Only applies to this computer. When on, Agents and History on this computer show only sessions started or branched by Persona; sessions you opened yourself in a desktop app or terminal are hidden.",

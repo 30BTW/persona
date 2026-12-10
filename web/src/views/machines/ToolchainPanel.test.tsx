@@ -142,7 +142,7 @@ describe("ToolchainPanel", () => {
     act(() => root.render(<ToolchainPanel machines={machines} />));
     await flush();
 
-    expect(host.textContent).toContain("This computer's node does not support toolchain profiling yet");
+    expect(host.textContent).toContain("Persona on this computer does not support toolchain profiling yet");
 
     act(() => root.unmount());
     root = createRoot(host);
@@ -153,7 +153,7 @@ describe("ToolchainPanel", () => {
     act(() => root.render(<ToolchainPanel machines={machines} />));
     await flush();
 
-    expect(host.textContent).toContain("This computer's node does not support toolchain profiling yet");
+    expect(host.textContent).toContain("Persona on this computer does not support toolchain profiling yet");
   });
 
   it("distinguishes old-hub non-JSON 404 from generic 409 and JSON 404 errors", async () => {

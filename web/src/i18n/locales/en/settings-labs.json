@@ -106,7 +106,7 @@
   "manager_restart_timeout": "Timed out waiting for {name} to reconnect. Check its host or try refreshing later.",
   "manager_restart_action": "Restart assistant",
   "manager_restart_confirm": "Confirm restart",
-  "manager_restart_err_not_supervised": "This external assistant isn't managed by a system service, so it can't restart automatically. Restart it manually on its host.",
+  "manager_restart_err_not_supervised": "This external assistant isn't managed by a system service, so it can't restart automatically. Restart it manually on the computer it runs on.",
   "manager_restart_err_restart_unsupported": "This assistant version doesn't support remote restart yet. Update it or restart it manually.",
   "manager_restart_err_quiesced": "The hub is paused for maintenance or backup. Try restarting again shortly.",
   "manager_restart_err_offline": "This assistant is currently offline and can't be restarted.",

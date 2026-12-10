@@ -379,7 +379,7 @@ describe("Channels", () => {
     await initI18n("zh-Hans");
     await card();
     const zhDegraded = document.querySelector('[data-channel="degraded-gw"]')!;
-    expect(zhDegraded.textContent).toContain("使用缓存配置（插件不可用）");
+    expect(zhDegraded.textContent).toContain("使用缓存配置（扩展不可用）");
     expect(zhDegraded.textContent).toContain("重试同步");
     expect(zhDegraded.textContent).toContain("转为手动托管");
   });

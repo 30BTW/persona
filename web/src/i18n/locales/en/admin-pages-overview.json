@@ -31,7 +31,7 @@
   "endpoints": "Candidate addresses",
   "endpoints_footer": "Addresses the hub found locally or was configured with. After sign-in the app gets them and uses one it can reach. Being listed doesn't mean they're reachable from the internet.",
   "add_first_title": "Add your computers",
-  "add_first_body": "This hub isn't connected to any other computer yet. One hub is all you need: install the node service on your other computers, then add them here. Pick \"Computer connects\" for laptops and \"Hub connects\" for servers and dev workstations.",
+  "add_first_body": "The Persona server isn't connected to any other computer yet. One Persona server is all you need: install Persona on your other computers, then add them here. Pick \"Computer connects\" for laptops and \"Hub connects\" for servers and dev workstations.",
   "add_computer": "Add computer",
   "saved": "Saved",
   "name": "Name",

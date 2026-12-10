@@ -224,7 +224,7 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     expect(laptop.textContent).toContain("12 GiB");
     expect(laptop.textContent).toContain("Window: workday");
     expect(laptop.textContent).toContain("America/Los_Angeles");
-    expect(laptop.textContent).toContain("Reported by node");
+    expect(laptop.textContent).toContain("Reported by the computer");
 
     const hub = host.querySelector('[data-admission-machine="hub-example"]')!;
     expect(hub.textContent).toContain("Example Hub");

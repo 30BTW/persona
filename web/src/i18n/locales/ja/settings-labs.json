@@ -106,7 +106,7 @@
   "manager_restart_timeout": "「{name}」の再接続待ちがタイムアウトしました。ホストの状態を確認するか、後ほど再読み込みしてください。",
   "manager_restart_action": "アシスタントを再起動",
   "manager_restart_confirm": "再起動を実行",
-  "manager_restart_err_not_supervised": "この外部アシスタントはシステムサービスで管理されていないため自動再起動できません。ホスト上で手動再起動してください。",
+  "manager_restart_err_not_supervised": "この外部アシスタントはシステムサービスで管理されていないため自動再起動できません。動いているコンピューターで手動で再起動してください。",
   "manager_restart_err_restart_unsupported": "このバージョンのアシスタントはリモート再起動に未対応です。更新するか手動で再起動してください。",
   "manager_restart_err_quiesced": "メンテナンスまたはバックアップのため一時停止中です。しばらくしてからお試しください。",
   "manager_restart_err_offline": "このアシスタントは現在オフラインのため再起動できません。",

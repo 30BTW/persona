@@ -1,5 +1,5 @@
 {
-  "no_metrics_hub": "このハブにはまだ監視データがありません。新しいバージョンのハブとこのコンピューターのノードをデプロイしてから確認してください。",
+  "no_metrics_hub": "Persona サーバーにはまだ監視データがありません。Persona サーバーとこのコンピューターの Persona を更新してから確認してください。",
   "connected": "接続しました",
   "not_connected": "まだ接続されていません",
   "not_connected_error": "まだ接続されていません：{error}",
@@ -119,7 +119,7 @@
   "hosted_assistants_settings": "設定 › 詳細 › アシスタント",
   "manager_pending_restart_hint": "再デプロイでバイナリが更新されました。アイドル状態になり次第、自動で再起動して反映されます。",
   "manager_older_version": "旧バージョン",
-  "manager_version_lag_hint": "このアシスタントはこのコンピューターの node より古いバージョンで動作しています。適用するにはアシスタントサービスを再起動してください。",
+  "manager_version_lag_hint": "このアシスタントはこのコンピューターの Persona より古いバージョンで動作しています。適用するにはアシスタントサービスを再起動してください。",
   "configuration": "設定",
   "persona_sessions_only": "Persona のセッションのみ表示",
   "persona_sessions_machine_hint": "このコンピューターにのみ適用されます。オンにすると、このコンピューターの Agents と履歴には Persona が開始または分岐したセッションだけが表示され、デスクトップアプリやターミナルで自分で開いたセッションは非表示になります。",

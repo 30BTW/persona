@@ -9,7 +9,7 @@
   "pref_hint": "设置新打开终端默认使用的界面，也可以随时通过终端顶部的开关切换。",
   "cmd_terminal_mode": "终端：单个 ⇄ 完整界面",
   "end_forbidden": "此设备仅支持查看，无法使用完整界面",
-  "end_unsupported": "这台电脑上的 Persona 或 herdr 不支持完整界面",
+  "end_unsupported": "这台电脑上的 Persona 或终端不支持完整界面",
   "end_limit": "同时打开的完整界面太多，请先关闭其他位置的完整界面。",
   "end_offline": "电脑离线",
   "end_closed": "完整界面已断开",

@@ -215,7 +215,7 @@
   "answer_wait_protocol": "此 Codex 版本不支持轮内回答。",
   "answer_wait_elapsed": "已等待 {seconds} 秒。",
   "interrupt_deliver": "打断并送达",
-  "answer_wait_older": "当前连接的节点不支持安全的轮内回答。",
+  "answer_wait_older": "Agent 所在电脑上的 Persona 需要更新，才能安全地在轮内回答。",
   "answer_wait_compacting": "Agent 正在压缩会话。",
   "answer_wait_multiple": "当前有多道问题，无法安全确定原生回答目标。",
   "answer_wait_connection": "与 Codex 的连接暂时无法接收轮内回答。",

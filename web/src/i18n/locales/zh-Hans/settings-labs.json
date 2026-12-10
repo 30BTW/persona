@@ -106,7 +106,7 @@
   "manager_restart_timeout": "等待「{name}」重连超时，请检查所在主机状态或稍后刷新。",
   "manager_restart_action": "重启助手",
   "manager_restart_confirm": "确认重启",
-  "manager_restart_err_not_supervised": "该外部助手未由系统守护进程托管，无法自动重启，请在其所在机器手动重启。",
+  "manager_restart_err_not_supervised": "该外部助手未由系统服务托管，无法自动重启，请在它所在的电脑上手动重启。",
   "manager_restart_err_restart_unsupported": "旧版助手暂不支持远程重启，请升级后重试或手动重启。",
   "manager_restart_err_quiesced": "系统正在维护或备份暂停中，请稍后再试。",
   "manager_restart_err_offline": "当前助手已离线，暂时无法重启。",

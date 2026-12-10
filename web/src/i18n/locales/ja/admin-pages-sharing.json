@@ -136,7 +136,7 @@
   "inspect_candidate_notice_title": "「{owner}」の本人確認待ち",
   "inspect_candidate_notice_body": "この代理セッションは「{owner}」が登録済みデバイスの共有画面からプレビュー後に自分で確定できます。管理者としてここで完全なプレビューを確認し、直接帰属することもできます。",
   "claim_err_node_outdated_title": "このコンピューターの Persona の更新が必要です",
-  "claim_err_node_outdated_next": "このコンピューターの Persona ノードが古いため、このセッションを検証または共有できません（例：Antigravity セッションには新しいノードが必要です）。このコンピューターの Persona を更新し、再接続後に「再プレビュー」を押してください。",
+  "claim_err_node_outdated_next": "このコンピューターの Persona が古いため、このセッションを検証または共有できません（例：Antigravity セッションには新しいバージョンが必要です）。このコンピューターの Persona を更新し、再接続後に「再プレビュー」を押してください。",
   "claim_err_source_unsupported_title": "この種類の会話は共有できません",
   "claim_err_source_unsupported_next": "このセッション種別は共有用の完全な記録に対応していないため、ここでは帰属できません。アシスタント会話は「共有所有者 › アシスタントの帰属」で管理してください。",
   "claim_err_source_incomplete_title": "会話記録が不完全なため帰属できません",

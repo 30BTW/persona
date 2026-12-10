@@ -215,7 +215,7 @@
   "answer_wait_protocol": "この Codex バージョンはターン中の回答に対応していません。",
   "answer_wait_elapsed": "待機時間: {seconds} 秒。",
   "interrupt_deliver": "中断して送信",
-  "answer_wait_older": "接続中のノードは安全なターン内回答に対応していません。",
+  "answer_wait_older": "安全なターン内回答には、エージェントのコンピューターの Persona の更新が必要です。",
   "answer_wait_compacting": "エージェントが会話を圧縮しています。",
   "answer_wait_multiple": "複数の質問が開いているため、安全に回答先を特定できません。",
   "answer_wait_connection": "Codex との接続で、ターン中の回答を現在受け付けられません。",

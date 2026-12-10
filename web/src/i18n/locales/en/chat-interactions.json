@@ -223,7 +223,7 @@
   "answer_wait_protocol": "This Codex version does not support in-turn answers.",
   "answer_wait_elapsed": "Waiting {seconds}s.",
   "interrupt_deliver": "Interrupt and deliver",
-  "answer_wait_older": "This connected node does not support safe in-turn answers.",
+  "answer_wait_older": "Persona on the Agent's computer needs an update for safe in-turn answers.",
   "answer_wait_compacting": "The Agent is compacting its conversation.",
   "answer_wait_multiple": "Several questions are open; the native target cannot be identified safely.",
   "answer_wait_connection": "The Codex connection is not ready to accept an in-turn answer.",

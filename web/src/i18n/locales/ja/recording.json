@@ -357,7 +357,7 @@
   "meet_kept_sending": "「{name}」の未送信の音声を hub に送っています",
   "meet_kept_waiting": "「{name}」の音声の一部がまだ hub に届いていません。つながったら自動で送ります。",
   "meet_kept_sent": "「{name}」の音声を送り終えました。hub で議事録を作成しています。",
-  "meet_kept_too_late": "hub は「{name}」の整理を終えていたため、このパソコンに残っていた {duration} は追加できませんでした。",
+  "meet_kept_too_late": "hub は「{name}」の整理を終えていたため、このコンピューターに残っていた {duration} は追加できませんでした。",
   "meet_kept_dismiss": "閉じる",
   "meet_transcription_problem": "文字起こしが遅れています",
   "meet_transcription_stopped": "文字起こしが止まりました",

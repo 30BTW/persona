@@ -18,7 +18,7 @@
   "via_member": "Via member \"{hub}\"",
   "via_proxy": "Via proxy {proxy}",
   "last_seen": "Last online {time}",
-  "version_mismatch_hint": "This computer's node doesn't match the hub's version. Update the node service on that computer",
+  "version_mismatch_hint": "Persona on this computer doesn't match the Persona server's version. Update Persona on that computer",
   "version_mismatch": "Version mismatch",
   "legacy_tag": "Legacy Tailcat",
   "member_only": "Configured only on member \"{member}\"; the primary hub reaches this computer through it. Delete it from that hub's admin page.",

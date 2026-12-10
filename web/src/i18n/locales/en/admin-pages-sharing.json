@@ -137,7 +137,7 @@
   "inspect_candidate_notice_title": "Pending confirmation by {owner}",
   "inspect_candidate_notice_body": "This delegated session is already eligible for {owner} to confirm from their enrolled device in the Share dialog. As an administrator, you can still inspect the preview and attribute it directly here.",
   "claim_err_node_outdated_title": "Persona on this computer needs an update",
-  "claim_err_node_outdated_next": "This computer's Persona node is too old to inspect or share this session (for example, Antigravity sessions require a newer node). Update Persona on this computer, wait for it to reconnect, then select Re-inspect.",
+  "claim_err_node_outdated_next": "Persona on this computer is too old to inspect or share this session (for example, Antigravity sessions need a newer version). Update Persona on this computer, wait for it to reconnect, then select Re-inspect.",
   "claim_err_source_unsupported_title": "This kind of conversation can't be shared",
   "claim_err_source_unsupported_next": "This session type does not provide a supported complete transcript for sharing. Assistant conversations are managed under Sharing owners › Assistants instead of claimed here.",
   "claim_err_source_incomplete_title": "Conversation transcript is incomplete",
