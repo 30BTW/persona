@@ -217,7 +217,7 @@ nonisolated final class VoiceInputProbe: @unchecked Sendable {
     static let callSessionOptions: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
 
     func start(_ format: VoiceAudioFormat, uplink: VoiceUplink, events: @escaping @MainActor (VoiceAudioEvent) -> Void) throws {
-        stop()
+        stop(waiting: true)
         self.format = format
         self.uplink = uplink
         self.events = events
@@ -448,7 +448,15 @@ nonisolated final class VoiceInputProbe: @unchecked Sendable {
         Self.log.notice("voice: audio back after the interruption (\(Self.describe(broker), privacy: .public))")
     }
 
-    func stop() {
+    /// The call ended (or the voice chat did): its audio graph goes down off the main actor and the session is handed back
+    /// once it is down (`VoiceAudioTeardown`). Hanging up used to wait here, on the main thread, for
+    /// `AVAudioPlayerNode.stop()`, which waits on the engine's own timer queue.
+    func stop() { stop(waiting: false) }
+
+    /// `waiting`: take the graph down before returning, for a start about to build a new one on the same session (`start`
+    /// runs it, so a new engine never comes up while the old one still runs). Either way it goes down on the teardown
+    /// queue, in order behind any earlier teardown.
+    private func stop(waiting: Bool) {
         probeLater = false
         interruptedNow = false
         rewireOnResume = false
@@ -456,9 +464,7 @@ nonisolated final class VoiceInputProbe: @unchecked Sendable {
         observers = []
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
         engineObserver = nil
-        input?.removeTap(onBus: 0)
-        engine?.stop()
-        player?.stop()
+        let graph = VoiceAudioTeardown.Graph(engine: engine, player: player, input: input)
         engine = nil
         input = nil
         player = nil
@@ -476,18 +482,36 @@ nonisolated final class VoiceInputProbe: @unchecked Sendable {
         playout = VoicePlayout(rate: format.outputRate)
         audioLease?.release()
         audioLease = nil
-        if activated {
-            activated = false
-            let broker = AudioSessionBroker.shared
-            if preferredInput { try? broker.setPreferredInput(nil) }
-            if overrodeOutput { try? broker.overrideOutputAudioPort(.none) }
-            try? broker.setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        // The session is handed back only once the graph is down: deactivating it under running I/O fails and leaves it
+        // active. Not if a voice took it again meanwhile (this one started again, or another took the voice lease).
+        let handBack = activated ? VoiceAudioTeardown.HandBack(preferredInput: preferredInput, overrodeOutput: overrodeOutput) : nil
+        activated = false
         preferredInput = false
         overrodeOutput = false
         events = nil
         uplink = nil
+        let taken: @MainActor @Sendable () -> Bool = { [weak self] in
+            self?.activated == true || AudioSessionBroker.shared.activeLeases.contains { $0.kind == .voiceConversation }
+        }
+        if waiting {
+            VoiceAudioTeardown.queue.sync { graph.takeDown() }
+            handBack?.run(unless: taken)
+        } else {
+            VoiceAudioTeardown.queue.async {
+                graph.takeDown()
+                guard let handBack else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { handBack.run(unless: taken) } }
+            }
+        }
     }
+
+    #if DEBUG
+    /// Tests: a graph for `stop` to take down, with no session, engine wiring or microphone.
+    func adoptForTesting(engine: AVAudioEngine, player: AVAudioPlayerNode) {
+        self.engine = engine
+        self.player = player
+    }
+    #endif
 
     // MARK: Engine
 
@@ -912,5 +936,44 @@ nonisolated extension AVAudioPlayerNode {
               let time = playerTime(forNodeTime: node), time.isSampleTimeValid, time.sampleRate > 0
         else { return nil }
         return max(0, Double(time.sampleTime) / time.sampleRate)
+    }
+}
+
+/// Where a voice's audio graph goes down when the call ends (`PhoneVoiceAudio.stop`): `AVAudioPlayerNode.stop()` waits on
+/// the engine's own timer queue (`AVAEDispatchQueueTimer::CancelTimer`), and on the main actor that wait held the main
+/// thread at every hang-up, a priority inversion Xcode's Thread Performance Checker reports (#28858). One serial queue,
+/// so graphs go down in the order their calls ended and a new graph (`stop(waiting:)`) comes up only after them. At the
+/// engine timer queue's own default QoS, so the wait is not an inversion there either.
+nonisolated enum VoiceAudioTeardown {
+    static let queue = DispatchQueue(label: "persona.voice.teardown", qos: .default)
+
+    /// What `stop` took from the voice. Nothing else holds them once they are here, so this queue is their only user.
+    struct Graph: @unchecked Sendable {
+        let engine: AVAudioEngine?
+        let player: AVAudioPlayerNode?
+        let input: AVAudioInputNode?
+
+        func takeDown() {
+            input?.removeTap(onBus: 0)
+            engine?.stop()
+            player?.stop()
+        }
+    }
+
+    /// The session the voice activated, handed back once its graph is down: the microphone and the loudspeaker it chose
+    /// taken back, then deactivated so other audio comes back.
+    struct HandBack: Sendable {
+        let preferredInput: Bool
+        let overrodeOutput: Bool
+
+        /// `taken`: a voice holds the session again (started again, or another call took the voice lease), which then
+        /// keeps it.
+        @MainActor func run(unless taken: () -> Bool) {
+            guard !taken() else { return }
+            let broker = AudioSessionBroker.shared
+            if preferredInput { try? broker.setPreferredInput(nil) }
+            if overrodeOutput { try? broker.overrideOutputAudioPort(.none) }
+            try? broker.setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 }

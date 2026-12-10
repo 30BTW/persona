@@ -64,6 +64,13 @@ out of backups).
     seconds, thermal state and battery at start and end.
   - `app`, `page`, `thermal`, `power`, `battery`, `path`, `socket`, `request_error` (the first of each failing route and
     status in a minute).
+  - `hang` and `hang_end` (#28858): the main thread did not answer for a second or more (`DevHangRecorder`). Each `hang`
+    line is one sample of the main thread while it hangs (up to 8, every half second): `blocked_ms` so far, `sample`, the
+    screen (`page`) and `frames`, innermost first, each the binary's name, UUID and offset and the system's symbol where
+    it gives one (the app's own are stripped from a Release build: the binary, UUID and offset symbolicate them with the
+    build's dSYM). `hang_end` gives the whole hang's length. A watchdog kill's MetricKit report has one moment of the
+    main thread; several samples show what a loop goes through. Written at once, not batched: the system may kill the
+    app before the hang ends. Every build, while the switch is on; off, its thread does not exist.
 - **Errors** (`errors.jsonl`): the app's error reports (`ErrorReports`, uncaught exceptions with call stacks), kept here
   too while the switch is on; whether they also go to the hub's `error_reports` is unchanged.
 - **MetricKit** (`metrickit/`): daily `MXMetricPayload`s and `MXDiagnosticPayload`s (crashes, hangs, CPU and disk-write
@@ -77,8 +84,9 @@ Screens are named by the code: the tab (`assistant`, `agents`, `inbox`, `setting
 with `.devScreen(…)` (`chat`, `assistant-chat`, `screen`, `knowledge`).
 
 **Cost while on**: no timer in the background; in front one wakeup a minute rolls the summary. Counters live in memory
-behind a lock and lines are appended in batches on a utility queue (crash reports are written at once). While off, the
-hooks (`DevProbe`, `HubRedirects.finished`) are nil checks.
+behind a lock and lines are appended in batches on a utility queue (crash reports and hangs are written at once). The
+hang recorder's thread asks the main run loop for an answer every half second while the switch is on. While off, the
+hooks (`DevProbe`, `HubRedirects.finished`) are nil checks and the hang recorder has no thread.
 
 ## Connection tally (iOS)
 
