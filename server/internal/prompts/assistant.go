@@ -40,17 +40,6 @@ func RenderAssistantSelectedSkills(skills []AssistantSelectedSkill) string {
 	return render("assistant/selected_skills", skills)
 }
 
-type AssistantPinnedSkill struct{ Name, Summary string }
-
-// RenderPinnedSharedSkills renders one bounded section from sanitized metadata. The caller measures these exact
-// bytes and skips the section when there are no summaries to include.
-func RenderPinnedSharedSkills(language string, skills []AssistantPinnedSkill) string {
-	return render("assistant/pinned_shared_skills", struct {
-		Language string
-		Skills   []AssistantPinnedSkill
-	}{language, skills})
-}
-
 // AssistantMachine is one computer in the assistant's CLAUDE.md, as seen from where the assistant runs.
 type AssistantMachine struct {
 	Name, ID string

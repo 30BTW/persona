@@ -2,6 +2,7 @@ package node
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -49,6 +50,15 @@ func (n *Node) cliCapabilityEngine(launcher string) assistantwire.CLIEngine {
 	probeCache.Lock()
 	defer probeCache.Unlock()
 	return assistantwire.EngineForCLIName(probeCache.got[launcher].Agent)
+}
+
+// The assistant.cli_capabilities node RPC: one launcher's CLI inventory for the Skills & Tools settings. Not bound to a
+// session, so it is answered from the method table (node_methods.go), not a case in Node.handleMethod.
+func init() { nodeRPC(assistantwire.DeviceCLICapabilities, (*Node).cliCapabilitiesRPC) }
+
+// cliCapabilitiesRPC answers the assistant.cli_capabilities node RPC with cliCapabilities.
+func (n *Node) cliCapabilitiesRPC(_ context.Context, in assistantwire.CLICapabilitiesRequest) (assistantwire.CLICapabilities, error) {
+	return n.cliCapabilities(in), nil
 }
 
 func (n *Node) cliCapabilities(in assistantwire.CLICapabilitiesRequest) assistantwire.CLICapabilities {
