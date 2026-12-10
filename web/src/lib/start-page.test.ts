@@ -2,8 +2,11 @@
 // Where the app opens (#9071, lib/start-page.ts): the main chat by default; the start page the user chose at an opening
 // of the root address only; the hub's choice read at the hello and followed on its pushes; a choice kept here handed
 // to a hub that has none; a hub without the route leaving the choice in this browser.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OverviewEntry } from "./overview-cards";
+import type { SidebarPrefs } from "./sidebar-pages";
 
 // start-page listens to two event types. The mock below keeps that boundary without rebuilding store's entire module
 // graph on every simulated reload; the rest of start-page, sidebar-pages and overview-cards stays real.
@@ -1192,4 +1195,32 @@ describe("Overview's own sections (#10905)", () => {
     expect(hub).toMatchObject({ overview: [{ extension: "example-quota", id: "left", span: "full" }] });
     expect(puts$()).toHaveLength(1);
   });
+});
+
+it("an older reconnect writes navigation leaves and leaves explicit empty phone pins alone", async () => {
+  type Navigation = { pages: SidebarPrefs; overview: OverviewEntry[]; tabs: string[]; start: string };
+  const { input } = (JSON.parse(
+    readFileSync(join(__dirname, "../../../spec/fixtures/ui-placements/activation.json"), "utf8"),
+  ) as { cases: { input: { retired_navigation: Navigation; legacy_write: Pick<Navigation, "pages" | "overview"> } }[] }).cases[0];
+  hub = input.retired_navigation;
+  const page = await load();
+  await page.hello();
+
+  const fetchNavigation = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ error: "offline" }, { status: 503 }));
+  const [{ restoreSidebarPrefs }, { saveOverview }] = await Promise.all([import("./sidebar-pages"), import("./overview-cards")]);
+  restoreSidebarPrefs(input.legacy_write.pages);
+  saveOverview(input.legacy_write.overview);
+  await flush();
+
+  vi.mocked(fetch).mockImplementation(fetchNavigation);
+  await page.hello();
+  expect(puts).toEqual(expect.arrayContaining([
+    { pages: input.legacy_write.pages },
+    { overview: input.legacy_write.overview },
+  ]));
+  for (const [url, init] of vi.mocked(fetch).mock.calls) {
+    if (init?.method === "PUT") expect(new URL(String(url), location.href).pathname).toBe("/api/v1/navigation");
+  }
+  expect(hub).toMatchObject({ tabs: [], start: input.retired_navigation.start });
 });

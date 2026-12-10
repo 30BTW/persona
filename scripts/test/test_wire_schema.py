@@ -365,6 +365,16 @@ def voice_lint_values():
         yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
 
 
+def ui_placements():
+    for c in cases("ui-placements/wire.json"):
+        for side, members in (
+            ("input", {"layout": "UIPlacementLayout", "recommendation": "UIPlacementRecommendation", "patch": "UIPlacementPatch"}),
+            ("expected", {"receipt": "UIPlacementReceipt", "invalidation": "UIPlacementInvalidation", "rejection": "UIPlacementRejection"}),
+        ):
+            for key, definition in members.items():
+                yield definition, f"{c['name']}.{side}.{key}", c[side][key]
+
+
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "capabilities-catalog.schema.json": capabilities_catalogs,
            "card-actions.schema.json": card_actions,
@@ -388,6 +398,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "todo-board.schema.json": todo_boards,
            "todo-external-run.schema.json": todo_external_runs,
            "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits,
+           "ui-placements.schema.json": ui_placements,
            "voice-lint.schema.json": voice_lint_values,
            "weekly-review.schema.json": weekly_reviews}
 
