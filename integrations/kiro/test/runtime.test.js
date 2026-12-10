@@ -1017,14 +1017,83 @@ test('a model chosen in the chat survives idle worker recycling', async (t) => {
   await until('model reapplied on the new worker', async () => (await read()).at(-1)?.text === 'calls: 1')
 })
 
-test('images remain unsupported for Kiro sessions', async (t) => {
+test('discovered and newly started session rows name the Kiro launcher', async (t) => {
+  const { node, cwd, storage, call } = await setup(t)
+  const discovered = await seedSession(storage, cwd)
+  await call('sessions.history', { since: new Date(0).toISOString() })
+  const { session } = await call('session.start', { cwd })
+  const ids = [discovered.session_id, session.session_id]
+  await until('both session rows pushed', () =>
+    ids.every((id) => (node.last('runtime.sessions')?.sessions ?? []).some((row) => row.session_id === id)))
+  const rows = node.last('runtime.sessions').sessions
+  for (const id of ids) assert.equal(rows.find((row) => row.session_id === id)?.launcher, 'kiro')
+})
+
+test('text and one PNG image are delivered, listed, and served by session.image', async (t) => {
   const { cwd, call } = await setup(t)
   const { session } = await call('session.start', { cwd })
-  await assert.rejects(
-    call('session.send', {
-      session_id: session.session_id, text: 'image',
-      images: [{ type: 'image', mime_type: 'image/png', data: 'AA==' }],
-    }),
-    { code: 'unsupported' },
-  )
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await call('session.send', {
+    session_id, text: 'look at this',
+    images: [{ type: 'image', media_type: 'image/png', data: 'AA==' }],
+  })
+  await until('image reply', async () => (await read()).some((item) => item.text === 'images: 1 image/png'))
+  const items = await read()
+  const image = items.find((item) => item.role === 'user' && item.kind === 'image')
+  const text = items.find((item) => item.role === 'user' && item.kind === 'text')
+  assert.ok(image, 'the user image item must be listed')
+  assert.equal(text?.text, 'look at this')
+  assert.deepEqual(await call('session.image', { session_id, item_id: image.id }), { mime: 'image/png', data: 'AA==' })
+})
+
+test('an image-only message is accepted', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await call('session.send', { session_id, text: '', images: [{ data: 'AA==', mime: 'image/jpeg' }] })
+  await until('image-only reply', async () => (await read()).some((item) => item.text === 'images: 1 image/jpeg'))
+  const items = await read()
+  assert.equal(items.filter((item) => item.role === 'user' && item.kind === 'image').length, 1)
+  assert.equal(items.filter((item) => item.role === 'user' && item.kind === 'text').length, 0)
+})
+
+test('a message with neither text nor images is rejected', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  await assert.rejects(call('session.send', { session_id: session.session_id, text: '' }), { code: 'invalid_params' })
+})
+
+test('a repeated image message with the same client ID is delivered once', async (t) => {
+  const { cwd, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  const params = {
+    session_id: session.session_id, text: 'same picture', client_msg_id: 'image-once',
+    images: [{ data: 'AA==', media_type: 'image/png' }],
+  }
+  const read = async () => (await call('session.items', { session_id: params.session_id })).items
+  await Promise.all([call('session.send', params), call('session.send', params)])
+  await until('image reply', async () => (await read()).some((item) => item.text === 'images: 1 image/png'))
+  const items = await read()
+  assert.equal(items.filter((item) => item.role === 'user' && item.kind === 'image').length, 1)
+  assert.equal(items.filter((item) => item.role === 'user' && item.kind === 'text').length, 1)
+})
+
+test('a companion restart reloads the image item from the Kiro transcript', async (t) => {
+  const { cwd, restart, call } = await setup(t)
+  const { session } = await call('session.start', { cwd })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await call('session.send', {
+    session_id, text: 'remember this',
+    images: [{ data: 'AA==', media_type: 'image/png' }],
+  })
+  await until('image reply', async () => (await read()).some((item) => item.text === 'images: 1 image/png'))
+  await restart()
+  const items = await read()
+  const image = items.find((item) => item.role === 'user' && item.kind === 'image')
+  assert.ok(image, 'the replayed transcript must keep the image item')
+  assert.deepEqual(image.image, { mime: 'image/png', data: 'AA==' })
+  assert.equal(items.find((item) => item.role === 'user' && item.kind === 'text')?.text, 'remember this')
 })
