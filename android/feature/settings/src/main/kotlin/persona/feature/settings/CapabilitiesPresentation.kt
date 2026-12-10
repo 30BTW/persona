@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import persona.core.contracts.api.CapabilityScopeUnverifiedException
 import persona.core.contracts.api.HubCodedFailure
+import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.CapabilityAvailability
 import persona.core.contracts.generated.CapabilityAvailabilityReason
 import persona.core.contracts.generated.CapabilityKind
@@ -323,7 +324,7 @@ internal fun capabilityErrorMessage(res: Resources, error: Throwable, detail: Bo
 }
 
 internal fun managerRestartErrorMessage(res: Resources, error: Throwable): String {
-    val coded = error as? HubCodedFailure
+    val coded = hubCodedFailure(error)
     return when {
         coded?.code == "not_supervised" -> res.getString(R.string.settings_cap_restart_err_not_supervised)
         coded?.code == "restart_unsupported" -> res.getString(R.string.settings_cap_restart_err_unsupported)

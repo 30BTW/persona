@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -605,6 +606,99 @@ class CapabilitiesCatalogFeatureTest {
         ).toEffective()
         assertFalse(uncompiledLifecycle.compiled)
         assertFalse(uncompiledLifecycle.restartRequired)
+    }
+
+    @Test
+    fun restartReturningOkFalseMapsToLocalizedUnsupportedMessage() {
+        val roster = ManagerRoster(
+            managers = listOf(
+                HubManager("work", "Work Assistant", online = true, since = "2026-12-10T20:00:00Z", capabilitiesCatalogV1 = true),
+            ),
+            defaultId = "work",
+        )
+        val detailApi = FakeCapabilitiesApi(
+            onCatalog = { _, _ -> sampleCatalog("work") },
+            onDetail = { _, _, _, _ ->
+                CapabilityDetail(
+                    item = CapabilityCatalogItem(
+                        ref = CapabilityRef(CapabilityManagerID("work"), CapabilityKind.BuiltinModule, CapabilityResourceID("execution-pools")),
+                        name = "Execution pools",
+                        origin = CapabilityOrigin.BuiltinModule,
+                        categories = listOf(IntegrationCategoryID("models_engines")),
+                        tier = CapabilityTier.Advanced,
+                        availability = CapabilityAvailability(CapabilityState.ModuleOff),
+                        moduleLifecycle = CapabilityModuleLifecycle(
+                            CapabilityModuleID("execution-pools"),
+                            enabled = true,
+                            loaded = false,
+                            compiled = true,
+                            restartRequired = true,
+                            hotReload = false,
+                        ),
+                    ),
+                    sections = emptyList(),
+                )
+            },
+        )
+        val rejectingManagersApi = FakeManagersApi(roster) { id ->
+            ManagerRestartResult(ok = false, manager = id)
+        }
+
+        // State-level verification across en / zh-CN / ja locales.
+        val model = CapabilityDetailModel(
+            detailApi,
+            modulesApi = null,
+            managersApi = rejectingManagersApi,
+            managerId = "work",
+            kind = "builtin_module",
+            id = "execution-pools",
+            restartPollDelayMs = 0L,
+            restartMaxPolls = 1,
+        )
+        runBlocking {
+            model.load("en")
+            model.restartManager("en")
+        }
+        assertEquals(ModuleRestartPhase.Idle, model.state.value.restartPhase)
+        val error = model.state.value.restartError
+        assertNotNull(error)
+        val coded = error as? HubCodedFailure
+        assertNotNull("Expected ok=false to produce a HubCodedFailure, got $error", coded)
+        assertEquals("restart_unsupported", coded!!.code)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (lang in listOf("en", "zh-CN", "ja")) {
+            val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(lang)) }
+            val res = context.createConfigurationContext(config).resources
+            val expected = res.getString(R.string.settings_cap_restart_err_unsupported)
+            val actual = managerRestartErrorMessage(res, error)
+            assertEquals("Expected localized unsupported message for $lang", expected, actual)
+            assertNotEquals("restart_unsupported", actual)
+        }
+
+        // UI-level verification: tapping Restart renders localized copy, not the raw token.
+        val expectedEn = context.resources.getString(R.string.settings_cap_restart_err_unsupported)
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides roster) {
+                PersonaTheme(reduceMotion = true) {
+                    CapabilityDetailPage(
+                        capabilitiesApi = detailApi,
+                        modulesApi = null,
+                        managersApi = rejectingManagersApi,
+                        managerId = "work",
+                        kind = "builtin_module",
+                        id = "execution-pools",
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Restart assistant").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Restart assistant").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Confirm restart").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Confirm restart").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(expectedEn).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithText("restart_unsupported").fetchSemanticsNodes().size)
     }
 
     @Test

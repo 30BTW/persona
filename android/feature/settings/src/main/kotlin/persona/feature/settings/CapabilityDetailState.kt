@@ -14,6 +14,15 @@ import persona.core.contracts.generated.CapabilityDetail
 import persona.core.contracts.generated.CapabilityModuleLifecycle
 import persona.core.contracts.generated.TaskManagerID
 
+/**
+ * Top-level coded failure emitted when `POST /api/v1/managers/{id}/restart` returns `ok = false`.
+ * Kept top-level (not nested) so release shrinking retains its simple name without extra ProGuard rules.
+ */
+internal class ManagerRestartRejectedException(
+    override val code: String = "restart_unsupported",
+    override val status: Int? = null,
+) : Exception(code), HubCodedFailure
+
 internal enum class ModuleRestartPhase {
     Idle,
     Requesting,
@@ -205,7 +214,7 @@ internal class CapabilityDetailModel(
                 mutable.update {
                     it.copy(
                         restartPhase = ModuleRestartPhase.Idle,
-                        restartError = UnsupportedOperationException("restart_unsupported"),
+                        restartError = ManagerRestartRejectedException(),
                     )
                 }
                 return
