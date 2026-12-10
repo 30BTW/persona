@@ -134791,6 +134791,28 @@
       },
       "extractionState": "manual"
     },
+    "Native Terminal Rendering [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Terminal Rendering"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生终端渲染"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネイティブ端末描画"
+          }
+        }
+      }
+    },
     "No open task matches [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -134810,6 +134832,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有匹配的进行中任务"
+          }
+        }
+      }
+    },
+    "Off by default. Try a new way to draw live terminals that updates only the rows that change when possible. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Try a new way to draw live terminals that updates only the rows that change when possible."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。试用新的实时终端渲染方式，尽可能只更新发生变化的行。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初期設定ではオフです。可能な場合に変更された行だけを更新する、新しいライブ端末の描画方法を試せます。"
           }
         }
       }
@@ -135299,6 +135343,28 @@
         }
       }
     },
+    "Starts when the live terminal receives its next complete screen, or when you reopen it. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts when the live terminal receives its next complete screen, or when you reopen it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时终端下次收到完整画面时，或重新打开终端后生效。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブ端末が次の画面全体を受信したとき、または端末を開き直したときに有効になります。"
+          }
+        }
+      }
+    },
     "Stays with no expiry date. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135414,6 +135480,28 @@
         }
       }
     },
+    "This device only. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device only."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅此设备。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスのみ。"
+          }
+        }
+      }
+    },
     "This makes a new version, v%lld, from v%lld. The public link stays the same. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135525,6 +135613,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "标题"
+          }
+        }
+      }
+    },
+    "Turn this off anytime to switch back to the previous renderer. [Settings Labs]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this off anytime to switch back to the previous renderer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可随时关闭，切回原来的渲染方式。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いつでもオフにして、従来の描画方法に戻せます。"
           }
         }
       }

@@ -62,6 +62,9 @@ struct TerminalPanel: View {
     /// The first-use tips are about touch (double-tap to paste, two-finger swipe, the keyboard button).
     private static let touchTips = true
     @AppStorage(TerminalPrefs.size) private var sizeMode = "phone"
+    #if os(iOS)
+    @StoredValue(TerminalPrefs.nativeVT) private var nativeVT = false
+    #endif
     /// A grid change waiting to go out (the keyboard animates, a pinch goes on: the last size is what counts).
     @State private var gridTask: Task<Void, Never>?
     /// The keyboard is up on the terminal (typing straight in).
@@ -156,6 +159,11 @@ struct TerminalPanel: View {
             if let note { model.toast = Toast(note, style: .info) }
         }
         .onChange(of: sizeMode) { _, mode in feed.setWantsControl(mode == "phone", model) }
+        #if os(iOS)
+        .onChange(of: nativeVT) { _, enabled in
+            feed.setWantsNativeVT(TerminalPrefs.nativeVTRequested(stored: enabled), model)
+        }
+        #endif
         .photosPicker(isPresented: $pickingPhotos, selection: $photoPicks, maxSelectionCount: 10,
                       matching: .any(of: [.images, .videos]), photoLibrary: .shared())
         .onChange(of: photoPicks) { _, items in
@@ -182,6 +190,9 @@ struct TerminalPanel: View {
         .task(id: key) {
             if feed.key != key { feed = TerminalFeed(key: key) }
             feed.wantsControl = sizeMode == "phone"
+            #if os(iOS)
+            feed.wantsNativeVT = TerminalPrefs.nativeVTRequested(stored: nativeVT)
+            #endif
             #if DEBUG
             // `-terminalPages N`: load N pages of history once the screen is there (what scrolling up does).
             let pages = UserDefaults.standard.integer(forKey: "terminalPages")

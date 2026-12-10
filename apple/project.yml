@@ -776,6 +776,15 @@ targets:
       - package: PersonaCore
         product: PersonaCoreTestSupport
       - package: PersonaTerminalVT
+    postBuildScripts:
+      - name: Copy shared terminal fixtures
+        basedOnDependencyAnalysis: false
+        inputFiles: ["$(SRCROOT)/../spec/fixtures/terminal"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/terminal"]
+        script: |
+          set -eu
+          mkdir -p "$SCRIPT_OUTPUT_FILE_0"
+          /usr/bin/rsync -r --delete --include='*.json' --exclude='*' "$SCRIPT_INPUT_FILE_0/" "$SCRIPT_OUTPUT_FILE_0/"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).tests

@@ -341,6 +341,9 @@ struct LabsSettingsView: View {
                 TasksKernelLabSection()
                 #endif
             }
+            #if os(iOS)
+            DeviceLabsSection()
+            #endif
         }
         .accessibilityIdentifier("settings-labs-list")
         .themedGroupedPage()
@@ -380,10 +383,49 @@ struct LabsSettingsView: View {
                 .accessibilityIdentifier(experiment.accessibilityID + ".unsupported")
         }
 
+        LabsSettingNotes(scope: experiment.scopeText, activation: experiment.activationText, rollback: experiment.rollbackText)
+    }
+}
+
+#if os(iOS)
+struct DeviceLabsSection: View {
+    @StoredValue var terminalNativeVT: Bool
+
+    init(defaults: UserDefaults = .standard) {
+        _terminalNativeVT = StoredValue(wrappedValue: false, TerminalPrefs.nativeVT, store: defaults)
+    }
+
+    var body: some View {
+        Section {
+            SettingsSwitchRow(
+                title: String(localized: "Native Terminal Rendering [Settings Labs]"),
+                detail: String(localized: "Off by default. Try a new way to draw live terminals that updates only the rows that change when possible. [Settings Labs]"),
+                symbol: Theme.Icon.terminal,
+                accessibilityID: "settings.labs.terminalNativeVT",
+                isOn: $terminalNativeVT
+            )
+            LabsSettingNotes(
+                scope: String(localized: "This device only. [Settings Labs]"),
+                activation: String(localized: "Starts when the live terminal receives its next complete screen, or when you reopen it. [Settings Labs]"),
+                rollback: String(localized: "Turn this off anytime to switch back to the previous renderer. [Settings Labs]")
+            )
+        } header: {
+            SettingsHeading(String(localized: "This Device [Settings Scope]"))
+        }
+    }
+}
+#endif
+
+private struct LabsSettingNotes: View {
+    let scope: String
+    let activation: String
+    let rollback: String
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            detailLine(label: String(localized: "Applies to [Settings Labs]"), value: experiment.scopeText)
-            detailLine(label: String(localized: "Takes effect [Settings Labs]"), value: experiment.activationText)
-            detailLine(label: String(localized: "Going back [Settings Labs]"), value: experiment.rollbackText)
+            detailLine(label: String(localized: "Applies to [Settings Labs]"), value: scope)
+            detailLine(label: String(localized: "Takes effect [Settings Labs]"), value: activation)
+            detailLine(label: String(localized: "Going back [Settings Labs]"), value: rollback)
         }
         .padding(.vertical, Theme.Space.xxs)
     }
