@@ -34,7 +34,14 @@ func TestRuntimeEndpointNameValidation(t *testing.T) {
 }
 
 func TestRuntimeEndpointPublishAndCleanup(t *testing.T) {
-	dir := t.TempDir()
+	for _, kind := range []string{"directory", "symlink", "junction"} {
+		t.Run(kind, func(t *testing.T) {
+			testRuntimeEndpointPublishAndCleanup(t, runtimeEndpointStateDir(t, kind))
+		})
+	}
+}
+
+func testRuntimeEndpointPublishAndCleanup(t *testing.T, dir string) {
 	path := filepath.Join(dir, "runtime.pipe")
 	first := runtimePipePrefix + "0123456789abcdef"
 	next := runtimePipePrefix + "fedcba9876543210"
@@ -45,6 +52,9 @@ func TestRuntimeEndpointPublishAndCleanup(t *testing.T) {
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != name {
 			t.Fatalf("endpoint = %q, %v", data, err)
+		}
+		if err := VerifyPrivateDirDACL(openWorkspaceDirectory(dir)); err != nil {
+			t.Fatal(err)
 		}
 		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
@@ -89,8 +99,16 @@ func TestRuntimeEndpointPublishAndCleanup(t *testing.T) {
 }
 
 func TestRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t *testing.T) {
-	dir := t.TempDir()
+	for _, kind := range []string{"directory", "symlink", "junction"} {
+		t.Run(kind, func(t *testing.T) {
+			testRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t, runtimeEndpointStateDir(t, kind))
+		})
+	}
+}
+
+func testRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t *testing.T, dir string) {
 	path := filepath.Join(dir, "runtime.pipe")
+	realPath := filepath.Join(openWorkspaceDirectory(dir), "runtime.pipe")
 	first := runtimePipePrefix + "0123456789abcdef"
 	next := runtimePipePrefix + "fedcba9876543210"
 	if err := publishRuntimePipe(path, first); err != nil {
@@ -133,7 +151,7 @@ func TestRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := clearRuntimePipe(path, first); err != nil {
+			if err := clearRuntimePipe(realPath, first); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -172,7 +190,14 @@ func TestRuntimeEndpointPublishFailurePreservesPrevious(t *testing.T) {
 }
 
 func TestRuntimeEndpointListenerLifecycle(t *testing.T) {
-	dir := t.TempDir()
+	for _, kind := range []string{"directory", "symlink", "junction"} {
+		t.Run(kind, func(t *testing.T) {
+			testRuntimeEndpointListenerLifecycle(t, runtimeEndpointStateDir(t, kind))
+		})
+	}
+}
+
+func testRuntimeEndpointListenerLifecycle(t *testing.T, dir string) {
 	rh := NewRuntimeHost("test", dir, filepath.Join(dir, "runtime.sock"))
 	rh.logger = log.New(io.Discard, "", 0)
 	ctx, cancel := context.WithCancel(context.Background())
