@@ -149,7 +149,7 @@ func EntriesWriter(ctx context.Context) (id string, owner bool) {
 	return w.id, w.owner
 }
 
-// RulebookRender is a rulebook rendered from its entries (assistant.RenderRulebook): the active rules as Markdown, in
+// RulebookRender is a rulebook rendered from its entries (rulebooks.Render): the active rules as Markdown, in
 // the rulebook's group order, and the rest (superseded, expired, marked wrong) as a history; the active text's size
 // and digest, and which active rules expire within RulebookExpiringSoon or are due for review.
 type RulebookRender struct {

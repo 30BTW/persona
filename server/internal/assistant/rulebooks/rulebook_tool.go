@@ -1,4 +1,4 @@
-package assistant
+package rulebooks
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // rulebook_read (docs/assistant/rulebooks.md): any of the owner's own conversations (the main one, leaders, side
@@ -28,9 +29,8 @@ type rulebookReadArgs struct {
 	ReviewDue      bool   `json:"review_due"`
 }
 
-func (s *Service) toolRulebookRead(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (string, error) {
-	_, guest, err := s.guestOf(ctx, machine, session)
-	if err != nil || guest || isOutwardReader(ctx) {
+func (s *Component) ToolRead(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (string, error) {
+	if !s.host.OwnerReader(ctx, machine, session) {
 		return "", errors.New("rulebooks are only available in the owner's assistant conversations")
 	}
 	var a rulebookReadArgs
@@ -40,7 +40,7 @@ func (s *Service) toolRulebookRead(ctx context.Context, machine, session string,
 	if !slices.Contains([]string{"", "markdown", "entries"}, a.Format) {
 		return "", errors.New("format is markdown or entries")
 	}
-	personal := machine != "" && machine == s.settings(ctx).MachineID
+	personal := machine != "" && machine == s.host.OwnMachine(ctx)
 	books := s.LoadRulebooks(ctx)
 	if a.EntryID != "" {
 		return s.rulebookEntryRead(ctx, books, strings.TrimSpace(a.EntryID), personal)
@@ -58,7 +58,7 @@ func (s *Service) toolRulebookRead(ctx context.Context, machine, session string,
 	default:
 		return rulebookList(books), nil
 	}
-	entries, err := s.rulebookEntries(ctx, cfg.Slug, personal)
+	entries, err := s.Entries(ctx, cfg.Slug, personal)
 	if err != nil {
 		return "", err
 	}
@@ -71,16 +71,16 @@ func (s *Service) toolRulebookRead(ctx context.Context, machine, session string,
 		if query != "" && !strings.Contains(strings.ToLower(e.Text+"\n"+e.Rule.CompactText+"\n"+e.Rule.Key), query) {
 			return true
 		}
-		if a.ReviewDue && (!rulebookActive(e, now) || e.Rule.ReviewBy == "" || e.Rule.ReviewBy > today) {
+		if a.ReviewDue && (!Active(e, now) || e.Rule.ReviewBy == "" || e.Rule.ReviewBy > today) {
 			return true
 		}
-		return !a.IncludeHistory && !rulebookActive(e, now)
+		return !a.IncludeHistory && !Active(e, now)
 	})
 	if a.Format == "entries" {
 		b, err := json.Marshal(map[string]any{"rulebook": cfg.Slug, "entries": entries})
 		return string(b), err
 	}
-	r := RenderRulebook(cfg, entries, now)
+	r := Render(cfg, entries, now)
 	out := r.ActiveMarkdown
 	if r.ActiveCount == 0 {
 		out += "\n(no active rules match)\n"
@@ -95,7 +95,7 @@ func (s *Service) toolRulebookRead(ctx context.Context, machine, session string,
 }
 
 // rulebookEntryRead is one entry of a rulebook the owner set up, as JSON.
-func (s *Service) rulebookEntryRead(ctx context.Context, books []assistantwire.RulebookConfig, id string, personal bool) (string, error) {
+func (s *Component) rulebookEntryRead(ctx context.Context, books []assistantwire.RulebookConfig, id string, personal bool) (string, error) {
 	st := s.entriesDB()
 	if st == nil {
 		return "", errors.New("rulebooks require the manager database")
@@ -120,9 +120,9 @@ func rulebookList(books []assistantwire.RulebookConfig) string {
 	var b strings.Builder
 	b.WriteString("Rulebooks (pass rulebook):\n")
 	for _, c := range books {
-		fmt.Fprintf(&b, "- %s: %s", c.Slug, oneLine(c.Title))
+		fmt.Fprintf(&b, "- %s: %s", c.Slug, textfmt.OneLine(c.Title))
 		if d := strings.TrimSpace(c.Description); d != "" {
-			fmt.Fprintf(&b, ". %s", oneLine(d))
+			fmt.Fprintf(&b, ". %s", textfmt.OneLine(d))
 		}
 		b.WriteString("\n")
 	}

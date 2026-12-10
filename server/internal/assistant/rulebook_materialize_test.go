@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/rulebooks"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -63,9 +64,9 @@ func TestSendRulebookViewSkipsWhatWasConfirmedAndFollowsExpiry(t *testing.T) {
 	entries := []proto.AssistantEntry{exampleRule("e-1", "style", "keep", 1, "Lasting rule."), temporary}
 	cfg := viewRulebook()
 
-	s.sendRulebookView(ctx, cfg, entries, now, rulebookViewExpiry, false)
+	s.rulebooks().SendView(ctx, cfg, entries, now, rulebooks.ViewExpiry, false)
 	got := d.calls()
-	if len(got) != 1 || got[0].TargetSlug != "example-view" || got[0].Rev != 2 || got[0].Reason != rulebookViewExpiry {
+	if len(got) != 1 || got[0].TargetSlug != "example-view" || got[0].Rev != 2 || got[0].Reason != rulebooks.ViewExpiry {
 		t.Fatalf("first push: %+v", got)
 	}
 	r := RenderRulebook(cfg, entries, now)
@@ -73,17 +74,17 @@ func TestSendRulebookViewSkipsWhatWasConfirmedAndFollowsExpiry(t *testing.T) {
 		t.Fatalf("push does not carry the rendering")
 	}
 	// The 15-minute check with nothing changed: no push.
-	s.sendRulebookView(ctx, cfg, entries, now.Add(5*time.Minute), rulebookViewExpiry, false)
+	s.rulebooks().SendView(ctx, cfg, entries, now.Add(5*time.Minute), rulebooks.ViewExpiry, false)
 	if n := len(d.calls()); n != 1 {
 		t.Fatalf("unchanged view pushed again: %d calls", n)
 	}
 	// Past the temporary rule's expiry the digest moves: pushed.
-	s.sendRulebookView(ctx, cfg, entries, now.Add(15*time.Minute), rulebookViewExpiry, false)
+	s.rulebooks().SendView(ctx, cfg, entries, now.Add(15*time.Minute), rulebooks.ViewExpiry, false)
 	if got = d.calls(); len(got) != 2 || got[1].ActiveSHA256 == got[0].ActiveSHA256 {
 		t.Fatalf("expiry not pushed: %+v", got)
 	}
 	// A change pushes even the same view (the node skips it without writing).
-	s.sendRulebookView(ctx, cfg, entries, now.Add(15*time.Minute), rulebookViewChange, true)
+	s.rulebooks().SendView(ctx, cfg, entries, now.Add(15*time.Minute), rulebooks.ViewChange, true)
 	if n := len(d.calls()); n != 3 {
 		t.Fatalf("forced push: %d calls", n)
 	}
@@ -95,22 +96,20 @@ func TestRulebookViewOfflineIsSentOnReconnect(t *testing.T) {
 	s.devs = d
 	ctx := context.Background()
 	now := time.Now()
-	s.sendRulebookView(ctx, viewRulebook(), []proto.AssistantEntry{exampleRule("e-1", "style", "keep", 1, "Rule.")}, now, rulebookViewChange, true)
-	s.views.mu.Lock()
-	_, pending := s.views.pending["box"]["example-book"]
-	s.views.mu.Unlock()
+	s.rulebooks().SendView(ctx, viewRulebook(), []proto.AssistantEntry{exampleRule("e-1", "style", "keep", 1, "Rule.")}, now, rulebooks.ViewChange, true)
+	pending := s.rulebooks().ViewPending("box", "example-book")
 	if !pending {
 		t.Fatal("an offline push is not pending")
 	}
 
 	pushed := make(chan string, 4)
-	s.views.push = func(_ context.Context, slug, reason string, force bool) {
-		if reason == rulebookViewReconnect && force {
+	s.rulebooks().UseViewPush(func(_ context.Context, slug, reason string, force bool) {
+		if reason == rulebooks.ViewReconnect && force {
 			pushed <- slug
 		}
-	}
+	})
 	connected := now.Add(time.Minute)
-	s.rulebookViewsListed(ctx, DeviceSessions{MachineID: "box", Connected: connected})
+	s.rulebooks().ViewsListed(ctx, DeviceSessions{MachineID: "box", Connected: connected})
 	select {
 	case slug := <-pushed:
 		if slug != "example-book" {
@@ -120,8 +119,8 @@ func TestRulebookViewOfflineIsSentOnReconnect(t *testing.T) {
 		t.Fatal("the pending view was not pushed on reconnect")
 	}
 	// The same connection listed again, or another computer: nothing more.
-	s.rulebookViewsListed(ctx, DeviceSessions{MachineID: "box", Connected: connected})
-	s.rulebookViewsListed(ctx, DeviceSessions{MachineID: "other", Connected: connected})
+	s.rulebooks().ViewsListed(ctx, DeviceSessions{MachineID: "box", Connected: connected})
+	s.rulebooks().ViewsListed(ctx, DeviceSessions{MachineID: "other", Connected: connected})
 	select {
 	case slug := <-pushed:
 		t.Fatalf("pushed %q again", slug)
@@ -130,23 +129,21 @@ func TestRulebookViewOfflineIsSentOnReconnect(t *testing.T) {
 }
 
 func TestRulebookViewChangesAreDebounced(t *testing.T) {
-	old := rulebookViewDebounce
-	rulebookViewDebounce = 50 * time.Millisecond
-	t.Cleanup(func() { rulebookViewDebounce = old })
+	t.Cleanup(rulebooks.UseViewDebounce(50 * time.Millisecond))
 	s := newStorelessService(t, newFakeHub())
 	var mu sync.Mutex
 	var pushes []string
 	done := make(chan struct{}, 4)
-	s.views.push = func(_ context.Context, slug, reason string, force bool) {
+	s.rulebooks().UseViewPush(func(_ context.Context, slug, reason string, force bool) {
 		mu.Lock()
 		pushes = append(pushes, slug+" "+reason)
 		mu.Unlock()
 		done <- struct{}{}
-	}
+	})
 	for range 5 {
-		s.rulebookViewChanged("example-book")
+		s.rulebooks().MarkViewChanged("example-book")
 	}
-	s.rulebookViewChanged("other-book")
+	s.rulebooks().MarkViewChanged("other-book")
 	for range 2 {
 		select {
 		case <-done:

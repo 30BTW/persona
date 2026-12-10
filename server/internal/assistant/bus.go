@@ -763,7 +763,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		})
 	case assistantwire.MethodRulebookWriterCheck:
 		return handleBusRequest(ctx, assistantwire.RulebookWriterCheckMethod, decode, func(ctx context.Context, p assistantwire.RulebookWriterCheckParams) (assistantwire.RulebookWriterCheckResult, error) {
-			return assistantwire.RulebookWriterCheckResult{Allowed: s.rulebookWriterCheck(ctx, p.Rulebook, p.Conversation)}, nil
+			return assistantwire.RulebookWriterCheckResult{Allowed: s.rulebooks().WriterCheck(ctx, p.Rulebook, p.Conversation)}, nil
 		})
 	case assistantwire.MethodHTTP:
 		return handleBusRequest(ctx, assistantwire.HTTPMethod, decode, func(ctx context.Context, p assistantwire.HTTPRequest) (assistantwire.HTTPResponse, error) {
@@ -941,7 +941,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 	if out, ok, err := s.conversationsRequest(ctx, method, params); ok { // extensions' assistant.read (conversations_rpc.go)
 		return out, err
 	}
-	if out, ok, err := s.rulebooksRequest(ctx, method, params); ok { // extensions' managed rulebooks (rulebooks_rpc.go)
+	if out, ok, err := s.rulebooks().Request(ctx, method, params); ok { // extensions' managed rulebooks (rulebooks/rulebooks_rpc.go)
 		return out, err
 	}
 	if out, ok, err := s.extensionEventRequest(ctx, method, params); ok { // extensions' assistant.event (extension_event.go)

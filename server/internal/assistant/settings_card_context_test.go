@@ -98,7 +98,7 @@ func TestRulebookWriterCheck(t *testing.T) {
 		{"not-set-up", "main-example", false},
 		{"", "main-example", false},
 	} {
-		if got := s.rulebookWriterCheck(ctx, tc.book, tc.conversation); got != tc.want {
+		if got := s.rulebooks().WriterCheck(ctx, tc.book, tc.conversation); got != tc.want {
 			t.Errorf("%s by %q = %v, want %v", tc.book, tc.conversation, got, tc.want)
 		}
 	}

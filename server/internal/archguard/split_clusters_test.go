@@ -110,6 +110,10 @@ var movedClusters = []struct {
 	// or an edit leaves. logicalhistory_wire.go is the root's side (the Host and the forwarders the files of #19908's
 	// lane and the conversation topics still read it by) and matches neither of these prefixes.
 	{"assistant", "assistant/logicalhistory", []string{"logical_history", "conversation_branches"}, nil},
+	// The managed rulebooks (#7891): the rulebooks' and factbooks' settings, the extensions' managed calls, the
+	// rulebook_read tool, the rendering and the copies on computers. leader_rulebooks.go (a leader's rulebooks in its
+	// context) and rulebooks_wire.go stay in the root and match none of these prefixes.
+	{"assistant", "assistant/rulebooks", []string{"rulebook_", "rulebooks.go", "rulebooks_rpc"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

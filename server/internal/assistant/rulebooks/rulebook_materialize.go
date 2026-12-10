@@ -1,4 +1,4 @@
-package assistant
+package rulebooks
 
 import (
 	"context"
@@ -57,27 +57,27 @@ type rulebookViews struct {
 }
 
 // pushView pushes rulebook slug's view (pushRulebookView, or the test's push).
-func (s *Service) pushView(ctx context.Context, slug, reason string, force bool) {
-	s.views.mu.Lock()
-	push := s.views.push
-	s.views.mu.Unlock()
+func (c *Component) pushView(ctx context.Context, slug, reason string, force bool) {
+	c.views.mu.Lock()
+	push := c.views.push
+	c.views.mu.Unlock()
 	if push != nil {
 		push(ctx, slug, reason, force)
 		return
 	}
-	s.pushRulebookView(ctx, slug, reason, force)
+	c.pushRulebookView(ctx, slug, reason, force)
 }
 
 // rulebookViewChanged schedules a push of rulebook slug's view, rulebookViewDebounce from now: called after each
 // managed write or withdrawal, and when the rulebooks setting changes.
-func (s *Service) rulebookViewChanged(slug string) {
+func (c *Component) rulebookViewChanged(slug string) {
 	if slug == "" {
 		return
 	}
-	v := &s.views
+	v := &c.views
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if s.running.Load() == nil && v.push == nil {
+	if !c.host.Running() && v.push == nil {
 		return // not running (Run): the first check pushes every view when it starts
 	}
 	if v.timers == nil {
@@ -91,33 +91,30 @@ func (s *Service) rulebookViewChanged(slug string) {
 		v.mu.Lock()
 		delete(v.timers, slug)
 		v.mu.Unlock()
-		ctx := context.Background()
-		if p := s.running.Load(); p != nil {
-			ctx = *p
-		}
+		ctx := c.host.RunCtx()
 		if ctx.Err() != nil {
 			return
 		}
-		s.pushView(ctx, slug, rulebookViewChange, true)
+		c.pushView(ctx, slug, rulebookViewChange, true)
 	})
 }
 
 // rulebookViewsChanged schedules a push of every rulebook's view (the rulebooks setting changed: a target, a
 // computer or the rules' order may be new).
-func (s *Service) rulebookViewsChanged(ctx context.Context) {
-	for _, cfg := range s.LoadRulebooks(ctx) {
+func (c *Component) rulebookViewsChanged(ctx context.Context) {
+	for _, cfg := range c.LoadRulebooks(ctx) {
 		if cfg.Materialize.Enabled {
-			s.rulebookViewChanged(cfg.Slug)
+			c.rulebookViewChanged(cfg.Slug)
 		}
 	}
 }
 
-// rulebookViewLoop checks the views every rulebookViewCheckEvery until ctx ends, first at once.
-func (s *Service) rulebookViewLoop(ctx context.Context) {
+// ViewLoop checks the views every rulebookViewCheckEvery until ctx ends, first at once.
+func (c *Component) ViewLoop(ctx context.Context) {
 	t := time.NewTicker(rulebookViewCheckEvery)
 	defer t.Stop()
 	for {
-		s.checkRulebookViews(ctx)
+		c.checkRulebookViews(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -128,24 +125,24 @@ func (s *Service) rulebookViewLoop(ctx context.Context) {
 
 // checkRulebookViews renders each enabled rulebook again and pushes the ones whose digest is not what their computer
 // last confirmed: a rule that expired since, or a view never sent by this manager.
-func (s *Service) checkRulebookViews(ctx context.Context) {
-	for _, cfg := range s.LoadRulebooks(ctx) {
+func (c *Component) checkRulebookViews(ctx context.Context) {
+	for _, cfg := range c.LoadRulebooks(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
 		if cfg.Materialize.Enabled {
-			s.pushView(ctx, cfg.Slug, rulebookViewExpiry, false)
+			c.pushView(ctx, cfg.Slug, rulebookViewExpiry, false)
 		}
 	}
 }
 
-// rulebookViewsListed takes a node's session list: when its connection is a new one, the views waiting for that
+// ViewsListed takes a node's session list: when its connection is a new one, the views waiting for that
 // computer are pushed.
-func (s *Service) rulebookViewsListed(ctx context.Context, d DeviceSessions) {
+func (c *Component) ViewsListed(ctx context.Context, d assistantwire.DeviceSessions) {
 	if d.MachineID == "" || d.Connected.IsZero() {
 		return
 	}
-	v := &s.views
+	v := &c.views
 	v.mu.Lock()
 	if v.conn == nil {
 		v.conn = map[string]time.Time{}
@@ -165,7 +162,7 @@ func (s *Service) rulebookViewsListed(ctx context.Context, d DeviceSessions) {
 	}
 	go func() {
 		for _, slug := range slugs {
-			s.pushView(context.WithoutCancel(ctx), slug, rulebookViewReconnect, true)
+			c.pushView(context.WithoutCancel(ctx), slug, rulebookViewReconnect, true)
 		}
 	}()
 }
@@ -181,32 +178,32 @@ func rulebookViewDigest(machine, target string, r assistantwire.RulebookRender) 
 }
 
 // pushRulebookView renders rulebook slug and has its computer write it, unless (force false) the computer already
-// confirmed this very view. A computer that is offline gets it when it connects again (rulebookViewsListed).
-func (s *Service) pushRulebookView(ctx context.Context, slug, reason string, force bool) {
-	cfg, ok := s.rulebook(ctx, slug)
+// confirmed this very view. A computer that is offline gets it when it connects again (ViewsListed).
+func (c *Component) pushRulebookView(ctx context.Context, slug, reason string, force bool) {
+	cfg, ok := c.rulebook(ctx, slug)
 	if !ok || !cfg.Materialize.Enabled || cfg.Materialize.MachineID == "" || cfg.Materialize.TargetSlug == "" {
 		return
 	}
-	s.views.pushing.Lock()
-	defer s.views.pushing.Unlock()
+	c.views.pushing.Lock()
+	defer c.views.pushing.Unlock()
 	machine := string(cfg.Materialize.MachineID)
 	// The owner's personal rules go only to the owner's own computer (as ownersPersonal decides for conversations).
-	personal := machine == s.settings(ctx).MachineID
-	entries, err := s.rulebookEntries(ctx, slug, personal)
+	personal := machine == c.host.OwnMachine(ctx)
+	entries, err := c.Entries(ctx, slug, personal)
 	if err != nil {
-		s.logf("rulebooks: view of %s not rendered: %v", slug, err)
+		c.host.Logf("rulebooks: view of %s not rendered: %v", slug, err)
 		return
 	}
-	s.sendRulebookView(ctx, cfg, entries, time.Now(), reason, force)
+	c.sendRulebookView(ctx, cfg, entries, time.Now(), reason, force)
 }
 
 // sendRulebookView renders cfg from entries at now and has its computer write it, unless (force false) the computer
 // already confirmed this very view; one the computer cannot be reached for is kept as pending. The caller holds
 // views.pushing.
-func (s *Service) sendRulebookView(ctx context.Context, cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time, reason string, force bool) {
-	v := &s.views
+func (c *Component) sendRulebookView(ctx context.Context, cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time, reason string, force bool) {
+	v := &c.views
 	slug, machine := cfg.Slug, string(cfg.Materialize.MachineID)
-	r := RenderRulebook(cfg, entries, now)
+	r := Render(cfg, entries, now)
 	digest := rulebookViewDigest(machine, cfg.Materialize.TargetSlug, r)
 	v.mu.Lock()
 	same := v.sent[slug] == digest
@@ -225,7 +222,7 @@ func (s *Service) sendRulebookView(ctx context.Context, cfg assistantwire.Rulebo
 	cctx, cancel := context.WithTimeout(ctx, rulebookViewTimeout)
 	defer cancel()
 	var res assistantwire.ViewMaterializeResponse
-	err := s.nodeCall(cctx, machine, assistantwire.MethodViewMaterialize, req, &res)
+	err := c.host.NodeCall(cctx, machine, assistantwire.MethodViewMaterialize, req, &res)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if err != nil {
@@ -239,7 +236,7 @@ func (s *Service) sendRulebookView(ctx context.Context, cfg assistantwire.Rulebo
 			v.pending[machine][slug] = struct{}{}
 			return
 		}
-		s.logf("rulebooks: view of %s not written on its computer: %v", slug, err)
+		c.host.Logf("rulebooks: view of %s not written on its computer: %v", slug, err)
 		return
 	}
 	if v.sent == nil {
@@ -247,15 +244,15 @@ func (s *Service) sendRulebookView(ctx context.Context, cfg assistantwire.Rulebo
 	}
 	v.sent[slug] = digest
 	if res.ManualEditOverwritten {
-		s.logf("rulebooks: view of %s had been edited by hand; the edit was kept as %s", slug, res.BackupPath)
+		c.host.Logf("rulebooks: view of %s had been edited by hand; the edit was kept as %s", slug, res.BackupPath)
 	}
 	if res.GitError != "" {
-		s.logf("rulebooks: view of %s written, not committed (%s): %s", slug, res.GitError, res.GitErrorMessage)
+		c.host.Logf("rulebooks: view of %s written, not committed (%s): %s", slug, res.GitError, res.GitErrorMessage)
 	}
 }
 
 // rulebookViewOffline says whether err is a push that did not reach its computer, to send again when it connects.
 func rulebookViewOffline(err error) bool {
-	return errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice) || errors.Is(err, rpc.ErrNotSent) ||
+	return errors.Is(err, apierr.ErrOffline) || errors.Is(err, assistantwire.ErrNoDevice) || errors.Is(err, rpc.ErrNotSent) ||
 		errors.Is(err, context.DeadlineExceeded)
 }

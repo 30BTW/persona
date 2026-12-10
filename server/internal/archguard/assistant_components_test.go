@@ -39,6 +39,7 @@ var componentHooks = []struct {
 	{"internal/assistant/ownerstyle/hooks.go", 11},    // the root's tone and style sample tests: the tone model they fake, the lookup's timeout, two lookups, the samples' six bounds and the tone's purpose (#7891)
 	{"internal/assistant/topics/hooks.go", 36},        // the root's topic integration tests: the worker book, the model, the organization's steps, backoffs and limits (#7891)
 	{"internal/assistant/logicalhistory/hooks.go", 4}, // the root's branch tests: the rewind switch, a branch's snapshot and commit, a send's edit group (#7891)
+	{"internal/assistant/rulebooks/hooks.go", 9},      // the root's view tests: a push, a change, the pending views, the push, the debounce and the reasons; the factbooks settings test's read (#7891)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

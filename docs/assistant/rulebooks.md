@@ -74,11 +74,12 @@ owner conversation (main, leaders, side chats; not guests or outward-writing con
 Markdown or as entries, by group, words, review due, with history or one entry by id. It is the hub's own tool, so a
 memory extension's `memory_sources` does not withhold it.
 
-`assistant.RenderRulebook(cfg, entries, now)` is the one renderer: active rules (status active, not expired at `now`)
-by `cfg.Groups` order, then unlisted groups by name, then ungrouped ones under "Other"; within a group by priority
-(highest first), key, id; each rule its `compact_text` or `text` on one line. Everything else is the history, oldest
-first. It returns the Markdown, its line and byte counts and SHA-256, the active count, and the ids expiring within a
-week or due for review. The same entries render the same bytes in any order.
+`rulebooks.Render(cfg, entries, now)` (`assistant/rulebooks/rulebooks.go`; the root's `RenderRulebook` forwards to it)
+is the one renderer: active rules (status active, not expired at `now`) by `cfg.Groups` order, then unlisted groups by
+name, then ungrouped ones under "Other"; within a group by priority (highest first), key, id; each rule its
+`compact_text` or `text` on one line. Everything else is the history, oldest first. It returns the Markdown, its line
+and byte counts and SHA-256, the active count, and the ids expiring within a week or due for review. The same entries
+render the same bytes in any order.
 
 ## In a leader's context
 
@@ -95,9 +96,10 @@ them all. Personal rules go in only where the owner's personal memory may.
 ## A read-only copy on a computer
 
 With `materialize.enabled`, the hub has the node of `materialize.machine_id` write the rendered rulebook with
-`assistant.view_materialize` (`docs/protocol/protocol.md`, "hub ↔ node RPC"; `assistant/rulebook_materialize.go`,
-`node/view_materialize.go`). The request names only `materialize.target_slug`; which files it writes is that computer's
-own `view-targets.json` in its data folder, and a slug not listed there is refused:
+`assistant.view_materialize` (`docs/protocol/protocol.md`, "hub ↔ node RPC";
+`assistant/rulebooks/rulebook_materialize.go`, `node/view_materialize.go`). The request names only
+`materialize.target_slug`; which files it writes is that computer's own `view-targets.json` in its data folder, and a
+slug not listed there is refused:
 
 ```json
 {"view_targets": {"team-rules": {"active_path": "/path/to/RULES.md", "history_path": "/path/to/HISTORY.md", "git_commit": true}}}

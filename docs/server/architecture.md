@@ -1628,6 +1628,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   listed in the map's header. The root's tests of the branches and of logical history stay in the root while they
   build a `Service`, taking the rewind switch, a branch's snapshot and commit and a send's edit group through
   `hooks.go`.
+- **The managed rulebooks' component** is `assistant/rulebooks` (#7891): the `assistant.rulebooks` and
+  `assistant.factbooks` settings, the extensions' managed calls (list, write and withdraw, with the writer checks and
+  the dispatch to the factbooks component), the `rulebook_read` tool, the rendering every reader shares and the
+  read-only copies a computer's node keeps, four files moved with the same codemod
+  (`server/scripts/assistant_extract/rulebooks.map` has the replay command). Its state (the copies' timers, what each
+  computer confirmed and the pushes waiting for a computer) is the component's; the root reaches it through
+  `s.rulebooks()` (`rulebooks_wire.go`, with its `Host` over `platform.Base`), which makes it on first use in the
+  `Service` field that held that state, so the move adds no field. The `Host` asks in narrow words (the saved books,
+  the owner's computer, the main conversation, whether a reader is the owner's own, a direction's project, the hub's
+  entries events), so no root type is in its signatures. A leader's rulebooks in its context stay in the root
+  (`leader_rulebooks.go`, which #19908's lane owns), and so does the settings tool's list; both read the component
+  through one-line forwarders under the names they had (`LoadRulebooks`, `rulebookEntries`, `RenderRulebook`,
+  `rulebookActive`, the four settings get/set), so neither changed. The root's integration tests stay in the root
+  while they build a `Service`; its view tests reach the copies' state, and its factbooks settings test the saved
+  factbooks, through `hooks.go`, and the tests that need no root production code (the rendering, the setting's check,
+  an entry's scope and id, the write's strict params) are the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

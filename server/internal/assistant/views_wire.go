@@ -34,9 +34,9 @@ import (
 // assistant, answered here from the root's settings, fleet, task plans, schedule, conversation history and sends, so
 // the views' own code reads none of the root's types.
 
-// viewsComp is the Service's views component (internal/assistant/views; not views(): Service.views is the managed
-// rulebooks' copies, rulebook_materialize.go). New makes it; a Service a test builds as a literal gets one at its
-// first use, with the empty books the Service's own fields had before the move (#23800).
+// viewsComp is the Service's views component (internal/assistant/views; not views(): Service.views held the managed
+// rulebooks' copies until they moved to internal/assistant/rulebooks). New makes it; a Service a test builds as a
+// literal gets one at its first use, with the empty books the Service's own fields had before the move (#23800).
 func (s *Service) viewsComp() *views.Component {
 	if c := s.viewsComponent.Load(); c != nil {
 		return c

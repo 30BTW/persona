@@ -1,4 +1,4 @@
-package assistant
+package rulebooks
 
 import (
 	"context"
@@ -50,8 +50,8 @@ type entriesWriteRawParams struct {
 	IdempotencyKey string                        `json:"idempotency_key,omitempty"`
 }
 
-// rulebooksRequest answers the managed rulebook calls; false for any other method.
-func (s *Service) rulebooksRequest(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
+// Request answers the managed rulebook calls; false for any other method.
+func (c *Component) Request(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
 	switch method {
 	case assistantwire.MethodAssistantRulebooksList:
 		var p assistantwire.RulebooksListParams
@@ -59,11 +59,11 @@ func (s *Service) rulebooksRequest(ctx context.Context, method string, params js
 			return nil, true, err
 		}
 		if id := assistantwire.EntriesReader(ctx); id != "" {
-			if allowed, _ := s.entriesReadAccess(id); !allowed {
+			if allowed, _ := c.host.EntriesReadAccess(id); !allowed {
 				return nil, true, rulebookDenied(method, extwire.ScopeAssistantEntriesRead)
 			}
 		}
-		return assistantwire.RulebooksListResult{Rulebooks: s.LoadRulebooks(ctx), Factbooks: s.LoadFactbooks(ctx)}, true, nil
+		return assistantwire.RulebooksListResult{Rulebooks: c.LoadRulebooks(ctx), Factbooks: c.loadFactbooks(ctx)}, true, nil
 	case assistantwire.MethodAssistantEntriesWrite:
 		// The entry bytes are decoded apart from the envelope: the outer
 		// decoder's DisallowUnknownFields cannot cross AssistantEntry's custom
@@ -85,14 +85,14 @@ func (s *Service) rulebooksRequest(ctx context.Context, method string, params js
 				return nil, true, conversationsInvalid(method, err.Error())
 			}
 		}
-		out, err := s.writeRulebookEntry(ctx, p, time.Now())
+		out, err := c.writeRulebookEntry(ctx, p, time.Now())
 		return out, true, err
 	case assistantwire.MethodAssistantEntriesWithdraw:
 		var p assistantwire.EntriesWithdrawParams
 		if err := strictParams(method, params, &p); err != nil {
 			return nil, true, err
 		}
-		out, err := s.withdrawRulebookEntry(ctx, p)
+		out, err := c.withdrawRulebookEntry(ctx, p)
 		return out, true, err
 	}
 	return nil, false, nil
@@ -103,8 +103,8 @@ type managedEntriesStore interface {
 	WriteAssistantManagedEntry(context.Context, db.ManagedEntryWrite) (db.ManagedEntryWritten, error)
 }
 
-func (s *Service) managedEntriesDB() managedEntriesStore {
-	st, _ := s.store().(managedEntriesStore)
+func (c *Component) managedEntriesDB() managedEntriesStore {
+	st, _ := c.host.Store().(managedEntriesStore)
 	return st
 }
 
@@ -119,7 +119,7 @@ type rulebookWriter struct {
 // rulebookWriterFor checks that the write may be made to cfg: by the owner on the extension's app screen (the
 // extension manager spent the owner token, and the rulebook takes writes from the app), or for a conversation of one
 // of cfg's writer roles.
-func (s *Service) rulebookWriterFor(ctx context.Context, method string, cfg assistantwire.RulebookConfig, callerSession string) (rulebookWriter, error) {
+func (c *Component) rulebookWriterFor(ctx context.Context, method string, cfg assistantwire.RulebookConfig, callerSession string) (rulebookWriter, error) {
 	ext, owner := assistantwire.EntriesWriter(ctx)
 	if ext == "" {
 		return rulebookWriter{}, rulebookDenied(method, extwire.ScopeAssistantEntriesWrite)
@@ -127,7 +127,7 @@ func (s *Service) rulebookWriterFor(ctx context.Context, method string, cfg assi
 	if owner && cfg.Writers.AppUI {
 		return rulebookWriter{extension: ext, owner: true}, nil
 	}
-	if s.rulebookWriterRole(ctx, cfg, callerSession) {
+	if c.rulebookWriterRole(ctx, cfg, callerSession) {
 		return rulebookWriter{extension: ext, session: strings.TrimSpace(callerSession)}, nil
 	}
 	return rulebookWriter{}, &rpc.Error{Code: "permission_denied", Message: method + ": rulebook " + cfg.Slug + " takes this write only from the owner on the app screen or a conversation of its writer roles"}
@@ -135,7 +135,7 @@ func (s *Service) rulebookWriterFor(ctx context.Context, method string, cfg assi
 
 // rulebookWriterRole says whether conversation session (its id, or machine/id) holds one of cfg's writer roles: main is
 // the main conversation; leader any leader; leader:<x> the leader whose conversation id or direction project is x.
-func (s *Service) rulebookWriterRole(ctx context.Context, cfg assistantwire.RulebookConfig, session string) bool {
+func (c *Component) rulebookWriterRole(ctx context.Context, cfg assistantwire.RulebookConfig, session string) bool {
 	session = strings.TrimSpace(session)
 	if i := strings.LastIndex(session, "/"); i >= 0 {
 		session = session[i+1:]
@@ -143,8 +143,8 @@ func (s *Service) rulebookWriterRole(ctx context.Context, cfg assistantwire.Rule
 	if session == "" {
 		return false
 	}
-	main := s.settings(ctx).Main
-	leader := s.isLeader(ctx, session)
+	main := c.host.MainConversation(ctx)
+	leader := c.host.IsLeader(ctx, session)
 	for _, role := range cfg.Writers.Roles {
 		switch {
 		case role == "main":
@@ -160,7 +160,7 @@ func (s *Service) rulebookWriterRole(ctx context.Context, cfg assistantwire.Rule
 			if want == session {
 				return true
 			}
-			if d, ok, _ := s.directionSnapshot(ctx, session); ok && d.Project != "" && d.Project == want {
+			if p := c.host.DirectionProject(ctx, session); p != "" && p == want {
 				return true
 			}
 		}
@@ -168,35 +168,35 @@ func (s *Service) rulebookWriterRole(ctx context.Context, cfg assistantwire.Rule
 	return false
 }
 
-// rulebookWriterCheck says whether conversation holds one of the writer roles of the rulebook slug names, which the
+// WriterCheck says whether conversation holds one of the writer roles of the rulebook slug names, which the
 // owner set up (assistantwire.MethodRulebookWriterCheck). The extension manager's write gate asks it before letting a
 // connector action whose only effect is that rulebook's ledger run without a card; the write itself is checked again
 // when the extension relays it (rulebookWriterFor). Fails closed.
-func (s *Service) rulebookWriterCheck(ctx context.Context, slug, conversation string) bool {
+func (c *Component) WriterCheck(ctx context.Context, slug, conversation string) bool {
 	slug, conversation = strings.TrimSpace(slug), strings.TrimSpace(conversation)
 	if slug == "" || conversation == "" {
 		return false
 	}
-	cfg, ok := s.rulebook(ctx, slug)
-	return ok && s.rulebookWriterRole(ctx, cfg, conversation)
+	cfg, ok := c.rulebook(ctx, slug)
+	return ok && c.rulebookWriterRole(ctx, cfg, conversation)
 }
 
 // managedRule is the rulebook e belongs to, when it is a rule of a rulebook the owner set up (E8: the write scope
 // reaches no other entry).
-func (s *Service) managedRule(ctx context.Context, method string, e proto.AssistantEntry) (assistantwire.RulebookConfig, error) {
+func (c *Component) managedRule(ctx context.Context, method string, e proto.AssistantEntry) (assistantwire.RulebookConfig, error) {
 	if e.Type != "rule" || e.Rule == nil || strings.TrimSpace(e.Rule.Rulebook) == "" {
 		return assistantwire.RulebookConfig{}, rulebookDenied(method, extwire.ScopeAssistantEntriesWrite)
 	}
-	cfg, ok := s.rulebook(ctx, e.Rule.Rulebook)
+	cfg, ok := c.rulebook(ctx, e.Rule.Rulebook)
 	if !ok {
 		return cfg, &rpc.Error{Code: "permission_denied", Message: method + ": rulebook " + e.Rule.Rulebook + " is not set up (assistant.rulebooks)"}
 	}
 	return cfg, nil
 }
 
-func (s *Service) writeRulebookEntry(ctx context.Context, p assistantwire.EntriesWriteParams, now time.Time) (assistantwire.EntriesWriteResult, error) {
+func (c *Component) writeRulebookEntry(ctx context.Context, p assistantwire.EntriesWriteParams, now time.Time) (assistantwire.EntriesWriteResult, error) {
 	const method = assistantwire.MethodAssistantEntriesWrite
-	st := s.managedEntriesDB()
+	st := c.managedEntriesDB()
 	if st == nil {
 		return assistantwire.EntriesWriteResult{}, errors.New("entries require the manager database")
 	}
@@ -206,18 +206,18 @@ func (s *Service) writeRulebookEntry(ctx context.Context, p assistantwire.Entrie
 	// A typed fact part is the managed factbook path (factbooks_rpc.go); the rule path below keeps the rulebook
 	// writer-role and owner-screen authorization unchanged.
 	if e.Fact != nil {
-		return s.writeFactbookEntry(ctx, p, now)
+		return c.writeFactbookEntry(ctx, p, now)
 	}
 	if e.Rule != nil {
 		rule := *e.Rule
 		rule.Rulebook, rule.Key, rule.Group = strings.TrimSpace(rule.Rulebook), strings.TrimSpace(rule.Key), strings.TrimSpace(rule.Group)
 		e.Rule = &rule
 	}
-	cfg, err := s.managedRule(ctx, method, e)
+	cfg, err := c.managedRule(ctx, method, e)
 	if err != nil {
 		return assistantwire.EntriesWriteResult{}, err
 	}
-	w, err := s.rulebookWriterFor(ctx, method, cfg, p.CallerSession)
+	w, err := c.rulebookWriterFor(ctx, method, cfg, p.CallerSession)
 	if err != nil {
 		return assistantwire.EntriesWriteResult{}, err
 	}
@@ -255,7 +255,7 @@ func (s *Service) writeRulebookEntry(ctx context.Context, p assistantwire.Entrie
 	e.At = time.Time{}
 	e.Scope = rulebookScope(cfg, e.Scope)
 	e.Scope.Personal = e.Scope.Personal || personal
-	s.stampRulebookWriter(&e, w, e.Text)
+	c.stampRulebookWriter(&e, w, e.Text)
 	if err := validManagedEntry(e); err != nil {
 		return assistantwire.EntriesWriteResult{}, conversationsInvalid(method, err.Error())
 	}
@@ -267,18 +267,18 @@ func (s *Service) writeRulebookEntry(ctx context.Context, p assistantwire.Entrie
 		return assistantwire.EntriesWriteResult{}, &rpc.Error{Code: assistantwire.CodeConflict, Message: method + ": idempotency_key was used for another rulebook"}
 	}
 	if !out.Deduplicated {
-		s.rulebookChanged(string(out.Entry.ID), string(out.Entry.ID), "active", cfg.Slug, out.Entry.Scope.Personal)
+		c.rulebookChanged(string(out.Entry.ID), string(out.Entry.ID), "active", cfg.Slug, out.Entry.Scope.Personal)
 		for _, id := range out.ReplacedIDs {
-			s.rulebookChanged(id, db.RetirementID(string(out.Entry.ID), id), "superseded", cfg.Slug, out.Entry.Scope.Personal)
+			c.rulebookChanged(id, db.RetirementID(string(out.Entry.ID), id), "superseded", cfg.Slug, out.Entry.Scope.Personal)
 		}
 	}
 	id := assistantwire.LedgerEntryID(out.Entry.ID)
 	return assistantwire.EntriesWriteResult{Entry: out.Entry, ID: id, HeadID: id, ReplacedIDs: wireLedgerIDs(out.ReplacedIDs), Deduplicated: out.Deduplicated}, nil
 }
 
-func (s *Service) withdrawRulebookEntry(ctx context.Context, p assistantwire.EntriesWithdrawParams) (assistantwire.EntriesWithdrawResult, error) {
+func (c *Component) withdrawRulebookEntry(ctx context.Context, p assistantwire.EntriesWithdrawParams) (assistantwire.EntriesWithdrawResult, error) {
 	const method = assistantwire.MethodAssistantEntriesWithdraw
-	st := s.managedEntriesDB()
+	st := c.managedEntriesDB()
 	if st == nil {
 		return assistantwire.EntriesWithdrawResult{}, errors.New("entries require the manager database")
 	}
@@ -297,13 +297,13 @@ func (s *Service) withdrawRulebookEntry(ctx context.Context, p assistantwire.Ent
 	// A managed factbook entry follows the fact withdrawal policy (factbooks_rpc.go); legacy type=fact entries
 	// without a Fact part fall through to managedRule and are refused as before.
 	if target.Fact != nil {
-		return s.withdrawFactbookEntry(ctx, p, target)
+		return c.withdrawFactbookEntry(ctx, p, target)
 	}
-	cfg, err := s.managedRule(ctx, method, target)
+	cfg, err := c.managedRule(ctx, method, target)
 	if err != nil {
 		return assistantwire.EntriesWithdrawResult{}, err
 	}
-	w, err := s.rulebookWriterFor(ctx, method, cfg, p.CallerSession)
+	w, err := c.rulebookWriterFor(ctx, method, cfg, p.CallerSession)
 	if err != nil {
 		return assistantwire.EntriesWithdrawResult{}, err
 	}
@@ -317,7 +317,7 @@ func (s *Service) withdrawRulebookEntry(ctx context.Context, p assistantwire.Ent
 	rec.At = time.Time{}
 	rec.ExpiresAt = time.Time{}
 	rec.ExtID = ""
-	s.stampRulebookWriter(&rec, w, p.Reason)
+	c.stampRulebookWriter(&rec, w, p.Reason)
 	if err := validManagedEntry(rec); err != nil {
 		return assistantwire.EntriesWithdrawResult{}, conversationsInvalid(method, err.Error())
 	}
@@ -329,7 +329,7 @@ func (s *Service) withdrawRulebookEntry(ctx context.Context, p assistantwire.Ent
 		return assistantwire.EntriesWithdrawResult{}, &rpc.Error{Code: assistantwire.CodeConflict, Message: method + ": idempotency_key was used for another entry"}
 	}
 	if !out.Deduplicated {
-		s.rulebookChanged(string(target.ID), string(out.Entry.ID), string(p.Status), cfg.Slug, out.Entry.Scope.Personal)
+		c.rulebookChanged(string(target.ID), string(out.Entry.ID), string(p.Status), cfg.Slug, out.Entry.Scope.Personal)
 	}
 	rid := assistantwire.LedgerEntryID(out.Entry.ID)
 	return assistantwire.EntriesWithdrawResult{Entry: out.Entry, ID: rid, HeadID: rid}, nil
@@ -337,7 +337,7 @@ func (s *Service) withdrawRulebookEntry(ctx context.Context, p assistantwire.Ent
 
 // stampRulebookWriter sets who wrote e: the owner's own words on the extension's screen (user, verbatim, its source the
 // screen), or the extension's curation (enkeep, agent trust) that can never claim the owner's.
-func (s *Service) stampRulebookWriter(e *proto.AssistantEntry, w rulebookWriter, words string) {
+func (c *Component) stampRulebookWriter(e *proto.AssistantEntry, w rulebookWriter, words string) {
 	if w.owner {
 		e.By, e.Trust = "user", "user_verbatim"
 		e.Source = proto.AssistantEntrySource{UI: w.extension}
@@ -391,14 +391,10 @@ func managedRecordID(family, kind, extension, key string) string {
 }
 
 // rulebookChanged tells subscribed extensions that entry id changed (record is the appended entry).
-func (s *Service) rulebookChanged(id, record, status, rulebook string, personal bool) {
-	s.rulebookViewChanged(rulebook) // its copy on a computer follows, debounced (rulebook_materialize.go)
-	publisher, ok := s.hub.(entriesEventPublisher)
-	if !ok {
-		return
-	}
-	if err := publisher.EntriesEvent(assistantwire.EventAssistantEntriesChanged, assistantwire.AssistantEntriesChanged{ID: id, RecordID: record, Status: status, Rulebook: rulebook, Personal: personal}); err != nil {
-		s.logf("entries: change notification could not be delivered")
+func (c *Component) rulebookChanged(id, record, status, rulebook string, personal bool) {
+	c.rulebookViewChanged(rulebook) // its copy on a computer follows, debounced (rulebook_materialize.go)
+	if err := c.host.EntriesChanged(assistantwire.AssistantEntriesChanged{ID: id, RecordID: record, Status: status, Rulebook: rulebook, Personal: personal}); err != nil {
+		c.host.Logf("entries: change notification could not be delivered")
 	}
 }
 
@@ -447,15 +443,15 @@ func wireLedgerIDs(in []string) []assistantwire.LedgerEntryID {
 
 // --- Managed factbook thin wiring (component package internal/assistant/factbooks) ---
 //
-// The factbooks component owns the authorization matrix and write/withdraw orchestration. The root package keeps
-// only these dispatch methods and the Host adapter that bridges the Service's settings, the db ledger store and the
-// change-event bus to the component's seams.
+// The factbooks component owns the authorization matrix and write/withdraw orchestration. This package keeps only
+// these dispatch methods and the Host adapter that bridges the settings, the db ledger store and the change-event bus
+// to the component's seams.
 
-// factbookHost adapts *Service to factbooks.Host.
-type factbookHost struct{ s *Service }
+// factbookHost adapts *Component to factbooks.Host.
+type factbookHost struct{ s *Component }
 
 func (h factbookHost) Configs(ctx context.Context) []assistantwire.FactbookConfig {
-	return h.s.LoadFactbooks(ctx)
+	return h.s.loadFactbooks(ctx)
 }
 
 func (h factbookHost) Store() factbooks.Store {
@@ -463,16 +459,12 @@ func (h factbookHost) Store() factbooks.Store {
 }
 
 func (h factbookHost) EmitChange(_ context.Context, ev assistantwire.AssistantEntriesChanged) {
-	publisher, ok := h.s.hub.(entriesEventPublisher)
-	if !ok {
-		return
-	}
-	if err := publisher.EntriesEvent(assistantwire.EventAssistantEntriesChanged, ev); err != nil {
-		h.s.logf("entries: change notification could not be delivered")
+	if err := h.s.host.EntriesChanged(ev); err != nil {
+		h.s.host.Logf("entries: change notification could not be delivered")
 	}
 }
 
-// factbookStoreAdapter maps the root managed-store interface and db error types to the component's seam.
+// factbookStoreAdapter maps the managed-store interface and db error types to the component's seam.
 type factbookStoreAdapter struct{ st managedEntriesStore }
 
 func (a factbookStoreAdapter) Entry(ctx context.Context, id string) (proto.AssistantEntry, error) {
@@ -506,19 +498,19 @@ func (a factbookStoreAdapter) WriteManaged(ctx context.Context, w assistantwire.
 	return assistantwire.FactbookStoreWritten{Entry: out.Entry, ReplacedIDs: wireLedgerIDs(out.ReplacedIDs), Deduplicated: out.Deduplicated}, nil
 }
 
-// writeFactbookEntry is the root dispatch entry for assistant.entries.write fact entries; the orchestration lives in
+// writeFactbookEntry is the dispatch entry for assistant.entries.write fact entries; the orchestration lives in
 // the factbooks component.
-func (s *Service) writeFactbookEntry(ctx context.Context, p assistantwire.EntriesWriteParams, now time.Time) (assistantwire.EntriesWriteResult, error) {
-	if s.managedEntriesDB() == nil {
+func (c *Component) writeFactbookEntry(ctx context.Context, p assistantwire.EntriesWriteParams, now time.Time) (assistantwire.EntriesWriteResult, error) {
+	if c.managedEntriesDB() == nil {
 		return assistantwire.EntriesWriteResult{}, errors.New("entries require the manager database")
 	}
-	return factbooks.WriteEntry(ctx, factbookHost{s: s}, p, now)
+	return factbooks.WriteEntry(ctx, factbookHost{s: c}, p, now)
 }
 
-// withdrawFactbookEntry is the root dispatch entry for assistant.entries.withdraw fact entries.
-func (s *Service) withdrawFactbookEntry(ctx context.Context, p assistantwire.EntriesWithdrawParams, target proto.AssistantEntry) (assistantwire.EntriesWithdrawResult, error) {
-	if s.managedEntriesDB() == nil {
+// withdrawFactbookEntry is the dispatch entry for assistant.entries.withdraw fact entries.
+func (c *Component) withdrawFactbookEntry(ctx context.Context, p assistantwire.EntriesWithdrawParams, target proto.AssistantEntry) (assistantwire.EntriesWithdrawResult, error) {
+	if c.managedEntriesDB() == nil {
 		return assistantwire.EntriesWithdrawResult{}, errors.New("entries require the manager database")
 	}
-	return factbooks.WithdrawEntry(ctx, factbookHost{s: s}, p, target)
+	return factbooks.WithdrawEntry(ctx, factbookHost{s: c}, p, target)
 }

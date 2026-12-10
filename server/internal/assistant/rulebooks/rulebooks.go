@@ -1,4 +1,4 @@
-package assistant
+package rulebooks
 
 import (
 	"bytes"
@@ -19,12 +19,13 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Managed rulebooks (docs/assistant/rulebooks.md): small sets of rules the owner names in the setting
 // assistant.rulebooks, kept as type rule entries of the ledger (each carries rule.rulebook and the tag
 // rulebook:<slug>). An extension granted assistant.entries.write curates them (rulebooks_rpc.go); every conversation
-// of the owner reads them with rulebook_read; RenderRulebook turns them into the same Markdown everywhere.
+// of the owner reads them with rulebook_read; Render turns them into the same Markdown everywhere.
 
 const (
 	// maxRulebooks is how many rulebooks the setting holds.
@@ -41,12 +42,12 @@ const (
 var rulebookSlugPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // LoadRulebooks are the rulebooks the owner set up (assistant.rulebooks), each valid one in the order saved.
-func (s *Service) LoadRulebooks(ctx context.Context) []assistantwire.RulebookConfig {
-	if s.storeFn.Load() == nil {
+func (s *Component) LoadRulebooks(ctx context.Context) []assistantwire.RulebookConfig {
+	if !s.host.StoreInstalled() {
 		return []assistantwire.RulebookConfig{}
 	}
 	out := []assistantwire.RulebookConfig{}
-	for _, c := range s.settings(ctx).Rulebooks {
+	for _, c := range s.host.SavedRulebooks(ctx) {
 		if validRulebook(c) == nil {
 			out = append(out, c)
 		}
@@ -55,7 +56,7 @@ func (s *Service) LoadRulebooks(ctx context.Context) []assistantwire.RulebookCon
 }
 
 // rulebook is the rulebook slug names, if the owner set it up.
-func (s *Service) rulebook(ctx context.Context, slug string) (assistantwire.RulebookConfig, bool) {
+func (s *Component) rulebook(ctx context.Context, slug string) (assistantwire.RulebookConfig, bool) {
 	for _, c := range s.LoadRulebooks(ctx) {
 		if c.Slug == slug {
 			return c, true
@@ -133,10 +134,10 @@ func validRulebookRole(r string) bool {
 	return ok && slug != "" && len(slug) <= 128 && !strings.ContainsAny(slug, " \t\n/")
 }
 
-// rulebookEntries are every ledger entry of rulebook slug (any status), oldest first, at most maxRulebookEntries.
+// Entries are every ledger entry of rulebook slug (any status), oldest first, at most maxRulebookEntries.
 // personal: whether the reader may see personal entries.
-func (s *Service) rulebookEntries(ctx context.Context, slug string, personal bool) ([]proto.AssistantEntry, error) {
-	st := s.entriesDB()
+func (c *Component) Entries(ctx context.Context, slug string, personal bool) ([]proto.AssistantEntry, error) {
+	st := c.entriesDB()
 	if st == nil {
 		return nil, errors.New("rulebooks require the manager database")
 	}
@@ -160,23 +161,23 @@ func (s *Service) rulebookEntries(ctx context.Context, slug string, personal boo
 	return out, nil
 }
 
-// rulebookActive says whether e is one of the rulebook's active rules at now: active in the ledger and not expired.
-func rulebookActive(e proto.AssistantEntry, now time.Time) bool {
+// Active says whether e is one of the rulebook's active rules at now: active in the ledger and not expired.
+func Active(e proto.AssistantEntry, now time.Time) bool {
 	return e.Status == "active" && (e.ExpiresAt.IsZero() || now.Before(e.ExpiresAt))
 }
 
-// RenderRulebook renders cfg's entries at now, deterministically: the active rules by group in cfg.Groups' order (the
+// Render renders cfg's entries at now, deterministically: the active rules by group in cfg.Groups' order (the
 // groups it does not list after them, by name, then Other), within a group by priority (highest first), key and id;
 // each rule its compact text, else its text. Every other entry of the rulebook (superseded, expired, marked wrong) is
 // the history, oldest first. Entries of another rulebook are left out.
-func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time) assistantwire.RulebookRender {
+func Render(cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time) assistantwire.RulebookRender {
 	out := assistantwire.RulebookRender{ExpiringSoon: []string{}, ReviewDue: []string{}}
 	var active, history []proto.AssistantEntry
 	for _, e := range entries {
 		if e.Rule == nil || e.Rule.Rulebook != cfg.Slug {
 			continue
 		}
-		if rulebookActive(e, now) {
+		if Active(e, now) {
 			active = append(active, e)
 		} else {
 			history = append(history, e)
@@ -202,7 +203,7 @@ func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantE
 	})
 	today := now.UTC().Format(time.DateOnly)
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", oneLine(cfg.Title))
+	fmt.Fprintf(&b, "# %s\n", textfmt.OneLine(cfg.Title))
 	if n := strings.TrimSpace(cfg.HeaderNotice); n != "" {
 		fmt.Fprintf(&b, "\n%s\n", n)
 	}
@@ -213,10 +214,10 @@ func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantE
 			g = rulebookOtherGroup
 		}
 		if g != heading {
-			fmt.Fprintf(&b, "\n## %s\n\n", oneLine(g))
+			fmt.Fprintf(&b, "\n## %s\n\n", textfmt.OneLine(g))
 			heading = g
 		}
-		fmt.Fprintf(&b, "- %s\n", oneLine(cmp.Or(strings.TrimSpace(e.Rule.CompactText), e.Text)))
+		fmt.Fprintf(&b, "- %s\n", textfmt.OneLine(cmp.Or(strings.TrimSpace(e.Rule.CompactText), e.Text)))
 		if !e.ExpiresAt.IsZero() && e.ExpiresAt.Sub(now) <= rulebookExpiringSoon {
 			out.ExpiringSoon = append(out.ExpiringSoon, string(e.ID))
 		}
@@ -232,18 +233,18 @@ func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantE
 	out.ActiveCount = len(active)
 	if len(history) > 0 {
 		var h strings.Builder
-		fmt.Fprintf(&h, "# %s: history\n\n", oneLine(cfg.Title))
+		fmt.Fprintf(&h, "# %s: history\n\n", textfmt.OneLine(cfg.Title))
 		for _, e := range history {
 			status := e.Status
 			if status == "active" {
 				status = "expired"
 			}
-			fmt.Fprintf(&h, "- [%s] %s", status, oneLine(e.Text))
+			fmt.Fprintf(&h, "- [%s] %s", status, textfmt.OneLine(e.Text))
 			if e.Rule.Key != "" {
 				fmt.Fprintf(&h, " (key %s)", e.Rule.Key)
 			}
 			if note := strings.TrimSpace(e.Rule.SupersedeNote); note != "" {
-				fmt.Fprintf(&h, ": %s", oneLine(note))
+				fmt.Fprintf(&h, ": %s", textfmt.OneLine(note))
 			}
 			h.WriteString("\n")
 		}
@@ -252,14 +253,14 @@ func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantE
 	return out
 }
 
-// getRulebooks is assistant.rulebooks as saved, a JSON list.
-func (s *Service) getRulebooks(ctx context.Context) (string, error) {
-	raw, err := json.Marshal(s.LoadRulebooks(ctx))
+// GetRulebooks is assistant.rulebooks as saved, a JSON list.
+func (c *Component) GetRulebooks(ctx context.Context) (string, error) {
+	raw, err := json.Marshal(c.LoadRulebooks(ctx))
 	return "now: " + string(raw) + "\n", err
 }
 
-// setRulebooks saves assistant.rulebooks: the whole list, checked (cleanRulebooks); [] removes them.
-func (s *Service) setRulebooks(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+// SetRulebooks saves assistant.rulebooks: the whole list, checked (cleanRulebooks); [] removes them.
+func (s *Component) SetRulebooks(ctx context.Context, raw json.RawMessage) (*Change, error) {
 	var in []assistantwire.RulebookConfig
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -272,9 +273,9 @@ func (s *Service) setRulebooks(ctx context.Context, raw json.RawMessage) (*ownCh
 	}
 	before := s.LoadRulebooks(ctx)
 	if reflect.DeepEqual(before, value) || len(before) == 0 && len(value) == 0 {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.rulebooks_unchanged")}, nil
+		return &Change{summary: i18n.T(s.host.Lang(ctx), "assistant-settings_tool.rulebooks_unchanged")}, nil
 	}
-	if s.store() == nil {
+	if s.host.Store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
 	slugs := func(l i18n.Lang, books []assistantwire.RulebookConfig) string {
@@ -287,26 +288,26 @@ func (s *Service) setRulebooks(ctx context.Context, raw json.RawMessage) (*ownCh
 		}
 		return strings.Join(names, ", ")
 	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
+	return &Change{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_rulebooks", i18n.Args{"before": slugs(l, before), "after": slugs(l, value)})
 	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Rulebooks = value; return nil }); err != nil {
+		if err := s.host.SaveRulebooks(ctx, value); err != nil {
 			return "", err
 		}
-		s.settingsChanged(ctx)
+		s.host.SettingsChanged(ctx)
 		s.rulebookViewsChanged(ctx) // a target, a computer or the order may be new: the copies follow (rulebook_materialize.go)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.rulebooks_saved", i18n.Args{"value": slugs(s.lang(ctx), value)}), nil
+		return i18n.T(s.host.Lang(ctx), "assistant-settings_tool.rulebooks_saved", i18n.Args{"value": slugs(s.host.Lang(ctx), value)}), nil
 	}}, nil
 }
 
-// LoadFactbooks are the managed factbooks the owner set up (assistant.factbooks), each valid one in the order saved.
+// loadFactbooks are the managed factbooks the owner set up (assistant.factbooks), each valid one in the order saved.
 // The pure configuration policy lives in internal/assistant/factbooks.
-func (s *Service) LoadFactbooks(ctx context.Context) []assistantwire.FactbookConfig {
-	if s.storeFn.Load() == nil {
+func (s *Component) loadFactbooks(ctx context.Context) []assistantwire.FactbookConfig {
+	if !s.host.StoreInstalled() {
 		return []assistantwire.FactbookConfig{}
 	}
 	out := []assistantwire.FactbookConfig{}
-	for _, c := range s.settings(ctx).Factbooks {
+	for _, c := range s.host.SavedFactbooks(ctx) {
 		if factbooks.ValidateConfig(c) == nil {
 			out = append(out, c)
 		}
@@ -314,33 +315,33 @@ func (s *Service) LoadFactbooks(ctx context.Context) []assistantwire.FactbookCon
 	return out
 }
 
-// getFactbooks is assistant.factbooks as saved, a JSON list.
-func (s *Service) getFactbooks(ctx context.Context) (string, error) {
-	raw, err := json.Marshal(s.LoadFactbooks(ctx))
+// GetFactbooks is assistant.factbooks as saved, a JSON list.
+func (c *Component) GetFactbooks(ctx context.Context) (string, error) {
+	raw, err := json.Marshal(c.loadFactbooks(ctx))
 	return "now: " + string(raw) + "\n", err
 }
 
-// setFactbooks saves assistant.factbooks: the whole list, strict-decoded and checked by the factbooks component; []
-// removes them. The approval card and the settings write stay in the root Service machinery.
-func (s *Service) setFactbooks(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+// SetFactbooks saves assistant.factbooks: the whole list, strict-decoded and checked by the factbooks component; []
+// removes them. The approval card and the settings write stay with the root's settings tool (Change).
+func (c *Component) SetFactbooks(ctx context.Context, raw json.RawMessage) (*Change, error) {
 	value, err := factbooks.ParseConfigs(raw)
 	if err != nil {
 		return nil, factbooks.BadSettingsError(err)
 	}
-	before := s.LoadFactbooks(ctx)
+	before := c.loadFactbooks(ctx)
 	if factbooks.SameConfigs(before, value) || len(before) == 0 && len(value) == 0 {
-		return &ownChange{summary: factbooks.UnchangedSummary(s.lang(ctx))}, nil
+		return &Change{summary: factbooks.UnchangedSummary(c.host.Lang(ctx))}, nil
 	}
-	if s.store() == nil {
+	if c.host.Store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
+	return &Change{cardText: func(l i18n.Lang) string {
 		return factbooks.ChangeCardText(l, before, value)
 	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Factbooks = value; return nil }); err != nil {
+		if err := c.host.SaveFactbooks(ctx, value); err != nil {
 			return "", err
 		}
-		s.settingsChanged(ctx)
-		return factbooks.SavedMessage(s.lang(ctx), value), nil
+		c.host.SettingsChanged(ctx)
+		return factbooks.SavedMessage(c.host.Lang(ctx), value), nil
 	}}, nil
 }
