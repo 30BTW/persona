@@ -456,7 +456,14 @@ describe("Composer", () => {
 
 describe("tap areas", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const hit = (html: string, label: string) => new RegExp(`<button[^>]*aria-label="${label}"[^>]*class="touch-hit `).test(html) || new RegExp(`<button[^>]*class="touch-hit [^"]*"[^>]*aria-label="${label}"`).test(html);
+  // A button's tap area on a touch screen: `touch-hit` (or `touch-hit-corner`) draws an invisible square of at least
+  // 44 px around it (styles.css), wherever the utility sits among its classes, and a button that clips its own overflow
+  // would cut that square back to its box. Read from the button's classes, not their order (#28140 put `button-press`
+  // first and nothing moved).
+  const classesOf = (tag: string) => tag.match(/class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
+  const reaches = (classes: string[], utility = "touch-hit") => classes.includes(utility) && !classes.some((c) => /^overflow-(hidden|clip)$/.test(c));
+  const buttons = (html: string, attr: string) => html.match(new RegExp(`<button[^>]*${attr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^>]*>`, "g")) ?? [];
+  const hit = (html: string, label: string, utility?: string) => buttons(html, `aria-label="${label}"`).some((tag) => reaches(classesOf(tag), utility));
 
   it("covers the composer's row: + and send", () => {
     vi.stubGlobal("localStorage", { getItem: () => null });
@@ -467,7 +474,7 @@ describe("tap areas", () => {
   it("covers a card's hand back, a question's options and its arrows", () => {
     const html = cards({ narrow: false, interactions: [three[1]] });
     expect(hit(html, "交给电脑处理")).toBe(true);
-    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*class="touch-hit /);
+    expect(buttons(html, 'aria-pressed="false"').some((tag) => reaches(classesOf(tag)))).toBe(true);
     // a lone single-choice question answers on a tap: no arrow, its hint in its place (#22683)
     expect(hit(html, "下一题") || hit(html, "发送回答")).toBe(false);
     expect(html).toContain("data-single-choice-hint");
@@ -479,7 +486,7 @@ describe("tap areas", () => {
   it("covers an attachment's remove button", () => {
     const html = renderToStaticMarkup(<AttachmentTray attachments={[{ id: "a", name: "a.png", url: "blob:a" }]} onRemove={() => {}} />);
     // grown out of the tile's corner, not centred on it: the picture's middle stays the picture's (ui/AttachmentTray.test.tsx)
-    expect(html).toMatch(/<button[^>]*aria-label="移除 a.png"[^>]*class="touch-hit-corner /);
+    expect(hit(html, "移除 a.png", "touch-hit-corner")).toBe(true);
     // its tile does not clip the area
     expect(html).not.toMatch(/group\/att relative overflow-hidden/);
   });
