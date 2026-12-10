@@ -900,3 +900,243 @@ func TestWorkspaceBoardBatchRequestBounds(t *testing.T) {
 		t.Fatal("oversized body reached persistence")
 	}
 }
+
+func TestWorkspaceCatalogFsStatFailureAndWindowsCwdKey(t *testing.T) {
+	t.Run("fs_stat_failure_preserves_bound_and_session_availability", func(t *testing.T) {
+		store := newMemoryBoardStore()
+		d := newBoardDevs()
+		s, _ := newBoardService(t, store, d)
+		statMode := "ok"
+		d.add("laptop", func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			switch method {
+			case "workspaces.list":
+				return proto.WorkspacesResponse{Workspaces: []proto.Workspace{
+					{ID: "herdr-1", Source: "herdr", SourceID: "herdr-1", Title: "Herdr", Cwd: "/work/herdr", Available: true},
+				}}, nil
+			case "workspace.resolve":
+				var req struct {
+					Path string `json:"path"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				return proto.Workspace{ID: req.Path, Source: "directory", SourceID: req.Path, Title: "Dir", Cwd: req.Path, Available: true}, nil
+			case "fs.stat":
+				switch statMode {
+				case "error":
+					return nil, context.DeadlineExceeded
+				case "missing":
+					var req struct{ Paths []string }
+					_ = json.Unmarshal(raw, &req)
+					stats := make([]map[string]string, 0, len(req.Paths))
+					for _, p := range req.Paths {
+						stats = append(stats, map[string]string{"path": p, "kind": "missing"})
+					}
+					return map[string]any{"stats": stats}, nil
+				default:
+					var req struct{ Paths []string }
+					_ = json.Unmarshal(raw, &req)
+					stats := make([]map[string]string, 0, len(req.Paths))
+					for _, p := range req.Paths {
+						stats = append(stats, map[string]string{"path": p, "kind": "dir"})
+					}
+					return map[string]any{"stats": stats}, nil
+				}
+			default:
+				return nil, errors.New("unexpected method: " + method)
+			}
+		})
+		d.setSessions("laptop", []proto.Session{{SessionID: "sess-1", Cwd: "/work/sess-only", SpaceName: "Session Only"}})
+
+		// Bind both the herdr workspace and a directory-only workspace card.
+		st := boardState(t, boardCall(s, "POST", "/api/v1/workspace-board", `{"revision":0,"action":"add_card","machine_id":"laptop","cwd":"/work/herdr","title":"Herdr Card","column_id":"todo"}`, roleFull))
+		_ = boardState(t, boardCall(s, "POST", "/api/v1/workspace-board", fmt.Sprintf(`{"revision":%d,"action":"add_card","machine_id":"laptop","cwd":"/work/dir-only","title":"Dir Card","column_id":"todo"}`, st.Revision), roleFull))
+
+		read := func() map[string]proto.Workspace {
+			t.Helper()
+			w := discoverBoardCatalog(s)
+			var resp proto.WorkspacesResponse
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+				t.Fatalf("workspaces HTTP %d: %s", w.Code, w.Body)
+			}
+			byCwd := map[string]proto.Workspace{}
+			for _, row := range resp.Workspaces {
+				byCwd[row.Cwd] = row
+			}
+			return byCwd
+		}
+
+		initial := read()
+		for _, cwd := range []string{"/work/herdr", "/work/dir-only", "/work/sess-only"} {
+			if !initial[cwd].Available || initial[cwd].LastSeen == "" {
+				t.Fatalf("initial discovery expected %s available with LastSeen: %+v", cwd, initial[cwd])
+			}
+		}
+		dirCardLastSeen := initial["/work/dir-only"].LastSeen
+
+		// When fs.stat times out after workspaces.list succeeds, none of them should be clobbered to unavailable.
+		statMode = "error"
+		onStatErr := read()
+		for _, cwd := range []string{"/work/herdr", "/work/dir-only", "/work/sess-only"} {
+			if !onStatErr[cwd].Available {
+				t.Fatalf("fs.stat error clobbered availability for %s: %+v", cwd, onStatErr[cwd])
+			}
+		}
+		if onStatErr["/work/dir-only"].LastSeen != dirCardLastSeen {
+			t.Fatalf("fs.stat error lost prior LastSeen for directory card: got %q want %q", onStatErr["/work/dir-only"].LastSeen, dirCardLastSeen)
+		}
+
+		// Confirmed missing from fs.stat must still mark all three unavailable.
+		statMode = "missing"
+		onMissing := read()
+		for _, cwd := range []string{"/work/herdr", "/work/dir-only", "/work/sess-only"} {
+			if onMissing[cwd].Available {
+				t.Fatalf("confirmed missing directory %s stayed available: %+v", cwd, onMissing[cwd])
+			}
+		}
+
+		// A subsequent fs.stat timeout must not revive previously-missing session or directory cards.
+		statMode = "error"
+		onStatErrAfterMissing := read()
+		for _, cwd := range []string{"/work/dir-only", "/work/sess-only"} {
+			if onStatErrAfterMissing[cwd].Available {
+				t.Fatalf("fs.stat error revived previously missing %s: %+v", cwd, onStatErrAfterMissing[cwd])
+			}
+		}
+	})
+
+	t.Run("both_list_and_stat_failure_marks_unavailable", func(t *testing.T) {
+		store := newMemoryBoardStore()
+		d := newBoardDevs()
+		s, _ := newBoardService(t, store, d)
+		failAll := false
+		d.add("laptop", func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			if failAll {
+				return nil, context.DeadlineExceeded
+			}
+			return directoryNode(ctx, method, raw)
+		})
+		d.setSessions("laptop", []proto.Session{{SessionID: "sess-1", Cwd: "/work/sess-only", SpaceName: "Session Only"}})
+		_ = boardState(t, boardCall(s, "POST", "/api/v1/workspace-board", `{"revision":0,"action":"add_card","machine_id":"laptop","cwd":"/work/weather","title":"Weather","column_id":"todo"}`, roleFull))
+		_ = discoverBoardCatalog(s)
+
+		failAll = true
+		w := discoverBoardCatalog(s)
+		var resp proto.WorkspacesResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+			t.Fatalf("workspaces HTTP %d: %s", w.Code, w.Body)
+		}
+		for _, row := range resp.Workspaces {
+			if row.Available {
+				t.Fatalf("entry stayed available when both workspaces.list and fs.stat failed: %+v", row)
+			}
+		}
+	})
+
+	t.Run("windows_cwd_case_mismatch_live_and_cached", func(t *testing.T) {
+		store := newMemoryBoardStore()
+		d := newBoardDevs()
+		s, _ := newBoardService(t, store, d)
+		d.add("win", func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			switch method {
+			case "workspaces.list":
+				return proto.WorkspacesResponse{Workspaces: []proto.Workspace{
+					{ID: "app", Source: "herdr", SourceID: "app", Title: "App", Cwd: `C:\Users\dev\app`, Available: true},
+					{ID: "gone", Source: "herdr", SourceID: "gone", Title: "Gone", Cwd: `C:\Users\dev\gone`, Available: true},
+				}}, nil
+			case "workspace.resolve":
+				return proto.Workspace{ID: "app", Source: "directory", SourceID: "app", Title: "App", Cwd: `C:\Users\Dev\App`, Available: true}, nil
+			case "fs.stat":
+				return map[string]any{"stats": []map[string]string{
+					{"path": `C:\Users\DEV\APP`, "kind": "dir"},
+					{"path": `C:\Users\DEV\SESS`, "kind": "dir"},
+					{"path": `C:\Users\DEV\GONE`, "kind": "missing"},
+				}}, nil
+			default:
+				return nil, errors.New("unexpected method: " + method)
+			}
+		})
+		d.setSessions("win", []proto.Session{{SessionID: "win-sess", Cwd: `C:/Users/dev/sess`, SpaceName: "Win Sess"}})
+		_ = boardState(t, boardCall(s, "POST", "/api/v1/workspace-board", `{"revision":0,"action":"add_card","machine_id":"win","cwd":"C:\\Users\\Dev\\App","title":"App","column_id":"todo"}`, roleFull))
+
+		byKey := func(workspaces []proto.Workspace) map[string]proto.Workspace {
+			out := map[string]proto.Workspace{}
+			for _, w := range workspaces {
+				out[workspaceboard.CwdKey(w.Cwd)] = w
+			}
+			return out
+		}
+
+		// Live discovery: fs.stat returns different Windows case and backslashes.
+		w := discoverBoardCatalog(s)
+		var live proto.WorkspacesResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &live) != nil {
+			t.Fatalf("live workspaces HTTP %d: %s", w.Code, w.Body)
+		}
+		liveByKey := byKey(live.Workspaces)
+		if !liveByKey["c:/users/dev/app"].Available {
+			t.Fatalf("live bound Windows workspace marked unavailable on case mismatch: %+v", liveByKey["c:/users/dev/app"])
+		}
+		if !liveByKey["c:/users/dev/sess"].Available {
+			t.Fatalf("live Windows session workspace marked unavailable on case mismatch: %+v", liveByKey["c:/users/dev/sess"])
+		}
+		if liveByKey["c:/users/dev/gone"].Available {
+			t.Fatalf("live missing Windows workspace stayed available on case mismatch: %+v", liveByKey["c:/users/dev/gone"])
+		}
+
+		// Cached catalog: card.Cwd ("c:/Users/Dev/App") differs in case from snapshot entry ("c:/Users/dev/app").
+		req, err := http.NewRequest("GET", "/api/v1/workspaces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cachedResp, err := s.workspaceCatalog(req, store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cachedList, _ := cachedResp["workspaces"].([]proto.Workspace)
+		cachedByKey := byKey(cachedList)
+		if !cachedByKey["c:/users/dev/app"].Available {
+			t.Fatalf("cached bound Windows workspace marked unavailable on case mismatch: %+v", cachedByKey["c:/users/dev/app"])
+		}
+		if !cachedByKey["c:/users/dev/sess"].Available {
+			t.Fatalf("cached Windows session workspace marked unavailable: %+v", cachedByKey["c:/users/dev/sess"])
+		}
+		if cachedByKey["c:/users/dev/gone"].Available {
+			t.Fatalf("cached missing Windows workspace flipped available: %+v", cachedByKey["c:/users/dev/gone"])
+		}
+	})
+
+	t.Run("cached_only_merges_multiple_entries_per_directory_with_or", func(t *testing.T) {
+		store := newMemoryBoardStore()
+		d := newBoardDevs()
+		d.add("laptop", directoryNode)
+		s, _ := newBoardService(t, store, d)
+		raw, err := json.Marshal([]proto.Workspace{
+			qualifyWorkspace("laptop", proto.Workspace{Source: "orca", SourceID: "ok", Title: "OK", Cwd: "/work/shared", Available: true}),
+			qualifyWorkspace("laptop", proto.Workspace{Source: "herdr", SourceID: "failed", Title: "Failed", Cwd: "/work/shared", Available: false}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveWorkspaceSnapshot(t.Context(), "laptop", raw); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest("GET", "/api/v1/workspaces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cachedResp, err := s.workspaceCatalog(req, store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cachedList, _ := cachedResp["workspaces"].([]proto.Workspace)
+		bySource := map[string]proto.Workspace{}
+		for _, item := range cachedList {
+			bySource[item.Source] = item
+		}
+		if !bySource["orca"].Available {
+			t.Fatalf("later unavailable snapshot entry clobbered available entry at same directory: %+v", cachedList)
+		}
+		if bySource["herdr"].Available {
+			t.Fatalf("unavailable snapshot entry unexpectedly became available: %+v", cachedList)
+		}
+	})
+}
