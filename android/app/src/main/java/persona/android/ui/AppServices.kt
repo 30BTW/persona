@@ -81,6 +81,7 @@ class ShellSession(
     val coreTasksApi: CoreTasksApi? = null,
     val personalTodosApi: PersonalTodosApi? = null,
     val assistantModulesApi: AssistantModulesApi? = null,
+    val capabilitiesCatalogApi: CapabilitiesCatalogApi? = null,
 ) {
     val agents = object : AgentsDependencies {
         override fun sessions() = this@ShellSession.sessions
@@ -203,7 +204,8 @@ class AppServices @Inject constructor(
                     savedPromptsConnection = socket, hostAbilities = shell.hostAbilities, sidebarNavigation = stack.sidebarNavigation,
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
                     review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
-                    personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi)
+                    personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi,
+                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi)
                 try {
                     coroutineScope {
                         launch {

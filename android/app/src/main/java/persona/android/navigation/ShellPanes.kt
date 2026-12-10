@@ -24,7 +24,7 @@ internal fun isDetailDestination(key: NavKey): Boolean = when (key) {
     is InboxItemUiRoute, is InboxItemDetailRoute, is InboxEventRoute,
     is SettingsPageRoute, PairingRoute, PhoneToolsRoute, MachinesRoute, is MachineDetailRoute, is AddComputerRoute, TerminalPanesRoute,
     is EngineRoute, is ModelPurposeRoute, is ModelProviderRoute, AssistantSettingsRoute, SavedPromptsRoute, AssistantRepositoriesRoute, AssistantSkillsRoute, is ExtensionRoute, is ExtensionUiRoute,
-    ExtensionMarketRoute, is ExtensionCatalogRoute, ExtensionMarketsRoute, is LauncherRoute, is ChannelRoute, is ManagerRoute, is ConnectorRoute -> true
+    ExtensionMarketRoute, is ExtensionCatalogRoute, ExtensionMarketsRoute, is LauncherRoute, is ChannelRoute, is ManagerRoute, is ConnectorRoute, is CapabilityDetailRoute -> true
     // A space's page and a computer's projects open beside the Agents list too; a conversation opened from them goes on top.
     is SpaceRoute, is MachineSpacesRoute, is CompareRunsRoute -> true
     else -> false

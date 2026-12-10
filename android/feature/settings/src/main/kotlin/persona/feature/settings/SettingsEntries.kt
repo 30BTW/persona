@@ -123,6 +123,10 @@ data class SettingsServices(
     val pushGrading: PushGradingApi? = null,
     /** Settings › Agents › Manual mark as read (#7356): the selected hub's switch, with the pins and mutes; null in demo mode. */
     val readSettings: persona.core.contracts.api.HubPreferences? = null,
+    /** Pure `/api/v1/assistant/capabilities` catalog API (per-manager scoped); null in demo or older call sites. */
+    val capabilitiesCatalog: CapabilitiesCatalogApi? = null,
+    /** Per-manager built-in module switches (`GET`/`PUT /api/v1/assistant/modules`); null in demo or older call sites. */
+    val assistantModules: AssistantModulesApi? = null,
 )
 
 fun EntryProviderScope<NavKey>.settingsEntries(navigator: Navigator, services: SettingsServices? = null) {

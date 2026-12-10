@@ -182,6 +182,7 @@ class Router(
         is ModelPurposeRoute -> key.takeIf { it.purposeId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is ChannelRoute -> key.takeIf { it.channelId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is ConnectorRoute -> key.takeIf { it.connectorId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
+        is CapabilityDetailRoute -> key.takeIf { it.kind.isNotBlank() && it.id.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is ManagerRoute -> key.takeIf { it.managerId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         else -> resolve(key)
     }
@@ -263,7 +264,7 @@ fun restoreSecondaryParents(stack: MutableList<NavKey>) {
         val key = stack[index]
         val parent = when (key) {
             PairingRoute, ConnectionSettingsRoute, SavedPromptsRoute, AssistantRepositoriesRoute, AssistantSkillsRoute, is SettingsPageRoute, is ExtensionRoute,
-            is ModelProviderRoute, is ChannelRoute, is ManagerRoute, is ConnectorRoute,
+            is ModelProviderRoute, is ChannelRoute, is ManagerRoute, is ConnectorRoute, is CapabilityDetailRoute,
             ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute -> SettingsRoute.takeUnless { hasSettings }
             // An extension page keeps the Assistant, Inbox or Settings stack it was opened from.
             is ExtensionUiRoute -> null

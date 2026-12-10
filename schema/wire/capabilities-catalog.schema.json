@@ -7,9 +7,10 @@
   "x-out": {
     "go": "server/internal/assistantwire/capabilities_catalog_gen.go",
     "ts": "web/src/lib/capabilities-catalog-wire.ts",
-    "swift": "apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/CapabilitiesCatalogWire.swift"
+    "swift": "apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/CapabilitiesCatalogWire.swift",
+    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/CapabilitiesCatalogWire.kt"
   },
-  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-guard": ["arkts", "rust"],
   "$defs": {
     "IntegrationCategoryID": { "type": "string", "x-id": "IntegrationCategoryID" },
     "IntegrationCategoryMeta": {

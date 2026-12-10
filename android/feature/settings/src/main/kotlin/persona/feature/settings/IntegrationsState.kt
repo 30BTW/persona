@@ -7,7 +7,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import persona.core.contracts.ClientLanguage
 import persona.core.contracts.api.AssistantRepository
+import persona.core.contracts.api.CapabilitiesCatalogApi
 import persona.core.contracts.api.ChannelManagement
 import persona.core.contracts.api.ConnectorsManagement
 import persona.core.contracts.api.CurrentAssistant
@@ -18,8 +20,19 @@ import persona.core.contracts.api.HubConnector
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.LarkStatus
 import persona.core.contracts.api.MailAccount
+import persona.core.contracts.api.supportsCapabilitiesCatalog
+import persona.core.contracts.generated.CapabilityCatalog
+import persona.core.contracts.generated.CapabilityCatalogItem
+import persona.core.contracts.generated.CapabilityKind
+import persona.core.contracts.generated.CapabilityModuleLifecycle
+import persona.core.contracts.generated.CapabilityOrigin
+import persona.core.contracts.generated.CapabilityTier
+import persona.core.contracts.generated.IntegrationCategoryID
+import persona.core.contracts.generated.IntegrationCategoryMeta
+import persona.core.contracts.generated.TaskManagerID
 import persona.core.designsystem.MailAccess
 import persona.core.designsystem.Status
+import persona.core.designsystem.icons.PhIcon
 import persona.core.navigation.SettingsPage
 
 internal enum class IntegrationCapability(val sortRank: Int) {
@@ -34,6 +47,13 @@ internal enum class IntegrationFilter {
     Channels,
     Data,
     Tools,
+}
+
+internal enum class CapabilitySourceFilter {
+    All,
+    Installed,
+    Builtin,
+    Attention,
 }
 
 internal enum class IntegrationGroup {
@@ -54,6 +74,7 @@ internal sealed interface IntegrationDestination {
     data class MarketExtension(val marketId: String, val extensionId: String, val manager: String?) : IntegrationDestination
     data class Extension(val extensionId: String, val manager: String?) : IntegrationDestination
     data class Connector(val connectorId: String, val manager: String?) : IntegrationDestination
+    data class Capability(val kind: String, val id: String, val manager: String) : IntegrationDestination
     data class Page(val page: SettingsPage) : IntegrationDestination
 }
 
@@ -64,6 +85,7 @@ internal sealed interface IntegrationVisual {
     data object Connector : IntegrationVisual
     data class Channel(val channel: HubChannel) : IntegrationVisual
     data class Extension(val iconUrl: String?) : IntegrationVisual
+    data class Capability(val icon: PhIcon) : IntegrationVisual
 }
 
 internal data class IntegrationCatalogEntry(
@@ -77,6 +99,14 @@ internal data class IntegrationCatalogEntry(
     val visual: IntegrationVisual,
     val destination: IntegrationDestination?,
     val isMarket: Boolean = false,
+    val rawName: String? = null,
+    val description: String? = null,
+    val categoryIds: List<IntegrationCategoryID> = emptyList(),
+    val tier: CapabilityTier = CapabilityTier.Featured,
+    val isBuiltin: Boolean = false,
+    val isInstalled: Boolean = false,
+    val moduleLifecycle: CapabilityModuleLifecycle? = null,
+    val capabilityOrigin: CapabilityOrigin? = null,
 ) {
     val primaryCapabilityRank: Int
         get() = capabilities.minOfOrNull(IntegrationCapability::sortRank) ?: IntegrationCapability.Tools.sortRank
@@ -91,6 +121,9 @@ internal data class IntegrationCatalogEntry(
 
     val isProblem: Boolean
         get() = statusTone == IntegrationStatusTone.Error || statusTone == IntegrationStatusTone.Attention
+
+    val isAdvancedBuiltin: Boolean
+        get() = tier == CapabilityTier.Advanced && isBuiltin
 }
 
 internal data class IntegrationCatalogSection(
@@ -120,6 +153,205 @@ internal data class IntegrationCatalogSnapshot(
             if (groupItems.isEmpty()) null else IntegrationCatalogSection(group, groupItems)
         }
     }
+}
+
+internal data class CapabilityCatalogPartition(
+    val primarySections: List<IntegrationCatalogSection>,
+    val advancedBuiltin: List<IntegrationCatalogEntry>,
+) {
+    val isEmpty: Boolean get() = primarySections.isEmpty() && advancedBuiltin.isEmpty()
+}
+
+internal data class ServerCapabilityCatalogSnapshot(
+    val managerId: String,
+    val categories: List<IntegrationCategoryMeta> = emptyList(),
+    val items: List<IntegrationCatalogEntry> = emptyList(),
+    val total: Int = items.size,
+) {
+    /** Only non-empty server categories are shown as filter chips. */
+    val visibleCategories: List<IntegrationCategoryMeta>
+        get() = categories.filter { it.count > 0 }
+
+    private val categoryLabelMap: Map<IntegrationCategoryID, String> by lazy {
+        categories.associate { it.id to it.label }
+    }
+
+    val attentionCount: Int get() = items.count { it.group == IntegrationGroup.Attention }
+
+    fun sourceCount(filter: CapabilitySourceFilter): Int = when (filter) {
+        CapabilitySourceFilter.All -> items.size
+        CapabilitySourceFilter.Installed -> items.count { it.isInstalled }
+        CapabilitySourceFilter.Builtin -> items.count { it.isBuiltin }
+        CapabilitySourceFilter.Attention -> attentionCount
+    }
+
+    fun filteredItems(
+        source: CapabilitySourceFilter,
+        categoryId: IntegrationCategoryID?,
+        query: String,
+    ): List<IntegrationCatalogEntry> = items.filter { item ->
+        val matchesSource = when (source) {
+            CapabilitySourceFilter.All -> true
+            CapabilitySourceFilter.Installed -> item.isInstalled
+            CapabilitySourceFilter.Builtin -> item.isBuiltin
+            CapabilitySourceFilter.Attention -> item.group == IntegrationGroup.Attention
+        }
+        val matchesCategory = categoryId == null || categoryId in item.categoryIds
+        val matchesQuery = query.isBlank() || matchesCapabilitySearch(item, query)
+        matchesSource && matchesCategory && matchesQuery
+    }
+
+    fun partition(
+        source: CapabilitySourceFilter,
+        categoryId: IntegrationCategoryID?,
+        query: String,
+    ): CapabilityCatalogPartition {
+        val filtered = filteredItems(source, categoryId, query)
+        val collapseAdvanced = source == CapabilitySourceFilter.All && categoryId == null && query.isBlank()
+        val primary = mutableListOf<IntegrationCatalogEntry>()
+        val advanced = mutableListOf<IntegrationCatalogEntry>()
+        for (item in filtered) {
+            // Keep items needing attention visible inline; fold calm advanced built-ins at the bottom in default All view.
+            if (collapseAdvanced && item.isAdvancedBuiltin && item.group != IntegrationGroup.Attention) {
+                advanced += item
+            } else {
+                primary += item
+            }
+        }
+        val sections = listOf(IntegrationGroup.Attention, IntegrationGroup.InUse, IntegrationGroup.Available).mapNotNull { group ->
+            val groupItems = primary.filter { it.group == group }
+            if (groupItems.isEmpty()) null else IntegrationCatalogSection(group, groupItems)
+        }
+        return CapabilityCatalogPartition(primarySections = sections, advancedBuiltin = advanced)
+    }
+
+    private fun matchesCapabilitySearch(item: IntegrationCatalogEntry, query: String): Boolean {
+        val categoryText = item.categoryIds.flatMap { id ->
+            listOfNotNull(id.raw, categoryLabelMap[id])
+        }.joinToString(" ")
+        val aliases = listOfNotNull(
+            item.rawName,
+            item.description,
+            item.moduleLifecycle?.moduleId?.raw,
+            categoryText,
+        ).joinToString(" ")
+        return settingsSearchMatches(query, item.title, item.subtitle, aliases)
+    }
+}
+
+private fun legacyCapabilitiesFromOpenCategories(categories: List<IntegrationCategoryID>): Set<IntegrationCapability> {
+    val out = linkedSetOf<IntegrationCapability>()
+    for (cat in categories) {
+        when (cat.raw) {
+            "channels", "voice_media" -> out += IntegrationCapability.Channels
+            "data" -> out += IntegrationCapability.Data
+            else -> out += IntegrationCapability.Tools
+        }
+    }
+    if (out.isEmpty()) out += IntegrationCapability.Tools
+    return out
+}
+
+internal fun buildServerCapabilityCatalog(
+    res: Resources,
+    catalog: CapabilityCatalog,
+    managerId: String,
+    includePhone: Boolean = true,
+    phonePermissionsOn: Int = 0,
+): ServerCapabilityCatalogSnapshot {
+    val categoryIcons = catalog.categories.associate { it.id to it.icon }
+    val entries = mutableListOf<IntegrationCatalogEntry>()
+
+    // Keep Android's local device settings entry associated under devices_infra without conflating with
+    // connector:iphone or granting device consent on the device's behalf.
+    if (includePhone) {
+        val active = phonePermissionsOn > 0
+        entries += IntegrationCatalogEntry(
+            key = "builtin:phone",
+            title = res.getString(R.string.settings_diag_phone),
+            subtitle = res.getString(R.string.settings_row_phone_subtitle),
+            statusText = ConnectorText.device(res, phonePermissionsOn),
+            statusTone = if (active) IntegrationStatusTone.Active else IntegrationStatusTone.Neutral,
+            group = if (active) IntegrationGroup.InUse else IntegrationGroup.Available,
+            capabilities = setOf(IntegrationCapability.Data),
+            visual = IntegrationVisual.Phone,
+            destination = IntegrationDestination.Page(SettingsPage.PhoneData),
+            description = res.getString(R.string.settings_row_phone_subtitle),
+            categoryIds = listOf(IntegrationCategoryID("devices_infra")),
+            tier = CapabilityTier.Featured,
+            isBuiltin = true,
+            isInstalled = false,
+            capabilityOrigin = CapabilityOrigin.BuiltinService,
+        )
+    }
+
+    catalog.items.forEach { item ->
+        entries += capabilityCatalogEntry(res, item, managerId, categoryIcons)
+    }
+
+    val sorted = entries.sortedWith(
+        compareBy<IntegrationCatalogEntry>(
+            { it.group.ordinal },
+            { if (it.group == IntegrationGroup.Attention) it.statusTone.severityRank else 0 },
+            { it.primaryCapabilityRank },
+            { it.title.lowercase(java.util.Locale.ROOT) },
+            { it.key },
+        ),
+    )
+
+    return ServerCapabilityCatalogSnapshot(
+        managerId = managerId,
+        categories = catalog.categories,
+        items = sorted,
+        total = catalog.total,
+    )
+}
+
+private fun capabilityCatalogEntry(
+    res: Resources,
+    item: CapabilityCatalogItem,
+    managerId: String,
+    categoryIcons: Map<IntegrationCategoryID, String?>,
+): IntegrationCatalogEntry {
+    val lifecycle = item.moduleLifecycle
+    val isBuiltin = isBuiltinCapabilityOrigin(item.origin, item.ref, lifecycle)
+    val isInstalled = isInstalledCapabilityOrigin(item.origin)
+    val moduleId = lifecycle?.moduleId?.raw ?: item.ref.id.raw.takeIf { item.ref.kind == CapabilityKind.BuiltinModule }
+    val localized = if (isBuiltin) builtinModuleCopy(res, moduleId) else null
+    val title = localized?.title ?: item.name.trim().ifBlank { item.ref.id.raw }
+    val description = localized?.description ?: item.description?.takeIf(String::isNotBlank)
+    val status = capabilityStatusDisplay(res, item.availability, item.ref, lifecycle, item.relationshipIssue)
+    val lifecycleNote = when {
+        lifecycle?.compiled == true && lifecycle.restartRequired ->
+            res.getString(R.string.settings_cap_module_restart_pending_hint)
+        !lifecycle?.reason?.raw.isNullOrBlank() -> lifecycle?.reason?.raw
+        item.relationshipIssue != null -> capabilityRelationshipIssueText(res, item.relationshipIssue!!)
+        else -> null
+    }
+    val subtitle = lifecycleNote
+        ?: description
+        ?: if (isPersonaAppCapability(item.ref)) res.getString(R.string.settings_cap_persona_auto_subtitle) else null
+    val primaryCatIcon = item.categories.firstOrNull()?.let { categoryIcons[it] }
+    val icon = capabilityItemIcon(item.ref, moduleId, primaryCatIcon)
+    return IntegrationCatalogEntry(
+        key = "cap:${item.ref.manager.raw}:${item.ref.kind.raw}:${item.ref.id.raw}",
+        title = title,
+        subtitle = subtitle,
+        statusText = status.text,
+        statusTone = status.tone,
+        group = status.group,
+        capabilities = legacyCapabilitiesFromOpenCategories(item.categories),
+        visual = IntegrationVisual.Capability(icon),
+        destination = IntegrationDestination.Capability(item.ref.kind.raw, item.ref.id.raw, managerId),
+        rawName = item.name,
+        description = description,
+        categoryIds = item.categories,
+        tier = item.tier,
+        isBuiltin = isBuiltin,
+        isInstalled = isInstalled,
+        moduleLifecycle = lifecycle,
+        capabilityOrigin = item.origin,
+    )
 }
 
 internal data class IntegrationCatalogInput(
@@ -435,6 +667,10 @@ internal fun buildIntegrationCatalog(res: Resources, input: IntegrationCatalogIn
 internal data class IntegrationsUiState(
     val loading: Boolean = false,
     val loadedOnce: Boolean = false,
+    val usesServerCapabilities: Boolean = false,
+    val serverCatalog: CapabilityCatalog? = null,
+    val serverCatalogManager: String? = null,
+    val serverCatalogError: Throwable? = null,
     val channels: List<HubChannel> = emptyList(),
     val extensions: List<HubExtension> = emptyList(),
     val marketsAvailable: Boolean = false,
@@ -449,6 +685,7 @@ internal class IntegrationsListModel(
     private val extensionsApi: ExtensionManagement?,
     private val connectorsApi: ConnectorsManagement?,
     private val assistantRepo: AssistantRepository?,
+    private val capabilitiesApi: CapabilitiesCatalogApi? = null,
 ) {
     private val mutable = MutableStateFlow(IntegrationsUiState())
     val state = mutable.asStateFlow()
@@ -459,8 +696,119 @@ internal class IntegrationsListModel(
         mailAccess: MailAccess,
         larkChats: Boolean,
         refreshAssistant: Boolean = false,
+        assistant: CurrentAssistant = CurrentAssistant(),
+        lang: String = ClientLanguage.tag,
     ) {
-        mutable.update { it.copy(loading = true, partialError = false) }
+        val useServer = capabilitiesApi != null && assistant.manager.supportsCapabilitiesCatalog()
+        if (useServer) {
+            loadServerCapabilities(
+                managerId = assistant.id,
+                lang = lang,
+                extensionsAvailable = extensionsAvailable,
+                refreshAssistant = refreshAssistant,
+            )
+            return
+        }
+        loadLegacyCatalog(
+            channelsAvailable = channelsAvailable,
+            extensionsAvailable = extensionsAvailable,
+            mailAccess = mailAccess,
+            larkChats = larkChats,
+            refreshAssistant = refreshAssistant,
+        )
+    }
+
+    private suspend fun loadServerCapabilities(
+        managerId: String,
+        lang: String,
+        extensionsAvailable: Boolean,
+        refreshAssistant: Boolean,
+    ) {
+        val api = capabilitiesApi ?: return
+        mutable.update { prev ->
+            val sameManager = prev.serverCatalogManager == managerId && prev.usesServerCapabilities
+            prev.copy(
+                loading = true,
+                usesServerCapabilities = true,
+                serverCatalog = if (sameManager) prev.serverCatalog else null,
+                serverCatalogManager = managerId,
+                serverCatalogError = null,
+                partialError = false,
+            )
+        }
+        try {
+            coroutineScope {
+                val assistantJob = if (refreshAssistant && assistantRepo != null) {
+                    async { runCatching { assistantRepo.refresh() } }
+                } else null
+                val marketsJob = if (extensionsApi != null && extensionsAvailable) {
+                    async {
+                        try { extensionsApi.listing().markets }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                } else null
+                val catalogResult = runCatching {
+                    api.catalog(TaskManagerID(managerId), lang)
+                }
+                assistantJob?.await()
+                val markets = marketsJob?.await()
+                catalogResult.fold(
+                    onSuccess = { catalog ->
+                        mutable.update { prev ->
+                            prev.copy(
+                                loading = false,
+                                loadedOnce = true,
+                                usesServerCapabilities = true,
+                                serverCatalog = catalog,
+                                serverCatalogManager = managerId,
+                                serverCatalogError = null,
+                                marketsAvailable = markets ?: if (extensionsAvailable) prev.marketsAvailable else false,
+                                partialError = false,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        // Never fall back to legacy assembly or another manager on 403/404/503/scope errors.
+                        mutable.update { prev ->
+                            prev.copy(
+                                loading = false,
+                                loadedOnce = true,
+                                usesServerCapabilities = true,
+                                serverCatalog = null,
+                                serverCatalogManager = managerId,
+                                serverCatalogError = error,
+                                marketsAvailable = markets ?: if (extensionsAvailable) prev.marketsAvailable else false,
+                                partialError = false,
+                            )
+                        }
+                    },
+                )
+            }
+        } catch (e: CancellationException) {
+            mutable.update { it.copy(loading = false) }
+            throw e
+        }
+    }
+
+    private suspend fun loadLegacyCatalog(
+        channelsAvailable: Boolean,
+        extensionsAvailable: Boolean,
+        mailAccess: MailAccess,
+        larkChats: Boolean,
+        refreshAssistant: Boolean,
+    ) {
+        mutable.update {
+            it.copy(
+                loading = true,
+                usesServerCapabilities = false,
+                serverCatalog = null,
+                serverCatalogManager = null,
+                serverCatalogError = null,
+                partialError = false,
+            )
+        }
         var hadError = false
         try {
             coroutineScope {
@@ -514,6 +862,10 @@ internal class IntegrationsListModel(
                     prev.copy(
                         loading = false,
                         loadedOnce = true,
+                        usesServerCapabilities = false,
+                        serverCatalog = null,
+                        serverCatalogManager = null,
+                        serverCatalogError = null,
                         channels = channels ?: if (channelsAvailable) prev.channels else emptyList(),
                         extensions = listing?.extensions ?: if (extensionsAvailable) prev.extensions else emptyList(),
                         marketsAvailable = listing?.markets ?: if (extensionsAvailable) prev.marketsAvailable else false,

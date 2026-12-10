@@ -70,3 +70,7 @@ data class LauncherRoute(val machineId: String, val name: String) : NavKey
 
 /** One connector of Settings › Connectors (its sign-in, switches and inbox settings), by the hub's connector id; an extension's page opens it. */
 @Serializable @SerialName("persona.core.navigation.ConnectorRoute") data class ConnectorRoute(val connectorId: String, val manager: String? = null) : NavKey
+
+/** One capability detail page of Settings › Integrations & Extensions (`GET /api/v1/assistant/capabilities/{kind}/{id}`). */
+@Serializable @SerialName("persona.core.navigation.CapabilityDetailRoute")
+data class CapabilityDetailRoute(val kind: String, val id: String, val manager: String? = null) : NavKey

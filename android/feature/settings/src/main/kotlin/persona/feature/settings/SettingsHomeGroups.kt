@@ -150,7 +150,7 @@ internal fun settingsHomeEntrySelected(rowKey: NavKey?, selected: NavKey?, searc
     if (rowKey == SettingsPageRoute(SettingsPage.Integrations)) {
         return when (selected) {
             is SettingsPageRoute -> selected.page in integrationsChildPages
-            is ChannelRoute, is ConnectorRoute, is ExtensionRoute, is ExtensionUiRoute,
+            is ChannelRoute, is ConnectorRoute, is CapabilityDetailRoute, is ExtensionRoute, is ExtensionUiRoute,
             ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute -> true
             else -> false
         }
