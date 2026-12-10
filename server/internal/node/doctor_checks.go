@@ -53,6 +53,8 @@ func checkRuntimeSocket(ctx context.Context, path string) DoctorCheck {
 	return checkRuntimeSocketIn(ctx, path, i18n.Default)
 }
 
+// This probe checks the endpoint. Instance readiness comes from a runtime.hello
+// accepted into the RuntimeHost registry.
 func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) DoctorCheck {
 	c := DoctorCheck{Name: "runtime.sock"}
 	if _, err := os.Stat(path); err != nil {
@@ -71,7 +73,7 @@ func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) Doct
 		return c
 	}
 	conn.Close()
-	c.Status, c.Detail = DoctorOK, i18n.T(lang, "node-doctor.runtime_socket_ok")
+	c.Status, c.Detail = DoctorOK, i18n.T(lang, "node-doctor.runtime_socket_reachable")
 	return c
 }
 

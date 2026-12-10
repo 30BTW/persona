@@ -8,12 +8,127 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func companionHelloTestHost(ctx context.Context) *RuntimeHost {
+	rh := NewRuntimeHost("test", "runtime.sock")
+	rh.logger = log.New(io.Discard, "", 0)
+	rh.socket = rh.runtimeSocket(ctx, nil)
+	return rh
+}
+
+func wantCompanionSocketWake(t *testing.T, rh *RuntimeHost, want bool) {
+	t.Helper()
+	var woke bool
+	select {
+	case <-rh.socket.wake:
+		woke = true
+	default:
+	}
+	if woke != want {
+		t.Fatalf("socket worker wake = %t, want %t", woke, want)
+	}
+}
+
+func TestCompanionHelloTimeoutsShareSocketCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("early checks are for the Unix runtime socket")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rh := companionHelloTestHost(ctx)
+		var agy, opencode companionHello
+		defer agy.watch(ctx, rh, nil)()
+		gap := companionCheckWindow / 2
+		synctest.Sleep(gap)
+		defer opencode.watch(ctx, rh, nil)()
+		synctest.Sleep(companionHelloGrace - gap - time.Nanosecond)
+		wantCompanionSocketWake(t, rh, false)
+		synctest.Sleep(time.Nanosecond)
+		wantCompanionSocketWake(t, rh, true)
+		// A worker could have drained the first wake before this second timeout.
+		synctest.Sleep(gap)
+		wantCompanionSocketWake(t, rh, false)
+		synctest.Sleep(2 * companionHelloGrace)
+		wantCompanionSocketWake(t, rh, false)
+	})
+}
+
+func TestCompanionHelloWaitEndsWithLaunch(t *testing.T) {
+	for _, reason := range []string{"registered before start returned", "registered after start", "runner exited", "yielded", "context canceled", "named pipe"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				rh := companionHelloTestHost(t.Context())
+				rh.opencode.instance = "builtin-test"
+				register := func() {
+					conn, hello := startOpencodeHello(t, ctx, rh, opencodeRuntimeID, "builtin-test")
+					if err := <-hello; err != nil {
+						conn.Close()
+						t.Fatal(err)
+					}
+					_ = conn.Close()
+				}
+				if reason == "registered before start returned" {
+					register()
+				}
+				if reason == "named pipe" {
+					rh.pipe = `\\.\pipe\persona-test-runtime`
+				}
+				exited := make(chan struct{})
+				rh.opencode.mu.Lock()
+				stop := rh.opencode.hello.watch(ctx, rh, exited)
+				rh.opencode.mu.Unlock()
+				defer stop()
+				switch reason {
+				case "registered after start":
+					register()
+				case "runner exited":
+					close(exited)
+				case "yielded":
+					stop()
+				case "context canceled":
+					cancel()
+				}
+				synctest.Sleep(companionHelloGrace)
+				wantCompanionSocketWake(t, rh, false)
+			})
+		})
+	}
+}
+
+func TestCompanionHelloIgnoresExternalAndPreviousInstances(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("early checks are for the Unix runtime socket")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		rh := companionHelloTestHost(ctx)
+		var previous companionHello
+		stopPrevious := previous.watch(ctx, rh, nil)
+		stopPrevious()
+		rh.opencode.instance = "current"
+		defer rh.opencode.hello.watch(ctx, rh, nil)()
+		for _, id := range []string{opencodeRuntimeID + "-external", opencodeRuntimeID} {
+			conn, hello := startOpencodeHello(t, ctx, rh, id, "previous")
+			defer conn.Close()
+			if err := <-hello; err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Sleep(companionHelloGrace)
+		wantCompanionSocketWake(t, rh, true)
+	})
+}
 
 // sharedHost is a resident node's runtime host on a short temp socket, listening until the test ends.
 func sharedHost(t *testing.T) *RuntimeHost {

@@ -480,6 +480,7 @@ func (rh *RuntimeHost) expectAgyCompanion() {
 		rh.agy.mu.Lock()
 		rh.agy.expected = string(e.Conv)
 		rh.agy.instance, rh.agy.pid, rh.agy.bin = state.Instance, e.ChildPID, state.AgyBin
+		rh.agy.hello = companionHello{}
 		rh.agy.mu.Unlock()
 		return
 	}

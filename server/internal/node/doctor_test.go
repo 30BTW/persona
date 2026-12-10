@@ -132,6 +132,15 @@ func TestDoctorHealthyNode(t *testing.T) {
 	}
 }
 
+func TestDoctorRuntimeSocketReportsReachabilityWithoutRegistration(t *testing.T) {
+	e := newDoctorEnv(t)
+	listenPlain(t, e.opts.RuntimeSock, func(p string) (net.Listener, error) { return net.Listen("unix", p) })
+	check := checkRuntimeSocketIn(t.Context(), e.opts.RuntimeSock, "en")
+	if check.Status != DoctorOK || check.Detail != "Endpoint reachable. Runtime instance registration is unverified." {
+		t.Fatalf("a socket with no runtime protocol returned %+v", check)
+	}
+}
+
 func TestDoctorStaleAndMissingFiles(t *testing.T) {
 	e := newDoctorEnv(t)
 	e.healthy(t)

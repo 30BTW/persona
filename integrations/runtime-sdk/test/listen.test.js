@@ -137,7 +137,11 @@ test('a listening runtime serves its endpoint: the node dials in with the token 
     },
     listSessions: () => [{ session_id: 's1', input_binding: 'driver-forgery', waiting_inputs: [{ task: 'private-task' }] }],
   })
-  const rt = createRuntime(driver, { runtime: 'toy', name: 'Toy', listen: { port: 0, token: 'tok-1' }, refreshMs: 0 })
+  let dialAttempts = 0
+  const rt = createRuntime(driver, {
+    runtime: 'toy', name: 'Toy', listen: { port: 0, token: 'tok-1' }, refreshMs: 0,
+    connect() { dialAttempts++; throw new Error('unexpected outbound dial') },
+  })
   t.after(() => rt.stop())
   const addr = await rt.start()
   assert.equal(addr.address, '127.0.0.1', 'loopback by default')
@@ -161,6 +165,7 @@ test('a listening runtime serves its endpoint: the node dials in with the token 
   await n.peer.call('session.send', { session_id: 's1', text: big, client_msg_id: 'm-2' })
   assert.equal(sent[1].text.length, big.length)
   assert.ok(rt.connected)
+  assert.equal(dialAttempts, 0)
 })
 
 test('a wrong token, a missing subprotocol or another path is refused before the protocol starts', async (t) => {

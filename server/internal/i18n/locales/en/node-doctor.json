@@ -136,7 +136,7 @@
   "role_claude_settings": "Claude Code settings",
   "role_work_dir": "working directory",
   "runtime_socket_missing_hint": "No node is listening: runtimes such as DSH and pi cannot connect; ignore this if you do not use them",
-  "runtime_socket_ok": "Connected",
+  "runtime_socket_reachable": "Endpoint reachable. Runtime instance registration is unverified.",
   "runtime_socket_unavailable": "The socket file exists, but the connection failed ({error})",
   "sandbox_claude_inline_settings_unreadable": "Could not read --settings file {path}; cannot determine whether Claude's own sandbox is enabled",
   "sandbox_claude_own": "Claude enables its own sandbox in {where} (sandbox.enabled), which cannot be combined with the outer sandbox",

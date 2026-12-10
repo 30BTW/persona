@@ -270,6 +270,49 @@ func TestOpencodeBridgeSupervisesAndYieldsToExternalAndPlugin(t *testing.T) {
 	}
 }
 
+func TestOpencodeSlowHelloLeavesChildAndHealthySocketInPlace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("early checks are for the Unix runtime socket")
+	}
+	oldCmd := opencodeBridgeCommand
+	t.Cleanup(func() { opencodeBridgeCommand = oldCmd })
+	opencodeBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
+		return exec.Command("/bin/sh", "-c", "read unused"), nil
+	}
+	rh := sharedHost(t)
+	before, err := os.Lstat(rh.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = rh.runOpencodeBridge(ctx, "test-opencode", nil)
+	}()
+	defer func() { cancel(); <-done }()
+	waitWithin(t, companionHelloGrace+3*time.Second, "early socket check", func() bool {
+		rh.mu.Lock()
+		defer rh.mu.Unlock()
+		return !rh.lastCompanionCheck.IsZero()
+	})
+	select {
+	case <-done:
+		t.Fatal("the slow companion was stopped")
+	default:
+	}
+	instance := rh.builtinOpencodeInstance()
+	rt := dialRuntimeAt(t, rh.path, map[string]any{"runtime": opencodeRuntimeID, "instance": instance})
+	defer rt.conn.Close()
+	if active, ok := rh.reg.activeInstance(opencodeRuntimeID); !ok || active != instance {
+		t.Fatalf("the late hello did not register %q (active %q)", instance, active)
+	}
+	after, err := os.Lstat(rh.path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("health check changed the healthy endpoint: %v", err)
+	}
+}
+
 func TestOpencodeBridgeCommandExtractsAndPassesFlags(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")

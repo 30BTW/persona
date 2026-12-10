@@ -24,7 +24,6 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 		t.Skip("set PERSONA_CODEX_BIN, PERSONA_CLI_BIN and PERSONA_READONLY_CAP_HOME")
 	}
 	dir := readonlySocketTestDir(t)
-	readonlyRetainedSockets(t)
 	t.Setenv("PERSONA_HOME", dir)
 	t.Logf("node socket endpoint: %s", nodeclient.SocketPath())
 	n := codexTestNode(t)
@@ -54,9 +53,29 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := n.listenOnce(ctx); err != nil {
+	tr, err := OpenResidentTransport(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(tr.Close)
+	// Retain the granted socket for the standby phase of this test.
+	tr.sockets.kept = make(map[string]*keptSocket)
+	hook := n.hookSocket(ctx, tr.sockets)
+	if err := hook.check(socketLockWait); err != nil {
+		t.Fatal(err)
+	}
+	serveHook := func(view *socketView) { n.serveHookSocket(ctx, hook, view) }
+	serveHook(hook.view)
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		hook.run(serveHook)
+	}()
+	stopHook := func() {
+		cancel()
+		<-hookDone
+	}
+	t.Cleanup(stopHook)
 	cap, err := os.ReadFile(filepath.Join(capHome, "cap_sid"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,8 +188,9 @@ Write-Output 'PROJECT_CREATE_MODIFY_DELETE_RENAME_MKDIR_DENIED'
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancel()
+	stopHook()
 	standby := newStandby(nil, t.Logf)
+	standby.owner = tr.sockets
 	standby.want()
 	t.Cleanup(standby.unwant)
 	afterStandby, err := os.Stat(nodeclient.SocketPath())

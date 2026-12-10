@@ -24,6 +24,48 @@ import (
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
+func TestPackagedAgyCompanionLogsDialFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an unused Unix socket path")
+	}
+	t.Setenv(runtimepkg.OverrideEnv, "")
+	pkg, err := runtimepkg.Load(agyPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg == nil {
+		t.Skip("run go generate ./internal/runtimepkg to embed the companion")
+	}
+	js, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to run the packaged companion")
+	}
+	t.Setenv("PERSONA_NODEJS", js)
+	home := shortHome(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, "agy"))
+	data := agyCompanionTestDir(t)
+	socket := filepath.Join(data, "runtime.sock")
+	host := NewRuntimeHost("test", socket)
+	companion, err := host.launchAgyCompanion(t.Context(), filepath.Join(home, "unused-agy"), "builtin-agy-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { companion.stop(data) })
+	name := "runner-" + companion.runner.conv + ".log"
+	logPath := filepath.Join(data, "logs", name)
+	want := "persona-agy: persona: dial " + socket + " failed: ENOENT"
+	waitFor(t, "the packaged companion's dial diagnostic in "+name, func() bool {
+		out, _ := os.ReadFile(logPath)
+		select {
+		case <-companion.runner.done:
+			t.Fatalf("companion exited before logging its dial failure: %s", out)
+		default:
+		}
+		return strings.Contains(string(out), want)
+	})
+	t.Logf("%s contains the missing runtime socket path and ENOENT", name)
+}
+
 func TestAgyBridgeCommandKeepsExternalRuntimeStore(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")

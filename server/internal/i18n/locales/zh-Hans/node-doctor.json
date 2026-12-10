@@ -136,7 +136,7 @@
   "role_claude_settings": "Claude Code 的设置",
   "role_work_dir": "工作目录",
   "runtime_socket_missing_hint": "没有 node 在监听：DSH、pi 这类 runtime 连不上；没用到可忽略",
-  "runtime_socket_ok": "可连接",
+  "runtime_socket_reachable": "端点可连接。运行时实例的注册状态未验证。",
   "runtime_socket_unavailable": "文件在但连不上（{error}）",
   "sandbox_claude_inline_settings_unreadable": "读不了 --settings 的 {path}，判断不出 Claude 有没有开自带 sandbox",
   "sandbox_claude_own": "Claude 在 {where} 里开了自带 sandbox（sandbox.enabled），和外层沙箱不能同时用",

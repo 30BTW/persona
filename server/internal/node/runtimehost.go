@@ -59,6 +59,7 @@ type RuntimeHost struct {
 	pendingReleases      map[string]*pendingLeaseRelease // runtime id -> deferred disconnect release while same instance may reconnect
 	closed               bool                            // Listen context ended; no new deferred timers are armed
 	hubGate              hubGate                         // when the hub went away, for mcp.call to wait out a switch (runtimehost_hubwait.go)
+	lastCompanionCheck   time.Time                       // batches nearby startup timeouts into one socket check
 
 	// The daemons it dials (daemons.go), by id: their ids are reserved against runtimes on the socket.
 	dmu        sync.Mutex
@@ -565,6 +566,56 @@ func (rh *RuntimeHost) RequestSocketCheck() {
 	}
 }
 
+const (
+	companionHelloGrace  = 5 * time.Second
+	companionCheckWindow = 250 * time.Millisecond
+)
+
+// companionHello belongs to one bridge launch (identified by its hello instance).
+// The bridge's mutex protects it, including a hello received before launch returns.
+type companionHello struct {
+	received bool
+	stop     func()
+}
+
+func (h *companionHello) receive() {
+	h.received = true
+	if h.stop != nil {
+		h.stop()
+		h.stop = nil
+	}
+}
+
+// watch starts after the child launches or is taken over. A nil exited channel leaves exit
+// cancellation to the bridge's reaper. The returned stop function can be called more than once.
+func (h *companionHello) watch(ctx context.Context, rh *RuntimeHost, exited <-chan struct{}) func() {
+	if h.received || rh.socket == nil || runtime.GOOS == "windows" || rh.pipe != "" {
+		return func() {}
+	}
+	wait, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(companionHelloGrace, func() {
+		rh.mu.Lock()
+		defer rh.mu.Unlock()
+		if wait.Err() != nil || rh.socket.ctx.Err() != nil || time.Since(rh.lastCompanionCheck) < companionCheckWindow {
+			return
+		}
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		// A slow hello is normal (for example, while OpenCode probes ACP). Only the
+		// socket worker can decide whether the endpoint needs repair.
+		rh.lastCompanionCheck = time.Now()
+		rh.RequestSocketCheck()
+	})
+	h.stop = func() {
+		cancel()
+		timer.Stop()
+	}
+	return h.stop
+}
+
 func (rh *RuntimeHost) startSocket(w *socketWatch) {
 	rh.ctx, rh.socket = w.ctx, w
 	rh.socketDone = make(chan struct{})
@@ -572,13 +623,14 @@ func (rh *RuntimeHost) startSocket(w *socketWatch) {
 	rh.startDaemons(w.ctx)
 	var companionsStarted bool
 	serve := func(view *socketView) {
-		rh.serveRuntimeSocket(w.ctx, view)
 		if rh.autoCompanions && !companionsStarted && w.ctx.Err() == nil {
 			companionsStarted = true
+			// Record the agy runner expected from a hot upgrade before accepting its hello.
 			rh.setAgyBridge(true)
 			rh.setOpencodeBridge(true)
 			rh.setAgyDesktopBridge(true)
 		}
+		rh.serveRuntimeSocket(w.ctx, view)
 	}
 	if w.view != nil {
 		serve(w.view)
@@ -852,6 +904,14 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	if err != nil {
 		return false, err
 	}
+	switch {
+	case isBuiltinAgy:
+		rh.noteAgyHello(hello.Instance)
+	case isBuiltinAgyDesktop:
+		rh.noteAgyDesktopHello(hello.Instance)
+	case hello.Runtime == opencodeRuntimeID && !h.isDaemon():
+		rh.noteOpencodeHello(hello.Instance)
+	}
 	rh.onRuntimeHello(hello.Runtime, hello.Instance, replacedSessions)
 	if yieldedAgyDesktop != nil && !slices.Contains(stale, yieldedAgyDesktop) {
 		stale = append(stale, yieldedAgyDesktop)
@@ -884,16 +944,12 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		rh.wakeAgyBridge()
 	}
 	if !h.isDaemon() && isAgyDesktopRuntimeHello(hello) {
-		if isBuiltinAgyDesktop {
-			rh.noteAgyDesktopHello(hello)
-		}
 		rh.wakeAgyDesktopBridge()
 		if n := rh.current(); n != nil {
 			go n.ensureAgyDesktopMCPForRuntime()
 		}
 	}
 	if !h.isDaemon() && isOpencodeRuntimeHello(hello) {
-		rh.noteOpencodeHello(hello)
 		rh.wakeOpencodeBridge()
 	}
 	return false, nil

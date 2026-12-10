@@ -1,10 +1,93 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { createConnection } from 'node:net'
 import { createRuntime, interactionId, light, PAGE_TEXT, Peer, RpcError } from '../index.js'
 import { startFakeNode, until } from '../testing/fake-node.js'
 import { createEchoRuntime } from '../examples/echo-runtime.mjs'
 
 const minimal = (extra = {}) => ({ listSessions: async () => [{ session_id: 's1', status: 'idle' }], items: async () => ({ items: [], to_seq: 0 }), ...extra })
+
+for (const first of ['sync', 'async']) {
+  test(`dial failures share a minute of rate limiting when the first is ${first}`, { timeout: 3000 }, async (t) => {
+    const node = await startFakeNode(t)
+    const hello = Promise.withResolvers()
+    const logs = []
+    const syncError = Object.assign(new Error('dial threw'), { errno: -22 })
+    const asyncError = Object.assign(new Error('dial refused'), { code: 'ECONNREFUSED', errno: -111 })
+    const syncLog = `persona: dial ${node.path} failed: -22`
+    const asyncLog = `persona: dial ${node.path} failed: ECONNREFUSED, -111`
+    let elapsed = 0
+    let outcome = first
+    let attempts = 0
+    t.mock.method(performance, 'now', () => elapsed)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const rt = createRuntime(minimal(), {
+      runtime: 'toy', socketPath: node.path, retryMs: 1, refreshMs: 0, log: (m) => logs.push(m), onHello: hello.resolve,
+      connect(path) {
+        attempts++
+        assert.equal(path, node.path)
+        if (outcome === 'ready') return createConnection(path)
+        if (outcome === 'sync') throw syncError
+        const socket = new EventEmitter()
+        queueMicrotask(() => {
+          socket.emit('error', asyncError)
+          socket.emit('close')
+        })
+        return socket
+      },
+    })
+    t.after(() => rt.stop())
+
+    const firstLog = first === 'sync' ? syncLog : asyncLog
+    const secondLog = first === 'sync' ? asyncLog : syncLog
+    await rt.start()
+    assert.deepEqual(logs, [firstLog], 'first failure at 0s')
+
+    elapsed = 59_000
+    outcome = first === 'sync' ? 'async' : 'sync'
+    t.mock.timers.runAll()
+    await Promise.resolve()
+    assert.equal(attempts, 2)
+    assert.deepEqual(logs, [firstLog], 'different failure at 59s is still rate limited')
+
+    elapsed = 60_000
+    t.mock.timers.runAll()
+    await Promise.resolve()
+    assert.equal(attempts, 3)
+    assert.deepEqual(logs, [firstLog, secondLog], 'retry at 60s logs exactly once')
+
+    outcome = 'ready'
+    t.mock.timers.runAll()
+    await hello.promise
+    assert.equal(rt.connected, true)
+    assert.deepEqual(logs, [firstLog, secondLog, 'persona: connected to the node'])
+    rt.stop()
+    outcome = 'async'
+    await rt.start()
+    assert.deepEqual(logs, [firstLog, secondLog, 'persona: connected to the node', asyncLog],
+      'a successful hello makes a new failure immediately visible')
+  })
+}
+
+test('dial diagnostics use the configured pipe name and are independent for each runtime instance', async (t) => {
+  const pipe = String.raw`\\.\pipe\persona-test-runtime`
+  const logs = []
+  t.mock.method(performance, 'now', () => 0)
+  for (const instance of ['one', 'two']) {
+    const rt = createRuntime(minimal(), {
+      runtime: 'toy', instance, socketPath: pipe, refreshMs: 0, log: (m) => logs.push(m),
+      connect(path) {
+        assert.equal(path, pipe)
+        throw Object.assign(new Error('pipe not found'), { code: 'ENOENT' })
+      },
+    })
+    t.after(() => rt.stop())
+    await rt.start()
+    rt.stop()
+  }
+  assert.deepEqual(logs, Array(2).fill(`persona: dial ${pipe} failed: ENOENT`))
+})
 
 test('hello names the runtime and declares only the caps whose driver methods exist', async (t) => {
   const n = await startFakeNode(t)

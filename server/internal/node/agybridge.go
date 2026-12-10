@@ -56,6 +56,7 @@ type agyBridge struct {
 	instance    string
 	pid         int
 	bin         string
+	hello       companionHello
 	wakeCh      chan struct{}
 	yieldGrace  time.Duration
 	takeover    sync.Mutex
@@ -194,6 +195,14 @@ func (rh *RuntimeHost) builtinAgyInstance() string {
 	rh.agy.mu.Lock()
 	defer rh.agy.mu.Unlock()
 	return rh.agy.instance
+}
+
+func (rh *RuntimeHost) noteAgyHello(instance string) {
+	rh.agy.mu.Lock()
+	defer rh.agy.mu.Unlock()
+	if rh.agy.instance == instance {
+		rh.agy.hello.receive()
+	}
 }
 
 func (rh *RuntimeHost) builtinAgyPID() int {
@@ -476,6 +485,7 @@ func (rh *RuntimeHost) runAgyBridge(ctx context.Context, agyBin string, wake <-c
 	instance := fmt.Sprintf("builtin-agy-%d-%d-%s", os.Getpid(), agyInstanceSeq.Add(1), randHex(8))
 	rh.agy.mu.Lock()
 	rh.agy.instance, rh.agy.pid, rh.agy.bin = instance, 0, agyBin
+	rh.agy.hello = companionHello{}
 	rh.agy.mu.Unlock()
 	c, err := rh.launchAgyCompanion(ctx, agyBin, instance)
 	if err != nil {
@@ -491,6 +501,7 @@ func (rh *RuntimeHost) clearAgyCompanion(instance string) {
 	defer rh.agy.mu.Unlock()
 	if rh.agy.instance == instance {
 		rh.agy.instance, rh.agy.pid, rh.agy.bin = "", 0, ""
+		rh.agy.hello = companionHello{}
 	}
 }
 
@@ -504,9 +515,14 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	instance := c.instance
 	dataDir := agyCompanionDataDir(rh)
 	rh.agy.mu.Lock()
+	if rh.agy.instance != instance {
+		rh.agy.hello = companionHello{}
+	}
 	rh.agy.instance, rh.agy.pid, rh.agy.bin, rh.agy.expected = instance, c.pid(), c.binPath(), ""
+	stopHelloWait := rh.agy.hello.watch(ctx, rh, c.runner.done)
 	rh.agy.mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
+	defer stopHelloWait()
 	c.supervise(dataDir, rh.dialPath())
 	proxySig := agyProxySignature(ctx)
 	bin := c.bin // the file the companion runs; a different one later restarts it once idle (agyChange)
@@ -527,13 +543,17 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	exited := make(chan error, 1)
 	go func() {
 		<-c.runner.done
+		stopHelloWait()
 		if c.handedOff() {
 			return // the next node process supervises it; nothing of it ends here
 		}
 		<-logged
 		exited <- c.runner.wait()
 	}()
-	stopChild := func() { c.stop(dataDir) }
+	stopChild := func() {
+		stopHelloWait()
+		c.stop(dataDir)
+	}
 	probe := time.NewTicker(agyBridgeProbeEvery)
 	defer probe.Stop()
 	var change agyChange

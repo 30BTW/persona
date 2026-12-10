@@ -136,7 +136,7 @@
   "role_claude_settings": "Claude Codeの設定",
   "role_work_dir": "作業ディレクトリ",
   "runtime_socket_missing_hint": "ノードが待ち受けていないため、DSHやpiなどのランタイムが接続できません。使用していなければ無視できます",
-  "runtime_socket_ok": "接続できます",
+  "runtime_socket_reachable": "エンドポイントに接続できます。ランタイムインスタンスの登録状況は未確認です。",
   "runtime_socket_unavailable": "socketファイルはありますが、接続できません（{error}）",
   "sandbox_claude_inline_settings_unreadable": "--settingsの{path}を読み取れません。Claude自身のサンドボックスが有効かどうかを判断できません",
   "sandbox_claude_own": "Claudeが{where}で自身のサンドボックス（sandbox.enabled）を有効にしています。外側のサンドボックスと同時には使用できません",
