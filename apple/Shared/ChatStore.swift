@@ -445,6 +445,8 @@ final class ChatStore {
     /// agent's live message its newest items do not hold yet (`agentStreamed`). Set through `showLive`, which a clear's
     /// fallback watches.
     private(set) var liveText: String = ""
+    /// Quiet reply indicators observe the start and end of a stream without observing each delta.
+    private(set) var hasLiveText = false
     /// The stream of `liveText` is over (a clear came) and it only waits for its transcript line: drawn whole at once,
     /// no longer revealed a few characters a frame (`StreamReveal`, #6651).
     private(set) var liveDone = false
@@ -1323,8 +1325,10 @@ final class ChatStore {
 
     /// The streamed text as a delta gave it ("": cleared).
     func showLive(_ text: String) {
-        if liveText.isEmpty, !text.isEmpty { liveSince = items.last?.seq ?? 0 }
+        let hasText = !text.isEmpty
+        if !hasLiveText, hasText { liveSince = items.last?.seq ?? 0 }
         liveText = text
+        if hasLiveText != hasText { hasLiveText = hasText }
         if liveDone { liveDone = false }
         liveStamp += 1
     }

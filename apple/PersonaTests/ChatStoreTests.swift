@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Persona
 import PersonaWire
@@ -7,6 +8,18 @@ import PersonaWire
 struct ChatStoreTests {
     private func item(_ seq: Int, _ kind: ItemKind, role: String = "assistant", text: String? = nil, tool: String? = nil, id: String? = nil) -> Item {
         Item(id: "\(seq)#0", seq: seq, ts: nil, role: role, kind: kind, text: text, toolUseID: id, toolName: tool, toolInput: nil, isError: nil, image: nil)
+    }
+
+    @Test func liveTextPresenceDoesNotPublishEveryDelta() {
+        let store = ChatStore(key: SessionKey(machineID: "test", sessionID: "reply-presence"))
+        store.showLive("A")
+        #expect(store.hasLiveText)
+        nonisolated(unsafe) var changed = false
+        withObservationTracking { _ = store.hasLiveText } onChange: { changed = true }
+        store.showLive("A longer reply")
+        #expect(!changed)
+        store.showLive("")
+        #expect(changed && !store.hasLiveText)
     }
 
     @Test func backgroundFlushAndLastUnsubscribeKeepTheNewestChatSnapshot() async throws {

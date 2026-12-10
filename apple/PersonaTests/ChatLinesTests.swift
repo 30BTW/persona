@@ -74,6 +74,37 @@ struct ChatLinesTests {
                 == ["user", "work", "answer"])
     }
 
+    @Test func minimalRepliesShowProgressThenTheAnswerWithOneExpandableSummary() throws {
+        let narration = item(5, .text, text: "Checking the records")
+        let input = [item(1, .text, role: "user", text: "Summarize the sample records"),
+                     item(2, .thinking, text: "Compare the two records"),
+                     item(3, .toolUse, tool: "Read", id: "a"), item(4, .toolResult, role: "user", text: "Found the record", id: "a"),
+                     narration, item(6, .toolUse, tool: "Read", id: "b"), item(7, .toolResult, role: "user", text: "Matches", id: "b")]
+        let answer = item(8, .text, text: "The records match.")
+        var renderer = ChatLines(openWork: [], minimalReplies: true)
+        let live = renderer.build(blocks(input), live: "1#0")
+        #expect(kinds(live) == ["user", "work"])
+        let head = try #require(live.last)
+        let finished = renderer.build(blocks(input + [answer]), live: nil)
+        #expect(kinds(finished) == ["user", "answer", "work"])
+        #expect(finished.last?.id == head.id)
+        #expect(finished[1].holds(answer.id))
+
+        renderer.openWork.insert(head.id)
+        let inspected = renderer.build(blocks(input + [answer]), live: nil)
+        #expect(kinds(inspected) == ["user", "answer", "work", "step", "step", "step", "step", "end"])
+        #expect(inspected.contains { if case .workStep(_, .text(let item), _) = $0.content { item.id == narration.id } else { false } })
+    }
+
+    @Test func minimalRepliesKeepAnAttentionReplyVisibleDuringBlockedWork() {
+        let turn = oneTurn.map { $0(self) }
+        let question = Array(turn.dropLast()) + [item(6, .text, text: "Which date works for you?")]
+        let renderer = ChatLines(openWork: [], latestReplyNeedsAttention: true, minimalReplies: true)
+        let lines = renderer.build(blocks(question), live: "1#0")
+        #expect(kinds(lines) == ["user", "work", "answer"])
+        #expect(lines.last?.holds("6#0") == true)
+    }
+
     /// Running subagents stay inside the summary too, and remain inspectable after completion.
     @Test func aRunningSubagentFoldsWithItsWorkLine() {
         let items = [item(1, .text, role: "user", text: "拆给子 Agent"), item(2, .toolUse, tool: "Agent", id: "a"),

@@ -7,10 +7,19 @@ struct AssistantProfilePreferences: View {
     @State private var nextSuggestionsModel = NextSuggestionsModel()
     @State private var savingRelayReplies = false
     @State private var savingFollowUpBehavior = false
+    @StoredValue(AssistantReplyPresentation.preferenceKey) private var minimalReplies = AssistantReplyPresentation.enabledByDefault
 
     var body: some View {
         SettingsForm {
             if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    Toggle(isOn: $minimalReplies) {
+                        Label("Minimal Replies", systemImage: Theme.Icon.replyMotion)
+                    }
+                    .accessibilityIdentifier("assistant-minimal-replies")
+                } footer: {
+                    Text("Show replies when they’re ready, with steps in one line. Turn off to see replies as they’re written.")
+                }
                 Section {
                     NavigationLink(value: AssistantProfileRoute.replySpeech) {
                         Label("Read Replies Aloud", systemImage: Theme.Icon.answersAloud)

@@ -59678,6 +59678,41 @@
         }
       }
     },
+    "Completed %lld steps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Completed %1$lld step"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Completed %1$lld steps"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld ステップ完了"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %1$lld 步"
+          }
+        }
+      }
+    },
     "Completed [Child Session]": {
       "extractionState": "manual",
       "localizations": {
@@ -133005,6 +133040,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Minimal Replies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimal Replies"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "シンプルな返信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "极简回复"
+          }
+        }
+      }
     },
     "Minimize [Call Screen]": {
       "localizations": {
@@ -213430,6 +213488,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Show replies when they’re ready, with steps in one line. Turn off to see replies as they’re written.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show replies when they’re ready, with steps in one line. Turn off to see replies as they’re written."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信がまとまってから表示し、手順は1行にまとめます。オフにすると、作成中の返信をリアルタイムで表示します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复完成后再显示正文，步骤收在一行。关闭后可实时查看正在生成的回复。"
+          }
+        }
+      }
     },
     "Show Rendered": {
       "localizations": {

@@ -1781,11 +1781,12 @@ struct WelcomeFold: PreferenceKey {
 
 struct TypingIndicator: View {
     var text: String
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase = 0.0
 
     var body: some View {
-        if AppStyle.current.usesBeautifulUI { shimmer } else { dots }
+        if compact { pill } else if AppStyle.current.usesBeautifulUI { shimmer } else { dots }
     }
 
     /// The BeautifulUI style: its thinking header while it works, the sparkle and the words with the shimmer across them.
@@ -1802,19 +1803,40 @@ struct TypingIndicator: View {
 
     private var dots: some View {
         HStack(spacing: Theme.Space.m) {
-            HStack(spacing: Theme.Space.xs) {
-                ForEach(0..<3) { i in
-                    Circle()
-                        .fill(Theme.accent)
-                        .scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
-                        .opacity(0.35 + 0.65 * max(0, sin(phase + Double(i) * 0.9)))
-                }
-            }
+            dotRow(phase: phase, ink: Theme.accent)
             Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary).contentTransition(.opacity)
         }
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { phase = .pi * 2 }
+        }
+    }
+
+    private var pill: some View {
+        Group {
+            if reduceMotion {
+                dotRow(phase: nil, ink: .secondary)
+            } else {
+                VisibleTimelineView(interval: Theme.Motion.personaFrameInterval) { now in
+                    dotRow(phase: now.timeIntervalSinceReferenceDate * .pi, ink: .secondary)
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, Theme.Space.s)
+        .background(Theme.Fill.well, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+
+    private func dotRow(phase: Double?, ink: Color) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            ForEach(0..<3) { i in
+                Circle()
+                    .fill(ink)
+                    .scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
+                    .opacity(phase.map { 0.35 + 0.65 * max(0, sin($0 + Double(i) * 0.9)) } ?? 1)
+            }
         }
     }
 }

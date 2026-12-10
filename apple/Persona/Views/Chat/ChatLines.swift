@@ -217,6 +217,8 @@ struct ChatLines {
     var openSupervision: Set<String> = []
     var openAllSupervision = false
     var active = false
+    /// Compact iPhone Assistant chats hold back narration until the exchange settles.
+    var minimalReplies = false
 
     /// Whether a chat folds background rounds: an assistant chat that is the main conversation or one of the hub's
     /// leader conversations, with the switch on.
@@ -498,10 +500,14 @@ struct ChatLines {
                     }
                     if let u = seg.user { out.append(.row(u)) }
                     let anchor = seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id
-                    let last = live && streaming ? nil : seg.rows.lastIndex { if case .assistant = $0 { true } else { false } }
+                    let needsAttention = latestReplyNeedsAttention && k == segments.count - 1
+                        && blockIndex == blocks.count - 1 && following == nil
+                    let holdsNarration = minimalReplies && live && !needsAttention
+                    let last = live && (streaming || holdsNarration) ? nil
+                        : seg.rows.lastIndex { if case .assistant = $0 { true } else { false } }
                     var tail = last
-                    // Opening a live or interrupted exchange puts its preview back between the surrounding steps.
-                    if let index = last, openAll || !openWork.isEmpty, isOpen("w-" + anchor, live: live) {
+                    // An interrupted minimal reply keeps its narration in the trace too.
+                    if let index = last, (minimalReplies && !needsAttention) || isOpen("w-" + anchor, live: live) {
                         let later = seg.rows.dropFirst(index + 1)
                         if later.contains(where: isWorkAfterNarration),
                            live || (k == segments.count - 1 && Self.interrupted(
@@ -526,6 +532,7 @@ struct ChatLines {
                     let activity = activityLines(allItems)
                     let items = activity.work
                     let workIndex = out.count + (activity.workOffset ?? 0)
+                    var workBelowReply: ChatLine?
                     out += activity.collaboration
                     if !live, !items.isEmpty, items.allSatisfy(Self.isCompaction) {
                         // Only compactions (/compact): dividers across the chat, no work line to open.
@@ -535,9 +542,15 @@ struct ChatLines {
                         // The answer and an interrupt end the exchange too; an idle compaction after it does not.
                         let ending = seg.rows.indices.filter { !after.contains($0) }.map { seg.rows[$0] }
                             + (k == segments.count - 1 ? t.trailing : [])
-                        out.insert(.work(id: "w-" + anchor, items: items, live: live,
-                                         start: seg.user?.firstTS ?? (k == 0 ? wokeAt : nil) ?? seg.rows.first?.firstTS ?? t.startedAt,
-                                         end: Self.workEnd(ending) ?? seg.rows.last?.lastTS), at: workIndex)
+                        let line = ChatLine.work(id: "w-" + anchor, items: items, live: live,
+                                                 start: seg.user?.firstTS ?? (k == 0 ? wokeAt : nil) ?? seg.rows.first?.firstTS ?? t.startedAt,
+                                                 end: Self.workEnd(ending) ?? seg.rows.last?.lastTS)
+                        if minimalReplies, !live, !needsAttention,
+                           let tail, APIErrorInfo.parse(seg.rows[tail].errorCandidate?.text) == nil {
+                            workBelowReply = line
+                        } else {
+                            out.insert(line, at: workIndex)
+                        }
                     }
                     // Between the work and the answer: what the work looked at and out-of-band tool UI views. Its id
                     // stays as items arrive so the row updates in place while the turn runs.
@@ -563,6 +576,7 @@ struct ChatLines {
                             out.append(.turnChanges(id: id, changes: changes))
                         }
                     }
+                    if let workBelowReply { out.append(workBelowReply) }
                     // Match the web: the model's final words precede the messages actually sent to Lark.
                     out += replies.filter { !BotmuxDisplay.hidesSentinel($0.text, role: $0.role, mode: botmuxMode) }
                         .map { .row(.assistant($0)) }
