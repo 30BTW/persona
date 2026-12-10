@@ -141,8 +141,8 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 }
 
 // inboxReadOnlyRedirAllowed accepts only inert stderr/stdout duplication (2>&1, 1>&2) and discarding output to
-// /dev/null (>/dev/null, 1>/dev/null, 2>/dev/null). All file writes, appends, clobbers, heredocs, input redirects,
-// and inherited file descriptors (N != 1, 2) are rejected.
+// /dev/null (>/dev/null, 1>/dev/null, 2>/dev/null, &>/dev/null). All file writes, appends, clobbers, heredocs,
+// input redirects, and inherited file descriptors (N != 1, 2) are rejected.
 func inboxReadOnlyRedirAllowed(r *syntax.Redirect) bool {
 	if r == nil || r.Hdoc != nil || r.Word == nil {
 		return false
@@ -162,6 +162,8 @@ func inboxReadOnlyRedirAllowed(r *syntax.Redirect) bool {
 			return false
 		}
 		return target == "/dev/null"
+	case syntax.RdrAll:
+		return r.N == nil && target == "/dev/null"
 	default:
 		return false
 	}

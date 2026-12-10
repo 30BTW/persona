@@ -510,6 +510,9 @@ func sedScriptReadsOnly(code string) bool {
 	isSedDelim := func(b byte) bool {
 		return b >= 0x21 && b <= 0x7e && b != '\\' && b != '[' && b != ']' && b != ';'
 	}
+	isSedLabelByte := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+	}
 	isTerm := func(b byte) bool {
 		return b == ';' || b == '\n' || b == '\r' || b == '}'
 	}
@@ -551,6 +554,18 @@ func sedScriptReadsOnly(code string) bool {
 				next++
 			}
 			return next, true
+		case code[i] == '\\':
+			if i+1 >= len(code) || !isSedDelim(code[i+1]) {
+				return len(code), false
+			}
+			next, ok := section(i+2, code[i+1], true)
+			if !ok {
+				return len(code), false
+			}
+			for next < len(code) && (code[next] == 'I' || code[next] == 'M') {
+				next++
+			}
+			return next, true
 		default:
 			return i, false
 		}
@@ -565,6 +580,15 @@ func sedScriptReadsOnly(code string) bool {
 		if i >= len(code) {
 			break
 		}
+		if code[i] == '#' {
+			for i < len(code) && code[i] != '\n' {
+				if code[i] == '\r' && (i+1 >= len(code) || code[i+1] != '\n') {
+					return false
+				}
+				i++
+			}
+			continue
+		}
 		if code[i] == '}' {
 			if depth == 0 {
 				return false
@@ -574,7 +598,9 @@ func sedScriptReadsOnly(code string) bool {
 			continue
 		}
 		// Optional address or address range.
+		hasAddr := false
 		if next, ok := scanAddress(i); ok {
+			hasAddr = true
 			i = skipWS(next)
 			if i < len(code) && code[i] == ',' {
 				i = skipWS(i + 1)
@@ -592,11 +618,12 @@ func sedScriptReadsOnly(code string) bool {
 					return false
 				}
 			}
-		} else if code[i] == '/' {
+		} else if code[i] == '/' || code[i] == '\\' {
 			return false
 		}
 		i = skipWS(i)
 		for i < len(code) && code[i] == '!' {
+			hasAddr = true
 			i = skipWS(i + 1)
 		}
 		if i >= len(code) {
@@ -606,6 +633,33 @@ func sedScriptReadsOnly(code string) bool {
 		case '{':
 			depth++
 			i++
+		case ':':
+			if hasAddr {
+				return false
+			}
+			i = skipWS(i + 1)
+			start := i
+			for i < len(code) && isSedLabelByte(code[i]) {
+				i++
+			}
+			if i == start {
+				return false
+			}
+			i = skipWS(i)
+			if i < len(code) && !isTerm(code[i]) {
+				return false
+			}
+			cmdCount++
+		case 'b', 't', 'T':
+			i = skipWS(i + 1)
+			for i < len(code) && isSedLabelByte(code[i]) {
+				i++
+			}
+			i = skipWS(i)
+			if i < len(code) && !isTerm(code[i]) {
+				return false
+			}
+			cmdCount++
 		case 's':
 			if i+1 >= len(code) {
 				return false
