@@ -142,6 +142,8 @@ func TestMeetingCallWithoutRinging(t *testing.T) {
 	}{
 		{"notifications only", func(p *fakePort) { p.setting = []byte(notify) }, 0,
 			"In 5 minutes: week 49 review meeting", "Time for your week 49 review meeting", true, 0},
+		{"notifications only inside quiet hours", func(p *fakePort) { p.setting = []byte(notify); p.quiet, p.quietOn = [2]int{9*60 + 58, 11 * 60}, true }, 0,
+			"In 5 minutes: week 49 review meeting", "Time for your week 49 review meeting", false, 0},
 		{"the to-dos' quiet hours", func(p *fakePort) { p.quiet, p.quietOn = [2]int{9*60 + 58, 11 * 60}, true }, 0,
 			"Persona calls in 5 minutes: week 49 review", "Time for your week 49 review meeting", false, 0},
 		{"quiet hours with equal bounds are none", func(p *fakePort) { p.quiet, p.quietOn = [2]int{10 * 60, 10 * 60}, true }, 0,
@@ -153,6 +155,8 @@ func TestMeetingCallWithoutRinging(t *testing.T) {
 		{"the core failed", func(p *fakePort) { p.callErr = errors.New("store down") }, 0,
 			"Persona calls in 5 minutes: week 49 review", "Time for your week 49 review meeting", true, 1},
 		{"late", func(*fakePort) {}, 12, "", "Time for your week 49 review meeting", true, 0},
+		{"late inside quiet hours", func(p *fakePort) { p.quiet, p.quietOn = [2]int{9*60 + 58, 11 * 60}, true }, 12,
+			"", "Time for your week 49 review meeting", false, 0},
 		{"after the slot", func(*fakePort) {}, 31, "", "", false, 0},
 		{"ticked off", func(p *fakePort) { p.todos[0].State = modapi.WeeklyReviewTodoDone }, 0, "", "", false, 0},
 	} {

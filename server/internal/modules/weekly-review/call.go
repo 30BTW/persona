@@ -185,6 +185,9 @@ func (s *service) remind(ctx context.Context, r assistantwire.WeeklyReview, rec 
 // hours.
 func (s *service) timeHasCome(ctx context.Context, r assistantwire.WeeklyReview, rec *meetingRecord, alert bool) {
 	l, loc := s.lang(ctx), s.port.Location(ctx)
+	if alert && s.quietNow(ctx, loc) {
+		alert = false
+	}
 	s.push(ctx, r, "time:"+rec.At, i18n.T(l, "weekly-review.time_push_title", i18n.Args{"week": s.weekOf(r, loc)}),
 		i18n.T(l, "weekly-review.time_push_body"), alert)
 	rec.State = assistantwire.WeeklyReviewMeetingCallNotified
@@ -213,12 +216,18 @@ func (s *service) ringMeeting(ctx context.Context, r assistantwire.WeeklyReview,
 // call has the core ring for review r now, unless it is inside the to-dos' quiet hours (Quiet).
 func (s *service) call(ctx context.Context, r assistantwire.WeeklyReview) (modapi.WeeklyReviewCallResult, error) {
 	l, loc := s.lang(ctx), s.port.Location(ctx)
-	if start, end, ok := s.port.QuietHours(ctx); ok && inQuiet(s.now().In(loc), start, end) {
+	if s.quietNow(ctx, loc) {
 		return modapi.WeeklyReviewCallResult{Quiet: true}, nil
 	}
 	week := s.weekOf(r, loc)
 	return s.port.CallMeeting(ctx, modapi.WeeklyReviewCall{Review: r.ID, Title: i18n.T(l, "weekly-review.call_title"),
 		Topic: i18n.T(l, "weekly-review.call_topic", i18n.Args{"week": week}), Brief: s.brief(l, loc, r)})
+}
+
+// quietNow says whether the current time in loc falls inside the owner's configured quiet hours.
+func (s *service) quietNow(ctx context.Context, loc *time.Location) bool {
+	start, end, ok := s.port.QuietHours(ctx)
+	return ok && inQuiet(s.now().In(loc), start, end)
 }
 
 // inQuiet says whether at falls in the quiet hours [start, end) (minutes after local midnight; start after end spans
