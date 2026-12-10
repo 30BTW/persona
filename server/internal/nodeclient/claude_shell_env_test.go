@@ -12,6 +12,16 @@ import (
 	"testing"
 )
 
+// assistantPATHBlockForTest is the historical on-disk format, written independently
+// of the production formatter so the regression test also compiles against the old code.
+func assistantPATHBlockForTest(bin string) []byte {
+	quoted := "'" + strings.ReplaceAll(bin, "'", `'\''`) + "'"
+	return []byte("\n# Persona managed command path, after the Claude shell snapshot.\n" +
+		"if [ \"${PATH%%:*}\" != " + quoted + " ]; then\n" +
+		"  export PATH=" + quoted + "${PATH:+:\"$PATH\"}\n" +
+		"fi\n")
+}
+
 func assistantSessionStart(t *testing.T, bin, envFile string) []byte {
 	t.Helper()
 	t.Setenv("PERSONA_HOME", t.TempDir())
@@ -74,6 +84,142 @@ func TestClaudeSessionStartRestoresPathAfterSnapshot(t *testing.T) {
 				t.Fatalf("post-snapshot execution=%q err=%v want=%q", out, err, want)
 			}
 		})
+	}
+}
+
+func TestClaudeSessionStartPathCompactsLegacyDuplicatesOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Claude Bash environment")
+	}
+	base := t.TempDir()
+	bin := filepath.Join(base, "assistant-bin")
+	envFile := filepath.Join(base, "sessionstart-hook-3.sh")
+	block := assistantPATHBlockForTest(bin)
+	// The observed historical shape: a user line, then hundreds of identical appends.
+	wantPrefix := "export KEEP_MARKER=preserved\n"
+	legacy := []byte(wantPrefix)
+	for range 873 {
+		legacy = append(legacy, block...)
+	}
+	if err := os.WriteFile(envFile, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(envFile, 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	assistantSessionStart(t, bin, envFile)
+	for range 20 {
+		assistantSessionStart(t, bin, envFile)
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte(wantPrefix), block...)
+	if !bytes.Equal(data, want) {
+		t.Fatalf("compacted env differs:\ngot  %q\nwant %q", data, want)
+	}
+	if got := bytes.Count(data, []byte("# Persona managed command path, after the Claude shell snapshot.")); got != 1 {
+		t.Fatalf("marker count=%d, want 1 (%d bytes)", got, len(data))
+	}
+	info, statErr := os.Stat(envFile)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode after replacement=%o, want 0640", info.Mode().Perm())
+	}
+
+	// Once compacted, further hooks must not rewrite or grow the file.
+	before, err := os.Stat(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistantSessionStart(t, bin, envFile)
+	after, err := os.Stat(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != int64(len(want)) || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("clean file was rewritten: before size=%d mtime=%v, after size=%d mtime=%v",
+			before.Size(), before.ModTime(), after.Size(), after.ModTime())
+	}
+}
+
+func TestClaudeSessionStartDedupeKeepsContentBetweenBlocks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Claude Bash environment")
+	}
+	base := t.TempDir()
+	bin := filepath.Join(base, "assistant-bin")
+	envFile := filepath.Join(base, "sessionstart-hook-3.sh")
+	block := assistantPATHBlockForTest(bin)
+	existing := append([]byte("export BEFORE=1\n"), block...)
+	existing = append(existing, []byte("export BETWEEN=2\n")...)
+	existing = append(existing, block...)
+	existing = append(existing, block...)
+	existing = append(existing, []byte("export AFTER=3\n")...)
+	if err := os.WriteFile(envFile, existing, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	assistantSessionStart(t, bin, envFile)
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte("export BEFORE=1\n"), block...)
+	want = append(want, []byte("export BETWEEN=2\nexport AFTER=3\n")...)
+	if !bytes.Equal(data, want) {
+		t.Fatalf("unrelated content changed:\ngot  %q\nwant %q", data, want)
+	}
+}
+
+func TestClaudeSessionStartConcurrentHooksLeaveOneBlock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Claude Bash environment")
+	}
+	base := t.TempDir()
+	bin := filepath.Join(base, "assistant-bin")
+	envFile := filepath.Join(base, "sessionstart-hook-3.sh")
+	getenv := func(key string) string {
+		switch key {
+		case "PERSONA_ASSISTANT":
+			return "1"
+		case "PERSONA_ASSISTANT_BIN":
+			return bin
+		case "PERSONA_LARK_CLI_GATE":
+			return "synthetic-lease"
+		case "CLAUDE_ENV_FILE":
+			return envFile
+		}
+		return ""
+	}
+	input := []byte(`{"hook_event_name":"SessionStart","session_id":"synthetic-session"}`)
+	errs := make(chan error, 16)
+	for range 16 {
+		go func() {
+			for range 5 {
+				if err := persistAssistantShellPATH(input, getenv); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	for range 16 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(data), string(assistantPATHBlockForTest(bin)); got != want {
+		t.Fatalf("concurrent hooks produced %d bytes, want exactly one %d-byte block", len(data), len(want))
 	}
 }
 
