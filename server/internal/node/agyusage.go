@@ -600,11 +600,19 @@ func (n *Node) agyDesktopTranscriptMeta(conversation string) (agySessionMeta, bo
 	return agySessionMeta{}, false
 }
 
+func agyMetaKey(dir, conversation, rel string) string {
+	base := filepath.Join(dir, conversation)
+	if rel == agyFullTranscriptPath {
+		return filepath.Join(base, rel)
+	}
+	return base
+}
+
 func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time, rel string) (agySessionMeta, bool) {
 	if n == nil || dir == "" || conversation == "" || !uuidRe.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
-	key := filepath.Join(dir, conversation)
+	key := agyMetaKey(dir, conversation, rel)
 	cached := n.cachedAgyMeta(key)
 	files := probeAgyMetaFiles(dir, conversation, rel)
 	if files.conversationMissing {
