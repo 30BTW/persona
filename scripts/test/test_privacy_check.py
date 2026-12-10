@@ -1695,13 +1695,13 @@ class RangeAndPushTests(unittest.TestCase):
                 self.assertRegex(result.stderr, r"^privacy_check: [^\n]*\n$")
 
 
-class MergeStagedTests(unittest.TestCase):
-    """--staged while a merge is being committed (#27805): what the merged branch recorded is its own business, so
-    only what the merge commit adds is scanned, the lines new relative to every parent."""
+class StagedScanTestBase(unittest.TestCase):
+    """Shared temporary repository and assertions for staged line-scope tests."""
 
     run_command = PrivacyCheckIntegrationTests.run_command
     git = PrivacyCheckIntegrationTests.git
     scan = PrivacyCheckIntegrationTests.scan
+    write_lock = PrivacyCheckIntegrationTests.write_lock
     HIT = "private value (9 chars) from private-words.txt"
 
     def setUp(self):
@@ -1721,17 +1721,6 @@ class MergeStagedTests(unittest.TestCase):
         self.git("add", name)
         self.git("commit", "-q", "--no-verify", "-m", message)
 
-    def upstream(self, name, text):
-        """A commit on master, which the topic branch then merges."""
-        self.git("checkout", "-q", "master")
-        self.commit(name, text, message="upstream")
-        self.git("checkout", "-q", "topic")
-
-    def merge(self, conflict=False):
-        result = self.run_command("git", "merge", "--no-commit", "--no-ff", "master")
-        self.assertEqual(result.returncode != 0, conflict, result.stdout + result.stderr)
-        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").stdout.strip())
-
     def assert_clean(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("privacy_check: clean", result.stdout)
@@ -1742,6 +1731,22 @@ class MergeStagedTests(unittest.TestCase):
         # The kind and origin, never the value (a path hit names its file, which holds it).
         shown = [l for l in result.stdout.splitlines() if ":path: " not in l]
         self.assertNotIn("secretbox", "\n".join(shown) + result.stderr)
+
+
+class MergeStagedTests(StagedScanTestBase):
+    """--staged while a merge is being committed (#27805): what the merged branch recorded is its own business, so
+    only what the merge commit adds is scanned, the lines new relative to every parent."""
+
+    def upstream(self, name, text):
+        """A commit on master, which the topic branch then merges."""
+        self.git("checkout", "-q", "master")
+        self.commit(name, text, message="upstream")
+        self.git("checkout", "-q", "topic")
+
+    def merge(self, conflict=False):
+        result = self.run_command("git", "merge", "--no-commit", "--no-ff", "master")
+        self.assertEqual(result.returncode != 0, conflict, result.stdout + result.stderr)
+        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").stdout.strip())
 
     def test_a_file_the_merged_branch_brings_in_unchanged_passes(self):
         self.commit("mine.md", "my own clean change\n")
@@ -1834,17 +1839,6 @@ class MergeStagedTests(unittest.TestCase):
         result = self.scan("--staged")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scan did not complete", result.stderr)
-
-    def test_an_ordinary_staged_change_is_still_scanned_whole(self):
-        self.upstream("upstream.md", "published upstream on secretbox\n")
-        (self.repo / "plain.md").write_text("a plain note\nstaged on secretbox\n")
-        self.git("add", "plain.md")
-        self.assert_hits(self.scan("--staged"), "plain.md:2")
-        self.git("commit", "-q", "--no-verify", "-m", "mine")
-        (self.repo / "plain.md").write_text("on secretbox first\nthen clean\n")
-        self.git("add", "plain.md")
-        self.assert_hits(self.scan("--staged"), "plain.md:1")
-        self.assertNotEqual(self.run_command("git", "commit", "-q", "-m", "mine again").returncode, 0)
 
 
 class MessageTests(unittest.TestCase):
