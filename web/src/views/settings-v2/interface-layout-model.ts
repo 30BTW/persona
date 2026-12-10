@@ -1,7 +1,8 @@
 // Pure projection and atomic-edit helpers for InterfaceLayoutPage (#28869 Phase 2-a2).
 // Connects directly to ui-placements-projection.ts, ui-placements-edits.ts, and ui-placements-client.ts
 // with Option A per-client default scopes (web:regular / web:compact) and zero fake local writes.
-import type { PublicPlacements } from "../../lib/ui-placements-client";
+import type { SavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
+import type { PrivatePlacements, PublicPlacements } from "../../lib/ui-placements-client";
 import { copyUIPlacementRegion, type UIPlacementEdit } from "../../lib/ui-placements-edits";
 import { bundledConversationTasks } from "../../lib/ui-placements-legacy-compat";
 import {
@@ -22,6 +23,10 @@ import {
   type UIPlacementScope,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
+import {
+  COMPOSER_SAVED_PROMPTS_REGION,
+  savedPromptIDFromPlacementID,
+} from "../chat/composer-saved-prompt-placements";
 import { CONVERSATION_TASKS } from "../chat/conversation-header-placements";
 import type { WorkbenchItemDef, WorkbenchRegionDef } from "./interface-layout-catalog";
 
@@ -404,4 +409,161 @@ export function buildCopyScopeBatch(
     operations.push(...batch.operations);
   }
   return { scope: to, operations };
+}
+
+export interface ResolvedSavedPromptPlacement {
+  id: UIPlacementID;
+  promptId: string;
+  /** Display name without leading slash; empty while the lazy prompt catalog is still loading. */
+  name: string;
+  /** Prompt body preview from the same assistant's saved-prompts resource. */
+  text: string;
+  visibility: UIPlacementVisibility;
+  source: "live" | "adoptable";
+  overridden: boolean;
+}
+
+export interface ResolvedPrivateSavedPromptsRegion {
+  items: ResolvedSavedPromptPlacement[];
+  liveEntryIds: readonly UIPlacementID[];
+  modified: boolean;
+  hasRecommendedEntries: boolean;
+}
+
+function isActivePrivateSnapshot(
+  snapshot: PrivatePlacements | undefined,
+  activeManager: string,
+): snapshot is PrivatePlacements {
+  return Boolean(
+    snapshot &&
+    activeManager &&
+    snapshot.layout.owner.kind === "assistant_private" &&
+    snapshot.layout.owner.manager_id === activeManager,
+  );
+}
+
+/** Whether the active assistant's private snapshot recommends any Web `fill_draft` Saved Prompt entries. */
+export function hasRecommendedPrivateSavedPrompts(
+  snapshot: PrivatePlacements | undefined,
+  scope: UIPlacementScope,
+  activeManager: string,
+): boolean {
+  if (!isActivePrivateSnapshot(snapshot, activeManager)) return false;
+  const recommended = recommendedEntriesAt(snapshot, COMPOSER_SAVED_PROMPTS_REGION, scope);
+  for (const [id, entry] of recommended) {
+    if (entry.hosts.includes("web") && savedPromptIDFromPlacementID(id) !== null) return true;
+  }
+  return false;
+}
+
+/** Resolve the active assistant's private `core/composer.saved-prompts` region without mixing public layout data. */
+export function resolvePrivateSavedPromptsRegion(
+  snapshot: PrivatePlacements | undefined,
+  scope: UIPlacementScope,
+  catalog: SavedPromptRowSnapshot,
+  activeManager: string,
+): ResolvedPrivateSavedPromptsRegion {
+  if (!isActivePrivateSnapshot(snapshot, activeManager)) {
+    return { items: [], liveEntryIds: [], modified: false, hasRecommendedEntries: false };
+  }
+  const regionId = COMPOSER_SAVED_PROMPTS_REGION;
+  const projectedBucket = projectUIPlacements(snapshot.layout, snapshot.recommendation, scope)
+    .find((b) => b.region_id === regionId);
+  const recommended = recommendedEntriesAt(snapshot, regionId, scope);
+  const scopeOverrides = overrideBucketsAt(snapshot, regionId, scope);
+  const overriddenEntryIds = new Set(
+    scopeOverrides.flatMap((b) => b.entries?.map((e) => e.id) ?? []),
+  );
+
+  const recommendedOrder: { id: UIPlacementID; promptId: string; visibility: UIPlacementVisibility }[] = [];
+  for (const [rawId, rec] of recommended) {
+    if (!rec.hosts.includes("web")) continue;
+    const promptId = savedPromptIDFromPlacementID(rawId);
+    if (!promptId) continue;
+    recommendedOrder.push({ id: uIPlacementID(rawId), promptId, visibility: rec.visibility });
+  }
+
+  const liveById = new Map<string, UIPlacementVisibility>();
+  const liveOrder: UIPlacementID[] = [];
+  for (const entry of projectedBucket?.entries ?? []) {
+    if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
+    if (savedPromptIDFromPlacementID(entry.id) === null) continue;
+    liveById.set(entry.id, entry.visibility);
+    liveOrder.push(entry.id);
+  }
+
+  const catalogById = new Map<string, { name: string; text: string }>();
+  if (catalog.manager === activeManager) {
+    for (const row of catalog.rows) {
+      if (!row.key?.startsWith("saved:")) continue;
+      const pid = row.key.slice("saved:".length);
+      if (pid) catalogById.set(pid, { name: row.word.replace(/^\//, ""), text: row.text });
+    }
+  }
+
+  const recById = new Map(recommendedOrder.map((r) => [r.id as string, r]));
+  const orderedIds: UIPlacementID[] = [];
+  const emitted = new Set<string>();
+  let liveCursor = 0;
+  for (const rec of recommendedOrder) {
+    if (liveById.has(rec.id)) {
+      while (liveCursor < liveOrder.length) {
+        const nextLiveId = liveOrder[liveCursor++]!;
+        if (emitted.has(nextLiveId) || !recById.has(nextLiveId)) continue;
+        orderedIds.push(nextLiveId);
+        emitted.add(nextLiveId);
+        break;
+      }
+    } else if (!emitted.has(rec.id)) {
+      orderedIds.push(rec.id);
+      emitted.add(rec.id);
+    }
+  }
+  for (const rec of recommendedOrder) {
+    if (!emitted.has(rec.id)) {
+      orderedIds.push(rec.id);
+      emitted.add(rec.id);
+    }
+  }
+
+  const items: ResolvedSavedPromptPlacement[] = orderedIds.map((id) => {
+    const rec = recById.get(id)!;
+    const meta = catalogById.get(rec.promptId);
+    const liveVis = liveById.get(id);
+    if (liveVis !== undefined) {
+      return {
+        id,
+        promptId: rec.promptId,
+        name: meta?.name ?? "",
+        text: meta?.text ?? "",
+        visibility: liveVis,
+        source: "live",
+        overridden: overriddenEntryIds.has(id),
+      };
+    }
+    return {
+      id,
+      promptId: rec.promptId,
+      name: meta?.name ?? "",
+      text: meta?.text ?? "",
+      visibility: rec.visibility,
+      source: "adoptable",
+      overridden: false,
+    };
+  });
+
+  const modified = scopeOverrides.some(
+    (b) =>
+      (b.entries?.length ?? 0) > 0 ||
+      (b.order?.length ?? 0) > 0 ||
+      b.limit !== undefined ||
+      b.variant !== undefined,
+  );
+
+  return {
+    items,
+    liveEntryIds: liveOrder,
+    modified,
+    hasRecommendedEntries: recommendedOrder.length > 0,
+  };
 }

@@ -5,13 +5,15 @@ import { UI_PLACEMENTS_FEATURE } from "./early-contract";
 import { chooseManager, fromShownManager, setRosterDefault } from "./manager-choice";
 import { connect, reset } from "./store";
 import {
-  patchPublicUIPlacements, publicPlacementsReadOnly, publicPlacementsSnapshot, type PublicPlacements,
+  patchPrivateUIPlacements, patchPublicUIPlacements, privatePlacementsGeneration, privatePlacementsReadOnly,
+  privatePlacementsSnapshot, publicPlacementsReadOnly, publicPlacementsSnapshot, subscribePrivateUIPlacements,
+  type PrivatePlacements, type PublicPlacements,
 } from "./ui-placements-client";
 import { copyUIPlacementRegion, type UIPlacementEdit } from "./ui-placements-edits";
 import { projectUIPlacements, webUIPlacementScope } from "./ui-placements-projection";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope, uIPlacementVariantID,
-  type UIPlacementBucket, type UIPlacementOwnerRef, type UIPlacementPatch,
+  type UIPlacementBucket, type UIPlacementID, type UIPlacementOwnerRef, type UIPlacementPatch,
 } from "./ui-placements-wire";
 
 class Socket {
@@ -58,14 +60,24 @@ function invalidate(socket: Socket, source = { ...owner }) {
   });
 }
 
-type Pending = { init: RequestInit; finish: (response: Response) => void; fail: (error: Error) => void };
+type Pending = { url: string; init: RequestInit; finish: (response: Response) => void; fail: (error: Error) => void };
 let reads: Pending[];
 let writes: Pending[];
+let privateReads: Pending[];
+let privateWrites: Pending[];
 const fetcher = vi.fn((url: string, init: RequestInit) => {
-  if (new URL(url, window.location.origin).pathname !== path) return Promise.resolve(Response.json({}));
-  return new Promise<Response>((finish, fail) => {
-    (init.method === "PATCH" ? writes : reads).push({ init, finish, fail });
-  });
+  const pathname = new URL(url, window.location.origin).pathname;
+  if (pathname === path) {
+    return new Promise<Response>((finish, fail) => {
+      (init.method === "PATCH" ? writes : reads).push({ url: pathname, init, finish, fail });
+    });
+  }
+  if (/^\/api\/v1\/managers\/[^/]+\/navigation\/placements$/.test(pathname)) {
+    return new Promise<Response>((finish, fail) => {
+      (init.method === "PATCH" ? privateWrites : privateReads).push({ url: pathname, init, finish, fail });
+    });
+  }
+  return Promise.resolve(Response.json({}));
 });
 
 beforeEach(() => {
@@ -74,6 +86,8 @@ beforeEach(() => {
   chooseManager(null);
   reads = [];
   writes = [];
+  privateReads = [];
+  privateWrites = [];
   fetcher.mockClear();
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", fetcher);
@@ -81,7 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   reset();
-  for (const request of [...reads, ...writes]) request.finish(unavailable());
+  for (const request of [...reads, ...writes, ...privateReads, ...privateWrites]) request.finish(unavailable());
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -519,5 +533,213 @@ describe("copying a region to another scope", () => {
     expect(copyUIPlacementRegion(base, {
       region_id, from: webRegular, to: macRegular, entryIDs: [tasks, future],
     })).toEqual({ scope: macRegular, operations: [] });
+  });
+});
+
+describe("assistant-private UI placements isolation and atomic writes", () => {
+  const promptRegion = uIPlacementRegionID("core/composer.saved-prompts");
+  const promptA = uIPlacementID("saved-prompt/fill_draft/sp-a");
+  const promptB = uIPlacementID("saved-prompt/fill_draft/sp-b");
+  const privateOwnerOf = (manager: string, hubScope = owner.hub_scope): UIPlacementOwnerRef => ({
+    kind: "assistant_private",
+    hub_scope: hubScope,
+    manager_id: uIPlacementManagerID(manager),
+  });
+  const privateState = (
+    manager: string,
+    rev: string,
+    opts?: { adopted?: boolean; overrides?: UIPlacementBucket[]; digest?: string; promptIds?: UIPlacementID[] },
+  ): PrivatePlacements => {
+    const ids = opts?.promptIds ?? [promptA];
+    const recEntries = ids.map((id) => ({ id, binding: { hosts: ["web"] }, visibility: "more" as const }));
+    return {
+      layout: {
+        owner: privateOwnerOf(manager),
+        revision: uIPlacementRevision(rev),
+        baseline: opts?.adopted ? [{ region_id: promptRegion, scope: uIPlacementScope("global"), entries: recEntries }] : [],
+        overrides: opts?.overrides ?? [],
+      },
+      recommendation: {
+        digest: opts?.digest ?? `digest-${manager}`,
+        baseline: [{ region_id: promptRegion, scope: uIPlacementScope("global"), entries: recEntries }],
+      },
+    };
+  };
+
+  it("isolates active assistant caches, aborts in-flight reads on switch and switch-back, and refreshes on assistant_saved_prompts", async () => {
+    setRosterDefault("assistant-a");
+    chooseManager(null);
+    const unsub = subscribePrivateUIPlacements(() => {});
+    try {
+      const socket = open();
+      hello(socket, owner, true);
+      await vi.waitFor(() => expect(privateReads).toHaveLength(1));
+      expect(privateReads[0].url).toBe("/api/v1/managers/assistant-a/navigation/placements");
+      expect(new Headers(privateReads[0].init.headers).has("X-Persona-Manager")).toBe(false);
+
+      const genA1 = privatePlacementsGeneration();
+      // Switch to assistant B while A's read is still in flight
+      chooseManager("assistant-b");
+      expect(privatePlacementsGeneration()).toBeGreaterThan(genA1);
+      expect(privateReads[0].init.signal?.aborted).toBe(true);
+      expect(privatePlacementsSnapshot()).toBeUndefined();
+      await vi.waitFor(() => expect(privateReads).toHaveLength(2));
+      expect(privateReads[1].url).toBe("/api/v1/managers/assistant-b/navigation/placements");
+
+      // Late response from A must NEVER leak into B
+      privateReads[0].finish(Response.json(privateState("assistant-a", "rev-a-stale", { adopted: true })));
+      await settle();
+      expect(privatePlacementsSnapshot()).toBeUndefined();
+
+      // B resolves cleanly
+      const snapB = privateState("assistant-b", "rev-b-1", { adopted: true, promptIds: [promptB] });
+      privateReads[1].finish(Response.json(snapB));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.owner.manager_id).toBe("assistant-b"));
+      expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-b-1");
+
+      // Public invalidation or A's invalidation must NOT refresh B
+      invalidate(socket, owner);
+      invalidate(socket, privateOwnerOf("assistant-a"));
+      expect(privateReads).toHaveLength(2);
+
+      // Matching private invalidation and assistant_saved_prompts for B DO refresh B
+      invalidate(socket, privateOwnerOf("assistant-b"));
+      await vi.waitFor(() => expect(privateReads).toHaveLength(3));
+      privateReads[2].finish(Response.json(privateState("assistant-b", "rev-b-2", { adopted: true, promptIds: [promptB] })));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-b-2"));
+
+      socket.push({ type: "assistant_saved_prompts", manager: "assistant-b" });
+      await vi.waitFor(() => expect(privateReads).toHaveLength(4));
+      privateReads[3].finish(Response.json(privateState("assistant-b", "rev-b-3", { adopted: true, promptIds: [promptB] })));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-b-3"));
+
+      // Switch back to A -> B's snapshot disappears immediately; switch A -> B -> A retires stale first-A generation
+      chooseManager(null);
+      expect(privatePlacementsSnapshot()).toBeUndefined();
+      await vi.waitFor(() => expect(privateReads).toHaveLength(5));
+      const staleA = privateReads[4];
+      chooseManager("assistant-b");
+      chooseManager(null);
+      expect(staleA.init.signal?.aborted).toBe(true);
+      staleA.finish(Response.json(privateState("assistant-a", "rev-a-late")));
+      await settle();
+      expect(privatePlacementsSnapshot()).toBeUndefined();
+      await vi.waitFor(() => expect(privateReads.at(-1)!.url).toBe("/api/v1/managers/assistant-a/navigation/placements"));
+      privateReads.at(-1)!.finish(Response.json(privateState("assistant-a", "rev-a-fresh", { adopted: true })));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-a-fresh"));
+    } finally {
+      unsub();
+    }
+  });
+
+  it("writes Option A scopes exclusively to the active assistant's private path, adopts in one transaction, and never touches the public owner", async () => {
+    setRosterDefault("assistant-a");
+    const unsub = subscribePrivateUIPlacements(() => {});
+    try {
+      const socket = open();
+      hello(socket, owner, true);
+      await vi.waitFor(() => expect(privateReads).toHaveLength(1));
+      const base = privateState("assistant-a", "rev-1", { adopted: false });
+      privateReads[0].finish(Response.json(base));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-1"));
+
+      // Rejects a mismatched public owner base without issuing any network call
+      const wrongOwner = await patchPrivateUIPlacements({
+        base: state("first"),
+        formFactor: "regular",
+        operations: [{ op: "set_visibility", target: { region_id: promptRegion, id: promptA }, visibility: "pinned" }],
+      });
+      expect(wrongOwner).toEqual({ status: "read_only", reason: "owner_changed" });
+      expect(privateWrites).toHaveLength(0);
+      expect(writes).toHaveLength(0);
+
+      // Same-transaction adopt_recommendation + set_visibility under Option A web:compact
+      const pending = patchPrivateUIPlacements({
+        base,
+        formFactor: "compact",
+        operations: [
+          {
+            op: "adopt_recommendation",
+            revision: base.layout.revision,
+            recommendation_digest: base.recommendation.digest,
+            confirmed: [{ target: { region_id: promptRegion, id: promptA }, leaf: "binding" }],
+          },
+          { op: "set_visibility", target: { region_id: promptRegion, id: promptA }, visibility: "pinned" },
+        ],
+      });
+      await vi.waitFor(() => expect(privateWrites).toHaveLength(1));
+      expect(privateWrites[0].url).toBe("/api/v1/managers/assistant-a/navigation/placements");
+      expect(writes).toHaveLength(0);
+      const body = JSON.parse(String(privateWrites[0].init.body)) as UIPlacementPatch;
+      expect(body.owner).toEqual(privateOwnerOf("assistant-a"));
+      expect(body.operations).toEqual([
+        {
+          op: "adopt_recommendation",
+          revision: "rev-1",
+          recommendation_digest: "digest-assistant-a",
+          confirmed: [{ target: { region_id: promptRegion, scope: "web:compact", id: promptA }, leaf: "binding" }],
+        },
+        { op: "set_visibility", target: { region_id: promptRegion, scope: "web:compact", id: promptA }, visibility: "pinned" },
+      ]);
+      const next = privateState("assistant-a", "rev-2", {
+        adopted: true,
+        overrides: [{ region_id: promptRegion, scope: uIPlacementScope("web:compact"), entries: [{ id: promptA, visibility: "pinned" }] }],
+      });
+      privateWrites[0].finish(Response.json({ layout: next.layout }));
+      expect(await pending).toEqual({ status: "saved", revision: "rev-2" });
+    } finally {
+      unsub();
+    }
+  });
+
+  it("handles 409 single reread & replay, 503 offline read-only, and legacy Hub unsupported degradation", async () => {
+    setRosterDefault("assistant-a");
+    const unsub = subscribePrivateUIPlacements(() => {});
+    try {
+      // Legacy Hub without ui_placements_v1 / ui_placements_owner -> unsupported read-only, zero requests
+      const legacy = open();
+      hello(legacy);
+      expect(privatePlacementsReadOnly()).toBe("unsupported");
+      expect(privateReads).toHaveLength(0);
+
+      // Connected Hub -> load adopted state, trigger 409 on leaf edit, reread once and replay once
+      const socket = open();
+      hello(socket, owner, true);
+      await vi.waitFor(() => expect(privateReads).toHaveLength(1));
+      const base = privateState("assistant-a", "rev-1", { adopted: true });
+      privateReads[0].finish(Response.json(base));
+      await vi.waitFor(() => expect(privatePlacementsSnapshot()?.layout.revision).toBe("rev-1"));
+
+      const replayed = patchPrivateUIPlacements({
+        base,
+        formFactor: "regular",
+        operations: [{ op: "set_visibility", target: { region_id: promptRegion, id: promptA }, visibility: "pinned" }],
+      });
+      await vi.waitFor(() => expect(privateWrites).toHaveLength(1));
+      privateWrites[0].finish(reject("revision_conflict"));
+      await vi.waitFor(() => expect(privateReads).toHaveLength(2));
+      // Unrelated compact change -> safe to replay regular edit once
+      const latest = privateState("assistant-a", "rev-2", {
+        adopted: true,
+        overrides: [{ region_id: promptRegion, scope: uIPlacementScope("web:compact"), entries: [{ id: promptA, visibility: "hidden" }] }],
+      });
+      privateReads[1].finish(Response.json(latest));
+      await vi.waitFor(() => expect(privateWrites).toHaveLength(2));
+      expect(JSON.parse(String(privateWrites[1].init.body)).revision).toBe("rev-2");
+      privateWrites[1].finish(Response.json({ layout: privateState("assistant-a", "rev-3", { adopted: true }).layout }));
+      expect(await replayed).toEqual({ status: "saved", revision: "rev-3" });
+      await vi.waitFor(() => expect(privateReads).toHaveLength(3));
+      privateReads[2].finish(unavailable());
+      await vi.waitFor(() => expect(privatePlacementsReadOnly()).toBe("owner_unavailable"));
+      // Cached same-owner snapshot remains readable while 503 blocks writes
+      expect(privatePlacementsSnapshot()?.layout.owner.manager_id).toBe("assistant-a");
+      expect(await patchPrivateUIPlacements({
+        base: latest,
+        formFactor: "regular",
+        operations: [{ op: "set_visibility", target: { region_id: promptRegion, id: promptA }, visibility: "hidden" }],
+      })).toEqual({ status: "read_only", reason: "owner_unavailable" });
+    } finally {
+      unsub();
+    }
   });
 });

@@ -9,7 +9,15 @@ import { storedValue } from "../../lib/compatibility";
 import { memo, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useQuickPrompts } from "../../lib/extension-declared";
 import { promptCommands, type ComposerCommand as Command } from "../../lib/extension-prompts";
-import { useSavedPromptRows } from "../../lib/saved-prompt-rows";
+import { shownManager, useShownManager } from "../../lib/manager-choice";
+import { useSavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
+import { privatePlacementsGeneration, usePrivateUIPlacements, usePrivateUIPlacementsGeneration } from "../../lib/ui-placements-client";
+import {
+  COMPOSER_SAVED_PROMPTS_REGION,
+  projectPinnedComposerSavedPrompts,
+  resolvePinnedComposerSavedPrompts,
+  type PinnedSavedPromptAction,
+} from "./composer-saved-prompt-placements";
 import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
 import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { credentialOwner } from "../../lib/api";
@@ -718,8 +726,29 @@ export const Composer = memo(function Composer({
   }, [expanded]);
 
   const quickPrompts = useQuickPrompts(draft.startsWith("/"));
-  // your saved prompts (#7329) after the chat's own commands, read once a box has the focus or a "/"
-  const savedPrompts = useSavedPromptRows(focused || draft.startsWith("/"));
+  const activeManager = useShownManager();
+  const privatePlacements = usePrivateUIPlacements();
+  const privateGeneration = usePrivateUIPlacementsGeneration();
+  const placementFormFactor = compact ? "compact" : "regular";
+  const pinnedPromptEntries = useMemo(
+    () => (editingPrompt ? [] : projectPinnedComposerSavedPrompts(privatePlacements, placementFormFactor, activeManager)),
+    [editingPrompt, privatePlacements, placementFormFactor, activeManager],
+  );
+  // your saved prompts (#7329) after the chat's own commands, read once a box has the focus, a "/", or a pinned shortcut
+  const savedPromptCatalog = useSavedPromptRowSnapshot(focused || draft.startsWith("/") || pinnedPromptEntries.length > 0);
+  const savedPrompts = savedPromptCatalog.rows;
+  const pinnedSavedPrompts = useMemo(
+    () => (editingPrompt || !pinnedPromptEntries.length
+      ? []
+      : resolvePinnedComposerSavedPrompts({
+          placements: privatePlacements,
+          formFactor: placementFormFactor,
+          activeManager,
+          generation: privateGeneration,
+          catalog: savedPromptCatalog,
+        })),
+    [editingPrompt, pinnedPromptEntries.length, privatePlacements, placementFormFactor, activeManager, privateGeneration, savedPromptCatalog],
+  );
   const allCommands = useMemo(() => [...commands, ...savedPrompts, ...promptCommands(quickPrompts)], [commands, savedPrompts, quickPrompts]);
   const query = dismissed || hasInline || recall ? null : parseSlash(draft);
   // A /loop draft gets a line under the box saying what it will do (only where the menu offers /loop: Claude agents).
@@ -949,6 +978,25 @@ export const Composer = memo(function Composer({
       if (!el) return;
       el.focus({ preventScroll: true });
       el.setSelectionRange(text.length, text.length);
+    });
+  };
+  // Pinned saved prompts (`saved-prompt/fill_draft/<id>`): verify active assistant generation and target box, fill draft only.
+  const fillSavedPromptDraft = (item: PinnedSavedPromptAction) => {
+    if (editingPrompt || disabled || loadingDraft || dictating) return;
+    if (!mounted.current || keyNow.current !== draftKey || !canWriteDraft()) return;
+    if (!input.current) return;
+    if (item.manager !== shownManager() || item.generation !== privatePlacementsGeneration()) return;
+    const next = readInlineDraft(item.text);
+    setDraft(next);
+    setDismissed(true);
+    setPlusOpen(false);
+    const end = editorText(next).length;
+    setCaret(end);
+    requestAnimationFrame(() => {
+      const target = input.current;
+      if (!target || !mounted.current || keyNow.current !== draftKey) return;
+      target.focus({ preventScroll: true });
+      target.setSelectionRange(end, end);
     });
   };
   const typed = Boolean(draft.trim() || pastedBlocks.length || hasAttachments || contexts.length || quote);
@@ -1475,6 +1523,33 @@ export const Composer = memo(function Composer({
           <div role="status" data-testid="composer-nudge" className="flex items-center gap-1.5 px-2 text-[11.5px] text-ink-2" style={{ animation: "fade-in 160ms ease-out both" }}>
             <Icon name="info" size={12} stroke={2.2} className="shrink-0 text-accent-ink" />
             <span className="min-w-0 truncate">{t("chat-composer.blocked_hint", { label: blocked.label })}</span>
+          </div>
+        )}
+        {!editingPrompt && !dictating && pinnedSavedPrompts.length > 0 && (
+          <div
+            data-testid="composer-saved-prompts"
+            data-ui-region={COMPOSER_SAVED_PROMPTS_REGION}
+            role="group"
+            aria-label={t("chat-composer.saved_prompts_bar")}
+            className="flex min-w-0 items-center gap-1 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {pinnedSavedPrompts.map((item) => (
+              <button
+                key={item.placementId}
+                type="button"
+                data-testid={`composer-saved-prompt-${item.promptId}`}
+                data-ui-placement={item.placementId}
+                data-ui-action="fill_draft"
+                disabled={disabled || loadingDraft}
+                title={`/${item.name}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => fillSavedPromptDraft(item)}
+                className="inline-flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-full border border-line bg-inset/80 px-2.5 text-xs font-medium whitespace-nowrap text-ink-2 transition-colors duration-150 hover:border-line-strong hover:bg-hover hover:text-ink active:scale-[0.98] disabled:opacity-50"
+              >
+                <Icon name="spark" size={11} stroke={2} className="shrink-0 text-ink-3" />
+                <span className="truncate">{item.name}</span>
+              </button>
+            ))}
           </div>
         )}
         <div data-dictating={dictating || undefined} className={cx("flex items-center gap-1 [@media(pointer:coarse)]:gap-2", dictating && "[&>*:not([data-dictation-control])]:!hidden")}>

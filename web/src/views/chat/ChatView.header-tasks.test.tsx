@@ -30,7 +30,10 @@ vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" })
 const managed = vi.hoisted(() => ({
   value: undefined as ReturnType<typeof import("../../lib/ui-placements-client").usePublicUIPlacements>,
 }));
-vi.mock("../../lib/ui-placements-client", () => ({ usePublicUIPlacements: () => managed.value }));
+vi.mock("../../lib/ui-placements-client", async (original) => ({
+  ...(await original<typeof import("../../lib/ui-placements-client")>()),
+  usePublicUIPlacements: () => managed.value,
+}));
 
 const { ChatView, Header } = await import("./ChatView");
 const { chooseManager } = await import("../../lib/manager-choice");

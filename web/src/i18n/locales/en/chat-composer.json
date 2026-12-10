@@ -44,5 +44,6 @@
   "collapse_composer": "Hide composer",
   "expand_composer": "Write a message…",
   "link_text_added": "Appended link text to your draft",
-  "link_text_too_long": "Link text exceeds {max} characters; nothing inserted"
+  "link_text_too_long": "Link text exceeds {max} characters; nothing inserted",
+  "saved_prompts_bar": "Saved prompt shortcuts"
 }

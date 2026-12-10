@@ -9,6 +9,13 @@ export function publicPlacementOwner(value: unknown): UIPlacementOwnerRef | unde
     typeof owner.manager_id === "string" && owner.manager_id) return owner;
 }
 
+export function privatePlacementOwner(value: unknown): UIPlacementOwnerRef | undefined {
+  const owner = value as UIPlacementOwnerRef | undefined;
+  if (owner?.kind === "assistant_private" &&
+    typeof owner.hub_scope === "string" && owner.hub_scope &&
+    typeof owner.manager_id === "string" && owner.manager_id) return owner;
+}
+
 export function publicPlacementSource(hello: Record<string, unknown>) {
   return {
     owner: publicPlacementOwner(hello.ui_placements_owner),

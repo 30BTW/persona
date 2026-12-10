@@ -69,6 +69,8 @@ export interface InterfaceLayoutPreviewProps {
   activeRegionId: string;
   focusedItemId: string | null;
   showHidden: boolean;
+  /** Currently pinned assistant-private Saved Prompts for the composer shortcut strip preview (empty by default). */
+  pinnedSavedPrompts?: readonly { id: string; name: string }[];
   onSelectZone: (regionId: string) => void;
   onSelectItem: (regionId: string, itemId: string, anchor: HTMLElement | null) => void;
 }
@@ -85,6 +87,8 @@ function PreviewZone({
   activeRegionId: string;
   focusedItemId: string | null;
   className?: string;
+  /** Currently pinned assistant-private Saved Prompts for the composer shortcut strip preview (empty by default). */
+  pinnedSavedPrompts?: readonly { id: string; name: string }[];
   onSelectZone: (regionId: string) => void;
   children: ReactNode;
 }) {
@@ -155,6 +159,7 @@ export function InterfaceLayoutPreview({
   activeRegionId,
   focusedItemId,
   showHidden,
+  pinnedSavedPrompts,
   onSelectZone,
   onSelectItem,
 }: InterfaceLayoutPreviewProps) {
@@ -811,6 +816,27 @@ export function InterfaceLayoutPreview({
           >
             {composerRegion.variant !== "pill" && (
               <div className="text-label text-ink-3">{t("settings-ui-layout.sample_composer_placeholder")}</div>
+            )}
+            {pinnedSavedPrompts && pinnedSavedPrompts.length > 0 && (
+              <div
+                className="uil-preview-prompt-strip"
+                data-testid="uil-preview-saved-prompts"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectZone("core/composer.saved-prompts");
+                }}
+              >
+                {pinnedSavedPrompts.map((prompt) => (
+                  <span
+                    key={prompt.id}
+                    className="uil-preview-prompt-chip"
+                    data-ui-placement={prompt.id}
+                  >
+                    <Icon name="spark" size={11} stroke={2} className="shrink-0 text-ink-3" />
+                    <span className="truncate">{prompt.name}</span>
+                  </span>
+                ))}
+              </div>
             )}
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1">

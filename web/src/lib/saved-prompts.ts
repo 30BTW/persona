@@ -75,7 +75,7 @@ function requestOwner() {
 
 function show(next: SavedPromptsView) {
   view = next;
-  setSavedPromptRows(next.status === "ready" ? savedPromptCommands(next.prompts) : []);
+  setSavedPromptRows(next.status === "ready" ? savedPromptCommands(next.prompts) : [], next.manager);
   listeners.forEach((l) => l());
 }
 
@@ -231,6 +231,6 @@ export function resetSavedPrompts() {
   reads++;
   managerGeneration++;
   viewOwner = "";
-  setSavedPromptRows([]);
+  setSavedPromptRows([], "");
   listeners.forEach((l) => l());
 }

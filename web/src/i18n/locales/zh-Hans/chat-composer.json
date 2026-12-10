@@ -44,5 +44,6 @@
   "collapse_composer": "收起输入框",
   "expand_composer": "发消息…",
   "link_text_added": "链接内容已追加至草稿下方",
-  "link_text_too_long": "链接内容超过 {max} 字符，未填入"
+  "link_text_too_long": "链接内容超过 {max} 字符，未填入",
+  "saved_prompts_bar": "常用提示词快捷入口"
 }

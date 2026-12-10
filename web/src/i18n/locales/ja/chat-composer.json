@@ -44,5 +44,6 @@
   "collapse_composer": "入力欄を閉じる",
   "expand_composer": "メッセージを入力…",
   "link_text_added": "リンクのテキストを下書きに追加しました",
-  "link_text_too_long": "リンクのテキストが {max} 文字を超えるため挿入しませんでした"
+  "link_text_too_long": "リンクのテキストが {max} 文字を超えるため挿入しませんでした",
+  "saved_prompts_bar": "保存済みプロンプトのショートカット"
 }

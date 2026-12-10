@@ -19,7 +19,10 @@ const hub = vi.hoisted(() => ({
 }));
 let gate: Promise<void>;
 let extensionPrompts: Promise<QuickPrompt[]>;
-vi.mock("../../lib/first-screen-gate", () => ({ afterFirstMessages: () => gate }));
+vi.mock("../../lib/first-screen-gate", () => ({
+  afterFirstMessages: () => gate,
+  whenFirstMessages: (run: () => void) => { void gate.then(run); },
+}));
 vi.mock("../../lib/api", async (original) => {
   const real = await original<typeof import("../../lib/api")>();
   return {

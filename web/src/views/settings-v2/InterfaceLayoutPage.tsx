@@ -9,6 +9,7 @@ import { t } from "../../i18n";
 import { useShownManager } from "../../lib/manager-choice";
 import { currentRoster, managerOf, onRoster } from "../../lib/managers";
 import { parse } from "../../lib/router";
+import { useSavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
 import type { SettingsV2Route } from "../../lib/settings/compat-routes";
 import {
   addPageGroup,
@@ -21,9 +22,13 @@ import {
   useSidebarPrefs,
 } from "../../lib/sidebar-pages";
 import {
+  patchPrivateUIPlacements,
   patchPublicUIPlacements,
+  usePrivateUIPlacements,
+  usePrivateUIPlacementsReadOnly,
   usePublicUIPlacements,
   usePublicUIPlacementsReadOnly,
+  type PrivatePlacementPatchResult,
   type PublicPlacementPatchResult,
 } from "../../lib/ui-placements-client";
 import type { UIPlacementEdit } from "../../lib/ui-placements-edits";
@@ -39,6 +44,7 @@ import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { arrangePageList, MORE_GROUP, movePageIn } from "../SidebarPageList";
 import type { NavPage } from "../SidebarParts";
+import { COMPOSER_SAVED_PROMPTS_REGION } from "../chat/composer-saved-prompt-placements";
 import { setTheme, useTheme } from "../theme";
 import {
   DESKTOP_BASE_H,
@@ -68,8 +74,11 @@ import {
   buildResetRegionOps,
   buildSetVariantOp,
   COPY_TARGET_OPTIONS,
+  hasRecommendedPrivateSavedPrompts,
   resolveEffectiveScope,
+  resolvePrivateSavedPromptsRegion,
   resolveWorkbenchRegion,
+  type ResolvedSavedPromptPlacement,
   type ResolvedWorkbenchItem,
   type ResolvedWorkbenchRegion,
   type TargetScopeMode,
@@ -211,6 +220,8 @@ function VariantThumb({ kind }: { kind: WorkbenchVariantDef["thumb"] }) {
 export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   const snapshot = usePublicUIPlacements();
   const readOnlyReason = usePublicUIPlacementsReadOnly();
+  const privateSnapshot = usePrivateUIPlacements();
+  const privateReadOnlyReason = usePrivateUIPlacementsReadOnly();
   const sidebarPrefs = useSidebarPrefs();
   const roster = useSyncExternalStore(onRoster, currentRoster);
   const shownManagerId = useShownManager();
@@ -245,6 +256,8 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   const [stageBox, setStageBox] = useState<{ width: number; height: number }>({ width: 1080, height: 760 });
   const [saving, setSaving] = useState(false);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [privateSaving, setPrivateSaving] = useState(false);
+  const [privateConflictNotice, setPrivateConflictNotice] = useState<string | null>(null);
 
   // Drag-and-drop state
   const [dragId, setDragId] = useState<string | null>(null);
@@ -272,6 +285,41 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   const explicitPatchScope = scopeMode === "client" ? undefined : scopeMode;
 
   const canWritePlacements = !readOnlyReason && Boolean(snapshot) && !saving;
+  const canWritePrivate =
+    !privateReadOnlyReason &&
+    Boolean(privateSnapshot) &&
+    privateSnapshot?.layout.owner.manager_id === shownManagerId &&
+    !privateSaving;
+
+  useEffect(() => {
+    setPrivateConflictNotice(null);
+  }, [shownManagerId]);
+
+  const hasPrivateRecommendations = useMemo(
+    () => hasRecommendedPrivateSavedPrompts(privateSnapshot, effectiveScope, shownManagerId),
+    [privateSnapshot, effectiveScope, shownManagerId],
+  );
+  const savedPromptCatalog = useSavedPromptRowSnapshot(hasPrivateRecommendations);
+  const privateResolved = useMemo(
+    () => resolvePrivateSavedPromptsRegion(privateSnapshot, effectiveScope, savedPromptCatalog, shownManagerId),
+    [privateSnapshot, effectiveScope, savedPromptCatalog, shownManagerId],
+  );
+  const previewPinnedSavedPrompts = useMemo(
+    () =>
+      privateResolved.items
+        .filter((entry) => entry.visibility === "pinned")
+        .map((entry) => ({ id: entry.id, name: entry.name || entry.promptId })),
+    [privateResolved.items],
+  );
+  const savedPromptsManagementLink = useMemo<WorkbenchManagementLink>(
+    () => ({
+      labelKey: "settings-ui-layout.item_saved_prompts",
+      targetNameKey: "settings-ui-layout.item_saved_prompts",
+      route: { category: "skills", anchor: "saved-prompts" },
+      assistantScoped: true,
+    }),
+    [],
+  );
 
   // Real sidebar-pages.ts arrangement (zero network fetches, zero double write).
   const purePages = usePureSidebarPages();
@@ -377,6 +425,59 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
       }
     },
     [explicitPatchScope, formFactor, readOnlyReason, snapshot],
+  );
+
+  // Submit real atomic PATCH operations for the active assistant's private placements (isolated from public layout).
+  const runPrivatePlacementPatch = useCallback(
+    async (
+      operations: readonly UIPlacementEdit[],
+      opts?: { successToast?: string },
+    ): Promise<PrivatePlacementPatchResult | null> => {
+      if (!operations.length) return null;
+      if (!privateSnapshot || privateReadOnlyReason || privateSnapshot.layout.owner.manager_id !== shownManagerId) {
+        toast(
+          t(
+            privateReadOnlyReason === "owner_unavailable"
+              ? "settings-ui-layout.private_readonly_offline_short"
+              : "settings-ui-layout.readonly_unsupported_short",
+            { assistant: assistantName },
+          ),
+          "info",
+        );
+        return null;
+      }
+      setPrivateSaving(true);
+      setPrivateConflictNotice(null);
+      try {
+        const result = await patchPrivateUIPlacements({
+          base: privateSnapshot,
+          formFactor,
+          scope: explicitPatchScope,
+          operations,
+        });
+        if (result.status === "saved") {
+          if (opts?.successToast) toast(opts.successToast, "ok");
+        } else if (result.status === "conflict") {
+          const msg = t("settings-ui-layout.private_conflict_refreshed", { assistant: assistantName });
+          setPrivateConflictNotice(msg);
+          toast(msg, "info");
+        } else if (result.status === "read_only") {
+          toast(
+            t(
+              result.reason === "owner_unavailable"
+                ? "settings-ui-layout.private_readonly_offline_short"
+                : "settings-ui-layout.readonly_unsupported_short",
+              { assistant: assistantName },
+            ),
+            "info",
+          );
+        }
+        return result;
+      } finally {
+        setPrivateSaving(false);
+      }
+    },
+    [assistantName, explicitPatchScope, formFactor, privateReadOnlyReason, privateSnapshot, shownManagerId],
   );
 
   // Proportional scaling (same geometry math accepted in v3.5).
@@ -499,6 +600,14 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   }, [fullscreen]);
 
   const syncCanvasToRegion = useCallback((regionId: string) => {
+    if (regionId === COMPOSER_SAVED_PROMPTS_REGION) {
+      setActiveRegionId(regionId);
+      setDeckTab("current");
+      setLocateOpen(false);
+      setOpenInfoRegionId(null);
+      setScene("chat");
+      return;
+    }
     const region = getWorkbenchRegion(regionId);
     if (!region) return;
     setActiveRegionId(region.id);
@@ -709,6 +818,66 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
     [effectiveScope, resolvedRegions, runPlacementPatch, snapshot],
   );
 
+  const handlePrivateVisibilityChange = useCallback(
+    (entry: ResolvedSavedPromptPlacement, visibility: UIPlacementVisibility) => {
+      if (!privateSnapshot) return;
+      if (entry.source === "adoptable") {
+        void runPrivatePlacementPatch(
+          buildAdoptEntryOps(privateSnapshot, COMPOSER_SAVED_PROMPTS_REGION, entry.id, visibility),
+        );
+        return;
+      }
+      void runPrivatePlacementPatch([
+        { op: "set_visibility", target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, id: entry.id }, visibility },
+      ]);
+    },
+    [privateSnapshot, runPrivatePlacementPatch],
+  );
+
+  const handlePrivateReorder = useCallback(
+    (itemId: string, direction: -1 | 1) => {
+      const liveIds = privateResolved.liveEntryIds;
+      const idx = liveIds.indexOf(uIPlacementID(itemId));
+      const nextIdx = idx + direction;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= liveIds.length) return;
+      const ops = buildReorderOps(
+        COMPOSER_SAVED_PROMPTS_REGION,
+        liveIds,
+        liveIds[idx]!,
+        liveIds[nextIdx]!,
+        direction > 0 ? "after" : "before",
+      );
+      if (ops.length) void runPrivatePlacementPatch(ops);
+    },
+    [privateResolved.liveEntryIds, runPrivatePlacementPatch],
+  );
+
+  const handlePrivateMoveItem = useCallback(
+    (fromId: string, toId: string, pos: "before" | "after") => {
+      const ops = buildReorderOps(
+        COMPOSER_SAVED_PROMPTS_REGION,
+        privateResolved.liveEntryIds,
+        uIPlacementID(fromId),
+        uIPlacementID(toId),
+        pos,
+      );
+      if (ops.length) void runPrivatePlacementPatch(ops);
+    },
+    [privateResolved.liveEntryIds, runPrivatePlacementPatch],
+  );
+
+  const handleResetPrivateSavedPrompts = useCallback(() => {
+    if (!privateSnapshot) return;
+    const recognized = new Set(privateResolved.items.map((item) => item.id as string));
+    const ops = buildResetRegionOps(COMPOSER_SAVED_PROMPTS_REGION, privateSnapshot, effectiveScope, recognized);
+    if (!ops.length) return;
+    void runPrivatePlacementPatch(ops, {
+      successToast: t("settings-ui-layout.reset_slot_done", {
+        area: t("settings-ui-layout.slot_composer_saved_prompts"),
+      }),
+    });
+  }, [effectiveScope, privateResolved.items, privateSnapshot, runPrivatePlacementPatch]);
+
   // Sidebar grouped_nav real edit handlers (100% delegated to sidebar-pages.ts).
   const handleMoveNavPageToGroup = useCallback(
     (pageKey: string, targetGroupId: string) => {
@@ -739,18 +908,23 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   }, []);
 
   // Aggregate counts for topbar & feed filters.
+  const privateHiddenCount = useMemo(
+    () => privateResolved.items.filter((entry) => entry.visibility === "hidden").length,
+    [privateResolved.items],
+  );
+
   const totalHiddenCount = useMemo(
     () =>
       resolvedRegions.reduce(
         (sum, res) => sum + res.items.filter((entry) => entry.visibility === "hidden").length,
         0,
-      ),
-    [resolvedRegions],
+      ) + privateHiddenCount,
+    [privateHiddenCount, resolvedRegions],
   );
 
   const modifiedRegionCount = useMemo(
-    () => resolvedRegions.filter((res) => res.modified).length,
-    [resolvedRegions],
+    () => resolvedRegions.filter((res) => res.modified).length + (privateResolved.modified ? 1 : 0),
+    [privateResolved.modified, resolvedRegions],
   );
 
   // Anchor the Notion-style 36px floating micro-bar to the clicked control's viewport rect.
@@ -1142,9 +1316,10 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
             scene={scene}
             regionsById={regionsById}
             navArrangement={navArrangement}
-            activeRegionId={activeRegion.id}
+            activeRegionId={activeRegionId}
             focusedItemId={focusedItemId}
             showHidden={showHidden}
+            pinnedSavedPrompts={previewPinnedSavedPrompts}
             onSelectZone={handleSelectZone}
             onSelectItem={handleSelectItem}
           />
@@ -1776,12 +1951,213 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
     );
   };
 
+  // ── Assistant-Private Saved Prompts Body (shared between Feed card & Fullscreen Inspector) ──
+  const renderPrivateSavedPromptsBody = (opts: { compact: boolean; onlyHidden?: boolean }) => {
+    const { compact, onlyHidden = false } = opts;
+    const showOnlyHidden = onlyHidden || (compact && deckFilter === "hidden");
+    const visibleItems = showOnlyHidden
+      ? privateResolved.items.filter((entry) => entry.visibility === "hidden")
+      : privateResolved.items;
+    const modes: readonly UIPlacementVisibility[] = ["pinned", "more", "hidden"];
+
+    const renderPromptRow = (entry: ResolvedSavedPromptPlacement) => {
+      const isLive = entry.source === "live";
+      const isDraggable = isLive && canWritePrivate && privateResolved.liveEntryIds.length > 1;
+      const isDragging = dragId === entry.id;
+      const dropPos = dropTarget?.id === entry.id ? dropTarget.pos : undefined;
+      const displayLabel = entry.name ? `/${entry.name}` : t("settings-ui-layout.private_loading_prompt");
+
+      return (
+        <div
+          key={entry.id}
+          role="listitem"
+          draggable={isDraggable}
+          className="uil-linear-row"
+          data-deck-row={entry.id}
+          data-private-prompt-row={entry.promptId}
+          data-entry-source={entry.source}
+          data-dragging={isDragging ? "true" : undefined}
+          data-drop-pos={dropPos}
+          onDragStart={(e) => {
+            if (!isDraggable) return;
+            setDragId(entry.id);
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", entry.id);
+          }}
+          onDragOver={(e) => {
+            if (!isDraggable || !dragId || dragId === entry.id) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const rect = e.currentTarget.getBoundingClientRect();
+            const pos: "before" | "after" = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            setDropTarget((prev) => (prev && prev.id === entry.id && prev.pos === pos ? prev : { id: entry.id, pos }));
+          }}
+          onDrop={(e) => {
+            if (!isDraggable) return;
+            e.preventDefault();
+            const sourceId = dragId || e.dataTransfer.getData("text/plain");
+            if (sourceId && sourceId !== entry.id) {
+              handlePrivateMoveItem(sourceId, entry.id, dropPos ?? "before");
+            }
+            setDragId(null);
+            setDropTarget(null);
+          }}
+          onDragEnd={() => {
+            setDragId(null);
+            setDropTarget(null);
+          }}
+        >
+          <div className="uil-linear-main" title={entry.text || displayLabel}>
+            <button
+              type="button"
+              className="uil-drag-handle"
+              disabled={!isDraggable}
+              aria-label={t("settings-ui-layout.drag_reorder_hint")}
+              title={t("settings-ui-layout.drag_reorder_hint")}
+              onKeyDown={(e) => {
+                if (!isDraggable) return;
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  handlePrivateReorder(entry.id, -1);
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  handlePrivateReorder(entry.id, 1);
+                }
+              }}
+            >
+              <Icon name="grip" size={12} />
+            </button>
+            <span className="uil-linear-icon">
+              <Icon name="spark" size={14} stroke={1.85} />
+            </span>
+            <span className="uil-linear-name">{displayLabel}</span>
+            {!compact && entry.text && <span className="uil-linear-sub">{entry.text}</span>}
+          </div>
+
+          <div className="uil-linear-state">
+            <div
+              className="uil-seg uil-seg-compact"
+              data-disabled={!canWritePrivate ? "true" : undefined}
+              role="group"
+              aria-label={displayLabel}
+            >
+              {modes.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className="uil-seg-btn"
+                  disabled={!canWritePrivate}
+                  data-vis-btn={`${entry.id}:${mode}`}
+                  aria-pressed={entry.visibility === mode}
+                  onClick={() => handlePrivateVisibilityChange(entry, mode)}
+                >
+                  {t(`settings-ui-layout.vis_${mode}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    const pinnedList: ResolvedSavedPromptPlacement[] = [];
+    const moreList: ResolvedSavedPromptPlacement[] = [];
+    const hiddenList: ResolvedSavedPromptPlacement[] = [];
+    for (const entry of visibleItems) {
+      if (entry.visibility === "pinned") pinnedList.push(entry);
+      else if (entry.visibility === "more") moreList.push(entry);
+      else hiddenList.push(entry);
+    }
+    const sections = [
+      { key: "pinned", label: t("settings-ui-layout.section_exposed"), items: pinnedList },
+      { key: "more", label: t("settings-ui-layout.section_in_more"), items: moreList },
+      { key: "hidden", label: t("settings-ui-layout.section_hidden"), items: hiddenList },
+    ].filter((sec) => sec.items.length > 0);
+
+    return (
+      <>
+        <p className="uil-private-desc">
+          {t("settings-ui-layout.private_saved_prompts_desc", { assistant: assistantName })}
+        </p>
+
+        {privateReadOnlyReason === "unsupported" && (
+          <div className="uil-private-banner" role="status" data-testid="uil-private-readonly-banner" data-reason="unsupported">
+            <Icon name="info" size={13} className="shrink-0 text-ink-2" />
+            <span>{t("settings-ui-layout.private_readonly_unsupported", { assistant: assistantName })}</span>
+          </div>
+        )}
+        {privateReadOnlyReason === "owner_unavailable" && (
+          <div className="uil-private-banner" role="status" data-testid="uil-private-readonly-banner" data-reason="owner_unavailable">
+            <Icon name="warning" size={13} className="shrink-0 text-orange" />
+            <span>{t("settings-ui-layout.private_readonly_offline", { assistant: assistantName })}</span>
+          </div>
+        )}
+        {privateConflictNotice && (
+          <div className="uil-private-banner" role="status" data-testid="uil-private-conflict-banner">
+            <Icon name="info" size={13} className="shrink-0 text-accent-ink" />
+            <span>{privateConflictNotice}</span>
+            <button
+              type="button"
+              className="uil-subtle-btn ml-auto"
+              onClick={() => setPrivateConflictNotice(null)}
+            >
+              {t("settings-ui-layout.popover_close")}
+            </button>
+          </div>
+        )}
+
+        <div className="uil-list-section" data-testid="uil-private-saved-prompts-list">
+          {visibleItems.length === 0 ? (
+            <div className="uil-private-empty" data-testid="uil-private-saved-prompts-empty">
+              <span>
+                {showOnlyHidden
+                  ? t("settings-ui-layout.filter_empty")
+                  : t("settings-ui-layout.private_empty", { assistant: assistantName })}
+              </span>
+              {!showOnlyHidden && (
+                <button
+                  type="button"
+                  className="uil-setting-link"
+                  data-jump-setting="skills"
+                  onClick={() =>
+                    jumpToManagement(savedPromptsManagementLink, t("settings-ui-layout.slot_composer_saved_prompts"))
+                  }
+                >
+                  <span>{formatLinkText(savedPromptsManagementLink, false)}</span>
+                  <Icon name="arrowUpRight" size={11} stroke={2} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="uil-nav-groups" data-testid="uil-private-action-sections">
+              {sections.map((sec) => (
+                <div key={sec.key} className="uil-nav-group-sec" data-action-section={sec.key}>
+                  <div className="uil-nav-group-head">
+                    <span className="uil-nav-group-name">{sec.label}</span>
+                    <span className="uil-nav-group-count">{sec.items.length}</span>
+                  </div>
+                  <div className="uil-linear-list" role="list">
+                    {sec.items.map(renderPromptRow)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </>
+    );
+  };
+
   // ── Fullscreen Right 340px Inspector ───────────────────
-  const activePlatformHint = t("settings-ui-layout.platforms_hint", {
-    platforms: formatClients(activeRegion.clients),
-  });
-  const canResetActive =
-    activeRegion.id === "core/navigation.sidebar-pages"
+  const isPrivateActive = activeRegionId === COMPOSER_SAVED_PROMPTS_REGION;
+  const activePlatformHint = isPrivateActive
+    ? t("settings-ui-layout.slot_composer_saved_prompts_hint", { assistant: assistantName })
+    : t("settings-ui-layout.platforms_hint", {
+        platforms: formatClients(activeRegion.clients),
+      });
+  const canResetActive = isPrivateActive
+    ? canWritePrivate && privateResolved.modified
+    : activeRegion.id === "core/navigation.sidebar-pages"
       ? sidebarNavModified
       : canWritePlacements && activeResolved.modified;
 
@@ -1789,12 +2165,19 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
     <section
       className="uil-inspector uil-inspector-side"
       data-testid="uil-control-deck"
-      aria-label={t(activeRegion.titleKey)}
+      aria-label={t(isPrivateActive ? "settings-ui-layout.slot_composer_saved_prompts" : activeRegion.titleKey)}
     >
-      <div className="uil-inspector-head">
+      <div className="uil-inspector-head" data-private-head={isPrivateActive ? "true" : undefined}>
         <div className="uil-inspector-title-wrap">
-          <Icon name={activeRegion.icon} size={15} stroke={1.9} />
-          <h2 className="uil-inspector-title">{t(activeRegion.titleKey)}</h2>
+          <Icon name={isPrivateActive ? "spark" : activeRegion.icon} size={15} stroke={1.9} />
+          <h2 className="uil-inspector-title">
+            {t(isPrivateActive ? "settings-ui-layout.slot_composer_saved_prompts" : activeRegion.titleKey)}
+          </h2>
+          {isPrivateActive && (
+            <span className="uil-private-badge" data-testid="uil-private-owner-badge">
+              {t("settings-ui-layout.private_owner_badge", { assistant: assistantName })}
+            </span>
+          )}
           <div className="uil-info-wrap">
             <button
               type="button"
@@ -1802,12 +2185,12 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
               data-testid="uil-platform-info"
               aria-label={activePlatformHint}
               title={activePlatformHint}
-              aria-expanded={openInfoRegionId === activeRegion.id}
-              onClick={() => setOpenInfoRegionId((cur) => (cur === activeRegion.id ? null : activeRegion.id))}
+              aria-expanded={openInfoRegionId === activeRegionId}
+              onClick={() => setOpenInfoRegionId((cur) => (cur === activeRegionId ? null : activeRegionId))}
             >
               <Icon name="info" size={13} />
             </button>
-            {openInfoRegionId === activeRegion.id && (
+            {openInfoRegionId === activeRegionId && (
               <div className="uil-info-pop" role="tooltip">
                 {activePlatformHint}
               </div>
@@ -1828,7 +2211,7 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
             className="uil-subtle-btn"
             data-testid="uil-reset-slot"
             disabled={!canResetActive}
-            onClick={() => handleResetRegion(activeResolved)}
+            onClick={() => (isPrivateActive ? handleResetPrivateSavedPrompts() : handleResetRegion(activeResolved))}
           >
             {t("settings-ui-layout.reset_slot")}
           </button>
@@ -1837,7 +2220,11 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
 
       <div className="uil-inspector-body">
         {deckTab === "current" ? (
-          renderRegionBody(activeResolved, { compact: true })
+          isPrivateActive ? (
+            renderPrivateSavedPromptsBody({ compact: true })
+          ) : (
+            renderRegionBody(activeResolved, { compact: true })
+          )
         ) : (
           <div className="uil-all-list" data-testid="uil-all-regions-grid">
             {WORKBENCH_REGIONS.map((region) => (
@@ -1845,15 +2232,28 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
                 key={region.id}
                 type="button"
                 className="uil-all-row"
-                data-active={region.id === activeRegion.id ? "true" : undefined}
+                data-active={region.id === activeRegionId ? "true" : undefined}
                 onClick={() => focusRegion(region.id)}
               >
                 <Icon name={region.icon} size={14} />
                 <span className="uil-all-row-name">{t(region.titleKey)}</span>
                 <span className="uil-all-row-desc">{t(region.descKey)}</span>
-                {region.id === activeRegion.id && <Icon name="check" size={13} />}
+                {region.id === activeRegionId && <Icon name="check" size={13} />}
               </button>
             ))}
+            <button
+              type="button"
+              className="uil-all-row"
+              data-active={isPrivateActive ? "true" : undefined}
+              onClick={() => focusRegion(COMPOSER_SAVED_PROMPTS_REGION)}
+            >
+              <Icon name="spark" size={14} />
+              <span className="uil-all-row-name">{t("settings-ui-layout.slot_composer_saved_prompts")}</span>
+              <span className="uil-all-row-desc">
+                {t("settings-ui-layout.private_owner_badge", { assistant: assistantName })}
+              </span>
+              {isPrivateActive && <Icon name="check" size={13} />}
+            </button>
           </div>
         )}
       </div>
@@ -1881,6 +2281,16 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
       .filter((g) => g.regions.length > 0);
   }, [feedFilter, resolvedRegions]);
 
+  const showPrivateSavedPromptsInFeed =
+    feedFilter === "all" ||
+    feedFilter === "chat" ||
+    (feedFilter === "modified" && privateResolved.modified) ||
+    (feedFilter === "hidden" && privateHiddenCount > 0);
+
+  const privateSavedPromptsHint = t("settings-ui-layout.slot_composer_saved_prompts_hint", {
+    assistant: assistantName,
+  });
+
   const feedEl = (
     <div className="uil-feed" data-testid="uil-feed">
       <div
@@ -1896,7 +2306,7 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
           aria-pressed={feedFilter === "all"}
           onClick={() => setFeedFilter("all")}
         >
-          {t("settings-ui-layout.feed_all", { count: WORKBENCH_REGIONS.length })}
+          {t("settings-ui-layout.feed_all", { count: WORKBENCH_REGIONS.length + 1 })}
         </button>
         {WORKBENCH_DOMAINS.map((domain) => (
           <button
@@ -1930,14 +2340,15 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
         </button>
       </div>
 
-      {feedDomains.length === 0 ? (
+      {feedDomains.length === 0 && !showPrivateSavedPromptsInFeed ? (
         <div className="uil-feed-empty">
           <p className="uil-empty-note">
             {t(feedFilter === "modified" ? "settings-ui-layout.feed_empty_modified" : "settings-ui-layout.filter_empty")}
           </p>
         </div>
       ) : (
-        feedDomains.map(({ domain, regions }) => (
+        <>
+        {feedDomains.map(({ domain, regions }) => (
           <div key={domain.id} className="uil-feed-domain" data-feed-domain={domain.id}>
             <div className="uil-feed-domain-head">
               <span className="uil-feed-domain-title">{t(domain.titleKey)}</span>
@@ -1950,7 +2361,7 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
                 const regionPlatformHint = t("settings-ui-layout.platforms_hint", {
                   platforms: formatClients(region.clients),
                 });
-                const isActiveCard = region.id === activeRegion.id;
+                const isActiveCard = region.id === activeRegionId;
                 const canResetCard =
                   region.id === "core/navigation.sidebar-pages"
                     ? sidebarNavModified
@@ -2025,7 +2436,106 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
               })}
             </div>
           </div>
-        ))
+        ))}
+
+        {showPrivateSavedPromptsInFeed && (
+          <div
+            className="uil-feed-domain"
+            data-feed-domain="assistant-private"
+            data-testid="uil-private-saved-prompts-section"
+          >
+            <div className="uil-feed-domain-head">
+              <span className="uil-feed-domain-title">
+                {t("settings-ui-layout.private_domain_title", { assistant: assistantName })}
+              </span>
+              <span className="uil-feed-domain-count">1</span>
+            </div>
+
+            <div className="uil-feed-cards">
+              <section
+                ref={(el) => {
+                  feedCardRefs.current.set(COMPOSER_SAVED_PROMPTS_REGION, el);
+                }}
+                className="uil-feed-card"
+                data-feed-slot={COMPOSER_SAVED_PROMPTS_REGION}
+                data-owner-kind="assistant_private"
+                data-owner-manager={shownManagerId}
+                data-active={isPrivateActive ? "true" : undefined}
+                aria-label={t("settings-ui-layout.slot_composer_saved_prompts")}
+              >
+                <div className="uil-inspector-head" data-private-head="true">
+                  <div className="uil-inspector-title-wrap">
+                    <Icon name="spark" size={15} stroke={1.9} />
+                    <h3 className="uil-inspector-title">{t("settings-ui-layout.slot_composer_saved_prompts")}</h3>
+                    <span className="uil-private-badge" data-testid="uil-private-owner-badge">
+                      <Icon name="lock" size={10} />
+                      <span>{t("settings-ui-layout.private_owner_badge", { assistant: assistantName })}</span>
+                    </span>
+                    {privateResolved.modified && (
+                      <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
+                    )}
+                    <div className="uil-info-wrap">
+                      <button
+                        type="button"
+                        className="uil-info-btn"
+                        data-slot-info={COMPOSER_SAVED_PROMPTS_REGION}
+                        aria-label={privateSavedPromptsHint}
+                        title={privateSavedPromptsHint}
+                        aria-expanded={openInfoRegionId === COMPOSER_SAVED_PROMPTS_REGION}
+                        onClick={() =>
+                          setOpenInfoRegionId((cur) =>
+                            cur === COMPOSER_SAVED_PROMPTS_REGION ? null : COMPOSER_SAVED_PROMPTS_REGION,
+                          )
+                        }
+                      >
+                        <Icon name="info" size={13} />
+                      </button>
+                      {openInfoRegionId === COMPOSER_SAVED_PROMPTS_REGION && (
+                        <div className="uil-info-pop" role="tooltip">
+                          {privateSavedPromptsHint}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="uil-inspector-head-actions">
+                    <button
+                      type="button"
+                      className="uil-setting-link"
+                      data-testid="uil-manage-saved-prompts"
+                      data-jump-setting="skills"
+                      title={formatLinkTitle(savedPromptsManagementLink)}
+                      onClick={() =>
+                        jumpToManagement(
+                          savedPromptsManagementLink,
+                          t("settings-ui-layout.slot_composer_saved_prompts"),
+                        )
+                      }
+                    >
+                      <span>{formatLinkText(savedPromptsManagementLink, false)}</span>
+                      <Icon name="arrowUpRight" size={11} stroke={2} />
+                    </button>
+                    <button
+                      type="button"
+                      className="uil-subtle-btn"
+                      data-testid="uil-private-reset"
+                      data-feed-reset={COMPOSER_SAVED_PROMPTS_REGION}
+                      disabled={!canWritePrivate || !privateResolved.modified}
+                      onClick={handleResetPrivateSavedPrompts}
+                    >
+                      {t("settings-ui-layout.reset_slot")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="uil-inspector-body">
+                  {renderPrivateSavedPromptsBody({ compact: false, onlyHidden: feedFilter === "hidden" })}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+        </>
       )}
     </div>
   );

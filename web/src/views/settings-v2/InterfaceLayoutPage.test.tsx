@@ -31,6 +31,7 @@ import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
 import { loadPages } from "../../lib/lazy-page";
 import { chooseManager, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { resetRoster, setRoster, type Manager } from "../../lib/managers";
+import { resetSavedPrompts } from "../../lib/saved-prompts";
 import { SETTINGS_CATEGORY_GROUPS } from "../../lib/settings/compat-routes";
 import { getSidebarPrefs, resetSidebarPrefs } from "../../lib/sidebar-pages";
 import { connect, reset as resetStore } from "../../lib/store";
@@ -55,6 +56,10 @@ import {
   type UIPlacementPatch,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
+import {
+  COMPOSER_SAVED_PROMPTS_REGION,
+  savedPromptPlacementID,
+} from "../chat/composer-saved-prompt-placements";
 import { CONVERSATION_TASKS } from "../chat/conversation-header-placements";
 import {
   SIDEBAR_PAGE_MANAGEMENT,
@@ -235,6 +240,7 @@ beforeEach(async () => {
   resetSidebarPrefs();
   resetRoster();
   resetManagerChoice();
+  resetSavedPrompts();
   resetStore();
   await initI18n("en");
   installObservers(1080, 760);
@@ -250,6 +256,7 @@ afterEach(async () => {
   resetSidebarPrefs();
   resetRoster();
   resetManagerChoice();
+  resetSavedPrompts();
   resetStore();
   localStorage.clear();
   history.replaceState(null, "", "/settings");
@@ -826,8 +833,9 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     });
     await flush();
 
-    // Non-fullscreen Feed shows all 13 regions; filter to "workspace" narrows to 3 regions
-    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(13);
+    // Non-fullscreen Feed shows all 13 public regions + 1 assistant-private Saved Prompts region;
+    // filter to "workspace" narrows to 3 regions
+    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(14);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="workspace"]')!.click();
     });
@@ -955,5 +963,326 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     for (const op of patches[0].operations) {
       assertValidWireOp(op);
     }
+  });
+
+  it("manages assistant-private Saved Prompt placements with clear private ownership, same-transaction adoption, per-entry order reset, assistant isolation, and named Saved Prompts jump", async () => {
+    setRosterDefault("m-alpha");
+    setRoster({
+      default: "m-alpha",
+      managers: [
+        { id: "m-alpha", name: "Nova", online: true, ui_placements_v1: true } as Manager,
+        { id: "m-beta", name: "Atlas", online: true, ui_placements_v1: true } as Manager,
+      ],
+    });
+    setPairedToken("private-workbench-token");
+
+    const sp1 = savedPromptPlacementID("sp1");
+    const sp2 = savedPromptPlacementID("sp2");
+    const spB = savedPromptPlacementID("spb");
+
+    let alphaState: PublicPlacements = {
+      layout: {
+        owner: { kind: "assistant_private", hub_scope: OWNER.hub_scope, manager_id: uIPlacementManagerID("m-alpha") },
+        revision: uIPlacementRevision("priv-rev-1"),
+        baseline: [],
+        overrides: [],
+      },
+      recommendation: {
+        digest: "priv-digest-alpha",
+        baseline: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("global"),
+            entries: [
+              { id: sp1, binding: { hosts: ["web"] }, visibility: "more" },
+              { id: sp2, binding: { hosts: ["web"] }, visibility: "more" },
+            ],
+          },
+        ],
+      },
+    };
+    const betaState: PublicPlacements = {
+      layout: {
+        owner: { kind: "assistant_private", hub_scope: OWNER.hub_scope, manager_id: uIPlacementManagerID("m-beta") },
+        revision: uIPlacementRevision("priv-beta-1"),
+        baseline: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("global"),
+            entries: [{ id: spB, binding: { hosts: ["web"] }, visibility: "more" }],
+          },
+        ],
+        overrides: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("web:regular"),
+            entries: [{ id: spB, visibility: "pinned" }],
+          },
+        ],
+      },
+      recommendation: {
+        digest: "priv-digest-beta",
+        baseline: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("global"),
+            entries: [{ id: spB, binding: { hosts: ["web"] }, visibility: "more" }],
+          },
+        ],
+      },
+    };
+
+    const publicPatches: UIPlacementPatch[] = [];
+    const privatePatches: { path: string; body: UIPlacementPatch }[] = [];
+    const publicSnap = makeSnapshot();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input), window.location.origin).pathname;
+        if (pathname === "/api/v1/managers") {
+          return Response.json({
+            default: "m-alpha",
+            managers: [
+              { id: "m-alpha", name: "Nova", online: true, ui_placements_v1: true },
+              { id: "m-beta", name: "Atlas", online: true, ui_placements_v1: true },
+            ],
+          });
+        }
+        if (pathname === PLACEMENTS_PATH) {
+          if (init?.method === "PATCH") {
+            publicPatches.push(JSON.parse(String(init.body)) as UIPlacementPatch);
+          }
+          return Response.json(publicSnap);
+        }
+        if (pathname === "/api/v1/managers/m-alpha/navigation/placements") {
+          if (init?.method === "PATCH") {
+            const body = JSON.parse(String(init.body)) as UIPlacementPatch;
+            privatePatches.push({ path: pathname, body });
+            alphaState = {
+              ...alphaState,
+              layout: {
+                ...alphaState.layout,
+                revision: uIPlacementRevision(`priv-rev-${privatePatches.length + 1}`),
+                baseline: alphaState.recommendation.baseline,
+                overrides: body.operations.some((o) => o.op === "clear_override")
+                  ? []
+                  : [
+                      {
+                        region_id: COMPOSER_SAVED_PROMPTS_REGION,
+                        scope: uIPlacementScope("web:regular"),
+                        entries: [{ id: sp1, visibility: "pinned" }],
+                        order: [sp2, sp1],
+                      },
+                    ],
+              },
+            };
+            return Response.json({ layout: alphaState.layout });
+          }
+          return Response.json(alphaState);
+        }
+        if (pathname === "/api/v1/managers/m-beta/navigation/placements") {
+          return Response.json(betaState);
+        }
+        if (pathname === "/api/v1/assistant/saved-prompts") {
+          const mgr = new Headers(init?.headers).get("X-Persona-Manager") || "m-alpha";
+          return Response.json({
+            prompts:
+              mgr === "m-beta"
+                ? [{ id: "spb", name: "atlas-notes", text: "Summarize Atlas notes." }]
+                : [
+                    { id: "sp1", name: "review", text: "Review diff carefully." },
+                    { id: "sp2", name: "standup", text: "Draft daily standup." },
+                  ],
+          });
+        }
+        return Response.json({});
+      }),
+    );
+
+    connect();
+    FakeSocket.last.onopen!();
+    FakeSocket.last.push({ type: "hello", features: [UI_PLACEMENTS_FEATURE], ui_placements_owner: OWNER });
+    await flush(10);
+
+    const navigated: { category: string; anchor?: string; sourceLabel?: string }[] = [];
+    await act(async () => {
+      root.render(
+        <InterfaceLayoutPage
+          onNavigate={(route, opts) => {
+            navigated.push({ category: route.category, anchor: route.anchor, sourceLabel: opts?.returnToLayout?.sourceLabel });
+          }}
+        />,
+      );
+    });
+    await flush(14);
+
+    // Clearly labeled as Nova's private layout with zero pseudo switches
+    const section = host.querySelector<HTMLElement>('[data-testid="uil-private-saved-prompts-section"]');
+    expect(section).not.toBeNull();
+    expect(section!.querySelector('[data-owner-kind="assistant_private"]')).not.toBeNull();
+    expect(section!.querySelector('[data-testid="uil-private-owner-badge"]')?.textContent).toContain("Nova");
+    expect(section!.querySelectorAll('[role="switch"]')).toHaveLength(0);
+    expect(section!.textContent).toContain("/review");
+    expect(section!.textContent).toContain("/standup");
+
+    // Named management link navigates to Skills -> saved-prompts
+    const manageBtn = section!.querySelector<HTMLButtonElement>('[data-testid="uil-manage-saved-prompts"]')!;
+    expect(manageBtn.textContent).toContain("Nova");
+    await act(async () => manageBtn.click());
+    await flush();
+    expect(navigated).toEqual([
+      expect.objectContaining({ category: "skills", anchor: "saved-prompts" }),
+    ]);
+
+    // First edit on unadopted prompt sends adopt_recommendation + set_visibility in ONE private PATCH (Option A web:regular)
+    const pinBtn = section!.querySelector<HTMLButtonElement>(`[data-vis-btn="${sp1}:pinned"]`)!;
+    await act(async () => pinBtn.click());
+    await flush(10);
+    expect(publicPatches).toHaveLength(0);
+    expect(privatePatches).toHaveLength(1);
+    expect(privatePatches[0].path).toBe("/api/v1/managers/m-alpha/navigation/placements");
+    expect(privatePatches[0].body.owner.kind).toBe("assistant_private");
+    expect(privatePatches[0].body.operations).toEqual([
+      {
+        op: "adopt_recommendation",
+        revision: "priv-rev-1",
+        recommendation_digest: "priv-digest-alpha",
+        confirmed: [{ target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: "web:regular", id: sp1 }, leaf: "binding" }],
+      },
+      { op: "set_visibility", target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: "web:regular", id: sp1 }, visibility: "pinned" },
+    ]);
+    for (const op of privatePatches[0].body.operations) assertValidWireOp(op);
+
+    // Preview reflects pinned Saved Prompt chip
+    expect(host.querySelector('[data-testid="uil-preview-saved-prompts"]')?.textContent).toContain("review");
+
+    // Reset clears both visibility and per-entry order overrides
+    const resetPrivateBtn = section!.querySelector<HTMLButtonElement>('[data-testid="uil-private-reset"]')!;
+    expect(resetPrivateBtn.disabled).toBe(false);
+    await act(async () => resetPrivateBtn.click());
+    await flush(10);
+    expect(privatePatches).toHaveLength(2);
+    expect(privatePatches[1].body.operations).toEqual([
+      { op: "clear_override", target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: "web:regular", id: sp1 }, leaf: "visibility" },
+      { op: "clear_override", target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: "web:regular", id: sp2 }, leaf: "order" },
+      { op: "clear_override", target: { region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: "web:regular", id: sp1 }, leaf: "order" },
+    ]);
+    for (const op of privatePatches[1].body.operations) assertValidWireOp(op);
+
+    // Switching active assistant to Atlas updates the private section cleanly with zero Nova bleed
+    await act(async () => { chooseManager("m-beta"); });
+    await flush(14);
+    expect(section!.querySelector('[data-testid="uil-private-owner-badge"]')?.textContent).toContain("Atlas");
+    expect(section!.textContent).toContain("/atlas-notes");
+    expect(section!.textContent).not.toContain("/review");
+  });
+
+  it("handles private 503 offline, 409 conflict banner, and skips lazy saved-prompts fetch when assistant has zero prompts", async () => {
+    setRosterDefault("m-alpha");
+    setPairedToken("private-degrade-token");
+    const requested: string[] = [];
+    const sp1 = savedPromptPlacementID("sp1");
+    const emptyPrivate: PublicPlacements = {
+      layout: {
+        owner: { kind: "assistant_private", hub_scope: OWNER.hub_scope, manager_id: uIPlacementManagerID("m-alpha") },
+        revision: uIPlacementRevision("priv-empty-1"),
+        baseline: [],
+        overrides: [],
+      },
+      recommendation: {
+        digest: "priv-empty-digest",
+        baseline: [{ region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: uIPlacementScope("global"), entries: [] }],
+      },
+    };
+    let mode: "empty" | "offline" | "conflict" = "empty";
+    const populatedPrivate: PublicPlacements = {
+      layout: {
+        owner: { kind: "assistant_private", hub_scope: OWNER.hub_scope, manager_id: uIPlacementManagerID("m-alpha") },
+        revision: uIPlacementRevision("priv-pop-1"),
+        baseline: [{
+          region_id: COMPOSER_SAVED_PROMPTS_REGION,
+          scope: uIPlacementScope("global"),
+          entries: [{ id: sp1, binding: { hosts: ["web"] }, visibility: "more" }],
+        }],
+        overrides: [],
+      },
+      recommendation: {
+        digest: "priv-pop-digest",
+        baseline: [{
+          region_id: COMPOSER_SAVED_PROMPTS_REGION,
+          scope: uIPlacementScope("global"),
+          entries: [{ id: sp1, binding: { hosts: ["web"] }, visibility: "more" }],
+        }],
+      },
+    };
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const pathname = new URL(String(input), window.location.origin).pathname;
+      requested.push(`${init?.method ?? "GET"} ${pathname}`);
+      if (pathname === "/api/v1/managers") {
+        return Response.json({ default: "m-alpha", managers: [{ id: "m-alpha", name: "Nova", online: true, ui_placements_v1: true }] });
+      }
+      if (pathname === PLACEMENTS_PATH) return Response.json(makeSnapshot());
+      if (pathname === "/api/v1/managers/m-alpha/navigation/placements") {
+        if (mode === "offline") return Response.json({ code: "assistant_offline" }, { status: 503 });
+        if (mode === "conflict") {
+          if (init?.method === "PATCH") return Response.json({ code: "revision_conflict", reread: true }, { status: 409 });
+          return Response.json({
+            ...populatedPrivate,
+            layout: {
+              ...populatedPrivate.layout,
+              revision: uIPlacementRevision("priv-pop-2"),
+              overrides: [{ region_id: COMPOSER_SAVED_PROMPTS_REGION, scope: uIPlacementScope("web:regular"), entries: [{ id: sp1, visibility: "hidden" }] }],
+            },
+          });
+        }
+        return Response.json(emptyPrivate);
+      }
+      if (pathname === "/api/v1/assistant/saved-prompts") {
+        return Response.json({ prompts: [{ id: "sp1", name: "review", text: "Review diff." }] });
+      }
+      return Response.json({});
+    }));
+
+    connect();
+    FakeSocket.last.onopen!();
+    FakeSocket.last.push({ type: "hello", features: [UI_PLACEMENTS_FEATURE], ui_placements_owner: OWNER });
+    await act(async () => { root.render(<InterfaceLayoutPage />); });
+    await flush(12);
+
+    // 0 saved prompts -> empty state rendered and `/assistant/saved-prompts` never fetched
+    expect(host.querySelector('[data-testid="uil-private-saved-prompts-empty"]')).not.toBeNull();
+    expect(requested.some((r) => r.includes("/assistant/saved-prompts"))).toBe(false);
+
+    // 503 offline -> private read-only banner shown
+    mode = "offline";
+    await act(async () => {
+      FakeSocket.last.push({
+        type: "ui_placements_changed",
+        manager: "m-alpha",
+        owner: emptyPrivate.layout.owner,
+        revision: "priv-offline",
+        scopes: ["web:regular"],
+      });
+    });
+    await flush(12);
+    expect(host.querySelector<HTMLElement>('[data-testid="uil-private-readonly-banner"]')?.dataset.reason).toBe("owner_unavailable");
+
+    // Reconnect with populated state, trigger 409 conflict on visibility edit -> conflict banner shown
+    mode = "conflict";
+    act(() => root.unmount());
+    root = createRoot(host);
+    resetStore();
+    connect();
+    FakeSocket.last.onopen!();
+    FakeSocket.last.push({ type: "hello", features: [UI_PLACEMENTS_FEATURE], ui_placements_owner: OWNER });
+    await act(async () => { root.render(<InterfaceLayoutPage />); });
+    await flush(14);
+    const pinBtn = host.querySelector<HTMLButtonElement>(`[data-vis-btn="${sp1}:pinned"]`)!;
+    expect(pinBtn).not.toBeNull();
+    await act(async () => pinBtn.click());
+    await flush(12);
+    expect(host.querySelector('[data-testid="uil-private-conflict-banner"]')).not.toBeNull();
   });
 });
