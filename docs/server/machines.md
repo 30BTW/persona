@@ -18,7 +18,7 @@ owner provenance or permission mode. Details: `docs/assistant/prompts.md` ("Agen
 
 ## Who connects to computers
 
-Product decision: **computers belong to the manager, which connects to them itself**; the hub sees no computers directly, so the bus has nothing to gate between computers and manager (physical separation). During migration there is only one manager, the chief manager (assistant process `personad assistant`), holding all computers.
+Product decision: **computers belong to the manager, which connects to them itself**; the hub sees no computers directly, so the bus has nothing to gate between computers and manager (physical separation). During migration there is only one manager, the chief manager (assistant process `personad assistant`), holding all computers. hub.json's `devices_owner` ([config.md](../operations/config.md)) can name another manager as the one that carries the computers no manager was given; unset, it is the assistant (#28466).
 
 | Part | Code |
 | --- | --- |
