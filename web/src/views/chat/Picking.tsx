@@ -14,6 +14,8 @@ import { FORWARD_MOST, messagePick, questionsOf, type MessagePick } from "../../
 import { copiedText, exportMessages, inChatOrder, pickQuestions } from "../../lib/pick-export";
 import { errorText } from "../../lib/api";
 import { Button, copyText, cx, toast } from "../../ui/atoms";
+import { transcriptClipboardHtml } from "../../ui/clipboardMarkdownHtml";
+import { copyRichClipboard } from "../../ui/richClipboard";
 import { CheckMark } from "../../ui/CheckMark";
 import { Icon, type IconName } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
@@ -125,8 +127,12 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
     const from = chat();
     setCopying(true);
     try {
-      const messages = await exportMessages(going(from, pick).map((p) => forwardDraftOf(from, p)));
-      if (await copyText(copiedText(messages))) onEnd();
+      const exported = exportMessages(going(from, pick).map((p) => forwardDraftOf(from, p)));
+      const content = exported.then((messages) => ({
+        text: copiedText(messages),
+        html: transcriptClipboardHtml(messages),
+      }));
+      if (await copyRichClipboard(content).catch(async () => copyText(copiedText(await exported)))) onEnd();
     } catch (e) {
       toast(errorText(e), "error");
     } finally {

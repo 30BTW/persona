@@ -11,7 +11,8 @@ import { useStore } from "../lib/store";
 import { useReviewSourceContext } from "./review-source-context";
 import remarkMath from "remark-math";
 import { copyText, toast } from "./atoms";
-import { tableHtml, tableToTsv, writeTableClipboard } from "./tableCopy";
+import { tableHtml, tableToTsv } from "./tableCopy";
+import { writeRichClipboard } from "./richClipboard";
 import { t } from "../i18n";
 import { Icon, type IconName } from "./icons";
 import { lazyPage } from "../lib/lazy-page";
@@ -699,7 +700,7 @@ export function cellFits(node: unknown): boolean {
 }
 
 // Convert only parsed break tags in cells before ReactMarkdown escapes its remaining raw nodes.
-function rehypeTableBreaks() {
+export function rehypeTableBreaks() {
   const walk = (node: HastNode, inCell: boolean) => {
     const cell = inCell || node.tagName === "td" || node.tagName === "th";
     node.children?.forEach((child, i, children) => {
@@ -979,7 +980,7 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
               return;
             }
             const html = tableHtml(table);
-            void writeTableClipboard(tsv, html).then((ok) => {
+            void writeRichClipboard({ text: tsv, html }).then((ok) => {
               toast(ok ? t("ui-atoms.copied") : t("ui-atoms.copy_failed"), ok ? "ok" : "error");
             });
           }}

@@ -90,6 +90,8 @@ export interface OpenAppOptions {
   viewport?: { width: number; height: number };
   reducedMotion?: "reduce" | "no-preference";
   path?: string;
+  /** Serve the preview through an alternate browser origin, for secure-context tests. */
+  origin?: string;
   features?: string[];
   inboxItems?: MockInboxItem[];
   todos?: Todo[];
@@ -101,7 +103,7 @@ export interface OpenAppOptions {
 export type OpenAppFn = (options?: OpenAppOptions) => Promise<Page>;
 
 export const test = base.extend<{ openApp: OpenAppFn }>({
-  openApp: async ({ page }, use, testInfo) => {
+  openApp: async ({ page, baseURL }, use, testInfo) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(String(err)));
@@ -123,6 +125,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
         viewport,
         reducedMotion = "reduce",
         path = "/",
+        origin,
         features = [],
         inboxItems = DEFAULT_INBOX_ITEMS,
         todos = [],
@@ -174,6 +177,11 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
       );
 
       await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost|\[::1\])/, (route) => route.abort());
+      if (origin) await page.route((url) => url.origin === origin, async (route) => {
+        const { pathname, search } = new URL(route.request().url());
+        const response = await route.fetch({ url: new URL(pathname + search, baseURL).href });
+        await route.fulfill({ response });
+      });
       await page.route("**/api/v1/**", (route) => {
         const reqUrl = new URL(route.request().url());
         const apiPath = reqUrl.pathname.replace(/^.*\/api\/v1/, "");
@@ -278,7 +286,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
         });
       });
 
-      await page.goto(path);
+      await page.goto(origin ? new URL(path, origin).href : path);
       await page.locator("[data-app-shell] > main").locator("header, [data-settings-v2]").first().waitFor({ state: "visible" });
       await page.evaluate(() => document.fonts.ready);
       return page;

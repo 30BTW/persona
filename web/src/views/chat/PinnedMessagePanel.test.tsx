@@ -382,14 +382,15 @@ describe("PinnedMessagePanel", () => {
       }));
 
       // Re-selecting and clicking Share as image invokes ChatActions.shareSelection with a normalized snapshot.
-      selectTextIn(body, "keep UI feedback");
       act(() => {
+        selectTextIn(body, "keep UI feedback");
         document.dispatchEvent(new Event("selectionchange"));
       });
       await flushSelection();
-      const shareBtn = document.querySelector<HTMLButtonElement>(`[data-comment-bar] button[aria-label="${t("chat-comments.share_image")}"]`)!;
+      const shareButton = () => document.querySelector<HTMLButtonElement>(`[data-comment-bar] button[aria-label="${t("chat-comments.share_image")}"]`);
+      await vi.waitFor(() => expect(shareButton()).not.toBeNull());
       await act(async () => {
-        shareBtn.click();
+        shareButton()!.click();
         await vi.dynamicImportSettled();
       });
       await vi.waitFor(() => expect(shareSelection).toHaveBeenCalledTimes(1));
@@ -521,7 +522,7 @@ describe("PinnedMessagePanel", () => {
         role: "assistant",
         speaker: "Persona",
         ts: "2026-12-08T10:15:00Z",
-        text: "Read-only archived content remains selectable for copying and sharing.",
+        text: "Read-only **archived content** remains selectable for copying and sharing.",
       };
 
       act(() => {
@@ -530,19 +531,40 @@ describe("PinnedMessagePanel", () => {
       const body = host.querySelector("[data-pinned-message-body]")!;
       setPaneRects(body);
 
-      selectTextIn(body, "archived content");
-      act(() => {
-        document.dispatchEvent(new Event("selectionchange"));
-      });
-      await flushSelection();
+      const select = async () => {
+        selectTextIn(body, "archived content");
+        act(() => { document.dispatchEvent(new Event("selectionchange")); });
+        await flushSelection();
+      };
+      await select();
 
       // Must NOT open CommentBar or offer write/quote controls.
       expect(document.querySelector("[data-comment-bar]")).toBeNull();
       const roBar = document.querySelector("[data-pinned-selection-bar]");
       expect(roBar).not.toBeNull();
       expect(roBar!.querySelector("[data-pinned-quote-ask]")).toBeNull();
-      expect(roBar!.querySelector("[data-pinned-selection-copy]")).not.toBeNull();
-      const shareBtn = roBar!.querySelector<HTMLButtonElement>("[data-pinned-selection-share-image]")!;
+      const copy = roBar!.querySelector<HTMLButtonElement>("[data-pinned-selection-copy]")!;
+      expect(copy).not.toBeNull();
+      const previous = document.execCommand;
+      const setData = vi.fn();
+      document.execCommand = () => {
+        const event = new Event("copy", { cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: { setData } });
+        document.dispatchEvent(event);
+        return true;
+      };
+      try {
+        await act(async () => { copy.click(); });
+        expect(setData.mock.calls).toEqual([
+          ["text/plain", "archived content"],
+          ["text/html", "<p><strong>archived content</strong></p>"],
+        ]);
+      } finally {
+        document.execCommand = previous;
+      }
+
+      await select();
+      const shareBtn = document.querySelector<HTMLButtonElement>("[data-pinned-selection-share-image]")!;
       expect(shareBtn).not.toBeNull();
 
       await act(async () => {

@@ -657,6 +657,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           number={selectionNumber}
           context={draft.text}
           selectionText={draft.text}
+          selectionRange={draft.range}
           onSideQuestion={chat?.sideQuestion ? () => applySelection(true) : undefined}
           onShareImage={chat?.shareSelection ? shareDraftSelection : undefined}
           onTranslateSelection={canCheckTranslation && translationAvailableFor === capabilityKey ? translateSelection : undefined}

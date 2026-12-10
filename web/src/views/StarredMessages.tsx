@@ -9,7 +9,8 @@ import { positionalStar, type Star, useStarMark } from "../lib/starred-rows";
 import { checkStarSource, reloadStarred, removeStar, useStarredList } from "../lib/starred";
 import { useStore, type State } from "../lib/store";
 import type { Session } from "../lib/types";
-import { Button, copyText, IconButton, Loading } from "../ui/atoms";
+import { Button, IconButton, Loading } from "../ui/atoms";
+import { copyMarkdown } from "../ui/copyMarkdown";
 import { Icon } from "../ui/icons";
 import { Markdown } from "../ui/Markdown";
 import { SearchField } from "../ui/SearchField";
@@ -194,7 +195,7 @@ const StarCard = memo(function StarCard({ star, canWrite, afterRemove }: { star:
             className="inline-flex min-h-11 pointer-fine:min-h-8 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-sm font-medium text-accent-ink hover:bg-hover">
             <Icon name="external" />{t(sourceStatus === "checking" ? "common.loading" : "starred.open")}
           </a>}
-          <Button icon="copy" className="min-h-11 pointer-fine:min-h-8" onClick={() => void copyText(star.text)}>{t("starred.copy")}</Button>
+          <Button icon="copy" className="min-h-11 pointer-fine:min-h-8" onClick={() => void copyMarkdown(star.text)}>{t("starred.copy")}</Button>
           {canWrite && <Button icon="star" className="min-h-11 pointer-fine:min-h-8" busy={mark.pending === "remove"} onClick={() => void removeStar(star).then((removed) => { if (removed) afterRemove(); })}>{t("starred.unstar")}</Button>}
         </div>
         {!restored && (unavailable || sourceStatus === "failed") && <p role="status" className="text-xs text-ink-2">

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RichClipboardContent } from "./richClipboard";
 
 // draw() imports Markdown afresh below. Evaluate its module graph once while collecting this file: under the complete
 // parallel suite a cold first import can exceed the unchanged five-second test deadline and leave later draws empty.
@@ -9,9 +10,18 @@ beforeAll(async () => {
   await import("./Markdown");
 });
 
-// What a click copies (atoms.copyText, which also says "Copied").
-const copied = vi.hoisted(() => vi.fn(async (_text: string) => true));
+const { copied, copiedHtml } = vi.hoisted(() => ({
+  copied: vi.fn(async (_text: string) => true),
+  copiedHtml: vi.fn<(html: string) => void>(),
+}));
 vi.mock("./atoms", async (orig) => ({ ...(await orig<typeof import("./atoms")>()), copyText: (text: string) => copied(text) }));
+vi.mock("./richClipboard", async (orig) => ({
+  ...await orig<typeof import("./richClipboard")>(),
+  copyRichClipboard: ({ text, html }: RichClipboardContent) => {
+    copiedHtml(html);
+    return copied(text);
+  },
+}));
 
 // Code blocks, inline code and quotes in a reply, as Telegram draws them (#2984).
 describe("reply blocks (#2984)", () => {
@@ -23,6 +33,7 @@ describe("reply blocks (#2984)", () => {
     document.body.appendChild(host);
     root = createRoot(host);
     copied.mockClear();
+    copiedHtml.mockClear();
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -48,6 +59,7 @@ describe("reply blocks (#2984)", () => {
     expect(bars[1].querySelector("span")).toBeNull(); // no language, no label
     act(() => (bars[0].querySelector("button") as HTMLButtonElement).click());
     expect(copied).toHaveBeenCalledWith("const a = 1\nreturn a");
+    expect(copiedHtml).not.toHaveBeenCalled();
   });
 
   it("a click on inline code copies it; in a link it is the link's", async () => {
@@ -57,6 +69,7 @@ describe("reply blocks (#2984)", () => {
     expect(code.getAttribute("role")).toBe("button");
     act(() => code.click());
     expect(copied).toHaveBeenCalledWith("npm run build");
+    expect(copiedHtml).not.toHaveBeenCalled();
     const linked = host.querySelector("a code") as HTMLElement;
     expect(linked.hasAttribute("data-copy-code")).toBe(false);
     expect(linked.hasAttribute("data-linked")).toBe(false);
@@ -107,6 +120,8 @@ describe("reply blocks (#2984)", () => {
     await draw("Before\n\n> Please **send** the draft.\n\nAfter");
     await act(async () => quoteCopy().click());
     expect(copied).toHaveBeenCalledExactlyOnceWith("Please send the draft.");
+    expect(copiedHtml).toHaveBeenCalledOnce();
+    expect(copiedHtml.mock.calls[0][0].trim()).toBe("<p>Please <strong>send</strong> the draft.</p>");
   });
 
   it("keeps Chinese paragraph breaks, hard breaks, and list items on their own lines", async () => {
@@ -122,7 +137,7 @@ describe("reply blocks (#2984)", () => {
       "> 2. 第二项",
     ].join("\n"));
     await act(async () => quoteCopy().click());
-    expect(copied).toHaveBeenCalledExactlyOnceWith("第一段\n\n第二段\n换一行\n\n第一项\n子项\n第二项");
+    expect(copied).toHaveBeenCalledExactlyOnceWith("第一段\n\n第二段\n换一行\n\n1. 第一项\n   - 子项\n2. 第二项");
   });
 
   it("copies all of a folded quote and keeps folded parent quotes closed", async () => {
@@ -150,6 +165,10 @@ describe("reply blocks (#2984)", () => {
     expect(copied).toHaveBeenCalledExactlyOnceWith(
       "Before inline code\n\nNested quote\n\nexport function example() {\n  return 1;\n}\n\nAfter the code",
     );
+    const html = copiedHtml.mock.calls[0][0];
+    expect(html).toContain("<blockquote>");
+    expect(html).toContain("<pre><code>");
+    expect(html).not.toMatch(/<button|aria-hidden|data-code-bar|Sent to terminal/);
   });
 
   it("gives keyboard users a focusable button with a localized name", async () => {

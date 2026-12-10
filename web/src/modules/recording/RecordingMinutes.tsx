@@ -7,7 +7,8 @@ import { minutesOverview, type OverviewCite } from "./minutes-overview";
 import { decisionAnchor, minutesDebates } from "./minutes-debates";
 import { minutesWait } from "./minutes-wait";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
-import { Button, copyText, cx, toast } from "../../ui/atoms";
+import { Button, cx, toast } from "../../ui/atoms";
+import { copyMarkdown } from "../../ui/copyMarkdown";
 import { Icon } from "../../ui/icons";
 import { Card, SectionTitle, TonePill } from "../../views/knowledge/KBParts";
 import { MinutesDebatesSection, MinutesOverviewCard } from "./MinutesOverview";
@@ -118,7 +119,7 @@ export function RecordingMinutes({ detail, rec, auth, current, refresh, onSaved,
     <section aria-labelledby={heading} data-recording-minutes>
       <SectionTitle title={<span id={heading}>{t("recording.minutes")}</span>} right={
         <div className="flex shrink-0 items-center gap-1.5">
-          {minutes && <Button tone="quiet" disabled={busy} onClick={() => void copyText(minutes.markdown)}>{t("recording.minutes_copy")}</Button>}
+          {minutes && <Button tone="quiet" disabled={busy} onClick={() => void copyMarkdown(minutes.markdown)}>{t("recording.minutes_copy")}</Button>}
           {canGenerate && <Button tone="secondary" disabled={disabled || rec.partial || state === "pending"} onClick={() => void run()}>
             {t(minutes || state === "failed" ? "recording.minutes_regenerate" : "recording.minutes_make")}
           </Button>}

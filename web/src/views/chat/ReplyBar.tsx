@@ -12,8 +12,10 @@
 // MessageActions' menus and text selection share this chunk when opened.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { clock } from "../../lib/format";
 import { exactTime, relativeTime } from "../../lib/relative-time";
 import { Button, copyText, cx, Dialog, Menu, Spinner, toast } from "../../ui/atoms";
+import { copyMarkdown } from "../../ui/copyMarkdown";
 import { Icon } from "../../ui/icons";
 import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { isNoHover } from "../../ui/media-query";
@@ -33,8 +35,6 @@ import type { RewindRestore } from "../../lib/rewind";
 import { rewindBlockReasonText } from "../../lib/rewind-edit";
 import { addQuote } from "../../lib/drafts";
 import { whenComposer } from "../../lib/links";
-
-export { TurnUsage };
 
 /** The left edge of what shows `el`: the nearest box that clips it sideways (the chat's scroller), or the window's. */
 function shownLeft(el: HTMLElement): number {
@@ -102,7 +102,7 @@ export function publishReviewActions(
 }
 
 /** Selection is opened from a message action, never drawn on the first screen. */
-export function SelectMessageText({ open, onClose, text, load }: { open: boolean; onClose: () => void; text: string; load?: () => Promise<string> }) {
+export function SelectMessageText({ open, onClose, text, load, plain }: { open: boolean; onClose: () => void; text: string; load?: () => Promise<string>; plain?: boolean }) {
   const [loaded, setLoaded] = useState<{ src: string; text: string } | null>(null);
   useEffect(() => {
     if (!open || !load) return;
@@ -121,7 +121,7 @@ export function SelectMessageText({ open, onClose, text, load }: { open: boolean
       footer={
         <>
           <Button tone="quiet" onClick={onClose}>{t("chat-messageactions.done")}</Button>
-          <Button tone="primary" onClick={() => { void copyText(shown); onClose(); }}>{t("chat-messageactions.copy_all")}</Button>
+          <Button tone="primary" onClick={() => { void copyMessage(shown, plain); onClose(); }}>{t("chat-messageactions.copy_all")}</Button>
         </>
       }
     >
@@ -424,17 +424,47 @@ const TIME_TICK_MS = 30_000;
 
 const BUTTON = "flex size-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover-2";
 
-/** Copies without a toast (the ✓ says it); without the async clipboard (plain http), copyText's way, which says it. */
-async function copyQuietly(text: string): Promise<boolean> {
-  const done = await navigator.clipboard?.writeText(text).then(() => true, () => false);
-  return done || copyText(text);
+/** Chat replies carry semantic HTML, while a user's literal input still copies as typed. */
+export function copyMessage(value: string | Promise<string>, plain = false, quiet = false): Promise<boolean> {
+  if (!plain) return copyMarkdown(value, quiet);
+  return typeof value === "string" ? copyText(value) : value.then((text) => copyText(text));
+}
+
+/** The touch controls load with the reply's copy handler, with a reserved row in MessageActions. */
+export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttftMs, persona, translation }: {
+  copy: () => Promise<boolean>;
+  menuOpen: boolean;
+  onMore: (anchor: HTMLElement) => void;
+  ts?: string;
+  usage?: string;
+  usageMs?: number;
+  ttftMs?: number;
+  persona?: boolean;
+  translation?: ReplyTranslation;
+}) {
+  const button = "touch-hit flex size-6 items-center justify-center rounded-[6px] text-ink-3";
+  return (
+    <div data-reply-touch-bar className="mt-1 flex h-6 items-center gap-5">
+      <button type="button" aria-label={t("chat-messageactions.copy_reply")} title={t("chat-messageactions.copy")} onClick={copy} className={button}>
+        <Icon name="copy" size={14} />
+      </button>
+      {translation && <ReplyTranslationButton translation={translation} touch />}
+      <button type="button" aria-label={t("chat-messageactions.more")} title={t("chat-messageactions.more")}
+        aria-haspopup="menu" aria-expanded={menuOpen} onClick={(event) => onMore(event.currentTarget)} className={button}
+      >
+        <Icon name="more" size={14} />
+      </button>
+      {ts && <span data-latest-time className="-ml-3 text-xs whitespace-nowrap text-ink-3 tabular-nums">{clock(ts)}</span>}
+      {usage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} touch />}
+    </div>
+  );
 }
 
 /** `itemId`: where "Start a new session" branches, when the conversation can. `more`: the message's actions (Copy and
  *  Select have their own controls); no ⋯ without any others. `pinned`: show the bar at rest on the latest finished reply.
  *  `usage`: what the exchange used (lib/turn-usage.ts
  *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, copy, ts, itemId, isUser, pick, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; isUser?: boolean; pick?: ForwardPick; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
+export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; plain?: boolean; ts?: string; itemId?: string; isUser?: boolean; pick?: ForwardPick; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const pinControl = usePinControl(pin, text, loadStar);
@@ -515,8 +545,7 @@ export function ReplyBar({ text, copy, ts, itemId, isUser, pick, more: actions, 
         aria-label={copyLabel}
         title={copyLabel}
         onClick={async () => {
-          const value = copy?.() ?? text;
-          if (await copyQuietly(typeof value === "string" ? value : await value)) setCopied(true);
+          if (await copyMessage(copy?.() ?? text, plain, true)) setCopied(true);
         }}
         className={cx(BUTTON, !copied && "hover:text-ink")}
       >

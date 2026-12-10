@@ -11,6 +11,7 @@ import type { CommentImage } from "../../lib/drafts";
 import { useComposition } from "../../lib/ime";
 import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
+import { copySelection } from "../../lib/selection-snapshot";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
 import { NumberDot } from "./CommentNumber";
@@ -85,6 +86,7 @@ export interface CommentBarProps {
   shortcutHint?: string;
   /** Exact text to copy from a text selection. Omitted for line picks and existing comments. */
   selectionText?: string;
+  selectionRange?: Range;
   onSideQuestion?: () => void;
   /** Optional quick action to share the current text selection as an image (#26108). Omitted for line comments & pin edits. */
   onShareImage?: () => void;
@@ -215,6 +217,7 @@ export function CommentBar({
   captureEscape = false,
   shortcutHint,
   selectionText,
+  selectionRange,
   onSideQuestion,
   onShareImage,
   onTranslateSelection,
@@ -571,7 +574,7 @@ export function CommentBar({
         </div>
         {showSelectionActions && selectionText && (
           <div className={cx("flex shrink-0 items-center", !compactSelection && "gap-1")} onPointerDown={keepSelection} onMouseDown={keepSelection}>
-            <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copyText(selectionText)} />
+            <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copySelection(selectionText, selectionRange)} />
             {onShareImage && (
               <IconButton
                 icon="share"

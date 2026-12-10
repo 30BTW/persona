@@ -10,7 +10,8 @@ import { api, ApiError, enc } from "../../lib/api";
 import { entryFromDetail, isKind, type DayRecapEntry, type DayRecapGap, type KBDetail, type KBDetailResponse, type KBEntry, type MinutesAction } from "../../lib/kb";
 import { dayClock, minutesKeptUntil, recapGaps, recapGroups, recordingClock, recordingView, type DayPart, type RecordingView } from "./recording-view";
 import { href } from "../../lib/router";
-import { Button, copyText, Spinner } from "../../ui/atoms";
+import { Button, Spinner } from "../../ui/atoms";
+import { copyMarkdown } from "../../ui/copyMarkdown";
 import { Icon } from "../../ui/icons";
 import { Card, KBIcon, KIND_ICON, onPlainClick, SectionTitle, TonePill } from "../../views/knowledge/KBParts";
 import { ActionItems, PointList, TranscriptTime, useMinutesDays, useMinutesRequests, type ConfirmedActions, type RecordingAuth } from "./RecordingMinutes";
@@ -122,7 +123,7 @@ export function RecordingDayRecap({ detail, rec, auth, current, refresh, onSaved
     <section aria-labelledby={heading} data-recording-recap>
       <SectionTitle title={<span id={heading}>{t("recording.recap")}</span>} right={
         <div className="flex shrink-0 items-center gap-1.5">
-          {written.length > 0 && <Button tone="quiet" disabled={busy} onClick={() => void copyText(markdown)}>{t("recording.minutes_copy")}</Button>}
+          {written.length > 0 && <Button tone="quiet" disabled={busy} onClick={() => void copyMarkdown(markdown)}>{t("recording.minutes_copy")}</Button>}
           {ask && <Button tone="secondary" disabled={disabled || state === "pending"} onClick={() => void run()}>{t(ask)}</Button>}
         </div>
       } />

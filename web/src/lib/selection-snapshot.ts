@@ -1,3 +1,6 @@
+import { copyText } from "../ui/atoms";
+import { clipboardHtml, copyRichClipboard } from "../ui/richClipboard";
+
 // Selection DOM normalization & sanitization engine (#26108): converts an arbitrary DOM Range inside a chat
 // message (transcript or side reading panel) into clean, sanitized rich HTML suitable for local share-image export.
 //
@@ -498,6 +501,45 @@ function containsOnlyLists(el: Element): boolean {
   });
 }
 
+function restoreListStart(list: HTMLOListElement, copy: Element, range: Range): void {
+  const first = firstSelectedLiInOl(list, range);
+  if (!first) return;
+  const number = olStartIndexFor(list, first);
+  if (number !== 1 || copy.hasAttribute("start")) copy.setAttribute("start", String(number));
+}
+
+/** A range can start after the first list item. Its partially cloned lists need the original number. */
+function restoreLeadingListStarts(container: Element, inner: readonly Element[], range: Range): void {
+  const lists = inner.filter((el): el is HTMLOListElement => el instanceof HTMLOListElement).reverse();
+  let child = firstMeaningfulElement(container);
+  for (const list of lists) {
+    while (child && child.tagName !== "OL") child = firstMeaningfulElement(child);
+    if (!child) break;
+    restoreListStart(list, child, range);
+    child = firstMeaningfulElement(child);
+  }
+}
+
+/** Copy the exact range, keeping the semantic elements omitted by Range.cloneContents(). */
+export function copySelection(text: string, range?: Range): Promise<boolean> {
+  if (!range || range.collapsed || !range.commonAncestorContainer.isConnected) return copyText(text);
+  const common = asElement(range.commonAncestorContainer);
+  const scope = common?.closest(".prose-j, [data-bubble-text], [data-answer], [data-user-bubble]") ?? null;
+  const contents = document.createElement("div");
+  contents.append(range.cloneContents());
+  restoreLeadingListStarts(contents, ancestorChain(range.startContainer, common), range);
+
+  let wrapped: Element = contents;
+  for (const ancestor of ancestorChain(range.commonAncestorContainer, scope)) {
+    if (!ancestor.matches("a, b, blockquote, code, del, em, h1, h2, h3, h4, h5, h6, i, li, ol, p, pre, s, strong, sub, sup, table, tbody, td, th, thead, tr, u, ul")) continue;
+    const shell = ancestor.cloneNode(false) as Element;
+    if (ancestor instanceof HTMLOListElement) restoreListStart(ancestor, shell, range);
+    shell.append(wrapped);
+    wrapped = shell;
+  }
+  return copyRichClipboard({ text, html: clipboardHtml(wrapped) });
+}
+
 /** Rebuild structural wrappers above `commonAncestorContainer` (e.g. <ol start>, <ul>, <table> + <thead>, .code-block, <blockquote>)
  *  and repair leading partial structures that `cloneContents()` clipped inside `commonAncestorContainer`. */
 function normalizeClonedStructure(
@@ -516,37 +558,15 @@ function normalizeClonedStructure(
     return container;
   }
 
-  // Record original <ol> start indices along startContainer's ancestor chain strictly below commonAncestorContainer
-  // so cloned leading <ol> elements receive their true `start` attribute.
   const commonEl = asElement(range.commonAncestorContainer);
   const startInsideCommon = ancestorChain(range.startContainer, commonEl);
-  const innerOlStarts: number[] = [];
-  for (let i = startInsideCommon.length - 1; i >= 0; i--) {
-    const el = startInsideCommon[i];
-    if (el.tagName === "OL") {
-      const li = firstSelectedLiInOl(el as HTMLOListElement, range);
-      if (li) innerOlStarts.push(olStartIndexFor(el as HTMLOListElement, li));
-    }
-  }
 
   // Check if startContainer started inside a [data-code-block] or <table> strictly below commonAncestorContainer.
   const leadingCodeBlock = startInsideCommon.find((el) => el.hasAttribute("data-code-block") || el.classList.contains("code-block")) ?? null;
   const leadingTable = startInsideCommon.find((el) => el.tagName === "TABLE") as HTMLTableElement | undefined;
 
   container.appendChild(rawFrag);
-
-  // Repair leading <ol> start attributes inside the cloned fragment (outermost -> innermost).
-  if (innerOlStarts.length > 0) {
-    let olIdx = 0;
-    let cur: Element | null = firstMeaningfulElement(container);
-    while (cur && olIdx < innerOlStarts.length) {
-      if (cur.tagName === "OL") {
-        const startVal = innerOlStarts[olIdx++];
-        if (startVal !== 1) cur.setAttribute("start", String(startVal));
-      }
-      cur = firstMeaningfulElement(cur);
-    }
-  }
+  restoreLeadingListStarts(container, startInsideCommon, range);
 
   // Repair leading clipped code block head (when selection started inside <pre>, losing [data-code-head]).
   if (leadingCodeBlock) {

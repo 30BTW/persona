@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { t } from "../i18n";
 import { copyText, cx } from "./atoms";
 import { Icon } from "./icons";
+import { clipboardHtml, copyRichClipboard } from "./richClipboard";
 
 /** The reply around these blocks is still being written: its quotes do not fold yet (they would fold and open as the
  *  words came). Markdown provides it. */
@@ -70,8 +71,16 @@ function quoteText(root: Element): string {
       block(quoteText(node));
     } else if (node.matches("ol, ul")) {
       flush();
-      const items = Array.from(node.children, quoteText).filter(Boolean);
-      block(items.join("\n"), root.localName === "li" ? "\n" : "\n\n");
+      const items = [...node.children].filter((item): item is HTMLLIElement => item instanceof HTMLLIElement);
+      const ordered = node instanceof HTMLOListElement ? node : undefined;
+      let number = ordered?.reversed && !ordered.hasAttribute("start") ? items.length : ordered?.start ?? 1;
+      const lines = items.map((item) => {
+        if (ordered && item.hasAttribute("value")) number = item.value;
+        const marker = ordered ? `${number}. ` : "- ";
+        number += ordered?.reversed ? -1 : 1;
+        return marker + quoteText(item).replace(/\n(?=.)/g, `\n${" ".repeat(marker.length)}`);
+      });
+      block(lines.join("\n"), root.localName === "li" ? "\n" : "\n\n");
     } else if (node instanceof HTMLTableElement) {
       flush();
       block(Array.from(node.rows, (row) => Array.from(row.cells, quoteText).join("\t")).join("\n"));
@@ -107,7 +116,7 @@ export function ReplyQuote({ children, foldable = true }: { children?: ReactNode
     if (!el) return;
     const text = quoteText(el).replace(/^\n+|\n+$/g, "");
     if (!text.trim()) return;
-    const ok = await copyText(text);
+    const ok = await copyRichClipboard({ text, html: clipboardHtml(el) });
     if (!ok || body.current !== el) return;
     window.clearTimeout(copyTimer.current);
     setCopied(true);

@@ -25,7 +25,8 @@ import type { ShareSelectionInput } from "../../lib/share-image";
 import { starrable, type StarOrigin } from "../../lib/starred-rows";
 import { getSession, getState, useStore } from "../../lib/store";
 import { mediaMatches, NARROW } from "../../lib/viewport";
-import { copyText, cx, Menu, toast, type MenuItem } from "../../ui/atoms";
+import { cx, Menu, toast, type MenuItem } from "../../ui/atoms";
+import { copySelection } from "../../lib/selection-snapshot";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
 import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { Icon } from "../../ui/icons";
@@ -354,12 +355,9 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
 
   const handleCopySelection = useCallback(() => {
     if (!selection) return;
-    const value = selection.text;
+    void copySelection(selection.text, selection.range);
     document.getSelection()?.removeAllRanges();
     setSelection(null);
-    void copyText(value).then((ok) => {
-      if (ok) toast(t("ui-atoms.copied"), "ok");
-    });
   }, [selection]);
 
   const shareRangeAsImage = useCallback(
@@ -524,6 +522,7 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
                   key={`${mid}/${sid}/${id}`}
                   text={text}
                   isUser={role === "user"}
+                  copyAsMarkdown
                   ts={ts}
                   bar
                   itemId={role === "assistant" ? id : undefined}

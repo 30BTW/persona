@@ -163,12 +163,25 @@ describe("the reply bar", () => {
     }
   });
 
-  it("copies the old way, which says so, without the async clipboard (plain http)", async () => {
+  it("copies both formats without the async clipboard", async () => {
     await draw();
     enter();
-    await act(async () => button("复制消息").click());
-    expect(copied).toHaveBeenCalledExactlyOnceWith("All done.");
-    expect(button("复制消息").innerHTML).toContain("M20 6L9 17l-5-5");
+    const previous = document.execCommand;
+    const setData = vi.fn();
+    document.execCommand = (command) => {
+      expect(command).toBe("copy");
+      const event = new Event("copy", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { setData } });
+      document.dispatchEvent(event);
+      return true;
+    };
+    try {
+      await act(async () => button("复制消息").click());
+      expect(setData.mock.calls).toEqual([["text/plain", "All done."], ["text/html", "<p>All done.</p>"]]);
+      expect(button("复制消息").innerHTML).toContain("M20 6L9 17l-5-5");
+    } finally {
+      document.execCommand = previous;
+    }
   });
 
   it("says when, the exact time as its tooltip, and keeps no timer while the pointer is elsewhere", async () => {
