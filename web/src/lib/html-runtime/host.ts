@@ -119,7 +119,23 @@ export function runCard(o: RunOptions): RunningCard {
     const sanitizer = new Sanitizer({ limits: lim, ...(bundleAssets ? { bundleAssets } : {}) });
     let frameReady = false;
     const pending: Clean[][] = [];
+    const pendingBitmaps = new Map<number, ImageBitmap>();
     const toFrame = (m: Record<string, unknown>, transfer: Transferable[] = []) => o.frame.contentWindow?.postMessage({ ...m, n: nonce }, "*", transfer);
+    const sendBitmap = (id: number, bitmap: ImageBitmap) => {
+      if (sanitizer.tagOf(id) === "canvas" && o.frame.contentWindow) {
+        try {
+          toFrame({ bm: id, b: bitmap }, [bitmap]);
+          return;
+        } catch {
+          // Close the bitmap below if transfer failed.
+        }
+      }
+      bitmap.close();
+    };
+    cleanups.push(() => {
+      for (const bitmap of pendingBitmaps.values()) bitmap.close();
+      pendingBitmaps.clear();
+    });
     sendTheme = (dark, vars) => {
       if (done) return;
       if (frameReady) toFrame({ theme: { dark, vars } });
@@ -148,6 +164,9 @@ export function runCard(o: RunOptions): RunningCard {
           queuedTheme = null;
         }
         for (const ops of pending.splice(0)) toFrame({ ops });
+        const queuedBitmaps = [...pendingBitmaps];
+        pendingBitmaps.clear();
+        for (const [id, bitmap] of queuedBitmaps) sendBitmap(id, bitmap);
         return;
       }
       const h = (m as { h?: unknown }).h;
@@ -172,7 +191,10 @@ export function runCard(o: RunOptions): RunningCard {
     worker.onerror = () => finish("crash");
     let lastPong = performance.now();
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (done) return;
+      if (done) {
+        if (e.data?.type === "bitmap") e.data.bitmap.close();
+        return;
+      }
       const m = e.data;
       switch (m.type) {
         case "ops": {
@@ -186,14 +208,30 @@ export function runCard(o: RunOptions): RunningCard {
           } catch (err) {
             return finish(err instanceof LimitError ? "size" : "crash");
           }
+          if (!frameReady && pendingBitmaps.size) {
+            for (const [id, bitmap] of pendingBitmaps) {
+              if (sanitizer.tagOf(id) !== "canvas") {
+                bitmap.close();
+                pendingBitmaps.delete(id);
+              }
+            }
+          }
           if (!ops.length) return;
           if (frameReady) toFrame({ ops });
           else pending.push(ops);
           return;
         }
         case "bitmap": {
-          if (frameReady && sanitizer.tagOf(m.id) === "canvas") toFrame({ bm: m.id, b: m.bitmap }, [m.bitmap]);
-          else m.bitmap.close();
+          if (sanitizer.tagOf(m.id) !== "canvas") {
+            m.bitmap.close();
+            return;
+          }
+          if (frameReady) {
+            sendBitmap(m.id, m.bitmap);
+          } else {
+            pendingBitmaps.get(m.id)?.close();
+            pendingBitmaps.set(m.id, m.bitmap);
+          }
           return;
         }
         case "bridge": {
