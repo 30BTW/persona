@@ -48,3 +48,15 @@ for (const kind of ['fresh', 'existing', 'linked', 'dangling']) {
     assert.equal(prepareSocketDirectory(join(home, 'sockets', 'node.sock'), home, {}), join(home, 'sockets'))
   })
 }
+
+// A Windows named pipe (the node's companions get one in PERSONA_RUNTIME_SOCKET) has no directory: the package store
+// stays in the state directory, where the node writes runtime-packages, and nothing touches \\.\pipe (#28600).
+test('a named-pipe socket keeps the runtime store in the state directory', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'persona-identity-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const pipe of ['\\\\.\\pipe\\persona-runtime-0123456789abcdef', '//./pipe/persona-runtime-0123456789abcdef', '\\\\?\\PIPE\\x']) {
+    assert.equal(prepareSocketDirectory(pipe, home, {}), join(home, '.persona'), pipe)
+  }
+  assert.equal(prepareSocketDirectory('\\\\.\\pipe\\x', home, { PERSONA_HOME: '~/profile' }), join(home, 'profile'))
+  assert.deepEqual(readdirSync(home).sort(), ['.persona', 'profile'])
+})
