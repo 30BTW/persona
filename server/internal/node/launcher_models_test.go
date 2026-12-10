@@ -575,7 +575,9 @@ func TestManagedClaudeModelProbeConfigDir(t *testing.T) {
 				writeFile(t, filepath.Join(profile, "settings.json"), `{"env":{"ANTHROPIC_MODEL":"other-gateway-model"},"modelPicker":{"options":[{"model":"other-gateway-model"}]}}`)
 				writeFile(t, filepath.Join(profile, "cache", "gateway-models.json"), `{"models":["cached-gateway-model"]}`)
 			}
-			writeFile(t, filepath.Join(home, ".zshrc"), "export CLAUDE_CONFIG_DIR="+shellQuote(shellProfile)+
+			// Reproduce startup diagnostics without depending on the host's global zshrc.
+			const shellWarning = "compdump:136: command not found: mv"
+			writeFile(t, filepath.Join(home, ".zshrc"), "print -u2 -- "+shellQuote(shellWarning)+"\nexport CLAUDE_CONFIG_DIR="+shellQuote(shellProfile)+
 				"\nexport PATH="+shellQuote(shellBin+":"+localBin)+`:"$PATH"`+"\n")
 			writeExecutable(t, filepath.Join(localBin, "claude"), `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -640,9 +642,11 @@ console.log(JSON.stringify({
 					} else if _, err := os.Stat(isolated); !os.IsNotExist(err) {
 						t.Fatalf("unexpected temporary Claude config directory: %v", err)
 					}
-					out, err := cmd.CombinedOutput()
+					var stderr strings.Builder
+					cmd.Stderr = &stderr
+					out, err := cmd.Output()
 					if err != nil {
-						t.Fatalf("probe: %v: %s", err, out)
+						t.Fatalf("probe: %v; stdout: %q; stderr: %q", err, out, stderr.String())
 					}
 					var got struct {
 						Dir             string
@@ -650,7 +654,10 @@ console.log(JSON.stringify({
 						Flags           map[string]any
 					}
 					if err := json.Unmarshal(out, &got); err != nil {
-						t.Fatalf("probe output %q: %v", out, err)
+						t.Fatalf("probe output %q: %v; stderr: %q", out, err, stderr.String())
+					}
+					if fallback && !strings.Contains(stderr.String(), shellWarning) {
+						t.Fatalf("probe stderr = %q, want shell startup diagnostic %q", stderr.String(), shellWarning)
 					}
 					if got.Dir != profile || got.Settings == tc.isolate || got.Cache == tc.isolate {
 						t.Fatalf("probe profile = %q (settings: %t, cache: %t), want %q (files: %t)",
