@@ -2037,7 +2037,8 @@ struct StarterComposer: View {
     /// A new conversation has no files or folder yet: Persona's workspaces, the other sessions, and what a typed
     /// absolute or ~ path lists on the assistant's machine. Health and the frozen Mac/visionOS starters keep theirs.
     private var mentionSource: MentionSource {
-        MentionSource(machine: machine, workspaces: offersWorkspaceMentions, roles: offersRoleMentions, rolesOnly: shell == nil)
+        MentionSource(machine: machine, workspaces: offersWorkspaceMentions, roles: offersRoleMentions, rolesOnly: shell == nil,
+                      directions: shell != nil && offersWorkspaceMentions ? .init(manager: starterManager) : nil)
     }
 
     private var offersRoleMentions: Bool {

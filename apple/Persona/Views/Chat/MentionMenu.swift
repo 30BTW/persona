@@ -4,7 +4,7 @@ import SwiftUI
 // web/src/views/chat/ComposerPanel.tsx): files this chat's tools read or wrote and the session's folder (picking one
 // types `@path `, which Claude Code and Codex read as that file; a query with a slash browses that folder on the
 // session's computer, and picking a folder keeps browsing), then the hub's workspaces in Persona's conversations and
-// its new conversation, then other agents' sessions. A workspace or session goes as a <persona-context> before the
+// its new conversation, then other agents' sessions. A direction, workspace or session goes as a <persona-context> before the
 // message. Drawn in the composer's stack where the "/" list sits (`SlashMenu`), by an agent's or Persona's chat
 // (`Composer`) and a new conversation (`StarterComposer`). BeautifulUI's prompt bar keeps its own @ menu
 // (`PromptComposer`).
@@ -70,6 +70,8 @@ nonisolated struct MentionRow: Identifiable, Equatable, Sendable {
         case workspace(HostWorkspace)
         /// Quoted with the message (`PromptItems.quote`).
         case session(SessionKey)
+        /// A reference to an Assistant direction, including one backed by an outside Agent.
+        case direction(DirectionMention)
     }
 
     var id: String
@@ -79,10 +81,79 @@ nonisolated struct MentionRow: Identifiable, Equatable, Sendable {
 
     var isWorkspace: Bool { if case .workspace = kind { true } else { false } }
     var isSession: Bool { if case .session = kind { true } else { false } }
+    var isDirection: Bool { if case .direction = kind { true } else { false } }
     var isRole: Bool { if case .role = kind { true } else { false } }
-    var isContext: Bool { isWorkspace || isSession }
-    /// Roles, files, workspaces, then sessions: the groups a hairline separates.
-    var group: Int { isRole ? -1 : isSession ? 2 : isWorkspace ? 1 : 0 }
+    var isContext: Bool { isWorkspace || isSession || isDirection }
+    /// The groups a hairline separates.
+    var group: Int {
+        switch kind {
+        case .role: -1
+        case .file: 0
+        case .workspace: 1
+        case .session: 2
+        case .direction: 3
+        }
+    }
+}
+
+/// A direction and its link have independent identities, even when the link points at a listed Agent.
+nonisolated struct DirectionMention: Equatable, Sendable {
+    let id: String
+    let name: String
+    let title: String
+    let target: SessionKey
+    let conversationID: String?
+    let manager: String?
+    let lastText: String?
+
+    var row: MentionRow {
+        MentionRow(id: "direction:\(id)", name: name, detail: title == name ? "" : title, kind: .direction(self))
+    }
+
+    func context(lastText: String?) -> ContextRef {
+        var attrs = ["direction_id": id, "session_id": target.sessionID, "machine_id": target.machineID]
+        attrs["conversation_id"] = conversationID
+        if let manager, !manager.isEmpty { attrs["manager"] = manager }
+        var text = String(localized: "Direction: \(name) [Mention Menu]")
+        if let last = lastText?.trimmingCharacters(in: .whitespacesAndNewlines), !last.isEmpty {
+            let excerpt = String(String.UnicodeScalarView(last.unicodeScalars.prefix(600)))
+            text += "\n" + String(localized: "Last said: \(excerpt) [Mention Menu]")
+        }
+        return ContextRef(kind: "context", title: name, url: ForwardMessage.url(target, item: ""), text: text, extra: attrs)
+    }
+}
+
+/// The sidebar's already-loaded direction inputs. Project targets only while the Assistant's picker is open.
+nonisolated struct DirectionMentionCatalog: Equatable {
+    let group: String
+    let manager: String?
+    let main: SessionKey?
+    let background: String?
+    let current: SessionKey?
+    let leaders: [String]
+    let conversations: [Session]
+    let outside: [String: DirectionTree.Direction]
+    let names: [String: String]
+
+    func targets() -> [DirectionMention] {
+        let open = conversations.filter { $0.archived != true && $0.deleted != true }
+        let directions = AssistantSidebarGroups.directions(open, leaders: leaders, main: main, outside: outside)
+        var seen: Set<String> = []
+        return directions.compactMap { entry in
+            guard !entry.id.isEmpty, entry.id != background, seen.insert(entry.id).inserted,
+                  var target = entry.session?.key ?? entry.target,
+                  !target.machineID.isEmpty, !target.sessionID.isEmpty else { return nil }
+            target.group = group
+            guard target != current else { return nil }
+            let title = entry.session?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let shownTitle = title == "Claude Code" || title == "assistant" ? "" : title
+            let name = names[entry.id] ?? entry.outside?.name ?? shownTitle
+            return DirectionMention(id: entry.id, name: name.isEmpty ? Self.untitled : name, title: title, target: target,
+                                    conversationID: entry.session?.sessionID, manager: manager, lastText: entry.session?.lastText)
+        }
+    }
+
+    private static let untitled = String(localized: "New Chat [Quick Actions ea4b29]")
 }
 
 /// What the @ list offers for a query, as the web's `useMentionRows`.
@@ -173,6 +244,16 @@ nonisolated enum MentionRows {
         return rows.filter { name($0).lowercased().hasPrefix(f) } + rows.filter { !name($0).lowercased().hasPrefix(f) }
     }
 
+    static func directionRows(_ directions: [DirectionMention], query: String) -> [MentionRow] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return directions.prefix(8).map(\.row) }
+        let hits = directions.filter { direction in
+            [direction.name, direction.title, direction.id, direction.target.sessionID]
+                .contains { $0.lowercased().contains(query) }
+        }
+        return byPrefix(hits, name: \.name, filter: query).prefix(8).map(\.row)
+    }
+
     /// The second line of a session's row: optional differing CLI title (when herdr tab name is promoted), who answers
     /// there, and its folder.
     static func sessionDetail(_ s: Session, preferHerdrTabName: Bool = false) -> String {
@@ -250,10 +331,11 @@ nonisolated enum MentionRows {
     }
 
     /// The rows for a query. `listing` is the folder `folder(for:cwd:)` names, nil until it is read: browsing shows that
-    /// folder's entries alone; otherwise the chat's files, the session folder's entries, workspaces, then the sessions.
+    /// folder's entries alone; otherwise the chat's files, the session folder's entries, directions, workspaces, then sessions.
     static func rows(query: String, cwd: String?, used: [String], listing: [FileEntry]?, sessions all: [Session],
                      except: SessionKey?, workspaces workspaceRows: [MentionRow] = [],
                      roles: [String: ModelRole] = [:],
+                     directions: [DirectionMention] = [],
                      preferHerdrTabName: (Session) -> Bool = { _ in false }) -> [MentionRow] {
         let entries = listing ?? []
         if let target = browseTarget(query, cwd: cwd) {
@@ -285,18 +367,27 @@ nonisolated enum MentionRows {
                                   detail: e.dir ? String(localized: "Folder") : String(localized: "Session folder"),
                                   kind: .file(insert: "@\(e.name)\(e.dir ? "/" : " ")", folder: e.dir)))
         }
+        let directionIndex = out.count
         out.append(contentsOf: workspaceRows)
         for s in sessions(all, except: except, query: q) {
             let prefer = preferHerdrTabName(s)
             out.append(MentionRow(id: "session:\(s.key.path)", name: s.displayTitle(preferTab: prefer),
                                   detail: sessionDetail(s, preferHerdrTabName: prefer), kind: .session(s.key)))
         }
-        return Array(out.prefix(limit))
+        var rows = Array(out.prefix(limit))
+        // Give the directions their own allowance so a populated group keeps the existing Agent and workspace rows.
+        rows.insert(contentsOf: directionRows(directions, query: query), at: min(directionIndex, rows.count))
+        return rows
     }
 }
 
 /// Where a composer's @ list reads from.
 struct MentionSource {
+    /// A nil manager in an enabled scope means the hub's default Assistant.
+    struct Directions {
+        var manager: String?
+    }
+
     /// The computer whose folders it lists: the session's, or the assistant's for a new conversation.
     var machine: MachineRef
     /// The session's folder: the first listing and relative paths start there. Nil: only a typed absolute or ~ path is
@@ -311,9 +402,22 @@ struct MentionSource {
     var roles = false
     /// The original composer on Mac and visionOS keeps its existing @ behavior when Labs is off.
     var rolesOnly = false
+    var directions: Directions?
 }
 
 extension AppModel {
+    func mentionDirectionCatalog(for source: MentionSource) -> DirectionMentionCatalog? {
+        guard let scope = source.directions, source.machine.group == hub?.group,
+              let config = assistantConfig, config.leaders?.isEmpty == false else { return nil }
+        let defaultManager = managerRoster?.defaultID ?? ManagerRoster.assistant
+        let current = scope.manager.flatMap { $0.isEmpty ? nil : $0 } ?? defaultManager
+        let loaded = config.manager.flatMap { $0.isEmpty ? nil : $0 } ?? defaultManager
+        guard current == loaded else { return nil }
+        return DirectionMentionCatalog(group: source.machine.group, manager: config.manager, main: assistantMain,
+                                       background: config.backgroundSupervisor, current: source.except, leaders: assistantLeaders,
+                                       conversations: assistantConversations, outside: outsideDirections, names: directionNames)
+    }
+
     /// A linked chat can belong to another assistant even while the sidebar selection stays put.
     func collaborationRolesEnabled(for key: SessionKey) -> Bool {
         guard collaborationRolesEnabled, key.group == hub?.group else { return false }
@@ -440,6 +544,7 @@ struct ComposerMentionMenu: View {
     @State private var workspaces = MentionWorkspaces()
     /// The chat's files as the list opened (the web's: the chat may grow meanwhile, the rows stay put).
     @State private var used: [String]?
+    @State private var directions: [DirectionMention] = []
     @State private var projection = MentionProjection()
 
     private var cwd: String? { source.cwd.flatMap { $0.isEmpty ? nil : $0 } }
@@ -463,6 +568,10 @@ struct ComposerMentionMenu: View {
             .onChange(of: folders.revision) { _, _ in rebuild() }
             .onChange(of: workspaces.rows) { _, _ in rebuild() }
             .onChange(of: roles) { _, _ in rebuild() }
+            .onChange(of: model.mentionDirectionCatalog(for: source), initial: true) { _, catalog in
+                directions = catalog?.targets() ?? []
+                rebuild()
+            }
             .onChange(of: model.herdrTabNameGroups) { _, _ in rebuild() }
             // Agent menus do not observe machine-name changes or project an empty workspace catalog (performance P5).
             .onChange(of: source.workspaces ? model.machineChoices : []) { _, _ in
@@ -495,6 +604,7 @@ struct ComposerMentionMenu: View {
         let browsing = MentionRows.browseTarget(token.query, cwd: cwd) != nil
         let rows = MentionRows.rows(query: token.query, cwd: cwd, used: used ?? [], listing: listing,
                                     sessions: model.sessionsNow, except: source.except, workspaces: workspaces.rows, roles: roles,
+                                    directions: directions,
                                     preferHerdrTabName: { model.prefersHerdrTabName(for: $0) })
         let empty: MentionMenu.Empty = dir != nil && listing == nil ? .reading : browsing ? .noMatchInFolder : .noMatch
         let next = MentionProjection(directory: dir, rows: rows, empty: empty)
@@ -519,6 +629,10 @@ struct ComposerMentionMenu: View {
             insert = "@\(handle) "
         case .workspace(let workspace):
             quote(MentionRows.workspaceContext(workspace) { model.namedMachine($0)?.title ?? $0.id })
+            insert = ""
+        case .direction(let direction):
+            let last = model.latest(direction.target).map(\.lastText) ?? direction.lastText
+            quote(direction.context(lastText: last))
             insert = ""
         case .session(let key):
             guard let s = model.sessionsNow.first(where: { $0.key == key }) else { return }
@@ -570,9 +684,17 @@ struct MentionMenu: View {
         VStack(spacing: 0) {
             if rows.isEmpty { emptyRow }
             ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                // A hairline between files, workspaces and sessions (the web's resource groups).
+                // The direction heading and the existing boundaries between resource groups.
                 if i > 0, row.group != rows[i - 1].group {
                     Divider().padding(.horizontal, Theme.Space.m)
+                }
+                if row.isDirection, i == 0 || !rows[i - 1].isDirection {
+                    Text("Directions [Mention Menu]")
+                        .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.xs)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("mention-menu.directions")
                 }
                 Button { pick(row) } label: { label(row) }
                     .buttonStyle(.plain)
@@ -605,7 +727,7 @@ struct MentionMenu: View {
     private func symbol(_ row: MentionRow) -> String {
         switch row.kind {
         case .role: Theme.Icon.mention
-        case .session: Theme.Icon.agentChat
+        case .session, .direction: Theme.Icon.agentChat
         case .workspace: Theme.Icon.folder
         case .file(_, let folder): folder ? Theme.Icon.folder : Theme.Icon.document
         }

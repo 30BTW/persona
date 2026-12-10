@@ -115,6 +115,91 @@ struct MentionMenuTests {
 
     // MARK: - The rows
 
+    @Test func assistantDirectionsSearchTheirNamesTitlesAndIDsInASeparateGroup() throws {
+        let main = session("main", title: "Main", assistant: true, updated: 1)
+        let current = session("current", title: "Current", assistant: true, updated: 2)
+        let design = session("design-leader", title: "Design planning", assistant: true, updated: 3, last: "The preview is ready.")
+        let background = session("background", title: "Background", assistant: true, updated: 4)
+        let agent = session("review-agent", title: "Review Agent", updated: 5)
+        var archived = session("archived", title: "Archived", assistant: true, updated: 6)
+        archived.archived = true
+        let outside = DirectionTree.Direction(id: "outside", name: "External Review", external: true, machineID: "m",
+                                              sessionID: agent.sessionID)
+        let missing = DirectionTree.Direction(id: "missing", name: "Missing", external: true)
+        let catalog = DirectionMentionCatalog(
+            group: "", manager: "assistant", main: main.key, background: background.sessionID, current: current.key,
+            leaders: [main.sessionID, current.sessionID, design.sessionID, design.sessionID, outside.id, missing.id,
+                      background.sessionID, archived.sessionID],
+            conversations: [main, current, design, background, archived], outside: [outside.id: outside, missing.id: missing],
+            names: [design.sessionID: "设计评审"])
+        let targets = catalog.targets()
+        func rows(_ query: String, directions: [DirectionMention]) -> [MentionRow] {
+            MentionRows.rows(query: query, cwd: nil, used: [], listing: nil, sessions: [design, agent], except: current.key,
+                             directions: directions)
+        }
+
+        let found = rows("", directions: targets)
+        try #require(found.count == 3)
+        #expect(found.map(\.id) == ["direction:design-leader", "direction:outside", "session:m/review-agent"])
+        #expect(found[0].group == found[1].group)
+        #expect(found[1].group != found[2].group)
+        #expect(rows("", directions: []).map(\.id) == ["session:m/review-agent"])
+        for query in ["设计", "dEsIgN", "design-leader"] {
+            #expect(rows(query, directions: targets).map(\.name) == ["设计评审"])
+        }
+        #expect(rows("review-agent", directions: targets).filter(\.isDirection).map(\.name) == ["External Review"])
+
+        let local = try #require(targets.first)
+        let ref = local.context(lastText: local.lastText)
+        #expect(ref.kind == "context")
+        #expect(ref.title == "设计评审")
+        #expect(ref.url == "persona://session/m/design-leader")
+        #expect(ref.extra == ["direction_id": "design-leader", "session_id": "design-leader", "machine_id": "m",
+                              "conversation_id": "design-leader", "manager": "assistant"])
+        #expect(ref.text.contains("The preview is ready."))
+        let linked = try #require(targets.last)
+        #expect(linked.context(lastText: " ").extra?["conversation_id"] == nil)
+        #expect(linked.context(lastText: " ").text.split(separator: "\n").count == 1)
+    }
+
+    @Test func directionsKeepExistingResultsWhenThePickerIsFull() {
+        let used = (0..<12).map { "/sample/recent\($0).txt" }
+        let listing = (0..<12).map { entry("file\($0).txt") }
+        let sessions = (0..<8).map { session("agent\($0)", title: "Agent \($0)", updated: Double($0)) }
+        let workspaces = (0..<8).map { workspace("\($0)", title: "Workspace \($0)", cwd: "/sample/work\($0)") }
+        let workspaceRows = MentionRows.workspaceRows(workspaces, query: "") { $0.id }
+        let direction = DirectionMention(id: "review", name: "Review", title: "", target: sessions[0].key,
+                                         conversationID: nil, manager: nil, lastText: nil)
+        let existing = MentionRows.rows(query: "", cwd: "/sample", used: used, listing: listing, sessions: sessions,
+                                        except: nil, workspaces: workspaceRows)
+        let withDirection = MentionRows.rows(query: "", cwd: "/sample", used: used, listing: listing, sessions: sessions,
+                                             except: nil, workspaces: workspaceRows, directions: [direction])
+        #expect(existing.count == MentionRows.limit)
+        #expect(withDirection.filter(\.isDirection).map(\.name) == ["Review"])
+        #expect(withDirection.filter { !$0.isDirection } == existing)
+    }
+
+    @Test func directionCatalogUsesOnlyTheLoadedAssistant() throws {
+        let fake = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "mention-directions-" + UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(fake.client.transport), socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        let group = try #require(model.hub?.group)
+        let state = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(#"""
+        {"manager":"work","machine_id":"box","launcher":"runner","cwd":"","conversations":[],"leaders":["example-leader"]}
+        """#.utf8))
+        model.assistantSettingsSaved(state)
+        let machine = MachineRef(group: group, id: "box")
+        var source = MentionSource(machine: machine, directions: .init(manager: "work"))
+        #expect(model.mentionDirectionCatalog(for: source)?.leaders == ["example-leader"])
+        source.directions = .init(manager: "other")
+        #expect(model.mentionDirectionCatalog(for: source) == nil)
+        source.directions = nil
+        #expect(model.mentionDirectionCatalog(for: source) == nil)
+        #expect(fake.sent("GET", "/api/v1/assistant/leaders").isEmpty)
+        #expect(fake.sent("GET", "/api/v1/assistant/directions/tree").isEmpty)
+    }
+
     @Test func roleHandlesPrecedePurposeMatchesAndResources() throws {
         let catalog = try JSON.decoder.decode(ModelRoles.self, from: Data(#"""
         {"revision":2,"roles":{

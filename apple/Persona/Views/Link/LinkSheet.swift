@@ -34,6 +34,11 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
 
     var host: String { URL(string: url)?.host ?? url }
 
+    var directionID: String? {
+        guard kind == "context", !url.isEmpty, let id = extra?["direction_id"], !id.isEmpty else { return nil }
+        return id
+    }
+
     /// The extra attributes in the order they are written: a forward's metadata and a workspace's location first, then
     /// any others by name.
     static let extraOrder = ["role", "author", "chat", "project", "machine", "cwd", "branch", "time"]
@@ -52,6 +57,7 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
     }
 
     private static let attrRe = try! NSRegularExpression(pattern: #"(\w+)="([^"]*)""#)
+    private static let inlineDirectionAnchor = try! NSRegularExpression(pattern: #"(?m)(?:^|\r?\n\r?\n)<!-- persona-inline-v1 \[[^\r\n]*"#)
 
     /// The attributes that have fields of their own; the rest go to `extra`.
     private static let ownAttributes: Set<String> = ["kind", "title", "url", "msg", "part"]
@@ -112,7 +118,12 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
                                    text: decodedBody, msg: a["msg"] ?? "", part: a["part"],
                                    extra: extra.isEmpty ? nil : extra))
         }
-        let rest = withoutSideMarker(HubNaming.stripContextBlocks(text, replacement: "", trimTrailingWhitespace: true))
+        var rest = withoutSideMarker(HubNaming.stripContextBlocks(text, replacement: "", trimTrailingWhitespace: true))
+        // Web sends cursor anchors as display metadata. Apple shows the parsed references with its existing quote UI.
+        if rest.contains("<!-- persona-inline-v1 "), refs.contains(where: { $0.directionID != nil }) {
+            rest = inlineDirectionAnchor.stringByReplacingMatches(
+                in: rest, range: NSRange(rest.startIndex..., in: rest), withTemplate: "")
+        }
         return (refs, rest.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

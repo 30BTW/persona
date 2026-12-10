@@ -28,16 +28,25 @@ nonisolated extension ContextRef {
     }
 
     /// A row picked in the @ menu, or nil when it is already over the box. Workspaces have an empty URL like an
-    /// ordinary quote, so their dedupe is kind + URL + body (the web's rule), never that shared URL alone. Other
-    /// mention kinds keep their existing URL-only behavior among themselves.
+    /// ordinary quote, so their dedupe is kind + URL + body. A direction is keyed by its ID and canonical session URL,
+    /// separately from an Agent at the same address. Other mention kinds keep their existing URL-only behavior.
     static func addingMention(_ ref: ContextRef, to refs: [ContextRef]) -> [ContextRef]? {
         let there = refs.contains { old in
+            if ref.directionID != nil || old.directionID != nil {
+                return old.directionID == ref.directionID && old.canonicalMentionURL == ref.canonicalMentionURL
+            }
             if ref.kind == "workspace" || old.kind == "workspace" {
                 return ref.kind == "workspace" && old.kind == "workspace" && old.url == ref.url && old.text == ref.text
             }
             return old.url == ref.url
         }
         return there ? nil : refs + [ref]
+    }
+
+    private var canonicalMentionURL: String {
+        guard let delimiter = url.range(of: "://"),
+              HubNaming.accepts(scheme: String(url[..<delimiter.lowerBound])) else { return url }
+        return "persona" + url[delimiter.lowerBound...]
     }
 
     /// What the user picked to go with a message (a message, a page's text, a workspace, a session, a recording…),
@@ -95,6 +104,7 @@ nonisolated extension ContextRef {
         case "workspace": return String(localized: "Workspace · \(label)")
         case ForwardMessage.kind: return ForwardMessage.heading(self)
         default:
+            if directionID != nil { return String(localized: "Quoting direction \(label) [Mention Menu]") }
             if isSession { return String(localized: "Quoting session \(label)") }
             if !url.isEmpty, !isAppItem { return isWholePage ? String(localized: "Quoting \(label)") : String(localized: "Quoting selected text · \(label)") }
             return String(localized: "Quoting \(label)")
@@ -105,6 +115,7 @@ nonisolated extension ContextRef {
     var quoteSummary: String {
         if isWholePage { return host }
         var flat = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if directionID != nil, flat.count <= 1 { return "" }
         if isSession || kind == "workspace", flat.count > 1 { flat.removeFirst() } // the heading names it already
         let joined = flat.joined(separator: " ")
         return joined.isEmpty ? String(localized: "No content") : String(joined.prefix(240))

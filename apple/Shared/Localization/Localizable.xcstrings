@@ -83562,6 +83562,29 @@
         }
       }
     },
+    "Direction: %@ [Mention Menu]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direction: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向：%1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Directions": {
       "localizations": {
         "en": {
@@ -83580,6 +83603,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "常驻"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Directions [Mention Menu]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Directions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向"
           }
         }
       },
@@ -121609,6 +121655,29 @@
           }
         }
       }
+    },
+    "Last said: %@ [Mention Menu]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last said: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近の発言：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近回复：%1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Last synced %@. This updates when it's back online.": {
       "localizations": {
@@ -185806,6 +185875,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "引用 %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quoting direction %@ [Mention Menu]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quoting direction %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向「%1$@」を引用"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引用方向 %1$@"
           }
         }
       },

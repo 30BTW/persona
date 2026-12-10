@@ -7693,9 +7693,17 @@ struct Composer: View, Equatable {
     /// What the @ list offers here: this chat's files and its session's folder, then Persona's workspaces and the other
     /// sessions. The frozen Mac and visionOS composers keep their existing resources.
     private var mentionSource: MentionSource {
-        MentionSource(machine: key.machineRef, cwd: model.session(key)?.cwd,
-                      files: { MentionRows.usedPaths(model.chat(key).items) }, except: key,
-                      workspaces: offersWorkspaceMentions, roles: offersRoleMentions, rolesOnly: !usesShellComposer)
+        let session = model.session(key)
+        let directions: MentionSource.Directions?
+        if usesShellComposer, offersWorkspaceMentions, session?.inSpace == false {
+            directions = .init(manager: session?.manager ?? model.assistantItemManagers[key] ?? model.namedMachine(key.machineRef)?.manager)
+        } else {
+            directions = nil
+        }
+        return MentionSource(machine: key.machineRef, cwd: session?.cwd,
+                             files: { MentionRows.usedPaths(model.chat(key).items) }, except: key,
+                             workspaces: offersWorkspaceMentions, roles: offersRoleMentions,
+                             rolesOnly: !usesShellComposer, directions: directions)
     }
 
     private var offersRoleMentions: Bool { model.collaborationRolesEnabled(for: key) }
@@ -7723,7 +7731,7 @@ struct Composer: View, Equatable {
         focused = true
     }
 
-    /// A workspace or session picked in the @ list: its context sits over the box, once.
+    /// A reference picked in the @ list: its context sits in the composer, once.
     private func quoteMention(_ ref: ContextRef) {
         guard let updated = ContextRef.addingMention(ref, to: contexts.wrappedValue) else { return }
         contexts.wrappedValue = updated
