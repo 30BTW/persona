@@ -326,7 +326,7 @@ struct ExtensionsModelTests {
         #expect(ExtensionNodeState.exitText("1.0.0 没有起来：exit status 3") == "1.0.0 没有起来：退出码 3")
         #expect(ExtensionNodeState.exitText("signal: killed") == "被信号结束（killed）")
         #expect(ExtensionNodeState.status(nil) == "等 Persona 服务器把程序发过去")
-        #expect(ExtensionNodeState.status(ExtensionNodeState(machineID: "x", state: "outdated")).contains("personad 太旧"))
+        #expect(ExtensionNodeState.status(ExtensionNodeState(machineID: "x", state: "outdated")).contains("Persona 太旧"))
     }
 
 

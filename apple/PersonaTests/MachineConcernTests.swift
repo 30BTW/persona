@@ -61,7 +61,7 @@ import PersonaWire
         #expect(timeout.contains("连接超时") && !timeout.contains("ssh:"))
         #expect(MachineDetailView.stillOffline(off("Permission denied (publickey)")).contains("SSH 密钥"))
         #expect(MachineDetailView.stillOffline(off("Permission denied", kind: "link")).contains("Persona Link"))
-        #expect(MachineDetailView.stillOffline(off("connection refused")).contains("node 在运行"))
+        #expect(MachineDetailView.stillOffline(off("connection refused")).contains("电脑上的 Persona 在运行"))
         #expect(MachineDetailView.stillOffline(off(nil, mismatch: true)).contains("重新部署"))
         #expect(MachineDetailView.stillOffline(off("version mismatch", kind: "local")).contains("本地升级"))
         #expect(MachineDetailView.stillOffline(off("something odd")) == "还没连上，原因见上方卡片")
