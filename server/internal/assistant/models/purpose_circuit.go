@@ -23,10 +23,10 @@ import (
 // Background API purpose error-rate circuit breaker & configured fallback routing.
 //
 // Each (purpose, provider, model) tuple maintains a thread-safe sliding-window ring buffer of the last
-// purposeCircuitWindow calls (default 20). Caller cancellations (context.Canceled) and unconfigured errors are
-// excluded so user aborts never trip a healthy model. Once at least purposeCircuitMinSamples (default 10) calls have
-// been observed and the failure rate strictly exceeds 20% (failures*5 > calls), the circuit opens for
-// purposeCircuitCooldown (default 15m):
+// purposeCircuitWindow calls (default 20). Caller cancellations (context.Canceled), model refusals and unconfigured
+// errors are excluded so user aborts and content declines never trip a healthy model. Once at least
+// purposeCircuitMinSamples (default 10) calls have been observed and the failure rate strictly exceeds 20% (failures*5
+// > calls), the circuit opens for purposeCircuitCooldown (default 15m):
 //   - Traffic automatically routes to the first explicitly configured healthy direct-API fallback provider/model
 //     (never silently spawning unconfigured CLI model.run or burning local CLI quota).
 //   - A deduplicated, rate-limited operational alert is recorded and logged (at most once per alertCooldown).
@@ -467,13 +467,23 @@ func purposeFailureReason(err error) string {
 	return reason
 }
 
-// Record observes one finished call for key. Caller cancellations and not-configured errors are excluded from the
-// error-rate window (and cleanly release any matching half-open probe).
+// purposeCircuitExcluded reports whether err is an expected outcome of this request rather than evidence that the
+// provider or model channel is unhealthy. Every Record mode (normal, half-open probe and degraded passthrough) applies
+// it before accounting, so a request-level outcome cannot open or re-open the circuit.
+func purposeCircuitExcluded(err error) bool {
+	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, ai.ErrRefused) ||
+		ai.IsNotConfigured(err) ||
+		ai.IsImageInputUnsupported(err)
+}
+
+// Record observes one finished call for key. Outcomes named by purposeCircuitExcluded stay out of the error-rate
+// window in every mode and cleanly release any matching half-open probe.
 func (b *PurposeHealthBook) Record(key PurposeHealthKey, err error, isProbe bool, probeToken uint64, degradedPassthrough bool, logf func(string, ...any)) {
 	if key.Purpose == "" || key.Provider == "" {
 		return
 	}
-	if errors.Is(err, context.Canceled) || ai.IsNotConfigured(err) || ai.IsImageInputUnsupported(err) {
+	if purposeCircuitExcluded(err) {
 		if isProbe {
 			b.ReleaseProbe(key, probeToken)
 		}
