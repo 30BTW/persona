@@ -159,14 +159,14 @@ func TestWatchToolsIgnoresProseAndOrderUntilCapabilitiesOrLocaleChange(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	var revision string
 	var notified []string
-	watchTools(ctx, initial, func(n notification) {
-		if n.Method != "notifications/tools/list_changed" {
-			t.Errorf("unexpected notification: %+v", n)
+	var ad listAdvertisement
+	ad.sent(initial)
+	watchTools(ctx, initial, func(next toolSnapshot) {
+		if ad.changed(next) {
+			notified = append(notified, next.Revision)
 		}
-		notified = append(notified, revision)
-	}, func(next toolSnapshot) { revision = next.Revision })
+	})
 	if want := []string{"locale", "schema", "loading", "removed", "added"}; !slices.Equal(notified, want) {
 		t.Fatalf("notifications = %v, want %v", notified, want)
 	}

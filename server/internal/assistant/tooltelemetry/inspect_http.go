@@ -33,28 +33,42 @@ func (c *Component) inspectRoute(handle func(string, http.HandlerFunc), catalog 
 				return
 			}
 			current := catalog(ctx)
-			tool, ok := current.tool(name)
-			if !ok {
-				apierr.WriteCode(w, http.StatusNotFound, "capability_tool_unknown", i18n.Err("assistant-capabilities.inspect_tool_not_found"))
-				return
-			}
-			p, err := c.readPins(ctx)
-			if err != nil {
-				c.unavailable(w, err)
-				return
-			}
-			out, err := current.inspectTool(tool, scene, p, sensitivity(), time.Now())
-			if err != nil {
-				c.unavailable(w, err)
-				return
-			}
-			apierr.WriteJSON(w, out)
+			c.serveToolInspection(w, ctx, current, name, scene, sensitivity())
 		case assistantwire.CapabilitySkill:
 			inventory.serveSkillInspection(w, ctx, name, query)
 		default:
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-capabilities.inspect_invalid_kind"))
 		}
 	}))
+}
+
+func (c *Component) serveToolInspection(w http.ResponseWriter, ctx context.Context, catalog Catalog, name string, scene toolfold.Scene, declared func(string) toolfold.Sensitivity) {
+	compact := scene == toolfold.SceneMain && catalog.sotaMain
+	tool, ok := catalog.tool(name)
+	if !compact && !ok {
+		apierr.WriteCode(w, http.StatusNotFound, "capability_tool_unknown", i18n.Err("assistant-capabilities.inspect_tool_not_found"))
+		return
+	}
+	p, err := c.readPins(ctx)
+	if err != nil {
+		c.unavailable(w, err)
+		return
+	}
+	var out assistantwire.CapabilityToolInspection
+	if compact {
+		out, ok, err = catalog.inspectCompactTool(name, p, declared, time.Now())
+	} else {
+		out, err = catalog.inspectTool(tool, scene, p, declared, time.Now())
+	}
+	if err != nil {
+		c.unavailable(w, err)
+		return
+	}
+	if !ok {
+		apierr.WriteCode(w, http.StatusNotFound, "capability_tool_unknown", i18n.Err("assistant-capabilities.inspect_tool_not_found"))
+		return
+	}
+	apierr.WriteJSON(w, out)
 }
 
 func (s Inventory) serveSkillInspection(w http.ResponseWriter, ctx context.Context, name string, query url.Values) {

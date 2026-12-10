@@ -20,6 +20,11 @@
   "pinning_title": "常驻工具和技能",
   "pinning_unchanged": "当前加载设置已符合要求。",
   "sensitive_tool": "{name} 是高敏感工具，无法设为常驻。",
+  "tool_surface_changed": "工具模式已被修改。请刷新后重试。",
+  "tool_surface_confirm": "将主对话的精简工具模式设为{mode}。",
+  "tool_surface_file": "精简工具模式由 manager.json 控制。修改或移除文件中的覆盖设置后，才能使用此设置。",
+  "tool_surface_invalid": "请选择精简或传统工具模式。",
+  "tool_surface_title": "精简工具模式",
   "unavailable": "暂时无法读取能力设置或用量。请重试。",
   "unknown_tool": "{name} 目前不可用。请先启用该工具，再将其设为常驻。"
 }

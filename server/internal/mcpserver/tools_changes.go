@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -19,11 +20,39 @@ type toolSnapshot struct {
 	Session      string
 	OpIDDedup    bool
 	ToolLanguage string
+	Generation   uint64
 	// Fold is the protocol-layer in-process discovery snapshot when the upstream reply engaged folding. Tools stays the
 	// advertised list (core + meta-tools); Fold.entries holds every permitted folded tool for persona_tools_search
 	// and the call validation. It is intentionally excluded from fingerprint: a change inside the folded set must not
 	// refresh the client's tools/list (prompt-cache prefix stability, #23568).
-	Fold *foldState
+	Fold     *foldState
+	SOTA     *sotaCatalogState
+	Promoted []string
+}
+
+func (s toolSnapshot) listResult() map[string]any {
+	out := map[string]any{"tools": s.Tools}
+	if s.SOTA != nil {
+		out["_meta"] = map[string]bool{"persona/toolBudgetApplied": true}
+	}
+	return out
+}
+
+// listAdvertisement compares the effective directory last sent or notified on this connection. Search,
+// watch, and explicit lists use the same record so equivalent results never trigger a second refresh.
+type listAdvertisement struct{ last *toolSnapshot }
+
+func (a *listAdvertisement) sent(snapshot toolSnapshot) { a.last = &snapshot }
+
+func (a *listAdvertisement) changed(snapshot toolSnapshot) bool {
+	if a.last == nil {
+		return false
+	}
+	before := *a.last
+	a.sent(snapshot)
+	includeDescription := snapshot.ToolLanguage == "" || snapshot.ToolLanguage != before.ToolLanguage
+	return (snapshot.SOTA != nil) != (before.SOTA != nil) ||
+		snapshot.fingerprint(includeDescription) != before.fingerprint(includeDescription)
 }
 
 // fingerprint compares advertised names, schemas, and loading marks independently of list order. Prose is compared
@@ -53,7 +82,7 @@ func (s toolSnapshot) fingerprint(includeDescription bool) string {
 // A single long poll per MCP process waits on task-link changes, with a heartbeat
 // for late pane identity. Errors retain the last list and retry with bounded
 // backoff, so a hub/node restart cannot permanently remove the leader's tools.
-func watchTools(ctx context.Context, snapshot toolSnapshot, send func(notification), onUpdate func(toolSnapshot)) {
+func watchTools(ctx context.Context, snapshot toolSnapshot, onUpdate func(toolSnapshot)) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -61,6 +90,11 @@ func watchTools(ctx context.Context, snapshot toolSnapshot, send func(notificati
 		cancel()
 		if ctx.Err() != nil {
 			return
+		}
+		if errors.Is(err, errSupersededCatalog) {
+			snapshot = sotaState(ctx).current()
+			onUpdate(snapshot)
+			continue
 		}
 		if err != nil || next.Revision == "" {
 			// A temporary rollback can remove watch support. Keep the last cursor
@@ -75,13 +109,7 @@ func watchTools(ctx context.Context, snapshot toolSnapshot, send func(notificati
 			backoff = min(2*backoff, 30*time.Second)
 			continue
 		}
-		if onUpdate != nil {
-			onUpdate(next)
-		}
-		includeDescription := next.ToolLanguage == "" || next.ToolLanguage != snapshot.ToolLanguage
-		if next.fingerprint(includeDescription) != snapshot.fingerprint(includeDescription) {
-			send(notification{JSONRPC: "2.0", Method: "notifications/tools/list_changed", Params: map[string]any{}})
-		}
+		onUpdate(next)
 		snapshot, backoff = next, time.Second
 	}
 }

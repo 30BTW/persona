@@ -1,4 +1,4 @@
-Read an agent's recent conversation (from agents_list). Keeps the newest tail; `turns` defaults to 2 (max 10). Use `mode=final_only` or `summary` for conclusions/links.{{template "shared/mcp_language" .}}
+{{if .Sota}}Read an agent (ID from agents_list). For conclusions use summary/final_only. Turns default to 2, max 10.{{else}}Read an agent's recent conversation (from agents_list). Keeps the newest tail; `turns` defaults to 2 (max 10). Use `mode=final_only` or `summary` for conclusions/links.{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {

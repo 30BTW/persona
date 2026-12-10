@@ -1188,8 +1188,8 @@ A chat gets Persona's MCP server, named `persona`, through ACP `mcpServers`. Reg
 `persona_a2a` with a session-scoped ticket. Both run the node's own program as `<program> mcp`: the node names it with
 `--personad-bin`, and a companion started some other way takes `personad` from a state directory's `bin`, or
 `persona-node` beside it, the name a Persona Link install has (#14582). Local companion turns report a setup error
-if the node program cannot be found. The companion logs the missing program once at startup. `agy` defers the tools over its
-declaration budget, largest first, and has no `call_mcp_tool` for servers passed through ACP, so `persona` runs behind
+if the node program cannot be found. The companion logs the missing program once at startup. `agy` defers tools over its
+declaration budget, largest first. Older builds cannot call deferred tools on servers passed through ACP, so `persona` runs behind
 `integrations/antigravity/mcp-proxy.mjs`, which adds a small `persona_call` tool that calls any Persona tool by name
 (#7333). The proxy declares only the tools larger than `persona_call`, so it is always the smallest declared and never
 the one deferred, however many small tools connectors add (sizes are what agy declares of a tool: its name, description
@@ -1218,6 +1218,11 @@ triggers up to two resumes on the same worker within a 15-second recovery budget
 The next independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
 before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
 (#21466). If interactive authentication times out, the companion replaces that worker.
+
+With `assistant.sota_tool_surface` enabled, the compact main-conversation catalog uses the budget declared to Persona
+and the proxy forwards every selected tool with Antigravity's eager-load hint. Antigravity refreshes its list after
+`notifications/tools/list_changed`. A turn that has already sent its model declarations can still call a newly opened
+tool through `persona_tool_call`; subsequent turns can use the tool's original schema directly.
 
 A role-bearing task start targeting the Companion (including read-only and explicit `agy` host starts) uses `defer_mcp`
 as described under "What to implement": the real ACP session id exists and the task's role link is committed before the

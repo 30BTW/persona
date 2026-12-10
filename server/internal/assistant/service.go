@@ -635,7 +635,7 @@ func New(o Options) *Service {
 	}
 	s.fleet.telemetry = tooltelemetry.New(s.id, func() tooltelemetry.Database { return tooltelemetry.DatabaseOf(s.store()) }, s.logf)
 	s.prefs.mcpLanguage = s.toolLanguage(context.Background())
-	s.commandGate = commandgate.New(commandGateHost{s})
+	s.commandGate = commandgate.New(commandGateHost{s}, s.mcpChanges.Notify)
 	s.expireSupervisionHolds(context.Background(), time.Now())
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
 	s.models().SetModelsSecret(secretkey.NewWithFallback(o.SecretKey))
@@ -680,6 +680,7 @@ func New(o Options) *Service {
 	s.dispatchGuardRoutes()  // dispatch_guard.go
 	s.toolVisibilityRoutes()
 	s.capabilityRoutes()
+	settings.ToolSurfaceRoutes(s.handle, s)
 	s.startPresetRoutes()
 	s.startDefaultsRoutes()    // start_defaults_routes.go
 	s.machineResourcesRoutes() // machine_resources_routes.go

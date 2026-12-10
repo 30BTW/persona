@@ -5,17 +5,21 @@ import { useState } from "react";
 import { t } from "../../i18n";
 import { bytes } from "../../lib/format";
 import { Button, Loading } from "../../ui/atoms";
+import { Disclosure } from "../../ui/Disclosure";
 import { onSegmentKey, SegmentedTrack } from "../../ui/Segmented";
 import { Group, Pill, RowConfirm, RowFailed, SettingsHint } from "../settings/SettingsParts";
 import {
   CAPABILITY_SCENES,
   CAPABILITY_WINDOWS,
   type CapabilityScene,
+  type CapabilityBudgetProjection,
   type CapabilityUsage,
   type CapabilityWindow,
 } from "./capabilities-api";
+import { ToolSurfaceControl } from "./ToolSurfaceControl";
 
 export interface CapabilitiesBudgetBarProps {
+  manager: string;
   usage: CapabilityUsage | null;
   loading: boolean;
   error: string;
@@ -28,6 +32,7 @@ export interface CapabilitiesBudgetBarProps {
   onSceneChange: (next: CapabilityScene) => void;
   onResetAll: () => Promise<void>;
   onRetry: () => void;
+  onSurfaceChanged: () => void;
 }
 
 export function sceneLabel(scene: CapabilityScene | string): string {
@@ -47,7 +52,17 @@ export function sceneLabel(scene: CapabilityScene | string): string {
   }
 }
 
+function clientLabel(client: CapabilityBudgetProjection["profiles"][number]["client"]): string {
+  switch (client) {
+    case "antigravity": return "Antigravity";
+    case "claude_code": return "Claude Code";
+    case "codex": return "Codex";
+    default: return t("settings-v2.cap_budget_client_unknown");
+  }
+}
+
 export function CapabilitiesBudgetBar({
+  manager,
   usage,
   loading,
   error,
@@ -60,6 +75,7 @@ export function CapabilitiesBudgetBar({
   onSceneChange,
   onResetAll,
   onRetry,
+  onSurfaceChanged,
 }: CapabilitiesBudgetBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -70,6 +86,7 @@ export function CapabilitiesBudgetBar({
   const barWidth = Math.min(100, Math.max(0, pct));
   const overBudget = budgetBytes > 0 && eagerBytes > budgetBytes;
   const nearBudget = !overBudget && ratio >= 0.85;
+  const projection = usage?.budget_projection;
 
   const handleConfirmReset = async () => {
     await onResetAll();
@@ -92,6 +109,7 @@ export function CapabilitiesBudgetBar({
       }
       footer={unsupported ? undefined : t("settings-v2.cap_assistant_tip")}
     >
+      <ToolSurfaceControl manager={manager} onChanged={onSurfaceChanged} />
       {unsupported ? (
         <SettingsHint>{t("settings-v2.cap_unsupported_hub")}</SettingsHint>
       ) : loading && !usage ? (
@@ -115,7 +133,7 @@ export function CapabilitiesBudgetBar({
                 <span className="sv2-cap-budget-caption">
                   {overBudget
                     ? t("settings-v2.cap_budget_over")
-                    : t("settings-v2.cap_budget_caption")}
+                    : t(projection ? "settings-v2.cap_budget_weighted" : "settings-v2.cap_budget_caption")}
                 </span>
               </div>
               <div
@@ -153,6 +171,36 @@ export function CapabilitiesBudgetBar({
               )}
             </div>
           </div>
+
+          {projection?.unit === "weighted_bytes" && (
+            <Disclosure testId="cap-budget-projection">
+              <p className="text-submeta text-ink-2">
+                {t(projection.source === "session" ? "settings-v2.cap_budget_live" : "settings-v2.cap_budget_reference")}
+              </p>
+              <ul className="mt-2 space-y-1 text-submeta text-ink-2 tabular-nums">
+                {projection.profiles.map((profile) => (
+                  <li key={profile.client}>
+                    {t("settings-v2.cap_budget_profile", {
+                      client: clientLabel(profile.client),
+                      used: profile.eager_context_bytes,
+                      startup: profile.startup_budget_bytes,
+                      discovery: profile.discovery_budget_bytes,
+                    })}
+                    <p className="text-ink-3">
+                      {projection.source === "session" && profile.last_advertised
+                        ? t("settings-v2.cap_budget_last_advertised", {
+                            used: profile.last_advertised.used_bytes,
+                            remaining: profile.last_advertised.remaining_bytes,
+                            promoted: profile.last_advertised.promoted_count,
+                          })
+                        : t("settings-v2.cap_budget_projected_spare", { spare: profile.discovery_spare_bytes })}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-submeta text-ink-3">{t("settings-v2.cap_budget_weighting")}</p>
+            </Disclosure>
+          )}
 
           <div className="sv2-cap-budget-controls">
             <div className="sv2-cap-control-group">

@@ -21,31 +21,33 @@ type Request struct {
 	waitUpdates            bool
 	callID                 json.RawMessage
 	opID                   string
-	folded                 bool
+	via                    assistantwire.MCPCallVia
 	sourcePermission       proto.SourcePermission
 	visibilitySessionID    wireids.SessionID
 	visibilityUnattributed bool
 	verifiedEventCaller    bool
+	compactScheduleOnce    bool
 }
 
 // DecodeRequest decodes the JSON params of a node "mcp.call" RPC.
 func DecodeRequest(params json.RawMessage) (Request, error) {
 	var wire struct {
-		Name                   string                 `json:"name"`
-		Args                   json.RawMessage        `json:"args"`
-		SessionID              string                 `json:"session_id"`
-		CallerCwd              string                 `json:"caller_cwd"`
-		Origin                 string                 `json:"origin"`
-		Assistant              bool                   `json:"assistant"`
-		Guest                  bool                   `json:"guest"`
-		WaitUpdates            bool                   `json:"wait_updates"`
-		CallID                 json.RawMessage        `json:"call_id"`
-		OpID                   string                 `json:"op_id"`
-		Via                    string                 `json:"via"`
-		SourcePermission       proto.SourcePermission `json:"source_permission"`
-		VisibilitySessionID    wireids.SessionID      `json:"visibility_session_id"`
-		VisibilityUnattributed bool                   `json:"visibility_unattributed"`
-		VerifiedEventCaller    bool                   `json:"verified_event_caller"`
+		Name                   string                   `json:"name"`
+		Args                   json.RawMessage          `json:"args"`
+		SessionID              string                   `json:"session_id"`
+		CallerCwd              string                   `json:"caller_cwd"`
+		Origin                 string                   `json:"origin"`
+		Assistant              bool                     `json:"assistant"`
+		Guest                  bool                     `json:"guest"`
+		WaitUpdates            bool                     `json:"wait_updates"`
+		CallID                 json.RawMessage          `json:"call_id"`
+		OpID                   string                   `json:"op_id"`
+		Via                    assistantwire.MCPCallVia `json:"via,omitempty"`
+		SourcePermission       proto.SourcePermission   `json:"source_permission"`
+		VisibilitySessionID    wireids.SessionID        `json:"visibility_session_id"`
+		VisibilityUnattributed bool                     `json:"visibility_unattributed"`
+		VerifiedEventCaller    bool                     `json:"verified_event_caller"`
+		CompactScheduleOnce    bool                     `json:"compact_schedule_once"`
 	}
 	if err := json.Unmarshal(params, &wire); err != nil {
 		return Request{}, err
@@ -61,11 +63,12 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		waitUpdates:            wire.WaitUpdates,
 		callID:                 wire.CallID,
 		opID:                   wire.OpID,
-		folded:                 wire.Via == assistantwire.MCPCallViaFold,
+		via:                    wire.Via,
 		sourcePermission:       wire.SourcePermission,
 		visibilitySessionID:    wire.VisibilitySessionID,
 		visibilityUnattributed: wire.VisibilityUnattributed,
 		verifiedEventCaller:    wire.VerifiedEventCaller,
+		compactScheduleOnce:    wire.CompactScheduleOnce,
 	}, nil
 }
 
@@ -88,11 +91,12 @@ func (r Request) Assistant() bool                          { return r.assistant 
 func (r Request) Guest() bool                              { return r.guest }
 func (r Request) WaitUpdates() bool                        { return r.waitUpdates }
 func (r Request) OpID() string                             { return r.opID }
-func (r Request) Folded() bool                             { return r.folded }
+func (r Request) Via() assistantwire.MCPCallVia            { return r.via }
 func (r Request) SourcePermission() proto.SourcePermission { return r.sourcePermission }
 func (r Request) VisibilitySessionID() wireids.SessionID   { return r.visibilitySessionID }
 func (r Request) VisibilityUnattributed() bool             { return r.visibilityUnattributed }
 func (r Request) VerifiedEventCaller() bool                { return r.verifiedEventCaller }
+func (r Request) CompactScheduleOnce() bool                { return r.compactScheduleOnce }
 
 // CallIDString returns the decoded string call_id, or "" if absent or non-string.
 func (r Request) CallIDString() string {

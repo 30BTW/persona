@@ -237,6 +237,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "seven days of capability calls, always-loaded context budget, and pin or fold recommendations",
 			Value: "read-only (get)",
 		},
+		ToolSurfaceKey: {
+			Title: i18n.T(i18n.Default, "assistant-capabilities.tool_surface_title"),
+			About: "use the compact tool catalog in the main conversation; owner approval is required and an explicit manager.json value takes precedence",
+			Value: `"legacy" (default) or "compact"; get reports the configured and effective modes`,
+		},
 		ModelLedBundleKey: {
 			Title: "Model-led recommended enablement bundle",
 			About: "read-only preview of recommended companion settings (agent_card_supervision=supervised, task_lessons=true, " +

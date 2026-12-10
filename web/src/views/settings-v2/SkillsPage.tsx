@@ -442,6 +442,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
   return (
     <div className="sv2-skills-page" data-sv2-skills-page="">
       <CapabilitiesBudgetBar
+        manager={manager}
         usage={usage}
         loading={usageLoading}
         error={usageError}
@@ -454,6 +455,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
         onSceneChange={setScene}
         onResetAll={handleResetAll}
         onRetry={() => setUsageTick((n) => n + 1)}
+        onSurfaceChanged={() => setUsageTick((n) => n + 1)}
       />
 
       <PersonaToolsMcpSection

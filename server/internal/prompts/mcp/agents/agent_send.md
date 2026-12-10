@@ -1,4 +1,20 @@
-Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.
+{{if .Sota}}Send a message or user attachment to an existing Agent. Resume it with `resume` and `resume_why`; discover `agent_send_advanced` for new work, handoffs, approvals, or waits.
+
+```json
+{
+  "type": "object",
+  "required": ["machine", "session_id", "text"],
+  "properties": {
+    "machine": {"type": "string"},
+    "session_id": {"type": "string"},
+    "text": {"type": "string"},
+    "resume": {"type": "boolean"},
+    "resume_why": {"type": "string", "description": "Reason shown to the user."},
+    "attachments": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Absolute paths of attachments from this conversation."}
+  },
+  "additionalProperties": false
+}
+```{{else}}Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.
 
 For dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.
 
@@ -90,4 +106,4 @@ Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume 
     }
   }
 }
-```
+```{{end}}

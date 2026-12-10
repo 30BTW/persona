@@ -236,6 +236,7 @@ assistant.ask        GET /api/v1/assistant/capabilities
 -                    GET /api/v1/assistant/capabilities/inspect
 -                    GET /api/v1/assistant/capabilities/mcp-servers
 -                    GET /api/v1/assistant/capabilities/pinning
+-                    GET /api/v1/assistant/capabilities/tool-surface
 -                    GET /api/v1/assistant/capabilities/usage
 -                    GET /api/v1/assistant/capabilities/{kind}/{id}
 -                    GET /api/v1/assistant/captures
@@ -1234,6 +1235,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    PUT /api/v1/assistant/attention
 -                    PUT /api/v1/assistant/capabilities/mcp-servers
 -                    PUT /api/v1/assistant/capabilities/pinning
+-                    PUT /api/v1/assistant/capabilities/tool-surface
 spaces               PUT /api/v1/assistant/conversations/{id}/categories
 -                    PUT /api/v1/assistant/conversations/{id}/group
 -                    PUT /api/v1/assistant/conversations/{id}/model

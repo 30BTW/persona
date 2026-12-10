@@ -436,7 +436,8 @@ type Settings struct {
 	OwnerApprovalPhrases []string `json:"owner_reply_approval_phrases"`
 	// LoadAllTools: every Persona tool of an assistant conversation is loaded up front, as before #7317. nil is off
 	// (the default): only the frequently used ones are, the rest wait behind ToolSearch (tool_loading.go).
-	LoadAllTools *bool `json:"load_all_tools,omitempty"`
+	LoadAllTools *bool                         `json:"load_all_tools,omitempty"`
+	ToolSurface  assistantwire.ToolSurfaceMode `json:"sota_tool_surface,omitempty"`
 	// ToolFolding is the MCP tool-folding switch (#23568); an unset value defaults on (toolfold.ToolFoldingEnabled), explicit false is the rollback.
 	ToolFolding *bool `json:"tool_folding,omitempty"`
 	// ToolFoldingSensitive selects the high-sensitivity treatment: "exclude" (default scene baseline) or "fold" (fold-only).

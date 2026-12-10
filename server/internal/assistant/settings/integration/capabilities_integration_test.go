@@ -52,13 +52,13 @@ func TestCapabilitySettingsToolConfirmsAndRestores(t *testing.T) {
 		t.Fatalf("S2 pin was not refused: %+v", result)
 	}
 	const empty = `{"overrides":[]}`
-	change := func(payload any, before string) json.RawMessage {
+	change := func(key string, payload any, before string) json.RawMessage {
 		t.Helper()
 		done := make(chan proto.ToolResult, 1)
 		go func() { done <- tool(payload) }()
 		card := awaitBatchCard(t, hub)
-		if card.ToolName != settings.ToolName || get(settings.CapabilityPinningKey) != before {
-			t.Fatal("pinning changed before owner confirmation")
+		if card.ToolName != settings.ToolName || get(key) != before {
+			t.Fatalf("%s changed before owner confirmation", key)
 		}
 		answerCard(t, ctx, svc, card.ID, true)
 		select {
@@ -76,15 +76,28 @@ func TestCapabilitySettingsToolConfirmsAndRestores(t *testing.T) {
 			return nil
 		}
 	}
-	change(set(settings.CapabilityPinningKey, `{"kind":"tool","name":"ask_user","mode":"folded","scene":"main"}`), empty)
+	change(settings.CapabilityPinningKey, set(settings.CapabilityPinningKey, `{"kind":"tool","name":"ask_user","mode":"folded","scene":"main"}`), empty)
 	saved := get(settings.CapabilityPinningKey)
 	if !strings.Contains(saved, `"mode":"folded"`) {
 		t.Fatalf("folded choice was not saved: %s", saved)
 	}
-	undoReset := change(set(settings.CapabilityPinningKey, `{"reset_all":true}`), saved)
-	change(undoReset, empty)
+	undoReset := change(settings.CapabilityPinningKey, set(settings.CapabilityPinningKey, `{"reset_all":true}`), saved)
+	change(settings.CapabilityPinningKey, undoReset, empty)
 	if get(settings.CapabilityPinningKey) != saved {
 		t.Fatal("undo did not restore the exact scene override")
+	}
+	legacy := get(settings.ToolSurfaceKey)
+	restore := change(settings.ToolSurfaceKey, set(settings.ToolSurfaceKey, `"compact"`), legacy)
+	compact := get(settings.ToolSurfaceKey)
+	if !strings.Contains(compact, `"effective_mode":"compact"`) {
+		t.Fatalf("approval did not enable compact mode: %s", compact)
+	}
+	change(settings.ToolSurfaceKey, restore, compact)
+	if got := get(settings.ToolSurfaceKey); !strings.Contains(got, `"effective_mode":"legacy"`) {
+		t.Fatalf("restore did not roll back compact mode: %s", got)
+	}
+	if result := tool(restore); !result.IsError {
+		t.Fatal("restore accepted a stale mode precondition")
 	}
 
 	recorder := tooltelemetry.New(assistantwire.AssistantID, func() tooltelemetry.Database { return store }, t.Logf)

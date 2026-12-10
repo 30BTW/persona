@@ -36,7 +36,11 @@ func RecognizeTool(ctx context.Context, name string) {
 }
 
 // BeginTool tracks one execution, suppressing nested instrumentation when MCP dispatch delegates to Service.Tool.
-func (c *Component) BeginTool(ctx context.Context, scene toolfold.Scene, name string, folded bool) (context.Context, func(proto.ToolResult)) {
+func (c *Component) BeginTool(ctx context.Context, scene toolfold.Scene, name string) (context.Context, func(proto.ToolResult)) {
+	return c.beginTool(ctx, scene, name, "")
+}
+
+func (c *Component) beginTool(ctx context.Context, scene toolfold.Scene, name string, via assistantwire.MCPCallVia) (context.Context, func(proto.ToolResult)) {
 	if c == nil || ctx.Value(activeCallKey{}) != nil {
 		return ctx, func(proto.ToolResult) {}
 	}
@@ -47,14 +51,14 @@ func (c *Component) BeginTool(ctx context.Context, scene toolfold.Scene, name st
 			return // An unknown name can be arbitrary input. Keep it out of the aggregate.
 		}
 		at := time.Now()
-		c.Record(assistantwire.CapabilityTool, name, scene, folded, result.IsError, at.Sub(start), at)
+		c.record(assistantwire.CapabilityTool, name, scene, via, result.IsError, at.Sub(start), at)
 	}
 }
 
 // ObserveMCP wraps the callback inside mcp.call deduplication. Replayed receipts never run the callback.
 func (c *Component) ObserveMCP(scene toolfold.Scene, req mcpdedup.Request, run func(context.Context) proto.ToolResult) func(context.Context) mcpdedup.Outcome {
 	return func(ctx context.Context) mcpdedup.Outcome {
-		ctx, complete := c.BeginTool(ctx, scene, req.Name(), req.Folded())
+		ctx, complete := c.beginTool(ctx, scene, req.Name(), req.Via())
 		result := run(ctx)
 		complete(result)
 		return mcpdedup.ClassifyResult(result)

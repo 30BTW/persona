@@ -1663,6 +1663,11 @@
   background: var(--line-strong);
 }
 
+.sv2-inspect-bar-seg[data-inspect-seg="declaration_overhead"],
+.sv2-inspect-legend-dot[data-inspect-seg="declaration_overhead"] {
+  background: var(--ink-3);
+}
+
 .sv2-inspect-legend {
   display: flex;
   flex-wrap: wrap;

@@ -49,6 +49,59 @@ function proxied(t, tools, { proxy = PROXY, proxyArgs = [] } = {}) {
 }
 
 describe('MCP proxy (#7333)', { timeout: 15_000 }, () => {
+  it('adds native AGY eager pins only to the negotiated catalog', async (t) => {
+    const inputSchema = { type: 'object', properties: {} }
+    const tools = [
+      { name: 'agent_read', description: 'Read an Agent', inputSchema, _meta: { 'anthropic/alwaysLoad': true, fixture: 1 } },
+      { name: 'task_plan', description: 'Plan several tasks', inputSchema },
+      { name: 'persona_tool_call', description: 'Invoke a deferred tool', inputSchema },
+    ]
+    const legacy = await proxied(t, tools).call('tools/list', {})
+    assert.deepEqual(legacy.result.tools, tools)
+    const meta = { 'persona/toolBudgetApplied': true }
+    const negotiated = await proxied(t, { tools, _meta: meta }).call('tools/list', {})
+    assert.deepEqual(negotiated.result, {
+      _meta: meta,
+      tools: tools.map((tool) => ({ ...tool, _meta: { ...tool._meta, 'antigravity/alwaysLoad': true } })),
+    })
+  })
+
+  it('keeps the newer catalog and its call routing when a concurrent older list arrives late', async (t) => {
+    const inputSchema = { type: 'object', properties: {} }
+    const plan = { name: 'task_plan', description: 'Plan several tasks', inputSchema }
+    const envelope = { name: 'persona_call', description: 'Invoke a deferred tool', inputSchema }
+    const { call } = proxied(t, [plan, envelope])
+    const stale = call('tools/list', { hold: true, fixtureList: { tools: [plan] } })
+    const fresh = await call('tools/list', { fixtureList: {
+      _meta: { 'persona/toolBudgetApplied': true }, tools: [plan],
+    } })
+    const args = { name: 'task_plan', arguments: {} }
+    await call('tools/call', { name: 'persona_call', arguments: args }) // release the older list
+    const late = await stale
+    assert.notEqual(late.id, fresh.id)
+    assert.deepEqual(late.result, fresh.result)
+    const routed = await call('tools/call', { name: 'persona_call', arguments: args })
+    assert.deepEqual(JSON.parse(routed.result.content[0].text), { name: 'persona_call', args })
+  })
+
+  it('keeps a fresh empty catalog and its receipt when an older compact reply arrives late', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'persona-mcp-receipt-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const receipt = join(dir, 'receipt')
+    writeFileSync(receipt, '')
+    const plan = { name: 'task_plan', description: 'Plan several tasks', inputSchema: { type: 'object' } }
+    const catalog = { _meta: { 'persona/toolBudgetApplied': true }, tools: [plan] }
+    const { call, proc } = proxied(t, catalog, { proxyArgs: ['--receipt', receipt] })
+
+    await call('tools/list', {})
+    const stale = call('tools/list', { hold: true })
+    const empty = await call('tools/list', { fixtureList: { tools: [] } })
+    await call('tools/call', { name: plan.name, arguments: {} })
+    assert.deepEqual(empty.result, { tools: [] })
+    assert.deepEqual((await stale).result, empty.result)
+    assert.deepEqual(readFileSync(receipt, 'utf8').trim().split('\n'), [String(proc.pid), 'empty_catalog'])
+  })
+
   it('adds persona_call to the server\'s tools', async (t) => {
     const big = { name: 'kb_search', description: 'Search the knowledge base. '.repeat(20), inputSchema: { type: 'object', properties: {} } }
     const { call } = proxied(t, [big, { name: 'agents_list', description: 'List the Agents', inputSchema: { type: 'object', properties: {} } }])
@@ -664,14 +717,12 @@ describe('MCP proxy process cleanup', { timeout: 15_000 }, () => {
         process.exit(0);
       });
       setInterval(() => {}, 1000);
-      process.stdin.on('data', () => process.stdout.write(JSON.stringify({ result: 'response' }) + '\\n'));
       if (mode === 'close-input') {
-        process.stdin.once('close', () => {
-          fs.closeSync(0);
-          process.stdout.write(JSON.stringify({ result: { pid: process.pid } }) + '\\n');
-        });
-        process.stdin.destroy();
-      } else process.stdout.write(JSON.stringify({ result: { pid: process.pid } }) + '\\n');
+        fs.closeSync(0);
+      } else {
+        process.stdin.on('data', () => process.stdout.write(JSON.stringify({ result: 'response' }) + '\\n'));
+      }
+      process.stdout.write(JSON.stringify({ result: { pid: process.pid } }) + '\\n');
     `
     const proc = spawn(process.execPath, [PROXY, process.execPath, '-e', source, events, mode], { stdio: ['pipe', 'pipe', 'pipe'] })
     let childPid

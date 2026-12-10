@@ -32,6 +32,30 @@ type MCPData struct {
 	Lang                 string
 	InheritSpawnDefaults bool
 	CollaborationRoles   bool
+	Sota                 bool
+}
+
+// SOTATool returns the compact main-conversation version of a tool with a distinct SOTA surface.
+func SOTATool(name, lang string) MCPTool {
+	path := map[string]string{
+		"agent_send": "mcp/agents/agent_send", "schedule_followup": "mcp/schedule/schedule_followup",
+		"schedule_routine": "mcp/schedule/schedule_routine", "persona_tools_search": "mcp/fold/persona_tools_search",
+		"ask_user": "mcp/assistant/ask_user", "notify_user": "mcp/assistant/notify_user",
+		"supervision_finish": "mcp/assistant/supervision_finish", "conversations_list": "mcp/assistant/conversations_list",
+		"kb_search": "mcp/kb/kb_search", "kb_get": "mcp/kb/kb_get",
+		"agents_list": "mcp/agents/agents_list", "interaction_answer": "mcp/agents/interaction_answer",
+		"agent_read": "mcp/agents/agent_read", "conversation_send": "mcp/assistant/conversation_send",
+		"task_list": "mcp/task/task_list", "task_get": "mcp/task/task_get", "task_create": "mcp/task/task_create",
+		"list_followups": "mcp/schedule/list_followups",
+	}[name]
+	if path == "" {
+		return Tool(name, lang)
+	}
+	tool, err := renderMCPTool(name, path, MCPData{Lang: lang, Sota: true})
+	if err != nil {
+		panic(err)
+	}
+	return tool
 }
 
 // MCPLanguageGuidance is the shared suffix used by localized tool descriptions.

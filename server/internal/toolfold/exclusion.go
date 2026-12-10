@@ -51,5 +51,5 @@ func BaselineDenied(scene Scene, mode, name string, declared func(string) Sensit
 	if slices.Contains(allowlist, name) {
 		return false
 	}
-	return DefaultExcluded(scene, SensitivityOf(name, declared))
+	return DefaultExcluded(scene, SOTASensitivityOf(name, declared))
 }

@@ -1,11 +1,28 @@
-Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).
+Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).{{if .Sota}}
+
+Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.{{end}}
 
 Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
 
 ```json
 {
   "type": "object",
-  "properties": {
+  "properties": { {{- if .Sota}}
+    "at": { "type": "string", "description": "RFC3339 or a delay such as 30m; can set the first run of an interval" },
+    "every": { "type": "string", "description": "Interval 5m–7d; the first wake is after one interval" },
+    "stall_policy": { "type": "string", "enum": ["ask", "keep_waiting"], "description": "Keep waiting only on an external dependency for at most 72h; requires todo_id" },
+    "new_conversation": { "type": "boolean", "description": "Run the follow-up in its own conversation" },
+    "wake_on": {
+      "type": "object",
+      "description": "One-off: wake on a chat reply or at the fallback time",
+      "required": ["source", "chat"],
+      "properties": {
+        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli"]},
+        "chat": {"type": "string"},
+        "thread": {"type": "string"},
+        "from": {"type": "array", "items": {"type": "string"}, "description": "Senders; required for groups"}
+      }
+    },{{end}}
     "todo_id": {
       "type": "string",
       "description": "supervised to-do"

@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 func TestCapabilityRoutesRelayPersistAndRefreshDiscovery(t *testing.T) {
@@ -22,6 +24,11 @@ func TestCapabilityRoutesRelayPersistAndRefreshDiscovery(t *testing.T) {
 	store := managerDB(t, h)
 	clearAssistantSettings(store)
 	t.Cleanup(func() { clearAssistantSettings(store) })
+	// Earlier Hub fixtures share this test database and may have flushed usage under the default manager.
+	requireNoError(t, store.Transaction(t.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `DELETE FROM capability_usage_daily WHERE manager_id = $1`, assistantwire.AssistantID)
+		return err
+	}))
 	_ = newAssistantNode(t, h)
 	const session = "capabilities-main"
 	requireNoError(t, store.PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server", Main: session}))
@@ -117,7 +124,8 @@ func TestCapabilityRoutesRequireFullCredentials(t *testing.T) {
 		t.Fatalf("watch pairing returned %d", status)
 	}
 	for _, route := range []string{assistantwire.RouteCapabilityInspect, assistantwire.RouteCapabilityUsage, assistantwire.RouteCapabilityPins, assistantwire.RouteSetCapabilityPins,
-		assistantwire.RouteCLICapabilities, assistantwire.RouteCapabilityMCPServers, assistantwire.RouteSetCapabilityMCPServer} {
+		assistantwire.RouteCLICapabilities, assistantwire.RouteCapabilityMCPServers, assistantwire.RouteSetCapabilityMCPServer,
+		assistantwire.RouteToolSurface, assistantwire.RouteSetToolSurface} {
 		method, path, _ := strings.Cut(route, " ")
 		for _, token := range []string{extensionToken, watch["token"].(string)} {
 			if status, _ := call(t, mux, method, path, token, `{"reset_all":true}`); status != http.StatusForbidden {
@@ -212,6 +220,178 @@ func TestCapabilityInspectRelaysToolAndSkillContent(t *testing.T) {
 		"?kind=skill&name=example&file=%2fSKILL.md", "?kind=skill&name=example&file=references%2fdata%00.md",
 		"?kind=skill&name=example&scope=cli&launcher=claude"} {
 		get(query, http.StatusBadRequest)
+	}
+}
+
+func TestCapabilityToolSurfaceRoutesShareModeAndFileOverride(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	store := managerDB(t, h)
+	clearAssistantSettings(store)
+	t.Cleanup(func() { clearAssistantSettings(store) })
+	_ = dialAssistant(t, h, srv.URL, true)
+	mux := h.routes()
+	request := func(method, payload string, want int) map[string]any {
+		t.Helper()
+		status, body := call(t, mux, method, assistantwire.ToolSurfacePath, h.cfg.Token, payload)
+		if status != want {
+			t.Fatalf("%s: got %d, want %d: %v", method, status, want, body)
+		}
+		return body
+	}
+	check := func(body map[string]any, configured, effective, source string) {
+		t.Helper()
+		if body["configured_mode"] != configured || body["effective_mode"] != effective || body["source"] != source {
+			t.Fatalf("unexpected mode projection: %v", body)
+		}
+	}
+	check(request(http.MethodGet, "", http.StatusOK), "legacy", "legacy", "default")
+	request(http.MethodPut, `{"mode":"unknown","expected_mode":"legacy"}`, http.StatusBadRequest)
+	check(request(http.MethodPut, `{"mode":"compact","expected_mode":"legacy"}`, http.StatusOK), "compact", "compact", "settings")
+	request(http.MethodPut, `{"mode":"legacy","expected_mode":"legacy"}`, http.StatusConflict)
+	setManagerJSON(t, h, "assistant.sota_tool_surface", false)
+	body := request(http.MethodGet, "", http.StatusOK)
+	check(body, "compact", "legacy", "manager_file")
+	if body["file_mode"] != "legacy" {
+		t.Fatalf("missing file lock: %v", body)
+	}
+	request(http.MethodPut, `{"mode":"legacy","expected_mode":"compact"}`, http.StatusConflict)
+	setManagerJSON(t, h, "assistant", map[string]any{})
+	check(request(http.MethodGet, "", http.StatusOK), "compact", "compact", "settings")
+	check(request(http.MethodPut, `{"mode":"legacy","expected_mode":"compact"}`, http.StatusOK), "legacy", "legacy", "settings")
+}
+
+func TestCapabilityCompactPinsAndLiveBudgetProjection(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	store := managerDB(t, h)
+	clearAssistantSettings(store)
+	t.Cleanup(func() { clearAssistantSettings(store) })
+	_ = newAssistantNode(t, h)
+	const session, large = "compact-projection", "example_large_tool"
+	requireNoError(t, store.PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server", Main: session}))
+	fakeExtOf(h).on(fakeConnectorTools, func(json.RawMessage) (any, error) {
+		return map[string]any{"tools": []proto.Tool{{Name: large, Description: "Example tool",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"example":{"type":"string","description":"` + strings.Repeat("x", 24_000) + `"}}}`),
+		}}}, nil
+	})
+	a := dialAssistant(t, h, srv.URL, true)
+	mux := h.routes()
+	if status, body := call(t, mux, http.MethodPut, assistantwire.ToolSurfacePath, h.cfg.Token,
+		`{"mode":"compact","expected_mode":"legacy"}`); status != http.StatusOK {
+		t.Fatalf("compact settings: %d %+v", status, body)
+	}
+	usage := func() assistantwire.CapabilityUsage {
+		t.Helper()
+		status, body := call(t, mux, http.MethodGet, assistantwire.CapabilityUsagePath+"?scene=main", h.cfg.Token, "")
+		if status != http.StatusOK {
+			t.Fatalf("usage: %d %v", status, body)
+		}
+		raw, err := json.Marshal(body)
+		requireNoError(t, err)
+		var report assistantwire.CapabilityUsage
+		requireNoError(t, json.Unmarshal(raw, &report))
+		return report
+	}
+	if projected := usage().BudgetProjection; projected == nil || projected.Source != assistantwire.CapabilityBudgetReference || len(projected.Profiles) != 2 {
+		t.Fatalf("missing two offline reference profiles: %+v", projected)
+	}
+	pins := `{"updates":[{"kind":"tool","name":"task_dispatch","scene":"main","mode":"folded"},` +
+		`{"kind":"tool","name":"task_plan","scene":"main","mode":"pinned"},` +
+		`{"kind":"tool","name":"example_large_tool","scene":"main","mode":"pinned"},` +
+		`{"kind":"tool","name":"ask_user","scene":"main","mode":"folded"}]}`
+	if status, body := call(t, mux, http.MethodPut, assistantwire.CapabilityPinningPath, h.cfg.Token, pins); status != http.StatusOK {
+		t.Fatalf("compact pins: %d %+v", status, body)
+	}
+	query := assistantwire.MCPToolsQuery{
+		SessionID: session, Assistant: true, WithSOTASurface: true,
+		SOTAClient: &assistantwire.SOTAClientBudget{Client: assistantwire.CapabilityBudgetAntigravity, BudgetBytes: 26_000},
+	}
+	list := func() assistantwire.MCPToolsReply {
+		t.Helper()
+		params, err := json.Marshal(query)
+		requireNoError(t, err)
+		result, handled, err := a.svc.NodeRequest(t.Context(), "server", assistantwire.NodeMCPTools, params)
+		if !handled || err != nil {
+			t.Fatalf("mcp.tools: %v %v", handled, err)
+		}
+		raw, err := json.Marshal(result)
+		requireNoError(t, err)
+		var discovery assistantwire.MCPToolsReply
+		requireNoError(t, json.Unmarshal(raw, &discovery))
+		return discovery
+	}
+	discovery := list()
+	if !discovery.SOTASurface {
+		t.Fatalf("mcp.tools omitted compact pin hints: %+v", discovery.SOTALoading)
+	}
+	requested := map[string]assistantwire.CapabilityPinMode{
+		"task_dispatch": assistantwire.CapabilityFolded, "task_plan": assistantwire.CapabilityPinned,
+		large: assistantwire.CapabilityPinned, "ask_user": assistantwire.CapabilityFolded,
+	}
+	for _, hint := range discovery.SOTALoading {
+		if hint.Requested != requested[hint.Name] || hint.Requested == "" && !hint.Locked {
+			t.Errorf("unexpected loading hint %+v", hint)
+		}
+		delete(requested, hint.Name)
+	}
+	if len(requested) != 0 {
+		t.Fatalf("mcp.tools omitted requested loading hints: %v", requested)
+	}
+	report := usage()
+	profile := report.BudgetProjection
+	if profile == nil || profile.Source != assistantwire.CapabilityBudgetSession || len(profile.Profiles) != 1 ||
+		profile.Profiles[0].StartupBudgetBytes != 20_000 || profile.Profiles[0].DiscoveryBudgetBytes != 26_000 ||
+		report.EagerContextBytes > 20_000 {
+		t.Fatalf("incorrect live startup/discovery budget: %+v", profile)
+	}
+	for _, want := range []struct {
+		name   string
+		mode   assistantwire.CapabilityLoadingState
+		reason assistantwire.CapabilityLoadingReason
+	}{
+		{"task_plan", assistantwire.CapabilityStateEager, assistantwire.CapabilityLoadingPinned},
+		{"task_dispatch", assistantwire.CapabilityStateFolded, assistantwire.CapabilityLoadingFolded},
+		{"ask_user", assistantwire.CapabilityStateEager, assistantwire.CapabilityLoadingRequired},
+		{large, assistantwire.CapabilityStateFolded, assistantwire.CapabilityLoadingBudget},
+		{"agent_send_advanced", assistantwire.CapabilityStateFolded, assistantwire.CapabilityLoadingDefault},
+	} {
+		if !slices.ContainsFunc(report.Items, func(row assistantwire.CapabilityUsageEntry) bool {
+			return row.Name == want.name && row.EffectiveState == want.mode && row.LoadingReason == want.reason && row.SchemaBytes > 256
+		}) {
+			t.Errorf("missing weighted state %s %s for %s", want.mode, want.reason, want.name)
+		}
+	}
+	query.SOTAClient.Advertised = &assistantwire.SOTAClientAdvertisement{
+		Session: session, Revision: discovery.Revision, UsedBytes: 24_205, PromotedCount: 1,
+	}
+	if current := list(); current.Revision != discovery.Revision || current.Revision == "" {
+		t.Fatalf("unchanged catalog did not retain its revision: %q → %q", discovery.Revision, current.Revision)
+	}
+	if ad := usage().BudgetProjection.Profiles[0].LastAdvertised; ad == nil || ad.UsedBytes != 24_205 || ad.RemainingBytes != 1_795 || ad.PromotedCount != 1 {
+		t.Fatalf("confirmed advertised usage was not reported: %+v", ad)
+	}
+	if status, body := call(t, mux, http.MethodPut, assistantwire.ToolSurfacePath, h.cfg.Token,
+		`{"mode":"legacy","expected_mode":"compact"}`); status != http.StatusOK || usage().BudgetProjection != nil {
+		t.Fatalf("legacy rollback retained the compact projection: %d %+v", status, body)
+	}
+	if status, body := call(t, mux, http.MethodPut, assistantwire.ToolSurfacePath, h.cfg.Token,
+		`{"mode":"compact","expected_mode":"legacy"}`); status != http.StatusOK {
+		t.Fatalf("resume compact mode: %d %+v", status, body)
+	}
+	if resumed := usage().BudgetProjection; resumed == nil || resumed.Source != assistantwire.CapabilityBudgetSession ||
+		len(resumed.Profiles) != 1 || resumed.Profiles[0].LastAdvertised != nil {
+		t.Fatalf("changing modes reused a confirmed advertisement before relisting: %+v", resumed)
+	}
+	if status, body := call(t, mux, http.MethodPut, assistantwire.ToolVisibilityRoute, h.cfg.Token,
+		`{"tool_visibility":{"roles":{"main":{"denylist":["task_plan"]}}}}`); status != http.StatusOK {
+		t.Fatalf("update parent visibility: %d %+v", status, body)
+	}
+	if current := list(); current.Revision == discovery.Revision || slices.ContainsFunc(current.Tools, func(tool proto.Tool) bool {
+		return tool.Name == toolfold.DispatchTool || tool.Name == "task_plan"
+	}) {
+		t.Fatal("parent visibility let the old revision or dispatch alias survive")
+	}
+	if ad := usage().BudgetProjection.Profiles[0].LastAdvertised; ad != nil {
+		t.Fatalf("an old advertisement survived the catalog revision: %+v", ad)
 	}
 }
 

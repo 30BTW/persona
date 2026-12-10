@@ -1,4 +1,4 @@
-Ask multiple-choice questions. Use decision_scope=internal for execution choices or advice. The designated supervisor answers for Assistant. Unanswered internal asks grant no authority. Owner decisions need why_owner or owner_action. With owner_action=personal_unlock, the owner acts in their app. Never ask for passwords or private keys. Owners may type answers. Default wait=true holds, new input withdraws, and queued input can release the turn after two minutes. With wait=false, end without guessing. One receipt reports answer, cancellation, or expiry even after restart. Wait up to two hours or until deadline. Never default outward, spending, personal, or irreversible actions.{{template "shared/mcp_language" .}}
+{{if .Sota}}Ask multiple-choice questions. Use internal scope for execution choices; owner calls need why_owner or owner_action. Never ask for secrets or infer consent. Await a receipt; with wait=false, end the turn. Never default outward, spending, personal or irreversible actions.{{else}}Ask multiple-choice questions. Use decision_scope=internal for execution choices or advice. The designated supervisor answers for Assistant. Unanswered internal asks grant no authority. Owner decisions need why_owner or owner_action. With owner_action=personal_unlock, the owner acts in their app. Never ask for passwords or private keys. Owners may type answers. Default wait=true holds, new input withdraws, and queued input can release the turn after two minutes. With wait=false, end without guessing. One receipt reports answer, cancellation, or expiry even after restart. Wait up to two hours or until deadline. Never default outward, spending, personal, or irreversible actions.{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {
@@ -8,33 +8,33 @@ Ask multiple-choice questions. Use decision_scope=internal for execution choices
     "decision_scope": {
       "type": "string",
       "enum": ["internal", "owner"],
-      "description": "Supply decision rights for each call."
+      "description": "{{if .Sota}}Who should decide.{{else}}Supply decision rights for each call.{{end}}"
     },
     "why_owner": {
       "type": "string",
       "enum": ["priority", "acceptance", "only_owner_knows", "visible_to_others", "irreversible"],
-      "description": "Owner-only reason. Omit for internal questions."
+      "description": "{{if .Sota}}For owner questions only.{{else}}Owner-only reason. Omit for internal questions.{{end}}"
     },
     "owner_action": {
       "type": "string",
       "enum": ["personal_unlock", "login", "second_factor", "experience_check", "spending"],
-      "description": "Owner-only action. Omit for internal questions. No credentials."
+      "description": "{{if .Sota}}Owner only. No credentials.{{else}}Owner-only action. Omit for internal questions. No credentials.{{end}}"
     },
     "wait": {
       "type": "boolean",
-      "description": "False returns now and sends the receipt here."
+      "description": "{{if .Sota}}False delivers a receipt later.{{else}}False returns now and sends the receipt here.{{end}}"
     },
     "deadline": {
       "type": "string",
-      "description": "Duration or RFC 3339, 1 minute to 30 days ahead. Requires reversible and recommend per question."
+      "description": "{{if .Sota}}Delay or RFC3339 (1m–30d). Needs reversible and a recommendation.{{else}}Duration or RFC 3339, 1 minute to 30 days ahead. Requires reversible and recommend per question.{{end}}"
     },
     "reversible": {
       "type": "boolean",
-      "description": "Must be true to take the default. False for deletion, external sends, spending, or production changes."
+      "description": "{{if .Sota}}Required for defaults. False for external sends, deletion, spending or production changes.{{else}}Must be true to take the default. False for deletion, external sends, spending, or production changes.{{end}}"
     },
     "context_view": {
       "type": "object",
-      "description": "Read-only UI v14 View (32 KiB max) for tables, metrics, charts, diagrams or formulas. Require plain-text fallback and a self-contained question. No html, pages, inputs, model or actions.",
+      "description": "{{if .Sota}}Read-only View (32 KiB max) with plain-text fallback. No HTML, input or actions.{{else}}Read-only UI v14 View (32 KiB max) for tables, metrics, charts, diagrams or formulas. Require plain-text fallback and a self-contained question. No html, pages, inputs, model or actions.{{end}}",
       "required": ["fallback"],
       "properties": {"fallback": {"type": "string", "minLength": 1, "maxLength": 2000}}
     },
@@ -68,7 +68,7 @@ Ask multiple-choice questions. Use decision_scope=internal for execution choices
           },
           "recommend": {
             "type": "string",
-            "description": "Recommended option label. Required with deadline."
+            "description": "{{if .Sota}}Option label required with deadline.{{else}}Recommended option label. Required with deadline.{{end}}"
           },
           "options": {
             "type": "array",

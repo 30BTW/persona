@@ -12,11 +12,13 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 // ---- the nodes' events and requests ----
@@ -491,12 +493,16 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return out, true, nil
 		}
 		out := s.sessionMCPToolsSince(ctx, machine, session, p.Assistant, p.Guest, p.Revision)
+		visibility, _ := out["tool_visibility"].(assistantwire.ToolVisibilityDecision)
 		out["op_id_dedup"] = true
 		if !p.WithVisibility {
 			delete(out, "tool_visibility")
 		}
-		// Legacy path defers only an assistant non-guest; with tool_folding on toolfold decides per Scene (Agents too).
-		if tools, ok := out["tools"].([]proto.Tool); ok && p.ToolSet != assistantwire.ToolSetDesktop {
+		if p.WithSOTASurface && p.ToolSet != assistantwire.ToolSetDesktop && p.Assistant && !p.Guest && s.sotaToolSurfaceOn(ctx) && !s.isGuest(ctx, machine, session) &&
+			s.toolFoldingScene(ctx, machine, session, true, false, nil) == toolfold.SceneMain {
+			s.fleet.telemetry.ApplyMainSurface(ctx, out, visibility, session, s.toolLanguage(ctx), p.SOTAClient, s.capabilitySensitivity())
+		} else if tools, ok := out["tools"].([]proto.Tool); ok && p.ToolSet != assistantwire.ToolSetDesktop {
+			// Legacy path defers only an assistant non-guest; with tool_folding on toolfold decides per Scene (Agents too).
 			guest := p.Guest || s.isGuest(ctx, machine, session)
 			deferring := p.Assistant && !guest
 			if s.ToolFoldingOn(ctx) {
@@ -541,6 +547,9 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		scene, err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name(), p.Assistant())
 		if err != nil {
 			return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true), true, nil
+		}
+		if p.CompactScheduleOnce() && p.Name() == "schedule_followup" && scene == toolfold.SceneMain && !p.Guest() {
+			ctx = schedule.WithSOTAOnce(ctx)
 		}
 		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())
 		defer s.endMCPWait(ctx)

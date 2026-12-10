@@ -83,7 +83,7 @@ func TestReadCommandGatePolicyAndStatCache(t *testing.T) {
 	if err := os.WriteFile(cfgFile, []byte(`{"assistant":{"command_gate":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var cache policyCache
+	var cache policyCache[proto.CommandGatePolicy]
 	var logs []string
 	logf := func(format string, args ...any) { logs = append(logs, format) }
 	if p, dirty := cache.read(cfgFile, false, readTestPolicy, logf); p.AllowLocalDownloadPaths || dirty {
@@ -166,7 +166,7 @@ func TestReadCommandGateCustomRulesFailClosedAndReload(t *testing.T) {
 	}
 	_ = os.Chtimes(cfgFile, t0, t0)
 
-	var cache policyCache
+	var cache policyCache[proto.CommandGatePolicy]
 	var logs []string
 	logf := func(format string, args ...any) { logs = append(logs, format) }
 

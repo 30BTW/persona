@@ -7,15 +7,17 @@ description: Use for complex delegation, reviews, repository bindings or issue/P
 
 ## Quick dispatch
 
-For a routine single task, call exposed `task_plan` from its schema. Each item in `tasks` needs `title`, `prompt`, `role`,
-`readonly`, `user_requested`, and `why`. Add `goal` for read-only work or `done_when` for writable work.
+For a routine single task, call `task_dispatch` if available. Otherwise use `task_plan` with one item and include
+`role` and `why`. Supply `title`, `prompt`, `readonly`, and `user_requested` in either tool. Add `goal` for read-only
+work or `done_when` for writable work.
 
 Read-only work defaults to no workspace. Writable repo work defaults to an isolated branch when the checkout is busy.
 Use `workspace: "new"` to request isolation.
 
 ## References
 
-Call exposed tools directly. For deferred tools, pass the tool's `name` and its `arguments` object to `persona_call` where available. Otherwise use the runtime's tool search by name. Signatures mark optional fields with `?`.
+Call exposed tools directly. Use tool search by name to find deferred tools. If a tool remains folded, pass its
+`name` and `arguments` to `persona_tool_call` or `persona_call`, whichever is available. Signatures mark optional fields with `?`.
 
 - [Advanced task plans](references/task-plan.md) for splitting, continuing, linking or placing work.
 - [Delegating within a space](references/delegate.md) for Agents that report only to that space.

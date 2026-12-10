@@ -68,17 +68,18 @@ type AssistantClaudeMD struct {
 	NonClaude          bool
 	CollaborationRoles bool
 
-	WorkGuide    bool
-	ModelLed     bool
-	Autonomous   bool
-	Owner        string // "" is "user"
-	Assistant    string // what the owner calls the assistant (Hello.AssistantName); "" is Persona
-	Machines     []AssistantMachine
-	Notes        string // Settings › Assistant › About me, trimmed
-	ExtraDirs    []string
-	StateDir     string
-	KnowledgeDir string
-	OnHub        bool
+	WorkGuide       bool
+	SOTAToolSurface bool
+	ModelLed        bool
+	Autonomous      bool
+	Owner           string // "" is "user"
+	Assistant       string // what the owner calls the assistant (Hello.AssistantName); "" is Persona
+	Machines        []AssistantMachine
+	Notes           string // Settings › Assistant › About me, trimmed
+	ExtraDirs       []string
+	StateDir        string
+	KnowledgeDir    string
+	OnHub           bool
 	// LarkCLI: hub.json configures lark-cli (docs/plans/plan-lark-cli.md), on the assistant's PATH.
 	LarkCLI bool
 	// Language is the language the user reads, by its own name ("English", or Japanese written in Japanese); "" is Chinese, as before i18n.

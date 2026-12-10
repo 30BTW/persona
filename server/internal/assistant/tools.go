@@ -120,8 +120,12 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	if err != nil {
 		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 	}
-	ctx, record := s.fleet.telemetry.BeginTool(ctx, scene, call.Name, false)
+	ctx, record := s.fleet.telemetry.BeginTool(ctx, scene, call.Name)
 	defer func() { record(ret) }()
+	call.Name, call.Arguments, err = toolfold.AdaptSOTACall(call.Name, call.Arguments)
+	if err != nil {
+		return proto.TextResult(err.Error(), true)
+	}
 	if err := s.guardRefusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
@@ -484,6 +488,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		if name == "schedule_routine" {
+			if s.sotaToolSurfaceOn(ctx) && s.toolFoldingScene(ctx, machine, self, true, s.isGuest(ctx, machine, self), nil) == toolfold.SceneMain {
+				return s.schedule().ToolSOTARoutine(ctx, machine, self, args, s.toolVisibilityDecision(ctx, machine, self, false).Allows("schedule_followup"))
+			}
 			return s.schedule().ToolScheduleRoutine(ctx, machine, self, args)
 		}
 		return s.schedule().ToolScheduleFollowup(ctx, machine, self, args)

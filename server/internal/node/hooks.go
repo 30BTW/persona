@@ -321,6 +321,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			mcpSID = n.guestMCPSessionID(session)
 		}
 		params := mcpToolsParams(req.Input, mcpSID, assistant, guest)
+		params.WithSOTASurface = req.WithSOTASurface
+		params.SOTAClient = req.SOTAClient
 		params.CallerCwd = callerCwd
 		// A supervision round's process asks for its narrower set (assistant_round.go); a manager that does not know
 		// it gives the whole list.
@@ -487,7 +489,10 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		}
 		params := map[string]any{"name": req.Name, "args": req.Args, "session_id": mcpSID,
 			"assistant": assistant, "guest": guest, "op_id": mcpOpID(req.OpID)}
-		if req.Via == assistantwire.MCPCallViaFold {
+		if req.CompactScheduleOnce && req.Name == "schedule_followup" && assistant && !guest {
+			params["compact_schedule_once"] = true
+		}
+		if req.Via.Valid() {
 			params["via"] = req.Via
 		}
 		if req.Name == assistantwire.ExpandEventTool {

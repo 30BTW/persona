@@ -105,7 +105,7 @@ func dialAssistantWithModulesOff(t *testing.T, h *Hub, url string, schedule bool
 		}
 		s, _ := h.store.(assistant.Store)
 		return s
-	}, KB: testKBOf(h), AgentDirs: testAgentDirsOf(h), ModulesOff: modulesOff}) // the knowledge base and hidden folders a test gave it
+	}, KB: testKBOf(h), AgentDirs: testAgentDirsOf(h), ModulesOff: modulesOff, RepositoryConfig: o.ConfigFile})
 	if d, ok := testAgentDirs.Load(h); ok {
 		d := d.(*hubAgentDirs)
 		d.mu.Lock()

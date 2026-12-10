@@ -20,6 +20,11 @@
   "pinning_title": "Always-loaded tools and skills",
   "pinning_unchanged": "The loading choices are already set this way.",
   "sensitive_tool": "{name} is a high-sensitivity tool and cannot be kept loaded.",
+  "tool_surface_changed": "Tool mode changed since this request was prepared. Refresh and try again.",
+  "tool_surface_confirm": "Turn compact tool mode {mode} for the main conversation.",
+  "tool_surface_file": "Compact tool mode is set in manager.json. Change or remove the file override to use this setting.",
+  "tool_surface_invalid": "Choose compact or legacy tool mode.",
+  "tool_surface_title": "Compact tool mode",
   "unavailable": "Capability settings or usage are temporarily unavailable. Try again.",
   "unknown_tool": "{name} is unavailable. Enable the tool before keeping it loaded."
 }

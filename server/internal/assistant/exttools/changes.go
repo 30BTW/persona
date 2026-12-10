@@ -3,6 +3,7 @@ package exttools
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"sync"
 )
 
@@ -28,6 +29,13 @@ func (c *Changes) Snapshot() (string, <-chan struct{}) {
 		c.cursor, c.changed = randomHex(16), make(chan struct{})
 	}
 	return c.cursor, c.changed
+}
+
+// MatchesRevision checks a discovery revision that may append a scenario-
+// specific suffix to the base cursor.
+func (c *Changes) MatchesRevision(revision string) bool {
+	base, _ := c.Snapshot()
+	return revision == base || strings.HasPrefix(revision, base+":")
 }
 
 // Notify closes the current watch channel and rotates to a fresh cursor, waking

@@ -130,6 +130,8 @@ function breakdownLabel(key: ToolByteBreakdownSegment["key"]): string {
       return t("settings-v2.cap_inspect_seg_schema_description");
     case "schema_structure":
       return t("settings-v2.cap_inspect_seg_schema_structure");
+    case "declaration_overhead":
+      return t("settings-v2.cap_inspect_seg_overhead");
   }
 }
 
@@ -353,12 +355,17 @@ function ToolInspectionView({
     [data.properties],
   );
 
-  const stateBadgeText =
-    data.pin_override === "default"
+  const stateBadgeText = data.loading_reason
+    ? stateShortLabel(data.effective_state)
+    : data.pin_override === "default"
       ? defaultStateLabel(data.default_state)
       : data.pin_override === "pinned"
         ? t("settings-v2.cap_manual_pinned")
         : t("settings-v2.cap_manual_folded");
+  const overhead = data.breakdown.declaration_overhead_bytes;
+  const totalSize = overhead
+    ? t("settings-v2.cap_weighted_tool_size", { bytes: data.breakdown.total_bytes })
+    : bytes(data.breakdown.total_bytes);
 
   return (
     <div className="sv2-inspect-stack" data-inspect-tool={data.name}>
@@ -383,22 +390,34 @@ function ToolInspectionView({
           </Pill>
         )}
         <Pill className="ml-auto tabular-nums" data-inspect-total-bytes="">
-          {t("settings-v2.cap_inspect_total_size", { size: bytes(data.breakdown.total_bytes) })}
+          {t("settings-v2.cap_inspect_total_size", { size: totalSize })}
         </Pill>
       </div>
+
+      {data.loading_reason && (
+        <section className="sv2-inspect-card" data-inspect-loading-policy="">
+          <dl className="sv2-skill-meta">
+            <dt>{t("settings-v2.cap_detail_requested")}</dt>
+            <dd>{t(`settings-v2.cap_requested_${data.pin_override}`)}</dd>
+            <dt>{t("settings-v2.cap_detail_loading_reason")}</dt>
+            <dd>{t(`settings-v2.cap_reason_${data.loading_reason}`)}</dd>
+          </dl>
+        </section>
+      )}
 
       {/* Byte breakdown composition bar */}
       <section className="sv2-inspect-card" data-inspect-breakdown="">
         <div className="sv2-inspect-section-head">
           <h3 className="sv2-inspect-section-title">{t("settings-v2.cap_inspect_breakdown_title")}</h3>
-          <span className="sv2-inspect-section-meta tabular-nums">{bytes(data.breakdown.total_bytes)}</span>
+          <span className="sv2-inspect-section-meta tabular-nums">{totalSize}</span>
         </div>
 
         <div
           className="sv2-inspect-bar"
           role="img"
-          aria-label={t("settings-v2.cap_inspect_breakdown_aria", {
-            total: bytes(data.breakdown.total_bytes),
+          aria-label={t(overhead ? "settings-v2.cap_inspect_weighted_breakdown_aria" : "settings-v2.cap_inspect_breakdown_aria", {
+            total: totalSize,
+            overhead: bytes(overhead),
             desc: bytes(data.breakdown.description_bytes),
             schemaDesc: bytes(data.breakdown.schema_description_bytes),
             schemaStruct: bytes(data.breakdown.schema_structure_bytes),

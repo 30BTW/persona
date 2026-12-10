@@ -1,4 +1,29 @@
-Wake later with `prompt` (`new_conversation: true` opens own chat). Wakes reset hops <=1/10m. `at`: RFC3339 or 30m/2h/1d. Repeat: `every` (5m-7d, once, never chain) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: never bare clock time.
+{{if .Sota}}Schedule one wake; matching replies wake early. Discover schedule_routine for repetition or overrides.
+
+```json
+{
+  "type": "object",
+  "required": ["at", "prompt"],
+  "properties": {
+    "at": {"type": "string", "description": "RFC3339 or 30m/2h/1d."},
+    "prompt": {"type": "string"},
+    "title": {"type": "string"},
+    "wake_on": {
+      "type": "object",
+      "required": ["source", "chat"],
+      "properties": {
+        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli"]},
+        "chat": {"type": "string"},
+        "thread": {"type": "string"},
+        "from": {"type": "array", "items": {"type": "string"}, "description": "Senders; required for groups."}
+      }
+    },
+    "push": {"type": "string", "enum": ["every", "asked"], "description": "Defaults to every."},
+    "user_requested": {"type": "boolean", "description": "User asked this turn (verified)."}
+  },
+  "additionalProperties": false
+}
+```{{else}}Wake later with `prompt` (`new_conversation: true` opens own chat). Wakes reset hops <=1/10m. `at`: RFC3339 or 30m/2h/1d. Repeat: `every` (5m-7d, once, never chain) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: never bare clock time.
 
 Inherits Main launcher/model/effort (overrides need own chat); keeps permission mode. `fresh_each_run: true` uses new chat per run with state note.
 
@@ -103,4 +128,4 @@ Recurring supervised work takes `todo_id` (omit keeps, "" clears; one-shots refu
     }
   }
 }
-```
+```{{end}}

@@ -34,6 +34,9 @@ type request struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
+
+	compactSurface bool // shape of the last tools/list reply sent to this caller
+	promoted       []string
 }
 
 type response struct {
@@ -73,14 +76,34 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 		cancel context.CancelFunc
 	}
 	var (
-		mu        sync.Mutex // enc, inflight, werr, watching
-		inflight  = map[string][]*inflightCall{}
-		wg        sync.WaitGroup
-		werr      error
-		watching  bool
-		opIDDedup atomic.Bool
-		onCleanup = afterInflightCleanup
+		mu         sync.Mutex // wire, in-flight requests, and advertised tools
+		inflight   = map[string][]*inflightCall{}
+		wg         sync.WaitGroup
+		werr       error
+		watching   bool
+		advertised toolSnapshot
+		updates    listAdvertisement
+		opIDDedup  atomic.Bool
+		onCleanup  = afterInflightCleanup
 	)
+	directory := &sotaConnection{}
+	ctx = context.WithValue(ctx, sotaConnectionKey{}, directory)
+	write := func(msg any) bool {
+		if err := enc.Encode(msg); err != nil {
+			if werr == nil {
+				werr = err
+			}
+			return false
+		}
+		return true
+	}
+	updateTools := func() {
+		current := directory.current()
+		opIDDedup.Store(current.OpIDDedup)
+		if werr == nil && ctx.Err() == nil && updates.changed(current) {
+			write(notification{JSONRPC: "2.0", Method: "notifications/tools/list_changed", Params: map[string]any{}})
+		}
+	}
 	writeNotificationFor := func(nctx context.Context) func(notification) {
 		return func(n notification) {
 			mu.Lock()
@@ -88,9 +111,7 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 			if nctx.Err() != nil {
 				return
 			}
-			if err := enc.Encode(n); err != nil && werr == nil {
-				werr = err
-			}
+			write(n)
 		}
 	}
 	for sc.Scan() {
@@ -99,9 +120,7 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 			(len(req.ID) > 0 && !validRequestID(req.ID)) {
 			if id, rerr := rejectLine(sc.Bytes()); rerr != nil {
 				mu.Lock()
-				if err := enc.Encode(response{JSONRPC: "2.0", ID: id, Error: rerr}); err != nil && werr == nil {
-					werr = err
-				}
+				write(response{JSONRPC: "2.0", ID: id, Error: rerr})
 				mu.Unlock()
 			}
 			continue
@@ -128,6 +147,10 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 		key := idKey(req.ID)
 		call := &inflightCall{cancel: cancel}
 		mu.Lock()
+		req.compactSurface = advertised.SOTA != nil
+		if len(advertised.Promoted) > 0 {
+			req.promoted = directory.advertisedPromotions(advertised)
+		}
 		inflight[key] = append(inflight[key], call)
 		mu.Unlock()
 		wg.Add(1)
@@ -142,8 +165,9 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 			rctx = withOpIDDedup(rctx, &opIDDedup)
 			rctx = context.WithValue(rctx, toolsListedKey{}, func(snapshot toolSnapshot) {
 				listed = &snapshot
-				opIDDedup.Store(snapshot.OpIDDedup)
 			})
+			var promotion *sotaPromotion
+			rctx = context.WithValue(rctx, sotaPromotionKey{}, func(staged sotaPromotion) { promotion = &staged })
 			res, rerr := handle(rctx, version, req)
 			stopProgress() // no progress line after the answer
 			if onCleanup != nil {
@@ -170,8 +194,23 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 			if cancelled { // the client gave up on it: no answer (MCP: a cancelled request is not responded to)
 				return
 			}
-			if err := enc.Encode(response{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rerr}); err != nil && werr == nil {
-				werr = err
+			reply := func(result any) bool { return write(response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr}) }
+			switch {
+			case promotion != nil:
+				if directory.finishPromotion(*promotion, reply) {
+					updateTools()
+				}
+			case listed != nil:
+				latest := directory.current()
+				listed = &latest
+				opIDDedup.Store(latest.OpIDDedup)
+				if reply(latest.listResult()) {
+					advertised = latest
+					updates.sent(latest)
+					directory.rememberAdvertisement(latest)
+				}
+			default:
+				reply(res)
 			}
 			// Start only after the first successful list was sent. Older nodes/managers
 			// return no revision and retain their original one-shot behavior.
@@ -180,8 +219,10 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 				wg.Add(1)
 				go func(snapshot toolSnapshot) {
 					defer wg.Done()
-					watchTools(ctx, snapshot, writeNotificationFor(ctx), func(next toolSnapshot) {
-						opIDDedup.Store(next.OpIDDedup)
+					watchTools(ctx, snapshot, func(_ toolSnapshot) {
+						mu.Lock()
+						defer mu.Unlock()
+						updateTools()
 					})
 				}(*listed)
 			}
@@ -357,11 +398,19 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
-			ClientInfo      struct {
+			Capabilities    struct {
+				Experimental map[string]json.RawMessage `json:"experimental"`
+			} `json:"capabilities"`
+			ClientInfo struct {
 				Name string `json:"name"`
 			} `json:"clientInfo"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		if state := sotaState(ctx); state != nil {
+			var budget int
+			_ = json.Unmarshal(p.Capabilities.Experimental[sotaBudgetKey], &budget)
+			state.initializeBudget(p.ClientInfo.Name, budget)
+		}
 		if p.ProtocolVersion == "" {
 			p.ProtocolVersion = "2025-06-18"
 		}
@@ -396,7 +445,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		if listed, ok := ctx.Value(toolsListedKey{}).(func(toolSnapshot)); ok {
 			listed(snapshot)
 		}
-		return map[string]any{"tools": snapshot.Tools}, nil
+		return snapshot.listResult(), nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -417,13 +466,14 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			return nil, rerr
 		}
 		p.Name = compat.MCPToolIdentity(p.Name)
-		var via string
+		var via assistantwire.MCPCallVia
 		var foldSchema []byte
+		compactSurface := req.compactSurface
 		if route := routeFoldCall(ctx, p.Name, p.Arguments); route.matched {
 			if route.rpcErr != nil {
 				return nil, route.rpcErr
 			}
-			if route.answer != nil {
+			if route.answer != nil || route.deferredAnswer {
 				return route.answer, nil
 			}
 			// Validated persona_tool_call / persona_call dispatch: unpack to the original tool name and continue
@@ -433,9 +483,17 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			p.Arguments = route.args
 			via = route.via
 			foldSchema = route.schema
+			compactSurface = route.compactSurface
 		} else if p.Name == workSearchName && isAssistant() && !isGuest() && toolSet() == "" {
 			if result := searchWorkTools(ctx, p.Arguments); result != nil {
 				return result, nil
+			}
+		} else if slices.Contains(req.promoted, p.Name) {
+			via = assistantwire.MCPCallViaDiscovered
+		}
+		if compactSurface {
+			if err := toolfold.ValidateCompactCall(p.Name, p.Arguments); err != nil {
+				return toolResult(proto.TextResult(err.Error(), true)), nil
 			}
 		}
 		if p.Name == fileTransferTool { // a path on this computer relative to the agent's directory (file_transfer.go)
@@ -459,8 +517,11 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		call := map[string]any{"kind": "mcp.call", "away_ok": true, "name": p.Name, "args": p.Arguments,
 			"session_id": sessionID(), "assistant": isAssistant(), "guest": isGuest(), "pane": nodeclient.HookPane(os.Getenv),
 			"op_id": newOpID()}
+		if compactSurface && p.Name == "schedule_followup" {
+			call["compact_schedule_once"] = true
+		}
 		if via != "" {
-			call["via"] = via
+			call["via"] = string(via)
 		}
 		if thread := os.Getenv("CODEX_THREAD_ID"); thread != "" {
 			call["codex_thread_id"] = thread
@@ -610,6 +671,9 @@ func listTools(ctx context.Context) (toolSnapshot, error) {
 		if err == nil {
 			return tools, nil
 		}
+		if errors.Is(err, errSupersededCatalog) && ctx.Err() == nil {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return toolSnapshot{}, err
@@ -619,8 +683,27 @@ func listTools(ctx context.Context) (toolSnapshot, error) {
 }
 
 func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, error) {
+	directory := sotaState(ctx)
+	if directory == nil {
+		return fetchToolDirectory(ctx, previous)
+	}
+	generation, previous := directory.beginDiscovery(previous)
+	next, err := fetchToolDirectory(ctx, previous)
+	if err != nil {
+		return toolSnapshot{}, err
+	}
+	return directory.accept(generation, next)
+}
+
+func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapshot, error) {
 	req := map[string]any{"kind": "mcp.tools", "away_ok": true, "assistant": isAssistant(), "session_id": sessionID(), "guest": isGuest(),
 		"pane": nodeclient.HookPane(os.Getenv), "input": map[string]string{"revision": previous.Revision, "session": previous.Session}}
+	if !foldAliasMode() && isAssistant() {
+		req["with_sota_surface"] = true
+		if budget := sotaState(ctx).clientBudget(); budget != nil {
+			req["sota_client"] = budget
+		}
+	}
 	if thread := os.Getenv("CODEX_THREAD_ID"); thread != "" {
 		req["codex_thread_id"] = thread
 	}
@@ -657,6 +740,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 	// in the local fold snapshot (regardless of the manager's folding flag) so
 	// search and persona_tool_call dispatch by the original name still work.
 	aliasMode := foldAliasMode()
+	compact := res.Folding && res.SOTASurface && !aliasMode
 	var languageSuffix string
 	if state, ok := ctx.Value(mcpLanguageKey{}).(*atomic.Pointer[string]); ok {
 		if lang := state.Load(); lang != nil && *lang == res.ToolLanguage {
@@ -674,15 +758,19 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			work[t.Name] = true
 		}
 		schema, description := t.InputSchema, t.Description
-		description = strings.TrimSuffix(description, languageSuffix)
-		if len(schema) == 0 {
-			schema = json.RawMessage(`{"type":"object","properties":{}}`)
-		}
-		// Gemini (Agy) refuses every request of a session if one tool's schema has an empty string in an enum, so
-		// what it rejects leaves the schema here, whoever declared the tool (internal/toolschema).
-		schema = toolschema.Portable(schema)
-		if t.Name == clipboardSetTool && !isGuest() { // its file argument is read here (clipboard_file.go)
-			schema, description = withClipboardFile(schema, description)
+		if compact {
+			definition := toolschema.SOTADefinition(t, res.ToolLanguage)
+			schema, description = definition.InputSchema, definition.Description
+		} else {
+			description = strings.TrimSuffix(description, languageSuffix)
+			if len(schema) == 0 {
+				schema = json.RawMessage(`{"type":"object","properties":{}}`)
+			}
+			// Gemini rejects nonstring or empty enum values.
+			schema = toolschema.Portable(schema)
+			if t.Name == clipboardSetTool && !isGuest() {
+				schema, description = withClipboardFile(schema, description)
+			}
 		}
 		switch {
 		case aliasMode:
@@ -703,14 +791,14 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			if foldMetaNames[t.Name] {
 				continue
 			}
-			if t.DeferLoading {
+			if t.DeferLoading && !compact {
 				foldEntries = append(foldEntries, toolfold.NewEntry(t.Name, foldGroup(t.Name), description, schema))
 				continue
 			}
 			foldCore[t.Name] = true
 		}
 		tool := map[string]any{"name": t.Name, "description": description, "inputSchema": schema}
-		if isAssistant() && !t.DeferLoading {
+		if isAssistant() && !t.DeferLoading && !compact {
 			// Claude Code keeps these loaded up front (#5838); the tools the manager deferred and other MCP servers'
 			// stay behind ToolSearch (#7317).
 			meta := map[string]any{"anthropic/alwaysLoad": true}
@@ -736,6 +824,10 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		})
 	}
 	if res.Folding && (len(tools) > 0 || len(foldEntries) > 0) {
+		if compact {
+			return sotaCatalog(ctx, toolSnapshot{Revision: res.Revision, Session: res.Session.String(),
+				OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage}, tools, res.SOTALoading), nil
+		}
 		sortTools()
 		tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
 		return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(),

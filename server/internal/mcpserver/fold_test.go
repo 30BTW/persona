@@ -161,14 +161,27 @@ func TestFoldDisabledListKeepsLegacyBytes(t *testing.T) {
 // --- Matrix 2: folded advertisement = sorted core + two meta-tools, order-stable. ---
 
 func TestFoldedEmptyCatalogListsNoTools(t *testing.T) {
-	installFoldRecorder(t, foldReplyBody(t, "r1", true, []foldNodeTool{}), nil)
-	res, rerr := handle(t.Context(), "test", listRequest())
-	if rerr != nil {
-		t.Fatalf("tools/list: %+v", rerr)
-	}
-	tools := res.(map[string]any)["tools"].([]map[string]any)
-	if len(tools) != 0 {
-		t.Fatalf("an empty Persona catalog advertised %d tools", len(tools))
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	for _, tc := range []struct{ name, body string }{
+		{"folded", `{"revision":"r1","folding":true,"tools":[]}`},
+		{"compact", `{"revision":"r1","folding":true,"sota_surface":true,"tools":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFoldRecorder(t, []byte(tc.body), nil)
+			var snapshot toolSnapshot
+			ctx := context.WithValue(t.Context(), toolsListedKey{}, func(list toolSnapshot) { snapshot = list })
+			res, rerr := handle(ctx, "test", listRequest())
+			if rerr != nil {
+				t.Fatalf("tools/list: %+v", rerr)
+			}
+			wire, err := json.Marshal(res)
+			if err != nil || string(wire) != `{"tools":[]}` {
+				t.Fatalf("empty Persona catalog advertised %s (%v)", wire, err)
+			}
+			if snapshot.Revision != "r1" || snapshot.Fold != nil || snapshot.SOTA != nil {
+				t.Fatalf("empty Persona catalog retained folding state: %+v", snapshot)
+			}
+		})
 	}
 }
 
@@ -382,7 +395,13 @@ func TestWatchToolsFoldChangeSilentUntilCoreChanges(t *testing.T) {
 	if snap0.Fold == nil {
 		t.Fatal("body0 must build a fold snapshot")
 	}
-	go watchTools(ctx, snap0, func(notification) { notifications.Add(1) }, nil)
+	var ad listAdvertisement
+	ad.sent(snap0)
+	go watchTools(ctx, snap0, func(next toolSnapshot) {
+		if ad.changed(next) {
+			notifications.Add(1)
+		}
+	})
 
 	waitFor(t, "the core change to notify exactly once", func() bool { return notifications.Load() == 1 })
 	// Wait until the watcher has processed body2 and its following poll is parked on the exhausted script: no

@@ -8,7 +8,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 func TestInspectToolUsesFullDefinitionAndUsagePolicy(t *testing.T) {
@@ -70,5 +72,44 @@ func TestInspectToolUsesFullDefinitionAndUsagePolicy(t *testing.T) {
 				t.Fatalf("inspect properties = %+v", props)
 			}
 		})
+	}
+}
+
+func TestInspectCompactToolMatchesTypedSurfaceAndUsage(t *testing.T) {
+	now := time.Now()
+	tools := prompts.WireTools([]string{"task_plan", "agent_send"}, true)
+	visibility := &assistantwire.ToolVisibilityPolicies{Roles: map[assistantwire.ToolVisibilityRole]assistantwire.ToolVisibilityRule{
+		assistantwire.ToolRoleMain: {Denylist: []string{"agent_send_advanced"}},
+	}}
+	catalog := NewCatalog(tools, nil, visibility, true, false, "exclude").WithMainSurface(nil, true, "", "en", nil)
+	p := pins{pinKey{capabilityKey{assistantwire.CapabilityTool, "task_dispatch"}, "main"}: assistantwire.CapabilityFolded}
+	window, scene, err := usageWindow("7d", "main", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := summarizeUsage(window, scene, nil, catalog, p, nil, now)
+	items := make(map[string]assistantwire.CapabilityUsageEntry)
+	for _, item := range usage.Items {
+		items[item.Name] = item
+	}
+	for _, name := range []string{"task_dispatch", "agent_send", "agent_send_advanced", "task_plan"} {
+		t.Run(name, func(t *testing.T) {
+			got, ok, err := catalog.inspectCompactTool(name, p, nil, now)
+			if err != nil || !ok {
+				t.Fatalf("inspect %q: %v, found=%t", name, err, ok)
+			}
+			entry := items[name]
+			if got.EffectiveState != entry.EffectiveState || got.DefaultState != entry.DefaultState || got.LoadingReason != entry.LoadingReason ||
+				got.PinOverride != entry.PinOverride || got.Breakdown.TotalBytes != entry.SchemaBytes ||
+				got.Breakdown.DeclarationOverheadBytes != toolfold.DeclarationOverhead {
+				t.Fatalf("inspection disagrees with usage: inspect %+v, usage %+v", got, entry)
+			}
+			if (name == "task_dispatch" && len(got.Properties) != 10) || (name == "agent_send" && len(got.Properties) != 6) {
+				t.Fatalf("wrong compact schema: %s", got.InputSchema)
+			}
+		})
+	}
+	if _, ok := catalog.tool("task_dispatch"); ok {
+		t.Fatal("compact alias leaked into the legacy catalog")
 	}
 }

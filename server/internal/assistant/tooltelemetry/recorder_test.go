@@ -3,6 +3,7 @@ package tooltelemetry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -34,6 +35,46 @@ func testDatabase(t *testing.T) *db.DB {
 	}
 	t.Cleanup(store.Close)
 	return store
+}
+
+func TestDiscoveredToolDemandSurvivesFlushAndPreservesPathCounts(t *testing.T) {
+	store := testDatabase(t)
+	recorder := New("owner", func() Database { return store }, t.Errorf)
+	dedup := mcpdedup.New()
+	for i, via := range []assistantwire.MCPCallVia{"discovered", "discovered", "discovered", "discovered", "discovered", "fold", ""} {
+		req, err := mcpdedup.DecodeRequest(fmt.Appendf(nil, `{"session_id":"main","op_id":"test-%d","name":"task_plan","via":%q,"args":{}}`, i, via))
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := recorder.ObserveMCP(toolfold.SceneMain, req, func(context.Context) proto.ToolResult {
+			return proto.TextResult("done", false)
+		})
+		for range 2 {
+			if _, err := dedup.Do(t.Context(), nil, "machine", req, run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	recorder.flush(false)
+	window, _, err := usageWindow("7d", "main", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := recorder.usageRows(t.Context(), window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := usageCounts(rows[capabilityKey{assistantwire.CapabilityTool, "task_plan"}])
+	if counts.CallsTotal != 7 || counts.CallsDirect != 6 || counts.CallsFolded != 1 || counts.CallsDiscovered != 5 {
+		t.Fatalf("incorrect rediscovery/path counts: %+v", counts)
+	}
+	item := assistantwire.CapabilityUsageEntry{CapabilityUsageCounts: counts, EffectiveState: assistantwire.CapabilityStateFolded,
+		PinOverride: assistantwire.CapabilityPinDefault, SchemaBytes: 1500}
+	if recommend(item, 2000, 7) != assistantwire.CapabilityRecommendNone ||
+		recommendSOTA(item, 2000, 7) != assistantwire.CapabilityRecommendPin ||
+		recommendSOTA(item, 1000, 7) != assistantwire.CapabilityRecommendNone {
+		t.Fatal("a recommendation ignored SOTA discovery demand, legacy policy, or the weighted free budget")
+	}
 }
 
 func TestDailyUsageUpsertAndFinalFlush(t *testing.T) {
@@ -135,7 +176,7 @@ func TestObserveMCPCountsFoldedExecutionOnce(t *testing.T) {
 	run := recorder.ObserveMCP(toolfold.SceneOrdinary, req, func(ctx context.Context) proto.ToolResult {
 		executions++
 		RecognizeTool(ctx, req.Name())
-		_, done := recorder.BeginTool(ctx, toolfold.SceneOrdinary, req.Name(), false)
+		_, done := recorder.BeginTool(ctx, toolfold.SceneOrdinary, req.Name())
 		result := proto.TextResult("Rejected arguments", true)
 		done(result)
 		return result

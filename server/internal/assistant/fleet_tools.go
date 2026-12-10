@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/externalsources"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 // The nodes' MCP tools (mcp.tools / mcp.call): an assistant conversation's or an agent's Persona tools. The manager
@@ -76,7 +77,8 @@ func (s *Service) capabilityCatalog(ctx context.Context) tooltelemetry.Catalog {
 	tools, agents, assistantOnly := s.mcpCatalog(ctx, true)
 	space := exttools.FilterMainSpace(slices.Clone(tools), s.ext, "space")
 	visibility, _ := s.toolVisibilityPolicies(ctx)
-	return tooltelemetry.NewCatalog(tools, space, visibility, s.ToolFoldingOn(ctx), s.loadAllTools(ctx), s.ToolFoldingSensitiveMode(ctx), agents, assistantOnly)
+	return tooltelemetry.NewCatalog(tools, space, visibility, s.ToolFoldingOn(ctx), s.loadAllTools(ctx), s.ToolFoldingSensitiveMode(ctx), agents, assistantOnly).
+		WithMainSurface(s.fleet.telemetry, s.sotaToolSurfaceOn(ctx), s.settings(ctx).Main, s.toolLanguage(ctx), s.mcpChanges.MatchesRevision)
 }
 
 // phoneToolTries is how many times a tool list asks the hub for the phone's tools, phoneToolRetry apart, before it takes the ones the hub last listed (#6422); tests shorten the wait.
@@ -492,7 +494,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		return s.dispatchTool(ctx, machine, session, name, args)
 	}
 	// Per-conversation tools (not in Tools; handlers enforce eligibility) and the assistant's own tools.
-	if assistant && (name == spaceStateTool || name == inboxreconcile.ToolName || name == hometerm.ToolName || slices.Contains(healthToolNames, name) || s.isOwnTool(ctx, name)) {
+	if assistant && (name == spaceStateTool || name == inboxreconcile.ToolName || name == hometerm.ToolName || slices.Contains(healthToolNames, name) || s.isOwnTool(ctx, toolfold.SOTAAuthority(name))) {
 		return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: machine, SessionID: session})
 	}
 	switch {
@@ -690,8 +692,7 @@ func (s *Service) isOwnTool(ctx context.Context, name string) bool {
 
 // assistantLark is what the assistant's machine gets for its skills' commands (proto.AssistantLark): lark-cli's
 // settings and rules, and the plugins' command gates (the hub's, app.call hub). The default assistant machine gets the
-// full configuration; another machine gets otherMachineLark, which withholds credential-bearing configuration and
-// keeps only credential-free relay metadata.
+// full configuration. Other machines receive credential-free relay metadata.
 func (s *Service) assistantLark(ctx context.Context, machine string) (proto.AssistantLark, error) {
 	policy := s.commandGate.Policy()
 	voiceGate := outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx))
@@ -707,39 +708,12 @@ func (s *Service) assistantLark(ctx context.Context, machine string) (proto.Assi
 	if s.sameMachine(machine, s.settings(ctx).MachineID) {
 		return cfg, nil
 	}
-	return otherMachineLark(cfg), nil
-}
-
-// otherMachineLark is what another personal machine's gate gets for the assistant conversations the manager starts
-// there (a Lark /agent placed on it, #5479): the rules and lark-cli's name, so its lark-cli calls go by lark-cli's own
-// risk levels instead of all being confirmed. It also gets relayed command gates without their Env or Auth: the local
-// node generates their wrappers and proxy, and the manager retrieves the credentials when it answers gate.relay. Direct
-// command gates, the extensions' MCP servers and the manager computer's profile stay here; that machine uses its
-// lark-cli's default profile, and an absolute bin is looked up there by its base name.
-func otherMachineLark(cfg proto.AssistantLark) proto.AssistantLark {
-	out := proto.AssistantLark{Rules: cfg.Rules, Policy: cfg.Policy, OutboundVoiceGate: cfg.OutboundVoiceGate}
-	for _, g := range cfg.Gates {
-		if !g.Relay || g.BaseEnv == "" || g.SocketEnv == "" {
-			continue
-		}
-		g.Env, g.Auth = nil, nil
-		out.Gates = append(out.Gates, g)
-	}
-	if cfg.CLI != nil {
-		out.CLI = &proto.LarkCLI{Bin: cfg.CLI.Bin}
-		if out.CLI.Bin != "" {
-			out.CLI.Bin = filepath.Base(out.CLI.Bin)
-		}
-	}
-	return out
+	return commandgate.ForOtherMachine(cfg), nil
 }
 
 // assistantSummary is the text a gated command's card shows, as its plugin names what the ids are; false: none.
 func (s *Service) assistantSummary(ctx context.Context, tool, summary string) (string, bool) {
-	if tool == "" {
-		return summary, false
-	}
-	if s.ext == nil {
+	if tool == "" || s.ext == nil {
 		return summary, false
 	}
 	return s.ext.AssistantSummary(ctx, tool, summary)

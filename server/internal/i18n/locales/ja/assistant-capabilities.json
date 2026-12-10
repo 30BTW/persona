@@ -20,6 +20,11 @@
   "pinning_title": "常時読み込むツールとスキル",
   "pinning_unchanged": "読み込み方法はすでにこの設定です。",
   "sensitive_tool": "{name} は機密性の高いツールのため、常時読み込みを設定できません。",
+  "tool_surface_changed": "このリクエストの準備後にツールモードが変更されました。更新してから再試行してください。",
+  "tool_surface_confirm": "メイン会話のコンパクトツールモードを{mode}にします。",
+  "tool_surface_file": "コンパクトツールモードは manager.json で指定されています。この設定を使うには、ファイルの指定を変更するか削除してください。",
+  "tool_surface_invalid": "コンパクトまたは従来のツールモードを選択してください。",
+  "tool_surface_title": "コンパクトツールモード",
   "unavailable": "機能の設定や使用状況を一時的に取得できません。もう一度お試しください。",
   "unknown_tool": "{name} は現在利用できません。常時読み込みを設定する前に、ツールを有効にしてください。"
 }

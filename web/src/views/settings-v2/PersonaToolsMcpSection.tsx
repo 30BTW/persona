@@ -296,8 +296,9 @@ export function PersonaToolsMcpSection({
                       const isDisabled = entry.visibility === "disabled";
                       const pinBusy = busyKey === `pin:tool:${entry.name}`;
                       const visBusy = busyKey === `vis:${entry.name}`;
-                      const stateBadgeText =
-                        entry.pin_override === "default"
+                      const stateBadgeText = entry.loading_reason
+                        ? defaultStateShort(entry.effective_state)
+                        : entry.pin_override === "default"
                           ? defaultStateLabel(entry.default_state)
                           : entry.pin_override === "pinned"
                             ? t("settings-v2.cap_manual_pinned")
@@ -370,7 +371,11 @@ export function PersonaToolsMcpSection({
                                     rate: formatRatePercent(entry.error_rate),
                                   })}
                                 </span>
-                                <span>{bytes(entry.schema_bytes)}</span>
+                                <span>
+                                  {entry.loading_reason
+                                    ? t("settings-v2.cap_weighted_tool_size", { bytes: entry.schema_bytes })
+                                    : bytes(entry.schema_bytes)}
+                                </span>
                                 <Icon
                                   name="chevron"
                                   size={11}
@@ -441,6 +446,20 @@ export function PersonaToolsMcpSection({
                                 <dd className="tabular-nums">{formatAvgDuration(entry.avg_duration_ms)}</dd>
                                 <dt>{t("settings-v2.cap_detail_default_policy")}</dt>
                                 <dd>{defaultStateLabel(entry.default_state)}</dd>
+                                {entry.loading_reason && (
+                                  <>
+                                    <dt>{t("settings-v2.cap_detail_requested")}</dt>
+                                    <dd>{t(`settings-v2.cap_requested_${entry.pin_override}`)}</dd>
+                                    <dt>{t("settings-v2.cap_detail_loading_reason")}</dt>
+                                    <dd>{t(`settings-v2.cap_reason_${entry.loading_reason}`)}</dd>
+                                  </>
+                                )}
+                                {typeof entry.calls_discovered === "number" && (
+                                  <>
+                                    <dt>{t("settings-v2.cap_detail_discovered")}</dt>
+                                    <dd className="tabular-nums">{entry.calls_discovered}</dd>
+                                  </>
+                                )}
                                 <dt>{t("settings-v2.cap_detail_errors")}</dt>
                                 <dd className="tabular-nums">{entry.calls_error}</dd>
                               </dl>

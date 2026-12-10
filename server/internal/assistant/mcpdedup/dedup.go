@@ -380,6 +380,7 @@ func Digest(machine string, req Request) string {
 		VisibilitySessionID    string `json:"visibility_session_id"`
 		VisibilityUnattributed bool   `json:"visibility_unattributed"`
 		VerifiedEventCaller    bool   `json:"verified_event_caller"`
+		CompactScheduleOnce    bool   `json:"compact_schedule_once,omitempty"`
 	}{
 		Machine:                machine,
 		SessionID:              req.sessionID,
@@ -390,6 +391,7 @@ func Digest(machine string, req Request) string {
 		VisibilitySessionID:    req.visibilitySessionID.String(),
 		VisibilityUnattributed: req.visibilityUnattributed,
 		VerifiedEventCaller:    req.verifiedEventCaller,
+		CompactScheduleOnce:    req.compactScheduleOnce,
 	}
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)

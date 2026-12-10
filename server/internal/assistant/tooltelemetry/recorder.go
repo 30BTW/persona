@@ -39,6 +39,7 @@ type Component struct {
 	database  func() Database
 	logf      func(string, ...any)
 	observer  sessionObserver
+	budget    mainBudgetCache
 
 	mu      sync.Mutex
 	pending map[bucketKey]dailyRow
@@ -59,6 +60,14 @@ type bucketKey struct {
 // Record adds a completed call to its UTC day bucket. Passive MCP and skill observers can call this with their
 // resolved capability name. The recorder accepts only identity and timing/outcome metadata.
 func (c *Component) Record(kind assistantwire.CapabilityUsageKind, name string, scene toolfold.Scene, folded, failed bool, duration time.Duration, at time.Time) {
+	var via assistantwire.MCPCallVia
+	if folded {
+		via = assistantwire.MCPCallViaFold
+	}
+	c.record(kind, name, scene, via, failed, duration, at)
+}
+
+func (c *Component) record(kind assistantwire.CapabilityUsageKind, name string, scene toolfold.Scene, via assistantwire.MCPCallVia, failed bool, duration time.Duration, at time.Time) {
 	if c == nil || !kind.Valid() || !validName(name) || !scene.Valid() {
 		return
 	}
@@ -74,10 +83,13 @@ func (c *Component) Record(kind assistantwire.CapabilityUsageKind, name string, 
 	}
 	row := c.pending[key]
 	row.CallsTotal++
-	if folded {
+	if via == assistantwire.MCPCallViaFold {
 		row.CallsFolded++
 	} else {
 		row.CallsDirect++
+	}
+	if via == assistantwire.MCPCallViaDiscovered && scene == toolfold.SceneMain {
+		row.CallsDiscovered++
 	}
 	if failed {
 		row.CallsError++

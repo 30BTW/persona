@@ -20,6 +20,26 @@ type Catalog struct {
 	folding       bool
 	loadAll       bool
 	sensitiveMode string
+	sotaMain      bool
+	language      string
+	mainBudget    mainBudgetObservation
+}
+
+// WithMainSurface gives the report its compact-main mode and any recent main
+// client negotiation. Other scenes keep the existing projection.
+func (c Catalog) WithMainSurface(component *Component, enabled bool, session, language string, currentRevision func(string) bool) Catalog {
+	if enabled && !c.loadAll {
+		c.sotaMain, c.language = true, language
+		if component != nil {
+			c.mainBudget = component.budget.get(session, time.Now())
+			if c.mainBudget.session != "" && currentRevision != nil && !currentRevision(c.mainBudget.revision) {
+				// Keep the recent client limit while waiting for its new list. The
+				// prior revision's declarations and confirmed totals are stale.
+				c.mainBudget.tools, c.mainBudget.advertisement = nil, nil
+			}
+		}
+	}
+	return c
 }
 
 func NewCatalog(tools, spaceTools []proto.Tool, visibility *assistantwire.ToolVisibilityPolicies, folding, loadAll bool, sensitiveMode string, extensionLists ...[]proto.Tool) Catalog {

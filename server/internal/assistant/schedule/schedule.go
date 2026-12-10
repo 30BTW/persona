@@ -39,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 // What the assistant does on its own (docs/assistant/assistant.md "Scheduled tasks") is one list of tasks, each with a schedule:
@@ -1040,6 +1041,11 @@ func SameText(a, b string) bool {
 }
 
 func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
+	if isSOTAOnce(ctx) {
+		if err := toolfold.ValidateCompactCall("schedule_followup", args); err != nil {
+			return "", err
+		}
+	}
 	var a struct {
 		taskInboxDestination
 		TodoID          *string         `json:"todo_id"`
@@ -1355,6 +1361,10 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 		sc.Mu.Unlock()
 		return "", false, nil
 	}
+	if isSOTAOnce(ctx) && sc.Tasks[i].Repeat != RepeatOnce {
+		sc.Mu.Unlock()
+		return "", true, errors.New("A matching routine already repeats. Discover schedule_routine to change it")
+	}
 	id, sourceSession := sc.Tasks[i].ID, sc.Tasks[i].SessionID
 	if sourceSession != "" && (hasTaskModel(launcher, model, effort) || nonEmpty(tier)) {
 		sc.Mu.Unlock()
@@ -1403,7 +1413,7 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title, 
 				t.ID, t.Label(), RuleText(t, loc), next.In(loc).Format("01-02 15:04 Mon"), Until(next))
 		default:
 			// Only within the app's range (checkTask); a longer one stays a one-off, and so does one waiting for a reply.
-			if d, ok := relative(atArg); effectiveEvery == 0 && cron.IsZero() && wakeOn == nil && ok && d >= minEvery*time.Minute && d <= MaxEvery*time.Minute {
+			if d, ok := relative(atArg); !isSOTAOnce(applyCtx) && effectiveEvery == 0 && cron.IsZero() && wakeOn == nil && ok && d >= minEvery*time.Minute && d <= MaxEvery*time.Minute {
 				effectiveEvery = int(d.Minutes())
 			}
 			applyAt := at

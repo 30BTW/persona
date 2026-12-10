@@ -107,7 +107,7 @@ func readOwnConfig(file string) (ownConfig, error) {
 		return c, nil
 	}
 	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment",
-		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy")
+		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -115,6 +115,9 @@ func readOwnConfig(file string) (ownConfig, error) {
 		return c, err
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
+		return c, err
+	}
+	if _, err := commandgate.DecodeFeatures(b); err != nil {
 		return c, err
 	}
 	if a := c.Assistant; a != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
@@ -54,7 +55,7 @@ func (c *Component) usageRows(ctx context.Context, window assistantwire.Capabili
 	result := make(map[capabilityKey]dailyRow)
 	err := store.Transaction(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT kind, name, sum(calls_total)::bigint, sum(calls_direct)::bigint,
-			sum(calls_folded)::bigint, sum(calls_error)::bigint, sum(total_duration_ms)::bigint, max(last_used_at)
+			sum(calls_folded)::bigint, sum(calls_discovered)::bigint, sum(calls_error)::bigint, sum(total_duration_ms)::bigint, max(last_used_at)
 			FROM capability_usage_daily WHERE manager_id = $1 AND day BETWEEN $2::text::date AND $3::text::date
 			AND ($4 = 'all' OR scene = $4) GROUP BY kind, name`, c.managerID, window.StartDay, window.EndDay, window.Scene)
 		if err != nil {
@@ -63,7 +64,7 @@ func (c *Component) usageRows(ctx context.Context, window assistantwire.Capabili
 		defer rows.Close()
 		for rows.Next() {
 			var row dailyRow
-			if err := rows.Scan(&row.Kind, &row.Name, &row.CallsTotal, &row.CallsDirect, &row.CallsFolded, &row.CallsError, &row.TotalDurationMS, &row.LastUsedAt); err != nil {
+			if err := rows.Scan(&row.Kind, &row.Name, &row.CallsTotal, &row.CallsDirect, &row.CallsFolded, &row.CallsDiscovered, &row.CallsError, &row.TotalDurationMS, &row.LastUsedAt); err != nil {
 				return err
 			}
 			result[capabilityKey{row.Kind, row.Name}] = row
@@ -75,11 +76,24 @@ func (c *Component) usageRows(ctx context.Context, window assistantwire.Capabili
 
 func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, rows map[capabilityKey]dailyRow, catalog Catalog,
 	p pins, declared func(string) toolfold.Sensitivity, now time.Time) assistantwire.CapabilityUsage {
-	sizes := foldadapt.Sizes(catalog.tools)
-	states, defaultStates, visibility := catalog.loadingReport(scene, p, declared, now)
-	descriptions := make(map[string]string, len(catalog.tools))
-	for _, tool := range catalog.tools {
-		descriptions[tool.Name] = tool.Description
+	compactMain := scene == toolfold.SceneMain && catalog.sotaMain
+	var compact compactProjection
+	var sizes map[string]int
+	var definitions map[string]proto.Tool
+	var states, defaultStates map[string]assistantwire.CapabilityLoadingState
+	var visibility assistantwire.ToolVisibilityDecision
+	if compactMain {
+		compact = catalog.projectSOTAMain(p, declared, now)
+		sizes, definitions, visibility = compact.sizes, compact.definitions, compact.visibility
+		reply.EagerContextBytes, reply.RecommendedBudgetBytes = compact.state.UsedBytes(), compact.state.BudgetBytes()
+		reply.BudgetProjection = &compact.budget
+	} else {
+		sizes = foldadapt.Sizes(catalog.tools)
+		states, defaultStates, visibility = catalog.loadingReport(scene, p, declared, now)
+		definitions = make(map[string]proto.Tool, len(catalog.tools))
+		for _, tool := range catalog.tools {
+			definitions[tool.Name] = tool
+		}
 	}
 	keys := make(map[capabilityKey]bool)
 	var total dailyRow
@@ -88,6 +102,7 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 		total.CallsTotal += row.CallsTotal
 		total.CallsDirect += row.CallsDirect
 		total.CallsFolded += row.CallsFolded
+		total.CallsDiscovered += row.CallsDiscovered
 		total.CallsError += row.CallsError
 		total.TotalDurationMS += row.TotalDurationMS
 		if row.LastUsedAt.After(total.LastUsedAt) {
@@ -118,18 +133,27 @@ func summarizeUsage(reply assistantwire.CapabilityUsage, scene toolfold.Scene, r
 		case assistantwire.CapabilityTool:
 			item.SchemaBytes = sizes[key.name]
 			item.Source = catalog.source(key.name, item.SchemaBytes > 0)
-			item.Description = toolfold.CompactDescription(descriptions[key.name])
+			item.Description = toolfold.CompactDescription(definitions[key.name].Description)
 			if visibility.Mode != assistantwire.ToolVisibilityFailClosed {
+				name := compat.MCPToolIdentity(key.name)
+				allowed := visibility.Allows(name)
+				if compactMain {
+					allowed = foldadapt.SOTAVisibilityAllows(visibility, name)
+				}
 				item.Visibility = assistantwire.CapabilityVisibilityDisabled
-				if visibility.Allows(compat.MCPToolIdentity(key.name)) {
+				if allowed {
 					item.Visibility = assistantwire.CapabilityVisibilityAllowed
 				}
 			}
-			item.EffectiveState = cmp.Or(states[key.name], assistantwire.CapabilityStateExcluded)
-			item.DefaultState = cmp.Or(defaultStates[key.name], assistantwire.CapabilityStateExcluded)
-			item.SensitiveLocked = toolfold.SensitivityOf(key.name, declared) == toolfold.SensitivityHigh
-			if catalog.folding && !catalog.loadAll {
-				item.Recommendation = recommend(item, reply.RecommendedBudgetBytes-reply.EagerContextBytes, total.CallsTotal)
+			if compactMain {
+				item = compact.describeTool(item, declared, total.CallsTotal)
+			} else {
+				item.EffectiveState = cmp.Or(states[key.name], assistantwire.CapabilityStateExcluded)
+				item.DefaultState = cmp.Or(defaultStates[key.name], assistantwire.CapabilityStateExcluded)
+				item.SensitiveLocked = toolfold.SensitivityOf(key.name, declared) == toolfold.SensitivityHigh
+				if catalog.folding && !catalog.loadAll {
+					item.Recommendation = recommend(item, reply.RecommendedBudgetBytes-reply.EagerContextBytes, total.CallsTotal)
+				}
 			}
 		case assistantwire.CapabilityMCPServer:
 			item.Source = "external_mcp"
@@ -162,7 +186,7 @@ func (c Catalog) source(name string, available bool) string {
 func usageCounts(row dailyRow) assistantwire.CapabilityUsageCounts {
 	c := assistantwire.CapabilityUsageCounts{
 		CallsTotal: row.CallsTotal, CallsDirect: row.CallsDirect, CallsFolded: row.CallsFolded, CallsError: row.CallsError,
-		LastUsedAt: row.LastUsedAt.UTC(),
+		CallsDiscovered: row.CallsDiscovered, LastUsedAt: row.LastUsedAt.UTC(),
 	}
 	if c.CallsTotal > 0 {
 		c.FoldRate = float64(row.CallsFolded) / float64(row.CallsTotal)
@@ -173,11 +197,24 @@ func usageCounts(row dailyRow) assistantwire.CapabilityUsageCounts {
 }
 
 func recommend(item assistantwire.CapabilityUsageEntry, freeBytes int, windowCalls int64) assistantwire.CapabilityRecommendation {
+	return recommendByDemand(item, freeBytes, windowCalls, item.CallsFolded, item.FoldRate)
+}
+
+func recommendSOTA(item assistantwire.CapabilityUsageEntry, freeBytes int, windowCalls int64) assistantwire.CapabilityRecommendation {
+	demand := item.CallsFolded + item.CallsDiscovered
+	var discoveryRate float64
+	if item.CallsTotal > 0 {
+		discoveryRate = float64(demand) / float64(item.CallsTotal)
+	}
+	return recommendByDemand(item, freeBytes, windowCalls, demand, discoveryRate)
+}
+
+func recommendByDemand(item assistantwire.CapabilityUsageEntry, freeBytes int, windowCalls, demand int64, rate float64) assistantwire.CapabilityRecommendation {
 	if item.SensitiveLocked || item.PinOverride != assistantwire.CapabilityPinDefault {
 		return assistantwire.CapabilityRecommendNone
 	}
-	if item.EffectiveState == assistantwire.CapabilityStateFolded && item.CallsFolded >= 5 &&
-		item.FoldRate >= 0.5 && item.ErrorRate <= 0.2 && item.SchemaBytes <= freeBytes {
+	if item.EffectiveState == assistantwire.CapabilityStateFolded && demand >= 5 &&
+		rate >= 0.5 && item.ErrorRate <= 0.2 && item.SchemaBytes <= freeBytes {
 		return assistantwire.CapabilityRecommendPin
 	}
 	if item.EffectiveState == assistantwire.CapabilityStateEager && item.CallsTotal == 0 && windowCalls >= 5 {

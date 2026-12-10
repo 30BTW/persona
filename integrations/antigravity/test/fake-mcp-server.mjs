@@ -3,10 +3,12 @@
 import { createInterface } from 'node:readline'
 import { readFileSync } from 'node:fs'
 
-const tools = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], 'utf8')) : [
+const catalog = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], 'utf8')) : [
   { name: 'todo_create', description: 'Add a to-do', inputSchema: { type: 'object', properties: { title: { type: 'string' } } } },
   { name: 'agents_list', description: 'List the Agents', inputSchema: { type: 'object', properties: {} } },
 ]
+const toolList = Array.isArray(catalog) ? { tools: catalog } : catalog
+const { tools } = toolList
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 let pendingList
 createInterface({ input: process.stdin }).on('line', (line) => {
@@ -14,7 +16,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'tools/list') {
     const response = msg.params?.fail
       ? { error: { code: -32603, message: 'fixture list failure' } }
-      : { result: { tools } }
+      : { result: msg.params?.fixtureList ?? toolList }
     const reply = { jsonrpc: '2.0', id: msg.id, ...response }
     if (msg.params?.hold) pendingList = reply
     else send(reply)

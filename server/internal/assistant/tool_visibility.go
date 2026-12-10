@@ -162,10 +162,13 @@ func (s *Service) toolVisibilityRole(ctx context.Context, machine, session strin
 func (s *Service) toolVisibilityRefusal(ctx context.Context, machine, session, name string, assistant bool) (toolfold.Scene, error) {
 	name = compat.MCPToolIdentity(name)
 	decision := s.toolVisibilityDecision(ctx, machine, session, false)
-	if !decision.Allows(name) {
+	if !foldadapt.SOTAVisibilityAllows(decision, name) {
 		return toolfold.Scene{}, i18n.Err("assistant-tool_visibility.refused")
 	}
 	scene := s.toolFoldingScene(ctx, machine, session, assistant, s.isGuest(ctx, machine, session), nil)
+	if toolfold.SOTAAuthority(name) != name && (scene != toolfold.SceneMain || !s.sotaToolSurfaceOn(ctx)) {
+		return scene, i18n.Err("assistant-tool_visibility.refused")
+	}
 	if key := foldadapt.S2RefusalKey(s.ToolFoldingOn(ctx), scene, s.ToolFoldingSensitiveMode(ctx), name, s.ext, decision.Allowlist); key != "" {
 		return scene, i18n.Err(key)
 	}

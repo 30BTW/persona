@@ -25,6 +25,7 @@ type CapabilityToolInspection struct {
 	DefaultState    CapabilityLoadingState   `json:"default_state"`
 	EffectiveState  CapabilityLoadingState   `json:"effective_state"`
 	PinOverride     CapabilityPinMode        `json:"pin_override"`
+	LoadingReason   CapabilityLoadingReason  `json:"loading_reason,omitempty"`
 	SensitiveLocked bool                     `json:"sensitive_locked"`
 	Description     string                   `json:"description"`
 	InputSchema     string                   `json:"input_schema"`
@@ -33,11 +34,12 @@ type CapabilityToolInspection struct {
 }
 
 type CapabilityToolBytes struct {
-	TotalBytes             int `json:"total_bytes"`
-	DescriptionBytes       int `json:"description_bytes"`
-	SchemaBytes            int `json:"schema_bytes"`
-	SchemaDescriptionBytes int `json:"schema_description_bytes"`
-	SchemaStructureBytes   int `json:"schema_structure_bytes"`
+	TotalBytes               int `json:"total_bytes"`
+	DescriptionBytes         int `json:"description_bytes"`
+	SchemaBytes              int `json:"schema_bytes"`
+	SchemaDescriptionBytes   int `json:"schema_description_bytes"`
+	SchemaStructureBytes     int `json:"schema_structure_bytes"`
+	DeclarationOverheadBytes int `json:"declaration_overhead_bytes,omitempty"`
 }
 
 // CapabilitySchemaType is a display label for a schema type or a union of types.
