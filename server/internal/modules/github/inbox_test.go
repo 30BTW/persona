@@ -640,3 +640,28 @@ func TestApplyNotificationsPrunesExpiredCIState(t *testing.T) {
 		t.Errorf("fresh CI thread removed from st.ci")
 	}
 }
+
+func TestReviewRequestInlineOnlyCommentedReviewMarksReplied(t *testing.T) {
+	reviewAt := fixtureAt(9*time.Hour + 10*time.Minute)
+	replyAt := fixtureAt(9*time.Hour + 20*time.Minute)
+	f := &fakeNotifications{
+		prs: map[string]string{
+			api12: strings.Replace(openPR(""), "{", `{"review_comments":1,`, 1),
+			"/repos/example-org/example-repo/issues/12": `{"comments":1}`,
+		},
+		comments: map[string]string{
+			api12 + "/reviews":  `[{"id":10,"user":{"login":"me"},"state":"COMMENTED","body":"","submitted_at":"` + reviewAt + `"}]`,
+			api12 + "/comments": `[{"id":11,"user":{"login":"me"},"body":"Please handle the empty case.","created_at":"` + reviewAt + `"}]`,
+			"/repos/example-org/example-repo/issues/12/comments": `[{"id":12,"user":{"login":"alice"},"body":"Updated, thanks.","created_at":"` + replyAt + `"}]`,
+		},
+		notifications: "[" + note("1", "review_requested", "PullRequest", "https://api.github.com"+api12, t2) + "]",
+	}
+	c := f.server(t)
+	if _, moved, err := c.poll(context.Background()); err != nil || !moved {
+		t.Fatalf("poll moved=%v err=%v", moved, err)
+	}
+	got := things(t, c)["example-org/example-repo#12"]
+	if got.Done != connectorwire.DoneReplied {
+		t.Fatalf("inline-only COMMENTED review followed by another comment: Done=%q, want %q", got.Done, connectorwire.DoneReplied)
+	}
+}
