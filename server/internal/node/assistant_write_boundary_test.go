@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/writeboundary"
 )
 
 func newMainWriteBoundaryNode(t *testing.T, mode proto.AssistantWriteMode) (*Node, *fakeHub, string, string) {

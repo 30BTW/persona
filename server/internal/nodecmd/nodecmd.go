@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary/ossandbox"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/machineops"
 	"github.com/nwverse/persona/server/internal/mcpserver"
@@ -35,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/scriptcli"
 	"github.com/nwverse/persona/server/internal/toolcli"
+	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 // Build is what the program was built as (its -X flags).

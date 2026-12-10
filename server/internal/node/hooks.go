@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
@@ -31,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
+	"github.com/nwverse/persona/server/internal/writeboundary"
 )
 
 // hookPeerPID lets tests model SO_PEERCRED returning zero across sibling PID namespaces.

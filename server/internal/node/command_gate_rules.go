@@ -82,10 +82,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/writeboundary"
 	"mvdan.cc/sh/v3/syntax"
 )
 

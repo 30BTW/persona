@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary"
-	"github.com/nwverse/persona/server/internal/assistant/writeboundary/ossandbox"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/writeboundary"
+	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 const assistantWriteBoundaryReason = "write_boundary"

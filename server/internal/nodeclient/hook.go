@@ -214,13 +214,15 @@ func runsCua(input json.RawMessage) bool {
 // Hook hands a Claude Code hook's input to the node and returns what the hook should print (nil: let the TUI decide).
 // When the node goes away while the phone is deciding (a hub or node restart) it reconnects to the next node with the
 // same request for up to ResumeWait: the interaction keeps its id, and the hub keeps it pending through the gap.
-// No node at all: nil at once, the TUI asks as usual.
+// Without a node, opted-in write checks deny and ordinary hooks leave the decision to the TUI.
 func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessage {
 	var cached struct {
 		HookEventName string `json:"hook_event_name"`
 		ToolName      string `json:"tool_name"`
 	}
-	if json.Unmarshal(input, &cached) == nil && cached.HookEventName == "PreToolUse" && cached.ToolName == "PowerShell" {
+	parsed := json.Unmarshal(input, &cached) == nil
+	writeBoundary := cached.HookEventName == "PreToolUse" && os.Getenv("PERSONA_MAIN_WRITE_BOUNDARY") == "1"
+	if parsed && cached.HookEventName == "PreToolUse" && cached.ToolName == "PowerShell" && !writeBoundary {
 		return json.RawMessage(`{"continue":true}`)
 	}
 	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt()}
@@ -230,9 +232,9 @@ func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessa
 	defer cancel()
 	line, err := DialResumable(ctx, Dial, req)
 	if err != nil {
-		if os.Getenv("PERSONA_MAIN_WRITE_BOUNDARY") == "1" && cached.HookEventName == "PreToolUse" {
+		if writeBoundary {
 			switch cached.ToolName {
-			case "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file":
+			case "Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file":
 				out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 					"hookEventName": "PreToolUse", "permissionDecision": "deny",
 					"permissionDecisionReason": i18n.T(i18n.From(ctx), "node-write-boundary.unavailable"),
