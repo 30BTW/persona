@@ -10,13 +10,9 @@ private struct SettingsChoicePreview<Example: View>: View {
     var secondLabel = String(localized: "On")
     var selectionLabel: String? = nil
     @ViewBuilder var example: (Bool) -> Example
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.s))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: Theme.Space.s))
-        layout {
+        HStackLayout(alignment: .top, spacing: Theme.Space.s) {
             panel(firstLabel, alternative: false)
             panel(secondLabel, alternative: true)
         }
