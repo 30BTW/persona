@@ -2447,7 +2447,13 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.wsHandlers.Done()
 	upgrade := &wsUpgrade{ResponseWriter: w}
-	conn, err := websocket.Accept(upgrade, r, &websocket.AcceptOptions{InsecureSkipVerify: true, Subprotocols: []string{wsAuthSubprotocol}})
+	// Independent deflate per message (RFC 7692) shrinks JSON broadcasts like sessions and task_plan
+	// without keeping per-socket compression windows in memory; clients that do not advertise it fall back to plain frames.
+	conn, err := websocket.Accept(upgrade, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true,
+		Subprotocols:       []string{wsAuthSubprotocol},
+		CompressionMode:    websocket.CompressionNoContextTakeover,
+	})
 	if err != nil {
 		return
 	}
