@@ -239,7 +239,8 @@ var ModelPurposes = []ModelPurpose{
 	// Judging which conversation turns set direction or reach a conclusion for timeline highlights
 	// (assistant/views/timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.
 	{ID: PurposeTimelineImportance, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
-	{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api", Parent: "inbox.triage"}, // ownerwords/triage
+	// The owner-words triage (ownerwords/triage): Sorting's model until it is given its own (OwnModelRecord, #28773).
+	{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
 	{ID: assistantwire.PurposeOwnerWordsProgressRead, Group: "group_processing", Kind: "api", Parent: "kb"}, // ownerwords/progress
 	{ID: "inbox.draft", Group: "group_processing", Kind: "api", Parent: "kb"},
 	{ID: "kb.compress", Group: "group_processing", Kind: "api", Parent: "kb"},
@@ -286,9 +287,11 @@ var ModelPurposes = []ModelPurpose{
 
 // OwnModelRecord: a use under a category that keeps a record of its own, so it can be set apart from the category:
 // the opt-in overrides of Agents, a scheduled task's own use, the background supervisor's, the In-meeting
-// conversation's and Meeting minutes' (#7980). With nothing saved it follows its category.
+// conversation's and Meeting minutes' (#7980), and the owner-words triage's under Sorting (#28773: a batch of about
+// 50k tokens that a model fit for Sorting's short calls may not answer). With nothing saved it follows its category.
 func OwnModelRecord(id string) bool {
-	return AgentsOverride(id) || id == PurposeLarkAgent || IsTaskPurpose(id) || id == PurposeMain || id == PurposeSupervise || id == kb.PurposeMeetingRoom || id == kb.PurposeMeetingMinutes || id == assistantwire.PurposeOwnerWordsProgress
+	return AgentsOverride(id) || id == PurposeLarkAgent || IsTaskPurpose(id) || id == PurposeMain || id == PurposeSupervise || id == kb.PurposeMeetingRoom || id == kb.PurposeMeetingMinutes || id == assistantwire.PurposeOwnerWordsProgress ||
+		id == assistantwire.PurposeOwnerWordsTriage
 }
 
 // Mc is a assistant-models text in l.

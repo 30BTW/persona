@@ -27,8 +27,8 @@ import (
 //
 // The model: a command cannot resolve the manager's own (its keys are sealed for the running manager, and may come
 // from a secret provider), so the file names one in PERSONA_LIVE_AI's shape plus its provider. It must be the one the
-// triage runs on: the provider and model the triage's category (Sorting, inbox.triage) stores, its launcher's default
-// model when it names none. The command prints both and refuses to run when they differ, or when nothing is stored
+// triage runs on: the provider and model the triage's own record stores (#28773), else its category's (Sorting,
+// inbox.triage), its launcher's default model when it names none. The command prints both and refuses to run when they differ, or when nothing is stored
 // (the category then follows the hub's default, which a command cannot read), unless --allow-other-model. The key is
 // read from the file's api_key_file and never printed. --concurrency sorts that many batches at once, for a run that
 // must finish in less time; each batch then sees only what the database holds (triage.DryRun). --without-opened leaves
@@ -39,8 +39,9 @@ import (
 // report from Agents' terminals included, which the backfill's sources do not hold (#28732).
 
 // The settings the binding check reads, as the manager stores them (assistant/models/models.go modelKeyPrefix and
-// models_launchers.go launchersManagedKey): the triage's category's record and the managed launchers.
+// models_launchers.go launchersManagedKey): the triage's own record, its category's and the managed launchers.
 const (
+	triageOwnRecordKey   = "model_config." + triage.Purpose
 	triageModelRecordKey = "model_config.inbox.triage"
 	managedLaunchersKey  = "launchers.managed"
 	launcherPrefix       = "launcher."
@@ -278,9 +279,15 @@ func checkTriageModel(ctx context.Context, st TriageStore, mf modelFile, allowOt
 			Model    string `json:"model"`
 		} `json:"binding"`
 	}
-	found, err := st.Setting(ctx, triageModelRecordKey, &record)
+	found, err := st.Setting(ctx, triageOwnRecordKey, &record)
 	if err != nil {
 		return fmt.Errorf("read the triage's model setting: %w", err)
+	}
+	if !found || record.Binding.Provider == "" { // it follows Sorting
+		record.Binding.Provider, record.Binding.Model = "", ""
+		if found, err = st.Setting(ctx, triageModelRecordKey, &record); err != nil {
+			return fmt.Errorf("read Sorting's model setting: %w", err)
+		}
 	}
 	stored, model := record.Binding.Provider, record.Binding.Model
 	if name, ok := strings.CutPrefix(stored, launcherPrefix); ok && model == "" {

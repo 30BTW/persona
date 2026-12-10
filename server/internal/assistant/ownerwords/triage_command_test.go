@@ -130,6 +130,17 @@ func TestTriageCommandChecksTheModelAndWritesNothing(t *testing.T) {
 	if out, err := run("--dry-run", "--model-file", good); err != nil || !strings.Contains(out, "stored launcher.relay / model-a") {
 		t.Errorf("the stored model: %v\n%s", err, out)
 	}
+	// The triage's own record, once it has a provider, is the one it runs on (#28773), Sorting's then aside.
+	if err := mem.PutSetting(ctx, "model_config.owner_words.triage", map[string]any{"revision": 1,
+		"binding": map[string]any{"provider": "launcher.relay", "model": "model-c"}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("--dry-run", "--model-file", good); err == nil || !strings.Contains(out, "stored launcher.relay / model-c") {
+		t.Errorf("the triage's own model: %v\n%s", err, out)
+	}
+	if out, err := run("--dry-run", "--model-file", modelFile(t, "launcher.relay", "model-c", url)); err != nil || !strings.Contains(out, "stored launcher.relay / model-c") {
+		t.Errorf("a file naming the triage's own model: %v\n%s", err, out)
+	}
 	if len(st.Rows()) != 0 {
 		t.Errorf("the dry run wrote %d lines", len(st.Rows()))
 	}

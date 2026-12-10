@@ -143,7 +143,11 @@ input, never a rule.
 - **What a round takes**: the newest pending lines that arrived in the last 48 hours and that the owner has not sorted
   themselves, in at most 3 batches of 20, one model call each. Older lines stay pending. Turning automatic triage on
   sorts the last two days' backlog, newest first, 60 lines a round.
-- **The model**: the purpose `owner_words.triage` under Sorting (`inbox.triage`), whose model it follows. The prompt is
+- **The model**: the purpose `owner_words.triage` under Sorting (`inbox.triage`), whose model it follows until it is
+  given its own (#28773): it keeps a record of its own, `model_config.owner_words.triage` (`models.OwnModelRecord`),
+  which Settings › Models offers with provider, model and effort fields and a reset, as Meeting minutes under
+  Information processing. A batch reads about 50k tokens and makes a judgment the owner relies on, which a model fit
+  for Sorting's short calls may not answer (#28731); setting it moves none of Sorting's other uses. The prompt is
   `server/internal/prompts/assistant/owner_words_triage.md` (English, its reasons and titles in the owner's language);
   the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
   tab, directory, conversation and words (cut to 1,500 characters), for a Persona conversation's line the turn before
@@ -234,8 +238,8 @@ only what the database holds, so a matter spanning two batches opens two tasks a
 
 A command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`
 names one: `{"provider", "model", "api", "base_url", "api_key_file", "bearer"}`. It must be the triage's: the provider
-and model Sorting's record stores (`model_config.inbox.triage`; the provider's default model when the record names
-none). The command prints both and refuses to run when they differ, or when nothing is stored, unless
+and model its own record stores (`model_config.owner_words.triage`, #28773) when that names a provider, else Sorting's
+(`model_config.inbox.triage`); the provider's default model when the record names none. The command prints both and refuses to run when they differ, or when nothing is stored, unless
 `--allow-other-model`. The key is read from `api_key_file` and never printed.
 
 ## Backfill and measurement
