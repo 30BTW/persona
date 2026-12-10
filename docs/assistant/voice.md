@@ -199,7 +199,6 @@ All UI text is localized; raw upstream text appears only in "Details".
 | View-and-answer-only device | No entry; forced connection gets 403 at forwarding | `answerOnly` |
 | Device revoked | Call disconnects immediately | Hub closes forwarded WS (3.6) |
 | Manager (assistant process) absent | No entry; active calls resume per 4.10, failure says "Assistant unavailable; try again later", with "Retry" | Forwarding 503 `assistant_offline` (section 2 "Extensions belong to the manager") |
-| Service address host changed | Settings Key becomes "Not set", with "Address changed; Key cleared, please enter it again" | 5.2 |
 | No microphone permission, or recording / dictation active | "Microphone permission needed · Open Settings" / "End recording first" | Local App |
 
 ## 2. Architecture
@@ -244,7 +243,7 @@ the hub forwards App HTTP / WS unchanged through `/api/v1/bus/relay` to the mana
 | Sent instruction (body + voice-context block) | Target session transcript; `sent_messages` (Postgres, deduplicated by `voice-<UUID>`) | Yes |
 | Agent reply | Target session transcript | Yes |
 | Upstream address, protocol, model list | Config of built-in voice row in `plugins` | Yes |
-| Upstream Key | `plugin_secrets`, AES-GCM with the manager's `secret.key`; cleared when address host changes | Yes, write-only |
+| Upstream Key | `plugin_secrets`, AES-GCM with the manager's `secret.key`; kept when the address changes, until the owner clears it | Yes, write-only |
 | Selected model / voice | Model-config purpose `plugin.<id>` / local App (by hub group + extension id) | Yes |
 | Captions, runs, currently asked card | Extension memory + App memory; App returns via `resume` on reconnect | **No** (caption persistence in phase two) |
 | A call's lines for its archive (#13249) | Extension memory during the call; then one Markdown file on the `archive_machine` computer | Only on that computer, only with `archive_machine` set (4.19) |
@@ -1094,13 +1093,13 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
     "tts_default_voice":{"type":"string","title":"TTS Default Voice","pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
     "tts_sample_rate":{"type":"integer","title":"TTS Sample Rate","minimum":8000,"maximum":48000}}}
   ```
-- **`secrets`**: `[{name: "key", title: "API Key", description: "Sent to the service as Authorization: Bearer"}, {name: "tts_key", title: "TTS API Key", description: "Optional API key sent as Authorization: Bearer only to the TTS endpoint above; cleared if the host changes"}]`.
-- **Bind keys to service addresses**:
-  - If `key` is set and `PUT -/config` changes `url` origin (scheme + host + port), the manager deletes `key` in the same request and notes it in the response; App and admin UI say "Address changed; Key cleared, please enter it again". `tts_key` follows `tts_url`'s origin independently under the same rule (#17843).
-  - Empty `url` makes `PUT -/secrets/key` return 400 (`needs_url`); empty `tts_url` makes `PUT -/secrets/tts_key` return 400 (`needs_url`).
-  - Prevents changing an address to an attacker's host and receiving its Bearer key.
-  - The same holds for both keys of the official `voice` package from the official market (#16264, `isVoiceProvider`), on a build without the module too (the manager reads `url` and `tts_url` itself); a local upload or a private market's package of the id is not held to it.
-  - Generic manifest `bound_to` field comes later.
+- **`secrets`**: `[{name: "key", title: "API Key", description: "Sent to the service address above as Authorization: Bearer."}, {name: "tts_key", title: "TTS API Key", description: "Optional API key, sent to the TTS endpoint above as Authorization: Bearer"}]`.
+- **Keys and addresses are set independently** (#28946):
+  - Changing or clearing `url` keeps `key`, and changing or clearing `tts_url` keeps `tts_key`, whoever saves the settings (the settings page, an assistant settings card, any `SetConfig` caller). A key stays until the owner clears it.
+  - Either key can be saved before its address; with no address it is simply unused (`GET /info.setup` says the address is missing).
+  - Each key goes to its own endpoint as `Authorization: Bearer`: `key` to `url` (the form's upstream), `tts_key` to the form's `tts_url` (never to a manager.json `tts_url`).
+  - Before #28946 a change of origin deleted the key and an empty address refused one (`needs_url`). Clearing `tts_url` to try the realtime service's own voice then lost `tts_key` without a word, and setting `tts_url` again left TTS answering 401.
+  - Trade-off: a saved address change now takes the key with it. Addresses change on the owner's settings page or through an assistant settings card the owner approves, which shows the address before and after.
 - `ssh`, `key_file`, `key_command`, an explicit `tools`, and `fake` dialect **manager.json only**: `key_command` executes on the manager's machine (usually hub machine).
 - **The form's upstream declares the function tools automatically** (#1420): without a `tools` switch it is auto (`Provider.Tools` unset), like any live-dialect upstream whose manager.json entry leaves `tools` out.
   Before, it never declared them, and on a GPT-Live-compatible service that only hands work over through declared function tools the model said it had handed a request to the main chat while nothing was sent.
@@ -1202,7 +1201,7 @@ An optional OpenAI-compatible streaming TTS endpoint lets voice calls speak with
 | `tts_model` | Form or manager.json | Sent as `model` in speech requests; empty sends `"default"`. Non-whitespace, up to 128 characters; invalid values warn (`tts_model`) and use `"default"`. |
 | `tts_default_voice` | Form or manager.json | Voice id (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`) used when the app picks none or picks one the endpoint does not list; invalid values warn (`tts_default_voice`) and are ignored. |
 | `tts_sample_rate` | Form or manager.json | Optional fallback PCM rate in Hz (`8000`–`48000`) when the endpoint sends no rate header; out-of-range values warn (`tts_sample_rate`) and are ignored. |
-| Secret `tts_key` | Extension secret only | Optional key sent only as `Authorization: Bearer` to `tts_url`. Refused (`400 needs_url`) while `tts_url` is empty and deleted automatically when `tts_url` changes origin or is cleared (`voiceKeyFollowsURL` / `voiceKeyNeedsURL`). Only whether it is set is ever shown or logged. |
+| Secret `tts_key` | Extension secret only | Optional key sent as `Authorization: Bearer` to the form's `tts_url`. It can be saved before `tts_url` and stays when `tts_url` changes or is cleared (unused while it is empty; #28946). Only whether it is set is ever shown or logged. |
 
 - **Endpoint contract**:
   - Required: `POST <speech URL>` with JSON `{"model", "input", "voice", "response_format": "pcm", "stream": true}` streaming headerless signed 16-bit little-endian mono PCM (rate from `X-Audio-Sample-Rate` or `X-Persona-Audio-Rate`, else the `rate` parameter of an audio `Content-Type` such as `audio/L16; rate=22050`, else `tts_sample_rate`, else `24000`). `stream: true` asks endpoints that synthesize a whole piece before answering to send each internal clause as it is ready. The field is not in OpenAI's schema, so an endpoint may refuse it, and many do so without naming it:
@@ -1465,7 +1464,7 @@ struct VoiceDeps { var api: () -> APIClient?                 // Refetch each con
 ### 6.7 Settings
 
 - Phase one generic **Settings › Extensions › Realtime Voice** details: address, name, protocol, model list, sample rate, write-only Key, enabled state.
-- Changed address host shows Key cleared.
+- Changing or clearing an address keeps its key (#28946).
 - **Voice outside a call** (#2411, `VoiceTimbreSection`): on that page, while the extension is on and running, on a device with calls (iPhone, iPad, Apple Vision Pro), a "Voice Chat" section with a Voice row: the voices of the model the use `plugin.<id>` picks (`VoiceConversation.resolveModel`, its default when that cannot be used) and the current one. A pick is stored per group of hubs, extension and the manager that copy runs on (`VoiceTimbre`, the same key the call's "⋯" writes), so the next call to that copy starts with it, and a call going on with this copy takes it up at once (`change(voice:)`). Every manager's running copy has its own section (#21994): the default manager's preferences keep the keys they always had (`voice.timbre.<group or ->.<extension>`), so nothing saved before is lost, and another manager's are kept as `<extension>@<manager>` (the web's `ownedSub`). The jitter buffer's lead (`VoiceLeadMemory`) is kept the same way. States as in the call's menu: "Loading voices…", "Couldn't load voices" with Retry, "None for this model". It is the app's own section: the extension's form, secrets and switch are unchanged, and other extensions' pages have nothing new. Voice Chat's "Open Settings" (the "+" menu's explanation, 6.1) already lands on this page.
 - **Only Send What I Just Said** (#5904, `VoiceSpeechGateSection` under the Voice row, shown with it and only when the extension's `/info` lists `speech_gate`): a switch, on by default, with the footer "When on, Persona sends a request only right after you speak, so an agent's results read aloud can't give instructions for you. Turn it off if it keeps holding back your own requests." Kept per group of hubs, extension and manager on this device (`VoiceSpeechGate`, UserDefaults `voice.speechGate.<group or ->.<extension>` for the default manager's copy and `….<extension>@<manager>` for another's, nothing kept while on); every call's `start` carries it, `speech_gate: false` when off and `true` when on (4.4: saying it also tells the hub the app has Send Anyway), and a call going on with this extension picks itself up again with it (`change(speechGate:)`, like the voice). A meeting call's `start` leaves it out and the switch never reopens one (4.17: the gate always holds there, with no Send Anyway). Visible and reversible (principle 3); the hub still logs what the gate would have decided. The web has no switch yet.
 - Model in call "⋯"; a dedicated model selector is phase two.

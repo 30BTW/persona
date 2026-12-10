@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +39,8 @@ const voiceExtensionID = "voice"
 const voiceSecretKey = "key"
 
 // voiceTTSSecretKey is the optional secret holding the streaming TTS endpoint's key, sent only to tts_url as Authorization: Bearer.
+// Neither key goes with its address: changing or clearing url or tts_url keeps it until the owner clears it (#28946);
+// with no address the key is unused.
 const voiceTTSSecretKey = "tts_key"
 
 // voiceBasePropertiesSchema are the settings form's upstream and archive fields (kept in order before the TTS
@@ -259,9 +259,8 @@ func voiceModule() (modapi.ExtensionModule, bool) {
 
 // isVoiceProvider says whether p provides the voice extension the host keeps its guarantees for: the built-in, or the
 // official package of its id (approvedModuleProvider), which the owner may have upgraded the built-in to or installed
-// fresh in a build without it. Its key follows its address (voiceKeyFollowsURL) as the built-in's does. A local upload
-// or a private market's package of the id never is. Called by the registry's BoundSecrets and SecretNeeds outside its
-// lock: the markets' lock it may take never waits for the registry's.
+// fresh in a build without it. A local upload or a private market's package of the id never is. It may take the
+// markets' lock.
 func (ps *extensions) isVoiceProvider(p *extension.Extension) bool {
 	if p == nil {
 		return false
@@ -463,105 +462,6 @@ func (ps *extensions) voiceView(ctx context.Context, p *extension.Extension, v *
 			v.Warnings = append(v.Warnings, i18n.T(l, "hub-voice_extension.warn_"+w))
 		}
 	}
-}
-
-// voiceKeyFollowsURL keeps each secret bound to the address it was set for (the registry's BoundSecrets,
-// docs/assistant/voice.md "Manifest"): a configuration that moves url or tts_url to another origin (scheme, host, port)
-// deletes its bound key before saving, whoever saves it, in the same registry operation a key is set in, so neither key
-// is ever sent as a Bearer to a host it was not given for.
-func (ps *extensions) voiceKeyFollowsURL(p *extension.Extension, old, next json.RawMessage) []string {
-	if !ps.isVoiceProvider(p) {
-		return nil
-	}
-	var cleared []string
-	if !sameOrigin(voiceURL(ps.modules(), old), voiceURL(ps.modules(), next)) {
-		cleared = append(cleared, voiceSecretKey)
-	}
-	if !sameOrigin(voiceTTSURL(ps.modules(), old), voiceTTSURL(ps.modules(), next)) {
-		cleared = append(cleared, voiceTTSSecretKey)
-	}
-	return cleared
-}
-
-// keyNeedsURLError is the refusal of a key while the settings have no address (the route answers needs_url).
-type keyNeedsURLError struct{ error }
-
-func (e keyNeedsURLError) Unwrap() error { return e.error }
-
-// voiceKeyNeedsURL refuses a key for the voice extension (isVoiceProvider) while its bound address is empty (the
-// registry's SecretNeeds): each key is set for its own address (voiceKeyFollowsURL).
-func (ps *extensions) voiceKeyNeedsURL(p *extension.Extension, name string, config json.RawMessage) error {
-	if name != voiceSecretKey && name != voiceTTSSecretKey || !ps.isVoiceProvider(p) {
-		return nil
-	}
-	switch name {
-	case voiceSecretKey:
-		if voiceURL(ps.modules(), config) != "" {
-			return nil
-		}
-		return keyNeedsURLError{i18n.Err("hub-voice_extension.key_needs_url")}
-	case voiceTTSSecretKey:
-		if voiceTTSURL(ps.modules(), config) != "" {
-			return nil
-		}
-		return keyNeedsURLError{i18n.Err("hub-voice_extension.tts_key_needs_url")}
-	default:
-		return nil
-	}
-}
-
-// voiceURL is the settings' realtime address ("" none), as the module reads its form; in a build without it, read
-// here, so the official package's key stays with its address too (its settings are the built-in's, url the same key).
-func voiceURL(s moduleswitch.Set, config json.RawMessage) string {
-	if voice, ok := builtinext.VoiceExtension(s); ok {
-		return voice.FormURL(config)
-	}
-	var f struct {
-		URL string `json:"url"`
-	}
-	_ = json.Unmarshal(config, &f)
-	return strings.TrimSpace(f.URL)
-}
-
-// voiceTTSURL is the settings' streaming TTS endpoint address ("" none), read as voiceURL is (tts_url).
-func voiceTTSURL(s moduleswitch.Set, config json.RawMessage) string {
-	if voice, ok := builtinext.VoiceExtension(s); ok && voice.FormTTSURL != nil {
-		return voice.FormTTSURL(config)
-	}
-	var f struct {
-		TTSURL string `json:"tts_url"`
-	}
-	_ = json.Unmarshal(config, &f)
-	return strings.TrimSpace(f.TTSURL)
-}
-
-// sameOrigin says whether two addresses have the same scheme, host and port (a default port written or not); two
-// empty ones do, an empty one and another do not.
-func sameOrigin(a, b string) bool {
-	if a == "" || b == "" {
-		return a == b
-	}
-	oa, ok1 := originOf(a)
-	ob, ok2 := originOf(b)
-	return ok1 && ok2 && oa == ob
-}
-
-func originOf(raw string) (string, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	port := u.Port()
-	if port == "" {
-		switch scheme {
-		case "wss", "https":
-			port = "443"
-		case "ws", "http":
-			port = "80"
-		}
-	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
 }
 
 // ErrNoVoice reports that no enabled voice extension is running for in-process full-duplex meeting voice.

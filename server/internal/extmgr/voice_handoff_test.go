@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
@@ -475,19 +474,19 @@ func TestVoiceHandoffAcceptsAnAddedEventsPoint(t *testing.T) {
 	}
 }
 
-// The official voice package's key follows its address as the built-in's does, on any build: another host deletes it
-// (the answer says so), no address refuses one. A local upload or a private market's package of the id is not held
-// to it (the host keeps that promise for the official one only). Saving settings from many goroutines while the
-// catalog is read neither deadlocks nor races: the registry's callbacks take the markets' lock, never the reverse.
-func TestVoiceProviderKeyFollowsTheAddress(t *testing.T) {
+// Every package of the voice id keeps both keys when its addresses move to another host or are cleared, and takes
+// either key with no address (#28946): the official package (isVoiceProvider) as the built-in, a local upload or a
+// private market's package as any extension. Saving settings from many goroutines while the catalog is read neither
+// deadlocks nor races: the registry's callbacks never wait for the markets' lock.
+func TestVoiceProviderKeysOutliveTheirAddresses(t *testing.T) {
 	ctx := context.Background()
 	h, phone, _ := marketHub(t)
 	mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.0.0", false, false))
 	other := newMarketKey(t).text
 	for _, tc := range []struct {
-		name    string
-		edit    func(*extension.Record)
-		follows bool
+		name     string
+		edit     func(*extension.Record)
+		official bool
 	}{
 		{"official, installed fresh", func(*extension.Record) {}, true},
 		{"official, the built-in's successor", func(r *extension.Record) {
@@ -503,51 +502,49 @@ func TestVoiceProviderKeyFollowsTheAddress(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = h.store.(extension.Store).DeleteExtensionSecret(ctx, voiceExtensionID, voiceSecretKey)
+			_ = h.store.(extension.Store).DeleteExtensionSecret(ctx, voiceExtensionID, voiceTTSSecretKey)
 			reg := restartExtensions(h)
 			reloadMarkets(h)
 			p := reg.SnapshotExact(voiceExtensionID)
-			if p == nil || p.Record.Source != extension.SourceInstalled || h.extensions.isVoiceProvider(p) != tc.follows {
+			if p == nil || p.Record.Source != extension.SourceInstalled || h.extensions.isVoiceProvider(p) != tc.official {
 				t.Fatalf("listed %+v, provider %v", p, h.extensions.isVoiceProvider(p))
 			}
-			keySet := func() bool { return reg.SecretsSet(ctx, reg.Get(voiceExtensionID))[voiceSecretKey] }
+			keySet := func(name string) bool { return reg.SecretsSet(ctx, reg.Get(voiceExtensionID))[name] }
 			if err := reg.SetSecret(ctx, voiceExtensionID, voiceSecretKey, "sk-test-voice", "test"); err != nil {
 				t.Fatal(err)
 			}
 			code, out := putTestExtensionConfig(t, h.routes(), "/api/v1/extensions/voice/-/config", h.cfg.Token, `{"config": {"url": "wss://b.example.com/v1/live"}}`)
-			if code != 200 {
-				t.Fatalf("config %d %v", code, out)
+			if code != 200 || out["secrets_cleared"] != nil || !keySet(voiceSecretKey) {
+				t.Fatalf("another host: %d %v, key set %v", code, out, keySet(voiceSecretKey))
 			}
-			cleared := slices.Equal(toStrings(out["secrets_cleared"]), []string{voiceSecretKey}) &&
-				slices.Contains(toStrings(out["warnings"]), i18n.T(i18n.Default, "hub-voice_extension.key_cleared"))
-			if cleared != tc.follows || keySet() == tc.follows {
-				t.Fatalf("another host: cleared %v, key set %v (%v)", cleared, keySet(), out)
-			}
-			// The TTS key (#17881) follows its own address the same way.
-			if err := reg.SetConfig(ctx, voiceExtensionID, json.RawMessage(`{"url":"wss://b.example.com/v1/live","tts_url":"https://tts-a.example.com/v1"}`), "test"); err != nil {
-				t.Fatal(err)
-			}
-			if err := reg.SetSecret(ctx, voiceExtensionID, voiceTTSSecretKey, "sk-test-tts", "test"); err != nil {
-				t.Fatal(err)
-			}
-			if err := reg.SetConfig(ctx, voiceExtensionID, json.RawMessage(`{"url":"wss://b.example.com/v1/live","tts_url":"https://tts-b.example.com/v1"}`), "test"); err != nil {
-				t.Fatal(err)
-			}
-			if ttsSet := reg.SecretsSet(ctx, reg.Get(voiceExtensionID))[voiceTTSSecretKey]; ttsSet == tc.follows {
-				t.Fatalf("another TTS host: the TTS key set %v", ttsSet)
-			}
-			if err := reg.SetConfig(ctx, voiceExtensionID, json.RawMessage(`{}`), "test"); err != nil {
-				t.Fatal(err)
+			// The TTS key (#17881) stays with its own address's changes the same way.
+			for _, config := range []string{
+				`{"url":"wss://b.example.com/v1/live","tts_url":"https://tts-a.example.com/v1"}`,
+				`{"url":"wss://b.example.com/v1/live","tts_url":"https://tts-b.example.com/v1"}`,
+				`{"url":"wss://b.example.com/v1/live"}`,
+				`{}`,
+			} {
+				if err := reg.SetConfig(ctx, voiceExtensionID, json.RawMessage(config), "test"); err != nil {
+					t.Fatal(err)
+				}
+				if config == `{"url":"wss://b.example.com/v1/live","tts_url":"https://tts-a.example.com/v1"}` {
+					if err := reg.SetSecret(ctx, voiceExtensionID, voiceTTSSecretKey, "sk-test-tts", "test"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !keySet(voiceSecretKey) || !keySet(voiceTTSSecretKey) {
+					t.Fatalf("%s: key set %v, TTS key set %v", config, keySet(voiceSecretKey), keySet(voiceTTSSecretKey))
+				}
 			}
 			for _, name := range []string{voiceSecretKey, voiceTTSSecretKey} {
-				err := reg.SetSecret(ctx, voiceExtensionID, name, "sk-test-voice", "test")
-				if refused := errors.As(err, new(keyNeedsURLError)); refused != tc.follows || !refused && err != nil {
+				if err := reg.SetSecret(ctx, voiceExtensionID, name, "sk-test-voice", "test"); err != nil {
 					t.Fatalf("%s without an address: %v", name, err)
 				}
 			}
-			if !tc.follows {
+			if !tc.official {
 				return
 			}
-			// The lock order: settings saves (BoundSecrets, SecretNeeds read the markets) beside catalog reads.
+			// The lock order: settings saves beside catalog reads.
 			done := make(chan struct{})
 			go func() {
 				defer close(done)

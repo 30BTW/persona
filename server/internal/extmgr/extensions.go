@@ -607,16 +607,10 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	reg.CanEnable = h.canEnableExtension // the inbox's rules (extension_inbox.go)
 	reg.PlanCandidates = h.extensionPlanCandidates
 	reg.PlanGuard = h.guardExtensionPlan
-	// The voice extension's key goes with its address (voice_extension.go).
-	reg.BoundSecrets = func(p *extension.Extension, old, next json.RawMessage) []string {
-		return append(ps.voiceKeyFollowsURL(p, old, next), directUsageKeysToClear(p, old, next)...)
-	}
-	reg.SecretNeeds = func(p *extension.Extension, name string, config json.RawMessage) error {
-		if err := ps.voiceKeyNeedsURL(p, name, config); err != nil {
-			return err
-		}
-		return directUsageKeyNeedsURL(p, name, config)
-	}
+	// A direct usage source's key goes with its HTTPS address (extension_usage_query.go). The voice extension's keys
+	// do not: they stay when its addresses change (#28946).
+	reg.BoundSecrets = directUsageKeysToClear
+	reg.SecretNeeds = directUsageKeyNeedsURL
 	reg.SettingsCheck = ps.settingsCheck // settings_check (extension_settings_check.go)
 	// The official imessage package is the built-in Messages connector's hand-off successor with the same inbox
 	// admission (its Inbox items enter through the host's built-in path, not extension triage), and its manifest

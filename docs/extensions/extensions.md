@@ -6349,7 +6349,7 @@ can set addresses, keys and switches; admin has a switch too:
 | `tts_default_voice` | Optional fallback voice id (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`), always included and marked default in `GET /voices` while TTS is configured. Also accepted in manager.json |
 | `tts_sample_rate` | Optional fallback PCM sample rate (`8000`–`48000` Hz) when the TTS response omits a rate header. Also accepted in manager.json |
 | Secret `key` | API key sent as `Authorization: Bearer`; encrypted with `secret.key` in `plugin_secrets`, write-only, endpoint reports only "set" |
-| Secret `tts_key` | Optional Bearer key sent only to `tts_url`; write-only secret in `plugin_secrets` (never manager.json), bound to `tts_url`'s origin like `key` is to `url` (#17843) |
+| Secret `tts_key` | Optional Bearer key sent to the form's `tts_url`; write-only secret in `plugin_secrets` (never manager.json). Kept when `tts_url` changes or is cleared, as `key` is when `url` is (#17843, #28946) |
 
 `ssh`, `key_file`, `key_command`, an explicit `tools` and additional upstreams are manager.json-only (`key_command` executes on the hub machine). Additional upstreams do not fit the deliberately restricted entry-list shape or its current web-only editing support, so the form still exposes the one upstream above.
 The form's upstream has no `tools` switch, so it is auto: it declares the function tools and drops them only if the service refuses them (#1420). To keep them off, configure that upstream in manager.json with `"tools": false` instead.
@@ -6360,16 +6360,13 @@ The form's upstream has no `tools` switch, so it is auto: it declares the functi
 - **Starts even without a usable upstream**: if there are no manager.json upstreams and the form lacks address or key, the extension still runs, `GET /health` returns 200, `GET /info.setup` says what is missing
   (`url_and_key` / `key` / `url`), and `/ws` returns `error{code: "no_upstream", fatal: true}`. Hub extension status is `needs_setup`,
   with a sentence such as "Real-time voice service address and key" in `needs_setup` (like `hubJSONWaitsForTriageModel`: running but needs configuration); the app only recognizes `running` voice extensions, so no voice entry appears.
-- **Keys are sent only to the address they were set for**: when config changes `url` to another origin (scheme + host + port; case, default port and path differences do not count),
-  the hub **deletes the key before saving config**, responds with `secrets_cleared: ["key"]` and adds "Address changed; key cleared. Please enter it again" to `warnings`; clearing the address counts as a change too.
-  With an empty address, `PUT …/-/secrets/key` returns 400 `needs_url`. The optional `tts_key` follows `tts_url`'s origin independently under the same rule (`secrets_cleared: ["tts_key"]`, `PUT …/-/secrets/tts_key` returns 400 `needs_url` while `tts_url` is empty; #17843). This prevents changing an address to an attacker's host and receiving its Bearer token.
-  - Implemented in the registry (`Registry.BoundSecrets` / `SecretNeeds`, hooks from `voice_extension.go`): applies to all `SetConfig` callers (assistant config changes, etc.), not just this endpoint;
-    checking, key deletion, config save and key setting share one registry operation lock, so interleaved requests cannot pair a key with an address it was never set for.
-  - **Prefer deletion on failure**: delete whether or not key-presence can be read (idempotent); unreadable presence still returns `secrets_cleared`. If deletion fails, save nothing, return 500 `secret_not_cleared`;
-    if config save fails after deletion (database write failure, 409), the error also includes `secrets_cleared` and the old address remains. Invalid form config (400) changes nothing and keeps the key.
+- **Keys stay when addresses change** (#28946): changing or clearing `url` keeps `key`, and changing or clearing `tts_url` keeps `tts_key`, for every `SetConfig` caller (this endpoint, assistant settings changes and the rest); a key stays until the owner clears it (`DELETE …/-/secrets/<name>`).
+  Either key can be saved before its address (`PUT …/-/secrets/key` and `…/tts_key` take a value with no address), and with no address it is simply unused. Each key goes to its own endpoint as `Authorization: Bearer`: `key` to `url`, `tts_key` to the form's `tts_url`.
+  The voice extension sets no `Registry.BoundSecrets` / `SecretNeeds` rule any more, so its config answers carry no `secrets_cleared`; those hooks hold only a direct usage source's key to its HTTPS address ("Usage extensions").
+  Before #28946 a change of origin deleted the key and an empty address refused one with 400 `needs_url`, which lost a TTS key when `tts_url` was cleared for a while. A saved address change now takes the key with it; addresses change on the owner's settings page or through an assistant settings card the owner approves, which shows the address before and after.
 - **The official package** (#16264): the official market's `voice` package may take this extension's row over
   (catalog upgrade on a build with the module, adoption of the row on one without it), with the same settings, key and
-  default meeting transcription; the key keeps following the address there too (`isVoiceProvider`). A hub whose
+  default meeting transcription; its keys stay when its addresses change too. A hub whose
   built-in has a manager.json entry, a quota gateway's upstream or a call archive computer (`archive_machine`) is not
   offered it and keeps the built-in; details in `docs/assistant/voice.md` ("Migration and rollback").
 - **Model fallback**: if the selected model's upstream disappears (address cleared, manager.json changed), no error/disconnect: use default model and voice, then send nonfatal `error{code: "model_unavailable"}` after connecting.

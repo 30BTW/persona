@@ -2302,6 +2302,9 @@ allowing concurrent "set key" to pair a key with an unintended address; and only
 checking/deleting under the same operation lock in `SetConfig` / `SetSecret`. Address changes delete unconditionally (idempotent); `SecretsSet` only decides response wording.
 For future safety-driven delete/reject decisions, don't rely on error-swallowing read APIs or split check-then-write in handlers.
 
+Later (#28946) the voice extension stopped binding its keys; the hooks now hold only a direct usage source's key. Clearing `tts_url` for a while to try the realtime service's own voice deleted `tts_key` silently, and every TTS request after `tts_url` came back answered 401: calls showed text with no sound, and nothing on the settings page said why.
+A rule that deletes an owner's credential as a side effect of another field costs more than it protects when that field is often emptied or switched for a while. Before adding one, ask whether the change itself is already the owner's own act (the settings page, or a settings card they approve that shows the old and new address).
+
 ## One large message on the bus holds up everything behind it (2026-11-13, #6574)
 
 - The bus between the hub and a manager is one WebSocket: `rpc.Peer` writes one message at a time, coder/websocket writes a message as one frame (it even compresses the whole message into a buffer first), and the reader decodes a whole line before it looks at the next. A 22 MB attachment inside `http.request` became a 30 MB line, and every other call to that manager (cards, to-dos, session lists, phone tools) waited until it was written. Compression makes the blocker smaller, not shorter-lived, and photos, PDFs and audio barely compress anyway.

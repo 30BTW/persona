@@ -688,9 +688,9 @@ chosen extension or on the phone. The apps' composer dictation is core; the exte
 `dictation` feature. Still in the core and named by string, to move as the host serves their slots: the channel kind
 (`channel.KindVoice`), `assistantwire.PluginsVoice`, the `voice` and `speech` extension points, the extension host's
 glue (`internal/extmgr/voice_extension.go`) and the `hub-voice_extension.*` strings. The official `voice` package
-(#16264) takes the built-in's row over as volc's does ("Modules from extensions"); the host keeps two guarantees for
-it on any build: its key follows its address (`isVoiceProvider`), and the default meeting transcription (`""`) follows
-the built-in's verified successor, never a package installed fresh. A gateway change restarts only the built-in. The developer tool
+(#16264) takes the built-in's row over as volc's does ("Modules from extensions"); the host keeps one guarantee for it
+on any build (`isVoiceProvider`): the default meeting transcription (`""`) follows the built-in's verified successor,
+never a package installed fresh. Its keys stay when its addresses change, as the built-in's do (#28946). A gateway change restarts only the built-in. The developer tool
 `server/scripts/transcribelive` measures live transcription and reads the knowledge base.
 
 ### Recording

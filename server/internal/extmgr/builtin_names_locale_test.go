@@ -209,7 +209,7 @@ func TestBuiltinConfigFormTranslationsComplete(t *testing.T) {
 	// config schema does not carry secret text); guard that map from going partial.
 	zhVoice := voiceTranslations()[i18n.ZhHans]
 	if zhVoice == nil || zhVoice.Secrets[voiceSecretKey] == nil ||
-		!strings.Contains(zhVoice.Secrets[voiceSecretKey].Description, "作为 Authorization: Bearer 发给服务") {
+		!strings.Contains(zhVoice.Secrets[voiceSecretKey].Description, "作为 Authorization: Bearer 发给上面的服务地址") {
 		t.Fatalf("voice zh-Hans key secret translation missing: %+v", zhVoice)
 	}
 }
