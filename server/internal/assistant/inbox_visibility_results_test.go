@@ -149,7 +149,7 @@ func TestInboxVisibilityResultRejectsUnverifiableContent(t *testing.T) {
 			h.Service.originSet(t.Context(), "server", "s1", OriginInbox, "synthetic-item", "")
 			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
 			text := toolText(res)
-			if !res.IsError || text != inboxVisibilityUnverifiedResult {
+			if !res.IsError || text != "The chat visibility boundary could not verify this tool result." {
 				t.Fatalf("unverifiable result = %+v", res)
 			}
 			for _, blocked := range []string{"PRIVATE", "SECRET"} {

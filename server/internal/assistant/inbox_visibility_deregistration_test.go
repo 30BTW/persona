@@ -32,7 +32,7 @@ func TestInboxVisibilityResultFailsClosedWhenProviderDisappears(t *testing.T) {
 	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	base.afterCall = func() { delete(ext.sources, "acme_search") }
 	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_search", json.RawMessage(`{"query":"synthetic"}`), true, OriginInbox)
-	if !res.IsError || toolText(res) != inboxVisibilityUnverifiedResult || strings.Contains(toolText(res), "DEREGISTERED-SECRET") {
+	if !res.IsError || toolText(res) != "The chat visibility boundary could not verify this tool result." || strings.Contains(toolText(res), "DEREGISTERED-SECRET") {
 		t.Fatalf("provider deregistration bypassed result filtering: %+v", res)
 	}
 	if len(base.calls) != 1 {

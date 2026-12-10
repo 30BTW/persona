@@ -1,10 +1,11 @@
-package assistant
+package inboxvisibility
 
 import (
 	"context"
 	"encoding/json"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -13,14 +14,14 @@ import (
 
 const inboxVisibilityUnverifiedResult = "The chat visibility boundary could not verify this tool result."
 
-// inboxVisibilityToolResult is the manager-side second boundary for global chat/message reads. The provider's existing
+// ToolResult is the manager-side second boundary for global chat/message reads. The provider's existing
 // inbox_visibility declaration authorizes the call; the manager independently filters its model-facing result. A fresh
 // configuration and capability check close the window where either changes while the provider call is in flight.
-func (s *Service) inboxVisibilityToolResult(ctx context.Context, machine, session, origin, name string, args json.RawMessage, result proto.ToolResult) proto.ToolResult {
-	if !s.isInboxModelCall(ctx, machine, session, origin) {
+func (c *Component) ToolResult(ctx context.Context, machine, session, origin, name string, args json.RawMessage, result proto.ToolResult) proto.ToolResult {
+	if !c.host.IsInboxModelCall(ctx, machine, session, origin) {
 		return result
 	}
-	source, kind, _, known := s.inboxVisibilityTool(name)
+	source, kind, _, known := c.Tool(name)
 	if known && kind != "search" && kind != "chats" ||
 		!known && !strings.HasSuffix(name, "_search") && !strings.HasSuffix(name, "_chats") {
 		return result
@@ -28,7 +29,7 @@ func (s *Service) inboxVisibilityToolResult(ctx context.Context, machine, sessio
 	denied := func() proto.ToolResult {
 		return proto.TextResult(inboxVisibilityUnverifiedResult, true)
 	}
-	fullCfg, err := s.inboxConfigFresh(ctx)
+	fullCfg, err := c.host.InboxConfigFresh(ctx)
 	if err != nil {
 		return denied()
 	}
@@ -41,7 +42,7 @@ func (s *Service) inboxVisibilityToolResult(ctx context.Context, machine, sessio
 	if !known {
 		return denied()
 	}
-	if !inboxVisibilitySource(cfg, source) {
+	if !cfg.AppliesTo(source) {
 		return result
 	}
 	resultKind := kind
@@ -61,8 +62,7 @@ func (s *Service) inboxVisibilityToolResult(ctx context.Context, machine, sessio
 			return denied()
 		}
 	}
-	preflight, ok := s.ext.(interface{ InboxVisibilityPreflight(string) bool })
-	if !ok || !preflight.InboxVisibilityPreflight(name) {
+	if !c.host.ToolPreflight(name) {
 		return denied()
 	}
 	// Provider errors are not a side channel for upstream response text. Preserve machine-readable retry metadata but
@@ -160,15 +160,16 @@ func inboxVisibilityResultRowExcluded(raw json.RawMessage, source string, cfg *a
 	kind := ""
 	if known {
 		if direct {
-			kind = KindDM
+			kind = string(assistantwire.InboxItemKindDM)
 		} else {
-			kind = KindGroup
+			kind = string(assistantwire.InboxItemKindGroup)
 		}
 	}
-	item := &InboxItem{Source: source, Kind: kind, Connector: &InboxConnector{Tags: []connector.Tag{{
+	// The row reads as a connector item with no Lark block whose one chat tag is the row's chat (as the root's
+	// inboxVisibilityMatch reads a stored item).
+	return inboxview.VisibilityMatch(cfg, source, kind, false, "", false, true, []connector.Tag{{
 		Key: connector.TagChat, Value: row.ChatID,
-	}}}}
-	return inboxVisibilityMatch(item, cfg)
+	}})
 }
 
 func inboxVisibilityDirectChatType(chatType, chatMode string) (direct, known bool) {

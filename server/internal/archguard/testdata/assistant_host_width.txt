@@ -43,6 +43,7 @@ segmentrotate         6    # embeds nothing
 inboxtranslate        5    # embeds platform.Base, platform.Routes
 task/taskapp          5    # embeds platform.Base
 commandgate           4    # embeds nothing
+inboxvisibility       4    # embeds platform.Base
 launcherlist          4    # embeds nothing
 ownerwords/source     4    # embeds platform.Base
 ownerwords/triage     4    # embeds platform.Base

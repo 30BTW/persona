@@ -1858,6 +1858,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   compiles unchanged through a one-line forwarder. The root's restart tests run the durable cards through a whole
   `Service` and stay in the root, unchanged; the component's own tests run on a `platformtest.FakeBase` with an
   in-memory `prepared_approvals` store.
+- **The Inbox's chat visibility boundary on tool calls** is `assistant/inboxvisibility` (#7891): which source a chat
+  tool reads, the veto before an Inbox conversation's call that would read an excluded chat or one the boundary cannot
+  verify, and the filter after a global search or chat list, which keeps only the rows the boundary can show.
+  `inbox_visibility_tools.go` and `inbox_visibility_results.go` moved with the codemod
+  (`server/scripts/assistant_extract/inboxvisibility.map` has the replay command and the hand edits). It holds no
+  state, so the `Service` gains no field: the root makes it at each use through `s.inboxVisibility()`, whose `Host`
+  over `platform.Base` the root answers in `inbox_visibility.go`. The `Host` asks the extension manager about a tool in
+  its own words (the source it reads, whether its provider declares the boundary's preflight), so no root type is in
+  its signatures. The Inbox's side of the boundary stays in `inbox_visibility.go`, because it reads and writes the
+  Inbox's book under its lock and names the Inbox's item, book and write, which wait for the Inbox plan's steps S8 and
+  S9: an item's exclusion with its merged members, the quarantine, the check before a model reads an item, the reply
+  preview and the owner style's inbox checks. The root's integration tests of the boundary run it through a whole
+  `Service` and stay in the root; the component's own tests run on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

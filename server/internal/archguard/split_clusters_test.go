@@ -168,6 +168,11 @@ var movedClusters = []struct {
 	// the fleet's side of a restored card and the root's own families' executors) is the root's side and matches no
 	// prefix; the root's restart tests keep their files' names.
 	{"assistant", "assistant/approvaldurable", []string{"approval_durable"}, nil},
+	// The Inbox's chat visibility boundary on the model's tool calls (#7891): which source a chat tool reads, the veto
+	// before an Inbox conversation's call and the filter on a global search's or chat list's result. inbox_visibility.go
+	// (the Host, and the Inbox's side of the boundary, which reads and writes the Inbox's book under its lock) stays in
+	// the root and matches neither prefix; the root's integration tests keep their files' names.
+	{"assistant", "assistant/inboxvisibility", []string{"inbox_visibility_tools", "inbox_visibility_results"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
