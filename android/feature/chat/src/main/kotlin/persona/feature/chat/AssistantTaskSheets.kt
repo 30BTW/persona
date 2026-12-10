@@ -559,12 +559,28 @@ private fun TaskDetailActionRow(
     }
 }
 
+/**
+ * Tasks shown in [conversation]'s task board and counted by the tray's "All N" action, matching
+ * [persona.core.domain.tasks.assistantEntries] and web `taskInConversation`: the main conversation
+ * watches every task; any other conversation watches tasks it originated or currently supervises.
+ */
+internal fun conversationTaskBoardTodos(
+    todos: List<Todo>,
+    conversation: String,
+    main: String?,
+): List<Todo> {
+    val isMain = !main.isNullOrBlank() && main == conversation
+    return todos.filter { isMain || it.origin == conversation || it.supervision?.supervisor == conversation }
+}
+
 /** "All" (iOS TaskBoardSheet): the conversation's tasks by where they are, then the agents no task stands for. */
 @Composable
 private fun TaskBoardSheet(host: AssistantTaskHost, onDismiss: () -> Unit) {
     val todos by host.tasks.todos.collectAsStateWithLifecycle()
+    val main by host.tasks.mainConversation.collectAsStateWithLifecycle()
     val pendingCards = remember(host.pending) { indexPendingCards(host.pending) }
-    val rows = todos.filter { it.origin == host.conversation }.map { it to host.tasks.stateOf(it, host.sessions, host.pending) }
+    val rows = conversationTaskBoardTodos(todos, host.conversation, main)
+        .map { it to host.tasks.stateOf(it, host.sessions, host.pending) }
     val agents = host.tasks.agentsOf(host.conversation, host.sessions)
     var removing by remember { mutableStateOf<Todo?>(null) }
     JSheet(onDismiss, title = stringResource(R.string.chat_task_board_title), scrollable = true) {
