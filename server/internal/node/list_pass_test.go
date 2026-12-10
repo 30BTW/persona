@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -152,5 +153,40 @@ func TestTranscriptPathTakesTheRolloutStatFromThePass(t *testing.T) {
 	}
 	if got := n.transcriptPath(id); got != "" {
 		t.Fatalf("without a pass the removed rollout is still found: %q", got)
+	}
+}
+
+func BenchmarkGuestDirChecks(b *testing.B) {
+	for _, k := range []int{2, 20} {
+		b.Run(fmt.Sprintf("K=%d", k), func(b *testing.B) {
+			home, err := filepath.EvalSymlinks(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			b.Setenv("PERSONA_HOME", n.dir)
+			for i := range 150 {
+				if err := os.WriteFile(filepath.Join(home, fmt.Sprintf("file-%d", i)), nil, 0o600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			cwds := make([]string, 0, k)
+			for i := range k {
+				cwd := filepath.Join(n.dir, "guest", fmt.Sprintf("guest-%d", i))
+				if err := os.MkdirAll(cwd, 0o700); err != nil {
+					b.Fatal(err)
+				}
+				cwds = append(cwds, cwd)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				dirs := newCodexListPass().guestDirs()
+				for _, cwd := range cwds {
+					if !dirs.ext(n, cwd) || dirs.room(n, cwd) {
+						b.Fatalf("%q should be an extension guest directory", cwd)
+					}
+				}
+			}
+		})
 	}
 }

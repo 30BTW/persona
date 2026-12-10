@@ -788,6 +788,7 @@ type codexListPass struct {
 	liveRows         map[string]proto.Session // healthy live Codex pane rows observed on this pass, for stall fallback
 	real             map[string]string        // path → realPath
 	links            map[string]listPathLinks
+	storedNames      map[storedNameKey]storedName // (on-disk parent, typed component) → first result for this pass, including misses (workspaceDiskCaseIn)
 	evalPath         func(string) (string, error)
 	stats            map[string]codexStat // exact path → file metadata or lookup error for this pass
 	statPath         func(string) (os.FileInfo, error)

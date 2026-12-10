@@ -366,6 +366,65 @@ func TestListPassAssistantChecksForkableRuntime(t *testing.T) {
 	}
 }
 
+func TestListPassGuestDirCanFork(t *testing.T) {
+	n, _, home := herdrNode(t)
+	t.Setenv("PERSONA_HOME", n.dir)
+	physicalHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestRoot := filepath.Join(physicalHome, ".persona", "guest")
+	first := mkdir(t, filepath.Join(guestRoot, "First", "Work"))
+	second := mkdir(t, filepath.Join(guestRoot, "Second", "Work"))
+	alias := filepath.Join(guestRoot, "Alias")
+	if err := os.Symlink(filepath.Dir(first), alias); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := mkdir(t, filepath.Join(home, "project"))
+
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, proto.EnginePaseo
+	now := time.Now()
+	transcripts := map[string]string{}
+	var sessions []proto.Session
+	for _, tc := range []struct{ transcriptID, cwd string }{
+		{sidA, filepath.Join(alias, "Work")},
+		{sidB, second},
+		{sidC, ordinary},
+	} {
+		id := "paseo-" + tc.transcriptID
+		// All transcripts are ordinary, so the guest decision comes from the session's cwd.
+		path := writeTranscript(t, home, ordinary, tc.transcriptID, now, `{"type":"custom-title","customTitle":"Runtime work"}`)
+		n.setPath(tc.transcriptID, path)
+		n.state.put(id, sessionState{Cwd: tc.cwd})
+		transcripts[id] = tc.transcriptID
+		sessions = append(sessions, proto.Session{
+			SessionID: id, SourceKind: proto.SourceRuntime, Agent: "claude", Cwd: tc.cwd, Status: proto.StatusDone, UpdatedAt: now,
+		})
+	}
+	h.setTranscripts(transcripts)
+	n.runtimes.setSessions(h, sessions)
+
+	plain := byID(n.sessionListIn(t.Context(), false, nil))
+	pass := newCodexListPass()
+	cached := byID(n.sessionListIn(t.Context(), false, pass))
+	for _, s := range sessions {
+		id := s.SessionID
+		want := s.Cwd == ordinary
+		if old, got := plain[id], cached[id]; old.SessionID != id || got.SessionID != id || old.CanFork != want || got.CanFork != want {
+			t.Errorf("%s: without pass present=%t CanFork=%t, with pass present=%t CanFork=%t, want both present with CanFork=%t",
+				id, old.SessionID == id, old.CanFork, got.SessionID == id, got.CanFork, want)
+		}
+	}
+	// The clean walk stops at Alias. Only the resolved walk reaches First/Work.
+	for _, key := range []storedNameKey{{guestRoot, "Alias"}, {filepath.Dir(first), filepath.Base(first)}} {
+		if !pass.storedNames[key].exists {
+			t.Errorf("list pass did not memoize %q in %q", key.part, key.dir)
+		}
+	}
+}
+
 func TestListPassAssistantChecksDeletedTranscript(t *testing.T) {
 	n, _, home := herdrNode(t)
 	t.Setenv("PERSONA_HOME", n.dir)

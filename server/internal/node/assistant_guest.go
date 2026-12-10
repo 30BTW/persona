@@ -621,10 +621,10 @@ func guestPathCandidatesIn(p string, pass *codexListPass) []string {
 			out = append(out, s)
 		}
 	}
-	add(workspaceDiskCase(clean))
+	add(workspaceDiskCaseIn(clean, pass))
 	if resolved := pass.realPath(clean); resolved != "" {
 		add(resolved)
-		add(workspaceDiskCase(resolved))
+		add(workspaceDiskCaseIn(resolved, pass))
 	}
 	return out
 }
