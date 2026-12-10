@@ -35,6 +35,12 @@ import {
   sessionRevisionPrompts,
   sessionRevisionTarget,
 } from "../../entry/src/main/ets/core/SessionRevision.ts";
+import {
+  parseHarmonyCapabilityCatalog,
+  parseHarmonyCapabilityDetail,
+  resolveHarmonyCategoryIconToken,
+  visibleCapabilityCategories,
+} from "../../entry/src/main/ets/core/IntegrationsV2.ts";
 
 const fixtureRoot = new URL("../../../spec/fixtures/", import.meta.url);
 const continuityFiles = [
@@ -734,4 +740,30 @@ test("branch version stepping navigates across multiple versions and back to act
     prefix: "<persona-context kind=\"quote\">ctx</persona-context>\n\n",
     editable: "Hello world",
   });
+});
+
+test("capabilities-catalog shared fixtures decode with open categories, off built-ins, and manager isolation", () => {
+  const doc = readJson("capabilities-catalog/views.json");
+  assert.ok(Array.isArray(doc.cases) && doc.cases.length > 0);
+  for (const tc of doc.cases) {
+    if (tc.expected.catalog) {
+      const cat = parseHarmonyCapabilityCatalog(tc.expected.catalog, "m-example");
+      assert.ok(cat, tc.name);
+      assert.equal(cat.total, tc.expected.catalog.total);
+      assert.equal(cat.items.length, tc.expected.catalog.items.length);
+      assert.equal(parseHarmonyCapabilityCatalog(tc.expected.catalog, "m-foreign"), null);
+      const visible = visibleCapabilityCategories(cat.categories);
+      assert.ok(visible.every((c) => c.count > 0));
+      for (const c of visible) {
+        if (!c.icon) assert.equal(resolveHarmonyCategoryIconToken(c.icon), "generic");
+      }
+    }
+    if (tc.expected.detail) {
+      const ref = tc.expected.detail.item.ref;
+      const detail = parseHarmonyCapabilityDetail(tc.expected.detail, ref.manager, ref.kind, ref.id);
+      assert.ok(detail, tc.name);
+      assert.equal(detail.sections.length, tc.expected.detail.sections.length);
+      assert.equal(parseHarmonyCapabilityDetail(tc.expected.detail, "m-foreign", ref.kind, ref.id), null);
+    }
+  }
 });

@@ -1,14 +1,16 @@
 /**
- * Pure TypeScript core logic for the unified Integrations projection
+ * Pure TypeScript core logic for the unified Capabilities Catalog (`/api/v1/assistant/capabilities`),
+ * legacy Integrations projection (`/api/v1/assistant/integrations`), built-in module lifecycle controls,
  * and `expected_revision` optimistic concurrency conflict recovery for extension configs,
  * channels, and extension trust.
  *
- * Uses Harmony-local type names (`HarmonyIntegration*`) so zero type names collide with
- * `schema/wire/integrations-projection.schema.json`.
+ * Uses Harmony-local type names (`Harmony*`) so zero type names collide with
+ * `schema/wire/integrations-projection.schema.json` or `schema/wire/capabilities-catalog.schema.json`.
  * Zero ArkUI imports so Node host tests and ArkTS can import directly.
  */
 
 export const INTEGRATIONS_MANAGER_HEADER: string = 'X-Persona-Manager';
+export const CAPABILITY_CATALOG_V1: string = 'capabilities_catalog_v1';
 
 export type HarmonyIntegrationKind =
   | 'service'
@@ -708,4 +710,815 @@ export function deduplicateCatalogWithHostedConnectors(
     const hostId = (item.extension_id || '').trim() || item.ref.id;
     return !installed.has(hostId);
   });
+}
+
+// ============================================================================
+// Pure Capabilities Catalog v1 (`/api/v1/assistant/capabilities`) & Module Lifecycle
+// ============================================================================
+
+export type HarmonyCapabilitySourceFilter = 'all' | 'installed' | 'builtin' | 'attention';
+
+export const HARMONY_CAPABILITY_SOURCE_FILTERS: readonly HarmonyCapabilitySourceFilter[] = [
+  'all',
+  'installed',
+  'builtin',
+  'attention'
+];
+
+export type HarmonyCategoryIconToken =
+  | 'channels'
+  | 'archive'
+  | 'apps'
+  | 'skills'
+  | 'recording'
+  | 'model'
+  | 'appearance'
+  | 'machine'
+  | 'diagnostics'
+  | 'generic';
+
+export interface HarmonyManagerCapabilitiesEntry {
+  readonly id: string;
+  readonly name?: string;
+  readonly online?: boolean;
+  readonly capabilities_catalog_v1?: boolean;
+  readonly capabilities?: readonly string[];
+}
+
+export interface HarmonyCategoryMeta {
+  readonly id: string;
+  readonly label: string;
+  readonly order: number;
+  readonly count: number;
+  readonly icon: string;
+}
+
+export interface HarmonyCapabilityRef {
+  readonly manager: string;
+  readonly kind: string;
+  readonly id: string;
+}
+
+export interface HarmonyCapabilityAvailability {
+  readonly state: string;
+  readonly reason: string;
+}
+
+export interface HarmonyCapabilityModuleLifecycle {
+  readonly module_id: string;
+  readonly enabled: boolean;
+  readonly loaded: boolean;
+  readonly compiled: boolean;
+  readonly restart_required: boolean;
+  readonly hot_reload: boolean;
+  readonly reason: string;
+}
+
+export interface HarmonyCapabilityContribution {
+  readonly point: string;
+  readonly count: number;
+  readonly names: string[];
+}
+
+export interface HarmonyCapabilityItem {
+  readonly ref: HarmonyCapabilityRef;
+  readonly name: string;
+  readonly description: string;
+  readonly origin: string;
+  readonly categories: string[];
+  readonly tier: string;
+  readonly availability: HarmonyCapabilityAvailability;
+  readonly relationship_issue: string;
+  readonly module_lifecycle?: HarmonyCapabilityModuleLifecycle;
+  readonly contributions: HarmonyCapabilityContribution[];
+}
+
+export interface HarmonyCapabilityCatalog {
+  readonly categories: HarmonyCategoryMeta[];
+  readonly items: HarmonyCapabilityItem[];
+  readonly total: number;
+}
+
+export interface HarmonyCapabilitySection {
+  readonly kind: string;
+  readonly ref: HarmonyCapabilityRef;
+  readonly availability: HarmonyCapabilityAvailability;
+  readonly edit: string;
+  readonly credentials_edit: string;
+}
+
+export interface HarmonyCapabilityDetail {
+  readonly item: HarmonyCapabilityItem;
+  readonly sections: HarmonyCapabilitySection[];
+}
+
+export interface HarmonyCapabilitySourceCounts {
+  readonly all: number;
+  readonly installed: number;
+  readonly builtin: number;
+  readonly attention: number;
+}
+
+export interface HarmonyCapabilityPartition {
+  readonly primary: HarmonyCapabilityItem[];
+  readonly advanced: HarmonyCapabilityItem[];
+}
+
+export interface HarmonyAssistantModulesView {
+  readonly enabled: string[];
+  readonly disabled: string[];
+  readonly opt_in: string[];
+  readonly loaded: string[];
+  readonly restart_required: boolean;
+}
+
+export interface HarmonyModuleToggleOutcome {
+  readonly enabled: boolean;
+  readonly loaded: boolean;
+  readonly restartRequired: boolean;
+  readonly appliedLive: boolean;
+}
+
+export const HARMONY_BUILTIN_MODULE_IDS: readonly string[] = [
+  'briefing',
+  'cache-monitor',
+  'engines-extra',
+  'execution-pools',
+  'github',
+  'health',
+  'imessage',
+  'knowledge-history',
+  'lark',
+  'mail',
+  'office',
+  'personal-todos',
+  'phone-extra',
+  'recording',
+  'screen-share',
+  'second-opinion',
+  'task-workspace',
+  'voice',
+  'volc',
+  'web-publishing',
+  'weekly-review'
+];
+
+function stringArray(value: Object | undefined): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value as Object[]) {
+    if (typeof entry === 'string') {
+      const clean = entry.trim();
+      if (clean) out.push(clean);
+    }
+  }
+  return out;
+}
+
+/** Reads `capabilities_catalog_v1` from a raw manager roster record (boolean flag or `capabilities` array). */
+export function managerCapabilitiesFlag(data: Record<string, Object> | undefined | null): boolean {
+  if (!data) return false;
+  if (data[CAPABILITY_CATALOG_V1] === true) return true;
+  const caps = data['capabilities'];
+  if (Array.isArray(caps)) {
+    for (const cap of caps as Object[]) {
+      if (typeof cap === 'string' && cap.trim() === CAPABILITY_CATALOG_V1) return true;
+    }
+  }
+  return false;
+}
+
+/** Extracts a typed manager roster capability entry from a raw manager record. */
+export function extractHarmonyManagerCapabilitiesEntry(
+  id: string,
+  data: Record<string, Object> | undefined | null
+): HarmonyManagerCapabilitiesEntry {
+  const rec = asRecord(data);
+  const cleanId = (id || str(rec, 'id')).trim();
+  const onlineVal = rec['online'];
+  return {
+    id: cleanId,
+    name: str(rec, 'name').trim() || undefined,
+    online: typeof onlineVal === 'boolean' ? onlineVal : undefined,
+    capabilities_catalog_v1: managerCapabilitiesFlag(rec),
+    capabilities: stringArray(rec['capabilities'])
+  };
+}
+
+/**
+ * Negotiates `capabilities_catalog_v1` strictly against the exact target Manager in the roster.
+ * Never falls back to another Manager's capabilities.
+ */
+export function supportsHarmonyCapabilitiesCatalog(
+  roster: readonly HarmonyManagerCapabilitiesEntry[],
+  targetManager: string
+): boolean {
+  const target = (targetManager || '').trim();
+  if (!target || !roster || roster.length === 0) return false;
+  for (const entry of roster) {
+    if ((entry.id || '').trim() !== target) continue;
+    if (entry.online === false) return false;
+    if (entry.capabilities_catalog_v1 === true) return true;
+    if (entry.capabilities && entry.capabilities.includes(CAPABILITY_CATALOG_V1)) return true;
+    return false;
+  }
+  return false;
+}
+
+export function capabilitiesCatalogPath(lang: string = ''): string {
+  const cleanLang = (lang || '').trim();
+  return cleanLang
+    ? '/api/v1/assistant/capabilities?lang=' + encodeURIComponent(cleanLang)
+    : '/api/v1/assistant/capabilities';
+}
+
+export function capabilitiesDetailPath(kind: string, id: string, lang: string = ''): string {
+  const base = '/api/v1/assistant/capabilities/' +
+    encodeURIComponent((kind || '').trim()) + '/' +
+    encodeURIComponent((id || '').trim());
+  const cleanLang = (lang || '').trim();
+  return cleanLang ? base + '?lang=' + encodeURIComponent(cleanLang) : base;
+}
+
+export function assistantModulesPath(): string {
+  return '/api/v1/assistant/modules';
+}
+
+export function managerRestartPath(managerId: string): string {
+  return '/api/v1/managers/' + encodeURIComponent((managerId || '').trim()) + '/restart';
+}
+
+export function buildModuleSwitchPutBody(moduleId: string, enabled: boolean): Record<string, Object> {
+  const body: Record<string, Object> = {};
+  body['module'] = (moduleId || '').trim();
+  body['state'] = enabled ? 'enabled' : 'disabled';
+  return body;
+}
+
+export function parseHarmonyAssistantModulesView(
+  raw: Record<string, Object> | undefined | null
+): HarmonyAssistantModulesView | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const hasAny = Array.isArray(raw['enabled']) ||
+    Array.isArray(raw['disabled']) ||
+    Array.isArray(raw['opt_in']) ||
+    Array.isArray(raw['loaded']) ||
+    typeof raw['restart_required'] === 'boolean';
+  if (!hasAny) return null;
+  return {
+    enabled: stringArray(raw['enabled']),
+    disabled: stringArray(raw['disabled']),
+    opt_in: stringArray(raw['opt_in']),
+    loaded: stringArray(raw['loaded']),
+    restart_required: raw['restart_required'] === true
+  };
+}
+
+/**
+ * Computes effective post-toggle lifecycle feedback from the server receipt and module metadata:
+ * - Uncompiled modules (`compiled === false`) never prompt for restart.
+ * - `hot_reload === true` modules apply live without restart prompt when `loaded` matches intent.
+ * - `hot_reload === false` modules require restart when saved intent differs from running `loaded`.
+ */
+export function deriveModuleToggleOutcome(
+  lifecycle: HarmonyCapabilityModuleLifecycle,
+  requestedEnabled: boolean,
+  receipt: HarmonyAssistantModulesView | null
+): HarmonyModuleToggleOutcome {
+  if (!lifecycle.compiled) {
+    return {
+      enabled: lifecycle.enabled,
+      loaded: lifecycle.loaded,
+      restartRequired: false,
+      appliedLive: false
+    };
+  }
+  const loadedNow = receipt
+    ? receipt.loaded.includes(lifecycle.module_id)
+    : (lifecycle.hot_reload ? requestedEnabled : lifecycle.loaded);
+  const restartRequired = !lifecycle.hot_reload &&
+    requestedEnabled !== loadedNow &&
+    (receipt ? receipt.restart_required : true);
+  const appliedLive = !restartRequired && loadedNow === requestedEnabled;
+  return {
+    enabled: requestedEnabled,
+    loaded: loadedNow,
+    restartRequired,
+    appliedLive
+  };
+}
+
+export function managerRestartErrorKey(status: number, code: string): string {
+  const clean = (code || '').trim();
+  if (clean === 'not_supervised') return 'capabilities_restart_err_not_supervised';
+  if (clean === 'restart_unsupported') return 'capabilities_restart_err_restart_unsupported';
+  if (clean === 'manager_quiesced') return 'capabilities_restart_err_quiesced';
+  if (clean === 'assistant_offline') return 'capabilities_restart_err_offline';
+  if (status === 404 && !clean) return 'capabilities_restart_err_restart_unsupported';
+  return '';
+}
+
+function parseCapabilityRef(
+  raw: Object | undefined,
+  expectedManager: string
+): HarmonyCapabilityRef | null {
+  const rec = asRecord(raw);
+  const manager = str(rec, 'manager').trim();
+  const kind = str(rec, 'kind').trim();
+  const id = str(rec, 'id').trim();
+  if (!manager || !kind || !id) return null;
+  if (expectedManager && manager !== expectedManager) return null;
+  return { manager, kind, id };
+}
+
+function parseCapabilityAvailability(raw: Object | undefined): HarmonyCapabilityAvailability | null {
+  const rec = asRecord(raw);
+  const state = str(rec, 'state').trim();
+  if (!state) return null;
+  return { state, reason: str(rec, 'reason').trim() };
+}
+
+function parseCapabilityModuleLifecycle(raw: Object | undefined): HarmonyCapabilityModuleLifecycle | undefined {
+  const rec = asRecord(raw);
+  const moduleId = str(rec, 'module_id').trim();
+  if (
+    !moduleId ||
+    typeof rec['enabled'] !== 'boolean' ||
+    typeof rec['loaded'] !== 'boolean' ||
+    typeof rec['compiled'] !== 'boolean' ||
+    typeof rec['restart_required'] !== 'boolean' ||
+    typeof rec['hot_reload'] !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    module_id: moduleId,
+    enabled: rec['enabled'] as boolean,
+    loaded: rec['loaded'] as boolean,
+    compiled: rec['compiled'] as boolean,
+    restart_required: rec['restart_required'] as boolean,
+    hot_reload: rec['hot_reload'] as boolean,
+    reason: str(rec, 'reason').trim()
+  };
+}
+
+function parseCapabilityContributions(raw: Object | undefined): HarmonyCapabilityContribution[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HarmonyCapabilityContribution[] = [];
+  for (const entry of raw as Object[]) {
+    const rec = asRecord(entry);
+    const point = str(rec, 'point').trim();
+    const rawCount = rec['count'];
+    if (!point || typeof rawCount !== 'number' || !Number.isFinite(rawCount as number) || (rawCount as number) < 0) continue;
+    const names = stringArray(rec['names']);
+    out.push({
+      point,
+      count: Math.floor(rawCount as number),
+      names
+    });
+  }
+  return out;
+}
+
+function parseCapabilityCategoryList(raw: Object | undefined): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw as Object[]) {
+    if (typeof entry !== 'string') continue;
+    const slug = entry.trim();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(slug);
+  }
+  return out;
+}
+
+function parseCategoryMetas(raw: Object | undefined): HarmonyCategoryMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: HarmonyCategoryMeta[] = [];
+  for (const entry of raw as Object[]) {
+    const rec = asRecord(entry);
+    const id = str(rec, 'id').trim();
+    const label = str(rec, 'label').trim();
+    const orderVal = rec['order'];
+    const countVal = rec['count'];
+    if (!id || !label || seen.has(id)) continue;
+    if (typeof orderVal !== 'number' || !Number.isFinite(orderVal as number)) continue;
+    if (typeof countVal !== 'number' || !Number.isFinite(countVal as number) || (countVal as number) < 0) continue;
+    seen.add(id);
+    out.push({
+      id,
+      label,
+      order: orderVal as number,
+      count: Math.floor(countVal as number),
+      icon: str(rec, 'icon').trim()
+    });
+  }
+  out.sort((a: HarmonyCategoryMeta, b: HarmonyCategoryMeta) => a.order - b.order);
+  return out;
+}
+
+/**
+ * Tolerant decoder for a single `/api/v1/assistant/capabilities` item.
+ * Strictly enforces owning Manager isolation while preserving unknown `kind`, `origin`, `tier`,
+ * `state`, `reason`, `relationship_issue`, and custom category slugs.
+ */
+export function parseHarmonyCapabilityItem(
+  raw: Object | undefined,
+  expectedManager: string = ''
+): HarmonyCapabilityItem | null {
+  const cleanManager = (expectedManager || '').trim();
+  const rec = asRecord(raw);
+  const ref = parseCapabilityRef(rec['ref'], cleanManager);
+  if (!ref) return null;
+  if (typeof rec['name'] !== 'string') return null;
+  const availability = parseCapabilityAvailability(rec['availability']);
+  if (!availability) return null;
+  const origin = str(rec, 'origin').trim() || 'unknown';
+  const tier = str(rec, 'tier').trim() || 'featured';
+  return {
+    ref,
+    name: rec['name'] as string,
+    description: str(rec, 'description').trim(),
+    origin,
+    categories: parseCapabilityCategoryList(rec['categories']),
+    tier,
+    availability,
+    relationship_issue: str(rec, 'relationship_issue').trim(),
+    module_lifecycle: parseCapabilityModuleLifecycle(rec['module_lifecycle']),
+    contributions: parseCapabilityContributions(rec['contributions'])
+  };
+}
+
+/**
+ * Tolerant decoder for `GET /api/v1/assistant/capabilities`.
+ * - Enforces exact Manager ownership on every item (rejects foreign-manager items with `null`).
+ * - Tolerates unknown `kind`, `origin`, `tier`, custom categories/icons, optional unknown top-level
+ *   fields (including source references with unknown `kind`), and all-modules-off catalogs.
+ */
+export function parseHarmonyCapabilityCatalog(
+  raw: Record<string, Object> | undefined | null,
+  expectedManager: string = ''
+): HarmonyCapabilityCatalog | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray(raw['items'])) return null;
+  if (raw['categories'] !== undefined && !Array.isArray(raw['categories'])) return null;
+  const cleanManager = (expectedManager || '').trim();
+
+  // If a response carries an optional legacy-style availability array, verify manager ownership
+  // without failing on unknown source ref kinds.
+  if (Array.isArray(raw['availability'])) {
+    for (const entry of raw['availability'] as Object[]) {
+      const rec = asRecord(entry);
+      if (rec['ref'] !== undefined && rec['ref'] !== null) {
+        const refRec = asRecord(rec['ref']);
+        const refManager = str(refRec, 'manager').trim();
+        if (cleanManager && refManager && refManager !== cleanManager) return null;
+      }
+    }
+  }
+
+  const items: HarmonyCapabilityItem[] = [];
+  for (const entry of raw['items'] as Object[]) {
+    const parsed = parseHarmonyCapabilityItem(entry, cleanManager);
+    if (!parsed) return null;
+    items.push(parsed);
+  }
+  const categories = parseCategoryMetas(raw['categories']);
+  const totalVal = raw['total'];
+  const total = typeof totalVal === 'number' && Number.isSafeInteger(totalVal as number) && (totalVal as number) >= 0
+    ? (totalVal as number)
+    : items.length;
+  return { categories, items, total };
+}
+
+/**
+ * Tolerant decoder for `GET /api/v1/assistant/capabilities/{kind}/{id}`.
+ * Strictly enforces owning Manager isolation and target resource identity (canonical or section ref),
+ * while tolerating unknown `kind`, `origin`, `tier`, `section.kind`, and custom categories.
+ */
+export function parseHarmonyCapabilityDetail(
+  raw: Record<string, Object> | undefined | null,
+  expectedManager: string = '',
+  requestedKind: string = '',
+  requestedId: string = ''
+): HarmonyCapabilityDetail | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray(raw['sections'])) return null;
+  const cleanManager = (expectedManager || '').trim();
+  const item = parseHarmonyCapabilityItem(raw['item'], cleanManager);
+  if (!item) return null;
+
+  const sections: HarmonyCapabilitySection[] = [];
+  for (const entry of raw['sections'] as Object[]) {
+    const rec = asRecord(entry);
+    const refRec = asRecord(rec['ref']);
+    const refManager = str(refRec, 'manager').trim();
+    if (cleanManager && refManager && refManager !== cleanManager) return null;
+    const ref = parseCapabilityRef(rec['ref'], cleanManager);
+    if (!ref) return null;
+    const kind = str(rec, 'kind').trim();
+    const edit = str(rec, 'edit').trim();
+    const availability = parseCapabilityAvailability(rec['availability']);
+    if (!kind || !edit || !availability) continue;
+    sections.push({
+      kind,
+      ref,
+      availability,
+      edit,
+      credentials_edit: str(rec, 'credentials_edit').trim()
+    });
+  }
+
+  const cleanKind = (requestedKind || '').trim();
+  const cleanId = (requestedId || '').trim();
+  if (cleanKind && cleanId) {
+    const matchesItem = item.ref.kind === cleanKind && item.ref.id === cleanId;
+    const matchesSection = sections.some((s: HarmonyCapabilitySection) =>
+      s.ref.kind === cleanKind && s.ref.id === cleanId
+    );
+    if (!matchesItem && !matchesSection) return null;
+  }
+
+  return { item, sections };
+}
+
+/** Maps server category icon tokens to semantic Harmony icon tokens, degrading unknown values to `'generic'`. */
+export function resolveHarmonyCategoryIconToken(icon: string | undefined): HarmonyCategoryIconToken {
+  const clean = (icon || '').trim();
+  switch (clean) {
+    case 'channels': return 'channels';
+    case 'archive': return 'archive';
+    case 'byApp': return 'apps';
+    case 'skills': return 'skills';
+    case 'recording': return 'recording';
+    case 'model': return 'model';
+    case 'lightMode': return 'appearance';
+    case 'machine': return 'machine';
+    case 'diagnostics': return 'diagnostics';
+    default: return 'generic';
+  }
+}
+
+/** Filters server categories to non-empty (`count > 0`) entries in stable server order. */
+export function visibleCapabilityCategories(
+  categories: readonly HarmonyCategoryMeta[]
+): HarmonyCategoryMeta[] {
+  const out: HarmonyCategoryMeta[] = [];
+  for (const cat of categories) {
+    if (cat.count > 0) out.push(cat);
+  }
+  out.sort((a: HarmonyCategoryMeta, b: HarmonyCategoryMeta) => a.order - b.order);
+  return out;
+}
+
+export function isHarmonyInstalledCapability(item: HarmonyCapabilityItem): boolean {
+  return item.origin === 'installed_extension' || item.origin === 'configured_extension';
+}
+
+export function isHarmonyBuiltinCapability(item: HarmonyCapabilityItem): boolean {
+  if (
+    item.origin === 'builtin_module' ||
+    item.origin === 'builtin_service' ||
+    item.origin === 'builtin_extension'
+  ) {
+    return true;
+  }
+  if (item.origin === 'standalone_connector' && item.module_lifecycle?.compiled === true) {
+    return true;
+  }
+  if (item.ref.kind === 'channel' && item.ref.id === 'apps') {
+    return true;
+  }
+  return false;
+}
+
+export function isHarmonyAttentionCapability(item: HarmonyCapabilityItem): boolean {
+  return item.availability.state === 'unavailable' || item.relationship_issue !== '';
+}
+
+export function countHarmonyCapabilitySources(
+  items: readonly HarmonyCapabilityItem[]
+): HarmonyCapabilitySourceCounts {
+  let installed = 0;
+  let builtin = 0;
+  let attention = 0;
+  for (const item of items) {
+    if (isHarmonyInstalledCapability(item)) installed++;
+    if (isHarmonyBuiltinCapability(item)) builtin++;
+    if (isHarmonyAttentionCapability(item)) attention++;
+  }
+  return { all: items.length, installed, builtin, attention };
+}
+
+/**
+ * Default "All" view with no category filter and no search query folds `tier === 'advanced'`
+ * built-in capabilities into a collapsible bottom group. Switching to Built-in, selecting a
+ * category, or searching displays them inline.
+ */
+export function shouldCollapseAdvancedBuiltins(
+  source: HarmonyCapabilitySourceFilter,
+  categoryId: string,
+  query: string
+): boolean {
+  return source === 'all' && !(categoryId || '').trim() && !(query || '').trim();
+}
+
+export function partitionHarmonyCapabilityItems(
+  items: readonly HarmonyCapabilityItem[],
+  collapseAdvanced: boolean
+): HarmonyCapabilityPartition {
+  if (!collapseAdvanced) {
+    return { primary: items.slice(), advanced: [] };
+  }
+  const primary: HarmonyCapabilityItem[] = [];
+  const advanced: HarmonyCapabilityItem[] = [];
+  for (const item of items) {
+    if (item.tier === 'advanced' && isHarmonyBuiltinCapability(item)) {
+      advanced.push(item);
+    } else {
+      primary.push(item);
+    }
+  }
+  return { primary, advanced };
+}
+
+export function filterHarmonyCapabilityItems(
+  items: readonly HarmonyCapabilityItem[],
+  source: HarmonyCapabilitySourceFilter,
+  categoryId: string = '',
+  query: string = '',
+  categoryLabels: Record<string, string> = {},
+  displayTitleFn?: (item: HarmonyCapabilityItem) => string,
+  displayDescFn?: (item: HarmonyCapabilityItem) => string
+): HarmonyCapabilityItem[] {
+  const cleanCat = (categoryId || '').trim();
+  const cleanQuery = (query || '').trim().toLowerCase();
+  const tokens = cleanQuery ? cleanQuery.split(/\s+/).filter((t: string) => !!t) : [];
+  const out: HarmonyCapabilityItem[] = [];
+
+  for (const item of items) {
+    if (source === 'installed' && !isHarmonyInstalledCapability(item)) continue;
+    if (source === 'builtin' && !isHarmonyBuiltinCapability(item)) continue;
+    if (source === 'attention' && !isHarmonyAttentionCapability(item)) continue;
+    if (cleanCat && !item.categories.includes(cleanCat)) continue;
+    if (tokens.length > 0) {
+      const parts: string[] = [
+        displayTitleFn ? displayTitleFn(item) : item.name,
+        item.name,
+        item.ref.id,
+        item.ref.kind,
+        item.origin,
+        item.module_lifecycle ? item.module_lifecycle.module_id : '',
+        displayDescFn ? displayDescFn(item) : item.description,
+        item.description
+      ];
+      for (const slug of item.categories) {
+        parts.push(slug);
+        const label = categoryLabels[slug];
+        if (label) parts.push(label);
+      }
+      const haystack = parts.join(' ').toLowerCase();
+      let matched = true;
+      for (const token of tokens) {
+        if (!haystack.includes(token)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function builtinModuleCopySlug(moduleId: string): string {
+  switch ((moduleId || '').trim()) {
+    case 'briefing': return 'briefing';
+    case 'cache-monitor': return 'cache_monitor';
+    case 'engines-extra': return 'engines_extra';
+    case 'execution-pools': return 'execution_pools';
+    case 'github': return 'github';
+    case 'health': return 'health';
+    case 'imessage': return 'imessage';
+    case 'knowledge-history': return 'knowledge_history';
+    case 'lark': return 'lark';
+    case 'mail': return 'mail';
+    case 'office': return 'office';
+    case 'personal-todos': return 'personal_todos';
+    case 'phone-extra': return 'phone_extra';
+    case 'recording': return 'recording';
+    case 'screen-share': return 'screen_share';
+    case 'second-opinion': return 'second_opinion';
+    case 'task-workspace': return 'task_workspace';
+    case 'voice': return 'voice';
+    case 'volc': return 'volc';
+    case 'web-publishing': return 'web_publishing';
+    case 'weekly-review': return 'weekly_review';
+    default: return '';
+  }
+}
+
+/** Returns the localized resource key for a built-in module's human-readable title, or `''` if unknown. */
+export function builtinModuleTitleKey(moduleId: string | undefined): string {
+  const slug = builtinModuleCopySlug(moduleId || '');
+  return slug ? 'capabilities_module_' + slug + '_title' : '';
+}
+
+/** Returns the localized resource key for a built-in module's concise description, or `''` if unknown. */
+export function builtinModuleDescKey(moduleId: string | undefined): string {
+  const slug = builtinModuleCopySlug(moduleId || '');
+  return slug ? 'capabilities_module_' + slug + '_desc' : '';
+}
+
+/**
+ * Resolves the owning built-in module ID when an item is a built-in capability (built-in module,
+ * built-in service, built-in extension, or compiled built-in connector). Official/third-party
+ * installed extensions return `''` so their own server title/description and origin stay intact.
+ */
+export function builtinModuleIdForItem(item: HarmonyCapabilityItem): string {
+  if (!isHarmonyBuiltinCapability(item)) return '';
+  if (item.module_lifecycle && item.module_lifecycle.module_id) {
+    return item.module_lifecycle.module_id;
+  }
+  if (item.ref.kind === 'builtin_module') return item.ref.id;
+  return '';
+}
+
+export function capabilityStateLabelKey(state: string): string {
+  switch (state) {
+    case 'available': return 'integrations_v2_state_available';
+    case 'module_off': return 'capabilities_badge_module_off';
+    case 'needs_setup': return 'integrations_v2_state_needs_setup';
+    case 'disabled': return 'integrations_v2_state_disabled';
+    case 'read_only': return 'integrations_v2_state_read_only';
+    case 'unavailable': return 'integrations_v2_state_unavailable';
+    default: return 'integrations_v2_state_available';
+  }
+}
+
+export function capabilitySectionLabelKey(kind: string): string {
+  switch (kind) {
+    case 'connection': return 'capabilities_section_connection';
+    case 'routing': return 'capabilities_section_routing';
+    case 'configuration': return 'capabilities_section_configuration';
+    default: return '';
+  }
+}
+
+export function capabilityContributionLabelKey(point: string): string {
+  switch (point) {
+    case 'mcp_tools': return 'capabilities_contrib_mcp_tools';
+    case 'tools': return 'capabilities_contrib_tools';
+    case 'hub_routes': return 'capabilities_contrib_hub_routes';
+    case 'api': return 'capabilities_contrib_api';
+    case 'shell_places': return 'capabilities_contrib_shell_places';
+    case 'ui': return 'capabilities_contrib_ui';
+    case 'background_jobs': return 'capabilities_contrib_background_jobs';
+    case 'schedules': return 'capabilities_contrib_schedules';
+    case 'skills': return 'capabilities_contrib_skills';
+    case 'settings': return 'capabilities_contrib_settings';
+    case 'prompt_sections': return 'capabilities_contrib_prompt_sections';
+    case 'chat_card_kinds': return 'capabilities_contrib_chat_card_kinds';
+    case 'composer_actions': return 'capabilities_contrib_composer_actions';
+    case 'chat_accessories': return 'capabilities_contrib_chat_accessories';
+    case 'channel':
+    case 'channel_kinds': return 'capabilities_contrib_channels';
+    case 'connectors': return 'capabilities_contrib_connectors';
+    case 'node_programs': return 'capabilities_contrib_node_programs';
+    case 'push_categories':
+    case 'notification_categories': return 'capabilities_contrib_notifications';
+    case 'db_migrations': return 'capabilities_contrib_storage';
+    case 'i18n_namespaces': return 'capabilities_contrib_i18n';
+    case 'frame_handlers': return 'capabilities_contrib_realtime';
+    case 'transcription': return 'capabilities_contrib_transcription';
+    case 'tts': return 'capabilities_contrib_tts';
+    case 'voice': return 'capabilities_contrib_voice';
+    case 'theme':
+    case 'themes': return 'capabilities_contrib_themes';
+    default: return '';
+  }
+}
+
+/** Formats an unknown contribution point or section slug into a readable fallback label. */
+export function formatCapabilitySlugLabel(raw: string): string {
+  const readable = (raw || '').replace(/[_-]+/g, ' ').trim();
+  if (!readable) return raw || '';
+  return readable.charAt(0).toUpperCase() + readable.slice(1);
+}
+
+export function capabilityLegacyTargetForRef(ref: HarmonyCapabilityRef): HarmonyLegacyTargetRoute {
+  if (ref.kind === 'extension') return { page: 'extension_detail', id: ref.id };
+  if (ref.kind === 'channel') return { page: 'channel_detail', id: ref.id };
+  if (ref.kind === 'connector') return { page: 'connector_detail', id: ref.id };
+  if (ref.kind === 'subscription' || ref.kind === 'push_source') return { page: 'phone_inbox_sources', id: ref.id };
+  return { page: '', id: ref.id };
+}
+
+export function isCapabilityContributionInactive(item: HarmonyCapabilityItem): boolean {
+  if (item.module_lifecycle) return !item.module_lifecycle.loaded;
+  return item.availability.state === 'module_off' || item.availability.state === 'disabled';
 }

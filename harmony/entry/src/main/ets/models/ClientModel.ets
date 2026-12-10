@@ -1,4 +1,6 @@
 import { turnChangesFromWork } from '../core/WorkPresentation';
+import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
+import { extractHarmonyManagerCapabilitiesEntry, supportsHarmonyCapabilitiesCatalog } from '../core/IntegrationsV2';
 import {
   TURN_CHANGES_SETTINGS_PATH,
   buildTurnChangesSettingsPayload,
@@ -2709,6 +2711,43 @@ export class ClientModel {
   }
   listedManagers(): ResourceRow[] {
     return this.managers.filter((row: ResourceRow) => !!row.id && !Wire.bool(row.data(), 'hidden'));
+  }
+  managerCapabilitiesRoster(): HarmonyManagerCapabilitiesEntry[] {
+    return this.managers.map((row: ResourceRow): HarmonyManagerCapabilitiesEntry =>
+      extractHarmonyManagerCapabilitiesEntry(row.id, row.data())
+    );
+  }
+  managerSupportsCapabilitiesCatalog(managerId?: string): boolean {
+    const target = ((managerId !== undefined ? managerId : '') || this.profile.manager || this.rosterDefaultId || '').trim();
+    return supportsHarmonyCapabilitiesCatalog(this.managerCapabilitiesRoster(), target);
+  }
+  managerDisplayName(managerId?: string): string {
+    const target = ((managerId !== undefined ? managerId : '') || this.profile.manager || this.rosterDefaultId || '').trim();
+    const row = this.managers.find((item: ResourceRow) => item.id.trim() === target);
+    if (row) {
+      const title = (row.title || Wire.text(row.data(), 'name')).trim();
+      if (title) return title;
+    }
+    return target;
+  }
+  async refreshManagerRoster(): Promise<void> {
+    if (!this.connected && !this.demo) return;
+    const generation = this.generation;
+    const scope = this.scope();
+    const repo = this.repo();
+    let rosterDefault = this.rosterDefaultId;
+    try {
+      const managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string, Object>) => {
+        const def = Wire.text(roster, 'default');
+        if (def) rosterDefault = def;
+      });
+      if (!this.owns(generation, scope)) return;
+      this.managers = ResourceRow.reconcile(this.managers, managers);
+      this.rosterDefaultId = rosterDefault;
+      this.applyCountsRosterReconcile(this.activeHubKey());
+    } catch (_) {
+      // Older hubs without /api/v1/managers keep existing roster state.
+    }
   }
   async selectListedManager(id: string, sourceScope: string): Promise<void> {
     if (sourceScope !== this.scope() || this.profile.manager === id) return;
@@ -7293,7 +7332,7 @@ export class ClientModel {
     };
     this.labsSeen = demo.labsSeenIds();
     this.rosterDefaultId = this.profile.manager;
-    this.managers = [ResourceRow.from(Wire.payload(['id', 'name'], ['demo', tr('local_demo')]), 'manager')];
+    this.managers = [ResourceRow.from(Wire.payload(['id', 'name', 'online', 'capabilities_catalog_v1'], ['demo', tr('local_demo'), true, true]), 'manager')];
     if (this.selected.kind === 'session') { const current = this.sessions.find((row: ResourceRow) => row.id === this.selected.id && row.machine === this.selected.machine); if (current) this.selected = current; }
     else if (this.selected.kind === 'conversation') { const current = this.conversations.find((row: ResourceRow) => row.id === this.selected.id && (!row.machine || !this.selected.machine || row.machine === this.selected.machine)); if (current) this.selected = current; }
     this.directoryReady = true; this.directoryLoading = false; this.directoryUnavailable = 0; this.directoryUnavailableHubs = []; this.publishDirectory(); this.syncSideViews();
