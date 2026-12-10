@@ -170,19 +170,22 @@ struct AssistantProfileTrust: View {
     }
 
     private var access: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text("Agents on your computers: see status, read chats, send messages, start new ones")
-                Text("Lark: messages, calendar, docs, meeting notes, tasks, mail")
-                Text("iPhone: contacts, calendar, reminders, location, health, photos")
-                Text("All the mail accounts you've added")
-                Text("Anything that acts on your behalf, like sending Lark messages, sending email, or creating events, asks you on your phone first.")
+        // A header that names its section: the shared fold's header and chevron (3.10.1, #23900), one card around it.
+        VStack(alignment: .leading, spacing: Theme.Space.flush) {
+            DisclosureSection {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text("Agents on your computers: see status, read chats, send messages, start new ones")
+                    Text("Lark: messages, calendar, docs, meeting notes, tasks, mail")
+                    Text("iPhone: contacts, calendar, reminders, location, health, photos")
+                    Text("All the mail accounts you've added")
+                    Text("Anything that acts on your behalf, like sending Lark messages, sending email, or creating events, asks you on your phone first.")
+                }
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+                .padding(.top, Theme.Space.s)
+            } label: {
+                Text("Has Access To").font(Theme.Font.heading).foregroundStyle(.primary)
             }
-            .font(Theme.Font.secondary)
-            .foregroundStyle(.secondary)
-            .padding(.top, Theme.Space.s)
-        } label: {
-            Text("Has Access To").font(Theme.Font.heading).foregroundStyle(.primary)
         }
         .card(padding: Theme.Space.l)
     }

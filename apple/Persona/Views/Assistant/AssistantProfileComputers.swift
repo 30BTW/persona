@@ -97,21 +97,27 @@ struct AssistantProfileComputers: View {
 
     @ViewBuilder private var runtimeDetails: some View {
         if let state = model.assistantConfig, let computer = model.machine(model.hubRef(state.machineID)) {
-            DisclosureGroup {
-                LabeledContent {
-                    Text(computer.name)
-                } label: {
-                    Text("Runs On")
-                }
-                if !state.cwd.isEmpty {
-                    LabeledContent {
-                        Text(state.cwd).textSelection(.enabled)
-                    } label: {
-                        Text("Working Directory")
+            // A header that names its section: the shared fold's header and chevron (3.10.1, #23900), one card around it.
+            VStack(alignment: .leading, spacing: Theme.Space.flush) {
+                DisclosureSection {
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        LabeledContent {
+                            Text(computer.name)
+                        } label: {
+                            Text("Runs On")
+                        }
+                        if !state.cwd.isEmpty {
+                            LabeledContent {
+                                Text(state.cwd).textSelection(.enabled)
+                            } label: {
+                                Text("Working Directory")
+                            }
+                        }
                     }
+                    .padding(.top, Theme.Space.s)
+                } label: {
+                    Text("Runtime Details").font(Theme.Font.heading).foregroundStyle(.primary)
                 }
-            } label: {
-                Text("Runtime Details").font(Theme.Font.heading).foregroundStyle(.primary)
             }
             .card(padding: Theme.Space.l)
         }
