@@ -13,7 +13,7 @@ import { SearchField } from "../../ui/SearchField";
 import { STATE_LABEL, stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import type { FilterCounts } from "../../lib/agent-filter";
-import { cx, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../../ui/atoms";
+import { cx, Menu, SidebarFoldChevron, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { ListError, ListLoading } from "../../ui/ListError";
 import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
@@ -706,7 +706,7 @@ function EarlierHeader({ count, needs, window, folded, onToggle }: { count: numb
         className="relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left [@media(pointer:coarse)]:min-h-11">
         <span className="min-w-0 truncate text-[12.5px] font-semibold text-ink-2">{t("paged-agents.earlier")}</span>
         <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{count}</span>
-        <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+        <SidebarFoldChevron open={!folded} className="shrink-0 text-ink-3 transition-transform" />
       </button>
       <NeedsCount n={needs} />
     </div>

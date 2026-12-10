@@ -77,7 +77,7 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
     const l = list.current, row = active.current;
     const fromPointer = activeKey !== undefined && hovered.current === activeKey;
     if (!fromPointer) hovered.current = undefined;
-    if (glide.current) glide.current.style.transition = fromPointer ? "none" : `top 160ms ${EASE}, height 160ms ${EASE}`;
+    if (glide.current) glide.current.style.transitionProperty = fromPointer ? "none" : "";
     // A hovered row is already under the pointer, even if part of it is clipped at the scroll edge.
     if (!l || !row || fromPointer) return;
     if (row.offsetTop < l.scrollTop) l.scrollTop = row.offsetTop;
@@ -86,7 +86,7 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
 
   useLayoutEffect(() => {
     const p = panel.current, row = active.current, g = glide.current;
-    if (g) Object.assign(g.style, { top: `${row?.offsetTop ?? 0}px`, height: `${row?.offsetHeight ?? 0}px`, opacity: row ? 1 : 0 });
+    if (g) Object.assign(g.style, { transform: `translateY(${row?.offsetTop ?? 0}px)`, height: `${row?.offsetHeight ?? 0}px` });
     if (!p || !hasDetails) return;
     const { side, top, height } = placePickerCard(p, list.current, row, card.current, { width, cardWidth: CARD_WIDTH, edge: EDGE });
     const label = side === "inside" ? row?.querySelector<HTMLElement>("[data-picker-title]") : undefined;
@@ -106,7 +106,8 @@ export function PickerMenu<T>({ items, current, label, itemKey, group, renderRow
         {header}
         {items.length > 0 && (
           <div ref={list} role="listbox" aria-label={label} onScroll={detail && !inside ? measure : undefined} className="relative min-h-0 overflow-y-auto overscroll-contain">
-            <span ref={glide} aria-hidden className="pointer-events-none absolute inset-x-0 rounded-control bg-hover" />
+            <span ref={glide} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 rounded-control bg-hover transition-transform motion-reduce:transition-none"
+              style={{ transitionDuration: "160ms", transitionTimingFunction: EASE }} />
             {items.map((item, i) => {
               const heading = group?.(item);
               const key = itemKey(item);

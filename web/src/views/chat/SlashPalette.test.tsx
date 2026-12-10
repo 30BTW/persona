@@ -148,7 +148,8 @@ describe("the card", () => {
     render(rows, 2);
     expect(card()).toBe(slot);
     expect(list.scrollTop).toBe(20);
-    expect(glide.style.top).toBe("72px");
+    expect(glide.style.transform).toBe("translateY(72px)");
+    expect(glide.style.height).toBe("36px");
     expect(options()[2].getAttribute("aria-selected")).toBe("true");
     move(1, 72);
     expect(onHover).toHaveBeenCalledTimes(1);
@@ -156,12 +157,12 @@ describe("the card", () => {
     // Keeping the hovered item's identity when the catalog inserts a row also leaves the scroll position alone.
     render([PLAIN, CONTINUE, PROMPT, COMPACT], 3);
     expect(list.scrollTop).toBe(20);
-    expect(glide.style.top).toBe("108px");
+    expect(glide.style.transform).toBe("translateY(108px)");
 
     // The next controlled selection stands in for ArrowUp going back to the first row.
     render(rows, 0);
     expect(list.scrollTop).toBe(0);
-    expect(glide.style.top).toBe("0px");
+    expect(glide.style.transform).toBe("translateY(0px)");
   });
 
   it("repositions the same detail element to either side without changing the selected row", () => {

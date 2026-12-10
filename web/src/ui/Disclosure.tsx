@@ -5,7 +5,7 @@
 // A fold whose header names its section instead (a form's "Advanced options", a list headed by a row of its own) is
 // DisclosureSection (./DisclosureSection.tsx), with this chevron and the same motion.
 import { useState, type ReactNode } from "react";
-import { Button, Collapse, cx } from "./atoms";
+import { Button, Collapse, cx, foldMotion } from "./atoms";
 import { Icon } from "./icons";
 import { t } from "../i18n";
 
@@ -22,7 +22,8 @@ export function disclosureLabel(kind: DisclosureKind, open: boolean, count = 0):
 
 /** The fold's chevron: pointing right while folded, turning down once open (a section header's too, DisclosureSection). */
 export function DisclosureChevron({ open, size = 12, className }: { open: boolean; size?: number; className?: string }) {
-  return <Icon name="chevronRight" size={size} stroke={2.2} className={cx("transition-transform", className)} style={{ transform: open ? "rotate(90deg)" : undefined }} />;
+  return <Icon name="chevronRight" size={size} stroke={2.2}
+    className={cx("transition-transform motion-reduce:transition-none", foldMotion(open), open && "rotate-90", className)} />;
 }
 
 /** A caller's own data-* attributes, kept on the fold's outer box (a test's or a style's hook). */

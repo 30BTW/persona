@@ -22,7 +22,7 @@ import { onShownHint } from "../../lib/shown-hints";
 import { useFolded } from "../../lib/use-folded";
 import { nestUnderParents, type StableRowOrder } from "../../lib/side-sessions";
 import { useHeldOrder } from "../../lib/sidebar-engaged";
-import { Button, Collapse, cx, Menu, sidebarFoldMotion } from "../../ui/atoms";
+import { Button, Collapse, cx, Menu, SidebarFoldChevron } from "../../ui/atoms";
 import type { MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { SESSION_LIST_METRICS, SESSION_LIST_STYLE } from "../../ui/list-metrics";
@@ -254,7 +254,7 @@ function ComputerGroup<T>({ section, first, machine, ...p }: SectionProps<T> & {
             <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", online ? "bg-green" : "bg-line-strong")} />
             <span className={cx("min-w-0 truncate text-label font-semibold", online ? "text-ink" : "text-ink-3")}>{p.machineName(section.machine)}</span>
             <span className="sr-only">{state}</span>
-            <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+            <SidebarFoldChevron open={!folded} className="shrink-0 text-ink-3 transition-transform" />
           </button>
           {!online && <span aria-hidden className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{state}</span>}
           <NeedsCount n={section.needs} />

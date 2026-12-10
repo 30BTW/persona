@@ -285,3 +285,33 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(onSendNow).not.toHaveBeenCalled();
   });
 });
+
+it("resizes the picker highlight to the active row and places it immediately on hover", async () => {
+  const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+    return this.textContent === "review" ? 36 : 0;
+  });
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.textContent === "review" ? 44 : 36;
+  });
+  cleanups.push(() => { top.mockRestore(); height.mockRestore(); });
+  mount({ commands: [
+    { word: "/draft", desc: "", text: "/draft" },
+    { word: "/review", desc: "", text: "/review" },
+  ] });
+  await type("/");
+  await rowReady("[data-slash-palette] [role=option]");
+  const list = host.querySelector("[data-slash-palette] [role=listbox]")!;
+  const highlight = list.querySelector<HTMLElement>(":scope > span[aria-hidden]")!;
+  const [first, second] = list.querySelectorAll<HTMLButtonElement>("[role=option]");
+
+  await press({ key: "ArrowDown" });
+  expect(second.getAttribute("aria-selected")).toBe("true");
+  expect(highlight.style.height).toBe("44px");
+  expect(highlight.style.transform).toBe("translateY(36px)");
+
+  act(() => first.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 5, clientY: 5 })));
+  expect(first.getAttribute("aria-selected")).toBe("true");
+  expect(highlight.style.height).toBe("36px");
+  expect(highlight.style.transform).toBe("translateY(0px)");
+  expect(highlight.style.transitionProperty).toBe("none");
+});

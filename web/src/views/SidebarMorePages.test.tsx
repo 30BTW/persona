@@ -100,18 +100,18 @@ describe("更多 in the sidebar", () => {
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     const more = moreButton()!;
-    // Collapse sidebarFold: a grid whose one row runs 0fr ↔ 1fr, the chevron spread with the same sidebarFoldMotion
+    // The grid and chevron use the same direction class.
     const fold = more.closest<HTMLElement>("[data-page-group]")!.querySelector<HTMLElement>(":scope > .grid")!;
     const chevron = more.querySelector<SVGElement>("svg")!;
     expect(fold.style.gridTemplateRows).toBe("0fr");
     act(() => more.click());
     await vi.waitFor(() => expect(fold.style.gridTemplateRows).toBe("1fr"));
-    expect(fold.getAttribute("style")).toContain("var(--sidebar-fold-open)");
-    expect(chevron.getAttribute("style")).toContain("var(--sidebar-fold-open)");
+    expect(fold.classList.contains("fold-open")).toBe(true);
+    expect(chevron.classList.contains("fold-open")).toBe(true);
     act(() => more.click());
     expect(fold.style.gridTemplateRows).toBe("0fr");
-    expect(fold.getAttribute("style")).toContain("var(--sidebar-fold-close)");
-    expect(chevron.getAttribute("style")).toContain("var(--sidebar-fold-close)");
+    expect(fold.classList.contains("fold-close")).toBe(true);
+    expect(chevron.classList.contains("fold-close")).toBe(true);
     // its rows stay while it shuts, so it folds over them instead of snapping to an empty box
     expect(moreRows()).toContain("收件箱");
   });

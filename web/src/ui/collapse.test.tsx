@@ -53,22 +53,15 @@ describe("Collapse", () => {
     expect(sidebarUnclipped[1]).not.toContain(clip);
   });
 
-  it("opts sidebar folds into the direction tokens and leaves every default fold on the legacy motion", () => {
-    const normal = renderToStaticMarkup(<Collapse open><p>trace</p></Collapse>);
-    expect(normal).toContain("duration-300");
-    expect(normal).not.toContain("--sidebar-fold");
-    expect(renderToStaticMarkup(<Collapse open={false}><p>trace</p></Collapse>)).toContain("opacity:0");
+  it.each([false, true])("uses the shared direction tokens with sidebarFold=%s", (sidebarFold) => {
+    const opening = renderToStaticMarkup(<Collapse open sidebarFold={sidebarFold}><p>trace</p></Collapse>);
+    expect(opening).toContain("fold-open");
+    const tracks = sidebarFold ? "grid-template-rows" : "grid-template-rows,opacity";
+    expect(opening).toMatch(new RegExp(`transition-property:${tracks}[;"]`));
 
-    const opening = renderToStaticMarkup(<Collapse open sidebarFold><p>trace</p></Collapse>);
-    expect(opening).toContain("transition-duration:var(--sidebar-fold-open)");
-    expect(opening).toContain("transition-timing-function:var(--sidebar-fold-open-ease)");
-    expect(opening).not.toContain("duration-300");
-    expect(opening).not.toContain("transition-[grid-template-rows,opacity]");
-
-    const closing = renderToStaticMarkup(<Collapse open={false} sidebarFold><p>trace</p></Collapse>);
-    expect(closing).toContain("transition-duration:var(--sidebar-fold-close)");
-    expect(closing).toContain("transition-timing-function:var(--sidebar-fold-close-ease)");
-    // The height masks fully visible content instead of fading a partly open group into an empty gap.
-    expect(closing).toContain("opacity:1");
+    const closing = renderToStaticMarkup(<Collapse open={false} sidebarFold={sidebarFold}><p>trace</p></Collapse>);
+    expect(closing).toContain("fold-close");
+    // Sidebar groups stay opaque while their track clips the rows. Other folds also fade.
+    expect(closing).toContain(sidebarFold ? "opacity:1" : "opacity:0");
   });
 });

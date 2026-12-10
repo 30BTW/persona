@@ -23,7 +23,7 @@ import { planInRow, planLabel, planLine } from "../lib/plan";
 import { answeredSession, answerPending, lastAnsweredAt } from "./assistant/answered-lookup";
 import { PersonaAvatar } from "./assistant/Persona";
 import type { AgentState, Session } from "../lib/types";
-import { cx, EASE, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../ui/atoms";
+import { cx, EASE, Menu, SidebarFoldChevron, useMenu, useNow, type MenuItem } from "../ui/atoms";
 import { askConfirm } from "../ui/confirm";
 import { StateTally, StatusMark } from "../ui/StatusMark";
 import { When } from "../ui/When";
@@ -194,7 +194,7 @@ export function SubHeading({ label, folded, onToggle, help, tally }: { label: st
         {onToggle ? (
           <button type="button" aria-expanded={!folded} onClick={onToggle} className="touch-hit relative flex w-full min-w-0 items-center gap-1 whitespace-nowrap rounded-[5px] text-left hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
             <span className="min-w-0 truncate">{label}</span>
-            <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+            <SidebarFoldChevron open={!folded} className="shrink-0 transition-transform" />
           </button>
         ) : label}
       </div>

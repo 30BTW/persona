@@ -19,12 +19,16 @@ import { STATE_LABEL, stateName } from "../lib/state-labels";
 
 export const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
 
-/** One sidebar group's content and chevron take the same direction-specific timing from the web motion tokens. */
-export function sidebarFoldMotion(open: boolean) {
-  return {
-    transitionDuration: open ? "var(--sidebar-fold-open)" : "var(--sidebar-fold-close)",
-    transitionTimingFunction: open ? "var(--sidebar-fold-open-ease)" : "var(--sidebar-fold-close-ease)",
-  } as const;
+/** Fold content and chevrons share the sidebar's direction-specific motion. */
+export function foldMotion(open: boolean) {
+  return open ? "fold-open" : "fold-close";
+}
+
+export function SidebarFoldChevron({ open, size = 10, stroke = 2.4, className = "transition-transform" }: {
+  open: boolean; size?: number; stroke?: number; className?: string;
+}) {
+  return <Icon name="chevron" size={size} stroke={stroke} className={cx(className, foldMotion(open))}
+    style={{ transform: open ? "none" : "rotate(-90deg)" }} />;
 }
 
 /** Spread on a field holding a secret that is not this site's password (a key, a computer's password): no spell check,
@@ -362,9 +366,8 @@ export function Kbd({ children }: { children: React.ReactNode }) {
  *  (`FoldMissed`, lib/fold-all.ts, #7440). */
 export function Collapse({ open, children, className = "", clipClassName = "", lazy: lazyProp, unclipped = false, sidebarFold = false }: { open: boolean; children: React.ReactNode; className?: string; clipClassName?: string; lazy?: boolean; /** Once open and still, the content isn't clipped: sticky headers inside it stick to the scroller, not to this box. */ unclipped?: boolean; /** Sidebar groups fold by clipping fully visible content, with the shared sidebar timing; lazy by default. */ sidebarFold?: boolean }) {
   const lazy = lazyProp ?? sidebarFold;
-  const [closing, setClosing] = useState(false);
   const [moving, setMoving] = useState(false);
-  const mounted = collapseMounted(lazy, open, closing);
+  const mounted = collapseMounted(lazy, open, moving && !open);
   const missed = useFoldRegion(lazy && sidebarFold, !mounted);
   // A lazy one's new content is laid out at 0fr first and the row opens a frame later: a long trace's first layout
   // would otherwise land inside the transition, which then starts most of the way open.
@@ -374,13 +377,9 @@ export function Collapse({ open, children, className = "", clipClassName = "", l
     // adjusted while rendering: the first frame of the change already has the content (opening) or keeps it (closing)
     setWas(open);
     setMoving(true);
-    setClosing(!open);
-    if (open && lazy && !closing) setLaidOut(false);
+    if (open && lazy && !moving) setLaidOut(false);
   }
-  const settle = () => {
-    setMoving(false);
-    setClosing(false);
-  };
+  const settle = () => setMoving(false);
   useEffect(() => {
     if (!moving) return;
     const t = setTimeout(settle, 450); // transitionend may not come (hidden tab, interrupted, no change in height)
@@ -392,14 +391,14 @@ export function Collapse({ open, children, className = "", clipClassName = "", l
     return () => cancelAnimationFrame(f);
   }, [open, laidOut]);
   const shown = open && laidOut;
-  const unclippedNow = unclipped && shown && !moving;
+  const clip = unclipped && shown && !moving ? "" : "overflow-clip [contain:layout_paint]";
   return (
     <div
-      className={`grid ${sidebarFold && !unclippedNow ? "overflow-clip [contain:layout_paint]" : ""} ${sidebarFold ? "transition-[grid-template-rows]" : "transition-[grid-template-rows,opacity] duration-300"} ${className}`}
+      className={cx("grid", foldMotion(open), sidebarFold && clip, className)}
       style={{
         gridTemplateRows: shown ? "1fr" : "0fr",
         opacity: sidebarFold || shown ? 1 : 0,
-        ...(sidebarFold ? sidebarFoldMotion(open) : { transitionTimingFunction: EASE }),
+        transitionProperty: sidebarFold ? "grid-template-rows" : "grid-template-rows,opacity",
         willChange: moving ? (sidebarFold ? "grid-template-rows" : "opacity") : undefined,
       }}
       onTransitionEnd={(e) => e.target === e.currentTarget && e.propertyName === "grid-template-rows" && settle()}
@@ -408,7 +407,7 @@ export function Collapse({ open, children, className = "", clipClassName = "", l
     >
       {/* overflow-clip rather than overflow-hidden: the collapsing track is still masked, but clip does not create a
           scroll container, so a sticky code head inside a fold sticks to the outer scroller instead of this box (#25169). */}
-      <div className={`min-h-0 min-w-0 ${!sidebarFold && !unclippedNow ? "overflow-clip [contain:layout_paint]" : ""} ${clipClassName}`}>{mounted && (missed ? <FoldMissed.Provider value={missed}>{children}</FoldMissed.Provider> : children)}</div>
+      <div className={`min-h-0 min-w-0 ${sidebarFold ? "" : clip} ${clipClassName}`}>{mounted && (missed ? <FoldMissed.Provider value={missed}>{children}</FoldMissed.Provider> : children)}</div>
     </div>
   );
 }
@@ -1127,10 +1126,14 @@ export function useMenu() {
 /** How long an overlay takes to leave: a little quicker than the enter it undoes (the card's slide-up 220 ms, the
  *  sheet's 300 ms, a toast's 220 ms). `glide`: a toast moving to its new place in the stack, as long as its slide-up. */
 export const EXIT_MS = { card: 160, sheet: 220, toast: 160, glide: 220 } as const;
-/** The card goes back the way it came in (slide-up's first frame, styles.css); the sheet back down. */
-export const CARD_OUT: Keyframe[] = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(12px) scale(0.985)" }];
+/** Cards and toasts fade as they drop. */
+function fadeDown(distance: number): Keyframe[] {
+  return [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${distance}px)` }];
+}
+
+export const CARD_OUT = fadeDown(12);
 const SHEET_OUT: Keyframe[] = [{ transform: "none" }, { transform: "translateY(100%)" }];
-const TOAST_OUT: Keyframe[] = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px) scale(0.985)" }];
+const TOAST_OUT = fadeDown(6);
 
 /** Whether an exit plays: the browser has the Web Animations API (jsdom has none) and reduced motion is not asked
  *  for. Otherwise an overlay goes at once, as it always did. */

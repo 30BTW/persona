@@ -10,9 +10,8 @@ import { moveGroupTo, tagGroupFoldedCounts, type ConversationTagGroup } from "..
 import type { LeaderCounts } from "../lib/direction-names";
 import { hasFoldedCounts } from "../lib/folded-counts";
 import type { ConversationGroup, Session } from "../lib/types";
-import { Collapse, cx, IconButton, Menu, sidebarFoldMotion } from "../ui/atoms";
+import { Collapse, cx, IconButton, Menu, SidebarFoldChevron } from "../ui/atoms";
 import { contextMenuProps } from "../ui/context-menu";
-import { Icon } from "../ui/icons";
 import type { MenuAt } from "../ui/menu-model";
 import { StateTally } from "../ui/StatusMark";
 import { GroupCount } from "./SidebarParts";
@@ -116,7 +115,7 @@ export function SidebarTagGroups({ groups, isGroupFolded, onToggleGroup, counts,
                   className="touch-hit relative inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full pr-1.5 pl-2 text-label font-semibold whitespace-nowrap text-ink [@media(pointer:coarse)]:min-h-11"
                 >
                   <span className="min-w-0 truncate">{group.tag}</span>
-                  <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-2 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+                  <SidebarFoldChevron open={!folded} className="shrink-0 text-ink-2 transition-transform" />
                 </button>
               </div>
               {foldedCounts && hasFoldedCounts(foldedCounts) && <StateTally chats counts={foldedCounts} />}

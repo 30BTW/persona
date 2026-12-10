@@ -30,13 +30,13 @@ describe("DisclosureSection", () => {
     expect(header().getAttribute("type")).toBe("button");
     expect(header().getAttribute("aria-expanded")).toBe("false");
     expect(header().textContent).toBe("Advanced options");
-    expect(chevron().style.transform).toBe("");
+    expect(chevron().classList.contains("rotate-90")).toBe(false);
     // as <details> did: a folded form's fields keep what was typed
     expect(host.querySelector("[data-inside]")?.closest("[inert]")).not.toBeNull();
     act(() => header().click());
     expect(header().getAttribute("aria-expanded")).toBe("true");
     expect(header().textContent).toBe("Advanced options");
-    expect(chevron().style.transform).toBe("rotate(90deg)");
+    expect(chevron().classList.contains("rotate-90")).toBe(true);
     expect(host.querySelector("[data-inside]")?.textContent).toBe("fields");
   });
 

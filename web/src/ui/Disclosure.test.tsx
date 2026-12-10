@@ -57,6 +57,29 @@ describe("Disclosure", () => {
     expect(host.querySelector("[data-inside]")?.textContent).toBe("facts");
   });
 
+  it("gives the chevron and content the same timing in both directions", () => {
+    act(() => root.render(<Disclosure><p>facts</p></Disclosure>));
+    const chevron = button().querySelector("svg")!;
+    const panel = button().nextElementSibling as HTMLElement;
+    for (const direction of ["open", "close"]) {
+      act(() => button().click());
+      for (const { classList } of [chevron, panel]) {
+        expect(classList.contains(`fold-${direction}`)).toBe(true);
+      }
+    }
+  });
+
+  it("keeps lazy contents mounted when closing reverses", () => {
+    act(() => root.render(<Disclosure><p data-inside>facts</p></Disclosure>));
+    act(() => button().click());
+    const content = host.querySelector("[data-inside]");
+    expect(content).not.toBeNull();
+    act(() => button().click());
+    expect(host.querySelector("[data-inside]")).toBe(content);
+    act(() => button().click());
+    expect(host.querySelector("[data-inside]")).toBe(content);
+  });
+
   it("nests: the original under the details", () => {
     act(() =>
       root.render(

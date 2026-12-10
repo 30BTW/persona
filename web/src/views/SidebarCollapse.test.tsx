@@ -335,14 +335,13 @@ describe("folding a block of the sidebar", () => {
     const section = title.closest(".mt-1, .mt-3")!;
     const fold = [...section.children].find((el) => el.classList.contains("grid")) as HTMLElement;
     const chevron = title.querySelector("svg")!;
-    const motion = (el: HTMLElement | SVGElement) => ({ duration: el.style.transitionDuration, curve: el.style.transitionTimingFunction });
-    expect(motion(fold)).toEqual({ duration: "var(--sidebar-fold-open)", curve: "var(--sidebar-fold-open-ease)" });
-    expect(motion(chevron)).toEqual(motion(fold));
+    expect(fold.classList.contains("fold-open")).toBe(true);
+    expect(chevron.classList.contains("fold-open")).toBe(true);
     expect(fold.style.opacity).toBe("1");
 
     act(() => title.click());
-    expect(motion(fold)).toEqual({ duration: "var(--sidebar-fold-close)", curve: "var(--sidebar-fold-close-ease)" });
-    expect(motion(chevron)).toEqual(motion(fold));
+    expect(fold.classList.contains("fold-close")).toBe(true);
+    expect(chevron.classList.contains("fold-close")).toBe(true);
     expect(fold.style.opacity).toBe("1");
   });
 

@@ -14,8 +14,7 @@ import { sameManager } from "../lib/manager-choice";
 import { useAgentSessions } from "../lib/sessions";
 import type { Session } from "../lib/types";
 import { useFolded } from "../lib/use-folded";
-import { Collapse, cx, sidebarFoldMotion } from "../ui/atoms";
-import { Icon } from "../ui/icons";
+import { Collapse, cx, SidebarFoldChevron } from "../ui/atoms";
 import type { GoFn, RegFn } from "./SidebarParts";
 import { SubHeading } from "./SidebarRows";
 
@@ -375,7 +374,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const foldLabel = folded ? t("sidebar.direction_tasks_expand", { name }) : t("sidebar.direction_tasks_collapse", { name });
   const disclosure = hasDisclosure ? (
     <button type="button" aria-expanded={!folded} aria-label={foldLabel} title={foldLabel} onClick={toggle} className={chevron}>
-      <Icon name="chevron" size={9} stroke={2.4} className="opacity-60 transition-transform group-hover/chevron:opacity-100" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+      <SidebarFoldChevron open={!folded} size={9} className="opacity-60 transition-transform group-hover/chevron:opacity-100" />
     </button>
   ) : (
     // nothing to open: the name stays in the column of the others

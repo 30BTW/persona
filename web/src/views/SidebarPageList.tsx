@@ -10,9 +10,8 @@ import { t } from "../i18n";
 import { chosen, getSidebarPrefs, placePage, removePageGroup, resetSidebarPrefs, undoSidebarReset, type PageSection } from "../lib/sidebar-pages";
 import { useFolded } from "../lib/use-folded";
 import { useFinePointer } from "../lib/viewport";
-import { Collapse, Menu, sidebarFoldMotion, toast, type MenuItem } from "../ui/atoms";
+import { Collapse, Menu, SidebarFoldChevron, toast, type MenuItem } from "../ui/atoms";
 import { contextMenuProps } from "../ui/context-menu";
-import { Icon } from "../ui/icons";
 import type { MenuAt } from "../ui/menu-model";
 import { lazyDialog } from "./LazyOverlay";
 import { pageLabel, type GoFn, type NavPage, type RegFn } from "./SidebarParts";
@@ -266,7 +265,7 @@ function PageFold({ id, title, pages, activeKey, onMenu, drag, children }: { id:
         className="flex min-w-0 items-center gap-2 rounded-row px-2 sidebar-row text-left text-meta text-ink-2 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11"
       >
         <span aria-hidden className="flex size-4 shrink-0 items-center justify-center text-ink-3">
-          <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ ...sidebarFoldMotion(open), transform: open ? "none" : "rotate(-90deg)" }} />
+          <SidebarFoldChevron open={open} size={11} stroke={2.2} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
         {waiting > 0 && <span title={waitingLabel} className="shrink-0 text-label font-semibold text-status-needs-ink tabular-nums"><span aria-hidden>{waiting}</span><span className="sr-only">{waitingLabel}</span></span>}
