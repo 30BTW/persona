@@ -6,15 +6,16 @@ import (
 	"net"
 	"os"
 	"syscall"
-
-	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
 // The inherited listener may have outlived a change to node.sock's mode.
-// Verify the path still names this Node's private socket and authenticate the
+// Verify the path still names the socket that accepted this connection and authenticate the
 // peer's UID, including for connections accepted before a mode was repaired.
-func (n *Node) terminalOutputSocketPrivate(c net.Conn) bool {
-	path := nodeclient.SocketPath()
+func terminalOutputSocketPrivate(c net.Conn, binding *socketBinding) bool {
+	if binding == nil {
+		return false
+	}
+	path := binding.path
 	addr, ok := c.LocalAddr().(*net.UnixAddr)
 	if !ok || addr.Name != path || !terminalOutputPeerOwner(c) {
 		return false
@@ -27,7 +28,5 @@ func (n *Node) terminalOutputSocketPrivate(c net.Conn) bool {
 	if !ok || st.Uid != uint32(os.Geteuid()) {
 		return false
 	}
-	n.sockMu.Lock()
-	defer n.sockMu.Unlock()
-	return n.sock != nil && os.SameFile(n.sock, fi)
+	return os.SameFile(binding.boundFileInfo, fi)
 }

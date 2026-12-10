@@ -202,14 +202,36 @@ A current node updates without waiting for any conversation to go idle: every he
 - The current node announces `session_host_v1` only when it is a resident node with an updater and the exit handover gate is open: the platform hands sessions over at the exit (in place at the exec on Linux/macOS, through the supervisor's restart of the new program on Windows) and the supervisor lets runners break away from its Job Object (`osproc.CheckRunnerBreakaway`, fail-closed). On Windows the gate stays closed while the Job Object forbids breakaway; runner launch itself also fails closed at the OS level, and the node then announces no handover capability so the hub keeps the legacy deployment. A node announcing `session_host_v1` reports `node.info.handover` after every hot update, an empty generation included. The legacy capability names `node_runner_v1` and `node_hot_update_v1` (`server/internal/nodeproto`) stay defined and in `nodeproto.Reserved` as wire identifiers for older nodes and the retained legacy Hub path; the current node never appends them to its capabilities.
 ## Socket handover
 
-Hooks, `personad mcp` and runtimes reach the node on `node.sock` and `runtime.sock`, not on the attach socket. A resident node keeps each of them as one listening socket for its whole life (`server/internal/node/sockkeep.go`): standby, a connection's Node and the runtime host serve views of it in turn, so a connection that arrives between two owners waits in the socket's backlog instead of being refused, and the socket file at the path never changes.
+Hooks, `personad mcp` and runtimes reach the node on `node.sock` and `runtime.sock`. The resident holds
+`node-attach.sock.run` from startup through shutdown or exec. A standalone node takes the same lock to claim both
+paths together and again for each repair. A late resident can start while standalone still serves and take over
+after the existing restart barrier. A relay gives an unresponsive resident a bounded wait and reports the failure.
 
-- **Unix (in-place exec).** When the replacement's `node-update-check` reports `socket_handover`, the exec hands both listeners over as well, in `PERSONA_NODE_HANDOVER_SOCKETS=<pid>:<node.sock fd>:<runtime.sock fd>` beside the existing three-field `PERSONA_NODE_HANDOVER` ticket (which keeps its exact format, so an older image still reads it). Right before the exec the node stops accepting on them; a hook or MCP call that dials during the exec sits in the backlog and the new image, which adopts the same sockets, answers it. A first dial no longer meets "no node" during an update, and a call is never cut after it was sent. A replacement without `socket_handover` (an older build, a downgrade) gets only the old ticket and binds both paths anew, as before; a socket ticket that does not check out (another pid, a descriptor that is not a socket on that path) is dropped and the path is bound anew, never a reason not to start.
+On Unix, the resident retains a healthy listener while standby and hub connections take turns accepting from it.
+Checks compare the path with the entry recorded at bind time. A missing path can be rebound. The node probes a
+replacement socket and, after a refused connection, rechecks the directory entry under the lock before removing it.
+Standby can also reclaim a hook socket that accepts connections and stops answering the node ping.
+
+- **Unix (in-place exec).** The three-field `PERSONA_NODE_HANDOVER` attach and run-lock ticket keeps its original
+  format. For `node.sock` and `runtime.sock`, normal updates and startup rollbacks negotiate an optional ticket via
+  `node-update-check`. When the replacement reports `socket_handover_identity`, each handed-over slot in
+  `PERSONA_NODE_HANDOVER_SOCKETS` carries the listener descriptor and the device and inode recorded at bind time.
+  The sender rechecks each slot before exec. The receiver checks the listener address and the current socket entry
+  without connecting or accepting, leaving queued clients for the new image. A mismatched slot goes through the
+  usual locked recovery while the other valid slots keep listening.
+- **Mixed Unix versions.** A replacement that reports only `socket_handover` receives the legacy descriptor-only
+  format after the same sender checks. A replacement that reports neither socket capability receives only the
+  attach ticket. On the first upgrade from a sender that provides bare descriptors, the new image discards those
+  unverifiable optional slots and recovers the paths under the lock. Clients queued on those slots may need to
+  reconnect and retry once. An MCP call already sent follows the usual delivery rules.
 - **Windows (and any restart without exec).** The node exits and its supervisor starts the new program as a new process, so the sockets cannot be handed over. Just before it exits for the restart the node writes `node-restarting` beside `node.sock`; the next node removes it as soon as it listens. A hook whose first dial finds no node while a mark younger than 30 s is there retries every 250 ms for up to 5 s (`nodeclient/restartmark.go`) instead of handing its dialog straight back to the terminal; without a mark, or with an older one, one dial decides as before. `personad mcp` already retries a call that was never sent for 15 s.
 
 ## Verification
 
 - hub: `TestLinkedDeploy*`, `TestUpdateNodesQueuesOfflineLinkedMachine`, covering chunking, resume position, bad confirm positions, no update while busy, becoming busy before commit, target version confirmation, recovery after a hub restart, and offline targets.
+- Unix socket handover: `TestSocketExecKeepsHealthyBacklogs` runs two consecutive execs with queued hook, MCP, runtime
+  and attach clients. `TestSocketExecMixedVersions` exercises both directions of the legacy ticket transition.
+  `TestFailedExecGivesTheKeptSocketsBack` checks live accept loops after a failed exec.
 - node / local updater: isolated executable and temporary HOME, covering a complete package, a corrupt package, the wrong version, concurrent requests, resident process restart, confirmation and rollback on failure. Never install or stop the dev machine's real `com.persona.node` service.
 - Windows: `TestWindowsSupervisedUpdateConfirmsOrRollsBack` runs the node as persona-link's supervisor does (restarted at once on the restart code): the update confirms after the restart, and an unconfirmed version, one that crashes at startup and a build that cannot take updates on Windows (never records its new pid) are rolled back; `TestReplaceFileMovesARunningProgramAside` and `TestDiscardRetiresAFileInUse` cover the swap of a running program's file and a backup still in use. CI cross-compiles Windows only, so run these on a Windows computer when changing `nodeupdate`.
 - Declared supervisor: `TestDeclaredSupervisor*` run the node without systemd's or launchd's environment, as `node --attach --supervised` under a loop that restarts it on exit: the update confirms in place (same pid, no restart, no `systemd-run`), an unconfirmed version and a version that crashes at startup are both rolled back and the old one comes back through the restart, and a `ps` that cannot report start times (BusyBox) is refused with its own reason. Also run as uid 2000 in a Debian container with `--cap-drop ALL`, `no-new-privileges` and `--init`.

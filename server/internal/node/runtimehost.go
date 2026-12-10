@@ -67,7 +67,9 @@ type RuntimeHost struct {
 	dtimes     daemonTimings // zero: defaultDaemonTimings (tests make them quick)
 
 	// ctx is Listen's: what runs for the socket's sake (the Paseo bridge) ends with it.
-	ctx context.Context
+	ctx        context.Context
+	socket     *socketWatch
+	socketDone chan struct{}
 	// paseo runs the Paseo bridge while the machine's engine is Paseo (paseobridge.go).
 	paseo paseoBridge
 	// orca runs the bridge to Orca's structured sessions while the machine's engine is Orca (orcabridge.go).
@@ -536,42 +538,59 @@ func (h *runtimeConn) drainHubNotifications() {
 	}
 }
 
-// Listen serves runtimes on the socket until ctx ends, re-creating the socket file if something removes it (an older
-// node shutting down), as the hook socket does. It dials the daemons in daemons.json beside the socket too.
+// Listen serves a standalone runtime endpoint until ctx ends. A resident's
+// Attach supplies its run lock to listen instead.
 func (rh *RuntimeHost) Listen(ctx context.Context) error {
-	rh.ctx = ctx
-	if _, err := rh.listenOnce(ctx); err != nil {
-		rh.ctx = nil
+	owner := &socketOwner{lockPath: filepath.Join(filepath.Dir(rh.path), filepath.Base(AttachSocketPath())+".run")}
+	w := rh.runtimeSocket(ctx, owner)
+	if err := w.check(socketLockWait); err != nil {
 		return err
 	}
-	rh.listenPipe(ctx)
-	rh.startDaemons(ctx)
-	if rh.autoCompanions {
-		rh.setAgyBridge(true)
-		rh.setOpencodeBridge(true)
-		rh.setAgyDesktopBridge(true)
+	rh.startSocket(w)
+	return nil
+}
+
+func (rh *RuntimeHost) runtimeSocket(ctx context.Context, owner *socketOwner) *socketWatch {
+	return &socketWatch{ctx: ctx, owner: owner, path: rh.path, wake: make(chan struct{}, 1), logf: rh.logger.Printf}
+}
+
+// RequestSocketCheck queues an early check on the same worker as the periodic
+// check. Multiple requests can share one check.
+func (rh *RuntimeHost) RequestSocketCheck() {
+	if rh.socket != nil {
+		select {
+		case rh.socket.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (rh *RuntimeHost) startSocket(w *socketWatch) {
+	rh.ctx, rh.socket = w.ctx, w
+	rh.socketDone = make(chan struct{})
+	rh.listenPipe(w.ctx)
+	rh.startDaemons(w.ctx)
+	var companionsStarted bool
+	serve := func(view *socketView) {
+		rh.serveRuntimeSocket(w.ctx, view)
+		if rh.autoCompanions && !companionsStarted && w.ctx.Err() == nil {
+			companionsStarted = true
+			rh.setAgyBridge(true)
+			rh.setOpencodeBridge(true)
+			rh.setAgyDesktopBridge(true)
+		}
+	}
+	if w.view != nil {
+		serve(w.view)
 	}
 	rh.bgWG.Add(1)
 	go func() {
 		defer rh.bgWG.Done()
-		t := time.NewTicker(15 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				rh.cancelPendingLeaseReleases()
-				return
-			case <-t.C:
-			}
-			if _, err := os.Stat(rh.path); os.IsNotExist(err) {
-				rh.logger.Printf("runtime socket vanished, re-creating")
-				if _, err := rh.listenOnce(ctx); err != nil {
-					rh.logger.Printf("runtime socket: %v", err)
-				}
-			}
-		}
+		defer close(rh.socketDone)
+		w.run(serve)
+		rh.cancelPendingLeaseReleases()
+		rh.stopBridges()
 	}()
-	return nil
 }
 
 // stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
@@ -600,30 +619,11 @@ func (rh *RuntimeHost) mcpConfig() string {
 	return filepath.Join(filepath.Dir(rh.path), "mcp.json")
 }
 
-func (rh *RuntimeHost) listenOnce(ctx context.Context) (net.Listener, error) {
-	// A resident node keeps the socket through an exec (sockkeep.go): a runtime's call that arrives meanwhile waits.
-	ln, _, ok := keptView(rh.path)
-	if !ok {
-		_ = os.Remove(rh.path)
-		raw, err := osproc.Listen("unix", rh.path)
-		if err != nil {
-			return nil, err
-		}
-		raw.(*osproc.UnixListener).SetUnlinkOnClose(false) // by then the path may belong to a newer node
-		_ = os.Chmod(rh.path, 0o600)
-		fi, _ := os.Stat(rh.path)
-		ln = keepListener(rh.path, raw, fi)
-	}
+func (rh *RuntimeHost) serveRuntimeSocket(ctx context.Context, view *socketView) {
 	rh.bgWG.Add(1)
 	go func() {
 		defer rh.bgWG.Done()
-		<-ctx.Done()
-		ln.Close()
-	}()
-	rh.bgWG.Add(1)
-	go func() {
-		defer rh.bgWG.Done()
-		acceptloop.Run(ctx, ln, rh.logger.Printf, func(c net.Conn) {
+		acceptloop.Run(ctx, view, rh.logger.Printf, func(c net.Conn) {
 			rh.bgWG.Add(1)
 			go func() {
 				defer rh.bgWG.Done()
@@ -631,7 +631,6 @@ func (rh *RuntimeHost) listenOnce(ctx context.Context) (net.Listener, error) {
 			}()
 		})
 	}()
-	return ln, nil
 }
 
 // serve runs one runtime's connection until it ends; its sessions leave the list with it.

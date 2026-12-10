@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -12,11 +13,11 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/acceptloop"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -37,8 +38,15 @@ func AttachSocketPath() string {
 // Relay pipes r / w to a resident node if one is listening. ok is false when there is none (the caller serves the
 // connection itself); otherwise it returns when either side closes.
 func Relay(ctx context.Context, r io.Reader, w io.Writer) (ok bool, err error) {
-	c, err := dialResident(ctx, AttachSocketPath(), residentRestartWait)
+	path := AttachSocketPath()
+	c, err := dialResident(ctx, path, residentRestartWait)
 	if err != nil {
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
+		if residentRunLocked(path) {
+			return true, fmt.Errorf("resident node holds %s.run but cannot be reached: %w", path, err)
+		}
 		return false, nil
 	}
 	defer c.Close()
@@ -46,7 +54,22 @@ func Relay(ctx context.Context, r io.Reader, w io.Writer) (ok bool, err error) {
 	// relay is over: everything the node wrote must reach the hub, even after the hub stopped sending.
 	go func() { _, _ = io.Copy(c, r); _ = c.(*net.UnixConn).CloseWrite() }()
 	back := make(chan error, 1)
-	go func() { _, err := io.Copy(w, c); back <- err }()
+	go func() {
+		// A stalled resident can accept into its backlog without ever serving.
+		// Bound the initial response only. Once bytes arrive the relay is a stream.
+		_ = c.SetReadDeadline(time.Now().Add(residentReplyWait))
+		r := bufio.NewReader(c)
+		if _, err := r.Peek(1); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				err = fmt.Errorf("resident node did not answer on %s: %w", path, err)
+			}
+			back <- err
+			return
+		}
+		_ = c.SetReadDeadline(time.Time{})
+		_, err := io.Copy(w, r)
+		back <- err
+	}()
 	select {
 	case <-ctx.Done():
 		return true, ctx.Err()
@@ -60,18 +83,36 @@ func Relay(ctx context.Context, r io.Reader, w io.Writer) (ok bool, err error) {
 // here would put the assistant's conversations under this process, which ends with the hub's connection.
 var residentRestartWait = 8 * time.Second
 
-// dialResident dials the resident node's socket, again while it refuses (restarting) for up to wait; no socket at all
-// (no resident node) returns at once. Once the socket has refused, a missing socket is the restarted node between
-// removing the stale socket and listening on a new one (Attach), so that is waited for too.
+var residentReplyWait = 15 * time.Second
+
+// residentRunLocked checks contention; fallback still takes the lock at bind
+// time. Opening a missing lock would create one even for a relay-only caller.
+func residentRunLocked(path string) bool {
+	if _, err := os.Stat(path + ".run"); err != nil {
+		return false
+	}
+	release, err := link.LockFile(path+".run", false)
+	if err == nil {
+		release()
+	}
+	return errors.Is(err, link.ErrLocked)
+}
+
+// dialResident retries while the socket refuses or its run lock is held. An
+// installation without a resident can serve standalone immediately.
 func dialResident(ctx context.Context, path string, wait time.Duration) (net.Conn, error) {
-	deadline := time.Now().Add(wait)
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	restarting := false
 	for {
-		c, err := net.DialTimeout("unix", path, 2*time.Second)
-		restarting = restarting || errors.Is(err, syscall.ECONNREFUSED)
-		again := errors.Is(err, syscall.ECONNREFUSED) || restarting && errors.Is(err, syscall.ENOENT)
-		if err == nil || !again || time.Now().After(deadline) {
-			return c, err
+		dialer := net.Dialer{Timeout: 2 * time.Second}
+		c, err := dialer.DialContext(ctx, "unix", path)
+		if err == nil {
+			return c, nil
+		}
+		restarting = restarting || connectionRefused(err)
+		if ctx.Err() != nil || !(restarting || residentRunLocked(path)) {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
@@ -99,7 +140,7 @@ func SetResident(program, version string) {
 // resident node, and shared by every connection's Node, so runtimes connect before the hub does and stay connected
 // while it reconnects.
 func Attach(ctx context.Context, newNode func() (*Node, error), extra <-chan net.Conn, runtimes *RuntimeHost) error {
-	transport, err := OpenResidentTransport()
+	transport, err := OpenResidentTransport(ctx)
 	if err != nil {
 		return err
 	}
@@ -109,20 +150,30 @@ func Attach(ctx context.Context, newNode func() (*Node, error), extra <-chan net
 
 // AttachWithTransport serves on a resident-owned listener that can retain duplicates through an executable handover.
 func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), extra <-chan net.Conn, runtimes *RuntimeHost, transport *ResidentTransport) error {
+	ctx, cancel := context.WithCancel(ctx)
 	ln := transport.Listener
-	go func() { <-ctx.Done(); ln.Close() }()
+	attachDone := make(chan struct{})
+	go func() { <-ctx.Done(); _ = ln.Close() }()
+	defer func() {
+		cancel()
+		<-attachDone // before an exec obtains the attach fd and changes its blocking mode
+	}()
 	logger := log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)
 	logf := logger.Printf
 	if runtimes != nil {
-		if err := runtimes.Listen(ctx); err != nil {
+		w := runtimes.runtimeSocket(ctx, transport.sockets)
+		if err := w.check(0); err != nil {
 			logf("runtime socket: %v", err)
-			runtimes = nil // each connection's Node opens its own, as without a resident node
-		} else {
-			defer runtimes.stopBridges()
 		}
+		runtimes.startSocket(w)
+		defer func() {
+			cancel()
+			<-runtimes.socketDone
+		}()
 	}
 	relayed := make(chan net.Conn)
 	go func() {
+		defer close(attachDone)
 		defer close(relayed)
 		acceptloop.Run(ctx, ln, logf, func(c net.Conn) {
 			select {
@@ -146,9 +197,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	// No manager connected yet (or between connections): standby answers node.sock (spool_standby.go).
 	sp := openSpool(SpoolPath())
 	sb := newStandby(sp, logf)
-	if transport != nil {
-		sb.reload = transport.reload
-	}
+	sb.owner, sb.reload = transport.sockets, transport.reload
 	sb.want()
 	defer sb.unwant()
 	var mu sync.Mutex        // served, cur, and standby's want / unwant with them
@@ -159,6 +208,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	defer keeper.stopAll() // after the last connection handed them over: this resident node is ending
 	defer ownerLines.stop()
 	defer wg.Wait()
+	defer cancel() // cancel a served connection before waiting for it
 	// A new transport is served once its first line says what it is (attach_resume.go): read beside the loop, so one
 	// that says nothing holds up no other. Connections still replace each other in the order they came: one that came
 	// before the connection served, and spoke after it, is let go (an attempt the manager gave up on).
@@ -286,6 +336,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 				logf("%v", err)
 				return
 			}
+			n.socketOwner = transport.sockets
 			if runtimes != nil {
 				n.runtimeHost = runtimes // Serve attaches it for this connection
 				n.runtimes = runtimes.reg

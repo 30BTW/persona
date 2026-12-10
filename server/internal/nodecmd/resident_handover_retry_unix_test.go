@@ -69,7 +69,7 @@ func TestDeploymentHandoverRetriesAfterClosedAck(t *testing.T) {
 			shortResidentHome(t)
 			t.Setenv("INVOCATION_ID", "")
 			t.Setenv("XPC_SERVICE_NAME", "")
-			transport, err := node.OpenResidentTransport()
+			transport, err := node.OpenResidentTransport(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,23 +6,11 @@ import (
 	"log"
 
 	"github.com/nwverse/persona/server/internal/node"
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
-
-// prepareResidentSocketDirs creates and verifies the Windows DACL-isolated socket and handover
-// directories (current user + SYSTEM only, protected against inheritance) and sweeps stale AF_UNIX
-// socket files before the resident node binds any listener.
-func prepareResidentSocketDirs(dataDir string) error {
-	if err := node.PrepareWindowsSocketDirs(dataDir); err != nil {
-		return err
-	}
-	node.CleanStaleWindowsSockets(node.AttachSocketPath(), nodeclient.SocketPath(), nodeclient.LegacySocketPath(), node.RuntimeSocketPath())
-	return nil
-}
 
 // adoptWindowsHandoverStartup runs once the resident node is past startup rollback recovery: it
 // checks enclosing Job breakaway support (logging clearly if persona-link-service.exe needs an
@@ -60,8 +48,7 @@ func configureResidentRuntimeHost(rh *node.RuntimeHost, handoverPipe string) {
 
 // spawnResidentReplacement performs a clean Windows Spawn handover exit: it writes the restart
 // mark, saves the active runtime pipe name for the replacement node, waits for the runtime pipe
-// listener to close, releases the attach listener and run lock (os.Exit skips defers), sweeps
-// stale AF_UNIX socket files, and exits with nodeproto.RestartExitCode (75) so the supervisor
+// listener to close, closes the attach listener and sweeps stale AF_UNIX socket files under the run lock, and exits with nodeproto.RestartExitCode (75) so the supervisor
 // restarts the replacement executable immediately.
 func spawnResidentReplacement(exe, dataDir string, transport *node.ResidentTransport, rh *node.RuntimeHost, logger *log.Logger) error {
 	handoverDir := node.WindowsHandoverDir(dataDir)
@@ -78,7 +65,6 @@ func spawnResidentReplacement(exe, dataDir string, transport *node.ResidentTrans
 		if transport != nil {
 			transport.PrepareSpawnClose()
 		}
-		node.CleanStaleWindowsSockets(node.AttachSocketPath(), nodeclient.SocketPath(), nodeclient.LegacySocketPath(), node.RuntimeSocketPath())
 		return nil
 	})
 }
@@ -115,7 +101,6 @@ func NewWindowsHandoverSpawner(
 			if transport != nil {
 				transport.PrepareSpawnClose()
 			}
-			node.CleanStaleWindowsSockets(node.AttachSocketPath(), nodeclient.SocketPath(), nodeclient.LegacySocketPath(), node.RuntimeSocketPath())
 			return nil
 		}),
 		WithSpawnExit(nodeupdate.Restart),

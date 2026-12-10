@@ -17,23 +17,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func readonlyRetainedSockets(t *testing.T) {
-	t.Helper()
-	kept.mu.Lock()
-	oldOn, oldSockets := kept.on, kept.socks
-	kept.on, kept.socks = true, map[string]*keptSocket{}
-	kept.mu.Unlock()
-	t.Cleanup(func() {
-		kept.mu.Lock()
-		sockets := kept.socks
-		kept.on, kept.socks = oldOn, oldSockets
-		kept.mu.Unlock()
-		for _, socket := range sockets {
-			socket.close()
-		}
-	})
-}
-
 func assertReadonlyStandbyClosed(t *testing.T, c net.Conn, request string) {
 	t.Helper()
 	defer c.Close()
@@ -105,12 +88,19 @@ func TestReadonlyStandbyUnknownPeerFailsClosed(t *testing.T) {
 }
 
 func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
-	readonlyRetainedSockets(t)
 	dir := readonlySocketTestDir(t)
 	t.Setenv("PERSONA_HOME", dir)
 	n := codexTestNode(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	tr, err := OpenResidentTransport(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tr.Close)
+	// Exercise the peer-token gate even when a view retains the old ACL.
+	tr.sockets.kept = make(map[string]*keptSocket)
+	n.socketOwner = tr.sockets
 	ln, err := n.listenOnce(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +118,7 @@ func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
 	cancel()
 	_ = ln.Close()
 	s := newStandby(nil, t.Logf)
+	s.owner = tr.sockets
 	s.want()
 	t.Cleanup(s.unwant)
 	after, err := os.Stat(path)

@@ -9,6 +9,6 @@ import (
 
 // Windows checks the socket's DACL when binding and rejects restricted peer
 // identities before dispatch. Other platforms lack a supported peer UID check.
-func (n *Node) terminalOutputSocketPrivate(net.Conn) bool {
-	return runtime.GOOS == "windows"
+func terminalOutputSocketPrivate(_ net.Conn, binding *socketBinding) bool {
+	return runtime.GOOS == "windows" && binding != nil && binding.matchesPath()
 }

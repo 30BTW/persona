@@ -49,7 +49,7 @@ func shortResidentHome(t *testing.T) {
 
 func TestResidentPreflightRejectsLegacyBeforeClosingAttach(t *testing.T) {
 	shortResidentHome(t)
-	transport, err := node.OpenResidentTransport()
+	transport, err := node.OpenResidentTransport(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestResidentPreflightWaitsForFirstRunScan(t *testing.T) {
 
 func TestLegacyStartupRecoveryReleasesListenerAndRunLock(t *testing.T) {
 	shortResidentHome(t)
-	transport, err := node.OpenResidentTransport()
+	transport, err := node.OpenResidentTransport(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestLegacyStartupRecoveryReleasesListenerAndRunLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := prepareResidentRecovery(transport, check.ResidentHandover, check.SocketHandover)
+	files, err := prepareResidentRecovery(transport, check)
 	if err != nil || files != nil {
 		t.Fatalf("legacy recovery inherited descriptors: files=%v error=%v", files, err)
 	}
@@ -254,5 +254,33 @@ func TestResidentPreflightRuntimePackages(t *testing.T) {
 	embeddedRuntimePackages = func() []string { return nil }
 	if _, err := checkResidentReplacement(t.Context(), emptyCandidate, "personad"); err != nil {
 		t.Fatalf("checkResidentReplacement(dev build -> empty candidate) = %v, want nil", err)
+	}
+}
+
+func TestResidentPreflightReadsSocketTicketCapabilities(t *testing.T) {
+	for _, fields := range []struct {
+		name, json      string
+		keeps, identity bool
+	}{
+		{"attach only", "", false, false},
+		{"legacy optional slots", `,"socket_handover":true`, true, false},
+		{"optional slots with identity", `,"socket_handover":true,"socket_handover_identity":true`, true, true},
+	} {
+		t.Run(fields.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "replacement")
+			payload := fmt.Sprintf(`{"version":"test","os":%q,"arch":%q,"resident_handover":true%s}`,
+				runtime.GOOS, runtime.GOARCH, fields.json)
+			script := "#!/bin/sh\nprintf '%s\\n' '" + payload + "'\n"
+			if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			check, err := checkResidentReplacement(t.Context(), path, "personad")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if check.SocketHandover != fields.keeps || check.SocketHandoverIdentity != fields.identity {
+				t.Fatalf("unexpected socket capabilities: %+v", check)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -175,14 +177,34 @@ func ListenPrivateUnixSocket(path string) (*osproc.UnixListener, error) {
 	return ul, nil
 }
 
-// CleanStaleWindowsSockets removes stale AF_UNIX socket files left by an exited process during a
-// Windows Spawn handover. A path that actively accepts connections is left untouched.
-func CleanStaleWindowsSockets(paths ...string) {
-	for _, p := range paths {
-		if p == "" {
-			continue
+func connectionRefused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }
+
+func prepareResidentSocketDirs(dataDir string) error { return PrepareWindowsSocketDirs(dataDir) }
+
+func sweepLegacyResidentSocket(ctx context.Context) {
+	sweepResidentSockets(ctx, nodeclient.LegacySocketPath())
+}
+
+// The resident calls this with the run lock held and the listeners closed.
+func sweepResidentSockets(ctx context.Context, paths ...string) {
+	for _, path := range paths {
+		fi, err := socketEntry(path)
+		if err == nil && fi != nil {
+			if err = probeSocket(ctx, path, nil); err == nil {
+				err = removeSocketEntry(path, fi)
+			}
 		}
-		_ = removeStaleUnixSocket(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "node: clean socket %s: %v\n", path, err)
+		}
+	}
+}
+
+func (t *ResidentTransport) PrepareSpawnClose() {
+	if t != nil {
+		t.close(func() {
+			sweepResidentSockets(context.Background(), t.Listener.Addr().String(), nodeclient.SocketPath(), nodeclient.LegacySocketPath(), RuntimeSocketPath())
+		})
 	}
 }
 

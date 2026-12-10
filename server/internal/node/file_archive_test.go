@@ -1203,12 +1203,12 @@ func TestArchiveStreamCacheExpiresRemainingTTLAndGuardsTimerIdentity(t *testing.
 }
 
 func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
-	n, err := New(t.TempDir())
+	shortHome(t)
+	n, err := New("test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	n.logger = log.New(io.Discard, "", 0)
-	n.home = t.TempDir()
 
 	var closed atomic.Bool
 	n.archiveStreams.put(&archiveStream{
@@ -1225,9 +1225,11 @@ func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
 	go func() { serveDone <- n.Serve(ctx, pr, io.Discard) }()
 
 	_ = pw.Close()
-	cancel()
 	select {
-	case <-serveDone:
+	case err := <-serveDone:
+		if err != nil && !errors.Is(err, io.EOF) {
+			t.Fatalf("Node.Serve: %v", err)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Node.Serve did not exit")
 	}

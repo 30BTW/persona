@@ -5,6 +5,7 @@ package nodecmd
 import (
 	"bytes"
 	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +16,18 @@ import (
 )
 
 func TestWindowsResidentStartupPreparesDACLDirsAndDetectsHandover(t *testing.T) {
-	home := t.TempDir()
+	home, err := os.MkdirTemp("", "nr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("PERSONA_HOME", home)
 
-	if err := prepareResidentSocketDirs(home); err != nil {
-		t.Fatalf("prepareResidentSocketDirs: %v", err)
+	tr, err := node.OpenResidentTransport(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(tr.Close)
 	if err := node.VerifyPrivateDirDACL(node.PrivateSocketDir(home)); err != nil {
 		t.Fatalf("VerifyPrivateDirDACL(sock): %v", err)
 	}

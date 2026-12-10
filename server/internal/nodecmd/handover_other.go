@@ -9,8 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 )
 
-func prepareResidentSocketDirs(string) error { return nil }
-
 func adoptWindowsHandoverStartup(string, *log.Logger) string { return "" }
 
 func configureResidentRuntimeHost(*node.RuntimeHost, string) {}

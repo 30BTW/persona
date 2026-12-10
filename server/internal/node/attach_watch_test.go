@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package node
 
@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -66,7 +67,7 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 	t.Cleanup(func() { connectionWouldCut = wouldCut })
 
 	// A resident node ran here and stopped (the Mac restarted and nobody signed in yet): its socket file refuses.
-	sock := filepath.Join(home, "a.sock")
+	sock := AttachSocketPath()
 	stale, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -136,12 +137,10 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 
 	// The resident node starts while ending would cut work: the node waits, its looks writing nothing.
 	cut.Store(true)
-	_ = os.Remove(sock)
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
+	hookBefore := socketFile(t, nodeclient.SocketPath())
+	runtimeBefore := socketFile(t, RuntimeSocketPath())
+	resident := openTestResident(t)
+	ln := resident.Listener
 	looks := make(chan int64, 64)
 	go func() {
 		for {
@@ -168,6 +167,10 @@ func TestStdioNodeMovesToAResidentNodeThatStartsLater(t *testing.T) {
 		}
 	}
 	quiet("while ending would cut work")
+	if !os.SameFile(hookBefore, socketFile(t, nodeclient.SocketPath())) ||
+		!os.SameFile(runtimeBefore, socketFile(t, RuntimeSocketPath())) {
+		t.Fatal("late resident changed the busy standalone's socket pair")
+	}
 
 	// Work is done: the restart is announced, but work begins during the barrier, so it is taken back; at the next
 	// look nothing would be cut on either side of the barrier, and the connection ends.

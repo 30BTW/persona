@@ -178,7 +178,7 @@ func TestStandbyLetsAPathGoForARoundWhenItsFileIsRemoved(t *testing.T) {
 		t.Fatal("standby did not take a free node.sock")
 	}
 	_ = os.Remove(nodeclient.SocketPath()) // a node taking the path, about to listen
-	sb.check()
+	sb.check(sb.ctx)
 	if sb.listening() {
 		t.Fatal("standby listened again on a path a node was taking")
 	}
@@ -187,7 +187,7 @@ func TestStandbyLetsAPathGoForARoundWhenItsFileIsRemoved(t *testing.T) {
 		t.Fatalf("answered by %s", got)
 	}
 	other.Close()
-	sb.check() // that node is gone (its file stays, nobody answers): standby takes the path back
+	sb.check(sb.ctx) // that node is gone (its file stays, nobody answers): standby takes the path back
 	if got := answeredBy(t); got != "standby" {
 		t.Fatalf("answered by %s", got)
 	}

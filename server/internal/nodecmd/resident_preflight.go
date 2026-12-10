@@ -71,13 +71,14 @@ func residentReplacementInfo(ctx context.Context, path, program string) (*nodeup
 	return check, nil
 }
 
-// Startup rollback has not served a connection yet. Legacy images must receive neither the listener nor the lock;
-// they reacquire both themselves. A capable image can use the normal descriptor handover.
-// sockets: the image also takes node.sock's and runtime.sock's listeners (the ones this process inherited, if any).
-func prepareResidentRecovery(transport *node.ResidentTransport, handover, sockets bool) (*node.ResidentFiles, error) {
-	if !handover {
-		transport.Close()
-		return nil, nil
+// Startup rollback can pass descriptors to a capable image. Older images
+// reacquire the run lock and bind their sockets themselves.
+func prepareResidentRecovery(transport *node.ResidentTransport, check *nodeupdate.Check) (*node.ResidentFiles, error) {
+	if !check.ResidentHandover {
+		if node.ResidentHandoverSupported {
+			transport.Close()
+		}
+		return nil, nil // Windows releases the lock after its Spawn cleanup.
 	}
-	return transport.PrepareExec(sockets)
+	return transport.PrepareExec(*check)
 }

@@ -2,7 +2,11 @@
 
 package node
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/nwverse/persona/server/internal/nodeupdate"
+)
 
 // ResidentHandoverSupported gates Unix in-place exec listener/lock descriptor handover.
 // Windows uses Spawn handover (exit with nodeproto.RestartExitCode and supervisor relaunch)
@@ -21,25 +25,10 @@ const SpawnHandoverSupported = true
 type ResidentFiles struct{}
 
 func inheritedResidentTransport(string) (*ResidentTransport, bool, error) { return nil, false, nil }
-func (*ResidentTransport) PrepareExec(bool) (*ResidentFiles, error) {
+func (*ResidentTransport) PrepareExec(nodeupdate.Check) (*ResidentFiles, error) {
 	return nil, errors.New("resident listener handover requires Unix")
 }
 func (*ResidentFiles) Close() {}
 func (*ResidentFiles) Exec(string, []string, []string) error {
 	return errors.New("resident listener handover requires Unix")
-}
-
-// PrepareSpawnClose closes the attach listener and releases its run lock ahead of a Windows
-// Spawn exit (os.Exit skips deferred transport.Close), so the supervisor-started replacement
-// node can bind cleanly without racing on the lock file.
-func (t *ResidentTransport) PrepareSpawnClose() {
-	if t == nil {
-		return
-	}
-	if t.Listener != nil {
-		_ = t.Listener.Close()
-	}
-	if t.lock != nil {
-		_ = t.lock.Close()
-	}
 }

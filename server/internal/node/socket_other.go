@@ -3,8 +3,11 @@
 package node
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 func prepareNodeSocketDir(path string) error {
@@ -12,3 +15,9 @@ func prepareNodeSocketDir(path string) error {
 }
 
 func verifyNodeSocketDACL(string) error { return nil }
+
+func connectionRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
+
+func prepareResidentSocketDirs(string) error { return nil }
+
+func sweepLegacyResidentSocket(context.Context) {}

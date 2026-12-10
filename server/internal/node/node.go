@@ -104,9 +104,7 @@ type Node struct {
 	// previous herdr server, so the restart is what ended it (interrupted.go).
 	bootAt time.Time
 
-	// sock: the node socket file this node listens on (hooks.go), to tell it from one put in its place.
-	sockMu sync.Mutex
-	sock   os.FileInfo
+	socketOwner *socketOwner // the resident's write gate, nil for a standalone connection
 
 	// claudeStart, claudeReady: when set, how long a start waits for the shell to run claude, then for claude's
 	// input box, in place of claudeStartWait and claudeReadyWait (tests; claudeready.go). readyPoll replaces only
@@ -797,24 +795,29 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 	n.fsw.start(ctx, func(c fsChanged) { _ = n.peer.Notify(methodFsChanged, c) })
 	defer n.fsw.close()
-	// Bind n.runtimes and n.runtimeHost before starting any background goroutine or adopting
-	// assistants so unlocked reads of n.runtimes / n.runtimeHost never race with attach(), and
-	// listen before exposing a standalone RuntimeHost so Listen failure leaves n.runtimeHost nil.
-	var ownRuntimeHost *RuntimeHost
+	// Initialize the runtime registry before background workers and hook requests use it.
+	owner := n.socketOwner
+	if owner == nil {
+		owner = &socketOwner{lockPath: AttachSocketPath() + ".run"}
+	}
+	hook := n.hookSocket(ctx, owner)
+	if n.runtimeHost == nil && n.socketOwner == nil {
+		rh := n.newRuntimeHost()
+		runtime := rh.runtimeSocket(ctx, owner)
+		if err := claimStandaloneSockets(hook, runtime); err != nil {
+			return fmt.Errorf("standalone node sockets: %w", err)
+		}
+		rh.startSocket(runtime)
+		n.runtimeHost = rh
+		defer func() {
+			cancel()
+			<-rh.socketDone
+		}()
+	}
 	if n.runtimeHost != nil {
 		n.runtimes = n.runtimeHost.reg
-	} else {
-		if n.runtimes == nil {
-			n.runtimes = newRuntimeRegistry()
-		}
-		rh := n.newRuntimeHost()
-		if err := rh.Listen(ctx); err != nil { // runtimes (runtimes.go): beside the engine, whichever it is
-			n.logger.Printf("runtime socket: %v", err)
-		} else {
-			ownRuntimeHost = rh
-			n.runtimeHost = rh
-			defer rh.stopBridges()
-		}
+	} else if n.runtimes == nil {
+		n.runtimes = newRuntimeRegistry()
 	}
 	n.cdirs.report = func(dirs []string) { _ = n.peer.Notify("claude.dirs", map[string]any{"dirs": dirs}) }
 	go n.watchClaudePlugin(ctx) // claudeplugin.go
@@ -828,20 +831,28 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 	n.startState(ctx, adopted)
 	// The runtimes before the hook socket: its MCP requests read n.runtimes, which attach uses (clicall.go mcpAssistantOf).
-	if ownRuntimeHost != nil {
-		ownRuntimeHost.attach(n)
-		defer ownRuntimeHost.detach(n)
-	} else if n.runtimeHost != nil { // a resident node's: runtimes stay connected across hub connections
-		rh := n.runtimeHost
+	if rh := n.runtimeHost; rh != nil {
 		rh.attach(n)
 		defer rh.detach(n)
 	}
-	ln, err := n.listenHookSocket(ctx)
-	if err != nil {
-		n.logger.Printf("hook socket: %v", err)
-	} else {
-		defer ln.Close()
+	if hook.view == nil {
+		if err := hook.check(0); err != nil {
+			n.logger.Printf("hook socket: %v", err)
+		}
 	}
+	serveHook := func(view *socketView) { n.serveHookSocket(ctx, hook, view) }
+	if hook.view != nil {
+		serveHook(hook.view)
+	}
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		hook.run(serveHook)
+	}()
+	defer func() {
+		cancel()
+		<-hookDone
+	}()
 	go n.startWhenConfigured(ctx) // polling and the engine's events, once the hub said which engine (engine.go)
 	go n.warmTranscripts(ctx)
 	reaped := make(chan struct{})

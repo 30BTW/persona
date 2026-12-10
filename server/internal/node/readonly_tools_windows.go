@@ -6,43 +6,45 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/nodeclient"
-	"github.com/nwverse/persona/server/internal/proto"
+	"errors"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A seam for testing unknown restricted tokens without modifying OS accounts.
 var readonlyPeerRestrictedSIDs = peerRestrictedSIDs
 
-func (n *Node) refreshReadonlySocket(ctx context.Context) {
+func (n *Node) refreshReadonlySocket(ctx context.Context, owner *socketOwner, binding *socketBinding) {
 	go func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
-		var file os.FileInfo
 		granted := map[string]string{}
-		for {
-			path := nodeclient.SocketPath()
-			current, err := os.Lstat(path)
-			if err == nil {
-				if file == nil || !os.SameFile(file, current) {
-					file, granted = current, map[string]string{}
+		for ctx.Err() == nil && binding.matchesPath() {
+			for _, home := range n.readonlySocketHomes() {
+				sid, err := readonlyCodexSID(home)
+				if err != nil || granted[home] == sid.String() {
+					continue
 				}
-				for _, home := range n.readonlySocketHomes() {
-					sid, err := readonlyCodexSID(home)
-					if err != nil || granted[home] == sid.String() {
-						continue
+				err = owner.write(ctx, 0, func() error {
+					if !binding.matchesPath() {
+						return net.ErrClosed
 					}
-					if err := allowReadonlyCodexSocket(path, home); err != nil {
-						n.logf("read-only Codex socket capability: %v", err)
-						continue
-					}
+					return allowReadonlyCodexSocket(binding.path, home)
+				})
+				switch {
+				case err == nil:
 					granted[home] = sid.String()
+				case errors.Is(err, net.ErrClosed), ctx.Err() != nil:
+					return
+				case !errors.Is(err, link.ErrLocked):
+					n.logf("read-only Codex socket capability: %v", err)
 				}
 			}
 			select {

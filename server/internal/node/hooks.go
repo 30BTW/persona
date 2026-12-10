@@ -26,7 +26,6 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
-	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -34,104 +33,22 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-func (n *Node) listenHookSocket(ctx context.Context) (net.Listener, error) {
-	ln, err := n.listenOnce(ctx)
-	if err != nil {
-		return nil, err
-	}
-	n.refreshReadonlySocket(ctx)
-	// A node from an earlier hub connection may still be shutting down; if its cleanup (or anything else) removes
-	// our socket file, hooks silently fall back to the terminal. Re-create it whenever it disappears, or when another
-	// file took its place that nothing answers on (a node that started, listened and exited without unlinking: every
-	// `personad launch` then failed with "connection refused" and the assistant's messages stayed undelivered).
-	go func() {
-		t := time.NewTicker(15 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-			if why := n.sockGone(); why != "" {
-				n.logger.Printf("hook socket %s, re-creating", why)
-				if _, err := n.listenOnce(ctx); err != nil {
-					n.logger.Printf("hook socket: %v", err)
-				}
-			}
-		}
-	}()
-	return ln, nil
+func (n *Node) hookSocket(ctx context.Context, owner *socketOwner) *socketWatch {
+	return &socketWatch{ctx: ctx, owner: owner, path: nodeclient.SocketPath(), hook: true, logf: n.logf}
 }
 
-// sockGone says why the node socket needs re-creating, "" when it does not: the file is gone, or it is another file
-// than the one this node listens on and nothing answers there. A live one is left alone: a newer node owns it.
-func (n *Node) sockGone() string {
-	fi, err := os.Stat(nodeclient.SocketPath())
-	if os.IsNotExist(err) {
-		return "vanished"
-	}
-	if err != nil {
-		return ""
-	}
-	n.sockMu.Lock()
-	mine := n.sock != nil && os.SameFile(fi, n.sock)
-	n.sockMu.Unlock()
-	if mine {
-		return ""
-	}
-	c, err := net.DialTimeout("unix", nodeclient.SocketPath(), time.Second)
-	if err != nil {
-		return "replaced by one nothing answers on"
-	}
-	c.Close()
-	return ""
-}
-
-func (n *Node) listenOnce(ctx context.Context) (net.Listener, error) {
-	path := nodeclient.SocketPath()
-	// A resident node keeps one socket at the path for all its owners and through an exec (sockkeep.go): take a view
-	// of it while the file there is still it.
-	ln, fi, ok := keptView(path)
-	if !ok {
-		if err := prepareNodeSocketDir(path); err != nil {
-			return nil, err
-		}
-		_ = os.Remove(path)
-		raw, err := osproc.Listen("unix", path)
-		if err != nil {
-			return nil, err
-		}
-		// Never unlink on close: by then the path may belong to a newer node.
-		raw.(*osproc.UnixListener).SetUnlinkOnClose(false)
-		_ = os.Chmod(path, 0o600)
-		if err := verifyNodeSocketDACL(path); err != nil {
-			_ = raw.Close()
-			_ = os.Remove(path)
-			return nil, err
-		}
-		fi, _ = os.Stat(path)
-		ln = keepListener(path, raw, fi)
-	}
-	// A restart that left a mark (restartmark.go) is over: this node serves the socket.
+func (n *Node) serveHookSocket(ctx context.Context, w *socketWatch, view *socketView) {
 	clearRestartMark()
-	if _, err := ensureLaunchKey(nodeclient.LaunchKeyPath()); err != nil { // before any personad launch reads it
+	if _, err := ensureLaunchKey(nodeclient.LaunchKeyPath()); err != nil {
 		n.logf("launch key: %v", err)
 	}
-	if fi != nil {
-		n.sockMu.Lock()
-		n.sock = fi
-		n.sockMu.Unlock()
-	}
-	go func() {
-		<-ctx.Done()
-		ln.Close()
-	}()
-	go acceptloop.Run(ctx, ln, n.logf, func(c net.Conn) { go n.serveSock(ctx, c) })
-	return ln, nil
+	n.refreshReadonlySocket(ctx, w.owner, view.socketBinding)
+	go acceptloop.Run(ctx, view, n.logf, func(c net.Conn) {
+		go n.serveHookConn(ctx, c, view.socketBinding)
+	})
 }
 
-func (n *Node) serveSock(ctx context.Context, c net.Conn) {
+func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBinding) {
 	if n.restrictReadonlySocket(ctx, c) {
 		c.Close()
 		return
@@ -176,7 +93,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 	}()
 
 	if req.Kind == terminalOutputOpen {
-		if !n.terminalOutputSocketPrivate(c) {
+		if !terminalOutputSocketPrivate(c, binding) {
 			refuseTerminalOutput(c)
 			return
 		}

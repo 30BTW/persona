@@ -146,9 +146,12 @@ func TestAttachReplacesStaleSocket(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(AttachSocketPath(), nil, 0o600); err != nil {
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: AttachSocketPath(), Net: "unix"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	stale.SetUnlinkOnClose(false)
+	_ = stale.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Attach(ctx, func() (*Node, error) { return nil, io.EOF }, nil, nil) }()

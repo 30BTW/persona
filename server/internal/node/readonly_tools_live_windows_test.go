@@ -54,7 +54,7 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := n.listenHookSocket(ctx); err != nil {
+	if _, err := n.listenOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
 	cap, err := os.ReadFile(filepath.Join(capHome, "cap_sid"))
