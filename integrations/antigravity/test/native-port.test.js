@@ -65,3 +65,32 @@ it('rejects JSON null and non-object nativeRequest payloads cleanly without unca
   }
   assert.deepEqual(unhandled, [])
 })
+
+it('returns undefined from nativePort and fails nativeRequest cleanly when native log is missing', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-missing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'missing-native.log')
+
+  const client = new AgyAcpClient()
+  client.ensureStarted = async () => {}
+  client.call = async () => ({ sessions: [] })
+  client.proc = {}
+  client.nativeLogs.set(client.proc, { file })
+
+  assert.equal(client.nativePort(), undefined)
+  await assert.rejects(
+    client.nativeRequest('Read', {}),
+    /Antigravity did not expose its native conversation service/,
+  )
+
+  // If the log appears while startNative initializes the language server, discovery still succeeds.
+  const file2 = join(dir, 'delayed-native.log')
+  client.proc = {}
+  client.nativeLogs.set(client.proc, { file: file2 })
+  client.call = async () => {
+    writeFileSync(file2, 'random port at 43210 for HTTP\n')
+    return { sessions: [] }
+  }
+  await client.startNative()
+  assert.equal(client.nativePort(), 43210)
+})

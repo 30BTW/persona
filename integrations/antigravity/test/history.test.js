@@ -249,6 +249,29 @@ test('historyMs rejects Go zero times including the space form V8 mis-parses as 
   assert.equal(historyMs(Number.NaN), 0)
 })
 
+test('historyMs normalizes pre-epoch, zero, negative, and out-of-range Date and number timestamps to 0', () => {
+  for (const bad of [
+    new Date('0001-01-01T00:00:00Z'),
+    new Date('0000-12-31T00:00:00Z'),
+    new Date(0),
+    new Date(-1),
+    new Date(Number.NaN),
+    -62135596800000,
+    -1,
+    0,
+    -0,
+    8.64e15 + 1,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]) {
+    const got = historyMs(bad)
+    assert.equal(Object.is(got, 0), true, `non-positive/invalid timestamp ${String(bad)} must normalize to +0, got ${got}`)
+  }
+  assert.equal(historyMs(1), 1)
+  assert.equal(historyMs(8.64e15), 8.64e15)
+  assert.equal(historyMs(new Date(1)), 1)
+})
+
 function rawSummaryWithInteractionMode(mode) {
   // field 17 (trajectory_metadata, wire type 2) -> { field 25 (interaction_mode, wire type 0) = mode }
   const inner = Buffer.from([0xc8, 0x01, mode])

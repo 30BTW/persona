@@ -17,16 +17,17 @@ export const AGY_CONVERSATION_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}
 // Input is trimmed first so leading whitespace cannot bypass the zero-year prefix guard.
 export function historyMs(value) {
   if (value instanceof Date) {
-    return Number.isFinite(value.getTime()) ? value.getTime() : 0;
+    const t = value.getTime();
+    return Number.isFinite(t) && t > 0 && t <= 8.64e15 ? t : 0;
   }
   if (typeof value === "number") {
-    return Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? value : 0;
+    return Number.isFinite(value) && value > 0 && value <= 8.64e15 ? value : 0;
   }
   if (typeof value === "string") {
     const s = value.trim();
     if (s && !/^000[01]-/.test(s)) {
       const t = Date.parse(s);
-      return Number.isFinite(t) && t > 0 ? t : 0;
+      return Number.isFinite(t) && t > 0 && t <= 8.64e15 ? t : 0;
     }
   }
   return 0;
