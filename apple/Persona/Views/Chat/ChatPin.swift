@@ -225,7 +225,7 @@ import SwiftUI
         // its plan back as the pill over the composer, the list's bottom edge 40 pt up a pass after the fold started the
         // glide: the glide kept its way, and the header showed 40 pt up for a frame before it glided down.
         path.from -= d
-        path.to = limited(list, want, content: known(reach))
+        path.to = want
         glidePath = path
         glideTo(list, at: CACurrentMediaTime())
     }
@@ -313,7 +313,7 @@ import SwiftUI
             h.glided = true
             held = h
             want = nil
-            glide(list, from: still, to: target)
+            glide(list, from: still, to: goal)
             return
         }
         let settling = want != nil
@@ -376,7 +376,7 @@ import SwiftUI
     private func glide(_ list: UIScrollView, from: CGFloat, to: CGFloat) {
         stopGlide()
         gliding = .now.addingTimeInterval(Self.glideTime)
-        glidePath = (from, to, CACurrentMediaTime())
+        glidePath = (from, to, nil)
         glideSet = from
         list.contentOffset.y = from
         // Anything else moving the list meanwhile (but the user's finger) is put back at once, in the same pass.
@@ -385,25 +385,39 @@ import SwiftUI
         }
         glideTicker = FrameTicker { [weak self] now in
             guard let self, let list = self.list, !list.isTracking, !list.isDecelerating else { self?.endGlide(); return false }
-            if self.glideTo(list, at: now) { return true }
+            if self.glideTo(list, at: now, tick: true) { return true }
             self.endGlide()
             return false
         }
     }
 
     /// Puts the list where the glide has it at `now`; false once it is there.
+    /// From its first frame (`tick`): a work line folded with hundreds of steps took the pass that started the
+    /// glide 70–160 ms, and timed from that pass, the glide was a third of the way down by the first frame drawn,
+    /// the header 240 pt from where the finger left it in one frame (#28118). Until then it stays where it was.
     @discardableResult
-    private func glideTo(_ list: UIScrollView, at now: CFTimeInterval) -> Bool {
-        guard let path = glidePath else { return false }
-        let u = min(max((now - path.start) / Self.glideTime, 0), 1)
-        let y = path.from + (path.to - path.from) * CGFloat(1 - pow(1 - u, 3)) // ease out
+    private func glideTo(_ list: UIScrollView, at now: CFTimeInterval, tick: Bool = false) -> Bool {
+        guard var path = glidePath else { return false }
+        if path.start == nil, tick {
+            path.start = now
+            glidePath = path
+            gliding = .now.addingTimeInterval(Self.glideTime) // the hold's glide lasts from here too
+        }
+        let u = path.start.map { min(max((now - $0) / Self.glideTime, 0), 1) } ?? 0
+        // Where it goes, as far as the list can go now: under a floating composer the newest end has the footer's room,
+        // and the plan's pill coming back over the composer as a work line folded there moved that end 40 pt further
+        // after the glide began. Bounded once at the start, the glide stopped 40 pt short and the list jumped the rest
+        // (#28118).
+        let to = limited(list, path.to, content: known(reach))
+        let y = path.from + (to - path.from) * CGFloat(1 - pow(1 - u, 3)) // ease out
         glideSet = y
         if abs(list.contentOffset.y - y) >= 0.25 { list.contentOffset.y = y }
         return u < 1
     }
 
-    /// The glide's way: from where, to where, from when (`glide`); the list's bottom edge moving shifts it (`resized`).
-    private var glidePath: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    /// The glide's way: from where, to where (as far as the list may go, bounded each frame), from when (`glide`); the
+    /// list's bottom edge moving shifts it (`resized`).
+    private var glidePath: (from: CGFloat, to: CGFloat, start: CFTimeInterval?)?
 
     /// Where the glide has the list now, and what keeps it there (`glide`).
     private var glideSet: CGFloat?
