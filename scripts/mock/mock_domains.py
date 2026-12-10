@@ -120,6 +120,7 @@ DOMAINS = [
     "direction_clear_mock",  # iOS direction /clear and its earlier transcript (#20862)
     "quiet_run_mock",  # a scheduled run that ended as nothing to report (#20495), MOCK_QUIET_RUN
     "inbox_scopes_mock",  # connector items with channels and an extension's Inbox scopes (#21259), MOCK_INBOX_SCOPES
+    "inbox_task_progress_mock",  # a linked task's progress on an Inbox item (#25267), MOCK_INBOX_TASK_PROGRESS
     "model_groups_mock",  # a gateway's own model IDs for the user's model groups (#21262), MOCK_MODEL_GROUP_RULES (with MOCK_MODEL_PICK)
     "watches_mock",  # Watching for You: list, pause, resume and delete (/api/v1/assistant/watches…, #21594), MOCK_WATCHES
     "usage_models_mock",  # Resources › usage from a hub before By model (#23284), MOCK_USAGE_MODELS=none

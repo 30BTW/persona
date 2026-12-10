@@ -22,7 +22,7 @@ nonisolated enum InboxTaskProgressPresentation {
     static func label(for state: TaskProgressState?) -> String? {
         switch state {
         case .working: String(localized: "Working [Inbox Task Progress]")
-        case .waitingOnYou: String(localized: "Waiting on you [Inbox Task Progress]")
+        case .waitingOnYou: StateName.needsYouSentence(for: interfaceTextLocale) // the shared state word (#25267)
         case .doneForReview: String(localized: "Ready for review [Inbox Task Progress]")
         case .stuck: String(localized: "Stuck [Inbox Task Progress]")
         case .unknown, nil: nil

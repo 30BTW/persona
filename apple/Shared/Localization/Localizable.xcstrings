@@ -278472,29 +278472,6 @@
         }
       }
     },
-    "Waiting on you [Inbox Task Progress]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting on you"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等你处理"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あなたの対応待ち"
-          }
-        }
-      }
-    },
     "Waiting since %@ [Todo Wait]": {
       "extractionState": "manual",
       "localizations": {
