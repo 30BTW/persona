@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -2707,4 +2708,26 @@ func titleInputForTest(user, reply, hint string) prompts.SessionTitleInput {
 func elapse(d time.Duration) {
 	<-time.After(d)
 	synctest.Wait()
+}
+
+// The switch book's names (internal/assistant/convswitch) as the root's direction-machine test still spells them,
+// which keeps that test's file as it is.
+
+// conversationsSwitchArgs is a batch switch's arguments (convswitch.ConversationsSwitchArgs).
+type conversationsSwitchArgs convswitch.ConversationsSwitchArgs
+
+// validate trims a's fields and checks them (convswitch.ValidateArgs).
+func (a *conversationsSwitchArgs) validate(status bool) error {
+	return convswitch.ValidateArgs((*convswitch.ConversationsSwitchArgs)(a), status)
+}
+
+// conversationSwitchReport is a batch's report (convswitch.ConversationSwitchReport).
+type conversationSwitchReport = convswitch.ConversationSwitchReport
+
+// conversationSwitchReady is an item that can switch now (convswitch.Ready).
+const conversationSwitchReady = convswitch.Ready
+
+// conversationSwitchSummary is what the owner confirms for items (convswitch.SwitchSummary).
+func conversationSwitchSummary(items []convswitch.ConversationSwitchItem, a conversationsSwitchArgs) string {
+	return convswitch.SwitchSummary(items, convswitch.ConversationsSwitchArgs(a))
 }

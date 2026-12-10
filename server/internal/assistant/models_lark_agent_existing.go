@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -174,39 +175,38 @@ func (s *Service) larkAgentStartSwitch(ctx context.Context, machine, sid string,
 	if !ok || !s.segmentsEnabled(ctx) {
 		return errors.New("this hub cannot move an existing Lark /agent conversation to another runtime; update the manager")
 	}
-	book := &s.conversationSwitches
-	book.mu.Lock()
-	defer book.mu.Unlock()
-	state, _, err := s.loadConversationSwitches(ctx)
+	s.convswitch().Lock()
+	defer s.convswitch().Unlock()
+	state, _, err := s.convswitch().Load(ctx)
 	if err != nil {
 		return err
 	}
-	if s.runConversationSwitchesLocked(ctx, &state) {
-		if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if s.convswitch().RunLocked(ctx, &state) {
+		if err := s.convswitch().Save(ctx, state); err != nil {
 			return err
 		}
 	}
-	defer book.settle(state)
+	defer s.convswitch().Settle(state)
 	for _, batch := range state.Batches {
 		for _, item := range batch.Items {
 			if item.Machine == machine && item.ConversationID == sid &&
-				(item.Outcome == conversationSwitchQueued || item.Outcome == conversationSwitchReady || item.Outcome == conversationSwitchSwitching) &&
+				(item.Outcome == convswitch.Queued || item.Outcome == convswitch.Ready || item.Outcome == convswitch.Switching) &&
 				models.SameConversationExecution(item.Target, target) {
 				return nil
 			}
 		}
 	}
-	item := s.planConversationSwitchItem(ctx, state, st, machine, sid, target, false, nil, s.conversationSwitchResolver(machine))
-	if item.Outcome == conversationSwitchRefused {
+	item := s.convswitch().PlanItem(ctx, state, st, machine, sid, target, false, nil, s.conversationSwitchResolver(machine))
+	if item.Outcome == convswitch.Refused {
 		return fmt.Errorf("cannot move the existing Lark /agent conversation to %s: %s", target.Launcher, item.Reason)
 	}
-	item.OperationID, item.Outcome = larkAgentSwitchPrefix+randomHex(16), conversationSwitchQueued
-	state.Batches = append(state.Batches, conversationSwitchBatch{ID: randomHex(16), Items: []conversationSwitchItem{item}, FirstTurn: true})
-	if err := s.saveConversationSwitches(ctx, state); err != nil {
+	item.OperationID, item.Outcome = larkAgentSwitchPrefix+randomHex(16), convswitch.Queued
+	state.Batches = append(state.Batches, convswitch.ConversationSwitchBatch{ID: randomHex(16), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true})
+	if err := s.convswitch().Save(ctx, state); err != nil {
 		return err
 	}
-	s.runConversationSwitchesLocked(ctx, &state)
-	if err := s.saveConversationSwitches(ctx, state); err != nil {
+	s.convswitch().RunLocked(ctx, &state)
+	if err := s.convswitch().Save(ctx, state); err != nil {
 		return err
 	}
 	s.logicalChanged()

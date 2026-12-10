@@ -190,7 +190,7 @@ func (s *Service) historyLoop(ctx context.Context) {
 	wake := s.durableHistory().Wakes()
 	for {
 		s.logicalSweep(ctx)
-		s.wakeConversationSwitches()
+		s.convswitch().Wake()
 		s.machineFallbackSweep(ctx, time.Now())
 		if st := s.historyDB(ctx); st != nil {
 			s.historySweep(ctx, st)

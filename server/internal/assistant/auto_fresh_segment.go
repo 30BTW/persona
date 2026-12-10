@@ -6,18 +6,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// conversationSwitchAutoFresh marks a batch opened by automatic idle fresh_segment rotation.
-type conversationSwitchAutoFresh struct {
-	Reason  string `json:"reason,omitempty"`
-	Settled bool   `json:"settled,omitempty"`
-}
 
 func readAutoFreshSegmentConfig(file string) (segmentrotate.Config, error) {
 	if file == "" {
@@ -34,7 +29,7 @@ func readAutoFreshSegmentConfig(file string) (segmentrotate.Config, error) {
 }
 
 func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
-	book := &s.conversationSwitches.autoFresh
+	book := s.convswitch().Rotations()
 	if override, ok := book.OverridePolicy(); ok {
 		return override
 	}
@@ -67,7 +62,7 @@ func (s *Service) autoFreshSegmentLoop(ctx context.Context) {
 }
 
 func (s *Service) sweepAutoFreshSegments(ctx context.Context, now time.Time) {
-	s.conversationSwitches.autoFresh.Sweep(ctx, autoFreshHost{s: s}, now)
+	s.convswitch().Rotations().Sweep(ctx, autoFreshHost{s: s}, now)
 }
 
 type autoFreshHost struct{ s *Service }
@@ -252,23 +247,22 @@ func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitch
 
 func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchStore, policy segmentrotate.Policy, logicalMachine, sid string, now time.Time, reason string) bool {
 	ref := segmentrotate.NewRef(logicalMachine, sid)
-	book := &s.conversationSwitches
-	book.mu.Lock()
-	defer book.mu.Unlock()
-	state, _, err := s.loadConversationSwitches(ctx)
+	s.convswitch().Lock()
+	defer s.convswitch().Unlock()
+	state, _, err := s.convswitch().Load(ctx)
 	if err != nil {
 		s.logf("assistant: auto fresh_segment %s/%s: switch state: %v", logicalMachine, short(sid), err)
 		return false
 	}
-	if s.runConversationSwitchesLocked(ctx, &state) {
-		if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if s.convswitch().RunLocked(ctx, &state) {
+		if err := s.convswitch().Save(ctx, state); err != nil {
 			s.logf("assistant: auto fresh_segment %s/%s: switch state save: %v", logicalMachine, short(sid), err)
 			return false
 		}
 	}
-	defer func() { book.settle(state) }()
+	defer func() { s.convswitch().Settle(state) }()
 
-	if conversationSwitchPending(state, logicalMachine, sid) || book.autoFresh.CoolingDown(ref, now) || autoFreshPersistedCoolingDown(state, logicalMachine, sid, now, policy) {
+	if convswitch.Pending(state, logicalMachine, sid) || s.convswitch().Rotations().CoolingDown(ref, now) || autoFreshPersistedCoolingDown(state, logicalMachine, sid, now, policy) {
 		return false
 	}
 	_, c, current, _, _, ok := s.autoFreshEligibleSession(ctx, st, logicalMachine, sid, now, policy)
@@ -281,7 +275,7 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 	}
 	target := current
 	target.PermissionMode = cmp.Or(target.PermissionMode, "default")
-	item := conversationSwitchItem{
+	item := convswitch.ConversationSwitchItem{
 		Machine:        logicalMachine,
 		ConversationID: sid,
 		ExpectedEpoch:  epoch,
@@ -289,26 +283,26 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 		Target:         target,
 		FreshSegment:   true,
 		OperationID:    randomHex(16),
-		Outcome:        conversationSwitchReady,
+		Outcome:        convswitch.Ready,
 	}
-	batch := conversationSwitchBatch{
+	batch := convswitch.ConversationSwitchBatch{
 		ID:        randomHex(16),
 		CreatedAt: now.UTC(),
-		Items:     []conversationSwitchItem{item},
+		Items:     []convswitch.ConversationSwitchItem{item},
 		FirstTurn: false,
-		AutoFresh: &conversationSwitchAutoFresh{Reason: reason},
+		AutoFresh: &convswitch.ConversationSwitchAutoFresh{Reason: reason},
 	}
 	state.Batches = append(state.Batches, batch)
-	if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if err := s.convswitch().Save(ctx, state); err != nil {
 		s.logf("assistant: auto fresh_segment %s/%s: save batch: %v", logicalMachine, short(sid), err)
 		return false
 	}
-	book.idle = false
-	book.autoFresh.NoteAttempt(ref, now, policy.FailureCooldown())
+	s.convswitch().NoteBatch()
+	s.convswitch().Rotations().NoteAttempt(ref, now, policy.FailureCooldown())
 	s.logf("assistant: auto fresh_segment started for %s/%s (epoch=%d, reason=%s, batch=%s)",
 		logicalMachine, short(sid), epoch, reason, batch.ID)
-	if s.runConversationSwitchesLocked(ctx, &state) {
-		if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if s.convswitch().RunLocked(ctx, &state) {
+		if err := s.convswitch().Save(ctx, state); err != nil {
 			s.logf("assistant: auto fresh_segment %s/%s: save progress: %v", logicalMachine, short(sid), err)
 		}
 	}
@@ -316,9 +310,9 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 }
 
 // autoFreshSegmentsLocked records cooldown/backoff once an automatic fresh_segment batch settles,
-// and prunes old settled batches. Called under s.conversationSwitches.mu.
-func (s *Service) autoFreshSegmentsLocked(state *conversationSwitchState, now time.Time) bool {
-	afBook := &s.conversationSwitches.autoFresh
+// and prunes old settled batches. Called with the book held (convswitch's Lock).
+func (s *Service) autoFreshSegmentsLocked(state *convswitch.ConversationSwitchState, now time.Time) bool {
+	afBook := s.convswitch().Rotations()
 	if afBook.HasCustomClock() {
 		now = afBook.Now()
 	}
@@ -332,17 +326,17 @@ func (s *Service) autoFreshSegmentsLocked(state *conversationSwitchState, now ti
 		if af == nil || af.Settled {
 			continue
 		}
-		if !conversationSwitchItemsSettled(b.Items) {
+		if !convswitch.ItemsSettled(b.Items) {
 			continue
 		}
 		for _, item := range b.Items {
 			ref := segmentrotate.NewRef(item.Machine, item.ConversationID)
 			switch item.Outcome {
-			case conversationSwitchSwitched:
+			case convswitch.Switched:
 				afBook.NoteSuccess(ref, now, cooldown)
 				s.logf("assistant: auto fresh_segment completed for %s/%s (batch=%s, reason=%s, summary_source=%s)",
 					item.Machine, short(item.ConversationID), b.ID, af.Reason, cmp.Or(string(item.SummarySource), "none"))
-			case conversationSwitchRefused:
+			case convswitch.Refused:
 				backoff := afBook.NoteFailure(ref, now, failureCooldown)
 				s.logf("assistant: auto fresh_segment deferred for %s/%s (batch=%s, reason=%s, code=%s, detail=%s); backing off %s",
 					item.Machine, short(item.ConversationID), b.ID, af.Reason, cmp.Or(item.Code, "refused"), cmp.Or(item.Reason, "unavailable"), backoff)
@@ -357,7 +351,7 @@ func (s *Service) autoFreshSegmentsLocked(state *conversationSwitchState, now ti
 	return changed
 }
 
-func autoFreshPersistedCoolingDown(state conversationSwitchState, machine, sid string, now time.Time, policy segmentrotate.Policy) bool {
+func autoFreshPersistedCoolingDown(state convswitch.ConversationSwitchState, machine, sid string, now time.Time, policy segmentrotate.Policy) bool {
 	var settled []segmentrotate.SettledRecord
 	for _, b := range state.Batches {
 		if b.AutoFresh == nil || !b.AutoFresh.Settled {
@@ -365,7 +359,7 @@ func autoFreshPersistedCoolingDown(state conversationSwitchState, machine, sid s
 		}
 		for _, it := range b.Items {
 			if it.Machine == machine && it.ConversationID == sid {
-				settled = append(settled, segmentrotate.NewSettledRecord(b.CreatedAt, it.Outcome == conversationSwitchSwitched))
+				settled = append(settled, segmentrotate.NewSettledRecord(b.CreatedAt, it.Outcome == convswitch.Switched))
 			}
 		}
 	}
@@ -391,7 +385,7 @@ func (s *Service) lastAutoFreshSegment(ctx context.Context, c *db.LogicalConvers
 	if err != nil || ordinal > 0 {
 		return ordinal
 	}
-	state, _, err := s.loadConversationSwitches(ctx)
+	state, _, err := s.convswitch().Load(ctx)
 	if err != nil {
 		return 0
 	}
@@ -401,7 +395,7 @@ func (s *Service) lastAutoFreshSegment(ctx context.Context, c *db.LogicalConvers
 			continue
 		}
 		for _, item := range batch.Items {
-			if item.Machine == c.MachineID && item.ConversationID == c.SessionID && item.Outcome == conversationSwitchSwitched && item.OperationID != "" {
+			if item.Machine == c.MachineID && item.ConversationID == c.SessionID && item.Outcome == convswitch.Switched && item.OperationID != "" {
 				legacy = append(legacy, item.OperationID)
 			}
 		}
@@ -413,13 +407,13 @@ func (s *Service) lastAutoFreshSegment(ctx context.Context, c *db.LogicalConvers
 	return ordinal
 }
 
-func pruneAutoFreshSegments(state *conversationSwitchState, now time.Time) bool {
+func pruneAutoFreshSegments(state *convswitch.ConversationSwitchState, now time.Time) bool {
 	before := len(state.Batches)
-	state.Batches = slices.DeleteFunc(state.Batches, func(b conversationSwitchBatch) bool {
+	state.Batches = slices.DeleteFunc(state.Batches, func(b convswitch.ConversationSwitchBatch) bool {
 		if b.AutoFresh == nil || !b.AutoFresh.Settled || now.Sub(b.CreatedAt) <= segmentrotate.BatchKeep {
 			return false
 		}
-		return conversationSwitchItemsSettled(b.Items)
+		return convswitch.ItemsSettled(b.Items)
 	})
 	return len(state.Batches) != before
 }

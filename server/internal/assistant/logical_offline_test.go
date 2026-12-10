@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -102,13 +103,13 @@ func TestLogicalOfflinePlaceholderSessionGetKeepsAssistantForRestore(t *testing.
 	}
 
 	// Stop at the next, independent epoch fence: reaching it proves restore did not reject the placeholder as unavailable.
-	item := conversationSwitchItem{
+	item := convswitch.ConversationSwitchItem{
 		Machine: "server", ConversationID: "side-chat", ExpectedEpoch: activated.Epoch + 1,
-		OperationID: "restore-availability-check", Outcome: conversationSwitchReady,
+		OperationID: "restore-availability-check", Outcome: convswitch.Ready,
 	}
-	batch := conversationSwitchBatch{RestoreOf: "earlier-fallback", FirstTurn: true}
-	if changed := s.runConversationSwitchItem(ctx, d, &conversationSwitchState{}, &batch, &item); !changed ||
-		item.Outcome != conversationSwitchRefused || item.Reason != "the conversation changed independently; its newer settings were left untouched" {
+	batch := convswitch.ConversationSwitchBatch{RestoreOf: "earlier-fallback", FirstTurn: true}
+	if changed := s.convswitch().RunSwitchItem(ctx, d, &convswitch.ConversationSwitchState{}, &batch, &item); !changed ||
+		item.Outcome != convswitch.Refused || item.Reason != "the conversation changed independently; its newer settings were left untouched" {
 		t.Errorf("restore did not reach the epoch fence after the availability check: %+v, changed=%v", item, changed)
 	}
 }

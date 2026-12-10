@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/db"
@@ -31,13 +32,6 @@ const (
 	machineFallbackKeep           = 7 * 24 * time.Hour
 	machineFallbackSweepTimeout   = 2 * time.Minute
 )
-
-// conversationSwitchMachineFallback marks a batch opened by automatic cross-machine failover.
-type conversationSwitchMachineFallback struct {
-	SourceMachine string `json:"source_machine"`
-	TargetMachine string `json:"target_machine"`
-	Drained       bool   `json:"drained,omitempty"`
-}
 
 func machineFallbacksOf(v Settings) []string {
 	return cleanMachineFallbacks(v.MachineFallbacks)
@@ -318,26 +312,25 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 		return
 	}
 
-	book := &s.conversationSwitches
-	book.mu.Lock()
-	defer book.mu.Unlock()
-	state, _, err := s.loadConversationSwitches(ctx)
+	s.convswitch().Lock()
+	defer s.convswitch().Unlock()
+	state, _, err := s.convswitch().Load(ctx)
 	if err != nil {
 		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
 		return
 	}
-	if s.runConversationSwitchesLocked(ctx, &state) {
-		if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if s.convswitch().RunLocked(ctx, &state) {
+		if err := s.convswitch().Save(ctx, state); err != nil {
 			s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
 			return
 		}
 	}
-	defer func() { book.settle(state) }()
+	defer func() { s.convswitch().Settle(state) }()
 
-	if conversationSwitchPending(state, logicalMachine, sid) {
+	if convswitch.Pending(state, logicalMachine, sid) {
 		return
 	}
-	// Re-read the logical conversation under book.mu so epoch fencing reflects the latest state.
+	// Re-read the logical conversation with the book held so epoch fencing reflects the latest state.
 	c, err = st.LogicalConversation(ctx, logicalMachine, sid)
 	if err != nil || (c != nil && (c.Deleted || c.Switch != nil)) {
 		return
@@ -349,7 +342,7 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 			return
 		}
 	}
-	item := conversationSwitchItem{
+	item := convswitch.ConversationSwitchItem{
 		Machine:        logicalMachine,
 		ConversationID: sid,
 		ExpectedEpoch:  epoch,
@@ -360,27 +353,27 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 			PermissionMode: cmp.Or(current.PermissionMode, "default"),
 		},
 		OperationID: randomHex(16),
-		Outcome:     conversationSwitchQueued,
+		Outcome:     convswitch.Queued,
 	}
-	batch := conversationSwitchBatch{
+	batch := convswitch.ConversationSwitchBatch{
 		ID:        randomHex(16),
 		CreatedAt: now.UTC(),
-		Items:     []conversationSwitchItem{item},
+		Items:     []convswitch.ConversationSwitchItem{item},
 		FirstTurn: false,
-		MachineFallback: &conversationSwitchMachineFallback{
+		MachineFallback: &convswitch.ConversationSwitchMachineFallback{
 			SourceMachine: current.Machine,
 			TargetMachine: targetMachine,
 		},
 	}
 	state.Batches = append(state.Batches, batch)
-	if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if err := s.convswitch().Save(ctx, state); err != nil {
 		s.logf("machine fallback %s/%s: save batch: %v", logicalMachine, short(sid), err)
 		return
 	}
 	s.logf("machine fallback %s/%s: %s offline past threshold → %s/%s (batch %s)",
 		logicalMachine, short(sid), current.Machine, targetMachine, targetLauncher, batch.ID)
-	if s.runConversationSwitchesLocked(ctx, &state) {
-		if err := s.saveConversationSwitches(ctx, state); err != nil {
+	if s.convswitch().RunLocked(ctx, &state) {
+		if err := s.convswitch().Save(ctx, state); err != nil {
 			s.logf("machine fallback %s/%s: save batch progress: %v", logicalMachine, short(sid), err)
 		}
 	}
@@ -388,7 +381,7 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 
 // machineFallbacksLocked wakes queued undelivered and relay messages once a failover batch
 // finishes switching, and prunes old settled failover batches.
-func (s *Service) machineFallbacksLocked(ctx context.Context, state *conversationSwitchState, now time.Time) bool {
+func (s *Service) machineFallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	changed := false
 	for i := range state.Batches {
 		b := &state.Batches[i]
@@ -400,9 +393,9 @@ func (s *Service) machineFallbacksLocked(ctx context.Context, state *conversatio
 		anySwitched := false
 		for _, item := range b.Items {
 			switch item.Outcome {
-			case conversationSwitchSwitched:
+			case convswitch.Switched:
 				anySwitched = true
-			case conversationSwitchRefused:
+			case convswitch.Refused:
 			default:
 				allSettled = false
 			}
@@ -412,7 +405,7 @@ func (s *Service) machineFallbacksLocked(ctx context.Context, state *conversatio
 		}
 		if anySwitched {
 			for _, item := range b.Items {
-				if item.Outcome == conversationSwitchSwitched {
+				if item.Outcome == convswitch.Switched {
 					s.wakeUndeliveredFor(item.Machine, item.ConversationID)
 					s.wakeRelaysFor(item.Machine, item.ConversationID)
 				}
@@ -427,14 +420,14 @@ func (s *Service) machineFallbacksLocked(ctx context.Context, state *conversatio
 	return changed
 }
 
-func pruneMachineFallbacks(state *conversationSwitchState, now time.Time) bool {
+func pruneMachineFallbacks(state *convswitch.ConversationSwitchState, now time.Time) bool {
 	before := len(state.Batches)
-	state.Batches = slices.DeleteFunc(state.Batches, func(b conversationSwitchBatch) bool {
+	state.Batches = slices.DeleteFunc(state.Batches, func(b convswitch.ConversationSwitchBatch) bool {
 		if b.MachineFallback == nil || !b.MachineFallback.Drained || now.Sub(b.CreatedAt) <= machineFallbackKeep {
 			return false
 		}
 		for _, item := range b.Items {
-			if item.Outcome != conversationSwitchSwitched && item.Outcome != conversationSwitchRefused {
+			if item.Outcome != convswitch.Switched && item.Outcome != convswitch.Refused {
 				return false
 			}
 		}

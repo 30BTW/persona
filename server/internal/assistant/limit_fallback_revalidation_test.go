@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,29 +24,29 @@ func TestLimitFallbackExpiredOnFirstIdlePass(t *testing.T) {
 	})
 	r.s.limitFallbackTurnSettled(ctx, "server", id)
 	batches, _ := limitFallbackBatches(limitFallbackState(t, r.s))
-	if len(batches) != 1 || batches[0].Items[0].Outcome != conversationSwitchQueued {
+	if len(batches) != 1 || batches[0].Items[0].Outcome != convswitch.Queued {
 		t.Fatalf("expected a queued fallback: %+v", batches)
 	}
 	batch := batches[0]
 	// Between passes the quota resets, then the background task finishes.
 	reset := time.Now().Add(-time.Second)
-	r.s.conversationSwitches.mu.Lock()
+	r.s.convswitch().Lock()
 	state := limitFallbackState(t, r.s)
 	state.Batches[0].Fallback.ResetsAt = reset
 	state.Batches[0].Fallback.RestoreAt = reset.Add(time.Minute)
-	err := r.s.saveConversationSwitches(ctx, state)
+	err := r.s.convswitch().Save(ctx, state)
 	limitRow(r, id, func(row *proto.Session) {
 		row.Background = nil
 		row.TurnErrorResetsAt = &reset
 	})
-	r.s.conversationSwitches.mu.Unlock()
+	r.s.convswitch().Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	report := conversationSwitchTestStatus(t, r.s, batch.ID)
 	item := conversationSwitchTestItemFor(t, report, id)
-	if item.Outcome != conversationSwitchRefused || !strings.Contains(item.Reason, "usage limit reset") {
+	if item.Outcome != convswitch.Refused || !strings.Contains(item.Reason, "usage limit reset") {
 		t.Errorf("first idle pass after reset: got %s (%s), want expired refusal", item.Outcome, item.Reason)
 	}
 	op, err := r.d.ConversationSwitch(ctx, "server", id, item.OperationID)
@@ -69,13 +70,13 @@ func TestLimitFallbackRestoreKeepsOwnerSwitchBackToBackup(t *testing.T) {
 		t.Fatalf("expected a fallback: %+v", batches)
 	}
 	b := batches[0]
-	conversationSwitchTestDrive(t, r.s, b.ID, map[string]string{id: conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, b.ID, map[string]string{id: convswitch.Switched})
 	// Use the owner's batch route, including a second switch with the backup's exact settings.
 	for _, launcher := range []string{"third", "backup"} {
 		body := fmt.Sprintf(`{"conversation_ids":["main-chat"],"launcher":%q,"permission_mode":"default"}`, launcher)
 		code, raw := conversationSwitchTestCall(t, r.s, "POST", "/api/v1/assistant/conversation-switches", "", body)
 		manual := conversationSwitchTestDecode(t, code, raw)
-		conversationSwitchTestDrive(t, r.s, manual.BatchID, map[string]string{id: conversationSwitchSwitched})
+		conversationSwitchTestDrive(t, r.s, manual.BatchID, map[string]string{id: convswitch.Switched})
 	}
 	owner, err := r.d.LogicalConversation(ctx, "server", id)
 	if err != nil {
@@ -120,22 +121,22 @@ func TestLimitFallbackExpiredReplayKeepsBegunOperation(t *testing.T) {
 	r.s.limitFallbackTurnSettled(ctx, "server", id)
 
 	// Simulate a restart after the operation began and before its updated batch was saved.
-	r.s.conversationSwitches.mu.Lock()
+	r.s.convswitch().Lock()
 	state := limitFallbackState(t, r.s)
 	batch := &state.Batches[0]
 	item := &batch.Items[0]
 	op, err := r.d.ConversationSwitch(ctx, "server", id, item.OperationID)
 	if err == nil && op != nil {
-		item.Outcome = conversationSwitchQueued
+		item.Outcome = convswitch.Queued
 		batch.Fallback.ResetsAt = time.Now().Add(-time.Second)
 		batch.Fallback.RestoreAt = time.Now().Add(time.Minute)
-		err = r.s.saveConversationSwitches(ctx, state)
+		err = r.s.convswitch().Save(ctx, state)
 	}
-	r.s.conversationSwitches.mu.Unlock()
+	r.s.convswitch().Unlock()
 	if err != nil || op == nil {
 		t.Fatalf("expected a durable operation: %+v %v", op, err)
 	}
-	conversationSwitchTestDrive(t, r.s, batch.ID, map[string]string{id: conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, batch.ID, map[string]string{id: convswitch.Switched})
 	if got := conversationSwitchTestPreparations(r); len(got) != 1 {
 		t.Fatalf("backup preparations: %+v", got)
 	}

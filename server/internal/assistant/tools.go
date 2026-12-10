@@ -445,7 +445,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "conversations_list":
 		return s.toolConversationsList(ctx, self, args)
 	case "conversations_switch":
-		return s.toolConversationsSwitch(ctx, machine, self, args)
+		return s.convswitch().Tool(ctx, machine, self, args)
 	case "conversation_read":
 		return s.toolConversationRead(ctx, self, args)
 	case expandEventTool:

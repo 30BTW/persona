@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
@@ -513,21 +514,23 @@ type Service struct {
 	inbox             inboxBook        // inbox_book.go
 	board             boardBook        // workspace_board.go: the workspace board
 
-	devs                 Devices // the computers (devices.go); nil: no fleet
-	devicesList          *devicelist.Cache[devicesListReply]
-	mcpWaitMu            sync.Mutex
-	mcpWaits             map[string]*mcpWaitReporter // live opted-in mcp.call requests, by their validated call id
-	agentArchives        agentArchiveBook
-	spaceCloses          spaceCloseBook            // close a space's previews and undos (space_close.go)
-	orphans              orphanBook                // tasks_orphan.go: the open to-dos nobody works on
-	agentNative          agentNativeBook           // the tools' own archives (agent_archive_native.go)
-	switchQ              switchQueue               // agents_switch's switches waiting for their agents' turns to end (agents_switch.go)
-	conversationSwitches conversationSwitchBook    // Assistant conversation batch switches (conversations_switch.go)
-	fleet                fleetBook                 // what comes from the nodes (fleet.go)
-	convAttention        conversationAttentionBook // the main conversation's silent-round unread cache
-	nextSug              nextSuggestBook           // suggest_next.go: the hub-made next-message suggestions
-	askUp                escalationBook            // cards that reached the user through an escalation (ask_route.go), under fleet.mu
-	qTimeout             asktimeout.Book           // due questions left waiting for the owner (ask_timeout.go)
+	devs          Devices // the computers (devices.go); nil: no fleet
+	devicesList   *devicelist.Cache[devicesListReply]
+	mcpWaitMu     sync.Mutex
+	mcpWaits      map[string]*mcpWaitReporter // live opted-in mcp.call requests, by their validated call id
+	agentArchives agentArchiveBook
+	spaceCloses   spaceCloseBook            // close a space's previews and undos (space_close.go)
+	orphans       orphanBook                // tasks_orphan.go: the open to-dos nobody works on
+	agentNative   agentNativeBook           // the tools' own archives (agent_archive_native.go)
+	switchQ       switchQueue               // agents_switch's switches waiting for their agents' turns to end (agents_switch.go)
+	fleet         fleetBook                 // what comes from the nodes (fleet.go)
+	convAttention conversationAttentionBook // the main conversation's silent-round unread cache
+	nextSug       nextSuggestBook           // suggest_next.go: the hub-made next-message suggestions
+	askUp         escalationBook            // cards that reached the user through an escalation (ask_route.go), under fleet.mu
+	qTimeout      asktimeout.Book           // due questions left waiting for the owner (ask_timeout.go)
+	// convswitchComponent is the conversation switch book's component, the Assistant's conversation batch switches
+	// (convswitch_wire.go: convswitch() reads it, and makes it for a Service a test builds as a literal).
+	convswitchComponent atomic.Pointer[convswitch.Component]
 	// delegateHook stands in for Delegate in tests (fleet_delegate.go).
 	delegateHook func(context.Context, DelegateParams) (DelegateResult, error)
 	// fleetEnded, when set, sees every card's end the channels are told (tests).
@@ -639,7 +642,7 @@ func New(o Options) *Service {
 	s.conversationDeleteRoutes()
 	s.logicalSwitchRoutes()
 	s.logicalHistory().Routes()
-	s.conversationSwitchRoutes()
+	s.convswitch().Routes()
 	s.machineHandoffRoutes()
 	s.models().ModelPickRoutes()
 	s.models().LastGoodRoutes()  // execution_lastgood.go
@@ -1714,7 +1717,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.taskStageSessions(ctx, d)
 	s.nativeArchivesListed(d.MachineID) // agent_archive_native.go
 	s.switchQueueListed(d.MachineID)    // a queued launcher switch whose turn ended (agents_switch.go)
-	s.wakeConversationSwitches()        // queued Assistant conversation batch items (conversations_switch.go)
+	s.convswitch().Wake()               // queued Assistant conversation batch items (internal/assistant/convswitch)
 	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
 	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
 	s.agentNaming().SessionsChanged(d)

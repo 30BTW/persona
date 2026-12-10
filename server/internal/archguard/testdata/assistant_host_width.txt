@@ -19,6 +19,7 @@ views                 53   # embeds platform.Base, platform.Routes, platform.Ses
 knowledge             30   # embeds platform.Base
 topics                28   # embeds platform.Base, platform.Routes
 logicalhistory        24   # embeds platform.Base, platform.Routes
+convswitch            21   # embeds platform.Base, platform.Routes
 urgentcall            17   # embeds platform.Base, platform.Routes
 availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
 rulebooks             15   # embeds platform.Base

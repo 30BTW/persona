@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -153,7 +154,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 		if !*report.Settled || report.BatchID == "" || report.Note == "" {
 			t.Fatalf("in-place report must be settled with note: %+v", report)
 		}
-		if len(report.Items) != 1 || report.Items[0].Outcome != conversationSwitchSwitched || report.Items[0].Phase != "accepted" {
+		if len(report.Items) != 1 || report.Items[0].Outcome != convswitch.Switched || report.Items[0].Phase != "accepted" {
 			t.Fatalf("in-place item expected outcome=switched phase=accepted: %+v", report.Items)
 		}
 	})
@@ -180,10 +181,10 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 		}
 		fresh := itemByID(started, "fresh-chat")
 		busy := itemByID(started, "busy-chat")
-		if fresh.Outcome != conversationSwitchSwitching || fresh.Phase != "preparing" || fresh.OperationID == "" {
+		if fresh.Outcome != convswitch.Switching || fresh.Phase != "preparing" || fresh.OperationID == "" {
 			t.Fatalf("fresh-chat initial state: %+v", fresh)
 		}
-		if busy.Outcome != conversationSwitchQueued || busy.Phase != "" {
+		if busy.Outcome != convswitch.Queued || busy.Phase != "" {
 			t.Fatalf("busy-chat initial queued state must omit phase: %+v", busy)
 		}
 
@@ -199,7 +200,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 				t.Fatalf("phase %s must keep settled=false: %+v", phase, polled)
 			}
 			gotFresh := itemByID(polled, "fresh-chat")
-			if gotFresh.Outcome != conversationSwitchSwitching || gotFresh.Phase != phase {
+			if gotFresh.Outcome != convswitch.Switching || gotFresh.Phase != phase {
 				t.Fatalf("expected switching/%s, got %+v", phase, gotFresh)
 			}
 		}
@@ -215,7 +216,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 		if *partial.Settled {
 			t.Fatalf("batch with queued item must remain settled=false: %+v", partial)
 		}
-		if gotFresh := itemByID(partial, "fresh-chat"); gotFresh.Outcome != conversationSwitchSwitched || gotFresh.Phase != "accepted" {
+		if gotFresh := itemByID(partial, "fresh-chat"); gotFresh.Outcome != convswitch.Switched || gotFresh.Phase != "accepted" {
 			t.Fatalf("fresh-chat after idle accept: %+v", gotFresh)
 		}
 
@@ -231,7 +232,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 			t.Fatalf("settled partial batch: %+v", final)
 		}
 		gotBusy := itemByID(final, "busy-chat")
-		if gotBusy.Outcome != conversationSwitchRefused || gotBusy.Phase != "rejected" || gotBusy.Reason != "preparation refused" {
+		if gotBusy.Outcome != convswitch.Refused || gotBusy.Phase != "rejected" || gotBusy.Reason != "preparation refused" {
 			t.Fatalf("busy-chat rejected terminal state: %+v", gotBusy)
 		}
 	})
@@ -247,7 +248,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 		if !*report.Settled || report.BatchID != "" || len(report.Items) != 1 {
 			t.Fatalf("all-refused report: %+v", report)
 		}
-		if report.Items[0].Outcome != conversationSwitchRefused || report.Items[0].Phase != "rejected" || report.Items[0].Code != assistantwire.CodeConversationBusy {
+		if report.Items[0].Outcome != convswitch.Refused || report.Items[0].Phase != "rejected" || report.Items[0].Code != assistantwire.CodeConversationBusy {
 			t.Fatalf("refused item: %+v", report.Items[0])
 		}
 	})
@@ -258,7 +259,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 			"id": "legacy-batch", "created_at": time.Now().UTC(),
 			"items": []any{map[string]any{"machine": "server", "conversation_id": "fresh-chat", "outcome": "switched"}},
 		}}}
-		if err := st.PutSetting(context.Background(), conversationSwitchesKey, state); err != nil {
+		if err := st.PutSetting(context.Background(), convswitch.SwitchesKey, state); err != nil {
 			t.Fatal(err)
 		}
 		code, raw := conversationSwitchTestCall(t, s, http.MethodGet, "/api/v1/assistant/conversation-switches/legacy-batch", "", "")

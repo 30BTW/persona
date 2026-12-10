@@ -114,6 +114,12 @@ var movedClusters = []struct {
 	// rulebook_read tool, the rendering and the copies on computers. leader_rulebooks.go (a leader's rulebooks in its
 	// context) and rulebooks_wire.go stay in the root and match none of these prefixes.
 	{"assistant", "assistant/rulebooks", []string{"rulebook_", "rulebooks.go", "rulebooks_rpc"}, nil},
+	// The conversation switch book (#7891): the conversations_switch tool and routes, the durable batches of logical
+	// switches, restore and cancel, the wake, and the marks the automatic batches carry. convswitch_wire.go is the
+	// root's side of that boundary, and the automatic batches that stay in the root (limit_fallback.go,
+	// machine_fallback.go, auto_fresh_segment.go, models_lark_agent_existing.go) match no prefix; the root's
+	// conversations_switch_*_test.go integration tests are tests, which this check does not read.
+	{"assistant", "assistant/convswitch", []string{"conversations_switch"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

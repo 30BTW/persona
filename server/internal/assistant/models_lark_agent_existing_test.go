@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -65,12 +66,12 @@ func TestLarkAgentExistingBusyConversationQueuesOneSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	state, _, err := r.s.loadConversationSwitches(ctx)
+	state, _, err := r.s.convswitch().Load(ctx)
 	if err != nil || len(state.Batches) != 1 || len(state.Batches[0].Items) != 1 {
 		t.Fatalf("duplicate automatic switches: %+v %v", state, err)
 	}
 	item := state.Batches[0].Items[0]
-	if item.Outcome != conversationSwitchQueued || item.ConversationID != sid || len(conversationSwitchTestPreparations(r)) != 0 {
+	if item.Outcome != convswitch.Queued || item.ConversationID != sid || len(conversationSwitchTestPreparations(r)) != 0 {
 		t.Fatalf("busy turn was interrupted or switch was not queued: %+v", item)
 	}
 }
@@ -128,14 +129,14 @@ func TestLarkAgentExistingConversationSwitchesExecutionBeforeSending(t *testing.
 	// The ordinary switch worker, not a synthetic continuation, delivers the
 	// original request with the saved context to the new execution segment.
 	waitFor(t, "Lark model switch to deliver its original input", func() bool {
-		r.s.wakeConversationSwitches()
+		r.s.convswitch().Wake()
 		r.s.logicalSweep(ctx)
 		return len(sends.to("prepared-chat-1")) == 1
 	})
 	first := sends.to("prepared-chat-1")
 	if len(first) != 1 {
 		logical, logicalErr := r.d.LogicalConversation(ctx, "server", sid)
-		state, _, stateErr := r.s.loadConversationSwitches(ctx)
+		state, _, stateErr := r.s.convswitch().Load(ctx)
 		input, inputErr := r.d.ConversationUnresolvedInput(ctx, "server", sid)
 		t.Fatalf("new target did not receive exactly one original input: %v logical=%+v logicalErr=%v state=%+v stateErr=%v input=%+v inputErr=%v", sends.sent, logical, logicalErr, state, stateErr, input, inputErr)
 	}
@@ -144,7 +145,7 @@ func TestLarkAgentExistingConversationSwitchesExecutionBeforeSending(t *testing.
 		t.Fatalf("original input or context handoff missing: %v", first[0])
 	}
 	waitFor(t, "Lark model switch to accept its delivered input", func() bool {
-		r.s.wakeConversationSwitches()
+		r.s.convswitch().Wake()
 		r.s.logicalSweep(ctx)
 		active, err := r.d.LogicalConversation(ctx, "server", sid)
 		return err == nil && active != nil && active.Switch == nil && active.Epoch == 2

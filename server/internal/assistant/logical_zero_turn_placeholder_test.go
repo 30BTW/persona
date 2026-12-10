@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -283,11 +284,11 @@ func TestZeroTurnPlaceholderSwitchRecoversWithoutDeadlock(t *testing.T) {
 			code, raw := conversationSwitchTestCall(t, rig.s, http.MethodPost, "/api/v1/assistant/conversation-switches", "", `{"conversation_ids":["side-chat"],"launcher":"claude","model":"recovered-model","effort":"high"}`)
 			started := conversationSwitchTestDecode(t, code, raw)
 			item := conversationSwitchTestItemFor(t, started, "side-chat")
-			if item.Outcome != conversationSwitchSwitching {
+			if item.Outcome != convswitch.Switching {
 				t.Fatalf("switch did not start from 0-turn placeholder: %+v", started)
 			}
 
-			conversationSwitchTestDrive(t, rig.s, started.BatchID, map[string]string{"side-chat": conversationSwitchSwitched})
+			conversationSwitchTestDrive(t, rig.s, started.BatchID, map[string]string{"side-chat": convswitch.Switched})
 
 			c, err := rig.d.LogicalConversation(ctx, "server", "side-chat")
 			if err != nil || c == nil {

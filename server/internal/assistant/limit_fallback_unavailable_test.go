@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,7 +49,7 @@ func TestLimitFallbackAgyQuota(t *testing.T) {
 		if item.Before.Launcher != "agy" || item.Target.Launcher != "sub" || !forward.Fallback.ResetsAt.Equal(at.Add(2*time.Hour+30*time.Minute).UTC()) {
 			t.Fatalf("configured order or reset was not preserved: %+v %+v", item, forward.Fallback)
 		}
-		conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{"main-chat": conversationSwitchSwitched})
+		conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{"main-chat": convswitch.Switched})
 		if got := sends.to("prepared-chat-1"); len(got) != 1 || got[0]["client_msg_id"] != forward.Fallback.ContinueID {
 			t.Fatalf("backup continuation: %+v", got)
 		}
@@ -129,7 +130,7 @@ func TestLimitFallbackUnknownModelScopes(t *testing.T) {
 				t.Fatalf("unknown model did not use the existing fallback chain: %+v", fallbacks)
 			}
 			forward := fallbacks[0]
-			conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{tc.id: conversationSwitchSwitched})
+			conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{tc.id: convswitch.Switched})
 			if got := sends.to("prepared-chat-1"); len(got) != 1 || !strings.Contains(fmt.Sprint(got[0]["text"]), "<persona-context") {
 				t.Fatalf("backup did not continue with the conversation summary: %+v", got)
 			}
@@ -155,7 +156,7 @@ func TestLimitFallbackUnknownModelRevalidation(t *testing.T) {
 	})
 	r.s.limitFallbackTurnSettled(ctx, "server", "main-chat")
 	fallbacks, _ := limitFallbackBatches(limitFallbackState(t, r.s))
-	if len(fallbacks) != 1 || fallbacks[0].Items[0].Outcome != conversationSwitchQueued {
+	if len(fallbacks) != 1 || fallbacks[0].Items[0].Outcome != convswitch.Queued {
 		t.Fatalf("expected a queued model-route fallback: %+v", fallbacks)
 	}
 	forward := fallbacks[0]
@@ -163,7 +164,7 @@ func TestLimitFallbackUnknownModelRevalidation(t *testing.T) {
 		row.Background = nil
 		row.UpdatedAt, row.TurnError, row.LastText = at.Add(time.Second), "", "Finished"
 	})
-	conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{"main-chat": conversationSwitchRefused})
+	conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{"main-chat": convswitch.Refused})
 	op, err := r.d.ConversationSwitch(ctx, "server", "main-chat", forward.Items[0].OperationID)
 	if err != nil || op != nil || len(sends.to("main-chat")) != 0 || len(conversationSwitchTestPreparations(r)) != 0 {
 		t.Fatalf("model-route fallback acted on a newer turn: op=%+v err=%v", op, err)

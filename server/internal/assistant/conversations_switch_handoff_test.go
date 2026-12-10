@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 )
 
 // An idle conversation's batch switch is accepted at once, and its handoff waits for the conversation's next message
@@ -50,7 +52,7 @@ func TestConversationSwitchIdleItemKeepsTheHandoffForTheNextMessage(t *testing.T
 
 	code, raw := conversationSwitchTestCall(t, r.s, http.MethodPost, "/api/v1/assistant/conversation-switches", "", `{"conversation_ids":["fresh-chat"],"launcher":"fallback","model":"new-model"}`)
 	started := conversationSwitchTestDecode(t, code, raw)
-	conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"fresh-chat": conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"fresh-chat": convswitch.Switched})
 	if got := to("prepared-chat-1"); len(got) != 0 {
 		t.Fatalf("the switch sent something by itself: %+v", got)
 	}

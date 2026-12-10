@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -27,23 +28,10 @@ import (
 
 const conversationSegmentsKey = "assistant.segments"
 
-type logicalSwitchRequest struct {
-	OperationID   string `json:"operation_id"`
-	ExpectedEpoch int64  `json:"expected_epoch"`
-	MachineID     string `json:"machine_id"`
-	// Runtime, Channel, Model and Effort are the spec the target segment runs (docs/assistant/execution-spec.md
-	// "Execution identity"); Launcher is the alias that runs it, filled from the spec, or, from a caller that names
-	// only a launcher, the one the spec is read from (specSwitchRequest).
-	Runtime            string `json:"runtime,omitempty"`
-	Channel            string `json:"channel,omitempty"`
-	Launcher           string `json:"launcher"`
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	PermissionMode     string `json:"permission_mode,omitempty"`
-	ConfigDir          string `json:"config_dir,omitempty"`
-	AllowOfflineSource bool   `json:"allow_offline_source,omitempty"`
-	AutoFreshSegment   bool   `json:"auto_fresh_segment,omitempty"` // manager-owned receipt metadata
-}
+// logicalSwitchRequest is what a logical switch of a conversation begins from (convswitch.LogicalSwitchRequest): the
+// root's name for it while the logical switch, the direction clear and their tests use it.
+type logicalSwitchRequest = convswitch.LogicalSwitchRequest
+
 type logicalInput struct {
 	Method    string               `json:"method"`
 	Params    map[string]any       `json:"params"`
@@ -92,6 +80,22 @@ func sessionEngineAgent(row proto.Session) string {
 		return "claude"
 	}
 	return row.Agent
+}
+
+// conversationExecutionNow is what a conversation runs on now: its logical conversation's active segment once it
+// switched, else what its row says (on machine when the row names none).
+func conversationExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
+	if c != nil && c.Epoch > 1 {
+		if active, ok := c.Active(); ok {
+			route := c.Route(active.ID)
+			return models.ConversationExecution{Machine: active.MachineID, Runtime: route.Runtime, Channel: route.Channel, Launcher: active.Launcher, Model: active.Model, Effort: active.Effort, PermissionMode: active.PermissionMode}
+		}
+	}
+	model := row.Model
+	if row.RequestedModel != nil {
+		model = *row.RequestedModel
+	}
+	return models.ConversationExecution{Machine: cmp.Or(row.MachineID, machine), Launcher: cmp.Or(row.Launcher, sessionEngineAgent(row)), Model: model, Effort: row.Effort, PermissionMode: row.PermissionMode}
 }
 func (s *Service) segmentsEnabled(ctx context.Context) bool {
 	if s.store() == nil {
@@ -873,8 +877,8 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			if err = st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, op.OperationID, handoff); err != nil {
 				return err
 			}
-			if source, fallback := handoffSummaryMeta(handoff); source != "" || fallback != "" {
-				s.recordConversationSwitchSummary(ctx, c.MachineID, c.SessionID, op.OperationID, source, fallback)
+			if source, fallback := convswitch.SummaryMeta(handoff); source != "" || fallback != "" {
+				s.convswitch().RecordSummary(ctx, c.MachineID, c.SessionID, op.OperationID, source, fallback)
 			}
 		}
 		method := "assistant.segment.receipt"

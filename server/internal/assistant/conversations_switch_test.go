@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -506,12 +507,12 @@ func TestConversationSwitchRestoreWithInheritedPermissionMode(t *testing.T) {
 		conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"fresh-chat": "switched"})
 
 		// Simulate a batch saved before Target.PermissionMode inherited Before.PermissionMode.
-		state, _, err := r.s.loadConversationSwitches(ctx)
+		state, _, err := r.s.convswitch().Load(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		state.Batches[0].Items[0].Target.PermissionMode = ""
-		if err := r.s.saveConversationSwitches(ctx, state); err != nil {
+		if err := r.s.convswitch().Save(ctx, state); err != nil {
 			t.Fatal(err)
 		}
 
@@ -958,8 +959,8 @@ func TestConversationSwitchRestoreLeavesASwitchThatActivated(t *testing.T) {
 		})
 		return true, "", nil
 	}
-	a := conversationsSwitchArgs{RestoreBatchID: started.BatchID}
-	report, outcome, err := r.s.executeConversationSwitches(context.Background(), a, "", r.s.conversationSwitchResolver("server"), confirm)
+	a := convswitch.ConversationsSwitchArgs{RestoreBatchID: started.BatchID}
+	report, outcome, err := r.s.convswitch().ExecuteSwitches(context.Background(), a, "", r.s.conversationSwitchResolver("server"), confirm)
 	if err != nil || outcome != "" {
 		t.Fatalf("restore: %v %q", err, outcome)
 	}
@@ -1107,16 +1108,16 @@ func TestConversationSwitchRestoreCancelSurvivesACrash(t *testing.T) {
 	conversationSwitchTestDrive(t, restarted, started.BatchID, map[string]string{"fresh-chat": "refused"})
 
 	// After the cancel: the save of its outcome is lost. The next run finds the cancel done by this batch.
-	var state conversationSwitchState
-	if _, err := r.d.Setting(context.Background(), conversationSwitchesKey, &state); err != nil {
+	var state convswitch.ConversationSwitchState
+	if _, err := r.d.Setting(context.Background(), convswitch.SwitchesKey, &state); err != nil {
 		t.Fatal(err)
 	}
 	for bi := range state.Batches {
 		if state.Batches[bi].ID == restoring.BatchID {
-			state.Batches[bi].Items[0].Outcome, state.Batches[bi].Items[0].Reason = conversationSwitchQueued, ""
+			state.Batches[bi].Items[0].Outcome, state.Batches[bi].Items[0].Reason = convswitch.Queued, ""
 		}
 	}
-	if err := r.d.PutSetting(context.Background(), conversationSwitchesKey, state); err != nil {
+	if err := r.d.PutSetting(context.Background(), convswitch.SwitchesKey, state); err != nil {
 		t.Fatal(err)
 	}
 	again := withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return r.d }, Logf: testLogf(t)}))
@@ -1130,7 +1131,7 @@ func TestConversationSwitchRestoreCancelSurvivesACrash(t *testing.T) {
 	}
 }
 
-func conversationSwitchTestReportFrom(t *testing.T, report conversationSwitchReport) conversationSwitchTestReport {
+func conversationSwitchTestReportFrom(t *testing.T, report convswitch.ConversationSwitchReport) conversationSwitchTestReport {
 	t.Helper()
 	raw, err := json.Marshal(report)
 	if err != nil {

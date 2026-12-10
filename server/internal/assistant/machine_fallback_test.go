@@ -11,19 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func machineFallbackBatches(t *testing.T, s *Service) []conversationSwitchBatch {
+func machineFallbackBatches(t *testing.T, s *Service) []convswitch.ConversationSwitchBatch {
 	t.Helper()
-	state, _, err := s.loadConversationSwitches(context.Background())
+	state, _, err := s.convswitch().Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []conversationSwitchBatch
+	var out []convswitch.ConversationSwitchBatch
 	for _, b := range state.Batches {
 		if b.MachineFallback != nil {
 			out = append(out, b)
@@ -82,7 +83,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 		t.Fatalf("expected failover to backup-a, got %+v", b)
 	}
 
-	conversationSwitchTestDrive(t, r.s, b.ID, map[string]string{"main-chat": conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, b.ID, map[string]string{"main-chat": convswitch.Switched})
 
 	c, err := r.d.LogicalConversation(ctx, "server", "main-chat")
 	if err != nil || c == nil {
@@ -151,7 +152,7 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 	r.s.machineFallbackSweep(ctx, base.Add(6*time.Minute))
 
 	batches := machineFallbackBatches(t, r.s)
-	var leaderBatch *conversationSwitchBatch
+	var leaderBatch *convswitch.ConversationSwitchBatch
 	for i := range batches {
 		if len(batches[i].Items) == 1 && batches[i].Items[0].ConversationID == "leader-1" {
 			leaderBatch = &batches[i]
@@ -165,7 +166,7 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 		t.Fatalf("expected backup-b (backup-a lacks SupervisionPolicy), got %+v", leaderBatch.MachineFallback)
 	}
 
-	conversationSwitchTestDrive(t, r.s, leaderBatch.ID, map[string]string{"leader-1": conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, leaderBatch.ID, map[string]string{"leader-1": convswitch.Switched})
 
 	// Supervision ownership remains leader-1 (public logical ID unchanged).
 	cfg := r.s.settings(ctx)
@@ -218,7 +219,7 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 	if len(batches) != 1 {
 		t.Fatalf("expected 1 failover batch, got %+v", batches)
 	}
-	conversationSwitchTestDrive(t, r.s, batches[0].ID, map[string]string{"main-chat": conversationSwitchSwitched})
+	conversationSwitchTestDrive(t, r.s, batches[0].ID, map[string]string{"main-chat": convswitch.Switched})
 
 	// Original computer reconnects.
 	r.setOnline("server", true)
@@ -246,29 +247,29 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 	})
 
 	// 4) Epoch fence: a stale failover batch with an outdated ExpectedEpoch is refused and never overwrites.
-	r.s.conversationSwitches.mu.Lock()
-	state, _, err := r.s.loadConversationSwitches(ctx)
+	r.s.convswitch().Lock()
+	state, _, err := r.s.convswitch().Load(ctx)
 	if err != nil {
-		r.s.conversationSwitches.mu.Unlock()
+		r.s.convswitch().Unlock()
 		t.Fatal(err)
 	}
-	stale := conversationSwitchBatch{
+	stale := convswitch.ConversationSwitchBatch{
 		ID:        "stale-failover",
 		CreatedAt: time.Now().UTC(),
-		Items: []conversationSwitchItem{{
+		Items: []convswitch.ConversationSwitchItem{{
 			Machine:        "server",
 			ConversationID: "main-chat",
 			ExpectedEpoch:  1, // stale: current epoch is 2
 			Before:         models.ConversationExecution{Machine: "server", Launcher: "claude", PermissionMode: "default"},
 			Target:         models.ConversationExecution{Machine: "backup-b", Launcher: "claude", PermissionMode: "default"},
 			OperationID:    "stale-op",
-			Outcome:        conversationSwitchQueued,
+			Outcome:        convswitch.Queued,
 		}},
-		MachineFallback: &conversationSwitchMachineFallback{SourceMachine: "server", TargetMachine: "backup-b"},
+		MachineFallback: &convswitch.ConversationSwitchMachineFallback{SourceMachine: "server", TargetMachine: "backup-b"},
 	}
 	state.Batches = append(state.Batches, stale)
-	r.s.runConversationSwitchesLocked(ctx, &state)
-	r.s.conversationSwitches.mu.Unlock()
+	r.s.convswitch().RunLocked(ctx, &state)
+	r.s.convswitch().Unlock()
 
 	var staleOutcome string
 	for _, b := range state.Batches {
@@ -276,7 +277,7 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 			staleOutcome = b.Items[0].Outcome
 		}
 	}
-	if staleOutcome != conversationSwitchRefused {
+	if staleOutcome != convswitch.Refused {
 		t.Fatalf("expected stale epoch failover batch to be refused, got %q", staleOutcome)
 	}
 }
