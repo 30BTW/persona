@@ -72,12 +72,16 @@ final class KeepTappedRowTests: XCTestCase {
         "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
     }
 
-    private func launchPersona() throws {
+    /// Persona's main conversation. `detailed`: with Minimal Replies off (`AssistantReplyPresentation`, on by default
+    /// on a compact iPhone since #28165), so each turn's work line has its full header, where these cases tap it.
+    private func launchPersona(detailed: Bool = false) throws {
         let env = ProcessInfo.processInfo.environment
         let hub = try env["PERSONA_FOLDS_HUB"] ?? env["PERSONA_MOCK_HUB"]
             ?? UITestHub.url("PERSONA_FOLDS_HUB", flags: "MOCK_LONG_ASSISTANT=1 MOCK_FOLD_DELAY=2")
         app = XCUIApplication()
-        launch(["-pairURL", pair(hub), "-dev.openChat", "", "-app.tab", "assistant", "-tab", "assistant", "-openAssistant", Self.main],
+        let detail = detailed ? ["-assistant.minimalReplies", "NO"] : []
+        launch(["-pairURL", pair(hub), "-dev.openChat", "", "-app.tab", "assistant", "-tab", "assistant", "-openAssistant", Self.main]
+               + detail,
                page: "assistant")
     }
 
@@ -229,7 +233,7 @@ final class KeepTappedRowTests: XCTestCase {
     }
 
     @MainActor func testPersonaAtTheNewestEnd() throws {
-        try launchPersona()
+        try launchPersona(detailed: true)
         guard let work = lowestHeader() else { return XCTFail("no work line on screen at the newest end") }
         rises("persona newest", work)
         // Folded from where it rose to.
@@ -238,7 +242,7 @@ final class KeepTappedRowTests: XCTestCase {
     }
 
     @MainActor func testPersonaAtTheOldestEnd() throws {
-        try launchPersona()
+        try launchPersona(detailed: true)
         toOldest()
         sleep(2)
         guard let work = highestHeader() else { return XCTFail("no work line on screen at the oldest end") }
