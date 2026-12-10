@@ -2,6 +2,7 @@ import groovy.json.JsonSlurper
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
+import persona.buildlogic.NativeLibraryPath
 
 plugins {
     id("persona.android.library")
@@ -136,7 +137,18 @@ androidComponents {
     }
 }
 
+val hostTerminalVt = configurations.create("hostTerminalVt") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 dependencies {
     api(project(":core:terminal-vt"))
     testImplementation(libs.junit)
+    add(hostTerminalVt.name, project(path = ":core:terminal-vt", configuration = "hostTerminalVtElements"))
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgs("-Xcheck:jni")
+    jvmArgumentProviders.add(NativeLibraryPath(hostTerminalVt))
 }

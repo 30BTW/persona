@@ -209,9 +209,10 @@ fun TerminalCover(
     resumeOnOpen: Boolean = false,
 ) {
     val context = LocalContext.current.applicationContext
+    val styleStore = LocalAppStyleStore.current
     TerminalCoverFrame(open, onClose) { grab ->
         val model = viewModel(key = "terminal-cover:${key.machineId}:${key.sessionId}") {
-            TerminalViewModel(key, transport, preferences = SharedTerminalPreferences(context), resumer = resumer)
+            TerminalViewModel(key, transport, preferences = SharedTerminalPreferences(context, styleStore), resumer = resumer)
         }
         TerminalPage(model, onClose, key.sessionId, grab, resumeOnOpen = resumeOnOpen)
     }
@@ -316,7 +317,8 @@ private fun terminalSubtitle(state: TerminalUiState): String? = when {
 /** "Display": the font size (a step at a time, the sheet stays open) and folding what is only watched. */
 @Composable
 private fun TerminalDisplaySheet(
-    fontSize: Float, onFont: (Boolean) -> Unit, wrap: Boolean, onWrap: (Boolean) -> Unit, wrapEnabled: Boolean, onDismiss: () -> Unit,
+    fontSize: Float, onFont: (Boolean) -> Unit, wrap: Boolean, onWrap: (Boolean) -> Unit, wrapEnabled: Boolean,
+    onDismiss: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
     JSheet(onDismiss, title = stringResource(R.string.terminal_display)) {

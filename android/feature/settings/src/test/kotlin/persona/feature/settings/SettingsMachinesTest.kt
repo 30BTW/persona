@@ -370,28 +370,40 @@ class ModelConfigurationStateTest {
         assertEquals("未配置", purposeSubtitle(res, ModelPurpose("misc"), catalog))
     }
 
-    // The uses of Agents the hub lets the user set apart: Lark /agent and the AI twin.
-    private val agentsOverrides = listOf("lark.agent", "inbox.agent")
+    private data class OverrideFixture(
+        val id: String,
+        val parent: String,
+        val followLabel: String,
+        val showsMessagesEffort: Boolean,
+    )
 
-    @Test fun agentsOverrideModeIncludesPartialOverrides() {
-        for (id in agentsOverrides) {
-            val child = agent.copy(id = id, parent = "agent.new", inheritedFrom = "Agents")
-            assertEquals("跟随 Agents", agentsOverrideMode(res, child))
-            assertTrue(purposeSubtitle(res, child.copy(status = "offline"), catalog).contains("跟随 Agents"))
+    private val overrides = listOf(
+        OverrideFixture("lark.agent", "assistant", "跟随对话默认值", showsMessagesEffort = false),
+        OverrideFixture("inbox.agent", "agent.new", "跟随 Agents", showsMessagesEffort = true),
+    )
+
+    @Test fun overrideModeIncludesPartialOverrides() {
+        for ((id, parent, followLabel, showsMessagesEffort) in overrides) {
+            val child = agent.copy(id = id, parent = parent, inheritedFrom = parent)
+            assertEquals(followLabel, agentsOverrideMode(res, child))
+            assertTrue(purposeSubtitle(res, child.copy(status = "offline"), catalog).contains(followLabel))
             for (override in listOf(ModelBinding("launcher.old"), ModelBinding(model = "custom"), ModelBinding(effort = "high"))) {
                 assertEquals("单独设置", agentsOverrideMode(res, child.copy(override = override)))
             }
-            assertTrue(showsEffort(child, providers[2]))
-            // An older hub leaves it without fields: read-only, following Agents as any other use.
+            assertTrue(showsEffort(child, providers[0]))
+            assertEquals(showsMessagesEffort, showsEffort(child, providers[2]))
+            // Catalog entries without their own fields do not show the override mode.
             assertNull(agentsOverrideMode(res, child.copy(fields = emptyList())))
         }
+        val olderLark = agent.copy(id = "lark.agent", parent = "agent.new", inheritedFrom = "agent.new", fields = emptyList())
+        assertNull(agentsOverrideMode(res, olderLark))
         assertNull(agentsOverrideMode(res, agent))
         assertNull(agentsOverrideMode(res, triage.copy(id = "inbox.judge", parent = "inbox.triage", fields = listOf("provider", "model"))))
     }
 
-    @Test fun agentsOverrideEditorSavesOwnRevisionAndRestoresFollowing() = runBlocking {
-        for (purposeId in agentsOverrides) {
-            var saved = agent.copy(id = purposeId, parent = "agent.new", revision = 0)
+    @Test fun overrideEditorSavesOwnRevisionAndRestoresFollowing() = runBlocking {
+        for ((purposeId, parent, followLabel) in overrides) {
+            var saved = agent.copy(id = purposeId, parent = parent, revision = 0)
             val ids = mutableListOf<String>()
             val revisions = mutableListOf<Long>()
             val api = object : ModelConfiguration {
@@ -415,7 +427,7 @@ class ModelConfigurationStateTest {
             assertNotNull(model.save())
             assertEquals("单独设置", agentsOverrideMode(res, requireNotNull(model.state.value.purpose)))
             assertNotNull(model.save(restore = true))
-            assertEquals("跟随 Agents", agentsOverrideMode(res, requireNotNull(model.state.value.purpose)))
+            assertEquals(followLabel, agentsOverrideMode(res, requireNotNull(model.state.value.purpose)))
             assertEquals(listOf(purposeId), ids)
             assertEquals(listOf(0L, 1L), revisions)
         }

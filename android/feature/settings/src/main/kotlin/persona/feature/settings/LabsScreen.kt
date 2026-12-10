@@ -40,7 +40,7 @@ import persona.core.designsystem.shownName
 /**
  * Settings › Labs (`SettingsPage.Labs`): reversible experimental trials split by scope —
  * selected assistant trials synced via `GET`/`PUT /api/v1/assistant` (with `expected_*` CAS),
- * plus device-local experiments (`nativeInboxChats`).
+ * plus device-local experiments owned by [AppStyleStore].
  */
 @Composable
 internal fun LabsPage(
@@ -327,6 +327,9 @@ private fun LazyListScope.labsDeviceSection(styleStore: AppStyleStore) {
     item("labs-native-inbox-chats") {
         DeviceNativeInboxRow(styleStore)
     }
+    item("labs-terminal-native-vt") {
+        DeviceTerminalNativeVtRow(styleStore)
+    }
     item("labs-device-caption") {
         SettingsCaption(
             text = stringResource(R.string.settings_labs_device_scope_caption),
@@ -338,13 +341,29 @@ private fun LazyListScope.labsDeviceSection(styleStore: AppStyleStore) {
 @Composable
 private fun DeviceNativeInboxRow(styleStore: AppStyleStore) {
     val native by styleStore.nativeInboxChats.collectAsState()
-    JGroupItem(GroupPosition.Single) {
+    JGroupItem(GroupPosition(first = true, last = false)) {
         JSwitchRow(
             title = stringResource(R.string.settings_update_v7_native_title),
             checked = native,
             onCheckedChange = styleStore::setNativeInboxChats,
             modifier = Modifier.testTag("labs-toggle-native_inbox_chats"),
             subtitle = stringResource(R.string.settings_update_v7_native_subtitle),
+            subtitleLines = Int.MAX_VALUE,
+            titleLines = 2,
+        )
+    }
+}
+
+@Composable
+private fun DeviceTerminalNativeVtRow(styleStore: AppStyleStore) {
+    val native by styleStore.terminalNativeVt.collectAsState()
+    JGroupItem(GroupPosition(first = false, last = true)) {
+        JSwitchRow(
+            title = stringResource(R.string.settings_labs_terminal_native_vt_title),
+            checked = native,
+            onCheckedChange = styleStore::setTerminalNativeVt,
+            modifier = Modifier.testTag("labs-toggle-terminal_native_vt"),
+            subtitle = stringResource(R.string.settings_labs_terminal_native_vt_subtitle),
             subtitleLines = Int.MAX_VALUE,
             titleLines = 2,
         )

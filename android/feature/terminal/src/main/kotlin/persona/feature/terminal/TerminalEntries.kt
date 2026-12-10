@@ -13,6 +13,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.SessionsRepository
 import persona.core.contracts.api.TerminalPanes
 import persona.core.contracts.api.TerminalTransport
+import persona.core.designsystem.LocalAppStyleStore
 import persona.core.navigation.Navigator
 import persona.core.navigation.TerminalPanesRoute
 import persona.core.navigation.TerminalRoute
@@ -31,11 +32,12 @@ fun EntryProviderScope<NavKey>.terminalEntries(navigator: Navigator, transport: 
                                                routed: (SessionKey) -> TerminalTransport? = { null }, resumer: TerminalResumer? = null) {
     entry<TerminalRoute> { route ->
         val context = LocalContext.current.applicationContext
+        val styleStore = LocalAppStyleStore.current
         val services = remember(context, transport) { if (transport == null) EntryPointAccessors.fromApplication(context, TerminalServices::class.java) else null }
         val model = viewModel {
             val key = SessionKey(route.machineId, route.sessionId)
             TerminalViewModel(key, routed(key) ?: transport ?: requireNotNull(services).terminal(),
-                preferences = SharedTerminalPreferences(context), resumer = resumer)
+                preferences = SharedTerminalPreferences(context, styleStore), resumer = resumer)
         }
         TerminalPage(
             model,

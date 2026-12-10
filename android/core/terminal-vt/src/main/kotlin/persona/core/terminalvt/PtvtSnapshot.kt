@@ -3,6 +3,7 @@ package persona.core.terminalvt
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
+import java.util.Collections
 import persona.core.terminal.TermCell
 import persona.core.terminal.TermColor
 import persona.core.terminal.TermRow
@@ -81,7 +82,7 @@ internal object PtvtDecoder {
             val cells = List(cols) { col ->
                 readCell(data, cellStart.toInt() + (firstCell.toInt() + col) * CELL_BYTES, col, pool, links)
             }
-            PtvtRow(previousRow, cells)
+            PtvtRow(previousRow, Collections.unmodifiableList(cells))
         }
         return PtvtSnapshot(cols, rows, damage, alternateScreen, cursor, cursorStyle, dirtyRows)
     }

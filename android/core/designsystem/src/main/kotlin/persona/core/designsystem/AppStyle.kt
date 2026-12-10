@@ -111,6 +111,15 @@ class AppStyleStore(context: Context) {
         preferences.edit().putBoolean(KEY_NATIVE_INBOX_CHATS, enabled).apply()
         currentNativeInboxChats.value = enabled
     }
+
+    /** Settings › Labs: the experimental terminal renderer, off by default on each device. */
+    private val currentTerminalNativeVt = MutableStateFlow(preferences.getBoolean(KEY_TERMINAL_NATIVE_VT, false))
+    val terminalNativeVt: StateFlow<Boolean> = currentTerminalNativeVt.asStateFlow()
+    fun setTerminalNativeVt(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_TERMINAL_NATIVE_VT, enabled).apply()
+        currentTerminalNativeVt.value = enabled
+    }
+
     /** Settings › Connectors › Lark: the optional Messages place on this device, independent of the current hub. */
     private val currentLarkHomeMessages = MutableStateFlow(preferences.getBoolean(KEY_LARK_HOME_MESSAGES, false))
     val larkHomeMessages: StateFlow<Boolean> = currentLarkHomeMessages.asStateFlow()
@@ -334,6 +343,7 @@ class AppStyleStore(context: Context) {
         const val KEY_COLOR = "color"
         const val KEY_DENSITY = "layout-density"
         const val KEY_NATIVE_INBOX_CHATS = "native-inbox-chats"
+        const val KEY_TERMINAL_NATIVE_VT = "terminal-native-vt"
         const val KEY_LARK_HOME_MESSAGES = "integrations.lark.enabled"
         const val KEY_NEEDS_YOU_AUTO_OPEN = "needs_you_auto_open"
         const val KEY_RETURN_KEY_SENDS = "return_key_sends"

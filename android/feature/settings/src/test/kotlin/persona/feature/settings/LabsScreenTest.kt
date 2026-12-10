@@ -420,7 +420,7 @@ class LabsScreenTest {
         assertEquals(listOf("assistant", "work"), management.getManagers)
     }
 
-    @Test fun offlineAssistantShowsOfflineNoticeWhileKeepingDeviceToggleUsable() {
+    @Test fun offlineAssistantShowsOfflineNoticeWhileKeepingDeviceTogglesUsable() {
         val store = AppStyleStore(rule.activity)
         store.setNativeInboxChats(true)
         val management = FakeAssistantManagement(mutableMapOf("work" to AssistantConfig(manager = "work")))
@@ -442,6 +442,16 @@ class LabsScreenTest {
         rule.onNodeWithTag("labs-toggle-native_inbox_chats").assertIsEnabled().performClick()
         rule.waitForIdle()
         assertFalse(store.nativeInboxChats.value)
+
+        val terminalNativeVt = rule.onNodeWithTag("labs-toggle-terminal_native_vt")
+        terminalNativeVt.assertIsEnabled().assertIsOff().performClick()
+        terminalNativeVt.assertIsOn()
+        assertTrue(store.terminalNativeVt.value)
+
+        terminalNativeVt.performClick()
+        terminalNativeVt.assertIsOff()
+        assertFalse(store.terminalNativeVt.value)
+        assertTrue(management.updates.isEmpty())
     }
 
     @Test fun labsRendersCleanlyAcrossAllThreeThemesInLightAndDarkModes() {
@@ -484,6 +494,7 @@ class LabsScreenTest {
                 rule.onNodeWithTag("labs-toggle-todos_v2").assertIsOn()
                 rule.onNodeWithTag("labs-toggle-agents_highlights").assertIsOn()
                 rule.onNodeWithTag("labs-toggle-native_inbox_chats").assertExists()
+                rule.onNodeWithTag("labs-toggle-terminal_native_vt").assertExists()
             }
         }
     }

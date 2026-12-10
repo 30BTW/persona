@@ -3,6 +3,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import persona.buildlogic.NativeLibraryPath
 
 plugins {
@@ -78,12 +79,22 @@ val hostTerminalVtElements = configurations.create("hostTerminalVtElements") {
 }
 artifacts.add(hostTerminalVtElements.name, hostLibrary)
 
+// Also run the unmodified client fixture suite in the checked-JNI JVM. Input encoding and
+// presentation fixtures exercise the same Kotlin code whichever grid engine is selected.
+tasks.named<KotlinCompile>("compileTestKotlin") {
+    source(rootProject.layout.projectDirectory.file("core/terminal/src/test/kotlin/persona/core/terminal/TerminalFixturesTest.kt"))
+}
 tasks.processTestResources {
     from(rootProject.layout.projectDirectory.file("../spec/fixtures/terminal/recorded.json")) {
         into("terminal")
     }
 }
+val herdrCapture = providers.environmentVariable("PERSONA_TERMINAL_VT_HERDR_CAPTURE")
 tasks.test {
     jvmArgs("-Xcheck:jni")
     jvmArgumentProviders.add(NativeLibraryPath(files(hostLibrary)))
+    herdrCapture.orNull?.let { path ->
+        inputs.file(path).withPropertyName("herdrCapture").withPathSensitivity(PathSensitivity.NONE)
+        environment("PERSONA_TERMINAL_VT_HERDR_CAPTURE", path)
+    }
 }

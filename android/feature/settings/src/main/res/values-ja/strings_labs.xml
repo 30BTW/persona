@@ -6,6 +6,8 @@
     <string name="settings_labs_section_device">このデバイス</string>
     <string name="settings_labs_assistant_scope_caption">選択中のアシスタントに同期され、すべてのデバイスに反映されます。データを失わずにいつでも元に戻せます。</string>
     <string name="settings_labs_device_scope_caption">このデバイスにのみ適用されます。いつでもオフにして元に戻せます。</string>
+    <string name="settings_labs_terminal_native_vt_title">試験的なターミナル描画</string>
+    <string name="settings_labs_terminal_native_vt_subtitle">デフォルトでオフです。オンにすると、このデバイスで実行中のターミナルの出力を新しい方式で描画します。次にターミナルの画面全体が更新されたとき、または開き直したときに反映されます。いつでもオフにして従来の描画方式に戻せます。</string>
     <string name="settings_labs_todos_v2_title">新しい ToDo とタスク</string>
     <string name="settings_labs_todos_v2_subtitle">デフォルトでオンです。このアシスタントで統合された ToDo・タスク画面を使います。いつでもオフにしてデータを保持したまま以前のバージョンに戻せます。</string>
     <string name="settings_labs_timeline_highlights_title">チャットタイムラインで重要なやり取りを強調表示</string>

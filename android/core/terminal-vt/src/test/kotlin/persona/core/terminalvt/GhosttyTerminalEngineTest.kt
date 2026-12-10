@@ -1,5 +1,6 @@
 package persona.core.terminalvt
 
+import java.lang.management.ManagementFactory
 import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +24,25 @@ import persona.core.terminal.TermStyle
 import persona.core.terminal.TerminalCursor
 
 class GhosttyTerminalEngineTest {
+    @Test fun gridAdapterPublishesImmutableRowsThatSurviveFeedAndReset() {
+        GhosttyTerminalEngine.create(8, 4, 0).asGridEngine().use { grid ->
+            grid.feed("A".encodeToByteArray())
+            val before = grid.lines
+            assertThrows(UnsupportedOperationException::class.java) { (before as MutableList<*>).clear() }
+            assertThrows(UnsupportedOperationException::class.java) { (before[0] as MutableList<*>).clear() }
+
+            grid.feed("\u001b[2;1HB".encodeToByteArray())
+            assertEquals(before[0], grid.lines[0])
+            assertEquals(TermCell.Blank, before[1][0])
+            assertEquals("B", grid.lines[1][0].text)
+
+            grid.reset(12, 5)
+            grid.feed("C".encodeToByteArray())
+            assertEquals("A", before[0][0].text)
+            assertEquals("C", grid.lines[0][0].text)
+        }
+    }
+
     @Test fun lifecycleOwnsHandleAndPreservesStateOnResize() {
         val engine = GhosttyTerminalEngine.create(8, 4)
         engine.use {
@@ -54,6 +74,7 @@ class GhosttyTerminalEngineTest {
     }
 
     @Test fun nativeContractRejectsInvalidDimensionsSlicesAndHandles() {
+        assertTrue(ManagementFactory.getRuntimeMXBean().inputArguments.contains("-Xcheck:jni"))
         NativeTerminalVt.load()
         assertEquals(1, NativeTerminalVt.nativeAbiVersion())
         assertThrows(IllegalArgumentException::class.java) { NativeTerminalVt.nativeCreate(0, 4, 0) }

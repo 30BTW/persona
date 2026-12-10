@@ -6,19 +6,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +59,50 @@ class TerminalShotsTest {
     @Test fun japanese() = shots("ja", polling = "画面を毎秒読み込み中", offline = "ハブに接続できません。前回の画面を表示しています",
         settings = "表示設定", wrap = "自動折り返し")
 
+    @Config(sdk = [35], qualifiers = "en-w400dp-h800dp-xhdpi")
+    @Test fun displaySettingsInEveryStyleAndTextSize() {
+        val model = TerminalViewModel(SessionKey("lab", "s1"), Screen())
+        var dark by mutableStateOf(false)
+        var style by mutableStateOf(AppStyle.Glass)
+        var fontScale by mutableStateOf(1f)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                    TerminalScreen(model, onBack = {}, sessionTitle = "Terminal preview")
+                }
+            }
+        }
+        fun openDisplay() {
+            rule.onNodeWithContentDescription(rule.activity.getString(R.string.terminal_display_settings)).performClick()
+            settle()
+        }
+        fun closeDisplay() {
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+            settle()
+        }
+        settle()
+        openDisplay()
+        closeDisplay()
+        for (appearance in AppStyle.entries) {
+            for (night in listOf(false, true)) {
+                for (scale in listOf(1f, 2f)) {
+                    rule.runOnIdle {
+                        style = appearance
+                        dark = night
+                        fontScale = scale
+                    }
+                    settle()
+                    openDisplay()
+                    rule.onNodeWithText(rule.activity.getString(R.string.terminal_wrap)).assertIsDisplayed().assertIsOn()
+                    val mode = if (night) "dark" else "light"
+                    shot("terminal-display-en-${appearance.key}-$mode-${scale.toInt()}x")
+                    closeDisplay()
+                }
+            }
+        }
+    }
+
     /** A node that only has the screen read (`GET …/screen`): watched, read once a second. */
     private class Screen : TerminalTransport {
         override val connection = MutableStateFlow(ConnectionState.Online)
@@ -79,30 +127,36 @@ class TerminalShotsTest {
                 }
             }
         }
-        fun settle() { repeat(8) { rule.mainClock.advanceTimeBy(250); Thread.sleep(20) }; rule.mainClock.advanceTimeByFrame() }
-        fun shot(name: String) {
-            val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
-            File(out(), "terminal-$name-$language-glass-${if (dark) "dark" else "light"}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
+        fun capture(name: String) = shot("terminal-$name-$language-glass-${if (dark) "dark" else "light"}")
         // The first opening of the "Display" sheet stays below the window under Robolectric: a warm-up round, not saved.
         for ((round, d) in listOf(false, false, true).withIndex()) {
             dark = d
             transport.connection.value = ConnectionState.Online
             settle()
             rule.onNodeWithText(polling).assertExists()
-            if (round > 0) shot("screen")
+            if (round > 0) capture("screen")
             transport.connection.value = ConnectionState.Connecting
             settle()
             rule.onNodeWithText(offline).assertExists()
-            if (round > 0) shot("offline")
+            if (round > 0) capture("offline")
             transport.connection.value = ConnectionState.Online
             settle()
             rule.onNodeWithContentDescription(settings).performClick()
             settle()
             rule.onNodeWithText(wrap).assertExists()
-            if (round > 0) shot("display")
+            if (round > 0) capture("display")
             rule.activity.onBackPressedDispatcher.onBackPressed()
             settle()
         }
+    }
+
+    private fun settle() {
+        repeat(8) { rule.mainClock.advanceTimeBy(250); Thread.sleep(20) }
+        rule.mainClock.advanceTimeByFrame()
+    }
+
+    private fun shot(name: String) {
+        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        File(out(), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
