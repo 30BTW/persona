@@ -1544,3 +1544,55 @@ test('launchers.check cleans up checkTurns on authRecovery failure, avoids cold-
     await until('active turn finished', () => events().some(e => e.kind === 'prompt_done'))
   }
 })
+
+test('session.close handles post-archive closeSession auth failures, emits sessionsChanged, and releases idle non-default pool bindings (#29024)', { timeout: 15_000 }, async (t) => {
+  await t.test('resolves and notifies sessionsChanged when native session/close returns an auth error', async (t) => {
+    const { home, node, events } = await poolFixture(t, {
+      sharedAcpIdleMs: 0,
+      sharedAcpMax: 2,
+      coldStartGateMs: 0,
+    })
+    const started = await node.peer.call('session.start', { cwd: home, prompt: 'hello' })
+    const sid = started.session.session_id
+    await until('turn completed', () => events().some(e => e.kind === 'prompt_done'))
+    await until('session listed before close', () =>
+      (node.last('runtime.sessions')?.sessions || []).some(s => s.session_id === sid))
+
+    const authCountBefore = events().filter(e => e.kind === 'rpc' && e.method === 'authenticate').length
+    const spawnsBefore = events().filter(e => e.kind === 'spawn' && e.argv[0] === 'acp').length
+    writeFileSync(join(home, 'fail-auth'), '1')
+
+    await node.peer.call('session.close', { session_id: sid })
+
+    await until('closed session removed from runtime.sessions', () =>
+      !(node.last('runtime.sessions')?.sessions || []).some(s => s.session_id === sid))
+    const authCountAfter = events().filter(e => e.kind === 'rpc' && e.method === 'authenticate').length
+    const spawnsAfter = events().filter(e => e.kind === 'spawn' && e.argv[0] === 'acp').length
+    assert.equal(authCountAfter, authCountBefore, 'session.close must use noSpawn:true and not trigger OAuth authenticate recovery')
+    assert.equal(spawnsAfter, spawnsBefore, 'session.close must never cold-spawn a replacement worker')
+  })
+
+  await t.test('releases idle non-default sessionPools binding on session.close', async (t) => {
+    const { home, node, runtime, events } = await poolFixture(t, {
+      sharedAcpIdleMs: 0,
+      sharedAcpMax: 2,
+      coldStartGateMs: 0,
+    })
+    const altCwd = join(home, 'alt-close-pool')
+    mkdirSync(altCwd)
+    const started = await node.peer.call('session.start', { cwd: altCwd, prompt: 'hi alt' })
+    const sid = started.session.session_id
+    await until('alt turn completed', () => events().some(e => e.kind === 'prompt_done'))
+    assert.equal(runtime._debugStats().poolCount, 2)
+
+    await node.peer.call('session.close', { session_id: sid })
+
+    // A later failed launchers.check on the same workspace pool exits the worker; because no live
+    // session remains bound in acpPool.sessionPools, cleanupAbortedSharedAcp must reap the pool entry.
+    await assert.rejects(
+      node.peer.call('launchers.check', { cwd: altCwd, prompt: 'exit_on_prompt' }),
+    )
+    assert.equal(runtime._debugStats().poolCount, 1, 'closed session must not pin non-default pool entry in acpPool.sessionPools')
+    assert.equal(runtime._debugStats().clientCount, 1, 'closed session must not pin non-default client in clients')
+  })
+})
