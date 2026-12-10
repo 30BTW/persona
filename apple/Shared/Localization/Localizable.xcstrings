@@ -3078,29 +3078,6 @@
         }
       }
     },
-    "%@ is offline. Check personad and the SSH tunnel.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ is offline. Check personad and the SSH tunnel."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@はオフラインです。personadとSSHトンネルを確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 现在离线，看看 personad 和 SSH 隧道。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%@ is offline. Messages can be sent once it's back.": {
       "extractionState": "manual",
       "localizations": {
@@ -24134,29 +24111,6 @@
       },
       "extractionState": "manual"
     },
-    "Add Hub…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Hub…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブを追加…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加 hub…"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Add Images or Files": {
       "extractionState": "manual",
       "localizations": {
@@ -26652,29 +26606,6 @@
           }
         }
       }
-    },
-    "After the hub updates, this Mac switches to its own credentials automatically.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After the hub updates, this Mac switches to its own credentials automatically."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブを更新すると、このMacは自動的に専用の認証情報に切り替わります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "hub 更新后，这台 Mac 会自动换成自己的凭据。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "After the hub updates, this iPhone switches to its own credentials automatically.": {
       "localizations": {
@@ -32989,29 +32920,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "连接同一台 Persona 服务器的另一条路，比如配对地址走 VPN 时再加一个公网域名。只有这个地址在 Cloudflare Access 后面时才需要填令牌，两项都要填；令牌只发给这个地址。"
-          }
-        }
-      }
-    },
-    "Another way to reach this same hub, such as a public domain when the paired address is a VPN one. Fill in the Cloudflare Access token only if this address is behind Access; it's sent to this address only.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another way to reach this same hub, such as a public domain when the paired address is a VPN one. Fill in the Cloudflare Access token only if this address is behind Access; it's sent to this address only."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同じ hub に届く別の経路です（ペアリングしたアドレスが VPN のものなら公開ドメインなど）。Cloudflare Access のトークンは、このアドレスが Access の背後にあるときだけ入力してください。このアドレスにだけ送られます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接同一个 hub 的另一条路，比如配对地址走 VPN 时再加一个公网域名。只有这个地址在 Cloudflare Access 后面时才需要填令牌，令牌只发给这个地址。"
           }
         }
       }
@@ -48065,29 +47973,6 @@
       },
       "extractionState": "manual"
     },
-    "Can't reach the hub. Make sure this Mac can reach it.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can't reach the hub. Make sure this Mac can reach it."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブに接続できません（このMacからハブにアクセスできるか確認してください）"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连不上 hub（确认这台 Mac 能访问 hub）"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Can't reach the hub. Make sure your phone can reach it.": {
       "localizations": {
         "en": {
@@ -53975,28 +53860,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Choose Mochi or Milk Frog. Milk Frog downloads from the hub when selected. To use its colors, choose Match Avatar under Theme Color.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Mochi or Milk Frog. Milk Frog downloads from the hub when selected. To use its colors, choose Match Avatar under Theme Color."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "団子かミルクガエルを選べます。ミルクガエルは選択時に hub からダウンロードされます。配色を使うには、テーマカラーで「アバターに合わせる」を選んでください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择团子或奶蛙。选中奶蛙时会从 hub 下载；想用奶蛙的配色，在主题色里选「跟随形象」。"
-          }
-        }
-      }
     },
     "Choose Model": {
       "localizations": {
@@ -62281,29 +62144,6 @@
       },
       "extractionState": "manual"
     },
-    "Connect My Hub…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect My Hub…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自分のハブに接続…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接我的 hub…"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Connect New Device": {
       "localizations": {
         "en": {
@@ -66848,29 +66688,6 @@
           }
         }
       }
-    },
-    "Copy the pairing link printed by `personad hub pair` (persona://pair?…), then click “Paste Pairing Link”.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy the pairing link printed by `personad hub pair` (persona://pair?…), then click “Paste Pairing Link”."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "`personad hub pair`が表示するペアリングリンク（persona://pair?…）をコピーし、「ペアリングリンクをペースト」をクリックしてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝 `personad hub pair` 打印的配对链接（persona://pair?…），再点「粘贴配对链接」。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Copy this link now. It's shown only once and can't be recovered. If you lose it, revoke it and create a new one. [Agent Sharing]": {
       "extractionState": "manual",
@@ -77662,29 +77479,6 @@
         }
       }
     },
-    "Data is read and charted only on this iPhone and never sent to the hub.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Data is read and charted only on this iPhone and never sent to the hub."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "データはこのiPhone上でのみ読み取って描画し、ハブには送信しません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "数据只在这台 iPhone 上读取和绘制，不会发给 hub。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Data outdated": {
       "localizations": {
         "en": {
@@ -81339,52 +81133,6 @@
       },
       "extractionState": "manual"
     },
-    "Demo mode has no extensions. Connect your own hub to turn on and set up installed extensions here.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Demo mode has no extensions. Connect your own hub to turn on and set up installed extensions here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デモモードには拡張機能がありません。自分のハブに接続すると、インストール済みの拡張機能をここでオン/オフや設定ができます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体验模式里没有扩展。连接自己的 hub 后，装好的扩展在这里开关和设置。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Demo mode has no sample data for this part. It shows up once you connect your own hub.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Demo mode has no sample data for this part. It shows up once you connect your own hub."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デモモードにはこの部分のデモデータがありません。自分のハブに接続すると表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体验模式没有这部分的演示数据，连接自己的 hub 后显示。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Demo mode is on. All data is made up.": {
       "localizations": {
         "en": {
@@ -84224,29 +83972,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona サーバーを切断して削除"
-          }
-        }
-      }
-    },
-    "Disconnect and Forget Hub…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disconnect and Forget Hub…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "断开并忘记 Hub…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hub を切断して削除…"
           }
         }
       }
@@ -93769,29 +93494,6 @@
         }
       }
     },
-    "Every computer you have, the same herdr session": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Every computer you have, the same herdr session"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "どのコンピューターでも、herdrの同じセッション"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你的每台电脑，herdr 里的同一个会话"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Every computer you've confirmed as yours.": {
       "extractionState": "manual",
       "localizations": {
@@ -100930,29 +100632,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "例如 Ovis 或其他连着这个终端的 App。接管会断开它的连接，让终端适应 iPhone 的大小。离开后恢复为电脑上的大小。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "For example Ovis or another herdr client. Taking over disconnects it and resizes the terminal to this window; when you leave the terminal, the pane returns to the computer's size.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For example Ovis or another herdr client. Taking over disconnects it and sizes the terminal to this window. When you leave, the terminal returns to the computer's size."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ovisや別のherdrクライアントなどが使用中です。操作を引き継ぐと接続が切れ、ターミナルがこのウインドウのサイズになります。離れるとコンピューター側のサイズに戻ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "例如 Ovis 或另一个 herdr 客户端。接管会断开它的连接，让终端适应此窗口的大小。离开后恢复为电脑上的大小。"
           }
         }
       },
@@ -109730,29 +109409,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona サーバーのみ"
-          }
-        }
-      }
-    },
-    "Hub settings are shared by all assistants and devices.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hub settings are shared by all assistants and devices."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hub 设置由所有助手和设备共享。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hub の設定はすべてのアシスタントとデバイスで共有されます。"
           }
         }
       }
@@ -145041,98 +144697,6 @@
         }
       }
     },
-    "Next step: Ask an administrator to open Hub Admin › Sharing › Sharing owners › Assistants on the primary hub and bind this assistant, then select Refresh and try sharing again. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next step: Ask an administrator to open Hub Admin › Sharing › Sharing owners › Assistants on the primary hub and bind this assistant, then select Refresh and try sharing again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次の手順：管理者にメインハブの管理画面「会話共有 › 共有所有者 › アシスタントの帰属」でこのアシスタントを紐付けてもらってから、更新を押してもう一度共有してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步：请管理员前往中心 hub 的管理后台「会话分享 › 分享所有者 › 助手归属」绑定此助手，然后点击刷新重新分享。"
-          }
-        }
-      }
-    },
-    "Next step: Ask an administrator to claim this conversation on the primary hub under Hub Admin › Sharing › Claim sessions, then try sharing again. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next step: Ask an administrator to claim this conversation on the primary hub under Hub Admin › Sharing › Claim sessions, then try sharing again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次の手順：管理者にメインハブの管理画面「会話共有 › セッションを帰属」でこの会話を帰属してもらってから、もう一度共有してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步：请由管理员在中心 hub 的管理后台「会话分享 › 认领会话」里认领此会话，然后再回来分享。"
-          }
-        }
-      }
-    },
-    "Next step: Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices, then refresh. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next step: Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices, then refresh."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次の手順：管理者にメインハブの管理画面「デバイス」ページでこの端末を登録してもらってから、更新してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步：请由管理员在中心 hub 的管理后台「设备」页中为这台设备完成登记，然后点击刷新。"
-          }
-        }
-      }
-    },
-    "Next step: Update Persona on the hub to the latest version, then try sharing again. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next step: Update Persona on the hub to the latest version, then try sharing again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次の手順：ハブの Persona を最新バージョンに更新してから、もう一度共有してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步：请将 hub 上的 Persona 更新到最新版本，然后再回来分享。"
-          }
-        }
-      }
-    },
     "Next version": {
       "extractionState": "manual",
       "localizations": {
@@ -146138,29 +145702,6 @@
           }
         }
       }
-    },
-    "No Hub? Try the Demo": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Hub? Try the Demo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブがない？デモを試す"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有 hub？先体验一下"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "No Internet Connection": {
       "extractionState": "manual",
@@ -149388,29 +148929,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已不在电脑上"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "No machines are online. Check personad on the hub and the SSH connections to your computers.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No machines are online. Check personad on the hub and the SSH connections to your computers."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オンラインのマシンがありません。ハブのpersonadと各コンピューターへのSSH接続を確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在没有在线的机器。看看 hub 上的 personad 和各台电脑的 SSH 连接。"
           }
         }
       },
@@ -154325,29 +153843,6 @@
         }
       }
     },
-    "Not connected yet: version mismatch. Redeploy to update the node to the same version as the hub": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not connected yet: version mismatch. Redeploy to update the node to the same version as the hub"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "まだ接続できません。バージョンが一致しません。再デプロイして、ノードをハブと同じバージョンに更新してください"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没连上，版本不一致。重新部署，把 node 更新到和 hub 同一版"
-          }
-        }
-      }
-    },
     "Not connected yet: version mismatch. Upgrade the node on this computer so it matches the hub": {
       "extractionState": "manual",
       "localizations": {
@@ -155256,29 +154751,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没配对。先打开 Persona 连接 Persona 服务器。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Not paired yet. Open Persona and scan the QR code from `personad hub pair`.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not paired yet. Open Persona and scan the QR code from `personad hub pair`."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "まだペアリングされていません。Personaを開いて`personad hub pair`のQRコードをスキャンしてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没配对。先打开 Persona 扫 `personad hub pair` 的二维码。"
           }
         }
       },
@@ -164183,29 +163655,6 @@
       },
       "extractionState": "manual"
     },
-    "Only sites and counts are listed, never cookie contents. Imported files are read on this machine, and only the sites you check go through the hub straight to the target machine. The hub keeps nothing, and the assistant can't see or import them.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only sites and counts are listed, never cookie contents. Imported files are read on this machine, and only the sites you check go through the hub straight to the target machine. The hub keeps nothing, and the assistant can't see or import them."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サイトと件数のみを表示し、Cookieの内容は表示しません。インポートしたファイルはこのマシン上で解析され、選択したサイトだけがハブ経由で対象のマシンに直接送られます。ハブには保存されず、アシスタントが閲覧やインポートをすることもできません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只列网站和条数，不显示 cookie 的内容。导入的文件就在本机解析，只把你勾选的网站经 hub 直接发给目标机器，hub 不保存；助手看不到也导不了。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Only sites and counts are listed, never cookie contents. Imported files are read on your phone, and only the sites you check go through the hub straight to this Mac. The hub keeps nothing, and the assistant can't see or import them.": {
       "localizations": {
         "en": {
@@ -168926,29 +168375,6 @@
       },
       "extractionState": "manual"
     },
-    "Opens a new tab in this herdr workspace on %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens a new tab in this herdr workspace on %1$@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@のherdrのこのワークスペースに新しいタブを開きます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会在 %1$@ 的 herdr 这个 workspace 里新开一个标签。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Opens it on the map": {
       "extractionState": "manual",
       "localizations": {
@@ -171265,29 +170691,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "所有者：%1$@ · 同组：%2$@ · 其他人：%3$@"
-          }
-        }
-      }
-    },
-    "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有権の確認はメインハブでのみ利用できます。メインハブでこの会話を開いて所有権を確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅中心 hub 支持确认会话归属，请前往中心 hub 确认后再分享。"
           }
         }
       }
@@ -201564,52 +200967,6 @@
         }
       }
     },
-    "Run `personad hub pair` on the hub machine and copy the link it prints": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run `personad hub pair` on the hub machine and copy the link it prints"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブのマシンで`personad hub pair`を実行し、表示されたリンクをコピー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 hub 所在的机器上运行 `personad hub pair`，拷贝它打印的链接"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Run `personad hub pair` on the hub machine to show a QR code": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run `personad hub pair` on the hub machine to show a QR code"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブのマシンで`personad hub pair`を実行してQRコードを表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 hub 所在的机器上运行 `personad hub pair` 显示二维码"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Run an action contributed by an extension on the selected hub.": {
       "localizations": {
         "en": {
@@ -205675,29 +205032,6 @@
           }
         }
       }
-    },
-    "Scan the QR code printed by `personad hub pair`.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scan the QR code printed by `personad hub pair`."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "`personad hub pair`が表示するQRコードをスキャンしてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "扫描 `personad hub pair` 打印的二维码。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Scan the QR code shown when the hub was set up, or the one from Devices › Connect a new device in Settings on a connected device (under Advanced › Devices & Pairing on Apple, or Advanced on Web).": {
       "extractionState": "manual",
@@ -217189,29 +216523,6 @@
       },
       "extractionState": "manual"
     },
-    "Shows sessions from both herdr and Herdr App. Sessions you start from this Mac still open in herdr. You can change this anytime in Settings › Machines.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows sessions from both herdr and Herdr App. Sessions you start from this Mac still open in herdr. You can change this anytime in Settings › Machines."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "herdrとHerdr Appの両方のセッションを表示します。このMacから作成したセッションはherdrで開きます。設定 › マシンでいつでも変更できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同时显示 herdr 和 Herdr App 里的会话；从这台 Mac 新建的会话仍开在 herdr 里。随时可在设置 › 机器里修改。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Shows sessions from both herdr and Herdr App. Sessions you start from your phone still open in herdr. You can change this anytime in Settings › Machines.": {
       "localizations": {
         "en": {
@@ -220302,29 +219613,6 @@
         }
       }
     },
-    "Space Persona uses on this Mac. Caches can all be fetched again from the hub: after clearing, chats and images download again when you open them.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Space Persona uses on this Mac. Caches can all be fetched again from the hub: after clearing, chats and images download again when you open them."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PersonaがこのMacで使用している容量です。キャッシュはすべてハブから再取得できます。消去後は、チャットを開いたり画像を見たりするときに再ダウンロードされます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 在这台 Mac 上占用的空间。缓存都能从 hub 重新取回：清除后，打开对话、看图片时会重新下载。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Space Persona uses on this phone. Caches can all be fetched again from the hub: after clearing, chats and images download again when you open them.": {
       "localizations": {
         "en": {
@@ -221809,52 +221097,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在一台电脑上启动 Claude Code / Codex  ⌘N"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Start Claude in herdr on any of your computers to watch it live here and take over anytime.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Claude in herdr on any of your computers to watch it live here and take over anytime."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "どのコンピューターでもherdrでClaudeを起動すると、ここでリアルタイムに確認し、いつでも引き継げます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在任意一台电脑的 herdr 里启动 Claude，在这里实时看、随时接手。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Start Claude in herdr on any of your computers to watch it live on your phone and take over anytime.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Claude in herdr on any of your computers to watch it live on your phone and take over anytime."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "どのコンピューターでもherdrでClaudeを起動すると、スマートフォンでリアルタイムに確認し、いつでも引き継げます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在任意一台电脑的 herdr 里启动 Claude，手机上实时看、随时接手。"
           }
         }
       },
@@ -239718,29 +238960,6 @@
       },
       "extractionState": "manual"
     },
-    "The hub doesn't support recording sync yet. They'll upload automatically after it's upgraded.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The hub doesn't support recording sync yet. They'll upload automatically after it's upgraded."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブはまだ録音の同期に対応していません。アップグレード後に自動で送信されます"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "hub 还不支持录音同步，升级后会自动补传"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "The hub doesn't take Persona Link connections yet. Turn on its TLS port or give it an https address first, under Network & access on the hub's admin page.": {
       "localizations": {
         "en": {
@@ -240943,29 +240162,6 @@
         }
       }
     },
-    "The hub stops reading this market. Extensions installed from it stay.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The hub stops reading this market. Extensions installed from it stay."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブはこのマーケットを読み込まなくなります。ここからインストールした拡張機能は残ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "hub 不再读这个市场；从它装的扩展留着。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "The hub stops reading this market. No installed extension came from it.": {
       "extractionState": "manual",
       "localizations": {
@@ -241884,29 +241080,6 @@
         }
       }
     },
-    "The link is still there. The hub may need an update.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The link is still there. The hub may need an update."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关联还在，Hub 可能需要更新。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リンクはまだ残っています。ハブのアップデートが必要かもしれません。"
-          }
-        }
-      }
-    },
     "The link stops working. Already downloaded content can't be recalled. This can't be undone. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -242086,29 +241259,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "机器离线，选择会在连接后生效。显示桌面 App 里的会话，不能从手机新建或继续会话。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "The machines, agents, chats, and inbox you see are demo data. Nothing connects to a server, and messages, approvals, and other actions aren't actually sent. Connecting your own hub exits demo mode automatically.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The machines, agents, chats, and inbox you see are demo data. Nothing connects to a server, and messages, approvals, and other actions aren't actually sent. Connecting your own hub exits demo mode automatically."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "表示されているマシン、エージェント、チャット、受信トレイはすべてデモデータです。サーバーには接続せず、メッセージの送信や承認などの操作も実際には送られません。自分のハブに接続すると自動的にデモモードを終了します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在看到的机器、Agent、对话和收件箱都是演示数据，不连接任何服务器，发消息、审批等操作也不会真的发出去。连接自己的 hub 后自动退出体验模式。"
           }
         }
       },
@@ -245811,29 +244961,6 @@
           }
         }
       }
-    },
-    "The tab's name in herdr. If left empty, a short English name is made from the first message (like fix-login); with no first message it's agent-1, agent-2…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The tab's name in herdr. If left empty, a short English name is made from the first message (like fix-login); with no first message it's agent-1, agent-2…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "herdrでのこのタブの名前です。空欄の場合は最初のメッセージから短い英語名（例：fix-login）を付け、最初のメッセージがなければagent-1、agent-2…になります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "herdr 里这个标签页的名字。不填时按第一条消息起一个短英文名（比如 fix-login），没有第一条消息就叫 agent-1、agent-2…"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "The target plan or decision could not be found.": {
       "extractionState": "manual",
@@ -249582,29 +248709,6 @@
         }
       }
     },
-    "This assistant isn't bound to a sharing owner yet. Ask an administrator to bind it on the primary hub under Hub Admin › Sharing › Sharing owners › Assistants. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This assistant isn't bound to a sharing owner yet. Ask an administrator to bind it on the primary hub under Hub Admin › Sharing › Sharing owners › Assistants."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このアシスタントはまだ共有所有者に紐付けられていません。管理者にメインハブの管理画面「会話共有 › 共有所有者 › アシスタントの帰属」で紐付けてもらってください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此助手尚未绑定到分享所有者。需要管理员前往中心 hub 的管理后台「会话分享 › 分享所有者 › 助手归属」完成绑定。"
-          }
-        }
-      }
-    },
     "This assistant uses the classic integration domains. Open any category below to manage it. [Integrations Legacy]": {
       "extractionState": "manual",
       "localizations": {
@@ -251318,29 +250422,6 @@
         }
       }
     },
-    "This conversation can't be shared yet because it has no verified owner. This usually happens if it was started before your device was enrolled for sharing, or started on your behalf by an assistant or Agent. Ask an administrator to claim it on the primary hub under Hub Admin › Sharing › Claim sessions. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This conversation can't be shared yet because it has no verified owner. This usually happens if it was started before your device was enrolled for sharing, or started on your behalf by an assistant or Agent. Ask an administrator to claim it on the primary hub under Hub Admin › Sharing › Claim sessions."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会話には確認済みの所有者がまだないため、共有できません。端末を共有用に登録する前に開始した会話、またはアシスタントや Agent が代わりに開始した会話で起こります。管理者にメインハブの管理画面「会話共有 › セッションを帰属」で帰属してもらってください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此会话暂时无法分享，因为还没有已核验的所有者。这通常是因为会话是在设备登记之前开启的，或者是由助手或 Agent 代你开启的。请由管理员在中心 hub 的管理后台「会话分享 › 认领会话」里认领此会话。"
-          }
-        }
-      }
-    },
     "This conversation exceeds secure sharing limits. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -252111,29 +251192,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此设备尚未登记用于分享"
-          }
-        }
-      }
-    },
-    "This device isn't enrolled for sharing yet. Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device isn't enrolled for sharing yet. Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この端末はまだ共有用に登録されていません。管理者にメインハブの管理画面「デバイス」ページでこの端末を登録してもらってください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此设备尚未登记用于分享。请由管理员在中心 hub 的管理后台「设备」页中为这台设备完成登记。"
           }
         }
       }
@@ -254120,29 +253178,6 @@
         }
       }
     },
-    "This hub's version doesn't support extensions yet. Update the hub and check back.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This hub's version doesn't support extensions yet. Update the hub and check back."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このハブのバージョンはまだ拡張機能に対応していません。ハブを更新してから確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个 hub 的版本还不支持扩展，升级 hub 后再来看。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "This hub's version doesn't support several assistants yet. Update the hub and come back.": {
       "localizations": {
         "en": {
@@ -255959,29 +254994,6 @@
         }
       }
     },
-    "This meeting's audio also went through your hub to its speech service; the hub deletes it once the minutes are written. After the retention period (%lld days) the recording is cleared from this device and Knowledge.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This meeting's audio also went through your hub to its speech service; the hub deletes it once the minutes are written. After the retention period (%1$lld days) the recording is cleared from this device and Knowledge."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这场会议的音频还经你的 hub 发送到了它的语音服务；会议纪要写好后，hub 会删除这段音频。过了保留期（%1$lld 天）本机和知识库里都会清掉这段录音。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会議の音声はハブを経由して音声サービスにも送られました。議事録ができるとハブはその音声を削除します。保存期間（%1$lld日）を過ぎると、このデバイスとナレッジの両方から消去されます。"
-          }
-        }
-      }
-    },
     "This meeting's audio also went through your hub to its speech service; the hub deletes that audio once the minutes are written. Audio on this device is %@. Its text in Knowledge is %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -256051,29 +255063,6 @@
         }
       }
     },
-    "This meeting's audio, Talk included, goes through your hub to %@. The hub deletes the audio once the minutes are written; the text is kept for %lld days.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This meeting's audio, Talk included, goes through your hub to %1$@. The hub deletes the audio once the minutes are written; the text is kept for %2$lld days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这场会议的音频（包括“说话”）会经你的 hub 发送到 %1$@。会议纪要写好后，hub 会删除这段音频；文字保留 %2$lld 天。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会議の音声は（「話す」を含め）ハブを経由して %1$@ に送られます。議事録ができるとハブは音声を削除します。テキストは %2$lld 日間保存されます。"
-          }
-        }
-      }
-    },
     "This meeting's audio, Talk included, goes through your hub to the speech service it is set up with, and the hub deletes it once the minutes are written.": {
       "extractionState": "manual",
       "localizations": {
@@ -256116,29 +255105,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这场会议的音频（包括“说话”）会经你的 Persona 服务器发送到它配置的语音服务。会议纪要写好后，Persona 服务器会删除这段音频；知识库中的文字会%@。"
-          }
-        }
-      }
-    },
-    "This meeting's audio, Talk included, goes through your hub to the speech service it is set up with. The hub deletes the audio once the minutes are written; the text is kept for %lld days.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This meeting's audio, Talk included, goes through your hub to the speech service it is set up with. The hub deletes the audio once the minutes are written; the text is kept for %1$lld days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这场会议的音频（包括“说话”）会经你的 hub 发送到它配置的语音服务。会议纪要写好后，hub 会删除这段音频；文字保留 %1$lld 天。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会議の音声は（「話す」を含め）ハブを経由して、ハブに設定された音声サービスに送られます。議事録ができるとハブは音声を削除します。テキストは %1$lld 日間保存されます。"
           }
         }
       }
@@ -282310,29 +281276,6 @@
       },
       "extractionState": "manual"
     },
-    "When off, the app connects to the hub directly first and only uses the SSH tunnel if that fails. The tunnel retries automatically after it disconnects.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When off, the app connects to the hub directly first and only uses the SSH tunnel if that fails. The tunnel retries automatically after it disconnects."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オフのときはまずハブに直接接続し、つながらない場合だけSSHトンネルを使います。トンネルが切断されると自動で再試行します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭时先直连 hub，连不上才走 SSH 隧道。隧道断开后会自动重试。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "When off, the app connects to the hub directly first and only uses the proxy if that fails, then checks every 2 minutes whether the direct connection works again. Only Persona's traffic to the hub goes through the proxy.": {
       "extractionState": "manual",
       "localizations": {
@@ -284115,29 +283058,6 @@
       },
       "extractionState": "manual"
     },
-    "Why: This hub cannot automatically determine which sharing owner owns this assistant (for example, it has multiple sharing owners or assistants, or an administrator unbound it). Assistant conversations can only be shared after an administrator binds this assistant to its verified sharing owner. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Why: This hub cannot automatically determine which sharing owner owns this assistant (for example, it has multiple sharing owners or assistants, or an administrator unbound it). Assistant conversations can only be shared after an administrator binds this assistant to its verified sharing owner."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "理由：このハブではこのアシスタントの所有者を自動判定できません（複数の共有所有者やアシスタントがある、または管理者が手動で解除したため）。管理者が確認済みの共有所有者に紐付けるまでアシスタント会話は共有できません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原因：当前 hub 无法自动确定此助手归属哪位分享所有者（例如存在多个分享所有者或多个助手，或管理员此前手动解除了绑定）。需要先由管理员将其绑定到已核验的分享所有者，才能分享助手对话。"
-          }
-        }
-      }
-    },
     "Why: Sharing requires this device's login to be enrolled under a verified sharing owner so only the right owner can create and manage links. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -284180,29 +283100,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "原因：此会话还没有已核验的所有者——通常是因为它是在设备登记之前开启的，或者是由助手或 Agent 代你开启的。"
-          }
-        }
-      }
-    },
-    "Why: This hub is running an older version that doesn't support assistant conversation sharing yet. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Why: This hub is running an older version that doesn't support assistant conversation sharing yet."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "理由：このハブは古いバージョンのため、アシスタント会話の共有にまだ対応していません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原因：当前 hub 版本较旧，尚不支持助手对话分享。"
           }
         }
       }
@@ -288282,29 +287179,6 @@
         }
       }
     },
-    "Your hub needs an update to share assistant conversations [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your hub needs an update to share assistant conversations"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アシスタント会話を共有するにはハブの更新が必要です"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要更新 hub 才能分享助手对话"
-          }
-        }
-      }
-    },
     "Your iPhone asked to start it. Tap Start to record on this watch.": {
       "extractionState": "manual",
       "localizations": {
@@ -289564,29 +288438,6 @@
           }
         }
       }
-    },
-    "a hub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "a hub"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ハブ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一个 hub"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "a newer version": {
       "localizations": {
@@ -304985,29 +303836,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开位置"
-          }
-        }
-      }
-    },
-    "Ownership claiming is only available on the primary hub. Open this conversation on the primary hub to claim it. [Agent Sharing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ownership claiming is only available on the primary hub. Open this conversation on the primary hub to claim it."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会話の帰属はメインハブでのみ利用できます。メインハブでこの会話を開いて帰属してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅中心 hub 支持认领会话，请前往中心 hub 认领后再分享。"
           }
         }
       }
