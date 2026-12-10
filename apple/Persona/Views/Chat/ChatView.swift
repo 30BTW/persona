@@ -2679,7 +2679,16 @@ struct ChatView: View {
                 // Flipped: the scroll view's bottom edge is the top of the screen.
                 position.scrollTo(id: key, anchor: .bottomLeading)
                 try? await Task.sleep(for: .milliseconds(100))
-                if let y = scratch.workHeadY[key], scratch.listFrame.height > 0 { scrollList(to: chrome.offset + (target - y)) } // > 0: too high, toward older lowers it
+                // The rest on the list itself, as the pin moves it (`ChatPin.list`): a point asked of `ScrollPosition`
+                // was taken now as the offset, now as the offset past the content inset at the newest end (80 pt), and
+                // the header was left that much short, under the top bar (y 69 for 149, 2026-12-10), where the pin then
+                // kept it.
+                if let y = scratch.workHeadY[key], scratch.listFrame.height > 0, let list = pin.list {
+                    position = ScrollPosition(idType: String.self)
+                    // > 0: too high; toward older lowers it.
+                    let x = list.contentOffset.x
+                    list.setContentOffset(CGPoint(x: x, y: list.contentOffset.y + (target - y)), animated: false)
+                }
                 try? await Task.sleep(for: .milliseconds(100))
                 pin.hold(key, slow: true, keep: true)
             }
