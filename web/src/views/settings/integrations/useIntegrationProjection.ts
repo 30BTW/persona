@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { t } from "../../../i18n";
 import { ApiError, credentialOwner, errorText, subscribeCredentialOwner } from "../../../lib/api";
 import { extRoot } from "../../../lib/extension-api";
+import {
+  readCapabilitiesCatalog, readCapabilityDetail, supportsCapabilitiesCatalog, type DecodedCapabilityCatalog,
+} from "../../../lib/capabilities-catalog";
 import { readIntegrationDetail, readIntegrationsCatalog, supportsIntegrationsProjection } from "../../../lib/integrations-projection";
 import type { IntegrationCatalog, IntegrationKind } from "../../../lib/integrations-projection-wire";
 import { BUILTIN_MANAGER } from "../../../lib/manager-choice";
@@ -12,7 +15,7 @@ import { useScopedAssistant } from "./useScopedAssistant";
 /** A failed read in words: the page's own sentence (`raw` false: the assistant is offline or gone), or the error as the
  *  hub or the network gave it (`raw` true), which a list folds under "Original" (DESIGN_SYSTEM.md 3.10.1, #24539). */
 type ReadFailure = { error: string; raw: boolean };
-type Decision = { mode: "pending" | "projection" | "legacy" } | ({ mode: "error" } & ReadFailure);
+type Decision = { mode: "pending" | "capabilities" | "projection" | "legacy" } | ({ mode: "error" } & ReadFailure);
 
 const unavailable = () => t("settings-integrations.projection_temporarily_unavailable");
 const pending: Decision = { mode: "pending" };
@@ -35,7 +38,9 @@ export function useIntegrationProjectionMode(manager: string) {
 
   useEffect(() => {
     const setDecision = (next: Decision, keepProjection = false) => setCheckedMode((previous) =>
-      keepProjection && previous?.key === key && previous.decision.mode === "projection" ? previous : { key, decision: next });
+      keepProjection && previous?.key === key && (previous.decision.mode === "capabilities" || previous.decision.mode === "projection")
+        ? previous
+        : { key, decision: next });
     const decide = (checked: ManagerList | null) => {
       const target = checked?.managers.find(({ id }) => id === manager);
       if (checked ? !target : manager !== BUILTIN_MANAGER) {
@@ -43,6 +48,8 @@ export function useIntegrationProjectionMode(manager: string) {
       } else if (target && target.online !== true) {
         // The roster only advertises a connected assistant's capabilities. Keep a known projection.
         setDecision({ mode: "error", error: unavailable(), raw: false }, true);
+      } else if (supportsCapabilitiesCatalog(checked, manager)) {
+        setDecision({ mode: "capabilities" });
       } else {
         setDecision({ mode: supportsIntegrationsProjection(checked, manager) ? "projection" : "legacy" });
       }
@@ -73,8 +80,11 @@ export function useIntegrationProjectionMode(manager: string) {
     setCheckedMode(undefined);
     setAttempt((n) => n + 1);
   }, []);
+  const staleLegacy = decision.mode === "legacy" && roster &&
+    (target?.online !== true || target.integrations_projection_v1 === true || target.capabilities_catalog_v1 === true);
+  const staleProjection = decision.mode === "projection" && roster && target?.capabilities_catalog_v1 === true;
   return {
-    ...(decision.mode === "legacy" && roster && (target?.online !== true || target.integrations_projection_v1 === true) ? pending : decision),
+    ...(staleLegacy || staleProjection ? pending : decision),
     retry,
   };
 }
@@ -124,9 +134,14 @@ export function useIntegrationRead<T>(
 }
 
 const catalogHasRows = (value: IntegrationCatalog) => value.items.some((item) => item.availability.state !== "module_off");
+const capabilitiesHasRows = (value: DecodedCapabilityCatalog) => value.items.length > 0;
 
 export function useIntegrationCatalogProjection(manager: string, enabled: boolean) {
   return useIntegrationRead(manager, "integrations", "", enabled ? readIntegrationsCatalog : undefined, catalogHasRows);
+}
+
+export function useCapabilitiesCatalogProjection(manager: string, enabled: boolean) {
+  return useIntegrationRead(manager, "capabilities", "", enabled ? readCapabilitiesCatalog : undefined, capabilitiesHasRows);
 }
 
 export function useIntegrationDetailProjection(manager: string, resource: { kind: IntegrationKind; id: string } | null) {
@@ -134,6 +149,13 @@ export function useIntegrationDetailProjection(manager: string, resource: { kind
   const id = resource?.id ?? "";
   const read = useCallback((client: ScopedAssistantClient, fresh: boolean) => readIntegrationDetail(client, kind!, id, fresh), [kind, id]);
   return useIntegrationRead(manager, kind ?? "", id, resource ? read : undefined);
+}
+
+export function useCapabilityDetailProjection(manager: string, resource: { kind: string; id: string } | null) {
+  const kind = resource?.kind;
+  const id = resource?.id ?? "";
+  const read = useCallback((client: ScopedAssistantClient, fresh: boolean) => readCapabilityDetail(client, kind!, id, fresh), [kind, id]);
+  return useIntegrationRead(manager, kind ? `capability:${kind}` : "", id, resource ? read : undefined);
 }
 
 export function useProjectedMarkets(manager: string, enabled: boolean) {

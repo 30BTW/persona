@@ -33,7 +33,7 @@ export type IntegrationView =
   (
     | { kind: "list" | "catalog" | "markets" | "sent" | "unavailable" }
     | { kind: "data-flow"; tab?: DataFlowTab }
-    | { kind: "builtin" | "extension" | "channel" | "connector"; id: string }
+    | { kind: "builtin" | "builtin_module" | "extension" | "channel" | "connector"; id: string }
     | { kind: "page"; id: string; ui: string }
     | { kind: "source"; state: string }
     | { kind: "item"; market: string; id: string }
@@ -67,9 +67,7 @@ export function unifiedSub(view: IntegrationView, owner?: string): string | null
     case "data-flow": return withOwner("-sources", owner);
     case "source": return `${withOwner("-sources", owner)}/${encodeURIComponent(view.state)}`;
     case "extension": return `ext:${withOwner(view.id, owner)}`;
-    case "builtin":
-    case "channel":
-    case "connector": return `${view.kind}:${withOwner(view.id, owner)}`;
+    default: return `${view.kind}:${withOwner(view.id, owner)}`;
   }
 }
 
@@ -91,6 +89,6 @@ export function integrationHref(view: IntegrationView, manager?: string | null, 
 }
 
 export function isIntegrationDetailRoute(view: IntegrationView): boolean {
-  return view.kind === "builtin" || view.kind === "extension" || view.kind === "channel" ||
-    view.kind === "connector" || view.kind === "source";
+  return view.kind === "builtin" || view.kind === "builtin_module" || view.kind === "extension" ||
+    view.kind === "channel" || view.kind === "connector" || view.kind === "source";
 }

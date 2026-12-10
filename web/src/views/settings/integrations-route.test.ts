@@ -120,6 +120,7 @@ describe("the Integrations address", () => {
   const views: IntegrationView[] = [
     { kind: "list" }, { kind: "extension", id: "tools" }, { kind: "page", id: "tools", ui: "status" },
     { kind: "builtin", id: "mail" }, { kind: "builtin", id: "lark" }, { kind: "builtin", id: "feishu-bot" },
+    { kind: "builtin_module", id: "execution-pools" },
     { kind: "builtin", id: "github" }, { kind: "builtin", id: "apps" }, { kind: "channel", id: "feishu" },
     { kind: "connector", id: "larkcli" }, { kind: "catalog" }, { kind: "markets" }, { kind: "item", market: "public", id: "tools" },
     { kind: "data-flow" }, { kind: "data-flow", tab: "overview" }, { kind: "data-flow", tab: "rules" }, { kind: "data-flow", tab: "sources" },

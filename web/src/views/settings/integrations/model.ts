@@ -10,7 +10,7 @@ import {
   type ConfigurationDocument, type ConfigurationSource,
 } from "../../../lib/configuration/contract";
 import { fieldErrorPath, type ExtensionField, type ExtensionSecret } from "../../../lib/extensions";
-import type { IntegrationKind as IntegrationResourceKind } from "../../../lib/integrations-projection-wire";
+import type { DecodedCapabilityKind as IntegrationResourceKind } from "../../../lib/capabilities-catalog";
 import { getState, subscribe } from "../../../lib/store";
 import type { AssistantInfo } from "../../../lib/types";
 import type { ResourceConfiguration } from "./resourceConfiguration";

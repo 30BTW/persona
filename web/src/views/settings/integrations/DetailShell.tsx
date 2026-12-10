@@ -7,7 +7,8 @@ import { t } from "../../../i18n";
 import { settingsTarget, type ChannelDetail } from "../../../lib/channels";
 import { connectorBrand, type ConnectorTone } from "../../../lib/connectors";
 import { ago } from "../../../lib/format";
-import type { IntegrationOrigin, IntegrationSectionKind } from "../../../lib/integrations-projection-wire";
+import type { DecodedCapabilityOrigin } from "../../../lib/capabilities-catalog";
+import type { IntegrationSectionKind } from "../../../lib/integrations-projection-wire";
 import { useShownManager } from "../../../lib/manager-choice";
 import { managerOf, useRoster } from "../../../lib/managers";
 import { navigate } from "../../../lib/router";
@@ -121,12 +122,13 @@ export interface IntegrationDetailShellProps {
 
 /** Derives a consistent origin pill label from server projection origin or legacy item metadata. */
 export function originBadgeLabel(
-  origin: IntegrationOrigin | undefined,
+  origin: DecodedCapabilityOrigin | undefined,
   kind: "builtin" | "extension" | "source",
   options?: { builtinExtension?: boolean; subscription?: boolean },
 ): string | undefined {
   if (origin) {
     switch (origin) {
+      case "builtin_module":
       case "builtin_service":
       case "builtin_extension":
         return t("settings-integrations.builtin_badge");

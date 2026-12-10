@@ -53,6 +53,8 @@ export interface Manager {
   extension_info_access_scoped?: boolean;
   /** The connected assistant advertises the read-only Integrations settings projection. */
   integrations_projection_v1?: boolean;
+  /** The connected assistant advertises the unified Capabilities catalog and detail API (#28451). */
+  capabilities_catalog_v1?: boolean;
   /** The connected assistant advertises the Core Task Kernel read contract (#19908). */
   tasks_contracts_v1?: boolean;
   /** The connected assistant advertises the Core Task Kernel write routes (#19908). */

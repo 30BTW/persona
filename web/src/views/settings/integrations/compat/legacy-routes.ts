@@ -28,7 +28,7 @@ function sourceView(state?: string | null, tab?: DataFlowTab): IntegrationView {
   return tab ? { kind: "data-flow", tab } : { kind: "data-flow" };
 }
 
-function objectView(kind: "builtin" | "extension" | "channel" | "connector", sub: string): ViewAddress {
+function objectView(kind: "builtin" | "builtin_module" | "extension" | "channel" | "connector", sub: string): ViewAddress {
   const { id, manager } = splitSettingsOwner(sub);
   return { view: id ? { kind, id } : { kind: "list" }, owner: manager };
 }
@@ -55,12 +55,13 @@ function unifiedView(sub: string): ViewAddress {
     return { view: sourceView(state, flowTab), owner: source[2] };
   }
 
-  const object = /^(builtin|extension|ext|channel|connector):(.*)$/.exec(sub);
+  const object = /^(builtin_module|builtin|extension|ext|channel|connector):(.*)$/.exec(sub);
   if (object) {
     const [, prefix, id] = object;
     switch (prefix) {
       case "ext":
       case "extension": return id?.includes("/") ? extensionView(id) : objectView("extension", id ?? "");
+      case "builtin_module":
       case "builtin":
       case "channel":
       case "connector": return id && !id.includes("/") ? objectView(prefix, id) : { view: { kind: "list" } };
@@ -202,6 +203,7 @@ function legacyIntegrationTarget({ view, filter }: IntegrationsRoute): { tab: Le
     case "extension": return { tab: "extensions", sub: view.id };
     case "channel": return { tab: "channels", sub: view.id };
     case "connector": return { tab: "connectors", sub: view.id };
+    case "builtin_module":
     case "builtin": return { tab: BUILTIN_CHANNEL_IDS.has(view.id) ? "channels" : "connectors", sub: view.id };
   }
 }
