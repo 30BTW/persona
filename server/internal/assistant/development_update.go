@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/idleness"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -58,7 +59,7 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 				}
 				return image.PreflightStandalone(ctx, dir, active)
 			}
-			held := func(r IdleReport) {
+			held := func(r idleness.Report) {
 				// Log the reason once per change, not on every poll.
 				if reason := r.Reason(); reason != lastHeld {
 					lastHeld = reason
@@ -85,7 +86,7 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 // prepareDevelopmentManager stages the development build for t when the manager may stop. Each time the idle check
 // refuses, held gets the full report (nil: nobody listens), so the reason is kept and can be reported.
 func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.DevelopmentTarget, d *devices.Devices,
-	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error), held func(IdleReport)) (*managerupdate.DevelopmentImage, error) {
+	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error), held func(idleness.Report)) (*managerupdate.DevelopmentImage, error) {
 	tried, err := managerupdate.DevelopmentTried(dir, t)
 	if err != nil || tried {
 		return nil, err

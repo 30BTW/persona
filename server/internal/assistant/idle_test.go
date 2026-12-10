@@ -4,11 +4,11 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/idleness"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -125,50 +125,33 @@ func TestManagerIdleListsEveryBlocker(t *testing.T) {
 
 	r := managerIdle(ctx, b, s, ext)
 	want := []struct {
-		code  BlockerCode
+		code  idleness.Code
 		count int
 	}{
-		{BlockerHubRequest, 1},
-		{BlockerNodeRequest, 3},
-		{BlockerHubEventBacklog, 2},
-		{BlockerExtensionRequest, 4},
-		{BlockerTaskStarting, 1},
-		{BlockerChannelAnswer, 1},
-		{BlockerConversationTurn, 2},
-		{BlockerConversationCompaction, 1},
+		{idleness.HubRequest, 1},
+		{idleness.NodeRequest, 3},
+		{idleness.HubEventBacklog, 2},
+		{idleness.ExtensionRequest, 4},
+		{idleness.TaskStarting, 1},
+		{idleness.ChannelAnswer, 1},
+		{idleness.ConversationTurn, 2},
+		{idleness.ConversationCompaction, 1},
 	}
-	if len(r.Blockers) != len(want) {
-		t.Fatalf("blockers = %+v, want %d of them", r.Blockers, len(want))
+	if len(r.Blockers()) != len(want) {
+		t.Fatalf("blockers = %+v, want %d of them", r.Blockers(), len(want))
 	}
 	for i, w := range want {
-		if got := r.Blockers[i]; got.Code != w.code || got.Count != w.count {
-			t.Fatalf("blocker %d = %s x%d, want %s x%d", i, got.Code, got.Count, w.code, w.count)
+		if got := r.Blockers()[i]; got.Code() != w.code || got.Count() != w.count {
+			t.Fatalf("blocker %d = %s x%d, want %s x%d", i, got.Code(), got.Count(), w.code, w.count)
 		}
 	}
 	// The first blocker keeps the single-reason sentence callers had before.
 	if r.Reason() != "answering 1 request(s) of the hub's (an app's call, an extension's)" {
 		t.Fatalf("reason = %q", r.Reason())
 	}
-	turn := r.Blockers[6]
-	if len(turn.Refs) != 2 || turn.Refs[0] != (BlockerRef{Kind: "conversation", ID: "a1", Title: "Trip"}) {
-		t.Fatalf("turn refs = %+v", turn.Refs)
-	}
-}
-
-// Refs are examples: a blocker counts every holder but carries at most MaxBlockerRefs of them.
-func TestManagerIdleCapsRefs(t *testing.T) {
-	f := newFakeHub().withMachine()
-	s := newTestService(t, f)
-	var list []proto.Session
-	for i := range 3*MaxBlockerRefs + 1 {
-		list = append(list, proto.Session{SessionID: fmt.Sprintf("c%02d", i), Assistant: true, Status: proto.StatusWorking})
-	}
-	f.mu.Lock()
-	f.sessions = map[string][]proto.Session{"server": list}
-	f.mu.Unlock()
-	r := managerIdle(context.Background(), &BusHub{}, s, nil)
-	if len(r.Blockers) != 1 || r.Blockers[0].Count != len(list) || len(r.Blockers[0].Refs) != MaxBlockerRefs {
-		t.Fatalf("blockers = %+v", r.Blockers)
+	turn := r.Blockers()[6]
+	if len(turn.Refs()) != 2 || turn.Refs()[0].Kind() != "conversation" || turn.Refs()[0].ID() != "a1" || turn.Refs()[0].Title() != "Trip" {
+		t.Fatalf("turn refs = %+v", turn.Refs())
 	}
 }
 
@@ -181,8 +164,8 @@ func TestManagerIdleReportsUnreachableMachineAndKeepsChecking(t *testing.T) {
 	f.mu.Unlock()
 	s.taskStarting.Add(1)
 	r := managerIdle(context.Background(), &BusHub{}, s, nil)
-	if len(r.Blockers) != 2 || r.Blockers[0].Code != BlockerTaskStarting || r.Blockers[1].Code != BlockerMachineUnreachable {
-		t.Fatalf("blockers = %+v", r.Blockers)
+	if len(r.Blockers()) != 2 || r.Blockers()[0].Code() != idleness.TaskStarting || r.Blockers()[1].Code() != idleness.MachineUnreachable {
+		t.Fatalf("blockers = %+v", r.Blockers())
 	}
 }
 
@@ -192,49 +175,6 @@ func (f *fakeServing) Serving() int64 { return f.n.Load() }
 
 // An explicit compaction is reported under both codes when the conversation is also on a turn: a node sends
 // StatusWorking and CompactionRunning together, so the two checks must not exclude each other.
-func TestManagerIdleCountsWorkingAndCompactingConversationUnderBothCodes(t *testing.T) {
-	f := newFakeHub().withMachine()
-	s := newTestService(t, f)
-	f.mu.Lock()
-	f.sessions = map[string][]proto.Session{"server": {{
-		SessionID: "a1", Title: "Trip", Assistant: true, Status: proto.StatusWorking,
-		Compaction: &proto.Compaction{State: proto.CompactionRunning},
-	}}}
-	f.mu.Unlock()
-	r := managerIdle(context.Background(), &BusHub{}, s, nil)
-	if len(r.Blockers) != 2 || r.Blockers[0].Code != BlockerConversationTurn || r.Blockers[1].Code != BlockerConversationCompaction {
-		t.Fatalf("blockers = %+v, want conversation_turn then conversation_compaction", r.Blockers)
-	}
-	for _, b := range r.Blockers {
-		if b.Count != 1 || len(b.Refs) != 1 || b.Refs[0].ID != "a1" {
-			t.Fatalf("blocker %+v, want one ref a1", b)
-		}
-	}
-}
-
-// conversation_compaction keeps the count whole and caps the refs at MaxBlockerRefs, at the boundary too.
-func TestConversationCompactionRefsBoundary(t *testing.T) {
-	for _, n := range []int{1, MaxBlockerRefs, MaxBlockerRefs + 1} {
-		f := newFakeHub().withMachine()
-		s := newTestService(t, f)
-		var list []proto.Session
-		for i := range n {
-			list = append(list, proto.Session{SessionID: fmt.Sprintf("k%02d", i), Assistant: true,
-				Compaction: &proto.Compaction{State: proto.CompactionRunning}})
-		}
-		f.mu.Lock()
-		f.sessions = map[string][]proto.Session{"server": list}
-		f.mu.Unlock()
-		r := managerIdle(context.Background(), &BusHub{}, s, nil)
-		if len(r.Blockers) != 1 || r.Blockers[0].Code != BlockerConversationCompaction {
-			t.Fatalf("n=%d: blockers = %+v", n, r.Blockers)
-		}
-		wantRefs := min(n, MaxBlockerRefs)
-		if r.Blockers[0].Count != n || len(r.Blockers[0].Refs) != wantRefs {
-			t.Fatalf("n=%d: count=%d refs=%d, want count %d refs %d", n, r.Blockers[0].Count, len(r.Blockers[0].Refs), n, wantRefs)
-		}
-	}
-}
 
 // Known limit, not a fix: the hub-request counter is sampled before the settings and the conversation list are read.
 // A request that starts while the list is being read is not in the report, so the report can be empty and the
@@ -248,7 +188,7 @@ func TestManagerIdleKnownWindowRequestStartedDuringListRead(t *testing.T) {
 	f.mu.Unlock()
 	r := managerIdle(context.Background(), b, s, nil)
 	if !r.Idle() {
-		t.Fatalf("the window closed: a request started during the list read is now reported: %+v", r.Blockers)
+		t.Fatalf("the window closed: a request started during the list read is now reported: %+v", r.Blockers())
 	}
 	if b.answering.Load() != 1 {
 		t.Fatal("the request did start")

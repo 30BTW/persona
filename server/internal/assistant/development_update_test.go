@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/idleness"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -73,7 +74,7 @@ func TestPublishedManagerFollowsVerifiedPackageAfterLocalRedeploy(t *testing.T) 
 	}})
 	d.Configure(devicewire.Config{HubVersion: target.Version, PublishedTarget: &target})
 	dir := t.TempDir()
-	idle := func(context.Context) IdleReport { return IdleReport{} }
+	idle := func(context.Context) idleness.Report { return idleness.Report{} }
 	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, nil, nil, nil); image != nil || err != nil {
 		t.Fatalf("auto-update opted out: %v, %v", image, err)
 	}
@@ -151,35 +152,35 @@ func TestDevelopmentManagerChecksPolicyActivityAndConfirmedTarget(t *testing.T) 
 			cfg := devicewire.Config{HubVersion: target.Version, DevelopmentTarget: &target}
 			d.Configure(cfg)
 			dir := t.TempDir()
-			idle := func(context.Context) IdleReport { return IdleReport{} }
+			idle := func(context.Context) idleness.Report { return idleness.Report{} }
 			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, nil, nil, nil); image != nil || err != nil {
 				t.Fatal("disabled fleet updates", image, err)
 			}
 			cfg.AutoUpdateNodes = true
 			d.Configure(cfg)
-			var held []IdleReport
-			busy := func(context.Context) IdleReport { return blockedBy(BlockerHubRequest, "active") }
-			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, busy, nil, nil, func(r IdleReport) { held = append(held, r) }); image != nil || err != nil || requests.Load() != 0 {
+			var held []idleness.Report
+			busy := func(context.Context) idleness.Report { return blockedBy(idleness.HubRequest, "active") }
+			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, busy, nil, nil, func(r idleness.Report) { held = append(held, r) }); image != nil || err != nil || requests.Load() != 0 {
 				t.Fatal("busy manager fetched a program", err)
 			}
 			// The refusal reason is kept, not dropped: held got the report with its code and sentence.
-			if len(held) != 1 || held[0].Reason() != "active" || held[0].Blockers[0].Code != BlockerHubRequest {
+			if len(held) != 1 || held[0].Reason() != "active" || held[0].Blockers()[0].Code() != idleness.HubRequest {
 				t.Fatalf("busy manager's reason was dropped: %+v", held)
 			}
 			checks := 0
-			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) IdleReport {
+			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) idleness.Report {
 				checks++
 				return idleWhen(checks == 1)
 			}, nil, nil, nil); err != nil || image != nil || checks != 2 {
 				t.Fatal("manager became busy during download", err, checks)
 			}
 			checks = 0
-			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) IdleReport {
+			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) idleness.Report {
 				checks++
 				if checks == 2 {
 					gone.Store(true)
 				}
-				return IdleReport{}
+				return idleness.Report{}
 			}, nil, nil, nil); err == nil || image != nil {
 				t.Fatal("withdrawn target restarted after an idle wait", err)
 			}
@@ -193,14 +194,16 @@ func TestDevelopmentManagerChecksPolicyActivityAndConfirmedTarget(t *testing.T) 
 }
 
 // blockedBy is an idle report with one blocker, for tests.
-func blockedBy(code BlockerCode, message string) IdleReport {
-	return IdleReport{Blockers: []Blocker{{Code: code, Count: 1, Message: message}}}
+func blockedBy(code idleness.Code, message string) idleness.Report {
+	var r idleness.Report
+	r.Add(code, 1, message)
+	return r
 }
 
 // idleWhen is an idle report that is idle when ok.
-func idleWhen(ok bool) IdleReport {
+func idleWhen(ok bool) idleness.Report {
 	if ok {
-		return IdleReport{}
+		return idleness.Report{}
 	}
-	return blockedBy(BlockerHubRequest, "busy")
+	return blockedBy(idleness.HubRequest, "busy")
 }
