@@ -17,14 +17,19 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 vi.mock("../lib/store", async (original) => {
+  const real = await original<typeof import("../lib/store")>();
+  // The Appearance page now mounts SidebarNavVisibilityGroup, whose useNavPages reaches useAgentSessions. Start from
+  // the store's own initial state so the required collections it reads (sessions, sessionSummaries, launches,
+  // interactions, mutes, todos, ...) have their real empty values instead of undefined.
   const state = () => ({
+    ...real.getState(),
     features: ["channels", "connectors", "extension_manager"],
     machines: [], conn: "online", link: { networkUp: true, restarting: false },
     hubName: "", mesh: [], loaded: true,
     assistant: { manager: "assistant", integrations_v2: world.integrationsV2 },
   });
   return {
-    ...(await original<typeof import("../lib/store")>()),
+    ...real,
     getState: state,
     useStore: (select: (s: ReturnType<typeof state>) => unknown) => select(state()),
     refreshAssistant: vi.fn(),
