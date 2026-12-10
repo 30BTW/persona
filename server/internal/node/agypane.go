@@ -487,7 +487,7 @@ func extractAgyParentSubagents(root *os.Root, raw []byte, parent string) (bool, 
 			for _, match := range agyEmbeddedUUIDRe.FindAllString(step.Content, -1) {
 				addChild(match)
 			}
-			if root != nil && step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(step.Content)) {
+			if root != nil && step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(agyToolOutput(step.Content))) {
 				path := filepath.Join(".system_generated", "steps", fmt.Sprint(step.seq-1), "output.txt")
 				if output, err := agyReadFile(root, path); err == nil {
 					for _, match := range agyEmbeddedUUIDRe.FindAllString(string(output), -1) {
