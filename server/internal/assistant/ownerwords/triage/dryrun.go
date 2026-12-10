@@ -119,8 +119,8 @@ func DryRun(ctx context.Context, st DryStore, model *ai.Client, lang i18n.Lang, 
 		fmt.Fprint(out, r.notes)
 		add(&report, r.report)
 		if r.err != nil {
-			report.Left += len(batches[i])
-			fmt.Fprintf(out, "batch %d: the model call failed, its %d lines left unsorted: %v\n", i+1, len(batches[i]), r.err)
+			report.Left += r.report.Left
+			fmt.Fprintf(out, "batch %d: the model call failed, %d of its lines left unsorted: %v\n", i+1, r.report.Left, r.err)
 		}
 		spent.calls += r.spent.calls
 		spent.usage = spent.usage.Add(r.spent.usage)

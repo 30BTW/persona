@@ -190,6 +190,14 @@ input, never a rule.
   a batch of 20 lines in seconds. A call that fails as the same call may not (`ai.Transient`: a stream that
   stopped partway, a reset connection, an upstream's 5xx) is made again, three times at most, 5 and then 10 seconds
   apart (#24292). A failed call (no answer) leaves the batch pending for the next round.
+- **A bound on each call's input** (#28875): a batch whose user message would be over 160 KiB (`inputMax`) is sorted
+  in halves instead, the earlier lines first, each half its own call with the same tasks and split again while it is
+  over; a batch under the bound is one call as before. A Persona conversation's lines bring the turns around them: on
+  one hub a day of long replies gave 20-line batches a median of 174 KB and at most 252 KB, the 80 tasks about 62 KB of
+  it, while a later stretch of 64 batches stayed under 155 KB. A provider may cut a long message without an error (the
+  Antigravity CLI keeps about its first 192 KB), and the model then never sees what came after the cut: in a dry run of
+  that day's hour it named the cut in 12 of 17 reasons and left those lines not sure. A half whose call fails ends the
+  batch: its lines and those of the half after it stay pending (the dry run says how many).
 - **New work is a suggestion** (#25296): the triage never creates a task. A line the model calls new work keeps
   `suggest:<title>`, and a line about the same matter `joins:<the suggesting line>`; neither is on any task. A pending
   suggestion (of the last 7 days, or of a window run's window) is offered to later batches as a task with

@@ -28,3 +28,6 @@ var Retryable = retryable
 
 // AnswerSchema is the JSON Schema a batch's answer must match, as sent to the model.
 var AnswerSchema = answerSchemaBody
+
+// InputMax is the most bytes of input one call is sent.
+const InputMax = inputMax

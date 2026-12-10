@@ -81,7 +81,7 @@ func (t *Triage) dryWindow(loop context.Context, st Store, win *window) {
 				return loop.Err()
 			}
 			if err != nil {
-				report.Left += len(part)
+				report.Left += got.Left
 				t.host.Logf("assistant: owner words dry window triage: batch %d: %v", batches, err)
 				if failed++; failed >= dryStopAfter {
 					report.Left += len(lines) - from - len(part)
