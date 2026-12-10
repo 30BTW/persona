@@ -269,3 +269,30 @@ test('createColdStartGate applies adaptive cooldown backoff on consecutive timeo
     pollMs: 5,
   }), 'timeout', 'after idle reset, cooldown returns to base 100ms instead of staying backed off at 200ms')
 })
+
+test('createColdStartGate.reset aborts active polling flight and releases waiters promptly', async () => {
+  const gate = createColdStartGate({ cooldownMs: 5_000 })
+  let polls = 0
+  const startedAt = performance.now()
+  const waiting = gate.wait({
+    busy: () => { polls++; return 'tracked' },
+    signal: new AbortController().signal,
+    maxMs: 5_000,
+    pollMs: 15,
+  })
+  await new Promise((r) => setTimeout(r, 30))
+  gate.reset()
+  const outcome = await waiting
+  const elapsed = performance.now() - startedAt
+  assert.equal(outcome, 'idle')
+  assert.ok(elapsed < 500, `reset should wake active waiter immediately, elapsed=${elapsed}ms`)
+  const pollsAfterReset = polls
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(polls, pollsAfterReset, 'orphaned polling loop continued after reset()')
+})
+
+test('waitForColdStart and createColdStartGate.wait handle omitted signal', async () => {
+  assert.equal(await waitForColdStart({ busy: () => false, maxMs: 40, pollMs: 10 }), 'idle')
+  const gate = createColdStartGate({ cooldownMs: 100 })
+  assert.equal(await gate.wait({ busy: () => 'tracked', maxMs: 25, pollMs: 10 }), 'timeout')
+})

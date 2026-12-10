@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -82,6 +82,48 @@ test('the summary store reads a conversation mode once per summary update and ne
     assert.equal(old.printMode('print', '2026-12-01T00:00:00Z'), false)
     assert.equal(old.stats.modeReads, 0)
     old.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('summary store clears cached printMode on invalidate() and on DB file replacement', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-print-mode-reopen-'))
+  try {
+    const dbPath = join(dir, 'summaries.db')
+    const stamp = '2026-12-01T00:00:00Z'
+    const schema = 'CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT, raw_summary BLOB)'
+    const writeDb = (file, mode) => {
+      const conn = new DatabaseSync(file)
+      conn.exec(schema)
+      conn.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 0, 0, 1, ?, ?, ?, ?)').run(
+        'conv1', 'CASCADE_RUN_STATUS_IDLE', '', '[]', stamp, summaryBlob(mode),
+      )
+      conn.close()
+    }
+    writeDb(dbPath, PRINT)
+    const store = createSummaryStateStore(dbPath)
+    assert.equal(store.states().get('conv1')?.last_modified_time, stamp)
+    assert.equal(store.printMode('conv1', stamp), true)
+    assert.equal(store.stats.modeReads, 1)
+
+    // Explicit invalidate() must drop cached printMode even if last_modified_time stayed identical.
+    const edit = new DatabaseSync(dbPath)
+    edit.prepare('UPDATE conversation_summaries SET raw_summary = ? WHERE conversation_id = ?').run(summaryBlob(INTERACTIVE), 'conv1')
+    edit.close()
+    store.invalidate()
+    assert.equal(store.printMode('conv1', stamp), false)
+    assert.equal(store.stats.modeReads, 2)
+
+    // Replacing the DB file on disk (new inode) must clear cached printMode when reopened.
+    const replacement = join(dir, 'replacement.db')
+    writeDb(replacement, PRINT)
+    renameSync(replacement, dbPath)
+    assert.equal(store.states().get('conv1')?.last_modified_time, stamp)
+    assert.equal(store.stats.reopens, 1)
+    assert.equal(store.printMode('conv1', stamp), true)
+    assert.equal(store.stats.modeReads, 3)
+    store.close()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

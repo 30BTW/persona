@@ -49,7 +49,7 @@ export type ColdStartBusyResult = boolean | string;
 
 export interface WaitForColdStartOptions {
   busy: (startedAt?: number) => ColdStartBusyResult;
-  signal: AbortSignal;
+  signal?: AbortSignal;
   log?: (line: string) => void;
   maxMs?: number;
   pollMs?: number;
@@ -268,15 +268,15 @@ export async function waitForColdStart({
   let waiting = false;
   let lastSource = "";
   let curBusy: ColdStartBusyResult = false;
-  while (!signal.aborted && performance.now() < deadline && (curBusy = busy())) {
+  while (!signal?.aborted && performance.now() < deadline && (curBusy = busy())) {
     lastSource = busySourceOf(curBusy) || lastSource;
     if (!waiting) {
       waiting = true;
       log(JSON.stringify({ event: "agy_cold_start_gate", outcome: "waiting", maxMs, ...(lastSource ? { source: lastSource } : {}) }));
     }
-    await delay(Math.min(pollMs, Math.max(0, deadline - performance.now())), undefined, { signal });
+    await delay(Math.min(pollMs, Math.max(0, deadline - performance.now())), undefined, signal ? { signal } : undefined);
   }
-  signal.throwIfAborted();
+  signal?.throwIfAborted?.();
   if (!waiting) return "idle";
   const finalBusy = performance.now() >= deadline ? busy() : false;
   const outcome: ColdStartOutcome = finalBusy ? "timeout" : "idle";
@@ -389,7 +389,7 @@ export function createColdStartGate({
       let capTimer: ReturnType<typeof setTimeout> | undefined;
       const detach = () => {
         clearTimeout(capTimer);
-        if (onAbort) signal.removeEventListener("abort", onAbort);
+        if (onAbort && signal) signal.removeEventListener("abort", onAbort);
         flight.waiters.delete(token);
         if (flight.waiters.size === 0 && !flight.controller.signal.aborted) {
           if (inFlight === flight) inFlight = null;
@@ -397,18 +397,20 @@ export function createColdStartGate({
         }
       };
       try {
-        if (signal.aborted) {
+        if (signal?.aborted) {
           detach();
           signal.throwIfAborted();
         }
         const races: Promise<ColdStartOutcome>[] = [flight.promise];
-        races.push(new Promise<ColdStartOutcome>((_, reject) => {
-          onAbort = () => {
-            detach();
-            reject(abortErrorOf(signal));
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-        }));
+        if (signal) {
+          races.push(new Promise<ColdStartOutcome>((_, reject) => {
+            onAbort = () => {
+              detach();
+              reject(abortErrorOf(signal));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          }));
+        }
         if (ownCapMs >= 0) {
           races.push(new Promise<ColdStartOutcome>((resolve) => {
             capTimer = setTimeout(() => resolve("timeout"), ownCapMs);
@@ -416,7 +418,7 @@ export function createColdStartGate({
           }));
         }
         const outcome = await Promise.race(races);
-        signal.throwIfAborted();
+        signal?.throwIfAborted?.();
         return outcome;
       } finally {
         detach();
@@ -426,7 +428,9 @@ export function createColdStartGate({
       generation++;
       sustainedUntil = 0;
       consecutiveTimeouts = 0;
+      const prev = inFlight;
       inFlight = null;
+      prev?.controller.abort();
     },
   };
 }

@@ -260,6 +260,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     probeStmt = undefined;
     modeStmt = undefined;
     identity = undefined;
+    modes.clear();
   }
 
   function connection(prefetched?: { id: string; exists: boolean }): DatabaseSync | undefined {
@@ -402,6 +403,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
   function invalidate(): void {
     snapshot = undefined;
     snapshotStamp = undefined;
+    modes.clear();
   }
 
   function close(): void {
