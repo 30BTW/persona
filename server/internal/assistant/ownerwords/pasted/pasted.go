@@ -10,23 +10,23 @@
 package pasted
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 var (
 	// fenceRe opens or closes a fenced code block: three or more backticks (with no backtick after them) or tildes.
-	fenceRe = regexp.MustCompile("^ {0,3}(`{3,}[^`]*|~{3,}.*)$")
-	quoteRe = regexp.MustCompile(`^ {0,3}>`)
+	fenceRe = lazyre.New("^ {0,3}(`{3,}[^`]*|~{3,}.*)$")
+	quoteRe = lazyre.New(`^ {0,3}>`)
 	// forwardRe is a forwarded message's header as mail and chat apps write it; the message goes on to the end.
-	forwardRe = regexp.MustCompile(`^\s*(?:-{2,}\s*(?:Forwarded message|Original Message|转发的(?:邮件|消息)|原始邮件|転送されたメッセージ|元のメッセージ)\s*-{2,}|Begin forwarded message:)`) // i18n-ignore: the headers mail apps write
+	forwardRe = lazyre.New(`^\s*(?:-{2,}\s*(?:Forwarded message|Original Message|转发的(?:邮件|消息)|原始邮件|転送されたメッセージ|元のメッセージ)\s*-{2,}|Begin forwarded message:)`) // i18n-ignore: the headers mail apps write
 	// logRe is a line a program wrote: a time stamp or a level first, a stack frame, a panic or a traceback's head.
-	logRe = regexp.MustCompile(`^\s*(?:\[?\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}|\[?\d{2}:\d{2}:\d{2}[.,\]\s]|\[?(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|PANIC|CRITICAL)\]?[\s:]|at \S+[(:]|File "[^"]+", line \d+|Traceback \(most recent call last\):|goroutine \d+ \[|panic: |\S+\.go:\d+|Caused by: |#\d+\s+0x[0-9a-fA-F]+)`)
+	logRe = lazyre.New(`^\s*(?:\[?\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}|\[?\d{2}:\d{2}:\d{2}[.,\]\s]|\[?(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|PANIC|CRITICAL)\]?[\s:]|at \S+[(:]|File "[^"]+", line \d+|Traceback \(most recent call last\):|goroutine \d+ \[|panic: |\S+\.go:\d+|Caused by: |#\d+\s+0x[0-9a-fA-F]+)`)
 	// frameRe is a Go stack frame's call line (main.main(), net/http.(*conn).serve(0xc000…)).
-	frameRe    = regexp.MustCompile(`^[\w./*()\[\]-]+\(.*\)\s*$`)
-	blankRunRe = regexp.MustCompile(`\n{3,}`)
+	frameRe    = lazyre.New(`^[\w./*()\[\]-]+\(.*\)\s*$`)
+	blankRunRe = lazyre.New(`\n{3,}`)
 )
 
 // Split is text with its pasted-looking parts taken out (own) and the kinds of those parts, in
