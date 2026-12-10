@@ -37,15 +37,46 @@ Complex capabilities sit behind settings or an advanced entry and open on reques
 - A new look is an opt-in style or theme color; the default style stays pixel-identical.
 - Temporary UI trials live in Web Labs and follow the 3-stage Labs lifecycle and preference placement rules in [Labs](../web/web.md#labs).
 
-### Reversible rollout for existing UI interaction changes
+### Settings Copy, Live Previews, and Habit-Changing Labs Guardrail
 
-This section is the single source of truth for deciding when a change to an existing UI interaction must ship behind a reversible switch (Labs or Settings) and when it must not add a toggle.
+Apply these rules across clients when adding or changing a switch or changing a familiar interaction.
 
-**Must ship behind a reversible switch (Labs or Settings):**
+- **Visual and layout switches.** A switch that changes appearance, layout, motion or notification presentation must
+  show a live, labeled Before/After miniature next to the control. Render both states in code from the same sample
+  content using existing design tokens and reflect the user's selection immediately. Use zero static preview assets.
+  Load preview code and copy with Settings and add 0 B to the first-screen bundle. Support light and dark themes.
+  Show the state change without animation when web `prefers-reduced-motion` or native Reduce Motion is on.
+- **Behavior and policy switches.** Describe the user-visible effect in plain language in the title and description.
+  Say what happens when the switch is on, what happens when it is off, and which conditions must be met. Keep internal
+  runtime names and protocol codes in supporting detail, and spell out any unfamiliar abbreviations where they appear.
+- **Dependent switches.** Group dependent controls beside their prerequisite and indent child rows within the group.
+  When a prerequisite is off or unavailable, make the dependent control visibly inactive and show the reason beside
+  it. Name where to find a prerequisite that lives elsewhere. Let the full reason wrap at narrow widths and large
+  text sizes, and expose it to assistive technology.
+
+Put settings copy, preview labels, and Labs instructions in the `en`, `zh-Hans` and `ja` localization resources.
+Follow the [copy and localization rules](../protocol/i18n.md#copy-style).
+
+In the PR, show the preview updating in light, dark and reduced-motion modes. Compare first-screen byte totals with
+the same build settings in each locale. Review the on/off copy and confirm the prerequisite reason stays fully
+visible on a narrow screen when the dependent switch is inactive.
+
+#### Reversible rollout for existing UI interaction changes
+
+A significant change to a familiar action, a core task workflow, or the default presentation of information
+**must first ship behind a Labs switch**.
+
 - Changes to core task workflows.
 - Changes to habitual send or keyboard/shortcut gestures.
 - Changes to primary navigation flows.
 - Replacing an existing page with a new interaction paradigm.
+- Changing which information a primary view shows by default or where people look for it.
+
+Start with the familiar behavior as the default and require explicit opt-in. Name the affected screens, devices or
+accounts, when the trial takes effect, and how to restore the previous behavior with one switch. Switching back
+preserves saved data and drafts. Define exit criteria in the tracking issue and use evidence from actual use to
+confirm stability before considering a default change or switch removal. Keep a lossless opt-out if the default changes.
+Follow the [three-stage Labs lifecycle](../web/web.md#labs).
 
 **Explicit exemptions (do not add toggles for these):**
 - **Bugfixes restoring prior commitments**: fixes that restore documented or tested behavior; the PR cites the original spec, test, or acceptance criterion.
@@ -59,7 +90,9 @@ This section is the single source of truth for deciding when a change to an exis
 - **Rule 4**: restrain accumulating options and engineering jargon in everyday-facing interfaces.
 - **Rule 5**: preserve recoverable drafts, immediate local feedback, and lossless send/delivery reconciliation.
 
-**How to check**: with the feature off, before / after screenshots of the primary screens are identical; the PR names where the option lives and that it is off by default, or cites the applicable exemption above.
+In the PR, name the switch, where people find it, and its initial off state. Compare the affected primary screens
+before and after with the trial off. Verify opt-in and then switch back with existing data and drafts in place.
+Cite the applicable exemption when the change qualifies for one.
 
 ## 3. User control
 

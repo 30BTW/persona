@@ -13,6 +13,9 @@ and the [architecture overview](architecture/overview.md). For detail, see the
 Every maintained doc under `docs/` (lessons excluded) must be listed here. The root `CLAUDE.md` carries only a pointer so its
 always-loaded text stays bounded.
 
+For new or changed settings and familiar interactions, see the
+[Settings copy, live previews, and Labs rules](design/PRINCIPLES.md#settings-copy-live-previews-and-habit-changing-labs-guardrail).
+
 | Area | Docs |
 | --- | --- |
 | Optional integrations | [Guacamole Remote Desktop](../integrations/guacamole-rdp/README.md) deployment and verification |
