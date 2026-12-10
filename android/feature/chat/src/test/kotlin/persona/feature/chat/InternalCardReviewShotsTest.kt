@@ -41,22 +41,22 @@ class InternalCardReviewShotsTest {
         "interaction_id=ix_sample kind=question machine=sample-machine session_id=sample-session tool=ask_user"
     private val decided = "Answered the card: the caller owns this task."
 
-    private fun transcript(live: Boolean) = buildList {
+    private fun transcript(live: Boolean, withOutcome: Boolean) = buildList {
         add(Item("ask", 1, ts = at(1), role = "user", kind = "text", text = "Is the login fix merged?"))
         add(Item("answer", 2, ts = at(2), role = "assistant", kind = "text", text = "Yes, it was merged this morning."))
         add(Item("review", 3, ts = at(3), role = "user", kind = "text", text = prompt))
         add(Item("use", 4, ts = at(4), role = "assistant", kind = "tool_use", toolUseId = "call", toolName = "interaction_answer"))
         if (!live) {
             add(Item("result", 5, ts = at(5), role = "user", kind = "tool_result", toolUseId = "call", text = "ok"))
-            add(Item("decided", 6, ts = at(6), role = "assistant", kind = "text", text = decided))
+            if (withOutcome) add(Item("decided", 6, ts = at(6), role = "assistant", kind = "text", text = decided))
             add(Item("next", 7, ts = at(7), role = "user", kind = "text", text = "Thanks"))
             add(Item("welcome", 8, ts = at(8), role = "assistant", kind = "text", text = "You're welcome."))
         }
     }
 
-    private fun show(style: AppStyle, live: Boolean = false, dark: MutableState<Boolean> = mutableStateOf(false)) {
+    private fun show(style: AppStyle, live: Boolean = false, dark: MutableState<Boolean> = mutableStateOf(false), withOutcome: Boolean = true) {
         val open = mutableStateOf(emptySet<String>())
-        val items = transcript(live)
+        val items = transcript(live, withOutcome)
         rule.mainClock.autoAdvance = false
         rule.setContent {
             PersonaTheme(darkTheme = dark.value, reduceMotion = true, style = style) {
@@ -107,8 +107,8 @@ class InternalCardReviewShotsTest {
             val line = rule.onNodeWithTag("background-round-bg-review")
             line.assertIsDisplayed().assert(SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Collapsed"))
-            rule.onNodeWithText("Reviewed background card (agent_question)").assertIsDisplayed()
-            // collapsed by default: no internal ids and none of the review's exchange on screen
+            rule.onNodeWithText(decided, substring = true).assertIsDisplayed()
+            // The collapsed line summarizes the outcome. The exchange and its identifiers stay inside the fold.
             rule.onNodeWithText("interaction_id", substring = true).assertDoesNotExist()
             rule.onNodeWithText(decided).assertDoesNotExist()
             rule.onNodeWithText("Is the login fix merged?").assertIsDisplayed()
@@ -139,7 +139,7 @@ class InternalCardReviewShotsTest {
 
     @Config(qualifiers = "zh-w400dp-h900dp-xhdpi")
     @Test fun chineseWording() {
-        show(AppStyle.Glass); settle()
+        show(AppStyle.Glass, withOutcome = false); settle()
         rule.onNodeWithText("已后台审核卡片（agent_question）").assertIsDisplayed() // i18n-ignore: asserted zh-Hans resource
         capture("card-review-glass-zh-light")
     }

@@ -1,6 +1,7 @@
 package persona.feature.chat
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -25,6 +26,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.UndeliveredMessage
 import persona.core.contracts.WorkState
 import persona.core.contracts.api.ChatRepository
+import persona.core.contracts.api.ChatSnapshot
 import persona.core.contracts.api.ChannelSources
 import persona.core.contracts.api.OutboxMessage
 import persona.core.contracts.api.DeliveryState
@@ -36,6 +38,7 @@ import persona.core.domain.lines.isBotmuxNothingToSend
 import persona.core.domain.sort.isBotmux
 import persona.core.domain.lines.isUserMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** The Assistant feature supplies its source mark and label for an externally opened conversation. */
@@ -69,7 +72,7 @@ internal fun ChatPageReaderContent(
     onFreeze: () -> Unit,
     newestVisibleItem: State<Item?>,
     readThrough: Item?,
-    snapshot: persona.core.contracts.api.ChatSnapshot,
+    snapshot: ChatSnapshot,
     deferCount: Boolean,
     placed: persona.core.domain.lines.PlacedMessages,
     pendingDay: java.time.LocalDate?,
@@ -183,32 +186,41 @@ internal fun ChatPageReaderContent(
     val selectionGeometry = if (hasBlockRows) rememberReplySelectionGeometry(chatList, selection?.selectionRowKey, keyOrder, onFreeze)
         else null
     val restoreLineKey = savedReplyBlock(chatList)?.let { transcriptLineKey(it) as? String }
-    PrepareVisibleReplies(virtualReplies, list, lines, restoreLineKey, snapshot.liveText, textUpdates,
-        snapshot.streamingItemIds, closeoutReplyId) { line, item ->
-        (decodedBotmux && isBotmuxNothingToSend(item)) || (turnFix != null && line == lines.firstOrNull())
+    val replyStreams = rememberProjectedReplyStreams(key, snapshot, projectedFrom)
+    val excludeFromTiling: (ChatLine, Item) -> Boolean = remember(decodedBotmux, turnFix, lines) {
+        { line, item -> (decodedBotmux && isBotmuxNothingToSend(item)) || (turnFix != null && line == lines.firstOrNull()) }
     }
-    val hasLongRows = remember(lines, textUpdates) {
-        lines.any { line -> line.replyItem()?.let { it.isLongReply(textUpdates[it.id]?.text) } == true }
-    }
-    val plainRows = !hasBlockRows && !hasLongRows && placed.before.isEmpty()
+    PrepareVisibleReplies(virtualReplies, list, lines, restoreLineKey, replyStreams.text, textUpdates,
+        replyStreams.ids, closeoutReplyId, chatList, excludeFromTiling)
+    val plainRows = !hasBlockRows && placed.before.isEmpty()
     val transcriptRows = if (plainRows) emptyList() else remember(lines, placed.before, virtualReplies, selection, picking) {
         derivedStateOf {
             buildList {
                 for (line in lines) {
-                    val tiles = virtualReplies.tiles(line, selection, picking)
-                    if (tiles == null) add(TranscriptListRow.Line(line))
-                    else tiles.forEachIndexed { index, tile ->
-                        add(TranscriptListRow.Reply(line, tile, topOfLine = index == tiles.lastIndex))
+                    val plan = virtualReplies.plan(line)
+                    if (plan == null) add(TranscriptListRow.Line(line))
+                    else {
+                        val tiles = plan.displayTiles(line.contentKey, selection, picking)
+                        tiles.forEachIndexed { index, tile ->
+                            add(TranscriptListRow.Reply(line, plan, tile, topOfLine = index == tiles.lastIndex))
+                        }
                     }
                     placed.before[line.id].orEmpty().asReversed().forEach { add(TranscriptListRow.Outbox(it)) }
                 }
             }
         }
     }.value
-    val oldestKey = keyOrder.lastOrNull().takeIf { earlierEngines == null && !snapshot.hasOlder && !snapshot.loadingOlder }
+    val oldestKey = when {
+        snapshot.loadingOlder -> "loading-older"
+        snapshot.hasOlder -> "older"
+        earlierEngines?.next != null -> "history-more"
+        earlierEngines?.missing == true -> "history-missing"
+        else -> earlierEngines?.lines?.lastOrNull()?.key ?: keyOrder.lastOrNull()
+    }
     val rowSpacing = Tokens.Space.Standard.s
-    val rowGap: (String, Boolean) -> Modifier = remember(hasBlockRows, oldestKey, rowSpacing) {
-        { rowKey, top -> if (hasBlockRows && top && rowKey != oldestKey) Modifier.padding(top = rowSpacing) else Modifier }
+    // Keep identical spacing above a logical row whether its paragraphs occupy one item or many.
+    val rowGap: (String, Boolean) -> Modifier = remember(oldestKey, rowSpacing) {
+        { rowKey, top -> if (top && rowKey != oldestKey) Modifier.padding(top = rowSpacing) else Modifier }
     }
     Column(Modifier.fillMaxSize()) {
         if (search.selected != null) ReturnChip { search.returnToOrigin(chatList) }
@@ -307,7 +319,7 @@ internal fun ChatPageReaderContent(
             ChatList(state = chatList, modifier = Modifier.fillMaxSize().testTag("chat-message-list")
                 .then(if (selectionGeometry == null) Modifier else Modifier.onGloballyPositioned { selectionGeometry.listCoordinates = it })
                 .endSelectionOnTapOutside(messageMenu),
-                verticalArrangement = if (hasBlockRows) Arrangement.Bottom else Arrangement.spacedBy(rowSpacing),
+                verticalArrangement = Arrangement.Bottom,
                 contentPadding = PaddingValues(
                 start = horizontalPadding, end = horizontalPadding,
                 top = padding.calculateTopPadding() + Tokens.Space.m.dense,
@@ -385,15 +397,19 @@ internal fun ChatPageReaderContent(
                         }
                     }
                 }
-                val transcriptLine: @Composable (ChatLine) -> Unit = { line ->
+                val rowChrome: @Composable (@Composable () -> Unit) -> Unit = { content ->
+                    CompositionLocalProvider(LocalAssistantTaskHost provides taskHost,
+                        LocalTurnErrorFixAction provides fixModel, LocalTurnErrorModelActions provides turnModelActions,
+                        LocalOpenRecap provides openRecap, LocalCardReplyPlaces provides cardPlaces, LocalCardReplyJump provides cardJump,
+                        content = content)
+                }
+                val transcriptLine: @Composable (ChatLine, Boolean) -> Unit = { line, holdWholeReply ->
                     val transcriptClientMsgId = (line as? ChatLine.Row)
                         ?.takeIf { it.row.type == "user" }
                         ?.row?.item?.item?.clientMsgId
                     Box(Modifier.fillMaxWidth().sendFlightItem(sendFlight, transcriptClientMsgId, allowFallbackRise = false)) {
                     ChatSearchHighlight(search, line.contentKey) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalAssistantTaskHost provides taskHost,
-                            LocalTurnErrorFixAction provides fixModel, LocalTurnErrorModelActions provides turnModelActions,
-                            LocalOpenRecap provides openRecap, LocalCardReplyPlaces provides cardPlaces, LocalCardReplyJump provides cardJump) {
+                        rowChrome {
                             val pictures = contentUserImages[line.id].orEmpty()
                             val isOpening = opening != null && when (line) {
                                 is ChatLine.Row -> line.row.item?.id == opening.id || pictures.any { it.id == opening.id }
@@ -409,7 +425,7 @@ internal fun ChatPageReaderContent(
                                 turnLauncher = turnLauncher,
                                 onLastLine = { extent -> chatList.reportLastLine(line.contentKey, extent) }, onFullText = onFullText,
                                 style = renderStyle, agentSession = session, textUpdates = textUpdates,
-                                liveText = snapshot.liveText, streamingItemIds = snapshot.streamingItemIds,
+                                liveText = replyStreams.text, streamingItemIds = replyStreams.ids,
                                 userImages = pictures, openingSource = if (isOpening) openingSource else null,
                                 imagesInUserBubble = line.id in contentHiddenImages,
                                 workRunning = (line as? ChatLine.Step)?.let { contentWorkGroups[it.groupId]?.live } == true,
@@ -421,37 +437,47 @@ internal fun ChatPageReaderContent(
                                 plan = (line as? ChatLine.Step)?.let { contentPlans[it.groupId] },
                                 showSourceLabel = line.id in contentSourceLabels, waiting = waitingOnYou,
                                 closeoutReply = closeoutReplyId, hideTaskPrompts = foldsBackground, onTerminal = onTerminal,
-                                supervisionActivity = supervisionActivities[line.id])
+                                supervisionActivity = supervisionActivities[line.id], holdWholeReply = holdWholeReply)
                         }
                     }
                     }
                 }
+                val wholeRow: @Composable LazyItemScope.(ChatLine) -> Unit = { line ->
+                    val item = line.replyItem()
+                    val update = item?.let { textUpdates[it.id] }
+                    val streaming = item != null && (update?.streaming == true || item.id in replyStreams.ids ||
+                        item.id in replyStreams.text)
+                    val coldLongReply = item != null && !streaming && item.isLongReply(update?.text) &&
+                        !excludeFromTiling(line, item) && !virtualReplies.hasDrawnWholeReply(line.contentKey, item.id)
+                    val placement = if (item == null) {
+                        Modifier.animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)
+                    } else Modifier
+                    Box(Modifier.fillMaxWidth().then(rowGap(line.contentKey, true)).then(placement)) {
+                        if (coldLongReply) {
+                            ChatSearchHighlight(search, line.contentKey) {
+                                ReplyLoadingPreview(update?.text ?: item.text.orEmpty())
+                            }
+                        } else {
+                            var wasStreaming by remember(item?.id) { mutableStateOf(streaming) }
+                            if (streaming && !wasStreaming) SideEffect { wasStreaming = true }
+                            val hold = (streaming || wasStreaming) && isReplyReadingAnchor(chatList, line.contentKey)
+                            transcriptLine(line, hold)
+                            if (item != null) SideEffect { virtualReplies.noteWholeReplyDrawn(line.contentKey, item.id) }
+                        }
+                    }
+                }
                 if (plainRows) {
                     items(lines, key = ChatLine::contentKey, contentType = ChatLine::contentType) { line ->
-                        Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
-                            transcriptLine(line)
-                        }
+                        wholeRow(line)
                     }
                 } else items(transcriptRows, key = TranscriptListRow::key, contentType = TranscriptListRow::contentType) { row ->
                         when (row) {
-                            is TranscriptListRow.Line -> {
-                                val item = row.line.replyItem()
-                                val pending = item != null && item.isLongReply(textUpdates[item.id]?.text) &&
-                                    !(decodedBotmux && isBotmuxNothingToSend(item)) && !(turnFix != null && row.line == lines.firstOrNull())
-                                Box(Modifier.fillMaxWidth().then(rowGap(row.key, row.topOfLine))
-                                    .animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
-                                    if (pending) {
-                                        ChatSearchHighlight(search, row.line.contentKey) {
-                                            ReplyLoadingPreview(textUpdates[item?.id]?.text ?: item?.text.orEmpty())
-                                        }
-                                    } else transcriptLine(row.line)
-                                }
-                            }
+                            is TranscriptListRow.Line -> wholeRow(row.line)
                             is TranscriptListRow.Reply -> {
-                                val itemId = row.line.replyItem()?.id
-                                if (itemId != null) Box(Modifier.fillMaxWidth().then(rowGap(row.key, row.topOfLine))) {
+                                Box(Modifier.fillMaxWidth().then(rowGap(row.key, row.topOfLine))) {
                                     ChatSearchHighlight(search, row.line.contentKey) {
-                                        VirtualReplyTile(row.line.contentKey, itemId, row.tile, virtualReplies, selectionGeometry)
+                                        val hold = isReplyReadingAnchor(chatList, row.key)
+                                        rowChrome { VirtualReplyTile(row.plan, row.tile, virtualReplies, selectionGeometry, hold) }
                                     }
                                 }
                             }
@@ -461,7 +487,8 @@ internal fun ChatPageReaderContent(
                             }
                         }
                 }
-                if (earlierEngines != null) earlierEngineHistory(earlierEngines, scope, loader, renderStyle, onReadEarlierText)
+                if (earlierEngines != null) earlierEngineHistory(earlierEngines, scope, loader, renderStyle,
+                    rowModifier = { rowGap(it, true) }, onReadEarlierText)
                 if (snapshot.loadingOlder) item(key = "loading-older", contentType = "loading") { JLoading() }
                 if (snapshot.hasOlder && !snapshot.loadingOlder) item(key = "older", contentType = "older") {
                     JTextButton(stringResource(R.string.chat_screen_load_older), {
@@ -500,12 +527,12 @@ private sealed interface TranscriptListRow {
     val key: String
     val contentType: String
 
-    data class Line(val line: ChatLine, val topOfLine: Boolean = true) : TranscriptListRow {
+    data class Line(val line: ChatLine) : TranscriptListRow {
         override val key: String get() = line.contentKey
         override val contentType: String get() = line.contentType()
     }
 
-    data class Reply(val line: ChatLine, val tile: ReplyTile, val topOfLine: Boolean) : TranscriptListRow {
+    data class Reply(val line: ChatLine, val plan: ReplyTilePlan, val tile: ReplyTile, val topOfLine: Boolean) : TranscriptListRow {
         override val key: String get() = tile.key
         override val contentType: String get() = tile.contentType
     }
@@ -514,6 +541,34 @@ private sealed interface TranscriptListRow {
         override val key: String get() = "outbox-${message.clientMessageId}"
         override val contentType: String get() = "outbox"
     }
+}
+
+private data class ReplyStreams(val text: Map<String, StateFlow<String>>, val ids: Set<String>)
+
+@Composable
+private fun isReplyReadingAnchor(chatList: ChatListState, rowKey: String): Boolean = remember(chatList, rowKey) {
+    derivedStateOf { !chatList.followsEnd && chatList.list.firstVisibleKey() == rowKey }
+}.value
+
+/** The async timeline can still be showing the draft when the newest snapshot clears its holder. */
+@Composable
+private fun rememberProjectedReplyStreams(key: SessionKey, snapshot: ChatSnapshot, projectedFrom: List<Item>?): ReplyStreams {
+    val latest = remember(snapshot.liveText, snapshot.streamingItemIds) { ReplyStreams(snapshot.liveText, snapshot.streamingItemIds) }
+    var previous by remember(key) { mutableStateOf(latest) }
+    val visible = if (projectedFrom === snapshot.items || projectedFrom == null) latest
+    else remember(previous, latest, projectedFrom, snapshot.items) {
+        // An equal structural row is ready even when the snapshot list has a new instance.
+        val cleared = (previous.text.keys + previous.ids) - (latest.text.keys + latest.ids)
+        val stale = cleared.filterTo(hashSetOf()) { id ->
+            val projected = projectedFrom.lastOrNull { it.id == id }
+            projected != null && projected != snapshot.items.lastOrNull { it.id == id }
+        }
+        val text = previous.text.filterKeys { it in stale } + latest.text
+        val ids = previous.ids.filterTo(hashSetOf()) { it in stale } + latest.ids
+        ReplyStreams(text, ids)
+    }
+    SideEffect { previous = visible }
+    return visible
 }
 
 /** The same plan-return and latest-message navigation slot, with the page's plan and timeline state holders. */

@@ -201,6 +201,7 @@ internal fun rememberPreparedChatMarkdown(
     id: String,
     streaming: Boolean?,
     gallery: ReplyGallery? = LocalReplyGallery.current,
+    requireCurrentMode: Boolean = false,
 ): ChatMarkdownRenderState? {
     val cache = LocalChatMarkdownCache.current ?: remember { ChatMarkdownCache() }
     val actions = LocalChatRowActions.current
@@ -224,7 +225,7 @@ internal fun rememberPreparedChatMarkdown(
         streaming == true -> linksStream.update(text, linkable = linkable).linkedMarkdown
         else -> remember(text, linkable) { PathLinks.markdown(text, linkable) }
     }
-    return rememberChatMarkdownRenderState(cache, id, source, streaming)
+    return rememberChatMarkdownRenderState(cache, id, source, streaming, requireCurrentMode)
 }
 
 /** The same block renderer serves the viewport and the full-message reader and share card. */
@@ -477,13 +478,18 @@ internal fun ChatPicture(session: SessionKey, item: Item, loader: ImageLoader, a
 @Composable
 private fun WithLiveText(item: Item, update: ChatTextUpdate?, live: StateFlow<String>?, streaming: Boolean,
     content: @Composable (ChatTextUpdate?) -> Unit) {
-    if (update != null || live == null && !streaming) content(update)
-    else if (live == null) content(ChatTextUpdate(item.text.orEmpty(), streaming = true))
-    else {
-        val text by live.collectAsStateWithLifecycle()
-        content(ChatTextUpdate(text, streaming = true))
+    val shown = when {
+        update != null || live == null && !streaming -> update
+        live == null -> ChatTextUpdate(item.text.orEmpty(), streaming = true)
+        else -> {
+            val text by live.collectAsStateWithLifecycle()
+            ChatTextUpdate(text, streaming = true)
+        }
     }
+    content(shown)
 }
+
+private data class WholeReplyInput(val item: Item, val update: ChatTextUpdate?, val hideCloseout: Boolean)
 
 @Composable
 internal fun ChatLineContent(
@@ -517,6 +523,7 @@ internal fun ChatLineContent(
     /** A work group's attached views are already shown above its expanded steps. */
     showToolViews: Boolean = true,
     supervisionActivity: persona.core.domain.tasks.SupervisionActivity? = null,
+    holdWholeReply: Boolean = false,
 ) {
     val res = LocalResources.current
     if (turnFix != null) {
@@ -561,11 +568,19 @@ internal fun ChatLineContent(
             }
             "reply" -> line.row.item?.item?.takeUnless { botmuxSentinelHidden(it, agentSession) }?.let { item ->
                 WithLiveText(item, textUpdates[item.id], liveText[item.id], item.id in streamingItemIds) { update ->
-                    val hideCloseout = closeoutReply == line.row.id && update?.streaming != true
+                    val current = WholeReplyInput(item, update, closeoutReply == line.row.id && update?.streaming != true)
+                    var previous by remember(item.id) { mutableStateOf(current) }
+                    // Reverse layout anchors the bottom of a whole item. Until its blocks are ready, changing its
+                    // height underneath a reader would move the words they are reading.
+                    val (shownItem, shownUpdate, hideCloseout) = if (holdWholeReply) previous else current
+                    if (!holdWholeReply) SideEffect { previous = current }
                     // only the block goes; a reply that said nothing else is not drawn at all
-                    if (!hideCloseout || !onlyCloseout(update?.text ?: item.text, cut = item.fullSize != null)) {
-                        MessageContent(item, false, update, boxed = true, hideCloseout = hideCloseout) { target ->
-                            ReplyActionFooter(item, target, streaming = update?.streaming == true, usage = LocalReplyUsage.current[item.id])
+                    if (!hideCloseout || !onlyCloseout(shownUpdate?.text ?: shownItem.text, cut = shownItem.fullSize != null)) {
+                        CompositionLocalProvider(LocalHoldWholeReply provides holdWholeReply) {
+                            MessageContent(shownItem, false, shownUpdate, boxed = true, hideCloseout = hideCloseout) { target ->
+                                ReplyActionFooter(shownItem, target, streaming = shownUpdate?.streaming == true,
+                                    usage = LocalReplyUsage.current[shownItem.id])
+                            }
                         }
                     }
                 }

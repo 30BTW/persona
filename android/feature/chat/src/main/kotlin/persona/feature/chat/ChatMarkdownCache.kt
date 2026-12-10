@@ -72,8 +72,8 @@ internal class ChatMarkdownCache(
         require(maxCachedBytes > 0)
     }
 
-    @Synchronized fun cachedRenderState(id: String, text: String) =
-        entries[id]?.takeIf { it.text == text }?.step?.render
+    @Synchronized fun cachedRenderState(id: String, text: String, streaming: Boolean? = null) =
+        entries[id]?.takeIf { it.text == text && (streaming == null || it.streaming == streaming) }?.step?.render
 
     @Synchronized fun cachedBytes(): Long = bytes
 

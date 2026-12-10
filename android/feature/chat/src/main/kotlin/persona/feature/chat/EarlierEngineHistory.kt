@@ -1,5 +1,7 @@
 package persona.feature.chat
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +13,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import coil3.ImageLoader
 import kotlinx.coroutines.CancellationException
@@ -266,11 +269,13 @@ internal fun LazyListScope.earlierEngineHistory(
     scope: CoroutineScope,
     loader: ImageLoader,
     style: ChatRenderStyle,
+    rowModifier: (String) -> Modifier,
     onReadFullText: (SessionKey, Item) -> Unit,
 ) {
     val workGroups = history.lines.mapNotNull { (window, line) -> (line as? ChatLine.Work)?.let { window to it.id } }.toSet()
-    for ((window, line) in history.lines) {
-        item(key = EarlierEngineLine(window, line).key, contentType = line.contentType()) {
+    for (entry in history.lines) {
+        val (window, line) = entry
+        item(key = entry.key, contentType = line.contentType()) {
             CompositionLocalProvider(LocalChatRowActions provides null, LocalChatChildren provides null,
                 LocalChatSubagents provides null, LocalChatWorkflows provides null, LocalReplyUsage provides emptyMap()) {
                 fun expand(item: Item) { scope.launch { history.store.expand(window, item) } }
@@ -278,26 +283,32 @@ internal fun LazyListScope.earlierEngineHistory(
                 val folding = history.store.folding.filter { it.window == window }.mapTo(hashSetOf()) { it.item }
                 val failed = stringResource(R.string.chat_screen_fold_failed)
                 val errors = history.store.failedFolds.filter { it.window == window }.associate { it.item to failed }
-                ChatLineContent(line, window.session, loader, null,
-                    onToggle = { id ->
-                        if (history.store.toggle(window, id)) work?.steps?.filterIsInstance<WorkItem.Folded>()
-                            ?.forEach { expand(it.item.item) }
-                    },
-                    onFold = ::expand, folding = folding, foldErrors = errors, style = style,
-                    onFullText = { item -> onReadFullText(window.session, item) },
-                    showToolViews = line !is ChatLine.Step || (window to line.groupId) !in workGroups)
+                Box(rowModifier(entry.key)) {
+                    ChatLineContent(line, window.session, loader, null,
+                        onToggle = { id ->
+                            if (history.store.toggle(window, id)) work?.steps?.filterIsInstance<WorkItem.Folded>()
+                                ?.forEach { expand(it.item.item) }
+                        },
+                        onFold = ::expand, folding = folding, foldErrors = errors, style = style,
+                        onFullText = { item -> onReadFullText(window.session, item) },
+                        showToolViews = line !is ChatLine.Step || (window to line.groupId) !in workGroups)
+                }
             }
         }
     }
-    if (history.missing) item(key = "history-missing") { JNotice(stringResource(R.string.chat_engine_history_missing)) }
+    if (history.missing) item(key = "history-missing") {
+        Box(rowModifier("history-missing")) { JNotice(stringResource(R.string.chat_engine_history_missing)) }
+    }
     if (history.next != null) item(key = "history-more") {
-        when {
-            history.loading -> JLoading()
-            history.failed -> {
-                JNotice(stringResource(R.string.chat_engine_history_failed))
-                JTextButton(stringResource(R.string.chat_engine_history_retry), onClick = history.load)
+        Column(rowModifier("history-more")) {
+            when {
+                history.loading -> JLoading()
+                history.failed -> {
+                    JNotice(stringResource(R.string.chat_engine_history_failed))
+                    JTextButton(stringResource(R.string.chat_engine_history_retry), onClick = history.load)
+                }
+                else -> JTextButton(stringResource(R.string.chat_screen_load_older), onClick = history.load)
             }
-            else -> JTextButton(stringResource(R.string.chat_screen_load_older), onClick = history.load)
         }
     }
 }

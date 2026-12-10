@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.height
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
@@ -453,8 +455,12 @@ class TaskSheetAndTrayUiTest {
             }
         }
         rule.waitForIdle()
-        assertTrue(rule.onAllNodesWithText("查了 0 处", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        rule.onNodeWithText("查了 2 处").assertIsDisplayed()
-        rule.onNodeWithText("回复 1").assertIsDisplayed()
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val zeroTools = resources.getString(R.string.chat_work_tools, 0)
+        assertTrue(rule.onAllNodesWithText(zeroTools, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        val twoToolsLabel = resources.getString(R.string.chat_work_tools, 2)
+        val unfinished = resources.getQuantityString(R.plurals.chat_work_unresolved, 2, twoToolsLabel, 2)
+        rule.onNodeWithText(unfinished).assertIsDisplayed()
+        rule.onNodeWithText(resources.getString(R.string.chat_work_replies, 1)).assertIsDisplayed()
     }
 }

@@ -1,7 +1,9 @@
 package persona.feature.chat
 
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -37,6 +40,7 @@ import persona.core.contracts.api.SessionsRepository
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.LocalHubFeatures
 import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.R as DesignR
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "zh-w400dp-h800dp")
@@ -44,6 +48,14 @@ class ChatGhostQueueRefreshTest {
     @get:Rule val rule = createComposeRule()
 
     private val key = SessionKey("hub", "persistent-chat")
+
+    private fun expandSingleItemQueue() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val count = resources.getString(R.string.chat_queue_count, 1)
+        val collapsed = resources.getString(DesignR.string.designsystem_collapsed)
+        rule.onNode(hasContentDescription(count, substring = true) and hasContentDescription(collapsed, substring = true))
+            .performClick()
+    }
 
     private fun fakeChatRepo() = object : ChatRepository {
         override fun observe(session: SessionKey) = MutableStateFlow(ChatSnapshot(items = emptyList(), loading = false))
@@ -178,6 +190,7 @@ class ChatGhostQueueRefreshTest {
 
         rule.waitUntil(10_000) { reads == 1 }
         rule.waitForIdle()
+        expandSingleItemQueue()
         rule.onNodeWithText("补充一条").assertExists()
         rule.onNodeWithText("立即发送").assertExists()
 
@@ -249,6 +262,7 @@ class ChatGhostQueueRefreshTest {
 
         rule.waitUntil(10_000) { reads == 1 }
         rule.waitForIdle()
+        expandSingleItemQueue()
         rule.onNodeWithText("run tests").assertExists()
 
         // Send Now refreshes completeRow and clears the strip even when sessions.refresh() returns summary rows.

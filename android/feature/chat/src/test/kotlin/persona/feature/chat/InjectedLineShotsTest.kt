@@ -200,7 +200,7 @@ A progress check restored from history."""),
         rule.onNodeWithTag("source-label-relay-1").assertIsDisplayed()
         rule.onNodeWithTag("source-label-relay-2").assertDoesNotExist()
         rule.onNodeWithTag("source-ordinary").assertDoesNotExist()
-        rule.onNodeWithText("Persisted review").assertIsDisplayed()
+        rule.onNodeWithText("@Persisted review").assertIsDisplayed()
         rule.onNodeWithText("A progress check restored from history.").assertIsDisplayed()
         rule.onNodeWithText("message-source", substring = true).assertDoesNotExist()
         rule.onNodeWithText(patrolLabel).assertIsDisplayed()

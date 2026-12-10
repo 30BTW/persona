@@ -406,10 +406,11 @@ fun ChatListEffects(
         if (state.latestRequest == 0) return@LaunchedEffect
         follow()
     }
-    LaunchedEffect(state, rowIds, foreground, state.followsEnd, state.restored, state.latestRequest) {
+    SideEffect(state, rowIds, foreground, state.followsEnd, state.restored, state.latestRequest) {
         if (foreground && state.restored && state.followsEnd && !state.list.isScrollInProgress && rowIds.isNotEmpty()) {
-            state.programmaticScroll = true
-            try { state.list.scrollToItem(0) } finally { state.programmaticScroll = false }
+            // Apply the position with the new rows. LazyColumn would otherwise carry the old first key into
+            // the next measure, which can place it above the newest row for a frame.
+            state.list.requestScrollToItem(0)
         }
     }
     LaunchedEffect(state, hasOlder, loadingOlder, rowIds, foreground) {

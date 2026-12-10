@@ -1,6 +1,7 @@
 package persona.feature.chat
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,8 @@ internal class ChatMarkdownRenderState(
 )
 
 private data class MarkdownInput(val source: String, val streaming: Boolean?)
+private data class RenderedMarkdown(val input: MarkdownInput, val state: ChatMarkdownRenderState)
+internal val LocalHoldWholeReply = compositionLocalOf { false }
 
 /**
  * Retain the last rendered blocks while compiling a delta. Conflate updates while a parse runs and sample the newest
@@ -29,23 +32,28 @@ internal fun rememberChatMarkdownRenderState(
     id: String,
     source: String,
     streaming: Boolean?,
+    requireCurrentMode: Boolean = false,
 ): ChatMarkdownRenderState? {
     val input = MarkdownInput(source, streaming)
     val latest = rememberUpdatedState(input)
+    val held = rememberUpdatedState(LocalHoldWholeReply.current)
     val render = remember(cache, id) {
-        mutableStateOf(cache.cachedRenderState(id, source) ?: cache.firstRenderStateNow(id, source, streaming))
+        val cached = cache.cachedRenderState(id, source, streaming.takeIf { requireCurrentMode })
+        val first = cached ?: cache.firstRenderStateNow(id, source, streaming)
+        mutableStateOf(first?.let { RenderedMarkdown(input, it) })
     }
     LaunchedEffect(cache, id) {
         var parsed: MarkdownInput? = null
-        snapshotFlow { latest.value }.conflate().collect { emitted ->
-            if (emitted == parsed) return@collect
+        snapshotFlow { latest.value to held.value }.conflate().collect { (emitted, holding) ->
+            if (holding || emitted == parsed) return@collect
             if (emitted.streaming == true) withFrameNanos { }
             val next = latest.value
-            if (next == parsed) return@collect
+            if (held.value || next == parsed) return@collect
             val result = cache.parseRenderState(id, next.source, next.streaming)
-            if (latest.value.streaming == next.streaming) render.value = result
+            if (held.value) return@collect
+            if (latest.value.streaming == next.streaming) render.value = RenderedMarkdown(next, result)
             parsed = next
         }
     }
-    return render.value
+    return render.value?.takeIf { !requireCurrentMode || it.input.streaming == streaming }?.state
 }

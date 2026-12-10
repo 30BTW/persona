@@ -143,6 +143,7 @@ class ChatBottomOverscrollTest {
         styleState: () -> AppStyle,
         items: List<Item> = history(),
         composer: ChatComposerState = ChatComposerState(),
+        showTopBar: Boolean = key != assistantKey,
     ) {
         val transcript = MutableStateFlow(ChatSnapshot(loading = false, items = items))
         val sessions = object : SessionsRepository {
@@ -182,7 +183,7 @@ class ChatBottomOverscrollTest {
                             chrome = ChatChromeBindings(renamer = renamer),
                             renderStyle = renderStyle,
                             composerState = composer,
-                            showTopBar = key != assistantKey,
+                            showTopBar = showTopBar,
                         )
                     }
                 }
@@ -250,7 +251,8 @@ class ChatBottomOverscrollTest {
 
     @Test fun jumpToLatestFloatsAboveComposerWithoutShrinkingTranscriptAcrossStyles() {
         var style by mutableStateOf(AppStyle.Glass)
-        mountChat(agentKey, { style })
+        // A swipe can expand the Agent header. Use an embedded reader to measure just the footer.
+        mountChat(agentKey, { style }, showTopBar = false)
         val minTouchPx = with(rule.density) { Tokens.MinTouch.android.toPx() }
 
         for (each in AppStyle.entries) {
@@ -306,7 +308,7 @@ class ChatBottomOverscrollTest {
 
     @Test fun planPillAndJumpToLatestShareTheFooterWithoutCollidingAcrossStyles() {
         var style by mutableStateOf(AppStyle.Glass)
-        mountChat(agentKey, { style }, items = plannedHistory())
+        mountChat(agentKey, { style }, items = plannedHistory(), showTopBar = false)
 
         for (each in AppStyle.entries) {
             style = each

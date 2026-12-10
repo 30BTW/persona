@@ -42,6 +42,9 @@ internal fun ChatLine.replyItem(): Item? =
 internal fun Item.isLongReply(overrideText: String?): Boolean =
     (overrideText ?: text.orEmpty()).length >= VIRTUAL_REPLY_CHARS || (fullSize ?: 0) >= VIRTUAL_REPLY_CHARS
 
+internal fun LazyListState.firstVisibleKey(): Any? =
+    layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.key
+
 @Composable
 internal fun savedReplyBlock(chatList: ChatListState): String? {
     val saved by remember(chatList) {
@@ -57,13 +60,27 @@ internal data class ReplyTile(val key: String, val contentType: String, val sect
     val part: Int = 0, val block: Int = 0, val first: Boolean = true, val last: Boolean = true,
     val cardGap: Boolean = false, val viewIndex: Int? = null)
 
+/** Rows from a previous layout keep their body until the lazy item provider adopts the new plan. */
+@Stable
+internal class ReplyTilePlan(val itemId: String, val tiles: List<ReplyTile>, initial: ReplyBody) {
+    var body by mutableStateOf<ReplyBody?>(initial)
+
+    /** Newest first, matching ChatList's reverse layout. The tail keeps the original message key. */
+    fun displayTiles(lineKey: String, selection: MessageTarget?, picking: Boolean): List<ReplyTile> {
+        val selected = selection?.takeIf { it.id == itemId }
+        if (selected != null || picking) {
+            return listOf(ReplyTile(selected?.selectionRowKey ?: lineKey, "reply-whole", ReplySection.Whole))
+        }
+        return tiles.asReversed()
+    }
+}
+
 /** Keep layout keys for the loaded window and keep compiled content only while the reply is near the viewport.
  * The byte-bounded Markdown cache owns reusable compiled content after the viewport moves on. */
 @Stable
 internal class VirtualChatReplies {
-    private data class Plan(val itemId: String, val tiles: List<ReplyTile>)
-    private val plans = mutableStateMapOf<String, Plan>()
-    private val active = mutableStateMapOf<String, MutableState<ReplyBody>>()
+    private val plans = mutableStateMapOf<String, ReplyTilePlan>()
+    private val drawnWholeReplies = hashMapOf<String, String>()
     private val expanded = mutableStateMapOf<String, String>()
     private val navigationRequests = mutableStateMapOf<String, Int>()
     val disclosures = mutableStateMapOf<String, Long>()
@@ -92,22 +109,27 @@ internal class VirtualChatReplies {
     fun hasPlan(lineKey: String, item: Item): Boolean = plans[lineKey]?.itemId == item.id
     fun fullText(item: Item): String? = expanded[item.id]
     fun showFullText(item: Item, text: String) { expanded[item.id] = text }
-    fun body(lineKey: String): ReplyBody? = active[lineKey]?.value
+    fun body(lineKey: String): ReplyBody? = plans[lineKey]?.body
+    fun hasDrawnWholeReply(lineKey: String, itemId: String): Boolean = drawnWholeReplies[lineKey] == itemId
+    fun noteWholeReplyDrawn(lineKey: String, itemId: String) { drawnWholeReplies[lineKey] = itemId }
 
     fun publish(lineKey: String, body: ReplyBody) {
-        plans[lineKey] = Plan(body.item.id, body.tiles)
-        val entry = active[lineKey]
-        if (entry == null) active[lineKey] = mutableStateOf(body) else entry.value = body
+        val plan = plans[lineKey]
+        if (plan?.itemId == body.item.id && plan.tiles == body.tiles) plan.body = body
+        else plans[lineKey] = ReplyTilePlan(body.item.id, body.tiles, body)
     }
 
-    fun release(lineKey: String, itemId: String) {
-        if (body(lineKey)?.item?.id == itemId) active.remove(lineKey)
-        expanded.remove(itemId)
+    fun release(lineKey: String) {
+        val plan = plans[lineKey] ?: return
+        plan.body = null
+        expanded.remove(plan.itemId)
     }
     fun prune(lines: List<ChatLine>, excludedKeys: Set<String>) {
+        if (plans.isEmpty() && drawnWholeReplies.isEmpty()) return
         val keys = lines.mapTo(hashSetOf(), ChatLine::contentKey)
         keys.removeAll(excludedKeys)
         plans.keys.retainAll(keys)
+        drawnWholeReplies.keys.retainAll(keys)
         disclosures.keys.retainAll { storageKey ->
             transcriptLineKey(storageKey.substringBeforeLast('/')) in keys
         }
@@ -126,31 +148,28 @@ internal class VirtualChatReplies {
         }
     }
 
-    /** Newest first, matching ChatList's reverse layout. The tail keeps the original message key. */
-    fun tiles(line: ChatLine, selection: MessageTarget?, picking: Boolean): List<ReplyTile>? {
+    fun plan(line: ChatLine): ReplyTilePlan? {
         val item = line.replyItem() ?: return null
-        val plan = plans[line.contentKey]?.takeIf { it.itemId == item.id } ?: return null
-        val selected = selection?.takeIf { it.id == item.id }
-        if (selected != null || picking) {
-            return listOf(ReplyTile(selected?.selectionRowKey ?: line.contentKey, "reply-whole", ReplySection.Whole))
-        }
-        return plan.tiles.asReversed()
+        return plans[line.contentKey]?.takeIf { it.itemId == item.id }
     }
+
+    fun tiles(line: ChatLine, selection: MessageTarget?, picking: Boolean): List<ReplyTile>? =
+        plan(line)?.displayTiles(line.contentKey, selection, picking)
 }
 
 @Composable
 internal fun PrepareVisibleReplies(
     layout: VirtualChatReplies, list: LazyListState, lines: List<ChatLine>, restoreLineKey: String?,
     liveText: Map<String, StateFlow<String>>, updates: Map<String, ChatTextUpdate>, streamingIds: Set<String>,
-    closeoutId: String?, excluded: (ChatLine, Item) -> Boolean,
+    closeoutId: String?, chatList: ChatListState? = null, excluded: (ChatLine, Item) -> Boolean,
 ) {
     val excludedKeys = remember(lines, excluded) {
         lines.mapNotNullTo(hashSetOf()) { line ->
             line.replyItem()?.takeIf { excluded(line, it) }?.let { line.contentKey }
         }
     }
-    LaunchedEffect(layout, lines, excludedKeys) { if (layout.hasPlans) layout.prune(lines, excludedKeys) }
-    val candidates by remember(lines, liveText, updates, streamingIds, excludedKeys, layout) {
+    LaunchedEffect(layout, lines, excludedKeys) { layout.prune(lines, excludedKeys) }
+    val candidates by remember(lines, liveText, updates, streamingIds, excludedKeys, layout, restoreLineKey) {
         derivedStateOf(structuralEqualityPolicy()) {
             buildMap {
                 for (line in lines) {
@@ -158,7 +177,7 @@ internal fun PrepareVisibleReplies(
                     val link = line.contentKey
                     if (link in excludedKeys) continue
                     val update = updates[item.id]
-                    if (item.isLongReply(update?.text) || update?.streaming == true || item.id in streamingIds ||
+                    if (link == restoreLineKey || item.isLongReply(update?.text) || update?.streaming == true || item.id in streamingIds ||
                         item.id in liveText || layout.hasPlan(link, item)) put(link, line)
                 }
             }
@@ -174,32 +193,42 @@ internal fun PrepareVisibleReplies(
         }
     }
     val navigation = layout.navigationKeys
+    val readingAnchor by remember(list, chatList) {
+        derivedStateOf { if (chatList?.followsEnd == false) list.firstVisibleKey() else null }
+    }
     for (lineKey in remember(visible, restoreLineKey, navigation) { visible + listOfNotNull(restoreLineKey) + navigation }) {
         val line = candidates[lineKey] ?: continue
         val item = line.replyItem() ?: continue
         val stream = liveText[item.id]
         val external = updates[item.id]
         val streaming = external?.streaming ?: (stream != null || item.id in streamingIds)
-        val initial = external?.text ?: item.text.orEmpty()
-        if (!streaming && initial.length < VIRTUAL_REPLY_CHARS && (item.fullSize ?: 0) < VIRTUAL_REPLY_CHARS &&
-            !layout.hasPlan(lineKey, item)) continue
-        key(lineKey, item.id) {
-            val text = rememberCoalescedReply(stream.takeIf { external == null }, initial)
-            if (text != null && (item.isLongReply(text) || layout.hasPlan(lineKey, item))) {
-                val body = rememberReplyBody(item, line, ChatTextUpdate(text, streaming),
-                    layout.fullText(item), closeoutId == line.id && !streaming)
-                if (body != null) SideEffect { layout.publish(lineKey, body) }
-                DisposableEffect(layout, lineKey) { onDispose { layout.release(lineKey, item.id) } }
+        val hasPlan = layout.hasPlan(lineKey, item)
+        if (readingAnchor != null && !hasPlan && lineKey in visible && layout.hasDrawnWholeReply(lineKey, item.id) &&
+            lineKey != restoreLineKey && lineKey !in navigation) continue
+        key(lineKey) {
+            DisposableEffect(layout, lineKey) { onDispose { layout.release(lineKey) } }
+            // Give an active reply block keys as soon as its Markdown is ready. The threshold and
+            // the footer can then change without relocating the paragraphs a reader is looking at.
+            val text = rememberCoalescedReply(stream.takeIf { external == null }, external?.text ?: item.text.orEmpty())
+            val body = rememberReplyBody(item, line, ChatTextUpdate(text, streaming),
+                layout.fullText(item), closeoutId == line.id && !streaming)
+            if (body != null) {
+                val anchor = readingAnchor
+                val keepsAnchor = anchor == null || transcriptLineKey(anchor) != lineKey || anchor == lineKey ||
+                    body.tiles.any { it.key == anchor } || lineKey in navigation
+                if (keepsAnchor) SideEffect { layout.publish(lineKey, body) }
             }
         }
     }
 }
 
-/** Wait for the live source so a stale structural row cannot replace the current reading keys. */
+/** Sample the holder immediately, then coalesce later deltas to the display clock. */
 @Composable
-private fun rememberCoalescedReply(stream: StateFlow<String>?, initial: String): String? {
+private fun rememberCoalescedReply(stream: StateFlow<String>?, initial: String): String {
     if (stream == null) return initial
     return key(stream) {
+        // A StateFlow always replays its current value. Seed this slot once before the frame collector starts.
+        val firstText = remember { stream.replayCache.single() }
         val frames = remember {
             kotlinx.coroutines.flow.flow {
                 stream.collect {
@@ -208,7 +237,7 @@ private fun rememberCoalescedReply(stream: StateFlow<String>?, initial: String):
                 }
             }
         }
-        frames.collectAsStateWithLifecycle<String?>(initialValue = null).value
+        frames.collectAsStateWithLifecycle(initialValue = firstText).value
     }
 }
 
@@ -236,7 +265,8 @@ private fun rememberReplyBody(item: Item, line: ChatLine, update: ChatTextUpdate
     val parts = mutableListOf<ReplyPartBody>()
     var firstCard = 0
     for ((index, part) in presentation.model.parts.withIndex()) {
-        key(index) {
+        val streamingPart = update.streaming && part is MessagePart.Text
+        key(index, part is MessagePart.Source) {
             val id = "${item.id}/$index"
             val text = when (part) {
                 is MessagePart.Text -> part.text
@@ -245,7 +275,7 @@ private fun rememberReplyBody(item: Item, line: ChatLine, update: ChatTextUpdate
             val gallery = rememberReplyMarkdownGallery(text, id, presentation.ownReply && part is MessagePart.Text,
                 presentation.images.gallery)
             val compiled = rememberPreparedChatMarkdown(gallery?.markdownFor(text) ?: text, id,
-                update.streaming && part is MessagePart.Text, gallery)
+                streamingPart, gallery, requireCurrentMode = true)
             if (compiled != null || text.isBlank()) {
                 val blocks = compiled?.blocks.orEmpty()
                 parts += ReplyPartBody(part, id, gallery, blocks, firstCard, compiled?.settledCount ?: 0, compiled?.whole == false)
@@ -353,6 +383,8 @@ private data class ReplyTileWords(
     val streaming: Boolean,
 )
 
+private data class PresentedReplyTile(val words: ReplyTileWords, val tile: ReplyTile)
+
 private fun ReplyBody.words(tile: ReplyTile): ReplyTileWords? {
     val part = parts.getOrNull(tile.part) ?: return null
     return ReplyTileWords(item.id, part.cacheId, presentation.target.canonicalId, part.firstCard,
@@ -361,27 +393,33 @@ private fun ReplyBody.words(tile: ReplyTile): ReplyTileWords? {
 }
 
 @Composable
-internal fun VirtualReplyTile(lineKey: String, itemId: String, tile: ReplyTile, layout: VirtualChatReplies,
-    selectionGeometry: ReplySelectionGeometry?) {
+internal fun VirtualReplyTile(plan: ReplyTilePlan, tile: ReplyTile, layout: VirtualChatReplies,
+    selectionGeometry: ReplySelectionGeometry?, holdReadingAnchor: Boolean) {
     if (tile.section in wordSections) {
-        val words by remember(layout, lineKey, itemId, tile) {
+        val words by remember(plan, tile) {
             derivedStateOf(structuralEqualityPolicy()) {
-                layout.body(lineKey)?.takeIf { it.item.id == itemId }?.words(tile)
+                plan.body?.words(tile)
             }
         }
-        val current = words
-        if (current == null) {
+        val current = words?.let { PresentedReplyTile(it, tile) }
+        var previous by remember(tile.key) { mutableStateOf(current) }
+        // Appending inside one tall block changes its height below the reader. Retain that block's
+        // presentation while it supplies the reading offset, while other tiles can keep settling.
+        val holding = holdReadingAnchor && previous?.words?.streaming == true
+        val shown = if (holding) previous else current
+        if (!holding) SideEffect { previous = current }
+        if (shown == null) {
             VirtualReplyPlaceholder()
         } else {
-            Box(Modifier.fillMaxWidth().messageMenu(current.id, canQuote = true) {
-                layout.body(lineKey)?.presentation?.target?.copy(selectionRowKey = tile.key)
+            Box(Modifier.fillMaxWidth().messageMenu(shown.words.id, canQuote = true) {
+                plan.body?.presentation?.target?.copy(selectionRowKey = tile.key)
             }) {
-                ReplyWordsTile(current, tile)
+                ReplyWordsTile(shown.words, shown.tile)
             }
         }
         return
     }
-    val body = layout.body(lineKey)?.takeIf { it.item.id == itemId }
+    val body = plan.body
     if (body == null) {
         VirtualReplyPlaceholder()
         return
@@ -409,7 +447,7 @@ internal fun VirtualReplyTile(lineKey: String, itemId: String, tile: ReplyTile, 
                             }
                         }
                     }
-                    Box(Modifier.trackReplySelection(selectionGeometry, lineKey)) {
+                    Box(Modifier.trackReplySelection(selectionGeometry, body.line.contentKey)) {
                         Column { MessageTrailing(body.presentation, body.item, false, body.streaming) { layout.showFullText(body.item, it) } }
                     }
                 }
