@@ -728,7 +728,7 @@ function QueuePanelBody({
               aria-expanded={waitOpen}
               aria-controls={waitOpen ? inspectorId : undefined}
               onClick={() => setWaitOpen((o) => !o)}
-              className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-submeta font-medium text-ink-3 transition-colors hover:bg-hover"
+              className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 text-left text-submeta font-medium text-ink-3 transition-colors hover:bg-hover"
             >
               <CompactBackgroundWaitLabel
                 waitTasks={activeWaitTasks}
@@ -746,7 +746,7 @@ function QueuePanelBody({
               aria-expanded={open}
               aria-controls={shown.length > 0 ? listId : undefined}
               onClick={() => setOpen((o) => !o)}
-              className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[11.5px] font-medium text-ink-3 transition-colors hover:bg-hover"
+              className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 text-left text-[11.5px] font-medium text-ink-3 transition-colors hover:bg-hover"
             >
               <Icon name="inbox" size={13} />
               <span className="min-w-0 flex-1 truncate">{t("chat-queuepanel.summary", { count: shownTotal })}</span>
@@ -791,13 +791,13 @@ const markWords = (kind: MarkKind, count: number) =>
 const quoteSaid = (q: DraftQuote) => t("chat-queuepanel.quote_said", { quote: previewExcerpt(q), note: q.comment?.body.trim() ?? "" }).trim();
 
 /** A queued row's quote preview: the sent bubble's one-line preview on a quiet pill. */
-const QUOTE_PILL = "h-5 rounded-[6px] bg-ink/[0.05] px-1.5";
+const QUOTE_PILL = "h-5 rounded-chip bg-ink/[0.05] px-1.5";
 
 /** "+N" after a queued row's quote previews, as its photos' overflow says it; the label and tooltip name them all.
  *  `className` carries its display (it shows on a narrow line or a wide one). */
 function MoreQuotes({ count, className }: { count: number; className: string }) {
   return (
-    <span data-queue-more-quotes aria-hidden className={cx("h-5 shrink-0 items-center rounded-[6px] bg-ink/[0.05] px-1.5 text-submeta font-medium tabular-nums text-ink-2", className)}>
+    <span data-queue-more-quotes aria-hidden className={cx("h-5 shrink-0 items-center rounded-chip bg-ink/[0.05] px-1.5 text-submeta font-medium tabular-nums text-ink-2", className)}>
       +{count}
     </span>
   );
@@ -870,7 +870,7 @@ function QueuedPhotoThumbs({ paths, previews, count, mid, cwd, resolveThumbURL, 
         return (
           <span
             key={key}
-            className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-line bg-field text-ink-3"
+            className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-chip border border-line bg-field text-ink-3"
           >
             {src ? (
               <SignedImg
@@ -893,7 +893,7 @@ function QueuedPhotoThumbs({ paths, previews, count, mid, cwd, resolveThumbURL, 
       {extra > 0 && (
         <span
           data-queue-photo-overflow
-          className="inline-flex h-7 shrink-0 items-center justify-center rounded-[6px] border border-line bg-field px-1.5 text-submeta font-medium tabular-nums text-ink-2"
+          className="inline-flex h-7 shrink-0 items-center justify-center rounded-chip border border-line bg-field px-1.5 text-submeta font-medium tabular-nums text-ink-2"
         >
           +{extra}
         </span>
@@ -1037,7 +1037,7 @@ function QueueRow({
       aria-label={label}
       data-queue-row
       className={cx(
-        "group flex items-center gap-1.5 rounded-[8px] border border-transparent px-2 py-1 transition-colors hover:bg-hover focus-within:bg-hover",
+        "group flex items-center gap-1.5 rounded-control border border-transparent px-2 py-1 transition-colors hover:bg-hover focus-within:bg-hover",
         dragging && "relative z-10 bg-hover",
       )}
     >
@@ -1054,7 +1054,7 @@ function QueueRow({
           onKeyDown={onKey}
           onPointerDown={onPointerDown}
           className={cx(
-            "touch-hit flex size-5 shrink-0 touch-none items-center justify-center rounded-[6px] text-ink-3 select-none",
+            "touch-hit flex size-5 shrink-0 touch-none items-center justify-center rounded-chip text-ink-3 select-none",
             dragging ? "cursor-grabbing opacity-100" : cx("cursor-grab focus-visible:opacity-100", ON_ACTIVE),
           )}
         >
@@ -1202,7 +1202,7 @@ function RelayedRow({ raw, from, note, showNote, n, mid, cwd, resolveThumbURL, r
       data-queue-relayed
       onClick={() => opens && !window.getSelection()?.toString() && toggle()}
       className={cx(
-        "group flex gap-1.5 rounded-[8px] border-x border-transparent px-2 py-0.5 text-meta leading-[1.25] transition-colors",
+        "group flex gap-1.5 rounded-control border-x border-transparent px-2 py-0.5 text-meta leading-[1.25] transition-colors",
         open || showNote ? "items-start" : "items-center",
         opens && "cursor-pointer hover:bg-hover focus-within:bg-hover",
       )}

@@ -831,7 +831,7 @@ function ArchiveCodeBody({ name, size, text }: { name: string; size: number; tex
           data-code-wrap
           onClick={() => setWrapped((w) => !w)}
           className={cx(
-            "touch-hit ml-auto inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 text-submeta transition-colors duration-150",
+            "touch-hit ml-auto inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-chip px-1.5 text-submeta transition-colors duration-150",
             wrapped ? "bg-hover-2 text-ink" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink",
           )}
         >

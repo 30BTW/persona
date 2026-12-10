@@ -152,7 +152,7 @@
   "web/src/views/chat/ModelFallbackCard.tsx": 1,
   "web/src/views/chat/Picking.tsx": 4,
   "web/src/views/chat/QueueBackgroundWait.tsx": 2,
-  "web/src/views/chat/QueuePanel.tsx": 8,
+  "web/src/views/chat/QueuePanel.tsx": 1,
   "web/src/views/chat/Quote.tsx": 2,
   "web/src/views/chat/RunningStatusBar.tsx": 1,
   "web/src/views/chat/SegmentView.tsx": 3,
