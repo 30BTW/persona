@@ -1288,7 +1288,7 @@ test('permission cards forward always_label, honor always responses, and never s
 
 test('interrupt refuses with turn_over_background when only background work remains, and still cancels an active turn', async (t) => {
   let agyDir = ''
-  const { n, record, start, refresh } = await agyRuntime(t, { beforeStart: (dir) => { agyDir = dir } })
+  const { n, record, start, status, refresh } = await agyRuntime(t, { beforeStart: (dir) => { agyDir = dir } })
   const pid = await start('reply')
   await n.peer.call('session.watch', { session_id: pid })
   await until('initial reply finished', () => n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)?.last_text === 'Finished.', SLOW)
@@ -1317,13 +1317,22 @@ test('interrupt refuses with turn_over_background when only background work rema
   await until('foreground prompt is active', () => received(record).filter((m) => m.method === 'session/prompt').length === 2, SLOW)
   const res = await n.peer.call('session.interrupt', { session_id: pid })
   assert.equal(res?.settled, true)
+  // The row still reports the cancelled Persona turn as working until its turn-end push lands.
+  // Wait for that stale row to leave working first, so the later working wait can only be satisfied
+  // by a list that read the native RUNNING summary below.
+  await until('the cancelled turn has left the row', () => status(pid) !== undefined && status(pid) !== 'working', SLOW)
 
   // A native foreground turn (outside Persona's activeTurns/queuedTurns/autonomousTurns) with
   // background work still running is cancelled rather than refused as turn_over_background.
   nativeSummary(agyDir, 'CASCADE_RUN_STATUS_RUNNING', 2)
-  assert.equal(await refresh(pid), 'working')
-  await n.peer.call('session.interrupt', { session_id: pid })
-  assert.ok(received(record).filter((m) => m.method === 'session/cancel').length >= 2)
+  await n.peer.call('session.rename', { session_id: pid, title: 'Renamed' })
+  // A push can still come from a list that started before the summary write; wait for the working row itself.
+  await until('native summary reports a working foreground turn', () => status(pid) === 'working', SLOW)
+  const cancelCountBeforeNativeInterrupt = received(record).filter((m) => m.method === 'session/cancel').length
+  const nativeInterrupt = await n.peer.call('session.interrupt', { session_id: pid })
+  assert.equal(nativeInterrupt?.settled, true)
+  await until('the native foreground turn receives a session/cancel', () =>
+    received(record).filter((m) => m.method === 'session/cancel').length > cancelCountBeforeNativeInterrupt, SLOW)
 })
 
 test('interrupt does not mistake an unloaded external transcript for live background work', async (t) => {
