@@ -59,6 +59,56 @@ func TestCompactRecoveryAssemblyAndByteBudget(t *testing.T) {
 	}
 }
 
+func TestCompactRecoveryStateTruncationPreservesHTMLEntities(t *testing.T) {
+	raw := strings.Repeat(`<tag> & "q" 'a' `, 400)
+	for pad := range 8 {
+		src := "project/p/STATE.md" + strings.Repeat("x", pad)
+		data := compactRecoveryData{
+			State: []prompts.RecoveryEntry{{Source: src, Text: raw}},
+		}
+		got := assembleCompactRecovery("English", "cp-1", data, 3072, false)
+		if len(got) > 3072 || !utf8.ValidString(got) {
+			t.Fatalf("pad=%d: invalid recovery block (%d bytes, valid=%v)", pad, len(got), utf8.ValidString(got))
+		}
+		marker := "[state | " + src + "]\n"
+		idx := strings.Index(got, marker)
+		if idx < 0 {
+			t.Fatalf("pad=%d: missing state entry in %q", pad, got)
+		}
+		after := got[idx+len(marker):]
+		body, _, found := strings.Cut(after, "\n</persona-context>")
+		if !found || !strings.HasSuffix(body, " …") {
+			t.Fatalf("pad=%d: expected truncated state entry ending with ellipsis, got %q", pad, body)
+		}
+		prefix := strings.TrimSuffix(body, " …")
+		if reescaped := html.EscapeString(html.UnescapeString(prefix)); reescaped != prefix {
+			t.Fatalf("pad=%d: truncated state split an HTML entity: tail=%q", pad, prefix[max(0, len(prefix)-16):])
+		}
+	}
+}
+
+func TestCompactRecoveryMultiStateEnforcesEntryLimit(t *testing.T) {
+	// With budget=3072, available is ~2600 and stateBudget is ~650 (cap/2 ~325).
+	// Entry 1's source alone exceeds cap/2 (~325) while still fitting inside total stateBudget (~650);
+	// it must not bypass entryLimit and starve Entry 2.
+	data := compactRecoveryData{
+		State: []prompts.RecoveryEntry{
+			{Source: "todo/" + strings.Repeat("s", 600), Text: "short"},
+			{Source: "project/p/STATE.md", Text: "important project state"},
+		},
+	}
+	got := assembleCompactRecovery("English", "cp-2", data, 3072, false)
+	if len(got) > 3072 {
+		t.Fatalf("exceeded budget: %d bytes", len(got))
+	}
+	if strings.Contains(got, strings.Repeat("s", 600)) {
+		t.Fatalf("oversized state entry bypassed capBytes/2 limit:\n%s", got)
+	}
+	if !strings.Contains(got, "important project state") {
+		t.Fatalf("second state entry was starved:\n%s", got)
+	}
+}
+
 func TestCompactRecoveryAssemblyDeduplicatesEntries(t *testing.T) {
 	const original = "  Keep\t<example> together. "
 	entries := func(category string) []prompts.RecoveryEntry {
