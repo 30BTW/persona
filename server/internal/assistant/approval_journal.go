@@ -10,6 +10,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -28,7 +29,8 @@ var (
 	// errApprovalExecutionUncertain distinguishes a durable interrupted/unknown
 	// apply from an operation that is known not to have started. A restored owner
 	// claim must never turn the former into a confident cancellation or run it again.
-	errApprovalExecutionUncertain = errors.New("the earlier approval execution outcome is uncertain")
+	// It is the durable approvals' own error (internal/assistant/approvaldurable), which their claim wraps.
+	errApprovalExecutionUncertain = approvaldurable.ErrExecutionUncertain
 )
 
 // approvalJournalEntry contains delivery state and a minimal safe summary only.
@@ -946,7 +948,7 @@ func (s *Service) recoverManagerApprovalJournals() {
 // recoverApprovalJournals leaves complete unanswered detachable and durable
 // prepared cards for interaction restore. An interrupted apply remains uncertain.
 func (s *Service) recoverApprovalJournals(ctx context.Context) {
-	s.reconcileInterruptedPreparedApprovals(ctx)
+	s.approvalDurable().ReconcileInterrupted(ctx)
 	b := &s.approvals
 	b.mu.Lock()
 	if b.recoverySeq != 0 && ctx.Err() != nil {

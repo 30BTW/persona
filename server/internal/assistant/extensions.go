@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -154,7 +155,7 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 	}
 	s.transcriptionReadinessReset()
 	s.setMemorySources(e) // the memory extensions' entries (memory_extension_source.go)
-	s.setExtensionPreparedExecutor(e)
+	s.approvalDurable().SetExtensions(e)
 }
 
 // AskCard is askHub for the extensions in this process: a card of theirs (a mail send, Cua's apps, persona_settings),
@@ -208,7 +209,7 @@ func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, repla
 		Replacement: replacement,
 		Denied:      deniedText,
 		Unanswered:  unansweredText,
-		Durable:     buildHubSettingDurable(ix, replacement, deniedText, unansweredText),
+		Durable:     approvaldurable.BuildHubSetting(ix, replacement, deniedText, unansweredText),
 		Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
 			return b.applyPreparedHub(ctx, ix.ID, r)
 		},

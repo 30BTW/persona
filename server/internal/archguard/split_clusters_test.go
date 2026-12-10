@@ -163,6 +163,11 @@ var movedClusters = []struct {
 	// host, and the remote knowledge folders' tools. knowledge_wire.go (the Host, with the day marks and the import's
 	// notice the root answers) matches neither prefix; the root's integration tests keep their files' names.
 	{"assistant", "assistant/knowledge", []string{"knowledge_ui", "knowledge_folders"}, nil},
+	// The durable prepared approvals (#7891, #21461): a prepared card's durable descriptor, its executors by family, the
+	// claim, a card's end, the restart's read, rehydration and fail-closed reconcile. approvaldurable_wire.go (the Host,
+	// the fleet's side of a restored card and the root's own families' executors) is the root's side and matches no
+	// prefix; the root's restart tests keep their files' names.
+	{"assistant", "assistant/approvaldurable", []string{"approval_durable"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

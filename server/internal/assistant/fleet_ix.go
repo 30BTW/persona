@@ -943,7 +943,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		}
 	}
 	if !again && prepared != nil && prepared.op.Durable != nil {
-		if durable, ok := s.persistPreparedApproval(ctx, ix, prepared.op); ok {
+		if durable, ok := s.approvalDurable().Persist(ctx, ix, prepared.op); ok {
 			prepared.durable = durable
 			ix.Resumable = true
 		}
@@ -2867,7 +2867,7 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 	store := s.store()
 	// Fail-close any durable prepared approvals interrupted mid-execution before
 	// ExpireStaleInteractions can mislabel an expired-while-executing card as cancelled.
-	s.reconcileInterruptedPreparedApprovals(ctx)
+	s.approvalDurable().ReconcileInterrupted(ctx)
 	resumable, cancelled, err := func() (out []proto.Interaction, cancelled []proto.Interaction, err error) {
 		defer guard(&err) // a test's store may not keep the table
 		return st.ExpireStaleInteractions(ctx)
@@ -2886,7 +2886,7 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 		}
 	}
 	for _, ix := range cancelled {
-		s.finishExpiredDurableIfPresent(ctx, ix)
+		s.approvalDurable().FinishExpired(ctx, ix)
 		if !s.logicalInteractionStillPending(ix.ID, nil) {
 			s.finishLogicalInteractionRoute(ix.ID)
 		}
@@ -2996,7 +2996,7 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 				continue
 			}
 		}
-		durableSnap, durableErr := s.readDurableApprovalForRestore(ctx, store, ix)
+		durableSnap, durableErr := s.approvalDurable().ReadForRestore(ctx, store, ix)
 		if durableErr != nil {
 			retry = append(retry, ix)
 			s.logf("read restored durable approval %s: %v", ix.ID, durableErr)
@@ -3053,7 +3053,7 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 				cleanupIx := rec.Interaction
 				s.fleet.mu.Unlock()
 				releaseAdmission()
-				s.finalizeUnrestoredDurable(ctx, cleanupIx, durableSnap, cleanupState)
+				s.approvalDurable().FinalizeUnrestored(ctx, cleanupIx, durableSnap, cleanupState)
 				continue
 			}
 			promoteDeadline = promote
@@ -3067,7 +3067,7 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 		}
 		s.fleet.mu.Unlock()
 		releaseAdmission()
-		if restoredP != nil && durableSnap.found && !durableSnap.hasJournal {
+		if restoredP != nil && durableSnap.Found() && !durableSnap.HasJournal() {
 			if !promoteDeadline.IsZero() {
 				_ = s.updateInteractionDeadline(ctx, restoredP.ix.ID, restoredP.ix.CreatedAt, promoteDeadline)
 				_ = s.updatePreparedApprovalExpiry(ctx, restoredP, promoteDeadline)

@@ -1837,6 +1837,27 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   integration tests of both files build a whole `Service` and stay in the root; they ask the component's `HistoryTool`
   whether the layer is there, so `hooks.go` gains nothing. The component's own tests of the moved code run on the fake
   base.
+- **The durable prepared approvals** are `assistant/approvaldurable` (#7891, #21461): a prepared card's durable
+  descriptor, saved in `prepared_approvals` before the card shows so that the owner's answer can still be carried out
+  after the manager restarts, the executors that carry an answer out by the descriptor's family, the claim before the
+  one execution and the row's end after it, the restart's read and rehydration of a card that still waits, its end when
+  it cannot come back, and the fail-closed reconcile of an execution a restart interrupted. `approval_durable.go` moved
+  with the codemod (`server/scripts/assistant_extract/approvaldurable.map` has the replay command and the hand edits).
+  The executors' book, once the `Service`'s `preparedExec` field, is the component's own; the root reaches it through
+  `s.approvalDurable()` (`approvaldurable_wire.go`, with its `Host` over `platform.Base`), which makes it on first use
+  in the field that took that one's place, so the `Service` gains no field. All it asks comes as narrow questions in
+  values: the rows' timeout and the waiting window, whether the manager holds a card live, whether a card has a journal
+  entry and that entry's end, a card's end in the history, whether the hub keeps prepared cards' settings and their
+  apply and discard (so `BusHub` keeps those methods unexported), and the executors of the families whose code is the
+  root's, so neither the fleet's book, the journal's entries nor `RepositoryBinding` is in its signatures. The fleet's
+  pending cards stay the root's: the wire file moves a card's deadline, rehydrates a restored card and checks the
+  journal's live waiting card under the fleet's lock, and the component decides. So do the families whose code is the
+  root's: a repository's binding, a change to one of the assistant's own settings, and the message send, whose input and
+  meta records, builder and executor stay beside the outbound sender, because `outbound_messages.go` builds the same
+  records for its live card and the component would export them as records with exported fields. `settings_tool.go`
+  compiles unchanged through a one-line forwarder. The root's restart tests run the durable cards through a whole
+  `Service` and stay in the root, unchanged; the component's own tests run on a `platformtest.FakeBase` with an
+  in-memory `prepared_approvals` store.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

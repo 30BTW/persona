@@ -263,7 +263,7 @@ type Service struct {
 	originDevices  conversationOriginDevices
 	storeApprovals storeApprovals
 	ownerWaits     ownerActionWaits
-	preparedExec   preparedExecutorBook
+	durables       approvalDurableRef // the durable prepared approvals, made on first use (approvaldurable_wire.go)
 
 	hubMu       sync.Mutex
 	hub         Hub
