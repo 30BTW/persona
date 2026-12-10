@@ -14,6 +14,51 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type waitErrStore struct{ failingSupervisionStore }
+
+func (waitErrStore) ConversationDeletion(context.Context, string, string) (json.RawMessage, bool, error) {
+	return nil, false, nil
+}
+
+func newWaitUntilFixture(t *testing.T) (*Service, *fakeHub, Todo) {
+	t.Helper()
+	s, f, task := newSupervisedService(t)
+	holdDigest(s)
+	enableWaitUntilForTest(t, s)
+	f.setSessions("box", reviewWorker(proto.StatusIdle))
+	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
+		t.Fatalf("wait: %+v", res)
+	}
+	return s, f, task
+}
+
+func mustUpdateSup(t *testing.T, s *Service, id string, fn func(*Supervision) bool) {
+	t.Helper()
+	if _, _, err := s.updateSupervision(context.Background(), id, fn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expireWaitUntil(t *testing.T, s *Service, id string) {
+	t.Helper()
+	p := todoNow(s, id).Supervision.parking()
+	if _, _, err := s.updateAgentWait(context.Background(), id, p.At, func(r *TaskReview) bool { r.Until = time.Now().Add(-time.Minute); return true }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sentWakes(f *fakeHub, substr string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []map[string]any
+	for _, a := range f.agentSent {
+		if text, _ := a["text"].(string); a["session_id"] == "s1" && strings.Contains(text, substr) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func enableWaitUntilForTest(t *testing.T, s *Service) {
 	t.Helper()
 	on := true
@@ -23,12 +68,8 @@ func enableWaitUntilForTest(t *testing.T, s *Service) {
 }
 
 func waitUntilTestArgs(until string) json.RawMessage {
-	return json.RawMessage(`{"reason":"PR 42 merges","until":` + mustJSONString(until) + `,"url":"https://github.com/acme/widgets/pull/42","pr_event":"merged"}`)
-}
-
-func mustJSONString(v string) string {
-	b, _ := json.Marshal(v)
-	return string(b)
+	b, _ := json.Marshal(until)
+	return json.RawMessage(`{"reason":"PR 42 merges","until":` + string(b) + `,"url":"https://github.com/acme/widgets/pull/42","pr_event":"merged"}`)
 }
 
 func TestWaitUntilDisabledAndCallerBound(t *testing.T) {
@@ -82,98 +123,55 @@ func TestWaitUntilRejectsAmbiguousCondition(t *testing.T) {
 		`{"reason":"x","url":"https://github.com/acme/widgets/pull/1","pr_event":"merged","watch":{"machine":"box","command":"git status","trigger":"changed"}}`,
 		`{"reason":"x","watch":{"machine":"box","command":"rm -rf /","trigger":"changed"}}`,
 	} {
-		raw := json.RawMessage(rawText)
-		if res := s.agentTool(context.Background(), "box", "s1", "wait_until", raw); !res.IsError {
+		if res := s.agentTool(context.Background(), "box", "s1", "wait_until", json.RawMessage(rawText)); !res.IsError {
 			t.Fatalf("invalid condition admitted: %+v", res)
 		}
 	}
 }
 
 func TestWaitUntilHitWakesExactWorkerWithoutSupervisorReview(t *testing.T) {
-	s, f, task := newSupervisedService(t)
-	holdDigest(s)
-	enableWaitUntilForTest(t, s)
-	f.setSessions("box", reviewWorker(proto.StatusIdle))
-	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatalf("wait: %+v", res)
-	}
-	got := todoNow(s, task.ID)
-	r := latestAgentWaitReview(got)
-	at := r.At
-	if _, _, err := s.updateSupervision(context.Background(), task.ID, func(v *Supervision) bool {
+	s, f, task := newWaitUntilFixture(t)
+	mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
 		p := &v.Reviews[len(v.Reviews)-1]
 		p.ExternalPR = &externalPRObservation{URL: p.Evidence.URL, State: "merged", CheckedAt: time.Now()}
 		v.State = reviewPending
 		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	g := superviseSignal{Todo: task.ID, Kind: sigReview, Key: "provider-hit"}
-	if !s.interceptAgentWaitReview(g) {
+	})
+	if !s.interceptAgentWaitReview(superviseSignal{Todo: task.ID, Kind: sigReview, Key: "provider-hit"}) {
 		t.Fatal("provider hit was not claimed by the Agent wait")
 	}
 	s.sweepAgentWaits(context.Background(), time.Now())
-	f.mu.Lock()
-	var sent []map[string]any
-	for _, a := range f.agentSent {
-		if a["session_id"] == "s1" && strings.Contains(a["text"].(string), "wait_until") {
-			sent = append(sent, a)
-		}
-	}
-	f.mu.Unlock()
+	sent := sentWakes(f, "wait_until")
 	if len(sent) != 1 {
 		t.Fatalf("worker wakes = %d, want 1", len(sent))
 	}
-	msgID, _ := sent[0]["client_msg_id"].(string)
-	if msgID == "" {
+	if msgID, _ := sent[0]["client_msg_id"].(string); msgID == "" {
 		t.Fatal("wake has no idempotency id")
 	}
-	got = todoNow(s, task.ID)
-	if got.WaitingKind != "" || got.Supervision.State == reviewPending {
+	if got := todoNow(s, task.ID); got.WaitingKind != "" || got.Supervision.State == reviewPending {
 		t.Fatalf("hit left review/wait state: state=%q waiting=%q", got.Supervision.State, got.WaitingKind)
 	}
-	_ = at
 }
 
 func TestWaitUntilTimeoutWakesWorkerAndKeepsParkedDue(t *testing.T) {
-	s, f, task := newSupervisedService(t)
-	holdDigest(s)
-	enableWaitUntilForTest(t, s)
-	f.setSessions("box", reviewWorker(proto.StatusIdle))
-	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatalf("wait: %+v", res)
-	}
-	p := todoNow(s, task.ID).Supervision.parking()
-	if _, _, err := s.updateAgentWait(context.Background(), task.ID, p.At, func(r *TaskReview) bool {
-		r.Until = time.Now().Add(-time.Minute)
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	s, f, task := newWaitUntilFixture(t)
+	expireWaitUntil(t, s, task.ID)
 	s.sweepAgentWaits(context.Background(), time.Now()) // records timeout
 	s.sweepAgentWaits(context.Background(), time.Now()) // delivers the wake
 	got := todoNow(s, task.ID)
-	p = got.Supervision.parking()
-	if p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || p.AgentWait.WakeSentAt.IsZero() {
+	if p := got.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || p.AgentWait.WakeSentAt.IsZero() {
 		t.Fatalf("timeout state = %+v", p)
 	}
 	if _, ok := parkedDueSignal(got, time.Now()); !ok {
 		t.Fatal("timeout did not leave parked_due for the supervisor")
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.agentSent) == 0 {
+	if len(sentWakes(f, "")) == 0 {
 		t.Fatal("timeout did not wake the worker")
 	}
 }
 
 func TestAgentWaitSuppressesFollowUpNudges(t *testing.T) {
-	s, f, task := newSupervisedService(t)
-	enableWaitUntilForTest(t, s)
-	f.setSessions("box", reviewWorker(proto.StatusIdle))
-	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatal(resultText(res))
-	}
+	s, _, task := newWaitUntilFixture(t)
 	got := todoNow(s, task.ID)
 	agent := proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now().Add(-time.Hour)}
 	if signals := supervisorFollowUpSignals(got, []proto.Session{agent}, time.Now()); len(signals) != 0 {
@@ -185,37 +183,26 @@ func TestAgentWaitSuppressesFollowUpNudges(t *testing.T) {
 }
 
 func TestWaitUntilDiscoveryIsOptInAndSessionBound(t *testing.T) {
-	s, _, task := newSupervisedService(t)
+	s, _, _ := newSupervisedService(t)
 	ctx := context.Background()
-	decision := s.toolVisibilityDecision(ctx, "box", "s1", true)
-	tools, err := s.sessionMCPToolsVisible(ctx, "box", "s1", false, false, decision, "en")
-	if err != nil {
-		t.Fatal(err)
+	check := func(m, sid string, asst, want bool) {
+		t.Helper()
+		tools, err := s.sessionMCPToolsVisible(ctx, m, sid, asst, false, s.toolVisibilityDecision(ctx, m, sid, true), "en")
+		if err != nil || toolListed(tools, "wait_until") != want {
+			t.Fatalf("wait_until visible(%s,%s)=%v err=%v want %v", m, sid, toolListed(tools, "wait_until"), err, want)
+		}
 	}
-	if toolListed(tools, "wait_until") {
-		t.Fatal("wait_until listed while the setting is off")
-	}
+	check("box", "s1", false, false)
 	enableWaitUntilForTest(t, s)
-	tools, err = s.sessionMCPToolsVisible(ctx, "box", "s1", false, false, s.toolVisibilityDecision(ctx, "box", "s1", true), "en")
-	if err != nil || !toolListed(tools, "wait_until") {
-		t.Fatalf("bound worker tools include wait_until: %v (%v)", err, toolListed(tools, "wait_until"))
-	}
-	other, err := s.sessionMCPToolsVisible(ctx, "box", "other-session", false, false, s.toolVisibilityDecision(ctx, "box", "other-session", true), "en")
-	if err != nil || toolListed(other, "wait_until") {
-		t.Fatalf("unbound session got wait_until: %v", err)
-	}
-	assistant, err := s.sessionMCPToolsVisible(ctx, "server", "conv1", true, false, s.toolVisibilityDecision(ctx, "server", "conv1", true), "en")
-	if err != nil || toolListed(assistant, "wait_until") {
-		t.Fatalf("assistant conversation got wait_until: %v", err)
-	}
-	_ = task
+	check("box", "s1", false, true)
+	check("box", "other-session", false, false)
+	check("server", "conv1", true, false)
 }
 
 func TestWaitUntilRealMCPDispatchAndSecondWorkerRefused(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	enableWaitUntilForTest(t, s)
-	ctx := context.Background()
-	raw := waitUntilTestArgs("1h")
+	ctx, raw := context.Background(), waitUntilTestArgs("1h")
 	if res := s.mcpCall(ctx, "box", "s1", "wait_until", raw, false); res.IsError {
 		t.Fatalf("real mcp dispatch: %s", resultText(res))
 	}
@@ -228,119 +215,132 @@ func TestWaitUntilRealMCPDispatchAndSecondWorkerRefused(t *testing.T) {
 }
 
 func TestAgentWaitCancelledByOtherWork(t *testing.T) {
-	s, _, task := newSupervisedService(t)
-	enableWaitUntilForTest(t, s)
-	ctx := context.Background()
-	if res := s.agentTool(ctx, "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatal(resultText(res))
-	}
-	before := todoNow(s, task.ID)
-	s.cancelAgentWaitOnWork(ctx, before)
+	s, _, task := newWaitUntilFixture(t)
+	s.cancelAgentWaitOnWork(context.Background(), todoNow(s, task.ID))
 	got := todoNow(s, task.ID)
-	r := latestAgentWaitReview(got)
-	if r != nil {
+	if r := latestAgentWaitReview(got); r != nil {
 		t.Fatalf("cancelled wait still scannable: %+v", r.AgentWait)
 	}
-	p := got.Supervision.parking()
-	if p == nil || p.AgentWait.Outcome != agentWaitOutcomeCancelled || !p.WatchStopped {
+	if p := got.Supervision.parking(); p == nil || p.AgentWait.Outcome != agentWaitOutcomeCancelled || !p.WatchStopped {
 		t.Fatalf("cancelled park = %+v", p)
 	}
 }
 
 func TestAgentWaitExpiredBelowNewerReviewStillWakes(t *testing.T) {
-	s, f, task := newSupervisedService(t)
-	holdDigest(s)
-	enableWaitUntilForTest(t, s)
-	f.setSessions("box", reviewWorker(proto.StatusIdle))
-	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatal(resultText(res))
-	}
-	p := todoNow(s, task.ID).Supervision.parking()
-	if _, _, err := s.updateAgentWait(context.Background(), task.ID, p.At, func(r *TaskReview) bool {
-		r.Until = time.Now().Add(-time.Minute)
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.updateSupervision(context.Background(), task.ID, func(v *Supervision) bool {
+	s, f, task := newWaitUntilFixture(t)
+	expireWaitUntil(t, s, task.ID)
+	mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
 		v.State = reviewRework
 		v.Reviews = append(v.Reviews, TaskReview{At: time.Now(), Verdict: reviewRework})
 		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	now := time.Now()
-	if r := pendingAgentWaitReview(todoNow(s, task.ID), now); r == nil {
+	if pendingAgentWaitReview(todoNow(s, task.ID), now) == nil {
 		t.Fatal("expired wait below a newer review was not scan-selected")
 	}
 	s.sweepAgentWaits(context.Background(), now)
 	s.sweepAgentWaits(context.Background(), time.Now())
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var timeout int
-	for _, a := range f.agentSent {
-		if text, _ := a["text"].(string); a["session_id"] == "s1" && strings.Contains(text, "ended (timeout)") {
-			timeout++
-		}
-	}
-	if timeout != 1 {
-		t.Fatalf("timeout wakes = %d, want 1", timeout)
+	if got := len(sentWakes(f, "ended (timeout)")); got != 1 {
+		t.Fatalf("timeout wakes = %d, want 1", got)
 	}
 }
 
 func TestAgentWaitCancelledByOtherWorkStillWakesOriginalSession(t *testing.T) {
-	s, f, task := newSupervisedService(t)
-	holdDigest(s)
-	enableWaitUntilForTest(t, s)
-	f.setSessions("box", reviewWorker(proto.StatusIdle))
-	if res := s.agentTool(context.Background(), "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatal(resultText(res))
-	}
-	before := todoNow(s, task.ID)
-	s.cancelAgentWaitOnWork(context.Background(), before)
-	// A newer turn/review can clear reviewParked before the cancellation notice is delivered.
-	if _, _, err := s.updateSupervision(context.Background(), task.ID, func(v *Supervision) bool {
+	s, f, task := newWaitUntilFixture(t)
+	s.cancelAgentWaitOnWork(context.Background(), todoNow(s, task.ID))
+	mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
 		v.State = reviewRework
 		v.Reviews = append(v.Reviews, TaskReview{At: time.Now(), Verdict: reviewRework})
 		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	s.sweepAgentWaits(context.Background(), time.Now())
-	f.mu.Lock()
-	var texts []string
-	for _, a := range f.agentSent {
-		if a["session_id"] == "s1" {
-			if text, _ := a["text"].(string); strings.Contains(text, "ended (cancelled)") {
-				texts = append(texts, text)
-			}
-		}
+	s.agentWaitWg.Wait()
+	sent := sentWakes(f, "ended (cancelled)")
+	if len(sent) != 1 || !strings.Contains(sent[0]["text"].(string), "superseded by newer work") {
+		t.Fatalf("cancellation notices = %d: %v", len(sent), sent)
 	}
-	f.mu.Unlock()
-	if len(texts) != 1 || !strings.Contains(texts[0], "superseded by newer work") {
-		t.Fatalf("cancellation notices = %d: %v", len(texts), texts)
-	}
-	got := todoNow(s, task.ID)
-	r := got.Supervision.Reviews[len(got.Supervision.Reviews)-2]
-	if r.AgentWait.Outcome != agentWaitOutcomeCancelled || r.AgentWait.WakeSentAt.IsZero() {
+	reviews := todoNow(s, task.ID).Supervision.Reviews
+	if r := reviews[len(reviews)-2]; r.AgentWait.Outcome != agentWaitOutcomeCancelled || r.AgentWait.WakeSentAt.IsZero() {
 		t.Fatalf("cancelled wake not committed on older review: %+v", r.AgentWait)
 	}
 }
 
 func TestAgentWaitSkipsGenericPRRouter(t *testing.T) {
-	s, _, task := newSupervisedService(t)
-	enableWaitUntilForTest(t, s)
-	ctx := context.Background()
-	if res := s.agentTool(ctx, "box", "s1", "wait_until", waitUntilTestArgs("1h")); res.IsError {
-		t.Fatal(resultText(res))
-	}
+	s, _, task := newWaitUntilFixture(t)
 	cur := todoNow(s, task.ID)
-	held := cur.Supervision.parking()
-	routes, err := s.routePREvents(ctx, cur, todoStage{}, held, TodoPRStatus{URL: "https://github.com/acme/widgets/pull/42", State: "closed", Conflicts: true})
+	routes, err := s.routePREvents(context.Background(), cur, todoStage{}, cur.Supervision.parking(), TodoPRStatus{URL: "https://github.com/acme/widgets/pull/42", State: "closed", Conflicts: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if routes.terminal || routes.conflict || routes.review || routes.terminalFallback != (todoruntime.Key{}) || routes.conflictFallback != (todoruntime.Key{}) || routes.reviewFallback != (todoruntime.Key{}) {
 		t.Fatalf("generic PR route handled Agent wait: %+v", routes)
+	}
+}
+
+func TestSweepAgentWaitsReleasesWakeMutexOnStoreError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hit  bool
+	}{{"hit", true}, {"timeout", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, task := newWaitUntilFixture(t)
+			ctx := context.Background()
+			if tc.hit {
+				mustUpdateSup(t, s, task.ID, func(v *Supervision) bool {
+					p := &v.Reviews[len(v.Reviews)-1]
+					p.ExternalPR = &externalPRObservation{URL: p.Evidence.URL, State: "merged", CheckedAt: time.Now()}
+					p.AgentWait.Outcome = agentWaitOutcomeHit
+					v.State = reviewPending
+					return true
+				})
+			} else {
+				expireWaitUntil(t, s, task.ID)
+				s.sweepAgentWaits(ctx, time.Now())
+			}
+			f.beforeSend = func() { s.setStore(func() Store { return overrideDB(new(db.DB), waitErrStore{}) }) }
+			s.sweepAgentWaits(ctx, time.Now())
+			s.setStore(nil)
+			s.sweepAgentWaits(ctx, time.Now())
+			if r := latestAgentWaitReview(todoNow(s, task.ID)); r == nil || r.AgentWait.WakeSentAt.IsZero() {
+				t.Fatalf("wake mutex leaked after store error: review=%+v", r)
+			}
+		})
+	}
+}
+
+func TestWaitUntilCanonicalMachineAndConcurrentSupervisorGuard(t *testing.T) {
+	s, _, task := newWaitUntilFixture(t)
+	ctx := context.Background()
+	d := newFleetDevs()
+	d.add("box", "Box")
+	d.add("box2", "Box 2")
+	s.devs = &aliasDevs{fleetDevs: d, alias: map[string]string{"old-box": "box"}}
+	if err := s.linkTodoAgentWithSource(ctx, task.ID, "box", "leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.waitUntilAvailable(ctx, "old-box", "leader-1") {
+		t.Error("aliased sourceLeader must not access wait_until")
+	}
+	if err := s.linkTodoAgent(ctx, task.ID, "box2", "s1", "Other", "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if res := s.agentTool(ctx, "box2", "s1", "wait_until", waitUntilTestArgs("1h")); !res.IsError {
+		t.Errorf("cross-machine s1 got non-error: %s", resultText(res))
+	}
+	p, err := s.waitUntilPark(waitUntilArgs{Reason: "pr", Until: "1h", URL: "https://github.com/acme/widgets/pull/42", PREvent: "merged"}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, next := range map[string]Supervision{
+		"supervisor_park":   {State: reviewParked, Reviews: []TaskReview{{At: time.Now(), Verdict: reviewParked, Until: time.Now().Add(time.Hour)}}},
+		"review_pending":    {State: reviewPending},
+		"review_needs_user": {State: reviewNeedsUser},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustUpdateSup(t, s, task.ID, func(v *Supervision) bool { v.State, v.Reviews = next.State, next.Reviews; return true })
+			if err := s.admitAgentWait(ctx, todoNow(s, task.ID), p, &agentWaitState{ID: "w-" + name, Machine: "box", Session: "s1"}, time.Now().UTC()); err == nil {
+				t.Fatalf("admitAgentWait clobbered %s", name)
+			}
+		})
 	}
 }
