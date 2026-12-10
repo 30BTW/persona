@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package agentnaming
 
 import (
 	"context"
@@ -8,16 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
-	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		namingReply(w, "Fix PDF export")
+	s, f, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) {
+		namingReplyAN1(w, "Fix PDF export")
 	})
 	c := f.sessions["server"][0]
-	if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
+	if !s.TryName(context.Background(), "server", c, time.Now()) {
 		t.Fatal("first naming was not dispatched")
 	}
 	for _, title := range []string{
@@ -27,17 +24,17 @@ func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
 	} {
 		current := c
 		current.Title = title
-		if got := s.agentNaming().DisplayName("server", current); got != "Fix PDF export" {
+		if got := s.DisplayName("server", current); got != "Fix PDF export" {
 			t.Errorf("frame %q hid the saved name: %q", title, got)
 		}
-		if s.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
+		if s.TryName(context.Background(), "server", current, time.Now()) {
 			t.Errorf("frame %q dispatched a second naming", title)
 		}
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("model calls = %d, want 1", calls.Load())
 	}
-	record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
+	record := ledgerRecordAN1(s, Key("server", c.SessionID))
 	if record.Changes != 1 {
 		t.Fatalf("successful changes = %d, want 1", record.Changes)
 	}
@@ -56,7 +53,7 @@ func TestAgentNameSpinnerDisplayKeepsOneShot(t *testing.T) {
 			current := c
 			current.Title = "◑ Claude Code"
 			test.mutate(&current)
-			if got := s.agentNaming().DisplayName("server", current); got != "" {
+			if got := s.DisplayName("server", current); got != "" {
 				t.Fatalf("protected native title was overridden: %q", got)
 			}
 		})
@@ -80,31 +77,31 @@ func TestAgentNameSpinnerDuringModelResult(t *testing.T) {
 		{"unknown source", "◑ Claude Code", proto.TitleSourceUnknown, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var f *fakeHub
-			s, hub, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			var f *fakeHubAN1
+			s, hub, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) {
 				f.mu.Lock()
 				f.sessions["server"][0].Title = test.title
 				f.sessions["server"][0].TitleSource = test.source
 				f.sessions["server"][0].TitleManual = test.manual
 				f.mu.Unlock()
-				namingReply(w, "Fix PDF export")
+				namingReplyAN1(w, "Fix PDF export")
 			})
 			f = hub
 			c := f.sessions["server"][0]
-			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
+			if !s.TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("first naming was not dispatched")
 			}
 			f.mu.Lock()
 			current := f.sessions["server"][0]
 			f.mu.Unlock()
-			if got := s.agentNaming().DisplayName("server", current); got != test.want {
+			if got := s.DisplayName("server", current); got != test.want {
 				t.Fatalf("late result display = %q, want %q", got, test.want)
 			}
-			record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
+			record := ledgerRecordAN1(s, Key("server", c.SessionID))
 			wantChanges := 0
 			if test.want != "" {
 				wantChanges = 1
-				if s.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
+				if s.TryName(context.Background(), "server", current, time.Now()) {
 					t.Fatal("default dispatched a second naming")
 				}
 			}

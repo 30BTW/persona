@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package agentnaming
 
 import (
 	"context"
@@ -8,37 +6,36 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestAgentNamePromptFallbackDisplayAndRestart(t *testing.T) {
 	for _, initial := range []string{"◑ Claude Code", "Task: repair PDF export"} {
 		t.Run(initial, func(t *testing.T) {
-			s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
-				namingReply(w, "Fix PDF export")
+			s, f, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) {
+				namingReplyAN1(w, "Fix PDF export")
 			})
 			f.mu.Lock()
 			f.sessions["server"][0].Agent = "claude"
 			f.sessions["server"][0].Title = initial
 			c := f.sessions["server"][0]
 			f.mu.Unlock()
-			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
+			if !s.TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("initial naming was not dispatched")
 			}
-			restarted := newServiceOn(t, f, s.store())
-			for _, service := range []*Service{s, restarted} {
+			restarted := newComponentOnAN1(t, f, s.host.Store())
+			for _, service := range []*Component{s, restarted} {
 				for _, title := range []string{"◐ Claude Code", "Task: repair PDF export", "Claude Code", "## Task", "◑ Claude Code", "在示例 App 的列表页增加分类筛选…", "你是收件箱评审助手，执行一次只读审查…", "参考已有的示例账户，检查代理设置…", "这个如果合并到发布分支后，需要哪些检查…", "Fix search"} {
 					current := c
 					current.Title = title
-					if got := service.agentNaming().DisplayName("server", current); got != "Fix PDF export" {
+					if got := service.DisplayName("server", current); got != "Fix PDF export" {
 						t.Errorf("fallback %q hid saved name: %q", title, got)
 					}
-					if service.agentNaming().TryName(context.Background(), "server", current, time.Now()) {
+					if service.TryName(context.Background(), "server", current, time.Now()) {
 						t.Errorf("fallback %q dispatched another default naming", title)
 					}
 				}
-				record := service.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
+				record := ledgerRecordAN1(service, Key("server", c.SessionID))
 				if record.Changes != 1 || record.RawTitle != initial {
 					t.Fatalf("display changed the durable record: %+v", record)
 				}
@@ -64,7 +61,7 @@ func TestAgentNamePromptFallbackDisplayAndRestart(t *testing.T) {
 					current := c
 					current.Title = "Task: a different fallback"
 					test.mutate(&current)
-					if got := restarted.agentNaming().DisplayName("server", current); got != "" {
+					if got := restarted.DisplayName("server", current); got != "" {
 						t.Fatalf("protected native title overridden: %q", got)
 					}
 				})
@@ -94,15 +91,15 @@ func TestAgentNamePromptFallbackDuringModelResult(t *testing.T) {
 		{"auto source", "◑ Claude Code", "Task: repair PDF export", "claude", proto.TitleSourceAuto, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var f *fakeHub
-			s, hub, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			var f *fakeHubAN1
+			s, hub, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) {
 				f.mu.Lock()
 				f.sessions["server"][0].Title = test.after
 				f.sessions["server"][0].Agent = test.agent
 				f.sessions["server"][0].TitleSource = test.source
 				f.sessions["server"][0].TitleManual = test.manual
 				f.mu.Unlock()
-				namingReply(w, "Fix PDF export")
+				namingReplyAN1(w, "Fix PDF export")
 			})
 			f = hub
 			f.mu.Lock()
@@ -110,16 +107,16 @@ func TestAgentNamePromptFallbackDuringModelResult(t *testing.T) {
 			f.sessions["server"][0].Title = test.before
 			c := f.sessions["server"][0]
 			f.mu.Unlock()
-			if !s.agentNaming().TryName(context.Background(), "server", c, time.Now()) {
+			if !s.TryName(context.Background(), "server", c, time.Now()) {
 				t.Fatal("initial naming was not dispatched")
 			}
 			f.mu.Lock()
 			current := f.sessions["server"][0]
 			f.mu.Unlock()
-			if got := s.agentNaming().DisplayName("server", current); got != test.want {
+			if got := s.DisplayName("server", current); got != test.want {
 				t.Fatalf("late result = %q, want %q", got, test.want)
 			}
-			record := s.agentNaming().LedgerRecord(agentnaming.Key("server", c.SessionID))
+			record := ledgerRecordAN1(s, Key("server", c.SessionID))
 			wantChanges := 0
 			if test.want != "" {
 				wantChanges = 1
