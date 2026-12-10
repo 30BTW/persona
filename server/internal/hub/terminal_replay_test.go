@@ -9,7 +9,7 @@ import (
 )
 
 func TestTerminalReplaySnapshot(t *testing.T) {
-	t.Setenv("PERSONA_TERMINAL_LOCAL_OUTPUT", "1")
+	setTerminalLocalOutputTestEnv(t, "")
 	synctest.Test(t, func(t *testing.T) {
 		rig := newTerminalOutputTestRig(t, true, true)
 		h := rig.hub
@@ -95,4 +95,36 @@ func TestTerminalReplaySnapshot(t *testing.T) {
 		synctest.Wait()
 		request(controller, "alias", "e1", 8, terminalReplayGone)
 	})
+}
+
+func TestTerminalReplayDisabled(t *testing.T) {
+	for _, value := range []string{"0", "false"} {
+		t.Run(value, func(t *testing.T) {
+			setTerminalLocalOutputTestEnv(t, value)
+			synctest.Test(t, func(t *testing.T) {
+				rig := newTerminalOutputTestRig(t, true, true)
+				h, c := rig.hub, enClient()
+				c.role = roleFull
+				h.terminalSubscribe(t.Context(), c, "m1", "s1", "", 0, nil, false)
+				synctest.Wait()
+				terminalOutputRead(t, rig.watches)
+				h.onTerminalFrame("m1", json.RawMessage(`{"session_id":"s1","epoch":"e1","seq":1,"full":true,"cols":80,"rows":24,"data":"eA=="}`))
+				wantTerminalPacingFrame(t, c, 1, true)
+
+				terminalOutputCommand(t, h, t.Context(), c, map[string]any{
+					"type": "terminal_replay", "machine_id": "m1", "session_id": "s1",
+					"request_id": "disabled", "epoch": "e1", "after_seq": 0,
+				})
+				raw := terminalOutputRead(t, c.out)
+				var reply terminalReplayReply
+				if err := json.Unmarshal(raw, &reply); err != nil {
+					t.Fatal(err)
+				}
+				if reply.Type != "terminal_replay" || reply.RequestID != "disabled" || reply.Status != terminalReplayGone ||
+					reply.Epoch != "" || reply.EndSeq != 0 || reply.Frames == nil || len(reply.Frames) != 0 {
+					t.Fatalf("unexpected disabled replay reply %s", raw)
+				}
+			})
+		})
+	}
 }

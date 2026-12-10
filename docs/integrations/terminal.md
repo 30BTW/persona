@@ -1668,8 +1668,10 @@ terminal counts as given back.
 
 ## 33. Same-machine terminal output (Phase 2A, Step 1)
 
-This Core protocol serves terminal viewers running on the computer that hosts the pane. It is disabled by default.
-Start the Hub with `PERSONA_TERMINAL_LOCAL_OUTPUT=1` to enable `terminal_local_output` and `terminal_replay`.
+This Core protocol serves terminal viewers running on the computer that hosts the pane. The Hub enables
+`terminal_local_output` and `terminal_replay` by default. For emergency rollback, start the Hub with
+`PERSONA_TERMINAL_LOCAL_OUTPUT=0` or `PERSONA_TERMINAL_LOCAL_OUTPUT=false` (case-insensitive) to disable both.
+The Desktop/Web **Settings → Labs → Faster local terminal output** toggle remains off by default.
 The Node and Hub keep the existing WebSocket path for viewers. A Manager has to advertise support and a Node must
 acknowledge the optional `output_watch_id` on `terminal.watch` with `local_output: true`. Mixed-version connections
 keep the normal stream when either announcement is missing. A fitted terminal has no local frame stream.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -61,7 +62,11 @@ func newTerminalOutputTestRig(t *testing.T, managerSupports, nodeSupports bool) 
 					return nil, err
 				}
 				rig.watches <- params.Watch
-				return map[string]any{"control": len(params.Control) != 0, "local_output": nodeSupports && params.Watch != ""}, nil
+				reply := map[string]any{"control": len(params.Control) != 0}
+				if nodeSupports {
+					reply["local_output"] = params.Watch != ""
+				}
+				return reply, nil
 			case "terminal.unwatch":
 				return struct{}{}, nil
 			}
@@ -149,28 +154,43 @@ func terminalOutputAuthFields(asked, local, nonce string) map[string]any {
 		"local_machine_id": local, "nonce": nonce}
 }
 
-func TestTerminalOutputDefaultOffAndRollingCompatibility(t *testing.T) {
+func setTerminalLocalOutputTestEnv(t *testing.T, value string) {
+	t.Helper()
+	const key = "PERSONA_TERMINAL_LOCAL_OUTPUT"
+	t.Setenv(key, value)
+	if value == "" {
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTerminalOutputAdvertisementAndFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name, flag string
 		manager    bool
 		node       bool
+		advertise  bool
 		offer      bool
 	}{
-		{"default off", "", true, true, false},
-		{"old Manager", "1", false, true, false},
-		{"old Node", "1", true, false, true},
+		{name: "old Manager", node: true, advertise: true},
+		{name: "old Node", manager: true, advertise: true, offer: true},
+		{name: "disabled by zero", flag: "0", manager: true, node: true},
+		{name: "disabled by false", flag: "false", manager: true, node: true},
+		{name: "disabled by padded zero", flag: " 0 ", manager: true, node: true},
+		{name: "disabled by padded mixed-case false", flag: " FaLsE ", manager: true, node: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("PERSONA_TERMINAL_LOCAL_OUTPUT", tc.flag)
+			setTerminalLocalOutputTestEnv(t, tc.flag)
 			synctest.Test(t, func(t *testing.T) {
 				rig := newTerminalOutputTestRig(t, tc.manager, tc.node)
 				h := rig.hub
 				c := enClient()
 				c.role = roleFull
-				features := h.features()
+				features := h.hello().Features
 				for _, flag := range []string{devicewire.CapabilityTerminalOutput, featureTerminalReplay} {
-					if got := slices.Contains(features, flag); got != (tc.flag == "1") {
-						t.Fatalf("feature %s advertised = %t", flag, got)
+					if got := slices.Contains(features, flag); got != tc.advertise {
+						t.Fatalf("feature %s advertised = %t, want %t", flag, got, tc.advertise)
 					}
 				}
 				h.terminalSubscribe(t.Context(), c, "m1", "s1", "", 0, nil, false)
@@ -189,7 +209,7 @@ func TestTerminalOutputDefaultOffAndRollingCompatibility(t *testing.T) {
 }
 
 func TestTerminalOutputAdmissionAndRenewal(t *testing.T) {
-	t.Setenv("PERSONA_TERMINAL_LOCAL_OUTPUT", "1")
+	setTerminalLocalOutputTestEnv(t, "")
 	synctest.Test(t, func(t *testing.T) {
 		rig := newTerminalOutputTestRig(t, true, true)
 		h := rig.hub

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -17,7 +18,8 @@ import (
 const featureTerminalReplay = "terminal_replay"
 
 func terminalLocalOutputEnabled() bool {
-	return os.Getenv("PERSONA_TERMINAL_LOCAL_OUTPUT") == "1"
+	value := strings.TrimSpace(os.Getenv("PERSONA_TERMINAL_LOCAL_OUTPUT"))
+	return value != "0" && !strings.EqualFold(value, "false")
 }
 
 // terminalOutputTarget identifies both hops. The Manager fences the second hop
