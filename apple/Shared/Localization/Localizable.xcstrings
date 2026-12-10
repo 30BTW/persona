@@ -8099,6 +8099,30 @@
       },
       "extractionState": "manual"
     },
+    "%lld more running [Assistant Sidebar f54ff7]": {
+      "comment": "Sidebar row that folds the chats past the limit, all of them running; tap to show them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld more running"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほか %1$lld 件が実行中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %1$lld 条正在运行"
+          }
+        }
+      }
+    },
     "%lld more to-dos [To-dos Calendar]": {
       "comment": "The to-dos calendar's pill: how many more to-dos an hour, a day's All Day row or a day of the month has than it shows; a tap shows them.",
       "extractionState": "manual",
@@ -8135,6 +8159,78 @@
         }
       }
     },
+    "%lld more unread [Assistant Sidebar 058f30]": {
+      "comment": "Sidebar row that folds the chats past the limit, all of them unread; tap to show them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld more unread"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほか %1$lld 件が未読"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %1$lld 条完成未看"
+          }
+        }
+      }
+    },
+    "%lld more waiting for you [Assistant Sidebar 75a65b]": {
+      "comment": "Sidebar row that folds the chats past the limit, all of them waiting on the user; tap to show them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld more waiting for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほか %1$lld 件が対応待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %1$lld 条等你回复"
+          }
+        }
+      }
+    },
+    "%lld more: %@ [Assistant Sidebar 4b11bf]": {
+      "comment": "Sidebar row that folds the chats past the limit when they are of several kinds: the total, then each kind's count joined by the list separator.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld more: %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほか %1$lld 件：%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %1$lld 条：%2$@"
+          }
+        }
+      }
+    },
     "%lld Picked": {
       "localizations": {
         "en": {
@@ -8153,6 +8249,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已选 %1$lld"
+          }
+        }
+      }
+    },
+    "%lld running [Assistant Sidebar cc10db]": {
+      "comment": "One part of the sidebar's fold row: how many folded chats are running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld running"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中 %1$lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 条正在运行"
           }
         }
       }
@@ -15622,6 +15742,30 @@
       },
       "extractionState": "manual"
     },
+    "%lld unread [Assistant Sidebar dc1b1a]": {
+      "comment": "One part of the sidebar's fold row: how many folded chats are unread.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld unread"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未読 %1$lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 条完成未看"
+          }
+        }
+      }
+    },
     "%lld unread [Lark Pinned Shelf be6134]": {
       "localizations": {
         "en": {
@@ -15951,6 +16095,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld件がiPhoneへの送信待ち"
+          }
+        }
+      }
+    },
+    "%lld waiting for you [Assistant Sidebar f33b5b]": {
+      "comment": "One part of the sidebar's fold row: how many folded chats wait on the user.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld waiting for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対応待ち %1$lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 条等你回复"
           }
         }
       }
@@ -137316,6 +137484,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待答复"
+          }
+        }
+      }
+    },
+    "Waiting for You [Assistant Sidebar dd81ed]": {
+      "comment": "Sidebar section heading: Persona chats with a question, an approval or a reply waiting on the user.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for You"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたの対応待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你回复"
           }
         }
       }

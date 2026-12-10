@@ -279,6 +279,95 @@ struct AssistantTopBarTests {
                 == ["bg", "inbox", "task", "a", "lark"])
     }
 
+    /// Waiting for You and Recent (#28606, as on the web): the waiting chats above Recent; the running and unread ones
+    /// in Recent, in its order; none of them takes one of Recent's five places. Together they show at most the limit,
+    /// the waiting ones first, then in Recent's order; the rest fold into one row, under Waiting for You when the limit
+    /// reaches into it, else at the end of Recent; a tap shows them where they belong.
+    @Test func waitingRunningAndUnreadTakeNoneOfRecentsPlacesUpToTheLimit() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func s(_ id: String, _ minutesAgo: Double, _ state: String = "idle", awaits: Bool = false) throws -> Session {
+            var o: [String: Any] = ["session_id": id, "machine_id": "hub", "status": state == "working" ? "working" : "idle",
+                                    "state": state, "title": id, "assistant": true, "origin": "user"]
+            if awaits { o["awaits_reply"] = true }
+            var x = try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject: o))
+            x.updatedAt = now.addingTimeInterval(-minutesAgo * 60)
+            return x
+        }
+        let main = try s("main", 0)
+        // newest first: running r…, waiting w1 / a1, unread u…, and plain chats p1 … p7 between them
+        let all = [main, try s("r1", 1, "working"), try s("p1", 2), try s("w1", 3, "needs_you"), try s("u1", 4, "unread"),
+                   try s("p2", 5), try s("r2", 6, "working"), try s("a1", 7, awaits: true), try s("p3", 8), try s("p4", 9),
+                   try s("u2", 10, "unread"), try s("p5", 11), try s("p6", 12), try s("r3", 13, "working"), try s("p7", 14)]
+        let ids = { (rows: [Session]) in rows.map(\.sessionID) }
+        func plan(limit: Int, open: Bool = false) -> AssistantSidebarGroups.Sections {
+            AssistantSidebarGroups.sections(all, leaders: [], main: main.key, background: nil, limit: limit, open: open)
+        }
+
+        let roomy = plan(limit: 99)
+        #expect(ids(roomy.waiting) == ["w1", "a1"])
+        #expect(ids(roomy.recent) == ["r1", "p1", "u1", "p2", "r2", "p3", "p4", "u2", "p5", "r3"])
+        #expect(roomy.folded.isEmpty && roomy.foldAt == nil)
+        #expect(ids(AssistantSidebarGroups.recent(all, leaders: [], main: main.key, background: nil))
+                == ids(AssistantSidebarGroups.sections(all, leaders: [], main: main.key, background: nil).recent))
+
+        // 7 of them, a limit of 4: both waiting, then r1 and u1 in Recent's order; r2, u2 and r3 fold, at Recent's end,
+        // and take none of its five places either
+        let tight = plan(limit: 4)
+        #expect(ids(tight.waiting) == ["w1", "a1"])
+        #expect(ids(tight.recent) == ["r1", "p1", "u1", "p2", "p3", "p4", "p5"])
+        #expect(tight.folded == [.running: 2, .unread: 1])
+        #expect(tight.foldAt == .recent)
+        // open, every one shows where it belongs; the row still knows what it folds and stays where it was
+        let open = plan(limit: 4, open: true)
+        #expect(ids(open.waiting) == ["w1", "a1"] && ids(open.recent) == ids(roomy.recent))
+        #expect(open.folded == tight.folded && open.foldAt == .recent)
+
+        // more waiting than the limit: the row ends Waiting for You, and every running and unread one waits behind it
+        let waiting = plan(limit: 1)
+        #expect(ids(waiting.waiting) == ["w1"])
+        #expect(ids(waiting.recent) == ["p1", "p2", "p3", "p4", "p5"])
+        #expect(waiting.foldAt == .waiting)
+        #expect(waiting.folded == [.waiting: 1, .running: 3, .unread: 2])
+        #expect(AssistantSidebarGroups.attentionLimit == 5)
+
+        // at every limit, what folds is what is past it, each chat counted once under one kind
+        let attention = ids(roomy.waiting).count + roomy.recent.filter { AssistantSidebarGroups.attention(of: $0) != nil }.count
+        for limit in 0...8 {
+            let p = plan(limit: limit)
+            let folded = p.folded.values.reduce(0, +)
+            #expect(folded == max(0, attention - limit), "limit \(limit)")
+            #expect(p.waiting.count + p.recent.filter { AssistantSidebarGroups.attention(of: $0) != nil }.count + folded == attention, "limit \(limit)")
+            #expect((p.foldAt == nil) == (folded == 0), "limit \(limit)")
+        }
+    }
+
+    /// The fold row's total is the sum of the kinds it names (#28606), for one kind and for several, in every mix: the
+    /// first number in its words is the total, and the ones after it are each kind's count, in its order.
+    @Test func attentionFoldRowTotalIsTheSumOfItsKinds() {
+        let numbers = { (text: String) in text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
+        for w in 0...3 { for r in 0...3 { for u in 0...3 where w + r + u > 0 {
+            var folded: [AssistantSidebarGroups.Attention: Int] = [:]
+            if w > 0 { folded[.waiting] = w }
+            if r > 0 { folded[.running] = r }
+            if u > 0 { folded[.unread] = u }
+            let shown = numbers(AssistantSidebarGroups.Attention.foldedText(folded))
+            let parts = [w, r, u].filter { $0 > 0 }
+            #expect(shown.first == w + r + u, "\(folded)")
+            #expect(parts.count == 1 ? shown.count == 1 : Array(shown.dropFirst()) == parts, "\(folded)")
+        } } }
+    }
+
+    /// The fold row names how many it holds and of which kinds (#28606).
+    @Test func attentionFoldRowNamesWhatItHolds() {
+        let one = AssistantSidebarGroups.Attention.foldedText([.running: 3])
+        #expect(one == String(localized: "\(3) more running [Assistant Sidebar f54ff7]"))
+        let mixed = AssistantSidebarGroups.Attention.foldedText([.unread: 2, .waiting: 1])
+        let parts = [String(localized: "\(1) waiting for you [Assistant Sidebar f33b5b]"),
+                     String(localized: "\(2) unread [Assistant Sidebar dc1b1a]")].joined(separator: String(localized: ", [List Separator]"))
+        #expect(mixed == String(localized: "\(3) more: \(parts) [Assistant Sidebar 4b11bf]"))
+        #expect(mixed.contains("3") && mixed.contains("1") && mixed.contains("2"))
+    }
+
     /// A scheduled task's chat the hub does not mark with an origin yet is still known from the tasks and runs
     /// (#2838, #6228): it leaves Recent the same way an `origin == "task"` chat does.
     @Test func recentLeavesOutTaskChatsKnownFromTheTasks() throws {
