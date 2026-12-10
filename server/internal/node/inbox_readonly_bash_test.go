@@ -1737,3 +1737,91 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		})
 	}
 }
+
+func TestInboxReadOnlyBashRGFindAndGitDiffPlumbing(t *testing.T) {
+	needsLarkGate(t)
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanDir := filepath.Join(f.home, "clean_rg_find_git_repo")
+	if err := os.MkdirAll(cleanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		// rg read-only flags matching already-allowed counterparts
+		{"rg short hidden flag", "rg -. needle"},
+		{"rg bundled short hidden flag", "rg -n. needle"},
+		{"rg pretty long flag", "rg --pretty needle"},
+		{"rg max-columns-preview", "rg --max-columns=120 --max-columns-preview needle"},
+		{"rg no-context-separator", "rg -C 2 --no-context-separator needle"},
+		{"rg path-separator space", "rg --path-separator / needle"},
+		{"rg path-separator inline", "rg --path-separator=/ needle"},
+		{"rg buffering flags", "rg --line-buffered --block-buffered needle"},
+		{"rg ignore scope flags", "rg --no-ignore-global --no-ignore-parent --no-require-git needle"},
+		// find read-only flags/actions
+		{"find quit action", "find . -type f -name '*.go' -quit"},
+		{"find leading -E regex mode", "find -E . -maxdepth 2 -regex '.*\\.(go|md)'"},
+		// git diff-* plumbing and diff/log display flags
+		{"git diff-tree recursive name-only", "git diff-tree --no-commit-id --name-only -r HEAD"},
+		{"git diff-tree root stat", "git diff-tree --root --stat HEAD"},
+		{"git diff-index quiet cached", "git diff-index --quiet --cached HEAD"},
+		{"git diff-files name-status", "git diff-files --name-status"},
+		{"git diff no-prefix and -W", "git diff --no-prefix -W HEAD~1 HEAD"},
+		{"git diff function-context and word-diff-regex space", "git diff --function-context --word-diff-regex '[^[:space:]]' HEAD~1 HEAD"},
+		{"git show word-diff-regex inline and no-prefix", "git show --word-diff-regex='[^[:space:]]' --no-prefix HEAD"},
+		{"git log word-diff-regex space", "git log -n 5 --word-diff-regex 'needle'"},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			before := len(f.fh.interactions())
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec != "allow" {
+				t.Fatalf("read-only cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
+			}
+			if len(f.fh.interactions()) != before {
+				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name string
+		cmd  string
+	}{
+		{"rg -. with symlink follow -L", "rg -. -L needle"},
+		{"rg -. credential path", "rg -. needle .env"},
+		{"rg --pretty inline value", "rg --pretty=always needle"},
+		{"rg --path-separator missing value", "rg --path-separator"},
+		{"find -E with symlink follow -L", "find -E -L . -type f"},
+		{"find -quit with -delete", "find . -type f -delete -quit"},
+		{"git diff-tree --stdin", "git diff-tree --stdin HEAD"},
+		{"git diff-tree --output", "git diff-tree --output=/tmp/out -r HEAD"},
+		{"git diff-tree credential pathspec", "git diff-tree -r HEAD -- .env"},
+		{"git diff-index --no-index", "git diff-index --no-index a b"},
+		{"git diff-files --ext-diff", "git diff-files --ext-diff"},
+		{"git shortlog --word-diff-regex", "git shortlog --word-diff-regex needle"},
+		{"git shortlog -W", "git shortlog -W"},
+		{"git log -r scoped to diff-tree", "git log -r -n 5"},
+		{"git log --no-commit-id scoped to diff-tree", "git log --no-commit-id -n 5"},
+		{"git diff --no-prefix inline value", "git diff --no-prefix=1 HEAD"},
+		{"git diff --word-diff-regex missing value", "git diff --word-diff-regex"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("unsafe cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+}
