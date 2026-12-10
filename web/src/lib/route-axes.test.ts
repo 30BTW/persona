@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { axisChoices, effortChoicesFor, NATIVE_CHANNEL, pairSource, routeAxes, routeWords, sourceFor, type AxisSource } from "./route-axes";
 
-// What a computer's launcher list looks like in the field: native runtimes mixed with gateway launchers.
+// What a typical computer's launcher list looks like: native runtimes mixed with gateway launchers.
 const sources: AxisSource[] = [
   { id: "claude", name: "Claude Code", engine: "claude" },
   { id: "codex", name: "Codex", engine: "codex" },
@@ -98,7 +98,7 @@ describe("linkage", () => {
   });
 });
 
-// The shape a live hub sends (synthetic names): each runtime's own sign-in, one gateway's CLI launchers, its direct API
+// The shape a Hub contract response uses (synthetic names): each runtime's own sign-in, one gateway's CLI launchers, its direct API
 // launcher under the same display name, and the execution catalog's `execution:<channel>:<runtime>` routes for the same
 // gateway, Oh My Pi among them.
 const live: AxisSource[] = [

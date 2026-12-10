@@ -11121,9 +11121,9 @@ export interface MemoryPlaceRef {
  * The where dimension of applicability. mode is the three-way value; places is the set of places the entry was said
  * in or has been used at (evidence that it holds there); excluded is the set of places the owner corrected as not
  * applicable to it; reincluded names places where a later correction restores applicability; the deepest
- * excluded/reincluded node covering the session wins and equal depth keeps the exclusion. With the opt-in H2 assembly
- * switch on, the hub matches the receiving conversation's place on the same wide-to-narrow line; unknown facts fail
- * open. Off or absent, the block never filters.
+ * excluded/reincluded node covering the session wins and equal depth keeps the exclusion. With the opt-in
+ * applicability assembly switch on, the hub matches the receiving conversation's place on the same wide-to-narrow
+ * line; unknown facts fail open. Off or absent, the block never filters.
  */
 export interface MemoryWhere {
   mode: MemoryApplicabilityMode;
@@ -11145,9 +11145,9 @@ export interface MemoryWhere {
 /**
  * The who dimension of applicability: which kind of actor the entry is for. executors lists the roles the entry
  * explicitly names when mode is limited: main (the owner's main conversation), leader (a direction or supervisor
- * conversation), worker (an agent dispatched on a task), background (background processing). With the opt-in H2
- * assembly switch on, the hub maps the receiving conversation and dispatch path to these roles and applies a limited
- * list; unknown roles fail open. Off or absent, the block never filters.
+ * conversation), worker (an agent dispatched on a task), background (background processing). With the opt-in
+ * applicability assembly switch on, the hub maps the receiving conversation and dispatch path to these roles and
+ * applies a limited list; unknown roles fail open. Off or absent, the block never filters.
  */
 export interface MemoryWho {
   mode: MemoryApplicabilityMode;
@@ -11174,9 +11174,9 @@ export interface MemoryWhenEnd {
  * The when dimension of applicability: the entry's own validity window, independent of its category. mode is the
  * three-way value: limited carries start and/or end bounds; any is a long-standing rule with no stated end (a
  * statement such as 'from now on' is a time stance, not a place scope); unstated means the entry says nothing about
- * time and it never retires by age. start and end.date use YYYY, YYYY-MM or YYYY-MM-DD. With the opt-in H2 assembly
- * switch on, the hub drops an entry whose start is in the future, whose end date has elapsed or whose referenced
- * to-do is closed; an unresolved to-do ref stays open. Off or absent, the block never filters.
+ * time and it never retires by age. start and end.date use YYYY, YYYY-MM or YYYY-MM-DD. With the opt-in applicability
+ * assembly switch on, the hub drops an entry whose start is in the future, whose end date has elapsed or whose
+ * referenced to-do is closed; an unresolved to-do ref stays open. Off or absent, the block never filters.
  */
 export interface MemoryWhen {
   mode: MemoryApplicabilityMode;

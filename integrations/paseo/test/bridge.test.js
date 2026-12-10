@@ -3318,7 +3318,7 @@ test('read-only (plan) start and takeover fail closed on missing mode, initialPr
   await until('archived zombie-10 shows no zombie starting row', () => !rows().some((r) => r.session_id === 'plan-zombie-10' && r.starting))
 })
 
-// ---- #24036 wave 2: sessions.history over Paseo's full live + archived catalog ----
+// ---- #24036: sessions.history over Paseo's full live + archived catalog ----
 
 const HIST_SINCE = '2025-01-01T00:00:00Z'
 const HIST_UNTIL = '2027-01-01T00:00:00Z'

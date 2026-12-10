@@ -318,7 +318,7 @@ export function createGrokRuntime(options = {}) {
       if (stamp === s.stamp) return false
       const data = await readFile(file, 'utf8')
       // Records without their own timestamp inherit the session summary's time or the transcript file's stable
-      // mtime, never the moment this replay runs (B5 timestamp fidelity).
+      // mtime, never the moment this replay runs.
       const fallbackMs = parseTsMs(s.updated) || info.mtimeMs
       const parsed = parseTranscript(data, fallbackMs)
       // A newly-created chat can be listed before Grok flushes its first response.
@@ -345,7 +345,7 @@ export function createGrokRuntime(options = {}) {
   // A conversation a terminal holds stays listed however long ago it was last updated.
   async function listSessions() { await scan(); return rt.recent([...sessions.values()].filter((s) => !s.closed).map(row), { pinned: (r) => r.status === 'working' || terminalHeld.has(sessions.get(r.session_id)?.raw) }) }
 
-  // listHistory (#24036 wave 2) is the uncapped, windowed counterpart of listSessions: it enumerates the full
+  // listHistory (#24036) is the uncapped, windowed counterpart of listSessions: it enumerates the full
   // on-disk Grok catalog instead of rt.recent's 7-day / 80-row live window. It keeps scan()'s ownership gates so
   // sessions another ACP program opened (Orca, Paseo) stay that program's, and keeps the headless/subagent
   // exclusion, but it does not apply the TERMINAL_RECENT_MS age cut. Rows carry the summary's real updated_at as

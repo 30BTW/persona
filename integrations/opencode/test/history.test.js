@@ -1,4 +1,4 @@
-// Wave 2 (#24036): driver.listHistory for the opencode companion and the in-process plugin host.
+// #24036: driver.listHistory for the opencode companion and the in-process plugin host.
 // Every database is an in-memory synthetic SQLite catalog; no real opencode data or home directory is read.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

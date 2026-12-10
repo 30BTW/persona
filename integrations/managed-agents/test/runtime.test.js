@@ -1021,7 +1021,7 @@ test('stop aborts interrupt settle-poll wait immediately without leaking its tim
   assert.equal(waitTimers[0].cleared, true, 'stop() must abort and clear interrupt settle-poll timer immediately')
 })
 
-// --- sessions.history (runtime coverage wave 2, B1) -------------------------------------------------------------
+// --- sessions.history -------------------------------------------------------------
 
 const HISTORY_SINCE = '2019-01-01T00:00:00.000Z'
 const HISTORY_UNTIL = '2030-01-01T00:00:00.000Z'

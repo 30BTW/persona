@@ -1147,7 +1147,7 @@ test('failed overlapping scan clears rescanning so subsequent scans recover', as
   assert.equal(rows4.some((r) => r.session_id === ID), true)
 })
 
-// ---- Wave 2 (#24036): uncapped listHistory and persisted timestamp fidelity ----
+// ---- #24036: uncapped listHistory and persisted timestamp fidelity ----
 
 const HISTORY_UUIDS = {
   oldTerminal: 'aaaaaaaa-0000-4000-8000-000000000001',

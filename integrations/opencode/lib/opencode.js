@@ -456,7 +456,7 @@ export function createOpencodeHost(deps, options = {}) {
     return out
   }
 
-  // #24036 wave 2: windowed history over the full session_v2 catalog, including archived roots and without the
+  // #24036: windowed history over the full session_v2 catalog, including archived roots and without the
   // live list's ROOTS / 7-day / 80-session bounds. The plugin host speaks the v2 schema only (the standalone
   // companion covers 1.x session/message/part). rt.history applies since/until/cursor/limit; persisted epoch times
   // are preserved. A database read failure degrades to the cached recent roots with complete:false.
@@ -486,7 +486,7 @@ export function createOpencodeHost(deps, options = {}) {
 
   async function listHistory(params) {
     // The accumulator is named `out`: this host's read-only query helper is itself called rows(sql, ...), and a
-    // local `rows` would shadow it and make the catalog query call an array (wave-2 gate caught this).
+    // local `rows` would shadow it and make the catalog query call an array.
     const out = []
     const seenIds = new Set()
     let complete = true

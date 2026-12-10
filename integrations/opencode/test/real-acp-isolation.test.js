@@ -76,7 +76,7 @@ test('pinned OpenCode reproduces shared MCP replacement and isolates same-direct
     await Promise.all([prompt(a, 'PROBE_IDENTITY isolated A'), prompt(b, 'PROBE_IDENTITY isolated B')])
     assert.deepEqual(node.toolCalls.map((call) => call.session_id).sort(), [a, b].sort())
 
-    // T12 observations never set a performance threshold. Five process-cold
+    // These observations never set a performance threshold. Five process-cold
     // samples and five warm turns; OS page-cache state is uncontrolled.
     const cold = [], warm = [], rss = []
     const firstToken = async (id, began) => {

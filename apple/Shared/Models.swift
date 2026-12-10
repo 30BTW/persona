@@ -4178,7 +4178,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     /// `delegating`, and clears it when the supervisor passes the card up with `ask_escalate`). Until then it is the
     /// supervisor's, not the user's: it is no row of the Agents tab's Needs You and counts nowhere (the list, its header,
     /// its filter and every badge leave it out), and the app offers no way to answer it (`answerableHere`). This
-    /// holds for routed terminal questions too (docs/plans/plan-derived-counts.md, D11). A `delegating`
+    /// holds for routed terminal questions too. A `delegating`
     /// question is the other case, the assistant deciding whether it may answer for the user (`isDelegating`), and
     /// stays as it was: listed and answerable.
     var supervisorHeld: Bool { delegating == true && kind != .question }

@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// ST2 (#23568): the Antigravity proxy must go pure passthrough once the upstream `personad mcp` already advertises
+// Folded upstream (#23568): the Antigravity proxy must go pure passthrough once the upstream `personad mcp` already advertises
 // persona_tool_call (server-side folding), while keeping the legacy byte-budget + persona_call dispatch for an
 // unfolder upstream (older manager / folding off).
 
@@ -53,7 +53,7 @@ const bigTool = (name, extra = {}) => ({
   ...extra,
 });
 
-describe('MCP proxy ST2 folded-upstream passthrough (#23568)', { timeout: 15_000 }, () => {
+describe('MCP proxy folded-upstream passthrough (#23568)', { timeout: 15_000 }, () => {
   it('passes the folded tool list through in order with only schema cleaning, no persona_call append or budget trim', async (t) => {
     const upstream = [
       bigTool('ask_user', { _meta: { 'anthropic/alwaysLoad': true } }),

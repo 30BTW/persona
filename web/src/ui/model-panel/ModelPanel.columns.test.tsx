@@ -509,7 +509,7 @@ describe("four independent dimensions (engine, channel, model, effort)", () => {
   });
 });
 
-describe("the columns after a switch (live defects)", () => {
+describe("the columns after a switch", () => {
   it("keeps the effort column filled with the new engine's default model when the one that runs isn't there", async () => {
     await open();
     expect(levels().length).toBeGreaterThan(0);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addItem, applyUpdate, eventTs, flush, transcript } from '../lib/items.js'
 
-// Synthetic, fully sanitized fixtures: fixed ancient instants and generic placeholder text.
+// Synthetic fixtures: fixed ancient instants and generic placeholder text.
 const ANCIENT_ISO = '2025-01-01T00:00:00.000Z'
 const ANCIENT_MS = Date.parse(ANCIENT_ISO)
 const DAY_MS = 24 * 60 * 60 * 1000

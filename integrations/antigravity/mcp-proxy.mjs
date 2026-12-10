@@ -2,7 +2,7 @@
 // Persona MCP proxy for Antigravity (Agy). It sits between the Agy runtime and `personad mcp`.
 //
 // Two modes:
-//  - Folded upstream (ST2, #23568): the Persona server already advertises the fixed core plus
+//  - Folded upstream (tool folding, #23568): the Persona server already advertises the fixed core plus
 //    persona_tools_search / persona_tool_call. Small lists pass through with only agyInputSchema cleaning; when the
 //    advertised core exceeds Agy's safe declaration budget, the proxy withholds overflow/small core tools to protect
 //    both meta-tools (#10756), merges withheld tools into persona_tools_search results, and rewrites persona_tool_call

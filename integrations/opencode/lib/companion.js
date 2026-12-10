@@ -943,7 +943,7 @@ export function createOpencodeCompanion(options = {}) {
     })
   }
 
-  // #24036 wave 2: windowed history over the FULL opencode.db catalog. Unlike dbRows/listSessions this is not bounded
+  // #24036: windowed history over the FULL opencode.db catalog. Unlike dbRows/listSessions this is not bounded
   // by ROOTS (200), the 7-day listDays window or maxSessions, and it keeps archived root sessions (time_archived set)
   // with archived:true. The shared rt.history helper applies the request window, ordering and cursor paging; the real
   // persisted epoch times (time_updated/time_created) are preserved instead of replayed as the read moment.

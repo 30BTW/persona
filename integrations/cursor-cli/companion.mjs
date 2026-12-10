@@ -41,7 +41,7 @@ export function createCursorRuntime({
   const rt = createRuntime({
     ...(terminal && { send: cursorCoreReplies(store, terminal) }),
     listSessions: () => rt.recent(rows(), { pinned: row => watched.has(row.session_id) }),
-    // Wave 2 (#24036): windowed history over the store's FULL catalog. cursorStore.scan enumerates every chat and
+    // (#24036) Windowed history over the store's FULL catalog. cursorStore.scan enumerates every chat and
     // transcript directory with no 7-day / 80-session bound; rt.history applies the request window, ordering and
     // cursor paging. The pure disk rows are used (not the terminal-enriched rows() wrapper), so herdr-core readiness
     // state never rides along into history. A failed rescan answers from the last catalog with complete:false.

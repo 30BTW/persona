@@ -1,4 +1,4 @@
-// T2: a pinned real engine, deterministic fake model, no provider account.
+// A pinned engine, a deterministic fake model and no provider account.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'

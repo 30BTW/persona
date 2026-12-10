@@ -1,4 +1,4 @@
-// The "Advanced / route" fields (docs/assistant/execution-spec.md, the stage 3 contract): engine, channel, model and
+// The "Advanced / route" fields (docs/assistant/execution-spec.md): engine, channel, model and
 // effort, each "Automatic" (inherited) by default; the effort's empty choice says what then runs, as the model panel's
 // slider does (no level is sent: the launcher's own or the model's default). The choices narrow one another: the
 // engines are the catalog's, the channels are the computer's that run the engine, the models are the channel's, the

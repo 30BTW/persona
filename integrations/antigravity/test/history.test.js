@@ -1,4 +1,4 @@
-// Wave 1 (runtime coverage audit B1): driver.listHistory for the Antigravity CLI (`agy`) and the Antigravity
+// History listing: driver.listHistory for the Antigravity CLI (`agy`) and the Antigravity
 // Desktop companion (`antigravity-desktop`). All fixtures are synthetic temp directories and fake node RPCs;
 // no real Antigravity binary, account or conversation is touched.
 import assert from 'node:assert/strict'

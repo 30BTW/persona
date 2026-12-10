@@ -2311,7 +2311,7 @@ test('listSessions handles non-finite and out-of-range timestamps without crashi
   assert.equal(row.background?.[0]?.started_at, undefined)
 })
 
-// ---- #24036 wave 2: uncapped history for the in-process dsh plugin runtime (driver.listHistory -> caps.history) ----
+// ---- #24036: uncapped history for the in-process dsh plugin runtime (driver.listHistory -> caps.history) ----
 
 const HIST_NOW = Date.parse('2026-12-06T12:00:00Z')
 const HIST_DAY = 86_400_000

@@ -97,7 +97,7 @@ describe("selectChatSources (K2b manager advertisement)", () => {
   });
 });
 
-describe("per-source message rule overrides (G1)", () => {
+describe("per-source message rule overrides", () => {
   const withSources = (sources: KBSelection["messages"]["sources"]): KBSelection => {
     const s = selectionFixture();
     s.messages.sources = sources;

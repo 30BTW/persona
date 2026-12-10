@@ -208,7 +208,7 @@ export function notifyUnauthorized(): void {
 
 /**
  * The pong timeout (seconds) this page asks the hub for in client_hello. The hub's default of 15 s is tight on a
- * high-latency link whose outbound path can change: a ping or its pong lost across a switch can close the socket
+ * high-latency link: a ping or its pong lost during a brief interruption can close the socket
  * (pong_timeout). 45 s rides through a switch yet stays under the page's own 70 s quiet
  * limit, so a dead link is still dropped. Only the timeout is asked for: the 20 s interval stays the hub's.
  */

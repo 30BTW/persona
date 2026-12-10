@@ -15,7 +15,7 @@ export type MessageSourceRules = Record<string, SelectionRule>;
 export interface SelectionRules {
   order: string[][];
   rules: Record<string, SelectionRule>;
-  /** Per-source chat-rule overrides keyed by source id then rule name (messages only); absent before G1. */
+  /** Per-source chat-rule overrides keyed by source id then rule name (messages only); absent when unset. */
   sources?: Record<string, MessageSourceRules> | null;
 }
 export interface SelectionItem {

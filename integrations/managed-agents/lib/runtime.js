@@ -571,7 +571,7 @@ export function createManagedAgentsRuntime(o = {}) {
     }
   }
 
-  // --- history catalog (sessions.history, #24036 wave 2) -----------------------------------------------------------
+  // --- history catalog (sessions.history, #24036) -----------------------------------------------------------
 
   /**
    * One profile's full session catalog for listHistory: the list route walked through its pages (no 7-day / 80-row

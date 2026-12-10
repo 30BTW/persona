@@ -25,7 +25,7 @@ function fakeTerminal() {
   }
 }
 
-// Regression for the wave-2 timestamp fallback: a timestamp-less original record is stamped with the transcript
+// Regression for the timestamp fallback: a timestamp-less original record is stamped with the transcript
 // file's mtime, which moves when Cursor rewrites the file (dropping a trailing record and reusing the line number).
 // Delivery confirmation must compare the prefix's content, not that fallback ts, or a confirmed send burns the full
 // 10-second confirmation deadline and reports send_failed/delivered:unknown.

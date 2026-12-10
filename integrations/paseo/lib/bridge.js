@@ -1516,7 +1516,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
   }
 
   /**
-   * #24036 wave 2: windowed history over Paseo's full catalog, the uncapped counterpart of listSessions plus
+   * #24036: windowed history over Paseo's full catalog, the uncapped counterpart of listSessions plus
    * archivedRows. rt.history applies the request's since/until/cursor/limit and the newest-first order; this driver
    * only supplies the rows with their real persisted times. If the daemon catalog read fails (Paseo away, a request
    * error), the bridge answers from the cached live index and the archived map it has already read and says
