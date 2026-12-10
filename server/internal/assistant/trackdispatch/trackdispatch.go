@@ -3,6 +3,8 @@
 // Built-in Health tracks allow editing only config_override.dispatch (conversation execution subset)
 // with optimistic revision concurrency while keeping all metadata, categories, templates, and
 // privacy isolation rules immutable.
+//
+//persona:layer application
 package trackdispatch
 
 import (
