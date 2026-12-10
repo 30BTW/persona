@@ -402,6 +402,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/hub/update/backups
 -                    GET /api/v1/hub/update/backups/{id}/entries
 -                    GET /api/v1/hub/update/history
+-                    GET /api/v1/hub/update/layers/{id}
 -                    GET /api/v1/imessage
 -                    GET /api/v1/imessage/chats
 -                    GET /api/v1/imessage/chats/{id}/messages

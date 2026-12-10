@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/updatelayers"
 )
 
 // Managers (docs/assistant/managers.md): every bus identity of role manager is one, all equal, each a whole assistant. The
@@ -77,17 +78,19 @@ type managerInfo struct {
 	// {"hide"}). Hidden: that is in effect, and the apps leave it out of the switcher. Not while it is the default, owns
 	// a machine or has something in its inbox that needs the user: a machine that falls back to it (its manager
 	// removed) shows it again by itself (#9055).
-	Hide           bool       `json:"hide,omitempty"`
-	Hidden         bool       `json:"hidden,omitempty"`
-	Host           string     `json:"host,omitempty"`
-	MachineUID     string     `json:"machine_uid,omitempty"`
-	OS             string     `json:"os,omitempty"`
-	Arch           string     `json:"arch,omitempty"`
-	Deploy         string     `json:"deploy,omitempty"`
-	Version        string     `json:"version,omitempty"`
-	PendingRestart bool       `json:"pending_restart,omitempty"`
-	Since          *time.Time `json:"since,omitempty"`     // connected since (online only)
-	LastSeen       *time.Time `json:"last_seen,omitempty"` // last connected (offline: "last synced")
+	Hide           bool   `json:"hide,omitempty"`
+	Hidden         bool   `json:"hidden,omitempty"`
+	Host           string `json:"host,omitempty"`
+	MachineUID     string `json:"machine_uid,omitempty"`
+	OS             string `json:"os,omitempty"`
+	Arch           string `json:"arch,omitempty"`
+	Deploy         string `json:"deploy,omitempty"`
+	Version        string `json:"version,omitempty"`
+	PendingRestart bool   `json:"pending_restart,omitempty"`
+	// Switch is the manager's switch object (manager-handover.md §11), redacted: codes and counts only.
+	Switch   *updatelayers.RedactedSwitch `json:"switch,omitempty"`
+	Since    *time.Time                   `json:"since,omitempty"`     // connected since (online only)
+	LastSeen *time.Time                   `json:"last_seen,omitempty"` // last connected (offline: "last synced")
 	// Installing: made with POST /api/v1/managers, its code not traded yet; until when the code is good (a time past:
 	// it expired, and POST …/code gives a new one). Dropped db.ManagerInstallKept after it expired.
 	Installing *time.Time `json:"installing,omitempty"`
@@ -188,6 +191,10 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.Online, m.Since = true, &since
 			m.Host, m.MachineUID, m.OS, m.Arch, m.Deploy, m.Version = p.Host, p.MachineUID, p.OS, p.Arch, p.Deploy, p.Version
 			m.PendingRestart = p.PendingRestart
+			if p.Switch != nil {
+				sw := updatelayers.RedactSwitch(*p.Switch)
+				m.Switch = &sw
+			}
 			m.NeedsUpdate = !slices.Contains(p.Capabilities, assistantwire.CapabilityConfigOwn)
 			m.InboxNeedsYou = needsYou[b.ID]
 			m.Main, m.MainMachineID = h.rosterMainConversation(b.ID)
@@ -351,6 +358,7 @@ func (h *Hub) updateManagerStatus(c *busConn, status assistantwire.ManagerStatus
 	current := c.presence
 	next := current
 	next.PendingRestart = status.PendingRestart
+	next.Switch = status.Switch
 	if status.Capabilities != nil {
 		next.Capabilities = capabilities
 	}
@@ -361,6 +369,7 @@ func (h *Hub) updateManagerStatus(c *busConn, status assistantwire.ManagerStatus
 		return false
 	}
 	c.presence.PendingRestart = next.PendingRestart
+	c.presence.Switch = next.Switch
 	c.presence.Capabilities = next.Capabilities
 	c.presence.Features = next.Features
 	return true

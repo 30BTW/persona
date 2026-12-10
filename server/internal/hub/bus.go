@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -210,6 +211,8 @@ type busPresence struct {
 	Deploy         string `json:"deploy,omitempty"`
 	Version        string `json:"version,omitempty"`
 	PendingRestart bool   `json:"pending_restart,omitempty"`
+	// Switch is its manager.status switch object, with titles and refs (the roster shows it redacted).
+	Switch *assistantwire.SwitchStatus `json:"-"`
 	// Capabilities are the latest names from manager.hello or manager.status (assistantwire.Capability*).
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Features are the hello's flags, with the module subset updated by manager.status.
@@ -563,7 +566,7 @@ func (p busPresence) where() *db.BusIdentity {
 }
 
 func (p busPresence) sameStatus(other busPresence) bool {
-	return p.PendingRestart == other.PendingRestart &&
+	return p.PendingRestart == other.PendingRestart && reflect.DeepEqual(p.Switch, other.Switch) &&
 		sameFeatureNames(p.Capabilities, other.Capabilities) && sameFeatureNames(p.Features, other.Features)
 }
 

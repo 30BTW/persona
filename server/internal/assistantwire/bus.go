@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"context"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 )
@@ -187,6 +188,55 @@ type ManagerStatus struct {
 	// Each supplied list replaces the last one. A nil slice leaves it alone, and an empty list clears it.
 	ModuleFeatures []string `json:"module_features,omitzero"`
 	Capabilities   []string `json:"capabilities,omitzero"`
+	// Switch is the manager's switch object (manager-handover.md §11), nil from an older manager.
+	Switch *SwitchStatus `json:"switch,omitempty"`
+}
+
+// The switch states: the closed set of manager-handover.md §11 ("State"). A new state is added there first.
+const (
+	SwitchNotNeeded  = "not_needed"
+	SwitchPending    = "pending"
+	SwitchPreparing  = "preparing"
+	SwitchWaiting    = "waiting"
+	SwitchDraining   = "draining"
+	SwitchSwitching  = "switching"
+	SwitchConfirming = "confirming"
+	SwitchSwitched   = "switched"
+	SwitchRolledBack = "rolled_back"
+	SwitchFailed     = "failed"
+	SwitchBlocked    = "blocked"
+)
+
+// SwitchStatus is a manager's switch object: where its replacement stands. Blockers carry the codes and counts of
+// its idle report; Refs (with titles) travel to the hub and leave it only through the authorized detail.
+type SwitchStatus struct {
+	State    string        `json:"state"`
+	Epoch    string        `json:"epoch,omitempty"`
+	Since    time.Time     `json:"since"`
+	Deadline *time.Time    `json:"deadline,omitempty"`
+	Target   SwitchVersion `json:"target"`
+	Blockers []SwitchBlock `json:"blockers,omitempty"`
+	Degraded []string      `json:"degraded,omitempty"`
+}
+
+// SwitchVersion is a version and build a switch moves to.
+type SwitchVersion struct {
+	Version string `json:"version,omitempty"`
+	Build   int64  `json:"build,omitempty"`
+}
+
+// SwitchBlock is one blocker code with its count and example refs (at most 5).
+type SwitchBlock struct {
+	Code  string      `json:"code"`
+	Count int         `json:"count"`
+	Refs  []SwitchRef `json:"refs,omitempty"`
+}
+
+// SwitchRef points at one thing that holds a manager back.
+type SwitchRef struct {
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
 }
 
 // TodoAnswerDelivery is EventTodoAnswerDelivery's params (#25289): how the way to its Agent ended for an owner's answer

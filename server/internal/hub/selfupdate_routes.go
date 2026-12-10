@@ -356,4 +356,16 @@ func (u *updater) routes(api *http.ServeMux) {
 		}
 		writeJSON(w, map[string]any{"history": out})
 	})
+	api.HandleFunc("GET /api/v1/hub/update/layers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if err := u.load(r.Context()); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
+			return
+		}
+		item, ok := u.layerDetail(r.PathValue("id"))
+		if !ok {
+			writeErr(w, http.StatusNotFound, i18n.Err("http-status.not_found"))
+			return
+		}
+		writeJSON(w, item)
+	})
 }
