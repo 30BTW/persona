@@ -134,11 +134,13 @@ func (f *File) openWindow(fh *os.File, st os.FileInfo, strict bool) (fresh []pro
 	f.tree = f.freshTree()
 	f.parseLines(data, starts[b-1], b, &meta, f.tree, &kept, &fresh)
 	tail := make([]byte, size-lastNL)
-	if _, err := fh.ReadAt(tail, lastNL); err != nil && err != io.EOF {
+	nr, err := fh.ReadAt(tail, lastNL)
+	if err != nil && err != io.EOF {
 		return nil, false, err
 	}
+	tail = tail[:nr]
 	f.meta, f.items, f.win = meta, kept, w
-	f.lines, f.base, f.offset, f.partial = n, b-1, size, tail
+	f.lines, f.base, f.offset, f.partial = n, b-1, lastNL+int64(nr), tail
 	f.firstHash = crc32.ChecksumIEEE(first)
 	f.partialMeta = true
 	return fresh, true, nil
@@ -178,8 +180,8 @@ func (f *File) seeNotifications(data []byte) {
 		}
 		last = s.line
 		line := make([]byte, w.lineStart(s.line+1, 0)-w.starts[s.line-1])
-		if _, err := fh.ReadAt(line, w.starts[s.line-1]); err == nil || err == io.EOF {
-			ParseLine(s.line, bytes.TrimRight(line, "\n"), &scratch)
+		if nr, err := fh.ReadAt(line, w.starts[s.line-1]); err == nil || err == io.EOF {
+			ParseLine(s.line, bytes.TrimRight(line[:nr], "\n"), &scratch)
 		}
 	}
 	f.meta.notified, f.meta.handbacks = scratch.notified, scratch.handbacks
@@ -224,17 +226,22 @@ func (f *File) findTurn(fh *os.File, w *window, at int, end, floor int64) int {
 			blockEnd = w.starts[hi]
 		}
 		data := make([]byte, blockEnd-w.starts[lo-1])
-		if _, err := fh.ReadAt(data, w.starts[lo-1]); err != nil && err != io.EOF {
+		nr, err := fh.ReadAt(data, w.starts[lo-1])
+		if err != nil && err != io.EOF {
 			return 0
 		}
+		data = data[:nr]
 		for n := hi; n >= lo; n-- {
 			if w.starts[n-1] < floor {
 				return 0
 			}
 			a := w.starts[n-1] - w.starts[lo-1]
+			if a >= int64(len(data)) {
+				continue
+			}
 			z := int64(len(data))
 			if n < hi {
-				z = w.starts[n] - w.starts[lo-1]
+				z = min(w.starts[n]-w.starts[lo-1], int64(len(data)))
 			}
 			line := bytes.TrimRight(data[a:z], "\n")
 			if f.startsTurn(n, line, w.codex) {
@@ -258,10 +265,11 @@ func (f *File) startsTurn(_ int, line []byte, _ bool) bool {
 func (f *File) seeded(fh *os.File, w *window, b int, end int64, ids map[string]bool) Meta {
 	readLine := func(n int) []byte {
 		line := make([]byte, w.lineStart(n+1, end)-w.starts[n-1])
-		if _, err := fh.ReadAt(line, w.starts[n-1]); err != nil && err != io.EOF {
+		nr, err := fh.ReadAt(line, w.starts[n-1])
+		if err != nil && err != io.EOF {
 			return nil
 		}
-		return bytes.TrimRight(line, "\n")
+		return bytes.TrimRight(line[:nr], "\n")
 	}
 	scratch := Meta{Sidechain: f.meta.Sidechain, Codex: w.codex}
 	last := 0
@@ -310,10 +318,11 @@ func (f *File) seeded(fh *os.File, w *window, b int, end int64, ids map[string]b
 	usage, codexTotal := f.seedUsage(seedLines{line: readLine, size: size,
 		head: func(n int, most int64) []byte {
 			head := make([]byte, min(size(n), most))
-			if _, err := fh.ReadAt(head, w.starts[n-1]); err != nil && err != io.EOF {
+			nr, err := fh.ReadAt(head, w.starts[n-1])
+			if err != nil && err != io.EOF {
 				return nil
 			}
-			return head
+			return head[:nr]
 		},
 		tokenCount: func(before int) int {
 			at := w.lineStart(before, end)
@@ -478,11 +487,11 @@ func (f *File) loadOlder() int64 {
 		return 0
 	}
 	defer fh.Close()
-	if st, err := statOpenedTranscript(fh); err != nil || (f.ino != 0 && inode(st) != f.ino) {
-		return 0 // replaced: the next Refresh starts over
-	}
 	w := f.win
 	end := w.starts[f.base] // where the parsed lines start
+	if st, err := statOpenedTranscript(fh); err != nil || (f.ino != 0 && inode(st) != f.ino) || st.Size() < end {
+		return 0 // replaced or truncated: the next Refresh starts over
+	}
 	from := sort.Search(f.base, func(i int) bool { return w.starts[i] >= end-windowBytes })
 	b := max(min(from+1, f.base), 1)
 	if w.codex {
@@ -491,7 +500,7 @@ func (f *File) loadOlder() int64 {
 		}
 	}
 	data := make([]byte, end-w.starts[b-1])
-	if _, err := fh.ReadAt(data, w.starts[b-1]); err != nil && err != io.EOF {
+	if nr, err := fh.ReadAt(data, w.starts[b-1]); err != nil || nr != len(data) {
 		return 0
 	}
 	meta := f.seeded(fh, w, b, end, seedTaskIDs(data))
@@ -633,18 +642,19 @@ func (f *File) findOlder(id string) (proto.Item, bool, error) {
 // claudeLineUUID is the uuid of line n (1-based, starts as in window) of a Claude transcript, which names the line's
 // items by it; "" when it has none or cannot be read. The caller knows the file is not a Codex rollout, so the line is
 // not tested again.
-func claudeLineUUID(fh *os.File, starts []int64, n int) string {
+func claudeLineUUID(fh io.ReaderAt, starts []int64, n int) string {
 	if n < 1 || n >= len(starts) {
 		return ""
 	}
 	data := make([]byte, starts[n]-starts[n-1])
-	if _, err := fh.ReadAt(data, starts[n-1]); err != nil && err != io.EOF {
+	nr, err := fh.ReadAt(data, starts[n-1])
+	if err != nil && err != io.EOF {
 		return ""
 	}
 	var e struct {
 		UUID string `json:"uuid"`
 	}
-	if unmarshalLine(data, &e) != nil {
+	if unmarshalLine(data[:nr], &e) != nil {
 		return ""
 	}
 	return e.UUID
@@ -659,15 +669,20 @@ func quoteID(s string) []byte {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
+var lastMentionBlock int64 = 4 << 20
+
 // lastMention is the line (1-based, starts as in window) holding the last of the needles found in the file's bytes
 // before end, read back a block at a time; 0 when none is (or the file cannot be read).
-func lastMention(fh *os.File, starts []int64, end int64, needles [][]byte) int {
+func lastMention(fh io.ReaderAt, starts []int64, end int64, needles [][]byte) int {
 	return lastMentionWithin(fh, starts, end, 0, needles)
 }
 
 // lastMentionWithin is lastMention looking back only to floor.
-func lastMentionWithin(fh *os.File, starts []int64, end, floor int64, needles [][]byte) int {
-	const block = 4 << 20
+func lastMentionWithin(fh io.ReaderAt, starts []int64, end, floor int64, needles [][]byte) int {
+	if end <= floor {
+		return 0
+	}
+	block := lastMentionBlock
 	keep := 0 // a needle split across two blocks
 	for _, n := range needles {
 		keep = max(keep, len(n)-1)
@@ -676,9 +691,11 @@ func lastMentionWithin(fh *os.File, starts []int64, end, floor int64, needles []
 	for hi := end; hi > floor; {
 		lo := max(hi-block, floor)
 		data := buf[:min(hi+int64(keep), end)-lo]
-		if _, err := fh.ReadAt(data, lo); err != nil && err != io.EOF {
+		nr, err := fh.ReadAt(data, lo)
+		if err != nil && err != io.EOF {
 			return 0
 		}
+		data = data[:nr]
 		at := -1
 		for _, n := range needles { // the last one, by forward searches: bytes.Index is much faster than LastIndex
 			for i := 0; ; {
