@@ -40,7 +40,8 @@ func urlFeatures(r *http.Request) map[string]bool {
 
 // sentSession is one session of a list, as sent.
 type sentSession struct {
-	id string
+	id     string
+	status string
 	// history: a Codex session known only from its rollout (codex_history). Not pushed to a delta app unless it has the
 	// session already (a live one that ended): the app fetches the history when it wants it (GET /api/v1/sessions).
 	history bool
@@ -118,7 +119,7 @@ func encodeRows(list []proto.Session, stamp bool, manager string, size int) []se
 
 // sentRow is session s sent as row.
 func sentRow(s *proto.Session, row []byte) sentSession {
-	return sentSession{id: s.SessionID, history: s.SourceKind == "codex_history", raw: row}
+	return sentSession{id: s.SessionID, status: s.Status, history: s.SourceKind == "codex_history", raw: row}
 }
 
 // rowWriter writes sessions as rows into one buffer: each what json.Marshal gives for it, written by
@@ -463,6 +464,22 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 		}
 		if b != nil {
 			c.queue(b)
+		}
+	}
+	if changed {
+		working := make(map[string]bool)
+		for _, s := range prev {
+			if s.status == "working" {
+				working[s.id] = true
+			}
+		}
+		for _, s := range enc {
+			if working[s.id] && (s.status == "done" || s.status == "idle") {
+				delete(working, s.id)
+				// The node may have lost its watch: clear the retained preview and its subscribers after the row.
+				delete(h.deltas, [2]string{m.cfg.ID, s.id})
+				h.toSubscribersLocked(m.cfg.ID, s.id, "", deltaPush{Type: "delta", MachineID: m.cfg.ID, SessionID: s.id, Text: ""})
+			}
 		}
 	}
 }
