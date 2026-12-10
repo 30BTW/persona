@@ -2,9 +2,10 @@ package source
 
 import (
 	"context"
-	"sort"
+	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -58,7 +59,8 @@ func ownerLineID(l ownerLine) string {
 	return l.machine + "\x00" + l.session + "\x00" + l.item.ID + "\x00" + strconv.Itoa(l.item.Seq)
 }
 
-// diskSenders asks each computer about the lines that arrived on it and that nothing read so far gives a sender.
+// diskSenders asks each computer about the lines that arrived on it and that nothing read so far gives a sender, the
+// computers side by side.
 func (r *Reader) diskSenders(ctx context.Context, sc *ownerScan) {
 	sc.disk = ownerDisk{senders: map[string]*ownerDiskSender{}, searched: map[string]bool{}, reasons: map[string]string{}}
 	byMachine := map[string][]proto.SenderQuery{}
@@ -81,28 +83,35 @@ func (r *Reader) diskSenders(ctx context.Context, sc *ownerScan) {
 		}
 		byMachine[l.line.machine] = append(byMachine[l.line.machine], q)
 	}
-	ids := make([]string, 0, len(machines))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for m := range machines {
-		ids = append(ids, m)
-	}
-	sort.Strings(ids)
-	for _, m := range ids {
 		lines := byMachine[m]
 		if len(lines) == 0 {
+			mu.Lock()
 			sc.disk.searched[m] = true // nothing to look for
+			mu.Unlock()
 			continue
 		}
-		searched, reason := r.askDisk(ctx, m, lines, sc)
-		sc.disk.searched[m] = searched
-		if !searched {
-			sc.disk.reasons[m] = reason
-		}
+		wg.Go(func() {
+			found := map[string]*ownerDiskSender{}
+			searched, reason, gaps := r.askDisk(ctx, m, lines, found)
+			mu.Lock()
+			defer mu.Unlock()
+			maps.Copy(sc.disk.senders, found)
+			sc.disk.searched[m] = searched
+			if !searched {
+				sc.disk.reasons[m] = reason
+			}
+			sc.incomplete = append(sc.incomplete, gaps...)
+		})
 	}
+	wg.Wait()
 }
 
-// askDisk asks machine's node about lines, in requests of at most proto.SendersMaxLines; false and why when its disk
-// could not be searched through.
-func (r *Reader) askDisk(ctx context.Context, machine string, lines []proto.SenderQuery, sc *ownerScan) (bool, string) {
+// askDisk asks machine's node about lines, in requests of at most proto.SendersMaxLines, keeping the senders it names
+// in found; false and why when its disk could not be searched through, with what a result says of that.
+func (r *Reader) askDisk(ctx context.Context, machine string, lines []proto.SenderQuery, found map[string]*ownerDiskSender) (bool, string, []ownerGap) {
 	ctx, cancel := context.WithTimeout(ctx, ownerDiskTimeout)
 	defer cancel()
 	for start := 0; start < len(lines); start += proto.SendersMaxLines {
@@ -110,10 +119,9 @@ func (r *Reader) askDisk(ctx context.Context, machine string, lines []proto.Send
 		var res proto.SendersResult
 		if err := r.host.Call(ctx, machine, proto.MethodSessionsSenders, proto.SendersRequest{Lines: batch}, &res); err != nil {
 			if strings.Contains(err.Error(), "unknown method") {
-				return false, "its node is older than the transcript search"
+				return false, "its node is older than the transcript search", nil
 			}
-			sc.incomplete = append(sc.incomplete, r.machineName(ctx, machine)+": transcript search failed: "+err.Error())
-			return false, "the search failed"
+			return false, "the search failed", []ownerGap{{machine: machine, text: r.machineName(ctx, machine) + ": transcript search failed: " + err.Error()}}
 		}
 		for _, m := range res.Senders {
 			who := "a session no longer listed (" + shortID(m.Session) + ")"
@@ -123,14 +131,14 @@ func (r *Reader) askDisk(ctx context.Context, machine string, lines []proto.Send
 					who = r.machineName(ctx, machine) + " / " + t
 				}
 			}
-			sc.disk.senders[m.Key] = &ownerDiskSender{who: who, tool: m.Tool, pane: m.Pane, delay: time.Duration(m.DelayMS) * time.Millisecond}
+			found[m.Key] = &ownerDiskSender{who: who, tool: m.Tool, pane: m.Pane, delay: time.Duration(m.DelayMS) * time.Millisecond}
 		}
 		if !res.Stats.Complete {
-			sc.incomplete = append(sc.incomplete, r.machineName(ctx, machine)+": transcript search incomplete (a transcript was skipped or is still being written); ask again shortly")
-			return false, "its search was incomplete"
+			return false, "its search was incomplete", []ownerGap{{machine: machine,
+				text: r.machineName(ctx, machine) + ": transcript search incomplete (a transcript was skipped or is still being written); ask again shortly"}}
 		}
 	}
-	return true, ""
+	return true, "", nil
 }
 
 // shortID is the first 8 characters of an id.
