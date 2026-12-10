@@ -52,6 +52,7 @@ from urllib.parse import parse_qs, urlparse
 
 # The domains, loaded in this order: an earlier domain's route wins, and features and help lines follow it.
 DOMAINS = [
+    "voice_extension_mock",  # voice settings, keys and needs_url refusal (#29133), MOCK_VOICE_EXTENSION
     "health_tell_mock",  # Tell Health acceptance and duplicate receipts (#14715)
     "health_intake_mock",  # Health intake records, pages and water migration (#13176, #13636)
     "desktops_mock",  # desktop client registration (hub/desktops.go), GET /mock/desktops, MOCK_DESKTOPS

@@ -25291,59 +25291,6 @@ if volc_mock.ENABLED:
     PLUGINS[volc_mock.EXT] = volc_mock.plugin(_RUNS)
     if os.environ.get("MOCK_VOICE") == "setup" and "voice" in PLUGINS:  # no realtime service yet: the calls offer shows (#23457)
         PLUGINS["voice"].update(status="needs_setup", needs_setup=["实时语音服务的地址和 Key"])
-# MOCK_VOICE_EXTENSION=1|keys (with MOCK_EXTENSIONS=1): the voice extension as the hub serves it (extmgr/voice_extension.go):
-# built in, its settings form (the addresses, abridged) and its two keys, `key` (the realtime service's) and `tts_key`
-# (the TTS endpoint's), never shown, only whether each is set. `1`: a hub that refuses a key, or a reference in its
-# place, while its own address is empty (400 needs_url, voiceKeyNeedsURL); `keys`: a hub that takes either key without
-# an address. Settings › Extensions › 实时语音.
-VOICE_EXTENSION = os.environ.get("MOCK_VOICE_EXTENSION", "") if PLUGINS_MODE else ""
-# The form and the two secrets in the hub's zh-Hans words (GET /api/v1/extensions/voice/-/).  # i18n-ignore: hub output
-_VOICE_FORM = [
-    {"name": "url", "type": "string", "title": "服务地址", "pattern": "^wss?://[^/?#\\s]+",
-     "description": "GPT-Live 兼容的会话地址，wss://<主机>/v1/live；ws:// 只用于内网，Key 会明文传输。换了主机，设置的 Key 会被清掉"},
-    {"name": "name", "type": "string", "title": "名字", "description": "有几个服务时显示在模型名后面", "default": "GPT-Live"},
-    {"name": "dialect", "type": "string", "title": "协议", "default": "live",
-     "enum": [{"value": "live", "title": "GPT-Live"}, {"value": "codex", "title": "Codex（gpt-live-1-codex）"},
-              {"value": "realtime", "title": "OpenAI Realtime（gpt-realtime）"}]},
-    {"name": "models", "type": "array", "title": "模型", "description": "不填时读服务自己的模型列表",
-     "items": {"name": "items", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}, "unique_items": True},
-    {"name": "default_model", "type": "string", "title": "默认模型", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
-    {"name": "owner", "type": "string", "title": "语音里怎么称呼你"},
-    {"name": "tts_url", "type": "string", "title": "TTS 服务地址", "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
-     "description": "可选的 OpenAI 兼容流式 TTS 服务地址（http:// 或 https://，基础地址或完整 …/v1/audio/speech）。留空时继续使用实时服务自带的声音；换了主机后 TTS Key 会被清除"},
-    {"name": "tts_model", "type": "string", "title": "TTS 模型", "description": "发给 TTS 服务的模型名；留空时发送 \"default\"",
-     "pattern": "^\\S+$", "max_length": 128},
-]
-_VOICE_SECRETS = [
-    {"name": "key", "title": "API Key", "set": False,
-     "description": "作为 Authorization: Bearer 发给服务；只发给上面的服务地址，换了主机要重新填"},
-    {"name": "tts_key", "title": "TTS API Key", "set": False,
-     "description": "可选 API Key，作为 Authorization: Bearer 只发给上面的 TTS 地址；换了主机后会被清除"},
-]
-# Each key and the address it is only sent to, with the hub's needs_url words (hub-voice_extension.json).
-_VOICE_KEY_URL = {"key": ("url", "先填服务地址，再设置 Key：Key 只发给这个地址"),
-                  "tts_key": ("tts_url", "先填 TTS 服务地址，再设置 TTS Key：Key 只发给这个地址")}
-if VOICE_EXTENSION:
-    PLUGINS["voice"] = {"id": "voice", "name": "实时语音", "kind": "voice", "status": "needs_setup", "version": "1.0.1", "source": "builtin",
-                        "enabled": True, "description": "在 App 里和 Persona 实时语音对话，语音来自 GPT-Live 兼容的实时服务。填服务地址和 Key 后打开。",
-                        "contributes": {"voice": ["voice"], "transcription": ["gpt-live"]}, "form": {"fields": _VOICE_FORM}, "config": {},
-                        "secrets": [dict(s) for s in _VOICE_SECRETS], "permissions": [_RUNS]}
-
-
-def _voice_extension_setup(pl):
-    """What the voice extension lacks, as its GET /info says it (modules/voice Config.Setup): url_and_key, url, key or ""."""
-    url = bool((pl["config"].get("url") or "").strip())
-    key = any(s["name"] == "key" and s["set"] for s in pl["secrets"])
-    return "" if url and key else "url_and_key" if not url and not key else "url" if not url else "key"
-
-
-def _voice_extension_needs(pl):
-    """What the voice extension still needs in the hub's words (setup_url_and_key / setup_url / setup_key) and its status."""
-    setup = _voice_extension_setup(pl)
-    needs = [{"url_and_key": "实时语音服务的地址和 Key", "url": "实时语音服务的地址", "key": "实时语音服务的 Key"}[setup]] if setup else None
-    if pl["enabled"]:
-        pl["status"] = "needs_setup" if needs else "running"
-    return needs
 
 
 PLUGINS["example-gateway"] = {
@@ -26827,9 +26774,6 @@ def features():
 def _plugin_needs(pl):
     if volc_mock.ENABLED and pl["id"] == volc_mock.EXT:
         return volc_mock.view(pl, ASSISTANT_CONFIG)
-    if VOICE_EXTENSION and pl["id"] == "voice":
-        pl["needs_setup"] = _voice_extension_needs(pl)
-        return pl
     missing = ["密钥「%s」" % s["title"] for s in pl.get("secrets", []) if s.get("required") and not s.get("set")]
     if pl["enabled"] and pl["status"] in ("needs_setup", "running") and pl["source"] == "installed":
         pl["status"] = "needs_setup" if missing else "running"
@@ -26872,10 +26816,6 @@ def plugins_route(handler, p, body):
         return speech_setup_route(handler, "/api/v1/extensions" + p[len("/api/v1/plugins"):], handler.command,
                                   json.loads(body or b"{}") if body else {})
     if not p.startswith("/api/v1/plugins"): return False
-    if VOICE_EXTENSION and p == "/api/v1/plugins/voice/info":  # the voice extension's own GET /info: what it lacks
-        setup = _voice_extension_setup(PLUGINS["voice"])
-        handler.send_json({"protocol": 2, "features": [], **({"setup": setup} if setup else {})})
-        return True
     if markets_route(handler, p, body): return True
     if p == "/api/v1/plugins":
         handler.send_json({"plugins": [{k: v for k, v in _plugin_needs(pl).items() if k in _PLUGIN_VIEW and v is not None}
@@ -26973,10 +26913,6 @@ def plugins_route(handler, p, body):
             handler.send_json({"error": "no such rule", "code": "no_rule"}, 404)
             return True
         pl["handoff_rules"] = [r for r in rules if r["id"] != rest[1]]
-    elif VOICE_EXTENSION == "1" and pl["id"] == "voice" and len(rest) == 2 and rest[0] == "secrets" and rest[1] in _VOICE_KEY_URL and method == "PUT" \
-            and not (pl["config"].get(_VOICE_KEY_URL[rest[1]][0]) or "").strip():
-        handler.send_json({"error": _VOICE_KEY_URL[rest[1]][1], "code": "needs_url"}, 400)  # the hub's voiceKeyNeedsURL
-        return True
     elif len(rest) == 2 and rest[0] == "secrets" and method == "PUT" and req.get("reference"):
         for s in pl.get("secrets", []):
             if s["name"] == rest[1]:
@@ -27052,7 +26988,6 @@ MOCK_HELP = [
     "MOCK_PERMISSION_DIFF=1  Two chats wait on a Claude Code permission card for an Edit (longer than the card's preview) and a Write; the card shows the change (#4621)",
     "MOCK_MENTIONS=1  The review agent read README.md and WeatherWidget/Provider.swift in unfolded calls: its composer's @ list starts with them (#2319)",
     "MOCK_EXTENSIONS=1  设置 › 插件：五个示例插件（需要设置 / 运行中 / hub.json / 已停用 / 不兼容），表单、密钥、开关在内存里",
-    "MOCK_VOICE_EXTENSION=1|keys  (with MOCK_EXTENSIONS=1) The voice extension as the hub serves it: its form and its two keys (Key, TTS Key); 1 refuses a key before its address (400 needs_url), keys takes it",
     "MOCK_CONNECTOR_PLUGIN=1  设置 › 连接器：一个插件提供的通用连接器「示例笔记」，令牌 example-token 一步登录",
     "PORT=<端口>  监听端口，默认 18760；0 表示自动分配（启动时打印 mock hub on <地址>:<端口>）",
     "MOCK_HUB_ID=<id>  固定 hub_id（默认每次启动随机）：换 MOCK_* 开关重启后，已配对的 App 不用重新配对",
