@@ -24,6 +24,49 @@ func (h *applyBindingHost) AdmissionLauncherGroups(context.Context) ([]LauncherG
 	return nil, false
 }
 
+func TestApplyModelBindingInheritsModelWithExplicitEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, launcher, model, effort, wantModel, wantEffort string
+		catalog                                              bool
+	}{
+		{"cold agy variant", "agy", "gemini-test-neon-xhigh", "low", "gemini-test-neon-low", "", false},
+		{"catalog agy variant", "agy", "gemini-test-neon-xhigh", "low", "gemini-test-neon-low", "", true},
+		{"ordinary claude model", "claude", "claude-test-opus", "low", "claude-test-opus", "low", false},
+		{"non-agy suffix stays literal", "claude", "gemini-test-neon-xhigh", "low", "gemini-test-neon-xhigh", "low", false},
+		{"agy non-variant", "agy", "gemini-test-pro", "low", "gemini-test-pro", "low", false},
+		{"catalog lone suffix", "agy", "solo-max", "low", "solo-max", "low", true},
+		{"catalog missing effort variant", "agy", "gemini-test-neon-xhigh", "ultra", "gemini-test-neon-xhigh", "ultra", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(newApplyBindingHost(t))
+			ctx := t.Context()
+			if tc.catalog {
+				seedAgyVariantCatalog(t, c, "server", tc.launcher)
+			}
+			if err := c.SaveModelRecord(ctx, "assistant", 0, assistantwire.ModelBinding{
+				Provider: LauncherProvider(tc.launcher), Model: tc.model, Effort: "xhigh",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			params := map[string]any{"machine_id": "server", "launcher": tc.launcher, "effort": tc.effort}
+			if err := c.ApplyModelBinding(ctx, "assistant", params, false); err != nil {
+				t.Fatal(err)
+			}
+			if params["launcher"] != tc.launcher || params["model"] != tc.wantModel {
+				t.Fatalf("inherited launcher/model = %v, want %s/%s", params, tc.launcher, tc.wantModel)
+			}
+			effort, present := params["effort"]
+			if tc.wantEffort == "" {
+				if present {
+					t.Fatalf("folded effort must be omitted, got %v", effort)
+				}
+			} else if !present || effort != tc.wantEffort {
+				t.Fatalf("explicit effort = %v (present=%v), want %q", effort, present, tc.wantEffort)
+			}
+		})
+	}
+}
+
 func TestApplyModelBindingDoesNotInheritGlobalEffortOnModelOverride(t *testing.T) {
 	ctx := t.Context()
 

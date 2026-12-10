@@ -48,7 +48,7 @@ func TestLogicalSegmentWithoutExplicitModelInheritsConfiguredModel(t *testing.T)
 		}
 	})
 
-	t.Run("segment explicit effort is preserved while inheriting global model", func(t *testing.T) {
+	t.Run("segment explicit effort selects variant while inheriting global model", func(t *testing.T) {
 		seg := reloadSegment("two", 2, "target-agy", "agy|runtime:runtime-agy", "agy", "active")
 		seg.Effort = "low"
 		s, f, _ := newMemLogicalFixture(t, seg)
@@ -60,8 +60,8 @@ func TestLogicalSegmentWithoutExplicitModelInheritsConfiguredModel(t *testing.T)
 		if err := s.sendModel(t.Context(), "server", "main", p, s.lang(t.Context())); err != nil {
 			t.Fatal(err)
 		}
-		if p["launcher"] != "agy" || p["model"] != "gemini-4-neon-xhigh" || p["effort"] != "low" {
-			t.Fatalf("explicit segment effort lost when inheriting model: %v", p)
+		if _, hasEffort := p["effort"]; p["launcher"] != "agy" || p["model"] != "gemini-4-neon-low" || hasEffort {
+			t.Fatalf("explicit segment effort not folded into inherited model: %v", p)
 		}
 	})
 

@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- An inherited Antigravity variant model still obeys an explicit segment effort (#29106). When the effort selects
+  another variant, assert the resulting model ID and absence of the separate effort key, not the original configured
+  ID paired with a conflicting effort. Keep non-variant and non-Antigravity coverage in the models subpackage so
+  strengthening the regression does not grow the assistant root package.
+
 - A short model-led review note is not proof that an explicit acceptance gap disappeared (#21611). Check the
   current final work report's Missing field and review checks before closing; keep deferred or declined checks unmet
   in the review history. Link an open follow-up or record `No follow-up: <exact gap>` with the decision's reason.
