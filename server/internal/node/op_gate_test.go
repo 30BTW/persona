@@ -311,3 +311,67 @@ func TestOpBashVerdictParsingHardening(t *testing.T) {
 		})
 	}
 }
+
+func TestOpBashVerdictASTNoFalsePositives(t *testing.T) {
+	oldOS := opGateOS
+	opGateOS = "darwin"
+	t.Cleanup(func() { opGateOS = oldOS })
+	t.Setenv(opServiceAccountEnv, "")
+
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"cat quoted heredoc mentioning op", "cat <<'EOF'\nUse the op field in JSON\nEOF"},
+		{"cat unquoted heredoc mentioning op", "cat <<EOF\nFixed the op handler\nEOF"},
+		{"git commit heredoc mentioning op", "git commit -m \"$(cat <<'EOF'\nfix: handle op field\nEOF\n)\""},
+		{"gh pr create heredoc mentioning op", "gh pr create --body \"$(cat <<'EOF'\nUpdates op handling\nEOF\n)\""},
+		{"python3 heredoc with op variable", "python3 - <<'EOF'\nfor op in ['add', 'remove']:\n    print(op)\nEOF"},
+		{"subshell grep op", "(cd /tmp && grep -r op .)"},
+		{"subshell ls path ending in op", "(ls server/internal/op)"},
+		{"brace group echo op", "{ echo op; }"},
+		{"subshell allowed op --version", "(op --version)"},
+		{"subshell service account op vault list", "(OP_SERVICE_ACCOUNT_TOKEN=ops_abc op vault list)"},
+		{"for loop variable named op", "for op in read write; do echo \"$op\"; done"},
+		{"case pattern op", "case \"$action\" in op) echo ok;; esac"},
+		{"ansi-c quoted op argument", "printf $'op'"},
+		{"complex param expansion mentioning op", "echo \"${x:-\"op\"}\""},
+		{"heredoc piped to grep op", "cat <<'EOF' | grep op\nfix op handling\nEOF"},
+		{"sh heredoc running allowed op --version", "sh <<'EOF'\nop --version\nEOF"},
+		{"sh heredoc with service account token", "OP_SERVICE_ACCOUNT_TOKEN=ops_abc sh <<'EOF'\nop vault list\nEOF"},
+		{"sh script file with heredoc data mentioning op", "sh script.sh <<'EOF'\nfor op in ops\nEOF"},
+		{"sh -c with heredoc data mentioning op", "sh -c 'cat' <<'EOF'\nfor op in ops\nEOF"},
+	}
+
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			if why := opBashVerdict(tc.cmd); why != "" {
+				t.Fatalf("benign cmd=%q was falsely refused: %q", tc.cmd, why)
+			}
+		})
+	}
+
+	denied := []struct {
+		name string
+		cmd  string
+	}{
+		{"unquoted heredoc command substitution", "cat <<EOF\n$(op vault list)\nEOF"},
+		{"process substitution", "diff <(op vault list) <(echo hi)"},
+		{"brace group escaped op", "{ o'p' vault list; }"},
+		{"bash -e heredoc op", "bash -e <<'EOF'\nop vault list\nEOF"},
+		{"env sh -s heredoc op", "env FOO=1 sh -s arg <<'EOF'\nop vault list\nEOF"},
+		{"sh here-string op", "sh <<< 'op vault list'"},
+		{"outer cmd subst inside sh heredoc lacks inline token", "OP_SERVICE_ACCOUNT_TOKEN=ops_abc sh <<EOF\n$(op vault list)\nEOF"},
+		{"subshell ansi-c quoted op", "($'op' vault list)"},
+	}
+
+	for _, tc := range denied {
+		t.Run("deny/"+tc.name, func(t *testing.T) {
+			if why := opBashVerdict(tc.cmd); why == "" {
+				t.Fatalf("op invocation cmd=%q was unexpectedly allowed", tc.cmd)
+			} else if !strings.HasPrefix(why, "Refused:") {
+				t.Fatalf("cmd=%q reason does not start with Refused: %q", tc.cmd, why)
+			}
+		})
+	}
+}

@@ -11,6 +11,7 @@ package node
 // and any other program that starts `op` are not covered; docs/extensions/secret-providers.md says so.
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // opGateOS is the system the gate runs on (tests set it): the per-process approval is the Mac App's, so elsewhere the
@@ -104,14 +106,59 @@ func shellQuotesBalanced(command string) bool {
 // opFallbackMatches checks an unparseable (or too-deeply-nested) command for a potential op call, handling
 // backslash-newline continuations and heredocs whose bodies contain apostrophes or unbalanced quotes.
 func opFallbackMatches(cmd string) bool {
+	return opFallbackMatchesWithContext(cmd, false)
+}
+
+func opFallbackMatchesWithContext(cmd string, inShellHeredoc bool) bool {
 	norm := stripLineContinuations(cmd)
 	if opCallText.MatchString(norm) {
 		return true
 	}
-	if (shellQuotesBalanced(norm) || strings.Contains(norm, "<<")) && shellWordsMention(norm, "op") {
+	if (shellQuotesBalanced(norm) || inShellHeredoc || strings.Contains(norm, "<<")) && shellWordsMention(norm, "op") {
 		return true
 	}
 	return false
+}
+
+// shellReadsStdinScript reports whether a sh / bash / zsh invocation (without -c) reads shell commands from stdin.
+func shellReadsStdinScript(words []string) bool {
+	hasS := false
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if w == "--" || w == "-" {
+			if hasS || i+1 >= len(words) {
+				return true
+			}
+			arg := words[i+1]
+			return arg == "-" || arg == "/dev/stdin"
+		}
+		if strings.HasPrefix(w, "--") {
+			if w == "--rcfile" || w == "--init-file" {
+				i++
+			}
+			continue
+		}
+		if (strings.HasPrefix(w, "-") || strings.HasPrefix(w, "+")) && len(w) > 1 {
+			for j := 1; j < len(w); j++ {
+				ch := w[j]
+				if w[0] == '-' && ch == 's' {
+					hasS = true
+				}
+				if ch == 'o' || ch == 'O' {
+					if j+1 == len(w) && i+1 < len(words) {
+						i++
+					}
+					break
+				}
+			}
+			continue
+		}
+		if hasS {
+			return true
+		}
+		return w == "-" || w == "/dev/stdin"
+	}
+	return true
 }
 
 // shellCommandString extracts the command_string operand from sh / bash / zsh invocations when -c is set,
@@ -191,19 +238,21 @@ type opCall struct {
 // followed (a heredoc, a subshell, unbalanced quotes): the gate then refuses rather than guess. This is a best effort:
 // a script can start op in ways a command line does not show.
 func opCalls(cmd string) (calls []opCall, ok bool) {
-	return opCallsDepth(cmd, false, 0)
+	return opCallsDepth(cmd, false, 0, false)
 }
 
-func opCallsDepth(cmd string, serviceAccount bool, depth int) (calls []opCall, ok bool) {
+func opCallsDepth(cmd string, serviceAccount bool, depth int, inShellHeredoc bool) (calls []opCall, ok bool) {
 	segs, ok := shellcmd.Split(cmd)
 	if !ok {
-		if opFallbackMatches(cmd) {
+		if astCalls, astOK, parsed := opCallsAST(cmd, serviceAccount, depth); parsed {
+			return astCalls, astOK
+		}
+		if opFallbackMatchesWithContext(cmd, inShellHeredoc) {
 			return nil, false
 		}
 		return nil, true
 	}
 	for _, s := range segs {
-		segmentServiceAccount := serviceAccount
 		if depth > 2 {
 			for _, nested := range s.Nested {
 				if opFallbackMatches(nested) {
@@ -212,192 +261,309 @@ func opCallsDepth(cmd string, serviceAccount bool, depth int) (calls []opCall, o
 			}
 		} else {
 			for _, nested := range s.Nested {
-				inner, ok := opCallsDepth(nested, serviceAccount, depth+1)
+				inner, ok := opCallsDepth(nested, serviceAccount, depth+1, false)
 				if !ok {
 					return nil, false
 				}
 				calls = append(calls, inner...)
 			}
 		}
-		words := s.Words
-		for len(words) > 0 && opShellControls[words[0]] {
-			words = words[1:]
+		segCalls, _, _, segOK := opAnalyzeCallWords(s.Words, serviceAccount, depth)
+		if !segOK {
+			return nil, false
 		}
-		commandLookup := false
-		envSplitExpansions := 0
-		expandEnvSplit := func(splitStr string, remaining []string) ([]string, bool) {
-			if envSplitExpansions >= 4 {
-				return nil, false
+		calls = append(calls, segCalls...)
+	}
+	return calls, true
+}
+
+func opASTWord(w *syntax.Word) string {
+	if w == nil {
+		return ""
+	}
+	var b strings.Builder
+	var walk func(parts []syntax.WordPart, inDblQuotes bool)
+	walk = func(parts []syntax.WordPart, inDblQuotes bool) {
+		for _, part := range parts {
+			switch p := part.(type) {
+			case *syntax.Lit:
+				shellcmd.WriteUnescapedLiteral(&b, p.Value, inDblQuotes)
+			case *syntax.SglQuoted:
+				b.WriteString(p.Value)
+			case *syntax.DblQuoted:
+				walk(p.Parts, true)
+			default:
+				_ = syntax.NewPrinter().Print(&b, part)
 			}
-			envSplitExpansions++
-			if splitSegs, splitOK := shellcmd.Split(splitStr); splitOK && len(splitSegs) == 1 && len(splitSegs[0].Nested) == 0 && splitSegs[0].Redirect == "" {
-				return append(append([]string(nil), splitSegs[0].Words...), remaining...), true
+		}
+	}
+	walk(w.Parts, false)
+	return b.String()
+}
+
+// opCallsAST inspects commands that shellcmd.Split does not follow (heredocs, subshells, brace groups, case,
+// process substitutions, ANSI-C quotes, complex parameter expansions) via mvdan.cc/sh/v3/syntax so mentions of "op"
+// inside heredoc data, arguments, comments, variable names, or case patterns are not falsely refused as op invocations.
+func opCallsAST(cmd string, serviceAccount bool, depth int) (calls []opCall, ok bool, parsed bool) {
+	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return nil, false, false
+	}
+	walkOK := true
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		if !walkOK || node == nil {
+			return false
+		}
+		stmt, isStmt := node.(*syntax.Stmt)
+		if !isStmt {
+			return true
+		}
+		call, isCall := stmt.Cmd.(*syntax.CallExpr)
+		if !isCall {
+			return true
+		}
+		words := make([]string, 0, len(call.Assigns)+len(call.Args))
+		for _, a := range call.Assigns {
+			if a.Name == nil || a.Naked || a.Append || a.Index != nil || a.Array != nil {
+				continue
 			}
-			if depth > 2 {
-				if opFallbackMatches(splitStr) {
-					return nil, false
+			val := ""
+			if a.Value != nil {
+				val = opASTWord(a.Value)
+			}
+			words = append(words, a.Name.Value+"="+val)
+		}
+		for _, arg := range call.Args {
+			words = append(words, opASTWord(arg))
+		}
+		segCalls, readsStdin, segServiceAccount, segOK := opAnalyzeCallWords(words, serviceAccount, depth)
+		if !segOK {
+			walkOK = false
+			return false
+		}
+		calls = append(calls, segCalls...)
+		if readsStdin {
+			for _, r := range stmt.Redirs {
+				var hdocText string
+				switch r.Op {
+				case syntax.Hdoc, syntax.DashHdoc:
+					if r.Hdoc == nil {
+						continue
+					}
+					var buf bytes.Buffer
+					if err := syntax.NewPrinter().Print(&buf, r.Hdoc); err != nil {
+						walkOK = false
+						return false
+					}
+					hdocText = buf.String()
+				case syntax.WordHdoc:
+					if r.Word == nil {
+						continue
+					}
+					hdocText = opASTWord(r.Word)
+				default:
+					continue
 				}
-				return remaining, true
+				if depth > 2 {
+					if opFallbackMatchesWithContext(hdocText, true) {
+						walkOK = false
+						return false
+					}
+					continue
+				}
+				inner, innerOK := opCallsDepth(hdocText, segServiceAccount, depth+1, true)
+				if !innerOK {
+					walkOK = false
+					return false
+				}
+				calls = append(calls, inner...)
 			}
-			inner, innerOK := opCallsDepth(splitStr, segmentServiceAccount, depth+1)
-			if !innerOK {
+		}
+		return true
+	})
+	return calls, walkOK, true
+}
+
+func opAnalyzeCallWords(words []string, serviceAccount bool, depth int) (calls []opCall, shellReadsStdin bool, segmentServiceAccount bool, ok bool) {
+	segmentServiceAccount = serviceAccount
+	for len(words) > 0 && opShellControls[words[0]] {
+		words = words[1:]
+	}
+	commandLookup := false
+	envSplitExpansions := 0
+	expandEnvSplit := func(splitStr string, remaining []string) ([]string, bool) {
+		if envSplitExpansions >= 4 {
+			return nil, false
+		}
+		envSplitExpansions++
+		if splitSegs, splitOK := shellcmd.Split(splitStr); splitOK && len(splitSegs) == 1 && len(splitSegs[0].Nested) == 0 && splitSegs[0].Redirect == "" {
+			return append(append([]string(nil), splitSegs[0].Words...), remaining...), true
+		}
+		if depth > 2 {
+			if opFallbackMatches(splitStr) {
 				return nil, false
 			}
-			calls = append(calls, inner...)
 			return remaining, true
 		}
-		for {
+		inner, innerOK := opCallsDepth(splitStr, segmentServiceAccount, depth+1, false)
+		if !innerOK {
+			return nil, false
+		}
+		calls = append(calls, inner...)
+		return remaining, true
+	}
+	for {
+		for len(words) > 0 && isAssignment(words[0]) {
+			if k, v, _ := strings.Cut(words[0], "="); k == opServiceAccountEnv {
+				segmentServiceAccount = v != ""
+			}
+			words = words[1:]
+		}
+		if len(words) == 0 || !opWrappers[filepath.Base(words[0])] {
+			break
+		}
+		name := filepath.Base(words[0])
+		words = words[1:]
+		if name == "command" && len(words) > 0 && (words[0] == "-v" || words[0] == "-V") {
+			commandLookup = true
+		}
+		for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+			w := words[0]
+			words = words[1:]
+			if w == "--" {
+				break
+			}
+			if name == "env" {
+				if w == "-" || w == "--ignore-environment" {
+					segmentServiceAccount = false
+					continue
+				}
+				if w == "--unset" {
+					if len(words) > 0 {
+						if words[0] == opServiceAccountEnv {
+							segmentServiceAccount = false
+						}
+						words = words[1:]
+					}
+					continue
+				}
+				if strings.HasPrefix(w, "--unset=") {
+					if strings.TrimPrefix(w, "--unset=") == opServiceAccountEnv {
+						segmentServiceAccount = false
+					}
+					continue
+				}
+				if w == "--split-string" {
+					if len(words) == 0 {
+						break
+					}
+					splitStr := words[0]
+					var expanded bool
+					words, expanded = expandEnvSplit(splitStr, words[1:])
+					if !expanded {
+						return nil, false, segmentServiceAccount, false
+					}
+					continue
+				}
+				if strings.HasPrefix(w, "--split-string=") {
+					var expanded bool
+					words, expanded = expandEnvSplit(strings.TrimPrefix(w, "--split-string="), words)
+					if !expanded {
+						return nil, false, segmentServiceAccount, false
+					}
+					continue
+				}
+				if strings.HasPrefix(w, "--") {
+					if !strings.Contains(w, "=") && opWrapperValues[name][w] && len(words) > 0 {
+						words = words[1:]
+					}
+					continue
+				}
+				for j := 1; j < len(w); j++ {
+					switch w[j] {
+					case 'i':
+						segmentServiceAccount = false
+					case 'u':
+						var varName string
+						if j+1 < len(w) {
+							varName = w[j+1:]
+						} else if len(words) > 0 {
+							varName = words[0]
+							words = words[1:]
+						}
+						if varName == opServiceAccountEnv {
+							segmentServiceAccount = false
+						}
+						j = len(w)
+					case 'S':
+						var splitStr string
+						if j+1 < len(w) {
+							splitStr = w[j+1:]
+						} else if len(words) > 0 {
+							splitStr = words[0]
+							words = words[1:]
+						} else {
+							j = len(w)
+							break
+						}
+						var expanded bool
+						words, expanded = expandEnvSplit(splitStr, words)
+						if !expanded {
+							return nil, false, segmentServiceAccount, false
+						}
+						j = len(w)
+					case 'C', 'P':
+						if j+1 == len(w) && len(words) > 0 {
+							words = words[1:]
+						}
+						j = len(w)
+					}
+				}
+				continue
+			}
+			if strings.Contains(w, "=") {
+				continue // --option=value
+			}
+			if opWrapperValues[name][w] && len(words) > 0 {
+				words = words[1:]
+			}
+		}
+		switch name {
+		case "timeout":
+			if len(words) > 0 {
+				words = words[1:] // the duration before the program
+			}
+		case "env":
 			for len(words) > 0 && isAssignment(words[0]) {
 				if k, v, _ := strings.Cut(words[0], "="); k == opServiceAccountEnv {
 					segmentServiceAccount = v != ""
 				}
 				words = words[1:]
 			}
-			if len(words) == 0 || !opWrappers[filepath.Base(words[0])] {
-				break
-			}
-			name := filepath.Base(words[0])
-			words = words[1:]
-			if name == "command" && len(words) > 0 && (words[0] == "-v" || words[0] == "-V") {
-				commandLookup = true
-			}
-			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-				w := words[0]
-				words = words[1:]
-				if w == "--" {
-					break
-				}
-				if name == "env" {
-					if w == "-" || w == "--ignore-environment" {
-						segmentServiceAccount = false
-						continue
-					}
-					if w == "--unset" {
-						if len(words) > 0 {
-							if words[0] == opServiceAccountEnv {
-								segmentServiceAccount = false
-							}
-							words = words[1:]
-						}
-						continue
-					}
-					if strings.HasPrefix(w, "--unset=") {
-						if strings.TrimPrefix(w, "--unset=") == opServiceAccountEnv {
-							segmentServiceAccount = false
-						}
-						continue
-					}
-					if w == "--split-string" {
-						if len(words) == 0 {
-							break
-						}
-						splitStr := words[0]
-						var expanded bool
-						words, expanded = expandEnvSplit(splitStr, words[1:])
-						if !expanded {
-							return nil, false
-						}
-						continue
-					}
-					if strings.HasPrefix(w, "--split-string=") {
-						var expanded bool
-						words, expanded = expandEnvSplit(strings.TrimPrefix(w, "--split-string="), words)
-						if !expanded {
-							return nil, false
-						}
-						continue
-					}
-					if strings.HasPrefix(w, "--") {
-						if !strings.Contains(w, "=") && opWrapperValues[name][w] && len(words) > 0 {
-							words = words[1:]
-						}
-						continue
-					}
-					for j := 1; j < len(w); j++ {
-						switch w[j] {
-						case 'i':
-							segmentServiceAccount = false
-						case 'u':
-							var varName string
-							if j+1 < len(w) {
-								varName = w[j+1:]
-							} else if len(words) > 0 {
-								varName = words[0]
-								words = words[1:]
-							}
-							if varName == opServiceAccountEnv {
-								segmentServiceAccount = false
-							}
-							j = len(w)
-						case 'S':
-							var splitStr string
-							if j+1 < len(w) {
-								splitStr = w[j+1:]
-							} else if len(words) > 0 {
-								splitStr = words[0]
-								words = words[1:]
-							} else {
-								j = len(w)
-								break
-							}
-							var expanded bool
-							words, expanded = expandEnvSplit(splitStr, words)
-							if !expanded {
-								return nil, false
-							}
-							j = len(w)
-						case 'C', 'P':
-							if j+1 == len(w) && len(words) > 0 {
-								words = words[1:]
-							}
-							j = len(w)
-						}
-					}
-					continue
-				}
-				if strings.Contains(w, "=") {
-					continue // --option=value
-				}
-				if opWrapperValues[name][w] && len(words) > 0 {
-					words = words[1:]
-				}
-			}
-			switch name {
-			case "timeout":
-				if len(words) > 0 {
-					words = words[1:] // the duration before the program
-				}
-			case "env":
-				for len(words) > 0 && isAssignment(words[0]) {
-					if k, v, _ := strings.Cut(words[0], "="); k == opServiceAccountEnv {
-						segmentServiceAccount = v != ""
-					}
-					words = words[1:]
-				}
-			}
-		}
-		if len(words) == 0 || commandLookup {
-			continue
-		}
-		switch filepath.Base(words[0]) {
-		case "sh", "bash", "zsh":
-			if cmdStr, found := shellCommandString(words); found {
-				if depth > 2 {
-					return nil, !opFallbackMatches(cmdStr)
-				}
-				inner, ok := opCallsDepth(cmdStr, segmentServiceAccount, depth+1)
-				if !ok {
-					return nil, false
-				}
-				calls = append(calls, inner...)
-			}
-			continue
-		}
-		if filepath.Base(words[0]) == "op" {
-			calls = append(calls, opCall{words: words, serviceAccount: segmentServiceAccount})
 		}
 	}
-	return calls, true
+	if len(words) == 0 || commandLookup {
+		return calls, false, segmentServiceAccount, true
+	}
+	switch filepath.Base(words[0]) {
+	case "sh", "bash", "zsh":
+		if cmdStr, found := shellCommandString(words); found {
+			if depth > 2 {
+				return nil, false, segmentServiceAccount, !opFallbackMatches(cmdStr)
+			}
+			inner, innerOK := opCallsDepth(cmdStr, segmentServiceAccount, depth+1, false)
+			if !innerOK {
+				return nil, false, segmentServiceAccount, false
+			}
+			calls = append(calls, inner...)
+			return calls, false, segmentServiceAccount, true
+		}
+		return calls, shellReadsStdinScript(words), segmentServiceAccount, true
+	}
+	if filepath.Base(words[0]) == "op" {
+		calls = append(calls, opCall{words: words, serviceAccount: segmentServiceAccount})
+	}
+	return calls, false, segmentServiceAccount, true
 }
 
 // opGateApplies: the gate is the Mac App's approval, and a service-account token in the hook's own environment
