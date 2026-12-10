@@ -319,7 +319,7 @@ private struct WorkspaceActionSurface<Content: View>: View {
                 openSession(session.1, machine: session.0)
                 return
             }
-        case .openSession:
+        case .openAgentSession:
             if let id = action.sessionID, !id.isEmpty {
                 openSession(id, machine: action.machineID)
                 return

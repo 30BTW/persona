@@ -317,7 +317,7 @@ nonisolated struct WorkspaceTrailingAction: Codable, Sendable, Hashable {
 
 nonisolated struct WorkspaceAction: Codable, Sendable, Hashable {
     enum Kind: String, Sendable {
-        case http, post, openRoute = "open_route", openSession = "open_session", openWeb = "open_web", openSheet = "open_sheet"
+        case http, post, openRoute = "open_route", openAgentSession = "open_session", openWeb = "open_web", openSheet = "open_sheet"
     }
 
     let kind: String?
