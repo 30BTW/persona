@@ -153,7 +153,15 @@ function stripSigParam(apiPath: string): string {
   return rest ? `${apiPath.slice(0, q)}?${rest}` : apiPath.slice(0, q);
 }
 
-function putCache(owner: string, apiPath: string, resolved: string, expiresAtMs: number, isBlob = false) {
+function isAuthCurrent(owner: string, token: string): boolean {
+  return credentialOwner() === owner && getToken() === token;
+}
+
+function putCache(owner: string, apiPath: string, resolved: string, expiresAtMs: number, isBlob = false): boolean {
+  if (owner !== credentialOwner()) {
+    if (isBlob) revokeBlobURL(resolved);
+    return false;
+  }
   if (cacheOwner !== owner) clearCacheForOwner(owner);
   const existing = cache.get(apiPath);
   if (existing?.isBlob && existing.resolved !== resolved) revokeBlobURL(existing.resolved);
@@ -175,6 +183,7 @@ function putCache(owner: string, apiPath: string, resolved: string, expiresAtMs:
     }
   }
   cache.set(apiPath, { resolved, refreshAt, expiresAt: expiresAtMs, isBlob });
+  return true;
 }
 
 /** Returns a cached signed URL synchronously when warm, or the input unchanged for non-hub URLs. */
@@ -212,6 +221,10 @@ async function requestSignBatch(owner: string, token: string, apiPaths: string[]
 async function runBatch(items: PendingSign[]) {
   if (!items.length) return;
   const { owner, token } = items[0];
+  if (!isAuthCurrent(owner, token)) {
+    for (const item of items) item.resolve("");
+    return;
+  }
   const uniquePaths: string[] = [];
   const waitersByPath = new Map<string, PendingSign[]>();
   for (const item of items) {
@@ -224,6 +237,10 @@ async function runBatch(items: PendingSign[]) {
   }
   try {
     const { urls, expiresAtMs } = await requestSignBatch(owner, token, uniquePaths);
+    if (!isAuthCurrent(owner, token)) {
+      for (const item of items) item.resolve("");
+      return;
+    }
     uniquePaths.forEach((p, i) => {
       const signed = urls[i];
       const out = signed ? `${BASE}${signed}` : "";
@@ -231,6 +248,10 @@ async function runBatch(items: PendingSign[]) {
       for (const w of waitersByPath.get(p) ?? []) w.resolve(out);
     });
   } catch (err) {
+    if (!isAuthCurrent(owner, token)) {
+      for (const item of items) item.resolve("");
+      return;
+    }
     // Older hubs that do not advertise or implement `/auth/url-sign` fall back to Authorization-header fetching.
     if (isURLSignUnsupportedError(err)) {
       urlSignUnsupportedOwner = owner;
@@ -238,9 +259,18 @@ async function runBatch(items: PendingSign[]) {
         uniquePaths.map(async (p) => {
           try {
             const blobURL = await fetchAsBlobURL(p, token);
+            if (!isAuthCurrent(owner, token)) {
+              revokeBlobURL(blobURL);
+              for (const w of waitersByPath.get(p) ?? []) w.resolve("");
+              return;
+            }
             putCache(owner, p, blobURL, Date.now() + FALLBACK_TTL_MS, true);
             for (const w of waitersByPath.get(p) ?? []) w.resolve(blobURL);
           } catch (fetchErr) {
+            if (!isAuthCurrent(owner, token)) {
+              for (const w of waitersByPath.get(p) ?? []) w.resolve("");
+              return;
+            }
             for (const w of waitersByPath.get(p) ?? []) w.reject(fetchErr);
           }
         }),
@@ -251,13 +281,25 @@ async function runBatch(items: PendingSign[]) {
     if (uniquePaths.length > 1 && err instanceof ApiError && (err.status === 400 || err.status === 403)) {
       await Promise.all(
         uniquePaths.map(async (p) => {
+          if (!isAuthCurrent(owner, token)) {
+            for (const w of waitersByPath.get(p) ?? []) w.resolve("");
+            return;
+          }
           try {
             const { urls, expiresAtMs } = await requestSignBatch(owner, token, [p]);
+            if (!isAuthCurrent(owner, token)) {
+              for (const w of waitersByPath.get(p) ?? []) w.resolve("");
+              return;
+            }
             const signed = urls[0];
             const out = signed ? `${BASE}${signed}` : "";
             if (out) putCache(owner, p, out, expiresAtMs);
             for (const w of waitersByPath.get(p) ?? []) w.resolve(out);
           } catch (singleErr) {
+            if (!isAuthCurrent(owner, token)) {
+              for (const w of waitersByPath.get(p) ?? []) w.resolve("");
+              return;
+            }
             for (const w of waitersByPath.get(p) ?? []) w.reject(singleErr);
           }
         }),
@@ -273,9 +315,13 @@ function flushQueue() {
   const pending = queued;
   queued = [];
   if (!pending.length) return;
-  // Partition by (owner, token) and MAX_BATCH.
+  // Partition by (owner, token) and MAX_BATCH, dropping already-stale entries.
   const groups = new Map<string, PendingSign[]>();
   for (const item of pending) {
+    if (!isAuthCurrent(item.owner, item.token)) {
+      item.resolve("");
+      continue;
+    }
     const key = `${item.owner}\0${item.token}`;
     const list = groups.get(key);
     if (list) list.push(item);
@@ -310,10 +356,16 @@ export function signURL(
   if (explicitToken || opts?.noCache) {
     if (unsupported) return fetchAsBlobURL(apiPath, token, opts?.signal);
     const p = requestSignBatch(owner, token, [apiPath], explicitToken).then(
-      ({ urls }) => (urls[0] ? `${BASE}${urls[0]}` : ""),
+      ({ urls }) => {
+        if (!explicitToken && !isAuthCurrent(owner, token)) return "";
+        return urls[0] ? `${BASE}${urls[0]}` : "";
+      },
       (err) => {
         if (isURLSignUnsupportedError(err)) {
-          if (!explicitToken) urlSignUnsupportedOwner = owner;
+          if (!explicitToken) {
+            if (!isAuthCurrent(owner, token)) return "";
+            urlSignUnsupportedOwner = owner;
+          }
           return fetchAsBlobURL(apiPath, token, opts?.signal);
         }
         throw err;
@@ -333,6 +385,10 @@ export function signURL(
     if (unsupported) {
       promise = fetchAsBlobURL(apiPath, token)
         .then((blobURL) => {
+          if (!isAuthCurrent(owner, token)) {
+            revokeBlobURL(blobURL);
+            return "";
+          }
           putCache(owner, apiPath, blobURL, Date.now() + FALLBACK_TTL_MS, true);
           return blobURL;
         })
@@ -488,10 +544,14 @@ export async function signSocketURL(wsURL: string, opts?: AbortSignal | { signal
   const apiPath = stripSigParam(toHubApiPath(pathWithQuery));
   try {
     const { urls } = await withSignal(requestSignBatch(owner, token, [apiPath], explicitToken), signal);
+    if (!explicitToken && !isAuthCurrent(owner, token)) return "";
     return urls[0] ? `${u.protocol}//${u.host}${BASE}${urls[0]}` : "";
   } catch (err) {
     if (isURLSignUnsupportedError(err)) {
-      if (!explicitToken) urlSignUnsupportedOwner = owner;
+      if (!explicitToken) {
+        if (!isAuthCurrent(owner, token)) return "";
+        urlSignUnsupportedOwner = owner;
+      }
       return appendLegacySocketToken(u, token);
     }
     throw err;

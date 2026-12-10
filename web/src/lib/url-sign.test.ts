@@ -344,4 +344,96 @@ describe("url-sign", () => {
     }
     expect(clicks).toEqual([{ href: `${raw}&sig=v1.dl`, download: "notes.txt" }]);
   });
+
+  it("ignores stale-owner completions without wiping the active owner cache or leaking blob URLs (#28291)", async () => {
+    const exp = new Date(Date.now() + 5 * 60_000).toISOString();
+    const pathA = "/api/v1/machines/m1/file/thumb?path=%2Fa.png&size=256";
+    const pathB = "/api/v1/machines/m1/file/thumb?path=%2Fb.png&size=256";
+
+    // 1. Stale batch response from owner-a must not wipe owner-b's warm cache.
+    let resolveOwnerA!: (value: { urls: string[]; expires_at: string }) => void;
+    state.apiMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ urls: string[]; expires_at: string }>((resolve) => {
+            resolveOwnerA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        urls: [`${pathB}&sig=v1.owner_b`],
+        expires_at: exp,
+      });
+
+    const pendingA = signURL(pathA);
+    await Promise.resolve();
+    expect(state.apiMock).toHaveBeenCalledTimes(1);
+
+    switchOwner("owner-b", "jd_owner_b_token");
+    const signedB = await signURL(pathB);
+    expect(signedB).toBe(`${pathB}&sig=v1.owner_b`);
+    expect(peekSignedURL(pathB)).toBe(`${pathB}&sig=v1.owner_b`);
+
+    resolveOwnerA({ urls: [`${pathA}&sig=v1.owner_a`], expires_at: exp });
+    expect(await pendingA).toBe("");
+    expect(peekSignedURL(pathB)).toBe(`${pathB}&sig=v1.owner_b`);
+    expect(peekSignedURL(pathA)).toBeUndefined();
+
+    // 2. Stale legacy-hub blob fetch from owner-b must revoke its blob and keep owner-c's blob intact.
+    setCompatibilityFeatures(["sessions_list"]);
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      const next = `blob:http://localhost/blob-${created.length + 1}`;
+      created.push(next);
+      return next;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((u) => {
+      revoked.push(u);
+    });
+
+    let resolveFetchB!: (res: Response) => void;
+    const fetchSpy = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetchB = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(new Blob(["c-bytes"], { type: "image/png" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const pendingBlobB = signURL(pathA);
+    switchOwner("owner-c", "jd_owner_c_token");
+    const blobC = await signURL(pathB);
+    expect(blobC).toBe("blob:http://localhost/blob-1");
+    expect(peekSignedURL(pathB)).toBe(blobC);
+
+    resolveFetchB(new Response(new Blob(["b-bytes"], { type: "image/png" }), { status: 200 }));
+    expect(await pendingBlobB).toBe("");
+    expect(revoked).toContain("blob:http://localhost/blob-2");
+    expect(revoked).not.toContain(blobC);
+    expect(peekSignedURL(pathB)).toBe(blobC);
+
+    // 3. Stale 404 from /auth/url-sign must not trigger a fallback fetch with the old token.
+    setCompatibilityFeatures([]);
+    resetSignedURLCache();
+    state.apiMock.mockReset();
+    fetchSpy.mockClear();
+
+    let rejectOld404!: (err: unknown) => void;
+    state.apiMock.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectOld404 = reject;
+        }),
+    );
+
+    const pending404 = signURL(pathA);
+    await Promise.resolve();
+    switchOwner("owner-d", "jd_owner_d_token");
+    rejectOld404(new ApiError(404, "not found", {}, true));
+    expect(await pending404).toBe("");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });
