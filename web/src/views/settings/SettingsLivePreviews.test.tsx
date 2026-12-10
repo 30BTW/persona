@@ -67,6 +67,7 @@ const find = <T extends HTMLElement = HTMLElement>(selector: string, within: HTM
 };
 const preview = (name: string) => find(`[data-settings-preview="${name}"]`);
 const value = (name: string) => preview(name).dataset.previewValue;
+const replySegments = () => Array.from(preview("reply-motion").querySelectorAll(".stream-word"), (span) => span.textContent);
 const click = async (selector: string, within: HTMLElement = host) => act(async () => find<HTMLButtonElement>(selector, within).click());
 const triageExample = (kind: string) => find(`[data-triage-preview="${kind}"]`);
 const field = (id: string) => find(`[data-configuration-field="${id}"]`);
@@ -224,5 +225,35 @@ describe("live Settings previews", () => {
     expect(triageExample("reply_reminder").dataset.previewValue).toBe("false");
     await click('[data-settings-row="triage-wake"] [role="switch"]');
     expect(triageExample("wake").dataset.previewValue).toBe("false");
+  });
+
+  it.each([
+    { lang: "en", segments: ["put", "the", "main", "points", "in", "short", "list", "for", "you", " ", "."] },
+    { lang: "zh-Hans", segments: ["重点", "整理", "方便", "查看", "，", "。"] },
+    { lang: "ja", segments: ["要点", "短い", "リスト", "まとめ", "。"] },
+  ])("fades in whole words and preserves the sample text in $lang", async ({ lang, segments }) => {
+    await initI18n(lang);
+    await render(<GeneralPage onModel={() => {}} />);
+
+    const rendered = replySegments();
+    expect(rendered.join("")).toBe(t("settings-general.preview_reply"));
+    expect(rendered).toEqual(expect.arrayContaining(segments));
+  });
+
+  it("keeps words and spaces readable without Intl.Segmenter", async () => {
+    vi.resetModules();
+    vi.stubGlobal("Intl", Object.create(Intl, { Segmenter: { value: undefined } }));
+    try {
+      const i18n = await import("../../i18n");
+      await i18n.initI18n("en");
+      const { ReplyMotionPreview } = await import("./GeneralSettingPreviews");
+      await render(<ReplyMotionPreview />);
+
+      const rendered = replySegments();
+      expect(rendered).toContain("put ");
+      expect(rendered.join("")).toBe(i18n.t("settings-general.preview_reply"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

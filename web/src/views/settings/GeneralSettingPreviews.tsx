@@ -8,7 +8,7 @@ import "../../ui/stream/stream.css";
 const surface = "mx-4 mb-2.5 rounded-control border border-line bg-inset px-2.5 py-2 text-submeta leading-snug text-ink";
 
 // Keep the sample's word splitting in Settings so it does not split the chat's renderer into another preload.
-const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : null;
 const sampleStepMs = 48;
 
 function sampleSegments(reply: string) {
