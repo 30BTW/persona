@@ -450,7 +450,14 @@ test('AGY TimerCondition early cancellation reconciles matching messages and gua
     { name: 'own heartbeat does not cancel', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: id, msgBody: 'Task is still running', at: received, canceled: false },
     { name: 'other task heartbeat does not cancel any', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: sender, msgBody: '[Notice] Task id "task-2" is still running', at: received, canceled: false },
     { name: 'watched task heartbeat does not cancel', args: { DurationSeconds: 60, TimerCondition: 'task-2' }, msgSender: sender, msgBody: 'Task is STILL RUNNING', at: received, canceled: false },
+    { name: 'empty message does not cancel', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: sender, msgBody: '', at: received, canceled: false },
+    { name: 'general system update does not cancel', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: 'system', msgBody: 'Reminder: Background tasks are still running', at: received, canceled: false },
+    { name: 'watched task [Notice] update does not cancel', args: { DurationSeconds: 60, TimerCondition: 'task-2' }, msgSender: sender, msgBody: '[Notice] Task started', at: received, canceled: false },
+    { name: 'cron iteration tick does not cancel', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: sender, msgBody: 'Poll (iteration 1)', at: received, canceled: false },
+    { name: 'system task-finish notice still cancels any', args: { DurationSeconds: 60, TimerCondition: 'any' }, msgSender: 'system', msgBody: `Task id "${sender}" finished`, at: received, canceled: true },
     { name: 'cron ignores TimerCondition', args: { CronExpression: '*/5 * * * *', TimerCondition: 'any' }, description: 'Cron: */5 * * * *', msgSender: sender, msgBody: 'Ready', at: received, canceled: false },
+    { name: 'cron expression takes precedence over duration', args: { CronExpression: '*/5 * * * *', DurationSeconds: 60, TimerCondition: 'any' }, description: 'Timer: 60s', msgSender: sender, msgBody: 'Ready', at: received, canceled: false },
+    { name: 'cron description takes precedence over duration', args: { DurationSeconds: 60, TimerCondition: 'any' }, description: 'Cron: */5 * * * *', msgSender: sender, msgBody: 'Ready', at: received, canceled: false },
   ]
   for (const tc of cases) {
     const desc = tc.description ?? 'Timer: 3m, Prompt: Check status'
@@ -685,21 +692,26 @@ test('AGY schedule MaxIterations completes on final iteration while unlimited cr
       tool_calls: [
         { name: 'schedule', args: { CronExpression: '*/5 * * * *', MaxIterations: '2' } },
         { name: 'schedule', args: { CronExpression: '*/5 * * * *' } },
+        { name: 'schedule', args: { DurationSeconds: 900, TimerCondition: 'task-1' } },
       ],
     },
     bgStep(1, 'RUNNING', started, 1, 'Cron: */5 * * * * (max 2)'),
     bgStep(2, 'RUNNING', started, 2, 'Cron: */5 * * * * (unlimited)'),
+    bgStep(3, 'RUNNING', started, 3, 'Timer: 15m'),
     iterMsg(1, t1, 1),
     iterMsg(2, t1, 1),
   ]
 
   const after1 = extractBackground(baseSteps, conversation)
-  assert.deepEqual(after1.running.map(t => t.id), [`${conversation}/task-1`, `${conversation}/task-2`])
+  assert.deepEqual(after1.running.map(t => t.id), [`${conversation}/task-1`, `${conversation}/task-2`, `${conversation}/task-3`])
   assert.deepEqual(after1.ended, [])
 
   const after2 = extractBackground([...baseSteps, iterMsg(1, t2, 2), iterMsg(2, t2, 2)], conversation)
   assert.deepEqual(after2.running.map(t => t.id), [`${conversation}/task-2`])
-  assert.deepEqual(after2.ended.map(t => [t.id, t.status, t.ended_at]), [[`${conversation}/task-1`, 'completed', t2]])
+  assert.deepEqual(after2.ended.map(t => [t.id, t.status, t.ended_at]), [
+    [`${conversation}/task-1`, 'completed', t2],
+    [`${conversation}/task-3`, 'killed', t2],
+  ])
 })
 
 test('AGY manage_subagents reconciles agent tasks without affecting shell, monitor, or workflow tasks', () => {
