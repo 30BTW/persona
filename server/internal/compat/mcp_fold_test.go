@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ST3b/ST3c (#23568): the shared fold canonical-name mapping must unpack
+// The shared fold canonical-name mapping (#23568) must unpack
 // persona_tool_call / persona_call envelopes to the real original tool name at
 // every node display/tracking site, with safe fallbacks for untrusted JSON.
 

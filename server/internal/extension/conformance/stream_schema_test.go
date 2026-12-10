@@ -18,7 +18,7 @@ func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
 	// inbox_group_state is intentionally active: the manager accepts grouped read/replied state and fallback
 	// assignments to handled events. tool_images is too (#8484), and tool_views carries out-of-band views from
 	// connector tool answers (#14730). release_entities enables verified cross-source release correlation.
-	// memory_applicability and memory_applicability_reincluded advertise the H2.5-1 memory wire contract.
+	// memory_applicability and memory_applicability_reincluded advertise the memory applicability wire contract.
 	// assistant_session_places advertises the bounded batch coordinate lookup. style_cards advertises the tone-card
 	// calls (style.resolve, style.current, style.propose, style.proposal).
 	// Other runtime capabilities remain contract-only.

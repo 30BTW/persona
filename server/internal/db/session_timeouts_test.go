@@ -167,7 +167,7 @@ func TestResolvePoolSessionTimeoutsPreservesUnsetEnvOverrides(t *testing.T) {
 
 // TestPoolSessionTimeoutsTerminateLeakedTxAndRecover proves that a deliberately leaked open
 // transaction is terminated by PostgreSQL with SQLSTATE 25P03 (idle_in_transaction_session_timeout)
-// and that a MaxConns=1 pool recovers automatically for subsequent healthy queries (#18578 PR-3).
+// and that a MaxConns=1 pool recovers automatically for subsequent healthy queries (#18578).
 func TestPoolSessionTimeoutsTerminateLeakedTxAndRecover(t *testing.T) {
 	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
 	if url == "" {

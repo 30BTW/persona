@@ -8,8 +8,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A to-do's pushes to the owner are keyed by the to-do and their reason (push_todo_dedup.go): one to-do rang four
-// times in an hour while its key carried the round.
+// A to-do's pushes to the owner are keyed by the to-do and their reason (push_todo_dedup.go): repeated rounds of
+// the same decision keep the same key.
 
 // todoDecision is the assistant's decision push of to-do id, round asked, keyed by the to-do and reason.
 func todoDecision(id string, asked time.Time, reason string) assistantwire.Notification {

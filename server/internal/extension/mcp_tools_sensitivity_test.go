@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// TestMCPToolSensitivityField pins the ST4 manifest field contributes.mcp_tools[].sensitivity (#23568): the
+// TestMCPToolSensitivityField pins the manifest field contributes.mcp_tools[].sensitivity (#23568): the
 // optional closed vocabulary normal|outward|high defaults to normal, parses into the wire item, and an illegal
 // value is refused by both the hub parser and the JSON Schema.
 func TestMCPToolSensitivityField(t *testing.T) {

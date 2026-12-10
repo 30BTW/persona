@@ -21,7 +21,7 @@ func (w *handoffTrackingWriteCloser) Close() error {
 	return nil
 }
 
-// E1 contract: Prepare drains admitted RPCs and pauses admission, but never waits for a busy assistant turn or a
+// Prepare contract: drains admitted RPCs and pauses admission, but never waits for a busy assistant turn or a
 // background task — runner-hosted sessions are handed over mid-turn by the exit state machine. A busy process
 // without a runner is not handover-capable and is reaped by Prepare's final stopAndWait; the wait itself must not
 // block on its busy state.
@@ -46,7 +46,7 @@ func TestResidentReloadPrepareDoesNotWaitForBusyAssistant(t *testing.T) {
 			t.Fatalf("Prepare with a busy assistant: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("Prepare waited for a busy assistant turn; E1 hands busy sessions over instead")
+		t.Fatal("Prepare waited for a busy assistant turn; busy sessions are handed over instead")
 	}
 	if stdin.closes.Load() == 0 {
 		t.Error("the non-hosted busy process was not reaped by Prepare")

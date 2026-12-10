@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ST3b (#23568): the in-memory session × original-tool grant table must be
+// Folded-call grants (#23568): the in-memory session × original-tool grant table must be
 // concurrency-safe, scope grants to (session, inner name), and clean up per
 // session. It is memory-only by construction (no file or rule writes).
 

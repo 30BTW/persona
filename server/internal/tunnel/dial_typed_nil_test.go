@@ -58,8 +58,8 @@ func TestNormalizeDialConnKillsTypedNilInterfaces(t *testing.T) {
 	}
 }
 
-// TestDialerTypedNilConnWithErrorAndResetDoesNotPanic reproduces the production
-// SIGSEGV: DialTCPPort returns a typed-nil *gonet.TCPConn together with a
+// TestDialerTypedNilConnWithErrorAndResetDoesNotPanic covers the SIGSEGV case:
+// DialTCPPort returns a typed-nil *gonet.TCPConn together with a
 // non-nil error, and the client generation is retired (Reset) while the dial
 // is still in flight. The old cleanup closed the non-nil interface holding the
 // typed-nil pointer, dispatching to (*gonet.TCPConn).Close on a nil receiver.

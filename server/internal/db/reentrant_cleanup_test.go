@@ -24,7 +24,7 @@ func openStrictSingleConnDB(t *testing.T, sets Sets) *DB {
 }
 
 // TestSetTodoDecisionSupersedesNoReentryUnderMaxConns1 proves SetTodoDecisionSupersedes no
-// longer holds a pooled *pgxpool.Conn while calling ListTodoDecisions (#18578 PR-3).
+// longer holds a pooled *pgxpool.Conn while calling ListTodoDecisions (#18578).
 func TestSetTodoDecisionSupersedesNoReentryUnderMaxConns1(t *testing.T) {
 	d := openStrictSingleConnDB(t, AllSets)
 	ctx := t.Context()

@@ -426,7 +426,7 @@ const NodeInstance = "node_instance_v1"
 // conversations hosted by runner processes outside the node's process tree; NodeHotUpdate marks a node that switches
 // its control plane and hands those conversations to the new image. Current nodes announce only SessionHost
 // ("session_host_v1", see session_host.go); these two names stay defined and in Reserved so older nodes and the hub's
-// retained legacy deployment path (devices/deploy_legacy.go, removed by the E2 cleanup) keep negotiating them. They
+// retained legacy deployment path (devices/deploy_legacy.go, removed with that legacy path) keep negotiating them. They
 // are never in Announced or Required, and a manager must not read their absence from a current node as an error.
 const (
 	NodeRunner    = "node_runner_v1"

@@ -100,7 +100,7 @@ func TestNonLinuxOOMScoreAdjNoOpDoesNotLogDegraded(t *testing.T) {
 	}
 }
 
-// Reproduces the production incident where earlyoom / cgroup OOM kills an extension with SIGKILL
+// Covers the case where earlyoom / cgroup OOM kills an extension with SIGKILL
 // after it has already been running for longer than RanAWhile:
 // 1. SIGKILL must NOT be masked as a generic RPC EOF.
 // 2. Backoff must NOT reset to RestartFirst (2s) just because the run exceeded RanAWhile.

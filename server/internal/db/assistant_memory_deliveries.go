@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The H2-B memory delivery journal (assistant_memory_deliveries): ids and
+// The memory delivery journal (assistant_memory_deliveries): ids and
 // assembly metadata only. The assistant's memoryapp component validates the
 // query and owns retention; these methods only persist and read rows.
 

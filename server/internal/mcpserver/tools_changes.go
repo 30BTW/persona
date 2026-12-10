@@ -19,7 +19,7 @@ type toolSnapshot struct {
 	Session      string
 	OpIDDedup    bool
 	ToolLanguage string
-	// Fold is the ST2 in-process discovery snapshot when the upstream reply engaged folding. Tools stays the
+	// Fold is the protocol-layer in-process discovery snapshot when the upstream reply engaged folding. Tools stays the
 	// advertised list (core + meta-tools); Fold.entries holds every permitted folded tool for persona_tools_search
 	// and the call validation. It is intentionally excluded from fingerprint: a change inside the folded set must not
 	// refresh the client's tools/list (prompt-cache prefix stability, #23568).

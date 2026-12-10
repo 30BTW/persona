@@ -13,9 +13,9 @@ import (
 	"github.com/nwverse/persona/server/internal/netshape"
 )
 
-// The bounds of what a writer keeps for a resume hold what a node writes while the hub switches slots: the switch
-// takes under 2 s and a busy node writes about 650 KiB of events in that time (docs/designs hot handover, V5), so a
-// connection lost for the switch stays resumable, and its unread events can be handed over, with room to spare.
+// The bounds of what a writer keeps for a resume hold what a node writes while the hub switches slots: a busy node
+// can write a substantial burst of events in that time, so a connection lost for the switch stays resumable, and its
+// unread events can be handed over, with room to spare.
 // Lowering either bound below this breaks the handover; the test holds them.
 func TestResumeKeepBoundsHoldAHubSwitch(t *testing.T) {
 	if resumeKeepMax < 16<<20 {

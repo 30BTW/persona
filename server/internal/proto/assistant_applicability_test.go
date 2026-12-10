@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// H1 contract types: the optional applicability triple on an AssistantEntry (the assembler's canonical entry shape)
+// Applicability contract types: the optional applicability triple on an AssistantEntry (the assembler's canonical entry shape)
 // marshals in the wire order with omitempty, round-trips through both decode paths, and the strict write-boundary
 // decoder still refuses an unknown field inside a new block. A zero entry keeps its exact old wire (the pinned
 // TestAssistantEntryZeroWire golden plus the explicit absence check here).

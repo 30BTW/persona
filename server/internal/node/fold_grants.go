@@ -6,7 +6,7 @@ import (
 )
 
 // foldGrantTable is the node process-memory "session × original tool name"
-// grant table for ST3b MCP tool folding (#23568 §4.4).
+// grant table for folded MCP tool calls (#23568).
 //
 // When a Claude Code Agent's PermissionRequest card for the
 // persona_tool_call / persona_call meta-tool is answered "Always", the grant is

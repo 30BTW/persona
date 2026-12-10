@@ -1,11 +1,11 @@
 package toolfold
 
-// Settings values for assistant.tool_folding_sensitive (the ST1 design tracked in #23568). They are plain string
+// Settings values for assistant.tool_folding_sensitive (tracked in #23568). They are plain string
 // constants so the settings wire stays a closed enum validated by the assistant setter.
 const (
-	// SensitiveModeExclude (default): S2 tools are excluded by default in unrelated scenes (wired in ST4).
+	// SensitiveModeExclude (default): high-sensitivity tools are excluded by default in unrelated scenes.
 	SensitiveModeExclude = "exclude"
-	// SensitiveModeFold: S2 tools are only folded behind the meta-tools, not excluded.
+	// SensitiveModeFold: high-sensitivity tools are only folded behind the meta-tools, not excluded.
 	SensitiveModeFold = "fold"
 )
 
@@ -67,15 +67,16 @@ var (
 	SensitivityNormal = Sensitivity{level: sensitivityNormal}
 	// SensitivityOutward is an outward-sending or writing tool (mail_send, message_send…): it may stay in a core set.
 	SensitivityOutward = Sensitivity{level: sensitivityOutward}
-	// SensitivityHigh is an S2 tool: privileged execution, credential stores, network operations, desktop/device
-	// control or endpoint probing. S2 never enters a fixed core set and is excluded by default in unrelated scenes.
+	// SensitivityHigh is a high-sensitivity tool: privileged execution, credential stores,
+	// network operations, desktop/device control or endpoint probing. High-sensitivity tools
+	// never enter a fixed core set and are excluded by default in unrelated scenes.
 	SensitivityHigh = Sensitivity{level: sensitivityHigh}
 )
 
-// HighSensitivityTools is the built-in S2 table for ST1 (the #23568 design). It is an exact-name table:
+// HighSensitivityTools is the built-in high-sensitivity table (#23568). It is an exact-name table:
 // there is deliberately no name-prefix or substring heuristic, because a heuristic would either miss a real
 // high-sensitivity tool or misclassify an unrelated one. Extension and connector tools declare their class through
-// the manifest field contributes.mcp_tools[].sensitivity (parsed in ST4); the declared callback supplies those.
+// the manifest field contributes.mcp_tools[].sensitivity (parsed from the manifest); the declared callback supplies those.
 var HighSensitivityTools = map[string]struct{}{
 	"secret_run":        {}, // privileged secret/credential execution
 	"computer_run":      {}, // desktop/computer control
@@ -98,9 +99,9 @@ func BuiltinSensitivity(name string) Sensitivity {
 }
 
 // SensitivityOf resolves a tool's class from the built-in exact table and an optional manifest declaration callback.
-// The declaration uses the same closed values (the ST4 manifest parser maps "normal"|"outward"|"high"); the stronger
-// class wins so a built-in S2 name can never be downgraded by a declaration. A nil declared callback means "no
-// extension declaration", as in ST1.
+// The declaration uses the same closed values (the manifest parser maps "normal"|"outward"|"high"); the stronger
+// class wins so a built-in high-sensitivity name can never be downgraded by a declaration. A nil declared callback
+// means no extension declaration.
 func SensitivityOf(name string, declared func(string) Sensitivity) Sensitivity {
 	got := BuiltinSensitivity(name)
 	if declared != nil {
@@ -111,12 +112,12 @@ func SensitivityOf(name string, declared func(string) Sensitivity) Sensitivity {
 	return got
 }
 
-// DefaultExcluded reports whether an S2 tool is excluded by default for a scene under the
-// assistant.tool_folding_sensitive=exclude policy (the default; ST4 wires this into visibility). The #23568 design
-// matrix: Ordinary, Space, Agent, AgentLeader and Aside never expose S2 by default; Main and Leader fold S2 but
-// keep it discoverable; Background and Guest keep their existing narrow/guest semantics and are not changed by
-// this rule. Non-high classes are never excluded here. Explicit allowlists may override the exclusion at the hub
-// visibility layer (ST4); an overridden S2 tool still never enters Core(scene).
+// DefaultExcluded reports whether a high-sensitivity tool is excluded by default for a scene under the
+// assistant.tool_folding_sensitive=exclude policy. The scene matrix: Ordinary, Space, Agent, AgentLeader and Aside
+// never expose high-sensitivity tools by default; Main and Leader fold them but keep them discoverable; Background
+// and Guest keep their existing narrow/guest semantics and are not changed by this rule. Non-high classes are never
+// excluded here. Explicit allowlists may override the exclusion at the hub visibility layer; an overridden
+// high-sensitivity tool still never enters Core(scene).
 func DefaultExcluded(scene Scene, s Sensitivity) bool {
 	if s != SensitivityHigh {
 		return false

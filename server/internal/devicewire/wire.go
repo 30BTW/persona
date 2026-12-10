@@ -91,7 +91,7 @@ const (
 	MethodRetireCall = "devices.retire_call"
 	// MethodReadCall forwards strictly idempotent read-only node queries and propagates
 	// caller cancellation end-to-end (hub -> manager -> node), falling back to MethodCall
-	// only when an older manager returns unknown method (#18578 PR-3).
+	// only when an older manager returns unknown method (#18578).
 	MethodReadCall = "devices.read_call"
 	// EventNotify {machine_id, event, params}: a one-way event to a node (terminal input, a port's bytes).
 	EventNotify = "devices.notify"
@@ -177,7 +177,7 @@ var readCallMethodList = []string{
 }
 
 // IsReadCallMethod reports whether a node RPC method is a side-effect-free read that is safe to
-// route over devices.read_call with end-to-end cancellation propagation (#18578 PR-3).
+// route over devices.read_call with end-to-end cancellation propagation (#18578).
 func IsReadCallMethod(method string) bool {
 	for _, m := range readCallMethodList {
 		if m == method {

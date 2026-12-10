@@ -115,8 +115,8 @@ import (
 // Guarding Antigravity ACP stdout/nativeRequest against JSON null/non-object payloads and rejecting stale _start() after stop/process replacement add 107 B (308,409 B -> 308,516 B).
 // Hardening opencode companion & plugin assistant isMemoryWrite with symlink/namei/multi-resource/allowlisted-rawInput/diff/metadata containment (opencode/lib/memory-write.js) adds 2,064 B (308,516 B -> 310,580 B).
 // Persona-owned prepared identity persistence, scoped marker validation, lazy restoration and fail-closed
-// supervision-policy recovery (#17348) measured 310,620 B against the 308,516 B ACP main: +2,104 B.
-// Its Antigravity part is unchanged by the separately packed OpenCode change above, giving a 312,684 B union.
+// supervision-policy recovery (#17348) grew the packed size; its Antigravity part is unchanged by the separately
+// packed OpenCode change above, so the two additions are counted independently.
 // Fixing Antigravity supervision policy >24KB early-newline split fallback and hardening policyRoot/session/file symlink + O_NOFOLLOW checks add 337 B (312,684 B -> 313,021 B).
 // Hardening Paseo read-only (plan) start and takeover (withholding initialPrompt until verified, active-receiver resolution, pre-mutation pendingReadonly eviction, 0..callWait op/send coordination, and zombie inFlight cleanup) adds 2,516 B (313,021 B -> 315,537 B).
 // Refreshing expired native Antigravity OAuth through bounded ACP authentication (#17537) brought main to 317,692 B (+2,155 B); Antigravity readNativeError reload-on-not_found, fail-fast permanent loss, and non-API local notice / timeout formatting (#17577) add 271 B (317,692 B -> 317,963 B).

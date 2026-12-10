@@ -14,7 +14,7 @@ import (
 )
 
 // Each platform hands sessions over at an update's exit in exactly one way: Unix in place at the exec, Windows through
-// its supervisor's restart of the new program (C1). Both count as an exit handover.
+// its supervisor's restart of the new program. Both count as an exit handover.
 func TestHandoverPlatformMatchesThisPlatform(t *testing.T) {
 	if ResidentHandoverSupported == SpawnHandoverSupported {
 		t.Fatalf("ResidentHandoverSupported %v and SpawnHandoverSupported %v: want exactly one", ResidentHandoverSupported, SpawnHandoverSupported)

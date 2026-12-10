@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ST3b display/tracking wiring (#23568 §4.4): the three node name-resolution
+// Display and tracking wiring (#23568): the three node name-resolution
 // sites named in the design (Codex live tools, tool-view correlation, runtime
 // permission interactions) must map a folded meta-call to the real inner tool.
 

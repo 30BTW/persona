@@ -1,4 +1,4 @@
--- H2-B delivery journal: one row per extension and chunk of entry ids actually
+-- Memory delivery journal: one row per extension and chunk of entry ids actually
 -- rendered into one memory section. It stores ids and assembly metadata only,
 -- never entry text. Rows older than 30 days are deleted opportunistically by
 -- the recorder (memoryapp.DeliveryRetentionDays).

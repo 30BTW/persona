@@ -25,7 +25,7 @@ var ompOfflineMethods = map[string]bool{
 }
 
 // ompDiskReadMethods are the read-only calls that may resolve a session outside the recent 7-day / 80-row scan via
-// the uncapped catalog (sessions.history wave 2). Control and send calls keep the recent lookup and its live-pane
+// the uncapped sessions.history catalog. Control and send calls keep the recent lookup and its live-pane
 // guards, because resuming drives a real terminal.
 var ompDiskReadMethods = map[string]bool{
 	"session.items": true, "session.item": true, "session.image": true, "session.visualization": true,

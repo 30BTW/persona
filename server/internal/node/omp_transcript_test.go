@@ -14,7 +14,7 @@ import (
 )
 
 // writeOmpTranscript writes an omp session file with the title/session headers and the given JSONL entry lines,
-// setting the file mtime to mod. All content is synthetic and sanitized.
+// setting the file mtime to mod. All content is synthetic.
 func writeOmpTranscript(t *testing.T, sessionsDir, dir, id string, mod time.Time, entries []string) string {
 	t.Helper()
 	d := filepath.Join(sessionsDir, dir)

@@ -10,7 +10,7 @@ import (
 // canonicalizeFoldInteraction rewrites a runtime permission interaction that
 // asks for a folded meta-tool (persona_tool_call or the historical
 // persona_call alias) into the real inner tool identity before the card is
-// sent and before AlwaysKeys are computed (ST3b, #23568 §4.4). The pure mapping
+// sent and before AlwaysKeys are computed (#23568). The pure mapping
 // lives in compat and is shared with the CC hook path, tool-view correlation
 // and the Codex live-tool reader; this helper additionally refreshes the card
 // summary when the runtime supplied none. Malformed envelopes are left untouched

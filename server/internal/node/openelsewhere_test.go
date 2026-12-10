@@ -54,8 +54,8 @@ func TestResumeRefusedWhileOpenElsewhere(t *testing.T) {
 	}
 }
 
-// The phone's send to such a session (the way the report came in: an idle-looking session, a message) is refused the
-// same way, before anything is started or typed; herdr is never asked to make a tab.
+// A phone's send to such a session is refused the same way, before anything is started or typed; herdr is never
+// asked to make a tab.
 func TestSendRefusedWhileOpenElsewhere(t *testing.T) {
 	n, f, home := herdrNode(t)
 	const open = "0a000000-0000-4000-8000-0000000000a1"

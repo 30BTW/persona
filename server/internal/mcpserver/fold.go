@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/toolschema"
 )
 
-// ST2 protocol-layer MCP tool folding (#23568). When the manager's ST1 decision replies with folding:true,
+// Protocol-layer MCP tool folding (#23568). When the manager's folding decision replies with folding:true,
 // listToolsOnce advertises only the scene's non-deferred core tools (sorted by name, with the existing
 // alwaysLoad hint) plus the two fixed meta-tools below. Every other permitted tool stays in an in-process search
 // snapshot with its exact Portable schema; persona_tools_search reads that snapshot locally and persona_tool_call
@@ -36,7 +36,7 @@ const (
 )
 
 // foldAliasMode reports whether this process is the legacy alias MCP registration
-// (the node injects compat.FoldAliasEnv=1 only on the alias entry, ST3c #23568).
+// (the node injects compat.FoldAliasEnv=1 only on the alias entry, #23568).
 // In alias mode tools/list advertises exactly the two meta-tools and every
 // permitted tool is kept in the local fold snapshot, so the old namespace never
 // duplicates the full catalog while search/call by original name still work.
@@ -213,7 +213,7 @@ func foldSnapshot(ctx context.Context) (toolSnapshot, error) {
 	return listTools(callCtx)
 }
 
-// foldRoute is the outcome of trying the ST2 meta-tool dispatch in tools/call.
+// foldRoute is the outcome of trying the protocol-layer meta-tool dispatch in tools/call.
 type foldRoute struct {
 	matched bool           // the request name is a fold meta-tool or accepted alias
 	answer  map[string]any // a complete tool result (search output or a refusal)

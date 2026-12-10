@@ -16,8 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/testkit"
 )
 
-// A real interactive shell takes twelve seconds before it can invoke the CLI.
-// The CLI then takes four seconds to ACK: the old deadline killed it at 15s.
+// A slow shell and a delayed CLI acknowledgment must not trip the startup deadline.
 func TestAssistantColdStartSlowShell(t *testing.T) {
 	testkit.Slow(t, "a shell that takes 12 s to start and a CLI that takes 4 s to answer")
 	f := cliTest(t)

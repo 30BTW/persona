@@ -25,7 +25,7 @@ import (
 //
 // The facts: a session is one pane with a detected agent; its Conv is the pane id as the host hands it out (bare for
 // the own server, "@<session>:<id>" for a named one), its Runtime "terminal:<agent>", its child the pane's shell (pid
-// and start mark: a herdr server that restarted, R4 of the design, gave the pane a new shell, and Verify sees a
+// and start mark: a herdr server that restarted gave the pane a new shell, and Verify sees a
 // different process), and its AdapterBlob the pane id and the herdr session name. Detach has nothing to let go of,
 // Attach is a new herdr client of the pane, Probe asks herdr for the pane and Release closes it.
 //

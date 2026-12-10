@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ST3b hook matrix (#23568 §4.4): a PermissionRequest for a folded meta-call is
+// Hook matrix for folded calls (#23568): a PermissionRequest for a folded meta-call is
 // unpacked to the real inner tool on the card; "Always" records a session ×
 // original-name grant in node memory and NEVER an addRules rule for the meta
 // tool; a repeat of the same inner name is allowed without a card; a different
@@ -255,7 +255,7 @@ func TestFoldHookMalformedEnvelopeNeverAddsMetaRule(t *testing.T) {
 	}
 }
 
-// Assistant sessions keep the pre-ST3b behavior: the hub gets the existing
+// Assistant sessions keep the earlier behavior: the hub gets the existing
 // outer-name AlwaysKey, the hook returns no session addRules, and the node
 // fold-grant table is not used (the assistant's whole persona server is already
 // allowed by --allowedTools and hub AlwaysKeys govern revocation).

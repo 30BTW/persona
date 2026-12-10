@@ -177,8 +177,8 @@ func TestRunnerSessionHostListsCompanionsByTheirRuntime(t *testing.T) {
 	}
 }
 
-// A hot handover of a node holding the Antigravity companion beside another session (a terminal Agent here, as in
-// the field) goes through the whole state machine: the exit's snapshot lists the companion under companions, and the
+// A hot handover of a node holding the Antigravity companion beside another session (a terminal Agent here) goes
+// through the whole state machine: the exit's snapshot lists the companion under companions, and the
 // node that takes the generation back verifies it against what the hosts hold now with nothing unexpected and nothing
 // missing, the same digest before and after, commits it, and supervises the same companion process under the same
 // instance. Before the stdio host reported the role, the companion was found "held by the stdio host but not in the
@@ -228,7 +228,7 @@ func TestAgyCompanionHotHandoverVerifiesBesideAnotherSession(t *testing.T) {
 		t.Fatalf("the companion after the hot exit: %+v %v", health, err)
 	}
 
-	// The next node process (a deployment restart of the same image: TakeBack, as in the field).
+	// The next node process is a deployment restart of the same image: TakeBack.
 	adoptingGeneration(snap)
 	next := NewRuntimeHost("test", co.data, co.socket)
 	next.autoCompanions = true

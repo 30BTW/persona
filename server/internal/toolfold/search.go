@@ -23,9 +23,10 @@ const (
 	compactEnumMaxBytes     = 120
 )
 
-// Entry is one searchable tool: its stable name, the stable group name used by the meta-tool description, the
-// English description and the portable compact input schema. The caller (the MCP server in ST2) builds entries from
-// the session's permitted snapshot; Search is a pure function over them.
+// Entry is one searchable tool: its stable name, the stable group name used by the meta-tool
+// description, the English description and the portable compact input schema. The caller (the MCP
+// server in the protocol layer) builds entries from the session's permitted snapshot; Search is a
+// pure function over them.
 type Entry struct {
 	name        string
 	group       string
@@ -350,7 +351,7 @@ func compactEnum(v any) []string {
 }
 
 // MatchCount reports how many entries the query ranking would match (rank >= 0), without the limit or byte
-// truncation Search applies. The ST2 MCP search reply uses it for its "more" hint; it shares rankQuery with Search so
+// truncation Search applies. The protocol-layer MCP search reply uses it for its "more" hint; it shares rankQuery with Search so
 // the count can never disagree with the ordering. An empty/whitespace query matches every entry.
 func MatchCount(entries []Entry, query string) int {
 	q := strings.ToLower(strings.TrimSpace(query))

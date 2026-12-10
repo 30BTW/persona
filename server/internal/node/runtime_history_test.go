@@ -77,7 +77,7 @@ func TestTraexHistoryUncappedAndReported(t *testing.T) {
 	}
 }
 
-// B6 regression: a warm Claude headless assistant process (the Persona assistant / scheduled / direction
+// Regression: a warm Claude headless assistant process (the Persona assistant / scheduled / direction
 // conversations whose spare process stays registered, and which has no Codex cx context) must emit a non-empty,
 // accurate Agent on sessions.list. The old code set Agent only when p.cx != nil, leaving these rows empty.
 func TestAssistantSessionsNamesClaudeProcAgent(t *testing.T) {
@@ -98,7 +98,7 @@ func TestAssistantSessionsNamesClaudeProcAgent(t *testing.T) {
 		t.Fatalf("the injected claude assistant proc was not listed: %+v", rows)
 	}
 	if found.Agent != "claude" {
-		t.Fatalf("assistant proc row Agent = %q, want %q (empty Agent regression, B6)", found.Agent, "claude")
+		t.Fatalf("assistant proc row Agent = %q, want %q (empty Agent regression)", found.Agent, "claude")
 	}
 
 	// Through the full sessions.list path the same invariant holds.

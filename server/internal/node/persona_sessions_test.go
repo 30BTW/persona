@@ -96,7 +96,7 @@ func TestPersonaStartedSessionsListAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if update.Busy {
-		t.Fatalf("E1: sessions.list must not report the update_busy refusal signal any more: %s", raw)
+		t.Fatalf("sessions.list must not report the update_busy refusal signal any more: %s", raw)
 	}
 
 	pushRuntime(false)

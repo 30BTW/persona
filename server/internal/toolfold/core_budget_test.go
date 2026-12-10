@@ -109,19 +109,19 @@ func TestSceneCoreByteBudgets(t *testing.T) {
 	}
 }
 
-// TestS2NeverEntersCore asserts the hard safety contract: no built-in S2 high-sensitivity tool is in any fixed
-// core set, and the S2 table is exactly the nine reviewed names (no heuristic expansion).
-func TestS2NeverEntersCore(t *testing.T) {
-	wantS2 := []string{
+// TestHighSensitivityNeverEntersCore asserts the hard safety contract: no built-in high-sensitivity tool is in any fixed
+// core set, and the high-sensitivity table is exactly the nine declared names (no heuristic expansion).
+func TestHighSensitivityNeverEntersCore(t *testing.T) {
+	wantHighSensitivity := []string{
 		"secret_run", "computer_run", "browser_run", "iphone_do", "cloud_host_action",
 		"model_probe", "machine_redeploy", "launcher_import", "skill_import",
 	}
-	if len(HighSensitivityTools) != len(wantS2) {
-		t.Fatalf("S2 table has %d entries, want %d: %v", len(HighSensitivityTools), len(wantS2), HighSensitivityTools)
+	if len(HighSensitivityTools) != len(wantHighSensitivity) {
+		t.Fatalf("high-sensitivity table has %d entries, want %d: %v", len(HighSensitivityTools), len(wantHighSensitivity), HighSensitivityTools)
 	}
-	for _, name := range wantS2 {
+	for _, name := range wantHighSensitivity {
 		if _, ok := HighSensitivityTools[name]; !ok {
-			t.Errorf("S2 table missing %s", name)
+			t.Errorf("high-sensitivity table missing %s", name)
 		}
 		if got := BuiltinSensitivity(name); got != SensitivityHigh {
 			t.Errorf("%s must classify High, got %s", name, got)
@@ -136,7 +136,7 @@ func TestS2NeverEntersCore(t *testing.T) {
 	for _, scene := range AllScenes() {
 		for _, name := range Core(scene) {
 			if BuiltinSensitivity(name) == SensitivityHigh {
-				t.Errorf("S2 tool %s must never be in Core(%s)", name, scene.Name())
+				t.Errorf("high-sensitivity tool %s must never be in Core(%s)", name, scene.Name())
 			}
 		}
 	}

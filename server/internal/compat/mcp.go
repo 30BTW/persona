@@ -7,7 +7,7 @@ import (
 )
 
 // Fold dispatch meta-tool names of the protocol-layer MCP tool folding
-// (ST2/ST3b/ST3c, issue #23568). FoldCallTool is the canonical dispatcher
+// (issue #23568). FoldCallTool is the canonical dispatcher
 // personad mcp advertises when folding is active; FoldCallAlias is the
 // Antigravity proxy's historical dispatch name, accepted as an input alias and
 // still seen in older transcripts and runtime events.
@@ -19,7 +19,7 @@ const (
 // FoldAliasEnv is the process environment marker the node injects into a legacy
 // alias MCP registration. A personad mcp process started with
 // PERSONA_MCP_ALIAS=1 advertises exactly the two fold meta-tools instead of
-// duplicating the whole permitted catalog under the old namespace (ST3c).
+// duplicating the whole permitted catalog under the old namespace.
 const FoldAliasEnv = "PERSONA_MCP_ALIAS"
 
 // EnvironmentMap mirrors only the process-owned values supplied by the caller.
@@ -41,7 +41,7 @@ func EnvironmentMap(input map[string]string) map[string]string {
 
 // AddMCPAliases registers the built-in handler under both namespaces. The legacy
 // alias entry is a cloned registration carrying FoldAliasEnv=1, so its process
-// advertises only the two fold meta-tools (ST3c); extension namespaces are not
+// advertises only the two fold meta-tools; extension namespaces are not
 // cloned, and their permission scopes never change.
 func AddMCPAliases(servers map[string]any) map[string]any {
 	return MCPRegistrationServers(servers, true)
@@ -52,7 +52,7 @@ func AddMCPAliases(servers map[string]any) map[string]any {
 // Persona. Extension namespaces and their permission scopes never change.
 //
 // In legacy mode the alias entry is a cloned registration whose environment
-// carries FoldAliasEnv=1 (ST3c): the alias's personad mcp then advertises only
+// carries FoldAliasEnv=1: the alias's personad mcp then advertises only
 // the two fold meta-tools, so the old namespace no longer duplicates the full
 // tool catalog. The canonical persona entry is never marked, and the two entries
 // never share a mutable environment map.
@@ -257,7 +257,7 @@ func IsFoldMetaTool(name string) bool {
 
 // FoldInnerCall unpacks a fold dispatch envelope {"name": X, "arguments": {...}}
 // from a meta-tool invocation, for approval cards and display/tracking
-// canonicalization (ST3b, #23568 §4.4). It returns the trimmed inner tool name
+// canonicalization (#23568). It returns the trimmed inner tool name
 // and the inner arguments as a JSON object (absent or null arguments normalize
 // to {}). ok is false when the call is not a fold meta-tool or the envelope is
 // malformed, the name is empty, or arguments is not a JSON object; callers then
@@ -295,7 +295,7 @@ func FoldInnerCall(toolName string, input json.RawMessage) (inner string, innerA
 // bare inner name. Any non-fold or malformed input is returned unchanged. The
 // node's tool views, runtime events and Codex live tools all route through this
 // one function so the card, the live status line and correlation/tracking name
-// the original tool (ST3b).
+// the original tool.
 func FoldCanonicalName(toolName string, input json.RawMessage) string {
 	inner, _, ok := FoldInnerCall(toolName, input)
 	if !ok {

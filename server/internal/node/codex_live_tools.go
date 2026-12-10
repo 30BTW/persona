@@ -254,7 +254,7 @@ func (i codexLiveItem) liveName() string {
 	case "McpToolCall":
 		if i.Server != "" && i.Tool != "" {
 			name := "mcp__" + i.Server + "__" + i.Tool
-			// ST3b (#23568): a folded meta-call's live row must show the real inner
+			// Folded-call display (#23568): a folded meta-call's live row must show the real inner
 			// tool (from its {name, arguments} envelope), not persona_tool_call.
 			// Malformed or absent arguments fall back to the qualified meta name.
 			return compat.FoldCanonicalName(name, i.Arguments)

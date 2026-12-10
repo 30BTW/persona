@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// H2.5-1 page layer: where/who/when are first taken as raw JSON, so one wrong
+// Applicability page layer: where/who/when are first taken as raw JSON, so one wrong
 // JSON type nulls that dimension alone and never drops the entry. Valid
 // siblings and the rest of the malformed entry's dimensions survive, and the
 // aggregate counters carry only dimension/reason counts.

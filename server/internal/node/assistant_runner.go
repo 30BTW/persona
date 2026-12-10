@@ -368,7 +368,7 @@ func runnerPathsFit(dataDir, conv string) error {
 
 // prepareRunnerProcess launches a detached runner process and exchanges its
 // bootstrap resources before the runtime command is started. Both Claude
-// headless sessions (PR-4) and future hosted runtimes (PR-5) share this entry.
+// headless sessions and future hosted runtimes share this entry.
 func (n *Node) prepareRunnerProcess(parent context.Context, id string, resources runnerproto.Resources, withGate bool) (*runnerProcess, error) {
 	if err := runnerPathsFit(n.dir, id); err != nil {
 		n.logf("runner conv=%s: %v", short(id), noderunner.CheckSocketPaths(n.dir, id))

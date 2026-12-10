@@ -94,7 +94,7 @@ type updateShortWriter struct{}
 
 func (updateShortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
 
-// E1: sessions.list no longer carries the update_busy refusal signal — every session is hosted by a detached
+// sessions.list no longer carries the update_busy refusal signal — every session is hosted by a detached
 // session host and handed over at the exit, so the node never reports that an update would cut busy work.
 func TestSessionsListDoesNotReportUpdateBusy(t *testing.T) {
 	n := assistantNode(t)
@@ -106,7 +106,7 @@ func TestSessionsListDoesNotReportUpdateBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := out["update_busy"]; ok {
-		t.Fatalf("sessions.list still reports update_busy after E1: %v", out["update_busy"])
+		t.Fatalf("sessions.list still reports update_busy: %v", out["update_busy"])
 	}
 }
 

@@ -1,6 +1,6 @@
--- One custody record per dispatched agent session: the party that started it and answers for it (the unified dispatch
--- and supervision design, section 3.3). A new table only: the in-memory subagent index and to-do supervision keep
--- working as before and are read as fallbacks for agents started before this table existed.
+-- One custody record per dispatched agent session: the party that started it and answers for it. A
+-- new table only: the in-memory subagent index and to-do supervision keep working as before and are
+-- read as fallbacks for agents started before this table existed.
 CREATE TABLE assistant_custody (
     child_machine text NOT NULL,
     child_session text NOT NULL,

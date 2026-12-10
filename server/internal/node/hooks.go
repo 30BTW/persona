@@ -916,7 +916,7 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": input}), nil
 
 	case in.HookEventName == "PermissionRequest":
-		// ST3b (#23568 §4.4): a folded meta-call arrives as persona_tool_call (or the
+		// Folded-call display (#23568): a folded meta-call arrives as persona_tool_call (or the
 		// historical persona_call alias) with an {name, arguments} envelope. Unpack
 		// the real inner tool for the card title, summary and risk classification so
 		// the user sees the actual action; the hook's allow decision still returns the
@@ -979,7 +979,7 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		if n.decided.grace(ctx, answered) {
 			return nil, nil
 		}
-		// ST3b: an Agent session that already chose "Always" for this exact inner
+		// An Agent session that already chose "Always" for this exact inner
 		// original tool gets the meta-call allowed without another card. The grant
 		// is the node's in-memory session × name table (fold_grants.go); it never
 		// becomes a Claude addRules rule for the meta-tool. Assistant sessions keep
@@ -1012,7 +1012,7 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		d := map[string]any{"behavior": "allow", "updatedInput": input}
 		switch {
 		case foldMeta && !assistant && !isGuest:
-			// ST3b: "Always" on a folded meta-card grants only the unpacked original
+			// "Always" on a folded meta-card grants only the unpacked original
 			// tool for this session in node memory. Never addRules the meta-tool
 			// name: a rule on persona_tool_call would wildcard every folded tool.
 			// A malformed envelope (foldOK=false) grants nothing; the MCP server

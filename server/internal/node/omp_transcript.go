@@ -1,6 +1,6 @@
 package node
 
-// Read-only disk transcript reader for stopped omp sessions (runtime coverage wave 2, B2). omp is Oh My Pi and
+// Read-only disk transcript reader for stopped omp sessions. omp is Oh My Pi and
 // writes the same JSONL session entries as pi (integrations/pi/lib/map.js is the reference mapping): header lines
 // {"type":"title"|"session",...} followed by one entry per line (type "message" with message.role/content blocks,
 // "custom", "compaction", ...). The node maps those entries to proto.Items with the line number as Seq (the same

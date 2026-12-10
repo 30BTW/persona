@@ -1,8 +1,9 @@
-// Package devicecontrol classifies device-control approval cards (computer, browser, and iPhone tools) against the
-// owner's six decision classes and enforces the execution gate for supervisor-routed approvals (the unified dispatch
-// and supervision design, section 3.3.2). Ordinary device control is execution, not one of the owner's six classes, so
-// it climbs the escalation chain rather than pushing to the owner's phone; only operations touching password managers,
-// keychain or system password prompts, secret fills, outward sends, money, or deletion stay with the owner.
+// Package devicecontrol classifies device-control approval cards (computer, browser, and iPhone
+// tools) against the owner's six decision classes and enforces the execution gate for
+// supervisor-routed approvals. Ordinary device control is execution, not one of the owner's six
+// classes, so it climbs the escalation chain rather than pushing to the owner's phone; only
+// operations touching password managers, keychain or system password prompts, secret fills, outward
+// sends, money, or deletion stay with the owner.
 //
 //persona:layer library
 package devicecontrol

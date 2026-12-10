@@ -61,7 +61,7 @@ func checkMCPTool(t MCPToolItem) error {
 		return fmt.Errorf("mcp_tools %s: access is read or write", id)
 	}
 	// sensitivity is optional and defaults to normal; an explicit value must be one of the closed classes so a
-	// typo cannot silently weaken the ST4 S2 baseline (#23568). The hub's exact built-in table still wins for
+	// typo cannot silently weaken the sensitive-tool baseline (#23568). The hub's exact built-in table still wins for
 	// built-in names and a declaration can only raise a tool's class.
 	if t.Sensitivity != "" && !slices.Contains(wire.MCPToolSensitivities, t.Sensitivity) {
 		return fmt.Errorf("mcp_tools %s: sensitivity must be normal, outward or high", id)

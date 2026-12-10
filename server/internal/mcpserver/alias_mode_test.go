@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// ST3c alias mode (#23568 §4.6): the node marks the legacy pre-rename alias
+// Legacy alias mode (#23568): the node marks the legacy pre-rename alias
 // MCP registration with PERSONA_MCP_ALIAS=1. That process must advertise EXACTLY the
 // two fold meta-tools — never the full catalog under the old namespace — while
 // search and persona_tool_call still dispatch by the original name against a

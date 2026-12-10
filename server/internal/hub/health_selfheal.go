@@ -21,7 +21,7 @@ import (
 // EnvSelfHealAutoRestart controls whether threshold 4 of the four-threshold hysteresis circuit
 // actively restarts a saturated child manager process. Default is OFF (observe + /ready 503 +
 // alert log + goroutine stack dump only); set to "1", "true", or "on" to enable auto-restart
-// (#18578 PR-3).
+// (#18578).
 const EnvSelfHealAutoRestart = "PERSONA_SELF_HEAL_AUTO_RESTART"
 
 func selfHealAutoRestartEnabled() bool {
@@ -558,7 +558,7 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 }
 
 // ready answers GET /api/v1/ready with 200 when Hub PG and child manager are ready,
-// or 503 when PG is unreachable or the hysteresis readiness threshold has tripped (#18578 PR-3).
+// or 503 when PG is unreachable or the hysteresis readiness threshold has tripped (#18578).
 // GET /api/v1/health stays pure in-memory 200 for the self-update watchdog.
 func (h *Hub) ready(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

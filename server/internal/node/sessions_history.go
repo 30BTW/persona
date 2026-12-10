@@ -42,7 +42,7 @@ type historyParams struct {
 	Limit   int    `json:"limit"`
 	Source  string `json:"source"`
 	Runtime string `json:"runtime"`
-	// Assistant selects the assistant-conversation history window behind assistant.conversations (B4): the
+	// Assistant selects the assistant-conversation history window behind assistant.conversations: the
 	// node's own Claude/Codex assistant scans (Codex archived_sessions included) and the assistant-classified
 	// rows of runtimes that declare caps.history. The default (false) is the Agent sessions history the hub's
 	// /api/v1/sessions?include_inactive=1 serves and keeps assistant conversations out.

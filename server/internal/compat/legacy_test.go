@@ -109,7 +109,7 @@ func TestMCPNamespacesShareOnlyTheBuiltinHandler(t *testing.T) {
 	}
 	persona := servers["persona"].(map[string]any)
 	alias := servers[MCPServer].(map[string]any)
-	// ST3c: the legacy alias is the same built-in handler but runs fold-only with
+	// The legacy alias is the same built-in handler but runs fold-only with
 	// PERSONA_MCP_ALIAS=1; the canonical entry is never marked.
 	personaEnv := persona["env"].(map[string]string)
 	aliasEnv := alias["env"].(map[string]string)
@@ -158,7 +158,7 @@ func TestMCPRegistrationPolicy(t *testing.T) {
 			if alias, ok := servers[MCPServer]; ok != legacy {
 				t.Fatalf("legacy handler presence = %v, want %v", ok, legacy)
 			} else if legacy {
-				// ST3c: the alias is the same handler with the fold-only marker in its env.
+				// The alias is the same handler with the fold-only marker in its env.
 				aliasCfg := alias.(map[string]any)
 				aliasEnv := aliasCfg["env"].(map[string]string)
 				if aliasEnv[FoldAliasEnv] != "1" {

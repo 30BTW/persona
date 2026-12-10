@@ -13,7 +13,7 @@ import (
 )
 
 // assistantSessionsHistory answers sessions.history with assistant:true: the Persona assistant conversations
-// behind the assistant.conversations history window (runtime coverage audit B4). The default sessions.history
+// behind the assistant.conversations history window. The default sessions.history
 // lists coding-Agent sessions and deliberately leaves assistant conversations out (claudeHistory skips the
 // assistant projects, codexHistory skips assistant routes); this window lists them across every source with no
 // 7-day / 100-row live bound:

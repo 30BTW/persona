@@ -168,7 +168,7 @@ type Machine struct {
 	stateWriter     *nodeStateWriter
 	stateWriterMu   sync.Mutex // guards stateWriter for state.load, which reads it off the read loop
 	// eventQueueOnce/eventQueue move all non-stream node events off Peer.Serve's read loop onto one
-	// ordered worker goroutine per Machine (machine_event_queue.go, #18578 PR-3).
+	// ordered worker goroutine per Machine (machine_event_queue.go, #18578).
 	eventQueueOnce  sync.Once
 	eventQueue      *machineEventQueue
 	eventQueueMu    sync.Mutex // guards eventQueue for state.load's flush barrier

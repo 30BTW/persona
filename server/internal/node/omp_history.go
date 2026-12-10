@@ -1,6 +1,6 @@
 package node
 
-// omp's full on-disk catalog for sessions.history (runtime coverage wave 2, issue #24036). The live list's scan in
+// omp's full on-disk catalog for sessions.history (issue #24036). The live list's scan in
 // ompdisk.go is deliberately bounded (ompDiskDays / ompDiskMax) because it runs on every list pass; the history
 // window must see every stopped session whatever its age or count, and a session that aged out of the recent scan
 // still has to answer session.items. This index globs the same sessions tree without the age/count cap and caches

@@ -11,8 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// An older session a runtime stopped listing (DSH lists its latest 80 of thousands) is still its own: a send goes to
-// the runtime, not to herdr as a Claude session to resume, and what the runtime pushes for it reaches the hub.
+// An older session a runtime stopped listing is still its own: a send goes to the runtime, not to herdr as a Claude
+// session to resume, and what the runtime pushes for it reaches the hub.
 func TestRuntimeOlderSessionStillGoesToItsRuntime(t *testing.T) {
 	n, hub := runtimeNode(t)
 	host := dialRuntime(t, n, dshHello())

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// EnvSessionTimeouts disables all per-pool Postgres session timeouts when set to "0", "false", or "off" (#18578 PR-3).
+// EnvSessionTimeouts disables all per-pool Postgres session timeouts when set to "0", "false", or "off" (#18578).
 const EnvSessionTimeouts = "PERSONA_DB_SESSION_TIMEOUTS"
 
 // PoolSessionTimeouts configures Postgres session-level statement_timeout,

@@ -79,7 +79,7 @@ func TestRunnerBreakawayHelper(t *testing.T) {
 	}
 }
 
-// TestRunnerBreakawayFailClosedAndNestedSurvival mirrors the V2.2 preflight cases:
+// TestRunnerBreakawayFailClosedAndNestedSurvival mirrors the Windows preflight cases:
 //   - 0x2000 (KILL_ON_JOB_CLOSE only): CheckRunnerBreakaway and StartRunnerCommand both fail closed with ACCESS_DENIED.
 //   - 0x2800 (KILL_ON_JOB_CLOSE | BREAKAWAY_OK): breakaway succeeds even inside an enclosing outer Job, and the
 //     broken-away child survives when the inner Job closes and terminates the helper.

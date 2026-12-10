@@ -8,7 +8,7 @@ import (
 )
 
 // hubCapabilitySnapshotFile is the node-local cache of the hub feature snapshot
-// last confirmed by node.configure (ST3c HUP boundary repair, #23568).
+// last confirmed by node.configure (the alias HUP boundary, #23568).
 //
 // Why it exists: a SIGHUP/deploy hot restart replaces the resident node process
 // (cmd/persona-link nodeswitch / nodecmd handover exec). The fresh Node starts

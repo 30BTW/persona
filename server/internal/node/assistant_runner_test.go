@@ -23,7 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Every Claude conversation runs in a detached runner (E1 removed the local switch and the direct spawn path):
+// Every Claude conversation runs in a detached runner (the local switch and direct spawn path are gone):
 // the hosted stdin/stdout round trip works, runner stderr stays in the runner log and out of the node log, killing
 // the runner ends the watched conversation, and a resume starts a replacement runner with --resume.
 func TestAssistantRunnerHostingAndResume(t *testing.T) {

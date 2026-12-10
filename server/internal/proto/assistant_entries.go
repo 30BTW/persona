@@ -151,7 +151,7 @@ type AssistantEntryScope struct {
 }
 
 // AssistantEntryApplicabilityMode is the three-way value of one applicability
-// dimension of a memory extension entry (H1; schema/extension/memory.schema.json
+// dimension of a memory extension entry (schema/extension/memory.schema.json
 // "MemoryApplicabilityMode"): limited names the places, actors or window the
 // entry is for; any states the dimension is unrestricted; unstated means the
 // entry never says how far it reaches, so the hub neither narrows it to its
@@ -343,10 +343,10 @@ type AssistantEntry struct {
 	// ExtID is the publishing extension's own id for the entry (a managed rulebook entry's stable reference).
 	ExtID AssistantEntryExtID `json:"ext_id,omitempty"`
 	// Where, Who and When are the optional applicability triple of a memory
-	// extension entry (H1 protocol layer; schema/extension/memory.schema.json).
+	// extension entry (schema/extension/memory.schema.json).
 	// Absent on every legacy entry, so the zero wire and every entry that does
 	// not carry the blocks encode byte-identically; the assembler does not
-	// filter or rewrite on them while the H2 switch is off; memoryapp evaluates them when it is on.
+	// filter or rewrite on them while applicability assembly is off; memoryapp evaluates them when it is on.
 	Where *AssistantEntryWhere `json:"where,omitempty"`
 	Who   *AssistantEntryWho   `json:"who,omitempty"`
 	When  *AssistantEntryWhen  `json:"when,omitempty"`

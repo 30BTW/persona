@@ -9,9 +9,9 @@ import (
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
-// handoverVerifyFaultEnv is the explicit, drill-only switch for the K9 rollback exercise
-// (design: Verify mismatch injection must drive the existing automatic rollback chain). It is
-// unset in every normal run; only a controlled drill or test process sets it to "1".
+// handoverVerifyFaultEnv is the explicit, drill-only switch for the rollback exercise: a Verify mismatch
+// must drive the existing automatic rollback chain. It is unset in every normal run; only a controlled drill
+// or test process sets it to "1".
 const handoverVerifyFaultEnv = "PERSONA_HANDOVER_INJECT_VERIFY_FAIL"
 
 // handoverVerifyFaultHook is the VerifyFunc wired into the taking-over node's Resume coordinator

@@ -15,7 +15,7 @@ import (
 )
 
 // EnvAsyncEventQueue controls the per-machine ordered asynchronous event queue that decouples
-// Peer.Serve's read loop from event DB I/O and callbacks (#18578 PR-3). Enabled by default;
+// Peer.Serve's read loop from event DB I/O and callbacks (#18578). Enabled by default;
 // set to "0", "false", "off", "no", or "sync" to fall back to synchronous read-loop dispatch.
 const EnvAsyncEventQueue = "PERSONA_DEVICES_ASYNC_EVENT_QUEUE"
 

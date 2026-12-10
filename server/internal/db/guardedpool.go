@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// guardedPool is DB.pool (#18578 PR-1): the pgxpool.Pool methods the package calls, with three guards in front of
+// guardedPool is DB.pool (#18578): the pgxpool.Pool methods the package calls, with three guards in front of
 // every connection it hands out.
 //
 //   - A bounded acquire: a ctx without a deadline waits at most acquireWait (10s) for a connection and gets

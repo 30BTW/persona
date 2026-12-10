@@ -27,7 +27,7 @@ func TestPrivateSocketDirEnforcesUserAndSystemProtectedDACL(t *testing.T) {
 	}
 
 	// Bind an AF_UNIX socket inside the protected subdirectory and verify round-trip traffic
-	// plus clean rebuild after shutdown (matching V2.3 Test 2).
+	// plus clean rebuild after shutdown (matching the shutdown preflight case).
 	sockPath := PrivateSocketPath(root, "node.sock")
 	ln, err := ListenPrivateUnixSocket(sockPath)
 	if err != nil {

@@ -127,7 +127,7 @@ func displayHooks(bin, dir string) []any {
 // the historical compat.MCPServer alias (an old hub, an unknown hub, or a connection whose hub capabilities have not arrived
 // yet); false registers only "persona" after the hub announced persona_contracts_v1. Callers pass the same
 // connection snapshot Node.hubSupportsPersonaContracts uses for the Agent --allowedTools list, so the registered
-// namespaces and the permission list never diverge (MCP tool folding, ST3a; issue #23568).
+// namespaces and the permission list never diverge (MCP tool folding; issue #23568).
 func generatedFiles(bin, dir string, legacy bool) ([]generatedFile, error) {
 	var out []generatedFile
 	for _, kind := range []string{"claude", "assistant"} {
@@ -167,7 +167,7 @@ func generatedFiles(bin, dir string, legacy bool) ([]generatedFile, error) {
 // namespace set follows the negotiated snapshot: a capable hub gets the single canonical persona registration;
 // the legacy policy keeps the same built-in handler under both persona and compat.MCPServer so old hubs and automatic
 // resumes stay compatible, and the alias entry's env carries PERSONA_MCP_ALIAS=1 so that process advertises only the
-// two fold meta-tools instead of duplicating the catalog (ST3c, #23568). The file path is unchanged by the policy.
+// two fold meta-tools instead of duplicating the catalog (#23568). The file path is unchanged by the policy.
 func agentMCPGeneratedFile(bin, dir string, legacy bool) (generatedFile, error) {
 	server := map[string]any{"command": bin, "args": []string{"mcp"}}
 	if dir != "" {

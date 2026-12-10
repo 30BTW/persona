@@ -1,5 +1,5 @@
 // Package toolfold decides which Persona MCP tools a conversation keeps direct and which it reaches through the
-// folding meta-tools (ST1 of the design tracked in issue #23568).
+// folding meta-tools (tracked in issue #23568).
 //
 // It is a pure, standard-library decision library: callers (the assistant manager today, the MCP server in later
 // stages) supply the ordered tool names and per-tool sizes and apply the returned marks. The package imports no
@@ -7,8 +7,8 @@
 //
 // The legacy loading tables and the withToolLoading special cases moved here verbatim from
 // server/internal/assistant/tool_loading.go: with the assistant.tool_folding switch off (the default) Decide
-// reproduces that rule mark for mark, which the table-driven golden tests pin. The scene core tables are the ST1
-// folding cores; their byte budgets and the S2 exclusion table are pinned by tests in this package.
+// reproduces that rule mark for mark, which the table-driven golden tests pin. The scene core tables are the
+// folding cores; their byte budgets and the high-sensitivity exclusion table are pinned by tests in this package.
 //
 // The domain ratchets give a newly declared library zero room for exported records or named primitive types, so the
 // closed sets (Scene, Sensitivity) are struct values with an unexported field and the data carriers (Input, Plan,

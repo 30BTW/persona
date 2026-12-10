@@ -219,7 +219,7 @@ func TestHubOnlySlotKeepsRemoteOrcaAgentsIndependent(t *testing.T) {
 
 func TestUpdateBusyRunnerCapabilityMatrix(t *testing.T) {
 	// The hosted-session signal is either the legacy node_runner_v1 capability (older nodes with the opt-in
-	// switch) or session_host_v1 (current nodes, which announce only that name after the E1 cleanup).
+	// switch) or session_host_v1 (current nodes, which announce only that name).
 	for _, capName := range []string{"", nodeproto.NodeRunner, nodeproto.SessionHost} {
 		hosted := capName != ""
 		for _, resident := range []bool{false, true} {
@@ -258,7 +258,7 @@ func TestUpdateBusyRunnerCapabilityMatrix(t *testing.T) {
 	}
 }
 
-// A current node announces only session_host_v1 (the E1 cleanup stops appending node_runner_v1). Its runner-hosted
+// A current node announces only session_host_v1 (current nodes no longer append node_runner_v1). Its runner-hosted
 // working sessions must still be excluded from the Hub self-update busy list on a remote resident machine, exactly
 // like the legacy node_runner_v1 signal; without either capability the session blocks the update.
 func TestUpdateBusySessionHostCapabilitySkipsHostedSessions(t *testing.T) {

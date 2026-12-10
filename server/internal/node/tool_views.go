@@ -395,7 +395,7 @@ func pendingMatchesUse(p pendingToolView, use proto.Item) bool {
 	if p.tool == "" {
 		return false
 	}
-	// ST3b (#23568): a folded meta-call's transcript use is named
+	// Folded-call display (#23568): a folded meta-call's transcript use is named
 	// mcp__persona__persona_tool_call with the {name, arguments} envelope, while
 	// the ToolViews result is recorded under the unpacked original mcp.call name.
 	// Resolve the envelope first so connector/tool views correlate to the real use.

@@ -16,15 +16,15 @@ import (
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
-// TestK9VerifyInjectionRollsBackAndRecovers is the synthetic K9 drill at the node wiring level: with the explicit
+// TestVerifyInjectionRollsBackAndRecovers exercises the rollback path at the node wiring level: with the explicit
 // drill switch set, the taking-over image's Resume fails at Verify with the injected synthetic mismatch, the update
 // stays unconfirmed and its report records the rollback; the watchdog-restored previous image then takes the same
 // generation back with TakeBack (which does not run the Verify hook), the runner and conversation are fully
 // recovered, and a new turn reaches the same CLI. All data is synthetic and local.
-func TestK9VerifyInjectionRollsBackAndRecovers(t *testing.T) {
+func TestVerifyInjectionRollsBackAndRecovers(t *testing.T) {
 	t.Setenv(handoverVerifyFaultEnv, "1")
 	resetRunnerHandover(t)
-	dir, err := os.MkdirTemp("", "k9-")
+	dir, err := os.MkdirTemp("", "handover-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,15 +57,15 @@ func TestK9VerifyInjectionRollsBackAndRecovers(t *testing.T) {
 	runnerHandover.Lock()
 	runnerHandover.dataDir = dir
 	runnerHandover.Unlock()
-	if err := recordHotCommit(dir, "u-k9", "v2", "v1"); err != nil {
+	if err := recordHotCommit(dir, "u-fault", "v2", "v1"); err != nil {
 		t.Fatal(err)
 	}
 	recordRunnersOnce(a.n.keeper)
-	exitHot(t, a, "u-k9")
+	exitHot(t, a, "u-fault")
 
 	store := handover.NewStore(runnerHandoverStoreDir(dir))
 	snap, err := store.Current()
-	if err != nil || snap.Generation != 1 || snap.Update != "u-k9" || len(snap.Entries) != 1 {
+	if err != nil || snap.Generation != 1 || snap.Update != "u-fault" || len(snap.Entries) != 1 {
 		t.Fatalf("generation written at the exit: %+v (%v)", snap, err)
 	}
 	if !(osproc.ProcIdentity{Start: meta.StartTime}).StillIs(meta.PID) {
@@ -75,7 +75,7 @@ func TestK9VerifyInjectionRollsBackAndRecovers(t *testing.T) {
 		t.Fatalf("generation committed before the new image took it: %d", committed)
 	}
 
-	// The new image (the V2 candidate under drill) starts and runs Resume with the injected Verify fault.
+	// The new image (the candidate image under test) starts and runs Resume with the injected Verify fault.
 	runnerHandover.Lock()
 	runnerHandover.dataDir = ""
 	runnerHandover.Unlock()

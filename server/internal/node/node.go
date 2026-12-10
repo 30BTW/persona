@@ -318,7 +318,7 @@ type Node struct {
 	ttft                turnTTFTTracker
 	toolViews           toolViewTracker
 	// foldGrants is the process-memory "session × original tool name" grant table
-	// for ST3b folded meta-tool cards (#23568); see fold_grants.go.
+	// for folded meta-tool cards (#23568); see fold_grants.go.
 	foldGrants foldGrantTable
 	// profileSeedMu orders a new/empty assistant profile's hook seed across concurrent starts of one launcher.
 	profileSeedMu  sync.Mutex
@@ -656,7 +656,7 @@ func New(version string) (*Node, error) {
 	n.codices.index.logf = n.logf
 	// Seed the hub-capability snapshot from the node-local cache so a HUP/deploy
 	// process replacement's startup mcp.json write keeps the confirmed namespace
-	// policy instead of briefly rewriting the dual legacy registration (ST3c).
+	// policy instead of briefly rewriting the dual legacy registration.
 	n.seedHubPersonaContracts()
 	if n.external, err = loadExternalAdapterRegistry(); err != nil {
 		n.logger.Printf("external adapter: configuration unavailable")
@@ -2003,7 +2003,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.hubPersonaContracts.Store(contracts)
 			n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
 			// Remember the confirmed snapshot for the next process replacement's startup
-			// mcp.json write (HUP boundary, ST3c); the cache only seeds New and this
+			// mcp.json write at the HUP boundary; the cache only seeds New and this
 			// configure is the authoritative refresh, including an empty feature list.
 			n.persistHubPersonaContracts(contracts)
 			// Node startup wrote the dual legacy mcp.json before the handshake. Once the capability snapshot is
@@ -2286,7 +2286,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		list := n.sessionList(ctx, true)
 		visible, filterCounts := n.visibleSessionsWithCounts(list)
 		n.rememberSessionProbeList(visible)
-		// E1: the node no longer refuses an update while conversations are busy — every session is held by a
+		// The node no longer refuses an update while conversations are busy — every session is held by a
 		// detached session host and handed over at the exit. The legacy Hub deployment path still decodes
 		// update_busy from older nodes; the current session_host_v1 flow does not read it.
 		return map[string]any{"sessions": visible, "persona_filter": filterCounts}, nil

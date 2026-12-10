@@ -1175,7 +1175,7 @@ func (n *Node) installRunnerAdoptions() {
 	snap := pending.snap
 	report := sessionhost.Report{Update: snap.Update, Generation: snap.Generation, Outcome: sessionhost.OutcomeRefused}
 	opts := []handover.Option{handover.WithInstance(n.Version)}
-	if verify := handoverVerifyFaultHook(); verify != nil { // K9 drill injection; nil unless the explicit env is set
+	if verify := handoverVerifyFaultHook(); verify != nil { // fault injection for drills and tests; nil unless the explicit env is set
 		opts = append(opts, handover.WithVerify(verify))
 	}
 	var attached []sessionhost.Attached
@@ -1471,7 +1471,7 @@ func runnerHandoverConfirmed(version string) {
 // keeper (sessions outlive a connection), can take updates, and hands its hosted sessions over at the update's exit
 // (runnerHandoverPossible). Such a node announces only session_host_v1, with node.info.handover for the hub's strict
 // verification (devices/deploy_rpc.go). The legacy node_runner_v1 and node_hot_update_v1 capability names are wire
-// identifiers retained for older nodes and the Hub's legacy deployment path (removed with deploy_legacy.go in E2);
+// identifiers retained for older nodes and the Hub's legacy deployment path (removed with deploy_legacy.go);
 // the current node no longer announces them. On Windows the gate stays closed while its supervisor's Job Object forbids
 // runner breakaway (fail-closed).
 func (n *Node) announcesHotUpdate() bool {

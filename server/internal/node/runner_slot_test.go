@@ -53,7 +53,7 @@ func slotBusyData(t *testing.T, err error) (code string, data map[string]any) {
 	return re.Code, raw
 }
 
-// A-T1: an asynchronous stop (sweepAssistants / stopSettled / assistantInterrupt all end in p.stop ->
+// An asynchronous stop (sweepAssistants / stopSettled / assistantInterrupt all end in p.stop ->
 // runner.signal -> beginRetire) leaves the old slot retiring; a concurrent replacement acquisition waits for the old
 // runner's done and then takes the slot with no "runner conversation still running" failure.
 func TestAcquireRunnerSlotWaitsForRetiringRunner(t *testing.T) {
@@ -84,7 +84,7 @@ func TestAcquireRunnerSlotWaitsForRetiringRunner(t *testing.T) {
 	}
 }
 
-// A-T2: sweepCacheWarm discards a cache entry and closes its proxy while a replacement prepare is in flight. The old
+// Cache sweeping: sweepCacheWarm discards a cache entry and closes its proxy while a replacement prepare is in flight. The old
 // runner is cache-only (child finished) and its cache Close nudges the event loop to exit; acquisition waits it out
 // and succeeds without a race failure.
 func TestAcquireRunnerSlotWaitsForSweepCacheWarmClose(t *testing.T) {
@@ -115,7 +115,7 @@ func TestAcquireRunnerSlotWaitsForSweepCacheWarmClose(t *testing.T) {
 	}
 }
 
-// A-T3: a genuinely live, non-retiring previous runner is a real concurrent launch collision: acquisition fails
+// A genuinely live, non-retiring previous runner is a real concurrent launch collision: acquisition fails
 // closed with the structured CodeConversationBusy contract (delivered:none, retryable:true, reason
 // runner_still_running) and does not register the candidate. A retirement wait that exceeds the bounded wait returns
 // the same contract with reason runner_retire_timeout.

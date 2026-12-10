@@ -331,7 +331,7 @@ func TestHandoverFailsWhenAPaneIsLost(t *testing.T) {
 	}
 }
 
-// A herdr server that restarted (R4: herdr's own upgrade is out of this design) brings its panes back with new
+// A herdr server that restarted (its own upgrade is outside this handover) brings its panes back with new
 // shells: the same pane ids, other processes. Verification must not take them for the sessions it handed over.
 func TestHandoverFailsWhenAPaneShellWasReplaced(t *testing.T) {
 	src := ptyTestPanes()
@@ -366,9 +366,9 @@ func TestHandoverSessionHostsRegistersHerdrOnlyWhenDriven(t *testing.T) {
 	}
 }
 
-// ① A snapshot from an image without the pty host (pre-B3) lists no pane. The next node, which has one, takes it over
+// ① A snapshot from an image without the pty host lists no pane. The next node, which has one, takes it over
 // with the stdio host alone: the panes herdr holds are not that handover's, and counting them would fail it.
-func TestPreB3SnapshotIsTakenOverWithoutThePanes(t *testing.T) {
+func TestSnapshotWithoutPtyHostIsTakenOverWithoutThePanes(t *testing.T) {
 	store := handover.NewStore(t.TempDir())
 	snap, err := store.Write(sessionhost.Snapshot{Generation: 1, CreatedAt: time.Now(), Entries: ptyTestHeadless().entries})
 	if err != nil {
@@ -377,7 +377,7 @@ func TestPreB3SnapshotIsTakenOverWithoutThePanes(t *testing.T) {
 	src := ptyTestPanes() // herdr holds two Agents meanwhile
 	hosts := readSessionHosts(ptyTestHeadless(), ptyTestHost(src), snap)
 	if len(hosts) != 1 || snapshotListsHerdr(snap) {
-		t.Fatalf("a pre-B3 snapshot is read with %d hosts", len(hosts))
+		t.Fatalf("a snapshot without the pty host is read with %d hosts", len(hosts))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

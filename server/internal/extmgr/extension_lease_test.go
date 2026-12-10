@@ -158,8 +158,8 @@ func renewedHelper(calls []renewCall, minLease, maxLease int) bool {
 	return false
 }
 
-// #18578: with the foreground pool held to the last connection (the incident: requests stuck behind transactions
-// that never let go), the lease round still renews the plugins' programs on time. Their readiness comes from memory;
+// #18578: with the foreground pool held to the last connection by requests stuck behind transactions that never
+// let go, the lease round still renews the plugins' programs on time. Their readiness comes from memory;
 // the round makes no database read at all.
 func TestExtensionLeasesRenewWhileForegroundPoolIsFull(t *testing.T) {
 	h, store := leaseTestHub(t, "box")

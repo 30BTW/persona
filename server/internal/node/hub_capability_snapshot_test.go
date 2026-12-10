@@ -10,7 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
-// ST3c HUP boundary (#23568): a SIGHUP/deploy process replacement starts a
+// Alias HUP boundary (#23568): a SIGHUP/deploy process replacement starts a
 // fresh Node whose capability atomic is false until the new hub hello/configure
 // arrives. Serve's startup writeClaudeConfig used to rewrite the shared mcp.json
 // as the dual canonical-plus-pre-rename file in that window, briefly downgrading a
@@ -102,7 +102,7 @@ func TestHUPRestartStartupWriteKeepsSingleNamespace(t *testing.T) {
 }
 
 // Cold start with no cache keeps the safe dual default and the alias entry carries
-// PERSONA_MCP_ALIAS=1 (the ST3c golden), exactly as ST3a's pre-handshake window.
+// PERSONA_MCP_ALIAS=1 (the alias registration golden), exactly as the pre-handshake negotiation window.
 func TestColdStartStartupWriteIsDualWithAliasMarker(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "personad")

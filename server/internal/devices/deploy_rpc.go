@@ -272,7 +272,7 @@ type nodeDeployRecord struct {
 	// attempt is told to the owner once (deploy_notice.go). Records from before both read as a Redeploy's.
 	Auto bool   `json:"auto,omitempty"`
 	From string `json:"from,omitempty"`
-	// Legacy Claude-only hot-update state (isolated in deploy_legacy.go, removed in E2).
+	// Legacy Claude-only hot-update state (isolated in deploy_legacy.go, removed with that path).
 	HotUpdate        bool                 `json:"hot_update,omitempty"`
 	PreviousInstance proto.NodeInstanceID `json:"previous_instance,omitempty"`
 	RunnersBefore    int                  `json:"runners_before,omitempty"`

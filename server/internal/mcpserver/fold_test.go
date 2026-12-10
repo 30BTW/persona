@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// This file covers the ST2 protocol-layer folding matrix from the #23568 design (§7 ST2):
+// This file covers the protocol-layer folding matrix from #23568:
 //  1. Folding=false keeps the legacy tools/list bytes/shape;
 //  2. Folding=true advertises the sorted core plus the two meta-tools, stable across reply order;
 //  3. A folded-set change stays silent; only an advertised core change sends list_changed;
@@ -1272,14 +1272,14 @@ func TestFoldInitializeInstructions(t *testing.T) {
 	}
 }
 
-// --- Matrix 9 (quantitative): real Main fixture replay. ---
+// --- Matrix 9 (quantitative): Main catalog fixture replay. ---
 
-// TestFoldingMainFixtureByteReduction replays a Main-session catalog through the real handle tools/list path with a
+// TestFoldingMainFixtureByteReduction replays a Main-session catalog through the server tools/list path with a
 // fake node. The built-in definitions are the exact shipped prompts (English render, the same byte convention as
 // toolfold.TestSceneCoreByteBudgets and the #23568 static measurement); the app-declared phone catalog (announced by
 // the iPhone app at runtime, not present as server prompt files) is loaded from testdata/main_phone_tools.json with
-// representative full-depth schemas and model-facing descriptions at the scale of the real app catalog (design §5
-// measures ~1.1+ KiB per phone tool). Folding=false advertises every definition (today's behavior); folding=true
+// representative full-depth schemas and model-facing descriptions at the scale of the mobile app catalog.
+// Folding=false advertises every definition (today's behavior); folding=true
 // advertises the pinned SceneMain core plus the two meta-tools.
 func TestFoldingMainFixtureByteReduction(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "1")

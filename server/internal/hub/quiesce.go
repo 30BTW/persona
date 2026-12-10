@@ -203,7 +203,7 @@ func (g *assistantGate) unregister() (paused bool) {
 }
 
 // restartIfRunning signals the running child assistant process to stop gracefully so
-// superviseAssistant restarts it. Returns false when paused or not running (#18578 PR-3).
+// superviseAssistant restarts it. Returns false when paused or not running (#18578).
 func (g *assistantGate) restartIfRunning() bool {
 	cancel, _ := g.restartTarget()
 	if cancel == nil {

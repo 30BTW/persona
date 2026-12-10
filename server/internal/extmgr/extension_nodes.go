@@ -825,7 +825,7 @@ func (h *Manager) extensionLeaseLoop(ctx context.Context) {
 }
 
 // ExtensionLeaseRenewAge returns how long ago the extension lease loop last completed a round
-// (0 if the loop has not started yet). Exposed on /api/v1/health/deep (#18578 PR-3).
+// (0 if the loop has not started yet). Exposed on /api/v1/health/deep (#18578).
 func (h *Manager) ExtensionLeaseRenewAge() time.Duration {
 	if h == nil {
 		return 0
