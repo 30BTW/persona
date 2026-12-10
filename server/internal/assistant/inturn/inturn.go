@@ -1,8 +1,8 @@
 // Package inturn keeps what a conversation is to see inside its running turn (the unified dispatch and supervision
 // design, sections 3.3.2 and 3.3.3, M3): a child agent's report and a card climbing its custody chain wait, per
-// conversation, for that conversation's next tool call, which carries them all at once after its own result. What a
-// conversation does not take within the book's limit is dropped here; the ordinary delivery after the turn still has
-// it.
+// conversation, for that conversation's next tool call, which carries the oldest entries that fit after its own
+// result. Entries too large for the remaining inline budget stay for a later small result, and what a conversation
+// does not take within the book's age/count limit is dropped here; the ordinary delivery after the turn still has it.
 //
 //persona:layer library
 package inturn

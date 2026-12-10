@@ -1490,7 +1490,9 @@ also kept in the same in-turn book under its stable relay id. All are also kept 
 result (a report's body budgeted as an `expand_event`), and are marked delivered then, so each is shown once: a card
 shown there leaves its relay or supervision entry, a conversation relay is claimed out of the durable relay queue (the
 end-of-turn drain is the fallback and never redelivers it), and its rung's hold starts then, though the turn goes on.
-Receipt events for one A2A task are gated by event sequence so an `auth_required` receipt cannot overtake a later
+The block is attached only when the whole result stays within the 8 KiB inline budget (and not to an error result): if
+the existing result or the next oldest entries would exceed it, those entries are neither taken nor claimed and wait
+for a later small tool result or the end-of-turn delivery. Receipt events for one A2A task are gated by event sequence so an `auth_required` receipt cannot overtake a later
 `resumed work` receipt. Several
 kept for one conversation come together as one block, and a wake that delivers one report to an idle conversation
 carries the report/card entries kept for it (conversation relays stay for the tool-result path)

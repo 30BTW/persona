@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -140,6 +141,10 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	s.fleet.stateMarks.Set("server", "research", proto.StateWorking, time.Now())
 	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
 		t.Fatal("a card not shown yet climbed")
+	}
+	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
+	if out := s.a2aAttachInTurn(context.Background(), "research", large); len(out.Content) != 1 || s.queuedFor("research") != len(cards) {
+		t.Fatalf("the oversized result consumed the cards: content=%+v queued=%d", out.Content, s.queuedFor("research"))
 	}
 	out := s.a2aAttachInTurn(context.Background(), "research", proto.TextResult("ok", false))
 	if len(out.Content) != 2 || !strings.Contains(out.Content[1].Text, "2 updates") || !strings.Contains(out.Content[1].Text, "card ix_b") {

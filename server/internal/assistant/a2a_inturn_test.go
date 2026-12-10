@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,32 +23,11 @@ import (
 func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
 	s, h, st, cfg, child, parent := a2aAssistantWakeFixture(t)
 	ctx := t.Context()
-
-	raw, _ := json.Marshal(map[string]any{"machine_id": child.Ref.Machine, "session_id": child.Ref.Session,
-		"message_id": "inturn-req-1", "text": "Check the flight times."})
-	res := s.a2aTool(ctx, parent, "a2a_send", raw)
-	if res.IsError {
-		t.Fatalf("a2a_send: %s", resultText(res))
-	}
-	var view a2aTaskView
-	if err := json.Unmarshal([]byte(resultText(res)), &view); err != nil || view.ID == "" {
-		t.Fatalf("a2a_send view: %v (%s)", err, resultText(res))
-	}
-	task, err := decodeA2A(st.A2AGet(ctx, view.ID)) // the child got the request and asks its parent a question
-	if err != nil || task == nil {
-		t.Fatalf("load task: %v %v", task, err)
-	}
-	task.Events[0].Delivery = a2aDelivered
-	task.Wake = true
-	task.append(a2aReturn(task, a2aEvent{ID: "child-q-1", Kind: "status", State: a2aInput, Text: "Which airport, the city or the coast?"}))
-	if err := s.a2aSave(ctx, st, task); err != nil {
-		t.Fatal(err)
-	}
-	seq := task.Events[len(task.Events)-1].Seq
+	task, seq := seedChildReport(t, s, st, parent, child.Ref, "inturn-req-1", a2aInput, "Which airport, the city or the coast?")
 
 	s.userSpoke(parent.Session) // the owner is in a turn with the parent: no message can deliver the report now
 	sent := len(h.sentCalls())
-	task = processMemA2A(t, s, st, cfg, view.ID)
+	task = processMemA2A(t, s, st, cfg, task.ID)
 	if got := task.Events[a2aEventIndex(task, seq)].Delivery; got != a2aQueued || len(h.sentCalls()) != sent {
 		t.Fatalf("the report went out during the owner's turn: delivery %q, calls %d", got, len(h.sentCalls())-sent)
 	}
@@ -55,11 +35,18 @@ func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
 		t.Fatal("the owner's turn ended: the test must show the report inside it")
 	}
 
+	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
+	if out := s.a2aAttachInTurn(ctx, parent.Session, large); len(out.Content) != 1 {
+		t.Fatalf("an oversized result was modified: %+v", out.Content)
+	}
+	if got := a2aDeliveryNow(st, task.ID, seq); got != a2aQueued {
+		t.Fatalf("the oversized result claimed the report: %q", got)
+	}
 	out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("listed", false)) // its next tool call carries it
 	if len(out.Content) != 2 || out.Content[0].Text != "listed" || !strings.Contains(out.Content[1].Text, "Which airport") {
 		t.Fatalf("the tool call did not carry the child's report: %+v", out.Content)
 	}
-	task, _ = decodeA2A(st.A2AGet(ctx, view.ID))
+	task, _ = decodeA2A(st.A2AGet(ctx, task.ID))
 	if got := task.Events[a2aEventIndex(task, seq)].Delivery; got != a2aDelivered {
 		t.Fatalf("report delivery %q after the tool call showed it, want delivered", got)
 	}
@@ -70,7 +57,7 @@ func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
 	h.sessions[parent.Machine][0].Status = proto.StatusDone
 	h.mu.Unlock()
 	s.ownerRoundsSeen([]proto.Session{{SessionID: parent.Session, Assistant: true, Status: proto.StatusDone, Agent: "claude"}})
-	processMemA2A(t, s, st, cfg, view.ID)
+	processMemA2A(t, s, st, cfg, task.ID)
 	for _, c := range h.sentCalls()[sent:] {
 		if strings.Contains(string(c.Params), "Which airport") {
 			t.Fatalf("the report was delivered again after the turn: %s", c.Params)
@@ -81,18 +68,9 @@ func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
 // A report the delivery already sent is not shown again by a tool call.
 func TestDeliveredReportIsNotAttachedAgain(t *testing.T) {
 	s, _, st, _, child, parent := a2aAssistantWakeFixture(t)
+	task, seq := seedChildReport(t, s, st, parent, child.Ref, "inturn-req-2", a2aInput, "Two rooms or one?")
 	ctx := t.Context()
-	raw, _ := json.Marshal(map[string]any{"machine_id": child.Ref.Machine, "session_id": child.Ref.Session,
-		"message_id": "inturn-req-2", "text": "Book the hotel."})
-	var view a2aTaskView
-	if err := json.Unmarshal([]byte(resultText(s.a2aTool(ctx, parent, "a2a_send", raw))), &view); err != nil {
-		t.Fatal(err)
-	}
-	task, _ := decodeA2A(st.A2AGet(ctx, view.ID))
-	task.Events[0].Delivery = a2aDelivered
-	task.Wake = true
-	task.append(a2aReturn(task, a2aEvent{ID: "child-p-1", Kind: "status", State: a2aInput, Text: "Two rooms or one?"}))
-	i := len(task.Events) - 1
+	i := a2aEventIndex(task, seq)
 	s.a2aHoldInTurn(ctx, task, i, parent, child.Ref, proto.Session{Assistant: true})
 	task.Events[i].Delivery = a2aDelivered // the ordinary delivery won the race
 	if err := s.a2aSave(ctx, st, task); err != nil {
@@ -123,6 +101,10 @@ func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
 	if n := s.queuedFor("conv1"); n != 1 {
 		t.Fatalf("queuedFor(conv1)=%d want 1", n)
 	}
+	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
+	if out := s.a2aAttachInTurn(ctx, "conv1", large); len(out.Content) != 1 || s.queuedFor("conv1") != 1 {
+		t.Fatalf("the oversized result consumed the relay: content=%+v queued=%d", out.Content, s.queuedFor("conv1"))
+	}
 	out := s.a2aAttachInTurn(ctx, "conv1", proto.TextResult("tool-ok", false))
 	if len(out.Content) != 2 || out.Content[0].Text != "tool-ok" {
 		t.Fatalf("tool block plus one relay block: %+v", out.Content)
@@ -144,22 +126,39 @@ func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
 	if got := f.sentTo("conv1"); got != 0 {
 		t.Fatalf("claimed relay redelivered by drain: %d sends", got)
 	}
+	// A relay skipped because the result was large stays queued and goes out with the normal turn-end drain once.
+	msg := relayMsg{From: "conv2", FromTitle: "Parent", Tool: "conversation_send", Text: "Second alert: deliver at turn end.", At: time.Now().UTC()}
+	s.queueRelay("conv1", msg)
+	s.holdConversationInTurn(ctx, "conv1", msg)
+	if out := s.a2aAttachInTurn(ctx, "conv1", large); len(out.Content) != 1 || s.queuedFor("conv1") != 1 {
+		t.Fatalf("the oversized result consumed the second relay: content=%+v queued=%d", out.Content, s.queuedFor("conv1"))
+	}
+	s.drainRelays("server", []proto.Session{done})
+	waitFor(t, "skipped relay delivered at turn end", func() bool {
+		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 0
+	})
+	s.drainRelays("server", []proto.Session{done})
+	if got := f.sentTo("conv1"); got != 1 {
+		t.Fatalf("turn-end relay delivered more than once: %d sends", got)
+	}
 }
+
 func TestInTurnBlockWakePathLeavesConversationRelays(t *testing.T) {
 	s, _ := newQuietService(t)
 	ctx := t.Context()
-	msg := relayMsg{From: "conv2", FromTitle: "Parent", Tool: "conversation_send", Text: "keep me for a tool call", At: time.Now().UTC()}
-	if n := s.queueRelay("conv1", msg); n != 1 {
-		t.Fatalf("queueRelay=%d", n)
-	}
+	msg := relayMsg{From: "conv2", FromTitle: "Parent", Tool: "conversation_send", Text: "keep me for a tool call" + strings.Repeat("y", inturn.MaxInlineToolResultBytes+1), At: time.Now().UTC()}
+	s.queueRelay("conv1", msg)
 	s.holdConversationInTurn(ctx, "conv1", msg)
-	if merged := s.inTurnBlock(ctx, "conv1", false); merged != "" {
+	if merged := s.inTurnBlock(ctx, "conv1", false, 1<<20); merged != "" {
 		t.Fatalf("inTurnBlock(includeConv=false) must not take conv relays: %q", merged)
 	}
 	if merged, claim := s.takeInTurnForWake(ctx, nil, "conv1"); merged != "" || !claim.empty() {
 		t.Fatalf("takeInTurnForWake must not take conv relays: merged=%q claim=%+v", merged, claim)
 	}
-	if merged := s.inTurnBlock(ctx, "conv1", true); !strings.Contains(merged, "keep me for a tool call") {
+	if out := s.a2aAttachInTurn(ctx, "conv1", proto.TextResult("ok", false)); len(out.Content) != 1 || s.queuedFor("conv1") != 1 {
+		t.Fatalf("the oversized merged block consumed the relay: content=%+v queued=%d", out.Content, s.queuedFor("conv1"))
+	}
+	if merged := s.inTurnBlock(ctx, "conv1", true, 1<<20); !strings.Contains(merged, "keep me for a tool call") {
 		t.Fatalf("tool path must carry relay: %q", merged)
 	}
 	if n := s.queuedFor("conv1"); n != 0 {
@@ -239,31 +238,26 @@ func (h *wakeOutcomeA2AHub) DeviceCall(ctx context.Context, call DeviceCall) (js
 	return h.a2aTestHub.DeviceCall(ctx, call)
 }
 
-func seedHeldChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, state, text string) (*a2aTask, int) {
+// seedChildReport creates a parent->child task with one queued report event and returns it with the event's seq.
+func seedChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, state, text string) (*a2aTask, int) {
 	t.Helper()
 	ctx := t.Context()
-	raw, _ := json.Marshal(map[string]any{"machine_id": child.Machine, "session_id": child.Session, "message_id": msgID, "text": "Run child task " + msgID})
-	res := s.a2aTool(ctx, parent, "a2a_send", raw)
-	if res.IsError {
-		t.Fatalf("a2a_send(%s): %s", msgID, resultText(res))
-	}
-	var view a2aTaskView
-	if err := json.Unmarshal([]byte(resultText(res)), &view); err != nil || view.ID == "" {
-		t.Fatalf("a2a_send(%s) view: %v (%s)", msgID, err, resultText(res))
-	}
-	task, err := decodeA2A(st.A2AGet(ctx, view.ID))
-	if err != nil || task == nil {
-		t.Fatalf("load task %s: %v", view.ID, err)
-	}
+	view := sendA2AToolView(t, s, ctx, parent, map[string]any{"machine_id": child.Machine, "session_id": child.Session,
+		"message_id": msgID, "text": "Run child task " + msgID})
+	task := mustA2A(t, ctx, st, view.ID)
 	task.Events[0].Delivery = a2aDelivered
 	task.Wake = true
 	task.append(a2aReturn(task, a2aEvent{ID: msgID + "-report", Kind: "status", State: state, Text: text}))
 	if err := s.a2aSave(ctx, st, task); err != nil {
 		t.Fatal(err)
 	}
-	idx := len(task.Events) - 1
-	s.a2aHoldInTurn(ctx, task, idx, parent, child, proto.Session{SessionID: parent.Session, Assistant: true})
-	return task, task.Events[idx].Seq
+	return task, task.Events[len(task.Events)-1].Seq
+}
+
+func seedHeldChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, state, text string) (*a2aTask, int) {
+	task, seq := seedChildReport(t, s, st, parent, child, msgID, state, text)
+	s.a2aHoldInTurn(t.Context(), task, a2aEventIndex(task, seq), parent, child, proto.Session{SessionID: parent.Session, Assistant: true})
+	return task, seq
 }
 
 func seedWakePermissionCard(s *Service, id, session string) (proto.Interaction, *pending) {
