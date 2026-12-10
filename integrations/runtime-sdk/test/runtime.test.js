@@ -623,6 +623,93 @@ test('content committed while a watch catches up is held, then sent once without
   assert.deepEqual(live.items.map((i) => i.id), ['d'])
 })
 
+test('a rewatch preserves a committed reply waiting in the append batch', async (t) => {
+  const n = await startFakeNode(t)
+  const id = 'active-segment'
+  const reply = { id: 'reply', seq: 2, role: 'assistant', kind: 'text', text: 'The report is ready.' }
+  let saved = [{ id: 'input', seq: 1 }]
+  const rt = createRuntime(minimal({
+    cursor: () => ({ to_seq: saved.at(-1).seq, history: 'segment-history' }),
+    items: () => ({ items: saved, to_seq: saved.at(-1).seq, history: 'segment-history' }),
+  }), { runtime: 'toy', socketPath: n.path })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  await n.peer.call('session.watch', { session_id: id })
+
+  // The first chunk is eligible immediately, before the throttle window.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  rt.stream(id, 'The report')
+  t.mock.timers.tick(0)
+  await n.peer.call('session.items', { session_id: id })
+  assert.equal(n.last('session.delta')?.text, 'The report')
+
+  // Leave the timer paused so the next watch reaches the runtime before the batch flush.
+  const before = n.events.length
+  saved = [...saved, reply]
+  assert.equal(rt.append(id, { items: [reply], fromSeq: 1, toSeq: 2, history: 'segment-history' }), true)
+  await n.peer.call('session.watch', { session_id: id })
+  rt.streamEnd(id)
+  t.mock.timers.runAll()
+  await n.peer.call('session.items', { session_id: id })
+
+  const frames = n.events.slice(before).filter(({ params }) => params.session_id === id)
+  assert.deepEqual(frames.map(({ event, params }) => [event, params.items ?? params.text]), [
+    ['session.items', [reply]],
+    ['session.delta', ''],
+  ])
+})
+
+for (const since of [0, 1]) test(`a stream clear follows the committed text held during watch catch-up (${since})`, async (t) => {
+  const n = await startFakeNode(t)
+  const id = 'active-segment'
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let initial = true
+  const read = async () => {
+    entered.resolve()
+    return release.promise
+  }
+  const rt = createRuntime(minimal({
+    cursor: () => {
+      if (!initial) return read()
+      initial = false
+      return { to_seq: 1, history: 'segment-history' }
+    },
+    items: read,
+  }), { runtime: 'toy', socketPath: n.path })
+  t.after(() => {
+    release.resolve({ items: [], to_seq: 1, history: 'segment-history' })
+    rt.stop()
+  })
+  rt.start()
+  await n.ready
+  await n.peer.call('session.watch', { session_id: id })
+  rt.stream(id, 'Checking')
+  await until('first live text', () => n.last('session.delta')?.text === 'Checking')
+
+  const before = n.events.length
+  const watch = n.peer.call('session.watch', { session_id: id, since_seq: since })
+  await entered.promise
+  const items = [
+    { id: 'note', seq: 2, role: 'assistant', kind: 'text', text: 'Checking the report.' },
+    { id: 'tool', seq: 3, role: 'assistant', kind: 'tool_use', tool_name: 'Read' },
+  ]
+  rt.stream(id, items[0].text)
+  assert.equal(rt.append(id, { items, fromSeq: 1, toSeq: 3, history: 'segment-history' }), true)
+  rt.streamEnd(id)
+  // A cursor-only watch saw the new tip but sent no transcript items about it.
+  release.resolve({ items: [], from_seq: 1, to_seq: since === 0 ? 3 : 1, history: 'segment-history' })
+  await watch
+  await until('the stream ended', () => n.last('session.delta')?.text === '')
+  if (since > 0) await until('the held items were sent', () => n.last('session.items')?.to_seq === 3)
+  const frames = n.events.slice(before).filter(({ params }) => params.session_id === id)
+  assert.deepEqual(frames.map(({ event, params }) => [event, params.items ?? params.text]), [
+    ['session.items', items],
+    ['session.delta', ''],
+  ])
+})
+
 test('asking the phone marks the session as needing you, and a withdrawn ask takes the card off', async (t) => {
   const n = await startFakeNode(t)
   const rt = createRuntime(minimal({ hasLocalClient: () => false }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })

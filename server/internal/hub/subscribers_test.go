@@ -170,6 +170,42 @@ func TestSessionDeltaEventGoesToTheFollower(t *testing.T) {
 	}
 }
 
+func TestLiveTurnPushKeepsClearAndFinalItemsInOrder(t *testing.T) {
+	key := [2]string{"machine", "conversation"}
+	subscriber := &client{out: make(chan []byte, 8), subs: map[[2]string]bool{key: true}}
+	h := &Hub{clients: map[*client]struct{}{subscriber: {}}}
+	m := newMachine(h, MachineConfig{ID: key[0]})
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"conversation","text":"Checking"}`))
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"conversation","text":""}`))
+	m.onEvent("session.items", json.RawMessage(`{"session_id":"conversation","history":"logical:h","from_seq":40,"to_seq":41,"items":[{"id":"tool","seq":41,"role":"assistant","kind":"tool_use"}]}`))
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"conversation","text":"All checks passed."}`))
+	m.onEvent("session.items", json.RawMessage(`{"session_id":"conversation","history":"logical:h","from_seq":41,"to_seq":42,"items":[{"id":"reply","seq":42,"role":"assistant","kind":"text","text":"All checks passed."}]}`))
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"conversation","text":""}`))
+	h.sendLiveText(subscriber, key[0], key[1])
+
+	type frame struct {
+		Type, Text string
+		Items      []proto.Item
+	}
+	var got []string
+	for len(subscriber.out) > 0 {
+		b := <-subscriber.out
+		var p frame
+		if err := json.Unmarshal(b, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Type == "items" && len(p.Items) == 1 {
+			got = append(got, fmt.Sprintf("items:%d:%s", p.Items[0].Seq, p.Items[0].Text))
+		} else {
+			got = append(got, p.Type+":"+p.Text)
+		}
+	}
+	want := []string{"delta:Checking", "delta:", "items:41:", "delta:All checks passed.", "items:42:All checks passed.", "delta:"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("subscriber frames = %q, want %q", got, want)
+	}
+}
+
 // BenchmarkSessionDeltaEvent drives a streamed text chunk through the machine's event entry point, so the encoding
 // the delta path really uses is measured, not just toSubscribers.
 func BenchmarkSessionDeltaEvent(b *testing.B) {

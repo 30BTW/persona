@@ -195,9 +195,91 @@ async function push(destination) {
     log(`persona: list sessions: ${err.message}`)
   }
 }
-async function cursorOf(sessionId,ctx){const at=typeof driver.cursor=="function"?await driver.cursor(sessionId,ctx):await driver.items({session_id:sessionId,turns:1},ctx);return typeof at=="number"?{seq:at}:{seq:at?.to_seq??0,history:at?.history}}async function watch(params,signal){const id=params.session_id,since=typeof params.since_seq=="number"?params.since_seq:0,prev=watched.get(id),readCtx={signal,priority:"high"};if(prev&&clearTimeout(prev.timer),params.transcript===!0)return watched.set(id,{last:0,catchingUp:!1,held:[],batch:void 0,timer:void 0,transcript:!0}),watchChanged(id,!0,{transcript:!0}),{ok:!0};const w={last:since,history:params.history||prev?.history,catchingUp:!0,held:[],batch:void 0,timer:void 0};watched.set(id,w),watchChanged(id,!0,{transcript:!1});try{if(since>0){let after=since;for(let i=0;i<8;i++){let page=await driver.items({session_id:id,after_seq:after},readCtx);if(watched.get(id)!==w)return{ok:!0};
-const historyChanged = !!page.history && w.history !== void 0 && page.history !== w.history;
-if((page.items?.length??0)>0||page.to_seq!==w.last||historyChanged||page.from_seq===0){const moreAfter=i===7&&page.more_after===!0;peer?.notify("session.items",{session_id:id,items:page.items??[],history:page.history,from_seq:page.from_seq??after,to_seq:page.to_seq,...moreAfter?{more_after:!0}:{}}),w.last=page.to_seq}if(page.history!==void 0&&(w.history=page.history),!page.more_after)break;after=page.to_seq}}else{const at=await cursorOf(id,readCtx);w.last=at.seq,w.history=at.history}}catch(err){log(`persona: catch up ${id}: ${err.message}`)}finally{w.catchingUp=!1;const held=w.held;w.held=[];for(const a of held)queue(id,w,a);if(w.pendingStream){const s=w.pendingStream;w.pendingStream=void 0,sendStream(id,s)}}return{ok:!0}}function unwatch(params){const w=watched.get(params.session_id);return w&&clearTimeout(w.timer),watched.delete(params.session_id),liveSent.delete(params.session_id),w&&watchChanged(params.session_id,!1),{ok:!0}}function unwatchAll(){for(const[id,w]of watched)clearTimeout(w.timer),watchChanged(id,!1);watched.clear(),liveSent.clear()}function watchChanged(id,watching,o){if(typeof driver.watchChanged=="function")try{driver.watchChanged(id,watching,o)}catch(err){log(`persona: watchChanged ${id}: ${err.message}`)}}function append(sessionId,{items,fromSeq,toSeq,history,update=!1,reset=!1}={}){if(typeof toSeq!="number")throw new Error("append needs toSeq");const w=watched.get(sessionId);if(!w){listed.has(sessionId)&&schedulePush(2e3);return!1}if(w.transcript||!peer||peer.closed)return!1;const a={items:Array.isArray(items)?items:[],fromSeq:typeof fromSeq=="number"?fromSeq:void 0,toSeq,history,update:update===!0,reset:reset===!0};if(w.catchingUp)return w.held.push(a),!0;return queue(sessionId,w,a)}function mergeBatchItems(dst,src){for(const it of src){const idx=it?.id!==void 0?dst.findIndex(old=>old?.id===it.id):-1;idx>=0?dst[idx]=it:dst.push(it)}}function rewrites(w,a){const current=w.batch?w.batch.history:w.history;return a.history!==void 0&&current!==void 0&&a.history!==current}function queue(id, w, a) {
+async function cursorOf(sessionId,ctx){const at=typeof driver.cursor=="function"?await driver.cursor(sessionId,ctx):await driver.items({session_id:sessionId,turns:1},ctx);return typeof at=="number"?{seq:at}:{seq:at?.to_seq??0,history:at?.history}}
+const STREAM_END = Symbol("stream end")
+async function watch(params, signal) {
+  const id = params.session_id
+  const since = typeof params.since_seq === "number" ? params.since_seq : 0
+  const prev = watched.get(id)
+  const readCtx = { signal, priority: "high" }
+  // A watch request changes the cursor, not the delivery of an already accepted batch.
+  if (prev?.batch) flush(id, prev)
+  if (params.transcript === true) {
+    if (prev?.held.includes(STREAM_END)) sendStreamEnd(id)
+    watched.set(id, { last: 0, catchingUp: false, held: [], transcript: true })
+    watchChanged(id, true, { transcript: true })
+    return { ok: true }
+  }
+  const w = {
+    last: since,
+    history: params.history || prev?.history,
+    catchingUp: true,
+    held: prev?.held ?? [],
+    pendingStream: prev?.pendingStream,
+  }
+  watched.set(id, w)
+  watchChanged(id, true, { transcript: false })
+  try {
+    if (since > 0) {
+      let after = since
+      for (let i = 0; i < 8; i++) {
+        const page = await driver.items({ session_id: id, after_seq: after }, readCtx)
+        if (watched.get(id) !== w) return { ok: true }
+        const historyChanged = !!page.history && w.history !== undefined && page.history !== w.history
+        if ((page.items?.length ?? 0) > 0 || page.to_seq !== w.last || historyChanged || page.from_seq === 0) {
+          const moreAfter = i === 7 && page.more_after === true
+          peer?.notify("session.items", {
+            session_id: id, items: page.items ?? [], history: page.history,
+            from_seq: page.from_seq ?? after, to_seq: page.to_seq, ...(moreAfter ? { more_after: true } : {}),
+          })
+          w.last = page.to_seq
+        }
+        if (page.history !== undefined) w.history = page.history
+        if (!page.more_after) break
+        after = page.to_seq
+      }
+    } else {
+      const at = await cursorOf(id, readCtx)
+      // The cursor may already include an append accepted during this read. It only
+      // reports the tip, so the held append still has to reach the subscriber.
+      const first = w.held.find(entry => entry !== STREAM_END)
+      w.last = at.seq
+      if (first) {
+        const from = first.fromSeq ?? Math.max(0, (first.items[0]?.seq ?? first.toSeq) - 1)
+        w.last = Math.min(w.last, from)
+      }
+      w.history = at.history
+    }
+  } catch (err) {
+    log(`persona: catch up ${id}: ${err.message}`)
+  } finally {
+    if (watched.get(id) === w) {
+      w.catchingUp = false
+      const held = w.held
+      w.held = []
+      for (const entry of held) {
+        if (entry === STREAM_END) sendStreamEnd(id, w)
+        else queue(id, w, entry)
+      }
+      if (w.pendingStream) sendStream(id, w.pendingStream)
+      w.pendingStream = undefined
+    }
+  }
+  return { ok: true }
+}
+function unwatch(params) {
+  const id = params.session_id
+  const w = watched.get(id)
+  if (w) {
+    clearTimeout(w.timer)
+    if (w.held.includes(STREAM_END)) sendStreamEnd(id)
+  }
+  watched.delete(id)
+  liveSent.delete(id)
+  if (w) watchChanged(id, false)
+  return { ok: true }
+}
+function unwatchAll(){for(const[id,w]of watched)clearTimeout(w.timer),watchChanged(id,!1);watched.clear(),liveSent.clear()}function watchChanged(id,watching,o){if(typeof driver.watchChanged=="function")try{driver.watchChanged(id,watching,o)}catch(err){log(`persona: watchChanged ${id}: ${err.message}`)}}function append(sessionId,{items,fromSeq,toSeq,history,update=!1,reset=!1}={}){if(typeof toSeq!="number")throw new Error("append needs toSeq");const w=watched.get(sessionId);if(!w){listed.has(sessionId)&&schedulePush(2e3);return!1}if(w.transcript||!peer||peer.closed)return!1;const a={items:Array.isArray(items)?items:[],fromSeq:typeof fromSeq=="number"?fromSeq:void 0,toSeq,history,update:update===!0,reset:reset===!0};if(w.catchingUp)return w.held.push(a),!0;return queue(sessionId,w,a)}function mergeBatchItems(dst,src){for(const it of src){const idx=it?.id!==void 0?dst.findIndex(old=>old?.id===it.id):-1;idx>=0?dst[idx]=it:dst.push(it)}}function rewrites(w,a){const current=w.batch?w.batch.history:w.history;return a.history!==void 0&&current!==void 0&&a.history!==current}function queue(id, w, a) {
   const rewritten = a.fromSeq === 0 || a.reset || rewrites(w, a)
   const inPlace = !rewritten && a.update && a.items.length > 0
   if (!rewritten && !inPlace && a.toSeq <= w.last && w.batch === undefined) return false
@@ -219,7 +301,26 @@ if((page.items?.length??0)>0||page.to_seq!==w.last||historyChanged||page.from_se
   }
   return true
 }
-function flush(id,w){clearTimeout(w.timer),w.timer=void 0;const b=w.batch;if(w.batch=void 0,!b||watched.get(id)!==w||!peer)return;const msg={session_id:id,items:b.items,to_seq:b.toSeq};b.fromSeq!==void 0&&(msg.from_seq=b.fromSeq),b.history!==void 0&&(msg.history=b.history),b.update&&(msg.update=!0),peer.notify("session.items",msg),w.last=b.rewritten?b.toSeq:Math.max(w.last,b.toSeq),b.history!==void 0&&(w.history=b.history)}function sendStream(id,s){const w=watched.get(id);if(!w||streams.get(id)!==s||!peer)return;if(w.catchingUp){w.pendingStream=s;return}w.batch&&flush(id,w),s.sentAt=Date.now(),peer.notify("session.delta",{session_id:id,text:s.text})}function stream(sessionId,text){if(!watched.has(sessionId)||!peer)return;let s=streams.get(sessionId);if(s||(s={text:"",timer:void 0,sentAt:0},streams.set(sessionId,s)),s.text=text,s.timer)return;const wait=Math.max(0,s.sentAt+STREAM_EVERY-Date.now());s.timer=setTimeout(()=>{s.timer=void 0,sendStream(sessionId,s)},wait),s.timer.unref?.()}function streamEnd(sessionId){const s=streams.get(sessionId),w=watched.get(sessionId);s&&clearTimeout(s.timer),streams.delete(sessionId),w&&(w.pendingStream=void 0),(s||w)&&(w&&!w.catchingUp&&w.batch&&flush(sessionId,w),peer?.notify("session.delta",{session_id:sessionId,text:""}))}function compactionSettled(sessionId,error){return typeof sessionId=="string"&&sessionId?!!peer?.notify("session.compaction.settled",error?{session_id:sessionId,error:String(error)}:{session_id:sessionId}):!1}function modeSet(sessionId,from,to,actor){return typeof sessionId=="string"&&sessionId&&typeof to=="string"&&to?!!peer?.notify("session.mode_set",{session_id:sessionId,...from?{from}:{},to,...actor?{actor}:{}}):!1}
+function flush(id,w){clearTimeout(w.timer),w.timer=void 0;const b=w.batch;if(w.batch=void 0,!b||watched.get(id)!==w||!peer)return;const msg={session_id:id,items:b.items,to_seq:b.toSeq};b.fromSeq!==void 0&&(msg.from_seq=b.fromSeq),b.history!==void 0&&(msg.history=b.history),b.update&&(msg.update=!0),peer.notify("session.items",msg),w.last=b.rewritten?b.toSeq:Math.max(w.last,b.toSeq),b.history!==void 0&&(w.history=b.history)}function sendStream(id,s){const w=watched.get(id);if(!w||streams.get(id)!==s||!peer)return;if(w.catchingUp){w.pendingStream=s;return}w.batch&&flush(id,w),s.sentAt=Date.now(),peer.notify("session.delta",{session_id:id,text:s.text})}function stream(sessionId,text){if(!watched.has(sessionId)||!peer)return;let s=streams.get(sessionId);if(s||(s={text:"",timer:void 0,sentAt:0},streams.set(sessionId,s)),s.text=text,s.timer)return;const wait=Math.max(0,s.sentAt+STREAM_EVERY-Date.now());s.timer=setTimeout(()=>{s.timer=void 0,sendStream(sessionId,s)},wait),s.timer.unref?.()}
+function sendStreamEnd(id, w) {
+  if (w?.batch) flush(id, w)
+  peer?.notify("session.delta", { session_id: id, text: "" })
+}
+function streamEnd(id) {
+  const s = streams.get(id)
+  const w = watched.get(id)
+  if (s) clearTimeout(s.timer)
+  streams.delete(id)
+  if (w) {
+    w.pendingStream = undefined
+    if (w.catchingUp && w.held.length > 0) {
+      w.held.push(STREAM_END)
+      return
+    }
+  }
+  if (s || w) sendStreamEnd(id, w)
+}
+function compactionSettled(sessionId,error){return typeof sessionId=="string"&&sessionId?!!peer?.notify("session.compaction.settled",error?{session_id:sessionId,error:String(error)}:{session_id:sessionId}):!1}function modeSet(sessionId,from,to,actor){return typeof sessionId=="string"&&sessionId&&typeof to=="string"&&to?!!peer?.notify("session.mode_set",{session_id:sessionId,...from?{from}:{},to,...actor?{actor}:{}}):!1}
 function live(sessionId, state) {
   if (typeof sessionId !== 'string' || !sessionId || !peer || peer.closed || !hubConnected || !nodeFeatures.includes('session_live')) return false
   if (state == null) {

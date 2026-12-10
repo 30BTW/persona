@@ -94,7 +94,6 @@ async function compileSources(sources) {
       minifySyntax: true,
       minifyWhitespace: true,
       minifyIdentifiers: !keepProcessCallNames,
-      keepNames: !keepProcessCallNames,
       legalComments: 'none',
     })
     const normalized = result.code.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')

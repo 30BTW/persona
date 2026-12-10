@@ -168,6 +168,61 @@ test('AGY streams one assistant message at a time across tool calls', { timeout:
   await until('live text cleared at completion', () => node.last('session.delta')?.text === '', 15_000)
 })
 
+test('AGY pushes both stream boundaries and the saved reply across tool calls', { timeout: 20_000 }, async (t) => {
+  const { node, directory, update, chunk, promptCount } = await fixture(t, {}, { assistant: true })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Inspect the report.', assistant: true })
+  await promptCount(1)
+  await chunk('First')
+
+  const progress = 'First I will read the report.'
+  const tools = ['read', 'check', 'summarize']
+  const updates = [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: progress.slice('First'.length) } }]
+  for (const toolCallId of tools) {
+    updates.push(
+      { sessionUpdate: 'tool_call', toolCallId, name: toolCallId },
+      { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: 'Done.' },
+    )
+  }
+  const firstBoundary = node.events.length
+  appendFileSync(join(directory, 'updates.jsonl'), updates.map((event) => JSON.stringify(event)).join('\n') + '\n')
+  await until('tool results', () => node.all('session.items').flatMap(({ items }) => items)
+    .filter(({ kind }) => kind === 'tool_result').length >= tools.length)
+  const work = node.events.slice(firstBoundary)
+  assert.ok(work.some(({ event, params }) => event === 'session.delta' && params.text === ''))
+  const progressBatch = work.find(({ event, params }) => event === 'session.items' &&
+    params.items.some((item) => item.text === progress))
+  assert.ok(progressBatch)
+
+  const final = 'The report is complete. ' + 'All recorded checks passed. '.repeat(18).trimEnd()
+  await chunk(final)
+  const beforeEnd = node.events.length
+  const page = await node.peer.call('session.items', { session_id: SESSION })
+  const user = page.items.find(({ role }) => role === 'user')
+  const exported = [
+    { ...userStep(0, user.text), created_at: user.ts },
+    replyStep(1, progress),
+    ...tools.flatMap((name, index) => [
+      { ...replyStep(2 + index * 2, ''), tool_calls: [{ name, args: {} }] },
+      { step_index: 3 + index * 2, type: 'GENERIC', status: 'DONE', content: 'Done.' },
+    ]),
+    replyStep(2 + tools.length * 2, final),
+    { step_index: 3 + tools.length * 2, type: 'CHECKPOINT' },
+  ]
+  transcripts(directory, exported, exported)
+  update({ end: true })
+
+  await until('cleared the final stream', () => node.last('session.delta')?.text === '')
+  const tail = node.events.slice(beforeEnd)
+  const replyIndex = tail.findIndex(({ event, params }) => event === 'session.items' &&
+    params.items.some(({ text }) => text === final))
+  const clearIndex = tail.findIndex(({ event, params }) => event === 'session.delta' && params.text === '')
+  assert.ok(replyIndex >= 0 && replyIndex < clearIndex, 'send the complete reply before clearing the final live text')
+  assert.equal(tail[replyIndex].params.history, progressBatch.params.history)
+  assert.equal(tail[clearIndex].params.session_id, SESSION)
+  const saved = await node.peer.call('session.items', { session_id: SESSION })
+  assert.ok(saved.items.some(({ text }) => text === final))
+})
+
 for (const withTool of [true, false]) {
   test(`AGY keeps text before a following thought in event order (tool: ${withTool})`, { timeout: 20_000 }, async (t) => {
     const { node, update, chunk, promptCount, runtime } = await fixture(t)

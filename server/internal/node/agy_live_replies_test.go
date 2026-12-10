@@ -92,6 +92,33 @@ func TestAgyACPDeltaOffStillForwardsWatchedClear(t *testing.T) {
 	}
 }
 
+func TestAgyACPDeltaClearsPreviouslyWatchedText(t *testing.T) {
+	f := newAgyLiveDeltaFixture(t)
+	args := map[string]any{"session_id": f.id}
+	if _, err := nodeCall(t, f.n, "session.watch", args); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "Checking")
+	if _, err := nodeCall(t, f.n, "session.unwatch", args); err != nil {
+		t.Fatal(err)
+	}
+	// The companion ends the text it started on the previous watch. The hub still
+	// has the preview and could replay it to the next subscriber.
+	f.send(t, "Unwatched text")
+	f.send(t, "")
+	if _, err := nodeCall(t, f.n, "session.watch", args); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "The report is ready.")
+	waitFor(t, "newly watched reply", func() bool {
+		texts := f.texts()
+		return len(texts) > 0 && texts[len(texts)-1] == "The report is ready."
+	})
+	if got, want := f.texts(), []string{"Checking", "", "The report is ready."}; !slices.Equal(got, want) {
+		t.Fatalf("delta texts = %q, want %q", got, want)
+	}
+}
+
 func TestAgyLiveRepliesPokesWatchersOnChange(t *testing.T) {
 	n := &Node{hostSig: map[string]*watcherSignals{"one": newWatcherSignals(), "two": newWatcherSignals()}}
 	assertPokes := func(want bool) {

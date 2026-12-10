@@ -117,13 +117,10 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		// Antigravity's ACP stream is live replies like Claude's (#26900): the machine's switch for the engine settles
 		// whether its text goes out at all, and, as for a Claude session's live text (livereply.go), only a session the
 		// hub watches is told: a chat nobody has open gets no full text. Its turns' presence above is kept either way.
-		// A watched session's empty delta still goes out after the switch turns off: it clears text already sent without
-		// revealing any new content.
-		if h.agent() == agyAgent {
-			watched := n.runtimes.watchedOn(h, p.SessionID)
-			if !watched || n.live.agyOff.Load() && p.Text != "" {
-				return
-			}
+		// The companion can end already published text after unwatch or after the switch turns off. Forward the empty
+		// boundary so the hub clears its retained text before a later subscription.
+		if h.agent() == agyAgent && p.Text != "" && (n.live.agyOff.Load() || !n.runtimes.watchedOn(h, p.SessionID)) {
+			return
 		}
 		n.deltaMu.Lock()
 		_ = n.peer.Notify("session.delta", params)

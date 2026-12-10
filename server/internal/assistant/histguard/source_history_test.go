@@ -212,6 +212,66 @@ func TestRefreshSourceHistoryStaleHintDoesNotRollBack(t *testing.T) {
 	}
 }
 
+func TestActiveSegmentProjectsLiveTurnInOrder(t *testing.T) {
+	h := newNodeEventHarness(t, nil)
+	frozen := 40
+	h.store.addConversation(&db.LogicalConversation{
+		MachineID: "server",
+		SessionID: "logical-main",
+		History:   "logical:current",
+		Epoch:     2,
+		Segments: []conversationlog.Segment{
+			makeSegment("seg-1", 1, "node-a", "retired", "claude", "old-h", 0, &frozen, "retired"),
+			makeSegment("seg-2", 2, "node-b", "active", "antigravity", "active-h", frozen, nil, "active"),
+		},
+	})
+	events := []struct {
+		method, payload, text string
+		from, to              int
+	}{
+		{"session.delta", `{"session_id":"active","text":"Checking"}`, "Checking", 0, 0},
+		{"session.delta", `{"session_id":"active","text":""}`, "", 0, 0},
+		{"session.items", `{"session_id":"active","history":"active-h","from_seq":1,"to_seq":3,"items":[{"id":"tool","seq":3,"role":"assistant","kind":"tool_use","tool_name":"read"}]}`, "", 41, 43},
+		{"session.delta", `{"session_id":"active","text":"The report is ready."}`, "The report is ready.", 0, 0},
+		{"session.items", `{"session_id":"active","history":"active-h","from_seq":3,"to_seq":4,"items":[{"id":"reply","seq":4,"role":"assistant","kind":"text","text":"The report is ready."}]}`, "The report is ready.", 43, 44},
+		{"session.delta", `{"session_id":"active","text":""}`, "", 0, 0},
+	}
+	for _, event := range events {
+		if h.svc.NodeEvent("node-b", event.method, json.RawMessage(event.payload)) {
+			t.Fatalf("a physical %s was also forwarded", event.method)
+		}
+	}
+	for _, want := range events {
+		select {
+		case ev := <-h.nodeEvents:
+			var p struct {
+				SessionID string       `json:"session_id"`
+				Text      string       `json:"text"`
+				History   string       `json:"history"`
+				From      int          `json:"from_seq"`
+				To        int          `json:"to_seq"`
+				Items     []proto.Item `json:"items"`
+			}
+			if err := json.Unmarshal(ev.Params, &p); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Event != want.method || ev.MachineID != "server" || p.SessionID != "logical-main" {
+				t.Fatalf("wrong event identity for %s: %s %+v", want.method, ev.MachineID, ev)
+			}
+			if want.method == "session.items" {
+				if p.History != "logical:current" || p.From != want.from || p.To != want.to ||
+					len(p.Items) != 1 || p.Items[0].Seq != want.to || p.Items[0].Text != want.text {
+					t.Fatalf("wrong projected items: %s", ev.Params)
+				}
+			} else if p.Text != want.text {
+				t.Fatalf("delta text = %q, want %q", p.Text, want.text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", want.method)
+		}
+	}
+}
+
 func TestNodeEventSourceHistoryMismatchRefreshesAndPushesBridgeInRealTime(t *testing.T) {
 	var pulls atomic.Int32
 	h := newNodeEventHarness(t, func(machine, method string, params json.RawMessage) (json.RawMessage, error) {
