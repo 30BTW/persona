@@ -465,7 +465,10 @@ func TestDistBudget(t *testing.T) {
 	// Writing that code in the file's compact style, with its explanation moved to docs/integrations/runtimes.md, and
 	// removing two functions nothing calls (`extractPermissionPaths` in `lib/inbox-policy.js`, `stepsPrefixMatches` in
 	// `lib/map.js`) take 391 B back (498,730 B -> 498,339 B, measured at 7428bff835).
-	const budget = 498_339
+	// Guarding concurrent refreshWaiting asks/clearWaiting races in `integrations/antigravity/lib/desktop.js` and
+	// `createCompatProbe` observe/reset generation races in `integrations/antigravity/lib/probe.js` (#28498)
+	// adds 254 B packed (498,339 B -> 498,593 B).
+	const budget = 498_593
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
