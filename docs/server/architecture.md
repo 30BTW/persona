@@ -1980,6 +1980,12 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   training chat. The Health module's adapter (`health_layer.go`, `health_deep.go`) stays in the root. The root's
   integration tests run the delivery through a whole `Service` and reach it through `hooks.go`; the component's own
   tests run on a `platformtest.FakeBase`.
+- **The development update** is the leaf package `assistant/devupdate` (#7891): the loop with which a manager that runs
+  on its own follows the build its node received (a development or a published one), waits until the manager may stop
+  and stages that build's manager program, which the assistant's run (`main.go`) then cuts over to.
+  `development_update.go` and its test moved with the codemod (`server/scripts/assistant_extract/devupdate.map` has the
+  replay command and the hand edits). It uses no `Service` member, so it has no `Host`, no wire file and no `Service`
+  field: `main.go` calls `devupdate.Follow` with the root's idle check as a `func(context.Context) idleness.Report`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -1,4 +1,9 @@
-package assistant
+// Package devupdate is how a manager that runs on its own follows the build its node received, a development or a
+// published one: it waits until the manager may stop and stages that build's manager program, which the assistant's
+// run then cuts over to.
+//
+//persona:layer application
+package devupdate
 
 import (
 	"context"
@@ -20,8 +25,12 @@ import (
 
 const managerPackagePoll = 10 * time.Second
 
-// Only the independent assistant uses this loop. The Hub restarts its own child.
-func followDevelopment(ctx context.Context, dir, hostDataDir string, build update.Build, d *devices.Devices, idle Idle, logf func(string, ...any), active *db.DB) *managerupdate.DevelopmentImage {
+// Follow marks the running build ready when it is the manager's development target, and otherwise stages the target's
+// manager program once the manager may stop and returns the staged image; nil when ctx ends, at once where this
+// platform or channel does not update this way. Only the independent assistant uses this loop. The Hub restarts its
+// own child.
+func Follow(ctx context.Context, dir, hostDataDir string, build update.Build, d *devices.Devices,
+	idle func(context.Context) idleness.Report, logf func(string, ...any), active *db.DB) *managerupdate.DevelopmentImage {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" || build.Channel == update.Docker {
 		return nil
 	}
@@ -86,7 +95,9 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 // prepareDevelopmentManager stages the development build for t when the manager may stop. Each time the idle check
 // refuses, held gets the full report (nil: nobody listens), so the reason is kept and can be reported.
 func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.DevelopmentTarget, d *devices.Devices,
-	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error), held func(idleness.Report)) (*managerupdate.DevelopmentImage, error) {
+	idle func(context.Context) idleness.Report, local func(bool) bool,
+	check func(*managerupdate.DevelopmentImage) (bool, error), held func(idleness.Report),
+) (*managerupdate.DevelopmentImage, error) {
 	tried, err := managerupdate.DevelopmentTried(dir, t)
 	if err != nil || tried {
 		return nil, err

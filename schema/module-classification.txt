@@ -151,6 +151,7 @@ go server/internal/assistant/dbpools core
 go server/internal/assistant/dbpools/pooltest core
 go server/internal/assistant/decisionformat core
 go server/internal/assistant/devicelist core
+go server/internal/assistant/devupdate core
 go server/internal/assistant/dispatchcap core
 go server/internal/assistant/dispatchlimit core
 go server/internal/assistant/dispatchmatch core

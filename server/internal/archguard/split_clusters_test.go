@@ -226,6 +226,9 @@ var movedClusters = []struct {
 	// forwarder service.go calls) matches no prefix, and health_layer.go and health_deep.go (the Health module's
 	// adapter) stay in the root; the root's integration tests keep their files' names.
 	{"assistant", "assistant/healthtell", []string{"health_tell"}, nil},
+	// The development update (#7891): the loop with which a manager that runs on its own follows its node's
+	// development build and stages its manager program, a leaf package with no Host; main.go calls devupdate.Follow.
+	{"assistant", "assistant/devupdate", []string{"development_update"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

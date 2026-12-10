@@ -49,7 +49,7 @@ This was checked against `main` at `e2d04c1791`.
   check at line 946). No production path sets it false. While it waits, the manager reports `pending_restart: true`
   through `manager.status`.
 - **The development path waits with no limit too.** `prepareDevelopmentManager`
-  (`server/internal/assistant/development_update.go`) polls every 10 s until `canStop()` holds. It discards the busy
+  (`server/internal/assistant/devupdate/follow.go`) polls every 10 s until `canStop()` holds. It discards the busy
   reason (`ok, _ := idle(check)`).
 - **What counts as busy.** `managerIdle` (`server/internal/assistant/idle.go`) returns the *first* reason it finds:
   - requests being answered for the hub or for computers, and hub events not handled yet;
