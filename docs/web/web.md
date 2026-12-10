@@ -1801,11 +1801,19 @@ inspection pages in an existing browser. All transcript content is synthetic; th
 The web's side of iPhone's Forward (#3807; [the protocol](../protocol/protocol.md), "Forwarded messages"):
 **Forward** in a message's actions opens **Forward to** (`views/chat/ForwardDialog.tsx`, a dialog on a wide screen and a
 sheet from the bottom on a phone): the message, then **Persona** (the main chat, unless the message is from it) and
-**New agent…**, then **Recent** (`lib/forward-memory.ts`: at most 8 targets kept and 5 shown, ids only, in this browser
-for this hub, forgotten on sign-out) and each computer's live Agents, latest first, by the order of the computers
-(`lib/forward-targets.ts`, as iOS `ForwardTargets`: a chat that takes messages, its computer online, never this chat,
-Health's or an archived one). Search matches titles, Agents, projects and computers, and also finds ended Agents and
-Persona's other conversations. The lists are the sessions the page holds as the dialog opens; nothing is fetched. No
+**New agent…**, then the chats in the sidebar's order and under its headings (#28723, `lib/forward-targets.ts`; a chat
+that takes messages, its computer online, never this chat, Health's or an archived one). **Persona chats** as the
+sidebar's block lists them (`views/sidebar-persona-order.ts`, the one function the sidebar draws its block from:
+Pinned, the tag groups, Waiting for you, Recent), then **Agents** as the sidebar's Agents block draws them now, whatever
+the grouping, sort or filter (`lib/sidebar-order.ts`: the block's rows note themselves through the `reg` they already
+call, and each top-level group puts a hidden mark where it starts with its heading and every Agent in it,
+`views/SidebarOrderMark.tsx`). A folded group's chats are listed in its place. What the sidebar does not show follows:
+Agents it does not draw (another computer's tab, a filter, a group not read yet) after its own, by computer, in the
+sidebar's row order (`lib/agent-row-order.ts`), which is also the whole Agents list while the sidebar has drawn none
+since the page opened (a phone's drawer keeps the last order it drew); Persona's chats past Recent's count last, under
+**Other Persona chats**. Search only leaves out what does not match (titles, Agents, projects, computers) and also finds
+ended Agents. Forward to no longer lists the chats forwards went to lately first; sign-out still removes what an older
+page kept (`lib/forward-memory.ts`). The lists are the sessions the page holds as the dialog opens; nothing is fetched. No
 confirmation: picking a target reads the whole message when the page holds it cut (`GET …/items/{id}/full`) and the
 photos of your own message, then opens that chat with the forward over its composer (`addContext`, a `ContextRef` of
 kind `forward`, drawn by `views/chat/ForwardBar.tsx` with the line "From MacBook · to Codex on Mac Studio"), its photos

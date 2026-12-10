@@ -130,6 +130,9 @@ const subscribe = (fn: () => void) => {
   return () => listeners.delete(fn);
 };
 
+/** The tags waiting for the hub now, read once (Forward to's order); a view follows them with usePendingTags. */
+export const pendingTags = (): ReadonlyMap<string, string[]> => pending;
+
 /** The tags waiting for the hub, by conversation id. */
 export function usePendingTags(): ReadonlyMap<string, string[]> {
   return useSyncExternalStore(subscribe, () => pending, () => pending);

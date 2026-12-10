@@ -1,6 +1,7 @@
 // The Agents section's trees (by to-do, repository, space, machine, terminal) and the rows they hold. Imports only
 // SidebarParts and SidebarRows among the sidebar's files.
-import { memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SidebarOrderMark } from "./SidebarOrderMark";
 import { t } from "../i18n";
 import { isSpaceMuted } from "../lib/agent-filter";
 import { isQuiet, sessionHost, type AgentMutes, type Space } from "../lib/agent-groups";
@@ -74,12 +75,24 @@ const withinAgent = (a: TreeAgent, activeKey: string): string => (activeKey && (
 export function TodoTreeView({ tree, activeKey, sections, after, ...p }: { tree: TodoTree; sections?: boolean; after?: React.ReactNode } & TreeRowProps) {
   return (
     <>
+      {/* each top-level entry marks where it starts, for Forward to's order (views/SidebarOrderMark.tsx) */}
       {tree.projects.map((pr) => (
-        <TreeProjectSection key={pr.key} k={pr.key} name={pr.name} state={pr.state} folded={pr.folded} sessions={pr.sessions} todos={pr.todos} direction={pr.direction} activeKey={within(pr.sessions, activeKey)} {...p} />
+        <Fragment key={pr.key}>
+          <SidebarOrderMark title={pr.name} sessions={pr.sessions} />
+          <TreeProjectSection k={pr.key} name={pr.name} state={pr.state} folded={pr.folded} sessions={pr.sessions} todos={pr.todos} direction={pr.direction} activeKey={within(pr.sessions, activeKey)} {...p} />
+        </Fragment>
       ))}
-      {tree.todos.map((td) => <TreeTodoRows key={td.key} td={td} top {...p} activeKey={within(td.sessions, activeKey)} />)}
+      {tree.todos.map((td) => (
+        <Fragment key={td.key}>
+          <SidebarOrderMark title={td.name} sessions={td.sessions} />
+          <TreeTodoRows td={td} top {...p} activeKey={within(td.sessions, activeKey)} />
+        </Fragment>
+      ))}
       {tree.loose.map((g) => (
-        <LooseBranch key={g.key} g={g} section={sections} {...p} activeKey={within(g.sessions, activeKey)} />
+        <Fragment key={g.key}>
+          <SidebarOrderMark title={g.name} sessions={g.sessions} />
+          <LooseBranch g={g} section={sections} {...p} activeKey={within(g.sessions, activeKey)} />
+        </Fragment>
       ))}
       {after}
     </>

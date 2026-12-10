@@ -31,6 +31,7 @@ import { HeadingMenuButton } from "../SidebarTree";
 import { GroupCount, NeedsCount, Section, ShowMoreRow, SidebarGroup } from "../SidebarSection";
 import ClearSeenButton from "./ClearSeenButton";
 import { ListLoading } from "../../ui/ListError";
+import { SidebarOrderMark } from "../SidebarOrderMark";
 
 /** Held-seen rows kept in their state sections during a visit (#12585): merged into open sections and offered to Clear seen. */
 export interface HeldSeenGroups<T> {
@@ -319,6 +320,8 @@ function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, sou
   const title = <>{name}{group.qualifier ? <span className="font-normal"> · {group.qualifier}</span> : computer && <span className="font-normal"> · {computer}</span>}</>;
   return (
     <div data-session-group={group.key} data-group-open={!folded}>
+      {/* where it starts, for Forward to's order (in the sidebar only); a folded group's rows are not read yet */}
+      <SidebarOrderMark title={[name, group.qualifier || computer].filter(Boolean).join(" · ")} />
       <Section first={first} folded={folded} onToggle={toggle}
         onMenu={showMenu ? (at) => openMenu(at) : undefined}
         title={lead || tip ? <span className="flex min-w-0 items-center gap-1.5">{lead}<span className="min-w-0 truncate" title={tip}>{title}</span></span> : title}

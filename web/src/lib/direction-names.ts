@@ -219,6 +219,9 @@ export function useDirectionName(id: string): string | undefined {
   return useSyncExternalStore(subscribe, name, name);
 }
 
+/** The direction names read so far, once (Forward to's rows, as the sidebar names them); a view follows them with a hook. */
+export const directionNamesNow = (): ReadonlyMap<string, string> => names;
+
 /** The currently cached direction names without triggering a fetch. */
 export function useCachedDirectionNames(): ReadonlyMap<string, string> {
   return useSyncExternalStore(subscribe, snapshot, snapshot);

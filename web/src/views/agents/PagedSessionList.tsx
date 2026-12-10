@@ -44,6 +44,8 @@ export interface PagedSessionListProps<T> {
   /** `within` and `group`: the group the row is listed under (Browse by a computer, project or space), so it need not
    *  repeat what the heading says and can say what the heading leaves open (which of a project's computers). */
   renderRow: (row: T, within?: GroupDimension, group?: SessionGroup) => ReactNode;
+  /** The sidebar's mark of the one flat list, given its rows as drawn (Forward to's order, views/SidebarOrderMark.tsx). */
+  orderMark?: (rows: readonly T[]) => ReactNode;
   personal?: boolean;
   label?: (dimension: string, value: string) => string;
   /** The personal list's Browse by account: the mark drawn before an account's name (its provider's), in its group's
@@ -142,7 +144,7 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, grouping, holdCounts, noteRows }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, grouping, holdCounts, noteRows, orderMark }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
@@ -662,7 +664,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
         {grouped.error && <ListError text={t("sidebar.agents_read_failed")} original={grouped.error} onRetry={grouped.retry} />}
         {displayGroups && !displayGroups.length && !grouped.error && <p className="px-2 py-2 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
       </>}
-      {!sections && <><div ref={container} data-virtual-sessions className="relative" style={{ height: totalSize }}>
+      {!sections && <>{orderMark?.(presentedRows)}<div ref={container} data-virtual-sessions className="relative" style={{ height: totalSize }}>
         {virtual.getVirtualItems().map((item) => {
           const row = rowAt(item.index);
           return (

@@ -181,6 +181,9 @@ const agentSort = (): AgentSort => {
   return savedLocal;
 };
 
+/** The Agents list's order now, read once (Forward to's, lib/forward-targets.ts); a view follows it with useAgentSort. */
+export const currentAgentSort = (): AgentSort => agentSort();
+
 /** The Agents list's order, the same on every device on a hub that keeps it. */
 export function useAgentSort(): AgentSort {
   return useSyncExternalStore(subscribe, agentSort, agentSort);
