@@ -2,7 +2,6 @@ package inboxcontext
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -31,13 +31,13 @@ const (
 )
 
 var (
-	internalIDRe = regexp.MustCompile(`\b(?:todo_[a-zA-Z0-9_-]+|session_id=[a-zA-Z0-9_-]+|ix_[a-zA-Z0-9_-]+)\b`)
+	internalIDRe = lazyre.New(`\b(?:todo_[a-zA-Z0-9_-]+|session_id=[a-zA-Z0-9_-]+|ix_[a-zA-Z0-9_-]+)\b`)
 	// i18n-ignore: filters archived Chinese AI self-introduction lines in KB messages
-	aiSelfIntroRe = regexp.MustCompile(`我是.{0,12}(?:AI\s*助手|人工智能|Agent)|借用.{0,12}飞书账号|等我本人看到再说|得我本人来|I am an AI assistant|as an AI assistant`)
+	aiSelfIntroRe = lazyre.New(`我是.{0,12}(?:AI\s*助手|人工智能|Agent)|借用.{0,12}飞书账号|等我本人看到再说|得我本人来|I am an AI assistant|as an AI assistant`)
 	// i18n-ignore: parses KB archived message lines with ASCII or full-width colon
-	kbMsgLineRe = regexp.MustCompile(`^- (\d{2}:\d{2}) ([^:：]+)[:：]\s*(.*)$`)
+	kbMsgLineRe = lazyre.New(`^- (\d{2}:\d{2}) ([^:：]+)[:：]\s*(.*)$`)
 	// i18n-ignore: detects media-only placeholders in archived chat lines
-	mediaPlaceholderRe = regexp.MustCompile(`^(?:\[(?:图片|表情|语音|视频|文件|卡片|image|sticker|audio|video|file|card|attachment)\]\s*)+$`)
+	mediaPlaceholderRe = lazyre.New(`^(?:\[(?:图片|表情|语音|视频|文件|卡片|image|sticker|audio|video|file|card|attachment)\]\s*)+$`)
 )
 
 // ItemSnapshot holds the immutable InboxItem slice needed to assemble local rich context
