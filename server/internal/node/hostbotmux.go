@@ -204,21 +204,23 @@ func newBotmuxHost(bin string, logf func(format string, args ...any)) *botmuxHos
 	}
 }
 
-// botmuxStamp names the botmux CLI file's version: its resolved path, size and mtime ("" when it cannot be read). An
-// upgrade replaces the file or points the link elsewhere.
+// botmuxStamp names the botmux CLI file's version: its path, size and mtime
+// ("" when it cannot be read). An upgrade replaces the file or points the link
+// elsewhere; Stat follows a symlink to the current target, so a retarget shows
+// up in the target's size/mtime. The stamp is only an in-process cache key
+// (capability probes and the too-old reuse), so the configured spelling is a
+// stable identity and needs no per-call EvalSymlinks: that walk issues a
+// userland Lstat per path component and was the largest recurring metadata
+// cost when the stamp was recomputed on every turn/probe (#27051).
 func botmuxStamp(bin string) string {
 	if bin == "" {
 		return ""
 	}
-	p, err := filepath.EvalSymlinks(bin)
+	st, err := os.Stat(bin)
 	if err != nil {
 		return ""
 	}
-	st, err := os.Stat(p)
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprintf("%s\x00%d\x00%d", p, st.Size(), st.ModTime().UnixNano())
+	return fmt.Sprintf("%s\x00%d\x00%d", filepath.Clean(bin), st.Size(), st.ModTime().UnixNano())
 }
 
 func (h *botmuxHost) Kind() string      { return host.Botmux }
