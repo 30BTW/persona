@@ -26,6 +26,9 @@ struct PersonaApp: App {
                 .overlay { HomeGalleryOverlay() } // `-showHomeWidgets YES`: every widget, every size (docs/apple/home-widgets.md)
                 .overlay { ButtonContrastOverlay() } // `-showButtonContrast YES`: secondary buttons on every surface (#6157)
                 #endif
+                #if os(iOS)
+                .modifier(WorkspacePresenter())
+                #endif
                 .environment(model)
                 // A link to one of Persona's pages opens in the app on every screen that has no link handling of its own
                 // (#9926, docs/protocol/deep-links.md); any other link opens as it did.
@@ -677,6 +680,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let endMeeting = MeetingGuardPush.endRequest(category: response.notification.request.content.categoryIdentifier,
                                                      action: action, info: info)
         let endMeetingRouting = endMeeting == nil ? [:] : MeetingGuardPush.routing(info) // its hub, as Sendable strings
+        let workspaceRoute = action == UNNotificationDefaultActionIdentifier && ref == nil && !extensionNotice
+            ? WorkspaceRoute.notification(info) : nil
         #endif
         let pushedLink = PushLink.url(info) // the page the push opens (#19126)
         let noteID = response.notification.request.identifier
@@ -766,6 +771,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     let model = AppModel.shared
                     model.openExternal(machineID: ref.machine, sessionID: ref.session, group: ref.sourceGroup(model), latestAnswer: ixID == nil)
                 }
+                #if os(iOS)
+                if let workspaceRoute {
+                    WorkspaceStore.shared.openNotification(workspaceRoute, origin: waterOrigin, model: AppModel.shared)
+                }
+                #endif
                 done()
             }
         }

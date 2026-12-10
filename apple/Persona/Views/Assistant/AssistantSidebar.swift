@@ -1506,6 +1506,14 @@ extension AssistantSidebar {
                 if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth) }
                 action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
                 terminalRow
+                #if os(iOS)
+                WorkspaceAvailability(link: model.hub) { group in
+                    action(String(localized: "Workspace"), Theme.Icon.workspaceHost, id: "sidebar-workspace") {
+                        drawer?.close()
+                        WorkspaceStore.shared.open(group)
+                    }
+                }
+                #endif
                 extensionRows
             }
             #endif
