@@ -150,12 +150,6 @@ func TestUsageLimitRuleUnknownFamilyOutlivesOtherReset(t *testing.T) {
 
 // Fourth review's counterexamples and the persisted format.
 
-func reloadHealthService(t *testing.T, s *Service, f *fakeHub) *Service {
-	t.Helper()
-	store := s.store()
-	return withSettings(t, f, New(Options{Hub: f, Store: func() Store { return store }, Logf: testLogf(t)}))
-}
-
 // #9646: an Agent's turn whose limit has no known reset.
 
 // familyLimitTurn is an Agent's turn with launcher work that ended on text's usage limit, its transcript last written at.

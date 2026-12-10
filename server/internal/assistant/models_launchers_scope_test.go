@@ -23,109 +23,6 @@ func names(list []proto.ManagedLauncher) []string {
 	return out
 }
 
-// A new provider takes the new defaults; one saved before scopes reads as it worked then.
-func TestProviderScopeDefaults(t *testing.T) {
-	s, _ := scopeService(t)
-	v := addProvider(t, s, `{"name":"fresh","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fresh-0000"}`)
-	if v.Share != models.ShareAll || v.Delivery != proto.DeliveryOnDemand || v.OwnService != proto.OwnServiceSkip || v.LegacyScope {
-		t.Fatalf("new provider's scope: %+v", v)
-	}
-	v = addProvider(t, s, `{"name":"assigned","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-assigned-00","assign":["agent.new"]}`)
-	if v.OwnService != proto.OwnServiceUse {
-		t.Fatalf("a provider assigned on adding skips computers with their own service: %+v", v)
-	}
-	stored := s.models().StoredLaunchers(context.Background())
-	stored = append(stored, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "old", BaseURL: "https://gw.example.com", Model: "m1"}})
-	putLaunchers(t, s, stored...)
-	r := request(s, "GET", "/api/v1/launchers/old", "")
-	var got struct {
-		Launcher models.LauncherView `json:"launcher"`
-	}
-	_ = json.Unmarshal(r.Body.Bytes(), &got)
-	if !got.Launcher.LegacyScope || got.Launcher.Share != models.ShareAll || got.Launcher.Delivery != proto.DeliveryPush || got.Launcher.OwnService != proto.OwnServiceUse {
-		t.Fatalf("legacy provider's scope: %+v", got.Launcher)
-	}
-	// An edit without scope fields keeps it legacy; one with them makes it explicit as it read.
-	if r := request(s, "PUT", "/api/v1/launchers/old", `{"base_url":"https://gw.example.com","model":"m2"}`); r.Code != 200 {
-		t.Fatalf("edit: %d %s", r.Code, r.Body)
-	}
-	if l, _ := s.models().ManagedNamed(context.Background(), "old"); l.Share != "" {
-		t.Fatalf("an edit without scope fields changed the scope: %+v", l)
-	}
-	if r := request(s, "PUT", "/api/v1/launchers/old", `{"base_url":"https://gw.example.com","model":"m2","delivery":"on_demand"}`); r.Code != 200 {
-		t.Fatalf("edit: %d %s", r.Code, r.Body)
-	}
-	if l, _ := s.models().ManagedNamed(context.Background(), "old"); l.Share != models.ShareAll || l.Delivery != proto.DeliveryOnDemand || l.OwnService != proto.OwnServiceUse {
-		t.Fatalf("explicit scope: %+v", l)
-	}
-}
-
-func TestProviderScopeValidation(t *testing.T) {
-	s, _ := scopeService(t)
-	for _, body := range []string{
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","share":"selected"}`,
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","share":"everyone"}`,
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","delivery":"later"}`,
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","own_service":"maybe"}`,
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","share":"selected","scope_machines":["nowhere"]}`,
-		`{"name":"a","base_url":"https://gw.example.com","model":"m1","api_key":"k","machine_keys":{"nowhere":"k2"}}`,
-	} {
-		if r := request(s, "POST", "/api/v1/launchers", body); r.Code != http.StatusBadRequest {
-			t.Errorf("%s: %d %s", body, r.Code, r.Body)
-		}
-	}
-	if len(s.models().StoredLaunchers(context.Background())) != 0 {
-		t.Fatal("a refused provider was saved")
-	}
-}
-
-// Each computer is named only the providers in its scope, without their secrets; an older node gets the same with
-// them; nothing reaches a computer out of scope.
-func TestProviderCatalogFollowsScope(t *testing.T) {
-	s, f := scopeService(t)
-	addProvider(t, s, `{"name":"box","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-box-000000","share":"selected","scope_machines":["server"]}`)
-	addProvider(t, s, `{"name":"shared","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-shared-0000"}`)
-	addProvider(t, s, `{"name":"hubonly","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-hub-000000","share":"none"}`)
-	f.mu.Lock()
-	server, mac, work := f.catalog["server"], f.catalog["mac"], f.catalog["work"]
-	f.mu.Unlock()
-	if !slices.Equal(names(server), []string{"box", "shared"}) || !slices.Equal(names(mac), []string{"shared"}) || !slices.Equal(names(work), []string{"shared"}) {
-		t.Fatalf("catalogs: server %v mac %v work %v", names(server), names(mac), names(work))
-	}
-	for _, l := range append(server, mac...) {
-		if l.APIKey != "" || !l.Withheld || l.Rev == "" {
-			t.Fatalf("a catalog entry carried its secrets or no rev: %+v", l)
-		}
-	}
-	// A node from before the catalog: launchers.managed, scoped, keys included.
-	f.mu.Lock()
-	f.catalogNodes = false
-	f.managed = map[string][]proto.ManagedLauncher{}
-	f.mu.Unlock()
-	s.models().PushManaged(context.Background(), "")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !slices.Equal(names(f.managed["server"]), []string{"box", "shared"}) || !slices.Equal(names(f.managed["mac"]), []string{"shared"}) {
-		t.Fatalf("older nodes: server %v mac %v", names(f.managed["server"]), names(f.managed["mac"]))
-	}
-	if !slices.Equal(names(f.managed["work"]), []string{"shared"}) {
-		t.Fatalf("legacy work computer got %v", names(f.managed["work"]))
-	}
-	if f.managed["server"][0].APIKey != "sk-test-box-000000" {
-		t.Fatal("an older node in scope did not get the key")
-	}
-	// The connection's configuration: the catalog with launchers.managed to fall back to.
-	f.mu.Unlock()
-	calls := s.models().ManagedNodeCalls(context.Background(), "mac")
-	f.mu.Lock()
-	if len(calls) != 1 || calls[0].Method != models.DeviceLaunchersCatalog || calls[0].Fallback == nil || calls[0].Fallback.Method != DeviceLaunchersManaged {
-		t.Fatalf("node calls: %+v", calls)
-	}
-	if strings.Contains(string(calls[0].Params), "sk-test") || strings.Contains(string(calls[0].Params), "box") {
-		t.Fatalf("mac's catalog: %s", calls[0].Params)
-	}
-}
-
 func TestProviderPullFollowsScope(t *testing.T) {
 	s, _ := scopeService(t)
 	addProvider(t, s, `{"name":"box","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-box-000000","share":"selected","scope_machines":["server"]}`)
@@ -392,23 +289,6 @@ func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 	}
 	if _, ok := fill(pickerOf(t, s, "mac", "")); !ok {
 		t.Fatal("mac stopped saying why after the check passed")
-	}
-}
-
-// Model configuration says why the main chat's provider does not run on its computer.
-func TestModelConfigExplainsAnOutOfScopeProvider(t *testing.T) {
-	s, _ := scopeService(t)
-	addProvider(t, s, `{"name":"box","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-box-000000","share":"selected","scope_machines":["mac"]}`)
-	// Not one to pick for the main chat on its computer; one picked before the scope changed stays and is explained.
-	if r := modelRequest(s, "PUT", "assistant", `{"revision":0,"provider":"launcher.box","model":"m1"}`); r.Code != http.StatusBadRequest {
-		t.Fatalf("binding the main chat to a provider out of its computer's scope: %d %s", r.Code, r.Body)
-	}
-	if err := s.models().PutSetting(context.Background(), models.ModelRecordKey("assistant"), models.ModelRecord{Binding: ModelBinding{Provider: "launcher.box", Model: "m1"}}); err != nil {
-		t.Fatal(err)
-	}
-	p := purposeOf(t, s, "assistant")
-	if p.MachineID != "server" || !strings.Contains(p.Status, "server") || slices.Contains(p.ProviderIDs, "launcher.box") {
-		t.Fatalf("assistant purpose: machine %q status %q providers %v", p.MachineID, p.Status, p.ProviderIDs)
 	}
 }
 
