@@ -45,8 +45,7 @@ func idleOf(f *todoview.Facts, view assistantwire.TodoSummary) *assistantwire.Co
 	switch {
 	case view.Phase == assistantwire.TodoPhaseSomeday:
 		return nil
-	case f.StartError != "":
-		// past its 48 hours a failed start files in To do with the Inactive mark (todos-redesign 6.3, row 1)
+	case startFailed(f):
 		failed := f.UpdatedAt
 		if f.DoneAt != nil {
 			failed = *f.DoneAt
@@ -72,6 +71,13 @@ func idleOf(f *todoview.Facts, view assistantwire.TodoSummary) *assistantwire.Co
 	return idle(assistantwire.CoreTaskIdleReasonNotStarted, time.Time{})
 }
 
+func startFailed(f *todoview.Facts) bool {
+	if f.Canonical != nil {
+		return f.Canonical.ExecutionState == "start_failed"
+	}
+	return f.StartError != ""
+}
+
 func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwire.CoreTaskPhase {
 	if (facts.DoneAt != nil && facts.StartError == "") || view.Phase == assistantwire.TodoPhaseDone {
 		if facts.CancelledAt != nil || view.Reason == assistantwire.TodoReasonCanceled {
@@ -79,7 +85,12 @@ func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwir
 		}
 		return assistantwire.CoreTaskPhaseDone
 	}
-	if facts.Supervision != nil {
+	failed := startFailed(facts)
+	if failed && view.Phase == assistantwire.TodoPhaseWorking {
+		// The To-dos view can file a failed start under its supervisor's work.
+		return assistantwire.CoreTaskPhaseIdle
+	}
+	if !failed && facts.Supervision != nil {
 		switch facts.Supervision.State {
 		case "pending_review":
 			return assistantwire.CoreTaskPhaseWorking

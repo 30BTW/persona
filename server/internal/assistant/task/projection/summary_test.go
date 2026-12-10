@@ -146,6 +146,62 @@ func TestIdleSaysWhy(t *testing.T) {
 	}
 }
 
+func TestSummaryShowsFailedSupervisedStartAsIdle(t *testing.T) {
+	failedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		state *assistantwire.TodoDisplayState
+	}{
+		{name: "legacy"},
+		{name: "canonical", state: &assistantwire.TodoDisplayState{
+			Lifecycle: "open", ExecutionState: "start_failed", Section: "needs_you",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := todoview.Facts{
+				CreatedAt: failedAt.Add(-time.Hour), UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "Agent did not start",
+				Canonical: tc.state, Supervision: &todoview.Supervision{Supervisor: "owner"},
+			}
+			want := &assistantwire.CoreTaskIdle{Reason: assistantwire.CoreTaskIdleReasonStartFailed, Since: failedAt}
+			check := func(now time.Time) {
+				t.Helper()
+				summary := Summary("assistant", &facts, todoview.View(facts, now), nil, false)
+				if summary.Phase != assistantwire.CoreTaskPhaseIdle || !reflect.DeepEqual(summary.Idle, want) {
+					t.Errorf("phase = %q, idle = %+v, want idle %+v", summary.Phase, summary.Idle, want)
+				}
+			}
+			check(failedAt.Add(time.Minute))
+			facts.Supervision.State = "pending_review"
+			check(failedAt.Add(49 * time.Hour))
+		})
+	}
+}
+
+func TestSummaryUsesCurrentExecutionAfterAFailedStart(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	failedAt := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name      string
+		execution assistantwire.TodoExecutionCode
+		section   assistantwire.TodoDisplaySection
+		phase     assistantwire.CoreTaskPhase
+		idle      *assistantwire.CoreTaskIdle
+	}{
+		{"queued retry", "queued", "todo", assistantwire.CoreTaskPhaseIdle,
+			&assistantwire.CoreTaskIdle{Reason: assistantwire.CoreTaskIdleReasonQueued, Since: now}},
+		{"running retry", "running", "working", assistantwire.CoreTaskPhaseWorking, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := todoview.Facts{StartError: "Previous Agent did not start", DoneAt: &failedAt, UpdatedAt: now,
+				Canonical: &assistantwire.TodoDisplayState{Lifecycle: "open", ExecutionState: tc.execution, Section: tc.section}}
+			summary := Summary("assistant", &facts, todoview.View(facts, now), nil, false)
+			if summary.Phase != tc.phase || !reflect.DeepEqual(summary.Idle, tc.idle) {
+				t.Fatalf("phase = %q, idle = %+v, want %q %+v", summary.Phase, summary.Idle, tc.phase, tc.idle)
+			}
+		})
+	}
+}
+
 // A to-do the assistant saved with an outside wait ("waiting for the deploy") reads on the Tasks page as Waiting with
 // what it waits for, the way the page words it ("Waiting · the deploy"), not as Open.
 func TestSummaryShowsTheRecordedExternalWait(t *testing.T) {
