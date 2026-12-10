@@ -309,9 +309,11 @@ func TestControlTerminatesChildOnOversizedLine(t *testing.T) {
 		}
 		<-ctrl.Done()
 	})
+	// 15 s: the reader takes in 64 MB before it can call the line too long. 0.1 s alone and up to 0.73 s with 16 copies
+	// on one core each here; an overloaded hosted runner took past 3 s (#28260). A reader stuck in cmd.Wait() never ends.
 	select {
 	case <-ctrl.Done():
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("StartControl reader deadlocked in cmd.Wait() after oversized line")
 	}
 	if err := ctrl.Err(); err == nil || !strings.Contains(err.Error(), "response line over") {

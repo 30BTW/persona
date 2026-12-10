@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -681,6 +682,9 @@ func TestFleetAutonomyDefaultOffZeroRegression(t *testing.T) {
 }
 
 func TestFleetAutonomyModuleSettingBugFixAndRestore(t *testing.T) {
+	if !slices.ContainsFunc(kernel.Builtin(), func(m modapi.Module) bool { return m.Info().ID == "task-workspace" }) {
+		t.Skip("Task Workspace, whose setting this is, is outside this build")
+	}
 	s, hub, store, _, _, _ := newFleetHarness(t, true)
 	const initialBriefing = `{"stalled_minutes":25,"silent_minutes":120,"orphan_minutes":10,"card_minutes":3,"max_rows":14}`
 	if err := store.PutSetting(t.Context(), "assistant", map[string]any{
