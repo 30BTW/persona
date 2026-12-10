@@ -377,6 +377,16 @@ struct AssistantModelChoiceTests {
         #expect(!AssistantModelChoice.switchNeeded(session: agyNameless, target: agyTarget))
         #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: claudeTarget))
 
+        // Cross-account AGY wrappers require an explicit switch in both directions.
+        let agyWrapper = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-agy-w","launcher":"agy-acct-a","agent":"agy","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
+        let wrapperA = Launcher(name: "agy-acct-a", model: nil, agent: "agy", assistant: true, source: "path")
+        let wrapperB = Launcher(name: "agy-acct-b", model: nil, agent: "agy", assistant: true, source: "path")
+        #expect(!AssistantModelChoice.switchNeeded(session: agyWrapper, target: wrapperA))
+        #expect(AssistantModelChoice.switchNeeded(session: agyWrapper, target: wrapperB))
+        #expect(AssistantModelChoice.switchNeeded(session: agyWrapper, target: agyTarget))
+        #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: wrapperA))
+
         // Main Chat default is Claude, but the running conversation is on AGY: effective stays on AGY (.own).
         let catalog = response(
             launchers: [claudeTarget, agyTarget],

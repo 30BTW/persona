@@ -242,7 +242,13 @@ nonisolated enum AssistantModelChoice {
         let runtimeTarget = !["persona", LegacyNames.product].contains(target.source ?? "")
             && !["", "zshrc", "path", "builtin"].contains(target.source ?? "")
         if session.sourceKind == "runtime" {
-            return !runtimeTarget || session.sourceInstanceID != target.source
+            if !runtimeTarget || session.sourceInstanceID != target.source { return true }
+            if session.sourceInstanceID == "agy",
+               let launcher = session.launcher?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !launcher.isEmpty {
+                return launcher != target.name
+            }
+            return false
         }
         return runtimeTarget
     }

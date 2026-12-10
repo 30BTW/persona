@@ -99,7 +99,11 @@ object PersonaModelPanel {
         if (canonicalEngine(AgentModelPanel.engine(session)) != canonicalEngine(engine)) return true
         if (session.launcher?.startsWith("persona_ext_") == true || target.name.startsWith("persona_ext_")) return true
         val runtimeTarget = !isNativeSource(target.source)
-        if (session.sourceKind == "runtime") return !runtimeTarget || session.sourceInstanceId != target.source
+        if (session.sourceKind == "runtime") {
+            if (!runtimeTarget || session.sourceInstanceId != target.source) return true
+            val launcher = session.launcher?.trim().orEmpty()
+            return session.sourceInstanceId == "agy" && launcher.isNotEmpty() && launcher != target.name
+        }
         return runtimeTarget
     }
 

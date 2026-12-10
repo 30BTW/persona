@@ -82,6 +82,13 @@ it("normalizes runtime aliases and detects cross-engine spec picks even when lau
   expect(assistantSwitchNeeded(agyNameless, { name: "agy", source: "agy", agent: "antigravity" }, "antigravity")).toBe(false);
   expect(assistantSwitchNeeded(agy, { name: "claude", source: "builtin", agent: "claude" }, "claude")).toBe(true);
 
+  // Cross-account AGY wrappers / managed launchers require staging symmetrically in both directions.
+  const agyWrapper = { ...agy, launcher: "agy-acct-a" } as Session;
+  expect(assistantSwitchNeeded(agyWrapper, { name: "agy-acct-a", source: "path", agent: "agy" }, "agy")).toBe(false);
+  expect(assistantSwitchNeeded(agyWrapper, { name: "agy-acct-b", source: "path", agent: "agy" }, "agy")).toBe(true);
+  expect(assistantSwitchNeeded(agyWrapper, { name: "agy", source: "agy", agent: "agy" }, "agy")).toBe(true);
+  expect(assistantSwitchNeeded(agy, { name: "agy-acct-a", source: "path", agent: "agy" }, "agy")).toBe(true);
+
   // Model-First recommended row (`pickOfSpec` leaves launcher "") and synthetic passthrough spec both require POST /switch on agy.
   expect(assistantSpecSwitchNeeded(agy, { launcher: "", runtime: "claude", channel: "native:claude" }, { name: "claude", source: "builtin", agent: "claude" }, "claude")).toBe(true);
   expect(assistantSpecSwitchNeeded(agy, { launcher: "", runtime: "claude", channel: "gw" }, undefined, "claude")).toBe(true);
