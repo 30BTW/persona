@@ -116,7 +116,7 @@ func TestExtensionStatusHTTP(t *testing.T) {
 		t.Fatal("request projection changed the canonical registry state")
 	}
 	code, out := extensionLanguageRequest(t, server, h.cfg.Token, "", "GET", "/api/v1/extensions/missing-extension/-/auth", "")
-	if code != 404 || out["error"] != "no such plugin" || errNoExtension.Error() != "no such plugin" {
+	if code != 404 || out["error"] != "no such extension" || errNoExtension.Error() != "no such extension" {
 		t.Fatalf("no-locale legacy error: HTTP %d %v", code, out)
 	}
 }

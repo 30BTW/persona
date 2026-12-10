@@ -5,7 +5,7 @@
   "reader_not_official": "Only the official Messages extension can read Messages on a Mac",
   "checking": "Asking {name}…",
   "offline": "{name} is offline",
-  "node_too_old": "personad on {name} is too old to read Messages. Update it",
+  "node_too_old": "Persona on {name} is too old to read Messages. Update it",
   "no_permission": "macOS doesn’t let Persona read Messages on {name}: give it Full Disk Access",
   "no_chat": "No such conversation",
   "not_a_mac": "{name} isn’t a Mac, or has no Messages data",

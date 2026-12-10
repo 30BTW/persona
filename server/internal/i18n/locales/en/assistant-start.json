@@ -3,7 +3,7 @@
   "main_changed": "The main chat has already changed. Refresh and try again.",
   "main_busy": "The main chat is answering or compacting. Start a new one once it stops.",
   "compacting": "The conversation is still compacting.",
-  "guest_node_too_old": "The personad on this computer is too old for guest conversations; update it and try again.",
+  "guest_node_too_old": "Persona on this computer is too old for guest conversations; update it and try again.",
   "launcher_not_main_chat": "{launcher} can start Agents on {machine} but can’t run assistant chats, so this message wasn’t sent. Pick another launcher in the menu and send again.",
   "launcher_not_main_chat_instead": "{launcher} can start Agents on {machine} but can’t run assistant chats, so this message wasn’t sent. Choose {instead} in the menu and send again.",
   "launcher_other_kind": "{launcher} runs {launcher_agent}, but this conversation runs on {conversation_agent} and can't change it, so this message wasn't sent. Pick a {conversation_agent} launcher, or start a new conversation on {launcher}.",

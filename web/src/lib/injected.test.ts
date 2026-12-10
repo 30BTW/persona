@@ -5,7 +5,14 @@ import { injectedOf, parseInjected, taskOfInjected } from "./injected";
 import type { Todo } from "./todos";
 import type { Injected, Item } from "./types";
 
-const cases = fixture.cases;
+// split/ holds cases reworded after their shared copy froze: each replaces its namesake in cases.json
+// (spec/fixtures/injected/README.md).
+const splits = Object.values(import.meta.glob("../../../spec/fixtures/injected/split/*.json", { eager: true, import: "default" })) as {
+  replaces: string[];
+  cases: typeof fixture.cases;
+}[];
+const replaced = new Set(splits.flatMap((s) => s.replaces));
+const cases = [...fixture.cases.filter((c) => !replaced.has(c.name)), ...splits.flatMap((s) => s.cases)];
 
 // Fields the hub leaves out are absent; compare with those dropped.
 const clean = (v: Injected | null) => (v ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined && x !== "")) : null);

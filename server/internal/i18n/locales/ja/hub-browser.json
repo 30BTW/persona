@@ -1,11 +1,11 @@
 {
   "manifest_description": "アシスタントがあなたの Mac 上の ego lite を使ってウェブページを開き、クリック、フォーム入力、スクリーンショットを行います。ego でログイン済みのサイトを使います。その Mac に ego lite をインストールし、初回セットアップを完了してください。",
   "manifest_name": "ブラウザー（ego lite）",
-  "note_outdated": "このコンピューターのpersonadは古いため、まだego liteを使えません。再デプロイしてください",
+  "note_outdated": "このコンピューターの Persona は古いため、まだego liteを使えません。再デプロイしてください",
   "err_off": "ブラウザの拡張機能がオフか、このマシンはMacではありません",
   "err_not_enabled": "このコンピューターではブラウザの拡張機能がオンになっていません",
   "err_offline": "マシンがオフライン",
-  "err_outdated_install": "このコンピューターのpersonadは古いため、まだego liteをインストールできません。再デプロイしてください",
+  "err_outdated_install": "このコンピューターの Persona は古いため、まだego liteをインストールできません。再デプロイしてください",
   "confirm_script": "「{machine}」のブラウザでスクリプトを実行：{line}",
   "confirm_download": "「{source}」のブラウザダウンロードから「{filename}」を取得して「{destination}」で使う",
   "fill_agent": "ブラウザ",

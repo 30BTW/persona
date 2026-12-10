@@ -231,7 +231,9 @@ nonisolated struct Injected: Codable, Hashable, Sendable {
         }
         if head.hasPrefix(lostTasksHead) {
             let n = rest.split(separator: "\n", omittingEmptySubsequences: false).filter { $0.hasPrefix("- ") }.count
-            return Injected(kind: "system", state: "lost_tasks", line: n > 0 ? String(localized: "The node restarted; \(n) background tasks stopped") : String(localized: "The node restarted; background tasks stopped"))
+            return Injected(kind: "system", state: "lost_tasks",
+                            line: n > 0 ? String(localized: "Persona restarted on the assistant's computer; \(n) background tasks stopped")
+                                : String(localized: "Persona restarted on the assistant's computer; background tasks stopped"))
         }
         return nil
     }

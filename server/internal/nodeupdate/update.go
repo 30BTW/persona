@@ -130,7 +130,7 @@ const psNoStart = "ps 读不出进程的启动时间，无法核对回滚进程�
 // windowsUnsupervised is the reason a Windows node gives when nothing declared it restarts the node: a persona-link
 // whose supervisor predates hub updates there, or a node run by hand. The hub translates it by this original text
 // (devices-deploy.node_windows_unsupervised).
-const windowsUnsupervised = "这台电脑的 Persona Link 后台服务不会替 node 接收更新：在这台电脑上重跑一次 persona-link install"
+const windowsUnsupervised = "这台电脑的 Persona Link 后台服务不会替 Persona 接收更新：在这台电脑上重跑一次 persona-link install"
 
 // Manager must be shared by all of a resident's connection-scoped Nodes.
 type Manager struct {
@@ -238,7 +238,7 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 	// in place (exec) on Linux and macOS, through the supervisor's restart on Windows (Restart).
 	declared := opts.Supervised && (runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows")
 	if !systemd && !launchd && !declared {
-		m.reason = "常驻 node 未由 launchd/systemd 管理，无法保证失败后恢复"
+		m.reason = "Persona 后台服务未由 launchd/systemd 管理，无法保证失败后恢复"
 		if runtime.GOOS == "windows" {
 			m.reason = windowsUnsupervised
 		}
@@ -264,17 +264,17 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 		}
 	}
 	if exeErr != nil {
-		m.reason = "无法定位常驻 node 的实际执行文件"
+		m.reason = "无法定位 Persona 后台服务的实际执行文件"
 		return m
 	}
 	var err error
 	m.identity, err = executableInfo(exe)
 	if err != nil {
-		m.reason = "常驻 node 的执行文件不可用"
+		m.reason = "Persona 后台服务的执行文件不可用"
 		return m
 	}
 	if restart == nil {
-		m.reason = "常驻 node 未提供进程重启入口"
+		m.reason = "Persona 后台服务未提供进程重启入口"
 		return m
 	}
 	if launchd && inAppBundle(exe) {
@@ -287,7 +287,7 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 	}
 	f, err := os.CreateTemp(filepath.Dir(exe), ".node-update-probe-*")
 	if err != nil {
-		m.reason = "常驻 node 的执行文件目录不可写"
+		m.reason = "Persona 后台服务的执行文件目录不可写"
 		return m
 	}
 	name := f.Name()
@@ -299,7 +299,7 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 
 func (m *Manager) Capability() (bool, string) {
 	if m == nil {
-		return false, "当前连接使用临时 node，请先安装常驻 node 服务"
+		return false, "当前连接使用临时启动的 Persona，请先安装 Persona 后台服务"
 	}
 	return m.reason == "", m.reason
 }

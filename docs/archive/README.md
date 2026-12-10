@@ -11,6 +11,7 @@ Place necessary historical text under its module directory and list it below.
 | --- | --- |
 | `22940-acceptance-rereview.md` | Approved delivery-change supervisor re-review workflow and verification boundaries (#22940) |
 | `22417-result-first-acceptance-design.md` | Result-first acceptance card design gate, delivery-change refusal trace, and incumbent-style prototype review boundaries (#22417) |
+| `operations/2026-12-10-user-copy-internal-names-28390.md` | Every Persona server, iOS and lost-tasks string reworded to drop node, personad and plugin, before and after in each language, what was kept and why, and how older wordings stay recognizable (#28390) |
 | `operations/2026-12-10-web-copy-persona-server-28457.md` | Every web string on the Settings, admin and Computers pages and the entry points that stopped calling the Persona server "hub", before and after in each language, with the names used and what was kept (#28457) |
 | `operations/2026-12-10-ios-copy-persona-server-28743.md` | Every iPhone, iPad and Apple Watch catalog string that stopped calling the Persona server "hub", before and after in each language, with what was kept (#28743) |
 | `operations/2026-12-05-web-memory.md` | Web cache retention measurements, transcript and preview limits, recovery tests and remaining boundaries |

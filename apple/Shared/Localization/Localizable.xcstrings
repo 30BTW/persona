@@ -26612,19 +26612,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After the hub updates, your computers keep their personad version unless auto_update_nodes is on in hub.json. To update one, tap it and choose Redeploy."
+            "value": "After the Persona server updates, your computers keep their version of Persona unless auto_update_nodes is on in hub.json. To update one, tap it and choose Redeploy."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ハブを更新しても、各コンピューターのpersonadは元のバージョンのままです（hub.jsonでauto_update_nodesがオンの場合を除く）。更新するには、そのコンピューターをタップして「再デプロイ」を選んでください。"
+            "value": "Persona サーバーを更新しても、各コンピューターの Persona は元のバージョンのままです（hub.jsonでauto_update_nodesがオンの場合を除く）。更新するには、そのコンピューターをタップして「再デプロイ」を選んでください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "hub 更新后，各台电脑上的 personad 保持原来的版本，除非 hub.json 里开了 auto_update_nodes；要更新哪台，点进去选「重新部署」。"
+            "value": "Persona 服务器更新后，各台电脑上的 Persona 保持原来的版本，除非 hub.json 里开了 auto_update_nodes；要更新哪台，点进去选「重新部署」。"
           }
         }
       },
@@ -72762,19 +72762,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't restart the agent service (herdr). Try again."
+            "value": "Couldn't restart the agent service. Try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法重启 Agent 服务（herdr）。请重试。"
+            "value": "无法重启 Agent 服务。请重试。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントサービス（herdr）を再起動できませんでした。もう一度お試しください。"
+            "value": "エージェントサービスを再起動できませんでした。もう一度お試しください。"
           }
         }
       }
@@ -96259,19 +96259,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Extensions are installed, updated and uninstalled in the hub's admin page (/admin) or on the hub machine (personad extension). Here you can turn them on or off, change settings and enter secrets."
+            "value": "Extensions are installed, updated and uninstalled in the Persona server's admin page (/admin) or on the computer running the Persona server (personad extension). Here you can turn them on or off, change settings and enter secrets."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "拡張機能のインストール、アップデート、アンインストールはハブの管理画面（/admin）かハブのマシン（personad extension）で行います。ここではオン/オフ、設定の変更、シークレットの入力ができます。"
+            "value": "拡張機能のインストール、アップデート、アンインストールは Persona サーバーの管理画面（/admin）か、Persona サーバーを動かしているコンピューター（personad extension）で行います。ここではオン/オフ、設定の変更、シークレットの入力ができます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扩展在 hub 的管理界面（/admin）或 hub 所在的机器上（personad extension）安装、升级和卸载，这里可以开关、改设置、填密钥。"
+            "value": "扩展在 Persona 服务器的管理界面（/admin）或运行 Persona 服务器的电脑上（personad extension）安装、升级和卸载，这里可以开关、改设置、填密钥。"
           }
         }
       },
@@ -96444,19 +96444,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Extra items this node version reports"
+            "value": "Extra items this version of Persona reports"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このバージョンのnodeが追加で報告する項目"
+            "value": "このバージョンの Persona が追加で報告する項目"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个版本的 node 多报的项"
+            "value": "这个版本的 Persona 多报的项"
           }
         }
       },
@@ -99152,19 +99152,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "First upgrade node locally on this computer, and upgrade the hub to a version that supports updates over the link."
+            "value": "First upgrade Persona locally on this computer, and upgrade the Persona server to a version that supports updates over the link."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先にこのコンピューターでnodeをローカルにアップグレードし、ハブをリンク経由の更新に対応したバージョンにアップグレードしてください。"
+            "value": "先にこのコンピューターで Persona をローカルにアップグレードし、Persona サーバーをリンク経由の更新に対応したバージョンにアップグレードしてください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先在这台电脑上本地升级 node，并将 hub 升级到支持链路更新的版本。"
+            "value": "请先在这台电脑上本地升级 Persona，并将 Persona 服务器升级到支持链路更新的版本。"
           }
         }
       },
@@ -100664,19 +100664,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For example Ovis or another herdr client. Taking over disconnects it and sizes the terminal to the iPhone. When you leave, the terminal returns to the computer's size."
+            "value": "For example Ovis or another app connected to this terminal. Taking over disconnects it and sizes the terminal to the iPhone. When you leave, the terminal returns to the computer's size."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ovisや別のherdrクライアントなどが使用中です。操作を引き継ぐと接続が切れ、ターミナルがiPhoneのサイズになります。離れるとコンピューター側のサイズに戻ります。"
+            "value": "Ovisや、このターミナルに接続している別のアプリなどが使用中です。操作を引き継ぐと接続が切れ、ターミナルがiPhoneのサイズになります。離れるとコンピューター側のサイズに戻ります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "例如 Ovis 或另一个 herdr 客户端。接管会断开它的连接，让终端适应 iPhone 的大小。离开后恢复为电脑上的大小。"
+            "value": "例如 Ovis 或其他连着这个终端的 App。接管会断开它的连接，让终端适应 iPhone 的大小。离开后恢复为电脑上的大小。"
           }
         }
       },
@@ -113965,19 +113965,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install extensions in the hub's admin page (/admin) or on the hub machine with personad extension install, then turn them on and set them up here."
+            "value": "Install extensions in the Persona server's admin page (/admin) or on the computer running the Persona server with personad extension install, then turn them on and set them up here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "拡張機能はハブの管理画面（/admin）か、ハブのマシンでpersonad extension installを使ってインストールします。インストール後、ここでオン/オフや設定ができます。"
+            "value": "拡張機能は Persona サーバーの管理画面（/admin）か、Persona サーバーを動かしているコンピューターでpersonad extension installを使ってインストールします。インストール後、ここでオン/オフや設定ができます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扩展在 hub 的管理界面（/admin）或 hub 所在的机器上用 personad extension install 安装，装好后在这里开关和设置。"
+            "value": "扩展在 Persona 服务器的管理界面（/admin）或运行 Persona 服务器的电脑上用 personad extension install 安装，装好后在这里开关和设置。"
           }
         }
       },
@@ -129155,19 +129155,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Make sure it's on, the network is up and the node is running, then reconnect"
+            "value": "Make sure it's on, the network is up and Persona is running on it, then reconnect"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "電源が入っていて、ネットワークがつながり、ノードが動作していることを確認してから、再接続してください"
+            "value": "電源が入っていて、ネットワークがつながり、そのコンピューターの Persona が動作していることを確認してから、再接続してください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确认它开着、网络通、node 在运行，然后重新连接"
+            "value": "确认它开着、网络通、电脑上的 Persona 在运行，然后重新连接"
           }
         }
       }
@@ -153641,19 +153641,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not connected yet. Make sure this computer is on, the network is up and the node is running, then reconnect"
+            "value": "Not connected yet. Make sure this computer is on, the network is up and Persona is running on it, then reconnect"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "まだ接続できません。このコンピューターの電源が入っていて、ネットワークがつながり、ノードが動作していることを確認してから、再接続してください"
+            "value": "まだ接続できません。このコンピューターの電源が入っていて、ネットワークがつながり、Persona が動作していることを確認してから、再接続してください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没连上。确认这台电脑开着、网络通、node 在运行，然后重新连接"
+            "value": "还没连上。确认这台电脑开着、网络通、电脑上的 Persona 在运行，然后重新连接"
           }
         }
       }
@@ -153802,19 +153802,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not connected yet: version mismatch. Reconnect first; then Redeploy updates the node to the hub's version"
+            "value": "Not connected yet: version mismatch. Reconnect first; then Redeploy updates Persona on this computer to the Persona server's version"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "まだ接続できません。バージョンが一致しません。先に再接続してください。その後「再デプロイ」でノードをハブと同じバージョンに更新できます"
+            "value": "まだ接続できません。バージョンが一致しません。先に再接続してください。その後「再デプロイ」でこのコンピューターの Persona を Persona サーバーと同じバージョンに更新できます"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没连上，版本不一致。先重新连接，之后用「重新部署」把 node 更新到和 hub 同一版"
+            "value": "还没连上，版本不一致。先重新连接，之后用「重新部署」把这台电脑上的 Persona 更新到和 Persona 服务器同一版"
           }
         }
       }
@@ -153848,19 +153848,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not connected yet: version mismatch. Upgrade the node on this computer so it matches the hub"
+            "value": "Not connected yet: version mismatch. Upgrade Persona on this computer so it matches the Persona server"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "まだ接続できません。バージョンが一致しません。このコンピューターでノードをアップグレードして、ハブと同じバージョンにしてください"
+            "value": "まだ接続できません。バージョンが一致しません。このコンピューターの Persona をアップグレードして、Persona サーバーと同じバージョンにしてください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没连上，版本不一致。在这台电脑上本地升级 node，和 hub 保持同一版"
+            "value": "还没连上，版本不一致。在这台电脑上本地升级 Persona，和 Persona 服务器保持同一版"
           }
         }
       }
@@ -189241,7 +189241,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Herdr のアイドル状態のエージェント端末を閉じる"
+            "value": "停止したエージェントの端末を自動で閉じる"
           }
         },
         "zh-Hans": {
@@ -190325,19 +190325,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Redeploy personad on this computer in Settings › Computers, then try again."
+            "value": "Redeploy Persona on this computer in Settings › Computers, then try again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「設定 › コンピューター」でこのコンピューターのpersonadを再デプロイしてから、もう一度お試しください。"
+            "value": "「設定 › コンピューター」でこのコンピューターの Persona を再デプロイしてから、もう一度お試しください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在「设置 › 电脑」里重新部署这台电脑的 personad 后再试。"
+            "value": "在「设置 › 电脑」里重新部署这台电脑上的 Persona 后再试。"
           }
         }
       },
@@ -190348,19 +190348,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Redeploy to update the node to the same version as the hub"
+            "value": "Redeploy to update Persona on this computer to the same version as the Persona server"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "再デプロイして、ノードをハブと同じバージョンに更新してください"
+            "value": "再デプロイして、このコンピューターの Persona を Persona サーバーと同じバージョンに更新してください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新部署，把 node 更新到和 hub 同一版"
+            "value": "重新部署，把这台电脑上的 Persona 更新到和 Persona 服务器同一版"
           }
         }
       }
@@ -196481,19 +196481,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restarting the agent service (herdr) on %@…"
+            "value": "Restarting the agent service on %@…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在重启 %@ 上的 Agent 服务（herdr）…"
+            "value": "正在重启 %@ 上的 Agent 服务…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@のエージェントサービス（herdr）を再起動中…"
+            "value": "%@のエージェントサービスを再起動中…"
           }
         }
       }
@@ -201924,19 +201924,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Runs as `personad launch %1$@` on any computer: it gets these settings from the local node, then starts claude."
+            "value": "Runs as `personad launch %1$@` on any computer: it gets these settings from Persona on that computer, then starts claude."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "どのコンピューターでも`personad launch %1$@`として実行されます。ローカルのノードからこれらの設定を取得してからclaudeを起動します。"
+            "value": "どのコンピューターでも`personad launch %1$@`として実行されます。そのコンピューターの Persona からこれらの設定を取得してからclaudeを起動します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在任何电脑上都以 `personad launch %1$@` 运行：从本机的 node 取到这些设置再启动 claude。"
+            "value": "在任何电脑上都以 `personad launch %1$@` 运行：从所在电脑上的 Persona 取到这些设置再启动 claude。"
           }
         }
       },
@@ -210480,19 +210480,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sends what you say to the latest session on a machine, or starts a new one in herdr."
+            "value": "Sends what you say to the latest session on a computer, or starts a new one in the terminal on that computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "あなたの言葉をマシン上の最新のセッションに送るか、herdrで新しいセッションを開始します。"
+            "value": "あなたの言葉をコンピューター上の最新のセッションに送るか、そのコンピューターのターミナルで新しいセッションを開始します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把你这句话发给某台机器上最近的会话，或者在 herdr 里新开一个。"
+            "value": "把你这句话发给某台电脑上最近的会话，或者在那台电脑的终端里新开一个。"
           }
         }
       },
@@ -220759,7 +220759,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ハブとノードのプログラムを準備"
+            "value": "プログラムとコンピューター用パッケージを準備"
           }
         },
         "zh-Hans": {
@@ -225732,19 +225732,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stored in ~/.persona/skills/ on %1$@, one directory each (with a SKILL.md inside). Updating personad leaves them alone; changes take effect from the next new chat."
+            "value": "Stored in ~/.persona/skills/ on %1$@, one directory each (with a SKILL.md inside). Updating Persona leaves them alone; changes take effect from the next new chat."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@の~/.persona/skills/に置かれています。1つにつき1ディレクトリ（中にSKILL.md）です。personadを更新しても変わりません。変更は次の新しいチャットから反映されます。"
+            "value": "%1$@の~/.persona/skills/に置かれています。1つにつき1ディレクトリ（中にSKILL.md）です。Persona を更新しても変わりません。変更は次の新しいチャットから反映されます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "放在 %1$@ 的 ~/.persona/skills/，每个一个目录（里面有 SKILL.md）。更新 personad 不会动它们；改了以后，下一段新对话起生效。"
+            "value": "放在 %1$@ 的 ~/.persona/skills/，每个一个目录（里面有 SKILL.md）。更新 Persona 不会动它们；改了以后，下一段新对话起生效。"
           }
         }
       },
@@ -225778,19 +225778,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stored in ~/.persona/skills/ on the computer that runs the assistant, one directory each (with a SKILL.md inside). Updating personad leaves them alone; changes take effect from the next new chat."
+            "value": "Stored in ~/.persona/skills/ on the computer that runs the assistant, one directory each (with a SKILL.md inside). Updating Persona leaves them alone; changes take effect from the next new chat."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "アシスタントを動かしているコンピューターの~/.persona/skills/に置かれています。1つにつき1ディレクトリ（中にSKILL.md）です。personadを更新しても変わりません。変更は次の新しいチャットから反映されます。"
+            "value": "アシスタントを動かしているコンピューターの~/.persona/skills/に置かれています。1つにつき1ディレクトリ（中にSKILL.md）です。Persona を更新しても変わりません。変更は次の新しいチャットから反映されます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "放在跑助手的那台电脑的 ~/.persona/skills/，每个一个目录（里面有 SKILL.md）。更新 personad 不会动它们；改了以后，下一段新对话起生效。"
+            "value": "放在跑助手的那台电脑的 ~/.persona/skills/，每个一个目录（里面有 SKILL.md）。更新 Persona 不会动它们；改了以后，下一段新对话起生效。"
           }
         }
       },
@@ -235005,19 +235005,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent service (herdr) closed right after starting."
+            "value": "The agent service closed right after starting."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 服务（herdr）刚启动就退出了。"
+            "value": "Agent 服务刚启动就退出了。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントサービス（herdr）が起動直後に終了しました。"
+            "value": "エージェントサービスが起動直後に終了しました。"
           }
         }
       }
@@ -235028,19 +235028,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent service (herdr) didn't respond after starting."
+            "value": "The agent service didn't respond after starting."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 服务（herdr）启动后没有响应。"
+            "value": "Agent 服务启动后没有响应。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントサービス（herdr）が起動後に応答しませんでした。"
+            "value": "エージェントサービスが起動後に応答しませんでした。"
           }
         }
       }
@@ -235051,19 +235051,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent service (herdr) is missing on this computer."
+            "value": "The agent service is missing on this computer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑缺少 Agent 服务（herdr）。"
+            "value": "这台电脑缺少 Agent 服务。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターにエージェントサービス（herdr）がありません。"
+            "value": "このコンピューターにエージェントサービスがありません。"
           }
         }
       }
@@ -235074,19 +235074,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent service (herdr) is taking longer than usual. Check again in a moment."
+            "value": "The agent service is taking longer than usual. Check again in a moment."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 服务（herdr）启动时间比平时长。请稍后查看。"
+            "value": "Agent 服务启动时间比平时长。请稍后查看。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントサービス（herdr）の起動に時間がかかっています。少し待ってから確認してください。"
+            "value": "エージェントサービスの起動に時間がかかっています。少し待ってから確認してください。"
           }
         }
       }
@@ -235097,19 +235097,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent service (herdr) on %@ has stopped."
+            "value": "The agent service on %@ has stopped."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 Agent 服务（herdr）已停止。"
+            "value": "%@ 上的 Agent 服务已停止。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@のエージェントサービス（herdr）が停止しました。"
+            "value": "%@のエージェントサービスが停止しました。"
           }
         }
       }
@@ -238208,19 +238208,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The first time, sign in on the panel, then pick a node. The sign-in stays on this device and isn't uploaded to the hub."
+            "value": "The first time, sign in on the panel, then pick a node. The sign-in stays on this device and isn't uploaded to the Persona server."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "初回はパネルでサインインしてから、ノードを選んでください。サインイン情報はこのデバイスにだけ保存され、hub にはアップロードされません。"
+            "value": "初回はパネルでサインインしてから、ノードを選んでください。サインイン情報はこのデバイスにだけ保存され、Persona サーバーにはアップロードされません。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "第一次使用时在面板里登录，再选一个节点。登录信息只存在这台设备上，不上传 hub。"
+            "value": "第一次使用时在面板里登录，再选一个节点。登录信息只存在这台设备上，不上传到 Persona 服务器。"
           }
         }
       },
@@ -239995,19 +239995,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The hub machine runs the node directly."
+            "value": "This is the computer running the Persona server; Persona runs on it directly."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ハブのマシンで、ノードを直接実行しています。"
+            "value": "Persona サーバーを動かしているコンピューターで、Persona を直接実行しています。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "hub 所在机器，直接运行 node。"
+            "value": "运行 Persona 服务器的电脑，直接运行 Persona。"
           }
         }
       },
@@ -242752,64 +242752,6 @@
           }
         }
       }
-    },
-    "The node restarted; %lld background tasks stopped": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "The node restarted; %1$lld background task stopped"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "The node restarted; %1$lld background tasks stopped"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nodeが再起動し、%1$lld件のバックグラウンドタスクが停止しました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "node 重启过，%1$lld 个后台任务停了"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "The node restarted; background tasks stopped": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The node restarted; background tasks stopped"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nodeが再起動し、バックグラウンドタスクが停止しました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "node 重启过，后台任务停了"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "The number didn't match, so this sign-in was cancelled": {
       "localizations": {
@@ -250324,19 +250266,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer is offline or its node is older: these are the folders the hub remembers. All of them show up once it connects."
+            "value": "This computer is offline or Persona on it is older: these are the folders the Persona server remembers. All of them show up once it connects."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターはオフラインかnodeが古いため、ハブが記録したフォルダを表示しています。接続するとすべて表示されます。"
+            "value": "このコンピューターはオフラインか Persona が古いため、Persona サーバーが記録したフォルダを表示しています。接続するとすべて表示されます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑不在线或 node 较旧：列的是 hub 记下的目录，连上后会列出全部。"
+            "value": "这台电脑不在线或上面的 Persona 较旧：列的是 Persona 服务器记下的目录，连上后会列出全部。"
           }
         }
       },
@@ -250600,19 +250542,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's node doesn't record launchers yet. Update it to filter by launcher."
+            "value": "Persona on this computer doesn't record launchers yet. Update it to filter by launcher."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピュータの node はまだランチャーを記録していません。ランチャーで絞り込むには更新してください。"
+            "value": "このコンピューターの Persona はまだランチャーを記録していません。ランチャーで絞り込むには更新してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑的 node 还不记录启动器，更新后才能按启动器筛选。"
+            "value": "这台电脑上的 Persona 还不记录启动器，更新后才能按启动器筛选。"
           }
         }
       },
@@ -250623,19 +250565,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's node is too old. Update it to run the self-check here."
+            "value": "Persona on this computer is too old. Update it to run the self-check here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターのnodeは古すぎます。アップデートするとここでセルフチェックできます"
+            "value": "このコンピューターの Persona が古すぎます。更新すると、ここでセルフチェックできます"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑的 node 太旧，更新后可以在这里自检"
+            "value": "这台电脑上的 Persona 版本过旧，更新后即可在此运行自检"
           }
         }
       },
@@ -250646,19 +250588,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's node is too old. Update it to run the self-check here. %1$@"
+            "value": "Persona on this computer is too old. Update it to run the self-check here. %1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターのnodeは古すぎます。アップデートするとここでセルフチェックできます。%1$@"
+            "value": "このコンピューターの Persona が古すぎます。更新すると、ここでセルフチェックできます。%1$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑的 node 太旧，更新后可以在这里自检。%1$@"
+            "value": "这台电脑上的 Persona 版本过旧，更新后即可在此运行自检。%1$@"
           }
         }
       },
@@ -253268,19 +253210,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This hub has no monitoring data yet. Deploy a newer hub and the node on this computer, then check again."
+            "value": "This Persona server has no monitoring data yet. Deploy a newer Persona server and a newer Persona on this computer, then check again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このハブにはまだモニタリングデータがありません。新しいハブとこのコンピューターのノードをデプロイしてから確認してください。"
+            "value": "この Persona サーバーにはまだモニタリングデータがありません。新しい Persona サーバーとこのコンピューターの新しい Persona をデプロイしてから確認してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个 hub 还没有监控数据：部署新版本的 hub 和这台电脑上的 node 后再看。"
+            "value": "这个 Persona 服务器还没有监控数据：部署新版本的 Persona 服务器和这台电脑上的 Persona 后再看。"
           }
         }
       },
@@ -254854,19 +254796,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This is the hub machine. Upgrade the hub and node on it directly."
+            "value": "This is the computer running the Persona server. Upgrade the Persona server and Persona on it directly."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これはハブのマシンです。このマシン上でハブとnodeをアップグレードしてください。"
+            "value": "これは Persona サーバーを動かしているコンピューターです。このコンピューター上で Persona サーバーと Persona をアップグレードしてください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这是 hub 所在的机器，请在本机升级 hub 和 node。"
+            "value": "这是运行 Persona 服务器的电脑，请在本机升级 Persona 服务器和这台电脑上的 Persona。"
           }
         }
       },
@@ -258168,19 +258110,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This won't wait for them to finish: anything waiting on the hub is interrupted (the assistant's current turn, uploads in progress, terminal connections). Agents in herdr aren't affected and reconnect once the hub is back."
+            "value": "This won't wait for them to finish: anything waiting on the Persona server is interrupted (the assistant's current turn, uploads in progress, terminal connections). Agents in the terminals on your computers aren't affected and reconnect once the Persona server is back."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "完了を待たずに更新します。ハブを待っている操作（アシスタントの現在のターン、アップロード中のファイル、ターミナル接続）は中断されます。herdrのエージェントには影響せず、ハブの起動後に自動で再接続します。"
+            "value": "完了を待たずに更新します。Persona サーバーを待っている操作（アシスタントの現在のターン、アップロード中のファイル、ターミナル接続）は中断されます。コンピューターのターミナルで動くエージェントには影響せず、Persona サーバーの起動後に自動で再接続します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "不再等它们结束：会中断正在等 hub 的操作（助手这一轮、正在上传的文件、终端连接）。herdr 里的 Agent 不受影响，hub 起来后会自己连回来。"
+            "value": "不再等它们结束：会中断正在等 Persona 服务器的操作（助手这一轮、正在上传的文件、终端连接）。电脑终端里的 Agent 不受影响，Persona 服务器起来后会自己连回来。"
           }
         }
       },
@@ -271722,19 +271664,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upgrade the node on this computer so it matches the hub"
+            "value": "Upgrade Persona on this computer so it matches the Persona server"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターでノードをアップグレードして、ハブと同じバージョンにしてください"
+            "value": "このコンピューターの Persona をアップグレードして、Persona サーバーと同じバージョンにしてください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在这台电脑上本地升级 node，和 hub 保持同一版"
+            "value": "在这台电脑上本地升级 Persona，和 Persona 服务器保持同一版"
           }
         }
       }
@@ -295777,19 +295719,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad is too old to read gh sign-in"
+            "value": "Persona on this computer is too old to read gh sign-in"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "personadが古いため、ghのサインインを読み取れません"
+            "value": "このコンピューターの Persona が古いため、ghのサインインを読み取れません"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad 太旧，读不了 gh 的登录"
+            "value": "这台电脑上的 Persona 太旧，读不了 gh 的登录"
           }
         }
       },
@@ -295800,19 +295742,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad on Your Computers"
+            "value": "Persona on Your Computers"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "各コンピューターのpersonad"
+            "value": "各コンピューターの Persona"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "各台电脑上的 personad"
+            "value": "各台电脑上的 Persona"
           }
         }
       },
@@ -295823,19 +295765,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad on this computer is too old for ultracode. Update its node"
+            "value": "Persona on this computer is too old for ultracode. Update it"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このマシンの personad が古いため、ultracode に対応していません。node を更新してください"
+            "value": "このコンピューターの Persona が古いため、ultracode に対応していません。更新してください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑上的 personad 太旧，还不支持 ultracode，需要更新 node"
+            "value": "这台电脑上的 Persona 太旧，还不支持 ultracode，需要更新"
           }
         }
       },
@@ -295847,19 +295789,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad on this computer is too old to go back to the configured model. Update it."
+            "value": "Persona on this computer is too old to go back to the configured model. Update it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターの personad は古いため、設定済みのモデルに戻せません。更新してください。"
+            "value": "このコンピューターの Persona は古いため、設定済みのモデルに戻せません。更新してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑上的 personad 太旧，还不会回到配置的模型，需要更新。"
+            "value": "这台电脑上的 Persona 太旧，还不会回到配置的模型，需要更新。"
           }
         }
       }
@@ -295869,19 +295811,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "personad on this computer is too old; update it to run"
+            "value": "Persona on this computer is too old; update it to run"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このコンピューターのpersonadが古すぎます。更新すると実行できます"
+            "value": "このコンピューターの Persona が古すぎます。更新すると実行できます"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台电脑上的 personad 太旧，更新后才能运行"
+            "value": "这台电脑上的 Persona 太旧，更新后才能运行"
           }
         }
       },
@@ -300695,19 +300637,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "— herdr keeps only the last ~1000 lines; earlier output is in Chat —"
+            "value": "— The terminal on the computer keeps only the last ~1000 lines; earlier output is in Chat —"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "— herdrは直近の約1000行のみ保持します。それ以前の経過は「チャット」にあります —"
+            "value": "— コンピューターのターミナルは直近の約1000行のみ保持します。それ以前の経過は「チャット」にあります —"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "— herdr 只保留最近约 1000 行，更早的过程在「对话」里 —"
+            "value": "— 电脑上的终端只保留最近约 1000 行，更早的过程在「对话」里 —"
           }
         }
       },
@@ -311546,6 +311488,64 @@
           }
         }
       }
+    },
+    "Persona restarted on the assistant's computer; %lld background tasks stopped": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Persona restarted on the assistant's computer; %1$lld background task stopped"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Persona restarted on the assistant's computer; %1$lld background tasks stopped"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントのコンピューターの Persona が再起動し、%1$lld件のバックグラウンドタスクが停止しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手所在电脑上的 Persona 重启过，%1$lld 个后台任务停了"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Persona restarted on the assistant's computer; background tasks stopped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona restarted on the assistant's computer; background tasks stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントのコンピューターの Persona が再起動し、バックグラウンドタスクが停止しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手所在电脑上的 Persona 重启过，后台任务停了"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "%@ has restarted and the new state is now active. [Integrations]": {
       "localizations": {

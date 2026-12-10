@@ -459,9 +459,9 @@ func explainDeniedFor(path, home, via, exe string, err error) error {
 		if exe == "" {
 			exe = "personad"
 		}
-		how = "点「+」加上 " + exe + " 并打开它（Persona 的 node 由 launchd 服务启动，macOS 按这个服务运行的程序给权限；它更新后又读不了的话，把开关关了再打开）"
+		how = "点「+」加上 " + exe + " 并打开它（Persona 后台服务由 launchd 启动，macOS 按这个服务运行的程序给权限；它更新后又读不了的话，把开关关了再打开）"
 	default:
-		how = "打开运行 Persona node 的终端或 App"
+		how = "打开运行 Persona 的终端或 App"
 	}
 	return fmt.Errorf("macOS 不让 Persona 读「%s」文件夹里的文件。要读的话，在这台 Mac 的「系统设置 › 隐私与安全性 › 完全磁盘访问权限」里"+
 		"%s，或者把文件放到别的文件夹（%w）", name, how, err)

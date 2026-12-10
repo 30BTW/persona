@@ -1076,7 +1076,7 @@ func TestQueuedRecordNeverResumesAsAFallback(t *testing.T) {
 			n.mu.Lock()
 			begun := n.begin
 			n.mu.Unlock()
-			if saved.State != "failed" || begun != 0 || !strings.Contains(m.snapshot().DeployError, "hub 版本已变化") {
+			if saved.State != "failed" || begun != 0 || !strings.Contains(m.snapshot().DeployError, "Persona 服务器版本已变化") {
 				t.Fatalf("a queued update resumed as a fallback: %+v begin=%d %q", saved, begun, m.snapshot().DeployError)
 			}
 			continue

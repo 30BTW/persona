@@ -1,5 +1,5 @@
 {
-  "note_outdated": "The personad on this computer is too old to operate iPhones. Redeploy it",
+  "note_outdated": "Persona on this computer is too old to operate iPhones. Redeploy it",
   "err_off": "The phone control extension is off, or this computer can’t reach iPhones",
   "err_consent_device": "Only your own signed-in Persona app can allow an iPhone to be operated",
   "err_no_device": "Which iPhone? The request names none",

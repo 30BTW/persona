@@ -3,7 +3,7 @@
   "main_changed": "主对话已经换过了，刷新后再试",
   "main_busy": "主对话正在回答或压缩，等它停下再新建",
   "compacting": "对话仍在压缩中。",
-  "guest_node_too_old": "这台电脑上的 personad 版本太旧，不支持访客对话；更新后再试。",
+  "guest_node_too_old": "这台电脑上的 Persona 版本太旧，不支持访客对话；更新后再试。",
   "launcher_not_main_chat": "「{launcher}」能在 {machine} 上开 Agent，但跑不了助手对话，这条消息没有发出。在启动器菜单里换一个再发。",
   "launcher_not_main_chat_instead": "「{launcher}」能在 {machine} 上开 Agent，但跑不了助手对话，这条消息没有发出。在启动器菜单里换成「{instead}」再发。",
   "launcher_other_kind": "「{launcher}」跑的是 {launcher_agent}，但这个对话跑在 {conversation_agent} 上，中途换不了，这条消息没有发出。换一个 {conversation_agent} 的启动器，或者用「{launcher}」开一个新对话。",

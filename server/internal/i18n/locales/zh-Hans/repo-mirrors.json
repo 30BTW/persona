@@ -4,7 +4,7 @@
   "readonly": "当前设备只能查看仓库镜像设置。",
   "store": "暂时无法读取或保存仓库镜像设置，请稍后重试。",
   "node_unavailable": "所选电脑当前离线或不可用。",
-  "unsupported": "该电脑上的 Persona Node 暂不支持受管裸镜像。",
+  "unsupported": "该电脑上的 Persona 暂不支持受管裸镜像。",
   "sync_failed": "未能在这台电脑上同步受管仓库镜像。",
   "remove_failed": "未能在这台电脑上删除受管仓库镜像。",
   "busy": "此仓库镜像正在使用中，请稍后重试。",

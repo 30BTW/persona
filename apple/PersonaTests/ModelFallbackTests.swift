@@ -100,7 +100,7 @@ struct ModelFallbackTests {
         }
         #expect(refused("restore_busy") == "这个对话正在工作，没有关闭任何东西。等它停下再试。")
         #expect(refused("restore_nothing") == "这个会话已经没有在用回退模型了。")
-        #expect(refused("node_outdated") == "这台电脑上的 personad 太旧，还不会回到配置的模型，需要更新。")
+        #expect(refused("node_outdated") == "这台电脑上的 Persona 太旧，还不会回到配置的模型，需要更新。")
         #expect(refused("restore_gone") == "hub words")
     }
 

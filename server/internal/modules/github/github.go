@@ -410,7 +410,7 @@ func (c *Connector) explain(err error) (state, reason, message string) {
 	case errors.Is(err, ErrOffline):
 		return connectorwire.StateNotSignedIn, connectorwire.ReasonOffline, "GitHub 未授权（" + m + " 离线）：它连上后会自动再读"
 	case errors.Is(err, ErrNodeTooOld):
-		return connectorwire.StateError, connectorwire.ReasonRuntimeError, m + " 的 personad 太旧，读不了 gh 登录：更新它（scripts/deploy/deploy.sh）"
+		return connectorwire.StateError, connectorwire.ReasonRuntimeError, m + " 上的 Persona 太旧，读不了 gh 登录：更新它（scripts/deploy/deploy.sh）"
 	case errors.Is(err, ErrNoGh):
 		return connectorwire.StateNotSignedIn, connectorwire.ReasonMissingDependency, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login"
 	case errors.Is(err, ErrNotSignedIn):

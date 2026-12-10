@@ -109,7 +109,7 @@
   "status_no_model": "No model set",
   "status_no_credentials": "No credentials set",
   "status_machine_offline": "Machine offline",
-  "status_node_outdated": "Node needs an update",
+  "status_node_outdated": "Persona on that computer needs an update",
   "status_meeting_room_not_claude": "{launcher} isn't Claude Code, so Persona can't join meetings. Choose a Claude Code launcher here.",
   "err_purpose_not_found": "No such model use",
   "err_read_tasks": "Couldn’t read the scheduled tasks",

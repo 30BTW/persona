@@ -1,0 +1,140 @@
+{
+  "devices-deploy.no_binary": [
+    "ハブに{os}/{arch}用のnodeプログラムがなく、取得できるリリースもありません。開発用マシンでscripts/deploy/deploy.shを実行するか、ハブと同じバージョンの{name}をbin/nodesフォルダーに置くか、hub.jsonでnode_packagesを設定してください（docs/operations/docker.md「Node builds」）"
+  ],
+  "devices-deploy.no_package": [
+    "最新のリリース{version}には、このハブが扱える{os}/{arch}用のnodeプログラムがなく、ハブと同じバージョンのものもありません。ハブを更新するか、同じバージョンの{name}をbin/nodesフォルダーに置いてください（docs/operations/docker.md「Node builds」）"
+  ],
+  "devices-deploy.no_release": [
+    "ハブと同じバージョンの{os}/{arch}用nodeプログラムがなく、nodeプログラムの取得先にもリリースがありません。同じバージョンの{name}をbin/nodesフォルダーに置くか、hub.jsonでnode_packages.urlを設定してください（docs/operations/docker.md「Node builds」）"
+  ],
+  "devices-deploy.package_unreachable": [
+    "{os}/{arch}用のnodeプログラムを取得するリリースに接続できませんでした：{err}。ハブのインターネット接続かhub.jsonのnode_packages.proxyを確認するか、プログラムをbin/nodesフォルダーに置いてください（docs/operations/docker.md「Node builds」）"
+  ],
+  "devices-deploy.package_bad": [
+    "リリースから取得した{os}/{arch}用のnodeプログラムが検証に通らなかったため、使用しませんでした：{err}"
+  ],
+  "devices-deploy.package_moved": [
+    "{os}/{arch}用のnodeプログラムのダウンロード中に新しいバージョン{version}が公開されたため、ダウンロードしたものは使用しませんでした。もう一度試すと新しいバージョンから取得します"
+  ],
+  "devices-deploy.wrapper": [
+    "このコンピューターの{path}はpersonad本体ではなくスクリプト（personadを起動するラッパー）のため、置き換えませんでした。置き換えると、nodeが使うデータフォルダーなどラッパーの設定が失われます。代わりに、ラッパーが実行するpersonadを更新してください"
+  ],
+  "devices-deploy.still_old": [
+    "インストールしましたが、このコンピューターはまだ{version}で動作しています。personadを再起動してください"
+  ],
+  "devices-deploy.not_restarted": [
+    "インストールしましたが、このコンピューターで動作中の node プロセスは置き換わりませんでした（{version} のまま）。personad を再起動してください"
+  ],
+  "devices-deploy.open_package_failed": [
+    "ノードの更新パッケージを開けませんでした：{err}"
+  ],
+  "devices-deploy.prepare_failed": [
+    "ノードの更新を準備できませんでした：{err}"
+  ],
+  "devices-deploy.bad_transaction": [
+    "ノードが無効な更新トランザクションを返しました"
+  ],
+  "devices-deploy.bad_offset": [
+    "ノードが無効な更新転送位置を返しました"
+  ],
+  "devices-deploy.read_package_failed": [
+    "ノードの更新パッケージを読み込めませんでした：{err}"
+  ],
+  "devices-deploy.transfer_failed": [
+    "ノードの更新を転送できませんでした：{err}"
+  ],
+  "devices-deploy.wrong_offset": [
+    "ノードが確認した更新転送位置が正しくありません"
+  ],
+  "devices-deploy.install_update_failed": [
+    "ノードの更新をインストールできませんでした：{err}"
+  ],
+  "devices-deploy.not_confirmed": [
+    "新しいノードが2分以内に再接続してバージョンを確認できませんでした。確認がタイムアウトすると、ローカルの復旧機能がロールバックします。コンピューターの状態を確認して再試行してください"
+  ],
+  "devices-deploy.not_confirmed_why": [
+    "新しいノードは2分以内に確認されませんでした：{why}。確認がタイムアウトすると、ローカルの復旧機能がロールバックします。コンピューターの状態を確認して再試行してください"
+  ],
+  "devices-deploy.not_confirmed_offline": [
+    "ノードが再接続しませんでした"
+  ],
+  "devices-deploy.not_confirmed_version": [
+    "ノードの報告バージョンが目標の {target} ではなく {version} のままです"
+  ],
+  "devices-deploy.not_confirmed_version_empty": [
+    "ノードがバージョンを報告していません（目標：{target}）"
+  ],
+  "devices-deploy.not_confirmed_instance_unchanged": [
+    "ノードのプロセスインスタンスが変わっていません"
+  ],
+  "devices-deploy.not_confirmed_instance_missing": [
+    "ノードが新しいプロセスインスタンスを報告していません"
+  ],
+  "devices-deploy.not_confirmed_same_connection": [
+    "ノードが再起動せず更新前の接続のままです"
+  ],
+  "devices-deploy.not_confirmed_capability_missing": [
+    "新しいノードに機能 {capability} がありません"
+  ],
+  "devices-deploy.not_confirmed_runners_missing": [
+    "新しいノードが runner の引き継ぎ件数を報告していません"
+  ],
+  "devices-deploy.not_confirmed_runners_dropped": [
+    "新しいノードが報告した runner 数が更新前より少ないです（報告：{before}、更新前：{expected}）"
+  ],
+  "devices-deploy.drain_timeout": [
+    "ノードが処理の完了を待つ再起動でタイムアウトし、切り替えを完了できませんでした。コンピューターで実行中のタスクを確認して再試行してください"
+  ],
+  "devices-deploy.hub_changed": [
+    "ハブのバージョンが変わったため、以前のノード更新タスクを停止しました。もう一度更新してください"
+  ],
+  "devices-deploy.rolled_back": [
+    "更新後もノードが旧バージョンで動作しています。ロールバックした可能性があります。コンピューターの状態を確認して手動で再試行してください"
+  ],
+  "devices-deploy.node_temporary": [
+    "この接続は一時的なノードを使用しています。先に常駐ノードサービスをインストールしてください"
+  ],
+  "devices-deploy.node_unmanaged": [
+    "常駐ノードがlaunchd/systemdで管理されていないため、失敗後の復旧を保証できません"
+  ],
+  "devices-deploy.node_windows_unsupervised": [
+    "このコンピューターのPersona Linkバックグラウンドサービスは、まだノードの更新を受け取れません。コンピューターでpersona-link installを一度実行し直してください"
+  ],
+  "devices-deploy.node_no_executable": [
+    "常駐ノードの実行ファイルを特定できません"
+  ],
+  "devices-deploy.node_bad_executable": [
+    "常駐ノードの実行ファイルを使用できません"
+  ],
+  "devices-deploy.node_no_restart": [
+    "常駐ノードにプロセスの再起動手段がありません"
+  ],
+  "devices-deploy.node_unwritable": [
+    "常駐ノードの実行ファイルのディレクトリに書き込めません"
+  ],
+  "devices-deploy.node_mac_app_bundle": [
+    "常駐ノードは macOS の .app バンドル内で実行されているため、単一のバイナリをそのまま置き換えることはできません。Persona Link.app バンドル全体を更新または再インストールしてください"
+  ],
+  "extension-identity.node_required": [
+    "拡張機能の識別子を変更する前に、このコンピュータのノードを更新してください。既存のデータは保持されます。"
+  ],
+  "extension-identity.node_outdated": [
+    "拡張機能の識別子を変更する前に、{machines} のノードを更新してください。既存のデータは保持されます。"
+  ],
+  "extension-status.attached_version": [
+    "単独で動いているプログラムはバージョン {current} ですが、このアシスタントが承認したのは {approved} です。ハブのマシン上（personad extension upgrade {id} <その remote: ソース>）でそのバージョンを承認するまで使われません"
+  ],
+  "hub-browser.note_outdated": [
+    "このコンピューターのpersonadは古いため、まだego liteを使えません。再デプロイしてください"
+  ],
+  "hub-computer.note_outdated": [
+    "このコンピューターのpersonadは古いため、まだ操作できません。再デプロイしてください"
+  ],
+  "hub-iphone.note_outdated": [
+    "このコンピューターのpersonadは古いため、まだiPhoneを操作できません。再デプロイしてください"
+  ],
+  "hub-machine.deploy_upgrade_first": [
+    "まずこのコンピューターでノードサービスを一度アップグレードしてください。以降はここからリモートで更新できます"
+  ]
+}

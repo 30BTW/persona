@@ -175,7 +175,7 @@ func TestGuestConversationRefusals(t *testing.T) {
 	}
 	f.noGuest = true
 	w = postConversation(t, s, `{"prompt":"x","guest":{"tools":["lark_agent_reply"]}}`)
-	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "personad") {
+	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "这台电脑上的 Persona") {
 		t.Fatalf("an old node: %d %s", w.Code, w.Body)
 	}
 	if len(f.sends) != 0 || len(f.prepared) != 0 {

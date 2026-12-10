@@ -4,5 +4,5 @@
   "one_mac": "只能读一台 Mac，先关掉「{name}」",
   "no_mac": "没有设置「信息」：在 设置 › 扩展 › 信息 选一台 Mac",
   "cfg_machines_title": "读哪台 Mac",
-  "cfg_machines_description": "打开的那台 Mac 上的「信息」由 hub 只读读取（只能开一台：同一个 Apple ID 的 Mac 里是同一份）。开关即时生效。请先在该 Mac 上为 personad 开启「完全磁盘访问权限」，详细步骤见本页或对应连接器的状态说明。"
+  "cfg_machines_description": "打开的那台 Mac 上的「信息」由 Persona 服务器只读读取（只能开一台：同一个 Apple ID 的 Mac 里是同一份）。开关即时生效。请先在该 Mac 上为 personad 开启「完全磁盘访问权限」，详细步骤见本页或对应连接器的状态说明。"
 }

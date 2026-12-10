@@ -93,7 +93,7 @@ func (c *Conn) spawn(ctx context.Context) (*child, error) {
 			return nil, fmt.Errorf("%s 的程序运行不了：%v", c.cfg.Name, err)
 		}
 		if got := strings.TrimSpace(string(out)); got != strings.TrimSpace(c.cfg.Version) {
-			return nil, fmt.Errorf("%s 的程序和 hub 不是同一个版本（%s / %s）", c.cfg.Name, firstLine(got), firstLine(c.cfg.Version))
+			return nil, fmt.Errorf("%s 的程序和 Persona 服务器不是同一个版本（%s / %s）", c.cfg.Name, firstLine(got), firstLine(c.cfg.Version))
 		}
 	}
 	cmd := exec.Command(c.cfg.Path, c.cfg.Args...)
@@ -155,7 +155,7 @@ func (c *Conn) spawn(ctx context.Context) (*child, error) {
 	}
 	if man.Protocol != serve.Protocol {
 		ch.stop()
-		return nil, fmt.Errorf("%s 的程序用的协议版本是 %d，hub 要 %d", c.cfg.Name, man.Protocol, serve.Protocol)
+		return nil, fmt.Errorf("%s 的程序用的协议版本是 %d，Persona 服务器要 %d", c.cfg.Name, man.Protocol, serve.Protocol)
 	}
 	if man.ID != c.cfg.ID {
 		ch.stop()

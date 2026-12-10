@@ -109,7 +109,7 @@
   "status_no_model": "未配置模型",
   "status_no_credentials": "未配置凭据",
   "status_machine_offline": "运行机器离线",
-  "status_node_outdated": "需要更新 node",
+  "status_node_outdated": "那台电脑上的 Persona 需要更新",
   "status_meeting_room_not_claude": "{launcher} 不是 Claude Code，Persona 无法参加会议。请在这里选择 Claude Code 启动器。",
   "err_purpose_not_found": "没有这个模型用途",
   "err_read_tasks": "读不到定时任务",

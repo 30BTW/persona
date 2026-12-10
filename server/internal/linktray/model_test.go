@@ -75,7 +75,7 @@ func TestConnectedLinesFollowTheMac(t *testing.T) {
 		"LAN · 192.0.2.2:8443",
 		"Hub “home” · 2 hubs in its group",
 		"Connected for 1 h 30 min",
-		"Local node online",
+		"Persona's background service is running",
 		"This computer is “desk” on the hub",
 	}
 	if got := texts(v.Lines); strings.Join(got, "\n") != strings.Join(want, "\n") {

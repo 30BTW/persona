@@ -44,7 +44,7 @@ func TestStatusErrorTextRecognizesOnlyKnownShapes(t *testing.T) {
 	}{
 		{"candidate", "内网 192.0.2.10:18662：超时", "LAN 192.0.2.10:18662: timed out"},
 		{"listener", ":18663：端口被占用了", ":18663: the port is already in use"},
-		{"node down", "本机的常驻 node 没在运行（/tmp/node.sock 连不上）：persona-link node install（systemd 用户服务）", "This computer's resident node isn't running (cannot connect to /tmp/node.sock): run persona-link node install (systemd user service)"},
+		{"node down", "本机的常驻 node 没在运行（/tmp/node.sock 连不上）：persona-link node install（systemd 用户服务）", "This computer's Persona background service isn't running (cannot connect to /tmp/node.sock): run persona-link node install (systemd user service)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			requireEqual(t, StatusErrorText(i18n.En, test.canonical), test.english)
@@ -67,7 +67,7 @@ func TestNodeMissingCanonicalAndLocalizedViews(t *testing.T) {
 	err := nodeMissing("linux", "/tmp/node.sock")
 	canonical := "本机的常驻 node 没在运行（/tmp/node.sock 连不上）：persona-link node install（systemd 用户服务）"
 	requireThat(t, err.Error() == canonical, "Error = %q", err)
-	requireEqual(t, ErrorText(i18n.En, err), "This computer's resident node isn't running (cannot connect to /tmp/node.sock): run persona-link node install (systemd user service)")
+	requireEqual(t, ErrorText(i18n.En, err), "This computer's Persona background service isn't running (cannot connect to /tmp/node.sock): run persona-link node install (systemd user service)")
 	if got := ErrorText(i18n.Ja, err); got == canonical || !strings.Contains(got, "/tmp/node.sock") {
 		t.Fatalf("Japanese = %q", got)
 	}

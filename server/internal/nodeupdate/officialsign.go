@@ -16,7 +16,7 @@ const (
 
 // macAppBundleUpdate is the reason a launchd node inside a macOS .app bundle gives: replacing that single binary
 // breaks the bundle seal. The hub translates it by this original text (devices-deploy.node_mac_app_bundle).
-const macAppBundleUpdate = "常驻 node 位于 macOS .app 应用包内，不能原地替换单个二进制文件：请更新或重新安装完整的 Persona Link.app"
+const macAppBundleUpdate = "Persona 后台服务位于 macOS .app 应用包内，不能原地替换单个二进制文件：请更新或重新安装完整的 Persona Link.app"
 
 // officialRequirement and officialVerify are codesign's two runs behind OfficialSigned (tests replace them).
 var (

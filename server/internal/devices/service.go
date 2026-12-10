@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	kindService, errConnectorInvalid = "service", "连接器已经配对给了别的 hub，原来的凭据失效：在管理界面重新配对这台电脑"
+	kindService, errConnectorInvalid = "service", "连接器已经配对给了别的 Persona 服务器，原来的凭据失效：在管理界面重新配对这台电脑"
 	connectorDialTimeout             = 10 * time.Second
 )
 
@@ -145,7 +145,7 @@ func connectorError(resp *http.Response) *connectorHTTPError {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return &connectorHTTPError{retry: retryAfterOf(resp), msg: "连接器那边试错太多次，暂时拒绝：稍后再试"}
 	case resp.StatusCode == http.StatusUnauthorized:
-		return &connectorHTTPError{retry: connectorRefusedWait, msg: "连接器不认这台 hub 的凭据：重新配对"}
+		return &connectorHTTPError{retry: connectorRefusedWait, msg: "连接器不认这台 Persona 服务器的凭据：重新配对"}
 	case e.Error == "node_unavailable" && strings.HasPrefix(msg, link.NodeDownSelf+link.NodeDownMarker):
 		return &connectorHTTPError{msg: clip("这台电脑的"+strings.TrimPrefix(msg, link.NodeDownSelf), 200)}
 	case e.Error == "node_unavailable" && strings.Contains(msg, link.NodeDownMarker):

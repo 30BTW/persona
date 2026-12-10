@@ -143,7 +143,7 @@ func (n *Node) runHerdrInstall(h *herdrHost, done chan struct{}) {
 	n.logf("herdr: not installed, installing herdr %s", herdrRelease.Version)
 	path, err := installHerdr(ctx)
 	if err == nil && findHerdr(ctx, h.c.Bin) == "" {
-		err = fmt.Errorf("装好了 %s，可 node 还是找不到 herdr 命令", path)
+		err = fmt.Errorf("装好了 %s，可这台电脑上的 Persona 还是找不到 herdr 命令", path)
 	}
 	if err != nil {
 		n.logf("herdr: install failed: %v", err)
@@ -249,8 +249,8 @@ func downloadHerdr(ctx context.Context, src string, w io.Writer) error {
 		return nil
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("下载 herdr %s 太慢，%s 内没下完（%s）：网络慢或要走代理，可给这台电脑的 node 设 HTTPS_PROXY 后重启它再试，或手动安装 herdr",
+		return fmt.Errorf("下载 herdr %s 太慢，%s 内没下完（%s）：网络慢或要走代理，可给这台电脑上的 Persona 设 HTTPS_PROXY 后重启它再试，或手动安装 herdr",
 			v, herdrInstallTimeout, host)
 	}
-	return fmt.Errorf("没能下载 herdr %s：连不上 %s（%v）。这台电脑可能要走代理：给它的 node 设 HTTPS_PROXY 后重启它再试，或手动安装 herdr", v, host, err)
+	return fmt.Errorf("没能下载 herdr %s：连不上 %s（%v）。这台电脑可能要走代理：给它上面的 Persona 设 HTTPS_PROXY 后重启它再试，或手动安装 herdr", v, host, err)
 }

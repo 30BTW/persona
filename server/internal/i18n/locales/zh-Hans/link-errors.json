@@ -46,7 +46,7 @@
   "dns_failed": "域名解析不了",
   "pair_link_invalid": "这不是 personad hub pair 给的配对链接（persona://link?… 或 persona://pair?…）",
   "pair_token_missing": "配对链接里没有 token",
-  "pair_pin_without_tls": "配对链接有指纹却没有 TLS 端口：在 hub 上重新运行 personad hub pair --machine",
+  "pair_pin_without_tls": "配对链接有指纹却没有 TLS 端口：在运行 Persona 服务器的电脑上重新运行 personad hub pair --machine",
   "pair_tls_required": "这台 hub 没开 TLS（hub.json 的 public.tls_listen），public_url 也不是 https 的反向代理地址：电脑链路只走 HTTPS",
   "pair_no_addresses": "配对链接里没有 hub 的地址",
   "pair_machine_mismatch": "这条配对链接是给 {expected} 的，不是 {actual}",

@@ -124,7 +124,7 @@ func (h *Manager) reconcileIMessageAI(ctx context.Context) {
 	}
 }
 
-var errNotAMachine = errors.New("信息's Mac is not a machine of this hub")
+var errNotAMachine = errors.New("「信息」所在的 Mac 不在这台 Persona 服务器的电脑列表里")
 
 // imessageCall asks the Mac's node, turning its failures into the connector's errors.
 func (h *Manager) imessageCall(machine string) imessagewire.Caller {

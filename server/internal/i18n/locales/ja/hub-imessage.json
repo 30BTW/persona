@@ -5,7 +5,7 @@
   "reader_not_official": "Mac の「メッセージ」を読めるのは公式の「メッセージ」拡張機能だけです",
   "checking": "{name} に確認しています…",
   "offline": "{name} はオフラインです",
-  "node_too_old": "{name} の personad が古いため「メッセージ」を読めません。更新してください",
+  "node_too_old": "{name} の Persona が古いため「メッセージ」を読めません。更新してください",
   "no_permission": "macOS が {name} 上の「メッセージ」を Persona が読み取ることを許可していません。「フルディスクアクセス」を許可してください",
   "no_chat": "この会話はありません",
   "not_a_mac": "{name} は Mac ではないか、「メッセージ」のデータがありません",

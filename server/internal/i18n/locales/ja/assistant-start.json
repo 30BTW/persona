@@ -3,7 +3,7 @@
   "main_changed": "メインチャットはすでに切り替わっています。更新してからもう一度お試しください。",
   "main_busy": "メインチャットが回答中または圧縮中です。止まってから新しく作成してください。",
   "compacting": "会話はまだ圧縮中です。",
-  "guest_node_too_old": "このコンピュータの personad は古いため、ゲスト会話に対応していません。更新してからもう一度お試しください。",
+  "guest_node_too_old": "このコンピューターの Persona は古いため、ゲスト会話に対応していません。更新してからもう一度お試しください。",
   "launcher_not_main_chat": "「{launcher}」は {machine} で Agent を起動できますが、アシスタントの会話は実行できないため、このメッセージは送信していません。ランチャーのメニューで別のものを選んで送り直してください。",
   "launcher_not_main_chat_instead": "「{launcher}」は {machine} で Agent を起動できますが、アシスタントの会話は実行できないため、このメッセージは送信していません。ランチャーのメニューで「{instead}」を選んで送り直してください。",
   "launcher_other_kind": "「{launcher}」は {launcher_agent} で動きますが、この会話は {conversation_agent} で動いていて途中で変えられないため、このメッセージは送信していません。{conversation_agent} のランチャーを選ぶか、「{launcher}」で新しい会話を始めてください。",

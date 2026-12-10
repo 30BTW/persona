@@ -217,6 +217,23 @@ func readCatalog(l Lang) map[string]string {
 	return loadLang(l)
 }
 
+// retired is l's _retired.json: earlier wordings of catalog strings, by key, that deployment records and older
+// computers still carry. Only the reverse templates read it, so such text still translates; nothing shows it.
+func retired(l Lang) map[string][]string {
+	raw, err := files.ReadFile(path.Join("locales", string(l), "_retired.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		panic(err)
+	}
+	var m map[string][]string
+	if err := json.Unmarshal(raw, &m); err != nil {
+		panic(fmt.Sprintf("i18n: %s/_retired.json: %v", l, err))
+	}
+	return m
+}
+
 func loadLang(l Lang) map[string]string {
 	out := map[string]string{}
 	entries, err := fs.ReadDir(files, "locales/"+string(l))

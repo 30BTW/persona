@@ -147,7 +147,7 @@ func (m *Machine) run(ctx context.Context) {
 				m.waitChange(ctx, 0)
 				continue
 			} else if d := m.d.meshSettling(); d > 0 {
-				m.park("等组里的其他 hub 连上")
+				m.park("等组里的其他 Persona 服务器连上")
 				m.waitChange(ctx, d)
 				continue
 			}

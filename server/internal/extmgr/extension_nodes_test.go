@@ -84,7 +84,7 @@ func TestExtensionIdentityChecksConfiguredNodesBeforeCommit(t *testing.T) {
 			t.Fatalf("refusal does not name %q: %s", want, text)
 		}
 	}
-	refused(check(`["legacy-node"]`), "extension-identity.node_outdated", "Update the node on legacy-node ")
+	refused(check(`["legacy-node"]`), "extension-identity.node_outdated", "Update Persona on legacy-node ")
 	if len(during) == 0 {
 		t.Fatal("the preflight did not probe the legacy node")
 	}

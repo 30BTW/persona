@@ -4,7 +4,7 @@
   "readonly": "This device can only view repository mirror settings.",
   "store": "Couldn't read or save repository mirror settings. Retry in a moment.",
   "node_unavailable": "The selected computer is offline or unavailable.",
-  "unsupported": "This computer's Persona Node doesn't support managed bare mirrors yet.",
+  "unsupported": "Persona on this computer doesn't support managed bare mirrors yet.",
   "sync_failed": "Couldn't sync the managed repository mirror on this computer.",
   "remove_failed": "Couldn't remove the managed repository mirror on this computer.",
   "busy": "This repository mirror is in use. Retry in a moment.",

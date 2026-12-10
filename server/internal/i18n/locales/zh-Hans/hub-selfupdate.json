@@ -52,7 +52,7 @@
   "reason_machines_missing": "这些机器 2 分钟内没连回来：{machines}",
   "list_sep": "、",
   "push_updated_title": "hub 已更新到 {version}",
-  "push_updated_body": "助手和 Agent 都空闲时自动装上的；各台电脑上的 personad 也会换成这一版。",
+  "push_updated_body": "助手和 Agent 都空闲时自动装上的；各台电脑上的 Persona 也会换成这一版。",
   "check_failed": "检查更新失败：{error}",
   "not_release_docker": "这个 hub 不能自己更新：Docker 里的 hub 由新镜像更新（docker compose pull && docker compose up -d）",
   "not_release_no_source": "hub 无法自行更新。未配置发布版更新源。在 hub.json 中设置 update.url，然后重启 hub。",

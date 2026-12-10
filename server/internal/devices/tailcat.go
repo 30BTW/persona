@@ -148,7 +148,7 @@ func (m *Machine) tailcatDial(ctx context.Context) (net.Conn, error) {
 	c, err := d.Dial(ctx, m.cfg.TailcatAddr, tunnel.NodePort)
 	if errors.Is(err, context.DeadlineExceeded) {
 		// What a node not running, not set up for this hub's key, or not listening yet looks like: no answer at all.
-		return nil, errors.New("tailcat 连不上：那台电脑的常驻 node 没在跑，或没有加这个 hub 的 key（personad node tailcat init）")
+		return nil, errors.New("tailcat 连不上：那台电脑上的 Persona 后台服务没在跑，或没有加这个 Persona 服务器的 key（personad node tailcat init）")
 	}
 	return c, err
 }

@@ -177,7 +177,7 @@ func (r *Registry) PreviewMarket(ctx context.Context, mk *Market, marketID strin
 	}
 	pkg := e.PackageFor(Platform())
 	if pkg == nil {
-		return nil, fmt.Errorf("%s 没有这台 hub（%s）能用的包", e.Parsed.ID, Platform())
+		return nil, fmt.Errorf("%s 没有这台 Persona 服务器（%s）能用的包", e.Parsed.ID, Platform())
 	}
 	src := Source{Kind: "market", Path: marketID + "/" + e.Parsed.ID}
 	pv, err := r.previewIdentity(ctx, src, upgrade, renameFrom, IsOfficialMarket(mk.Spec.String()) && verifiedKey != "" && verifiedKey == Official.SigningKey, func(dir string) (string, error) {
@@ -490,7 +490,7 @@ func (r *Registry) checkPackageFiles(ctx context.Context, m *Manifest, root stri
 	}
 	if m.Node != nil {
 		if !NodePrograms {
-			return errors.New("这个版本的 hub 还不能在电脑上运行扩展的程序（node 段），先升级 hub")
+			return errors.New("这个版本的 Persona 服务器还不能在电脑上运行扩展的程序（node 段），先升级 Persona 服务器")
 		}
 		// Every computer's program is in the package: the hub sends each machine the one for its platform.
 		for _, platform := range slices.Sorted(maps.Keys(m.Node.Command.ByPlatform)) {

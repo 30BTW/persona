@@ -5,7 +5,7 @@
   "reader_not_official": "只有官方的「信息」扩展能读 Mac 上的「信息」",
   "checking": "正在问 {name}…",
   "offline": "{name} 不在线",
-  "node_too_old": "{name} 上的 personad 太旧，更新后才能读「信息」",
+  "node_too_old": "{name} 上的 Persona 太旧，更新后才能读「信息」",
   "no_permission": "macOS 不让 Persona 读 {name} 上的「信息」：要给它「完全磁盘访问权限」",
   "no_chat": "没有这个会话",
   "not_a_mac": "{name} 不是 Mac，或者上面没有「信息」的数据",

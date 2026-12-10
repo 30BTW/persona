@@ -204,7 +204,7 @@ func (n *Node) codexRoute(id string) (route, note string) {
 				}
 			}
 		}
-		return codexRouteTerminal, "不在共享的 app-server 上（带 -c 的启动器、在自己进程里跑的会话、没有守护进程的 0.153）"
+		return codexRouteTerminal, "不在共享的 app-server 上（带 -c 的启动器、在自己进程里跑的会话、还没有共享 app-server 的 Codex 0.153）"
 	}
 	return codexRouteTerminal, err.Error()
 }

@@ -1,5 +1,5 @@
 {
-  "note_outdated": "このコンピューターのpersonadは古いため、まだiPhoneを操作できません。再デプロイしてください",
+  "note_outdated": "このコンピューターの Persona は古いため、まだiPhoneを操作できません。再デプロイしてください",
   "err_off": "iPhone操作の拡張機能がオフか、このコンピューターはiPhoneに接続できません",
   "err_consent_device": "iPhoneの操作を許可できるのは、サインイン済みのご自身のPersonaアプリだけです",
   "err_no_device": "どのiPhoneか指定されていません",

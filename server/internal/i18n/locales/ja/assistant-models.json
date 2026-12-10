@@ -109,7 +109,7 @@
   "status_no_model": "モデル未設定",
   "status_no_credentials": "認証情報未設定",
   "status_machine_offline": "実行マシンがオフライン",
-  "status_node_outdated": "ノードの更新が必要",
+  "status_node_outdated": "そのコンピューターの Persona の更新が必要",
   "status_meeting_room_not_claude": "{launcher} は Claude Code ではないため、Persona は会議に参加できません。ここで Claude Code のランチャーを選んでください。",
   "err_purpose_not_found": "このモデルの用途はありません",
   "err_read_tasks": "定期タスクを読み込めません",

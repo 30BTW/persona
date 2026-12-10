@@ -21,7 +21,7 @@
   "modes_partial_terminal_finished": "本次请求里前面的设置可能已经生效或进入排队，但后续修改发出前这个 Agent 的终端已经结束。请先确认当前设置，并在电脑上重新打开或恢复后再试。",
   "modes_partial_dialog_open": "本次请求里前面的设置可能已经生效或进入排队，但终端正在等待选择，后续修改没有执行。请先确认当前设置，并在终端里处理提示。",
   "modes_partial_failed": "本次请求里前面的设置可能已经生效或进入排队，但后续的修改未能完成。请先确认当前设置，再决定要不要重试。",
-  "modes_partial_node_outdated": "本次请求里前面的设置可能已经生效或进入排队，但这台电脑上的 personad 版本太旧，还不支持 ultracode。请先确认当前设置，并更新这台电脑的 node 后再开启 ultracode。",
+  "modes_partial_node_outdated": "本次请求里前面的设置可能已经生效或进入排队，但这台电脑上的 Persona 版本太旧，还不支持 ultracode。请先确认当前设置，并更新这台电脑上的 Persona 后再开启 ultracode。",
   "prompt_changed": "终端提示已变化，请刷新后再回答。",
   "attach_busy": "另一客户端正在使用这段会话，请等待它可用。",
   "terminal_not_ready": "电脑上的终端还没准备好启动 Agent，这次什么都没发出去，请再试一次。",

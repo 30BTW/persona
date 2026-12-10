@@ -17,6 +17,12 @@ import (
 //	UPDATE_GOLDEN=1 go test ./internal/prompts -run Injected
 const injectedFixtures = "../../../spec/fixtures/injected/cases.json"
 
+// injectedSplit names the cases reworded after their shared copy froze, each with the file under split/ that holds its
+// current form (spec/fixtures/injected/README.md, "split/"). cases.json keeps the frozen copy as it is, so a reader
+// that does not load split/ keeps passing; the hub, the web and Apple read split/ and take its cases instead. A shared
+// expectation would otherwise stop any one client from changing the wording.
+var injectedSplit = map[string]string{"system_lost_tasks": "split/lost_tasks.json"}
+
 type injectedCase struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
@@ -70,9 +76,9 @@ func injectedCases() []injectedCase {
 		c("followup_wake", "叫醒等待中的 Agent。", "server/internal/prompts/agents/wake.md",
 			RenderAgentWake(AgentWake{Attempt: 2, Wait: "CI 跑完", Then: "合并", Agent: "构建", AgentLine: "好了"}),
 			&proto.Injected{Kind: "followup", State: "wake", Title: "CI 跑完", Line: "Persona 叫醒了它：看看「CI 跑完」好了没有"}),
-		c("system_lost_tasks", "node 重启丢了后台任务：数出几个。", "server/internal/prompts/assistant/lost_tasks.md",
+		c("system_lost_tasks", "助手所在电脑上的 Persona 重启，丢了后台任务：数出几个。", "server/internal/prompts/assistant/lost_tasks.md",
 			RenderLostTasks([]string{"npm test", "监控 CI"}),
-			&proto.Injected{Kind: "system", State: "lost_tasks", Line: "node 重启过，2 个后台任务停了"}),
+			&proto.Injected{Kind: "system", State: "lost_tasks", Line: "助手所在电脑上的 Persona 重启过，2 个后台任务停了"}),
 		c("snapshot_before", "前面带着实时快照块的也认。", notice,
 			RenderTurnContext(TurnContext{Sections: []TurnSection{{Text: "- 现在：……"}}})+"\n"+RenderTaskNotice(TaskNotice{Title: "跑测试", State: "done"}),
 			&proto.Injected{Kind: "task_notice", State: "done", Title: "跑测试", Line: "任务「跑测试」做完了"}),
@@ -99,30 +105,74 @@ func TestParseInjected(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", c.Name, g, w)
 		}
 	}
-	// The shape every spec/fixtures domain has (spec/README.md "夹具约定").
-	b, err := json.MarshalIndent(struct {
+	// cases.json keeps each split case's frozen copy as it is on disk; its current form goes to its split/ file.
+	frozen := map[string]injectedCase{}
+	if raw, err := os.ReadFile(injectedFixtures); err == nil {
+		var f struct {
+			Cases []injectedCase `json:"cases"`
+		}
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range f.Cases {
+			if _, ok := injectedSplit[c.Name]; ok {
+				frozen[c.Name] = c
+			}
+		}
+	}
+	var shared []injectedCase
+	split := map[string][]injectedCase{}
+	for _, c := range cases {
+		file, ok := injectedSplit[c.Name]
+		if !ok {
+			shared = append(shared, c)
+			continue
+		}
+		old, ok := frozen[c.Name]
+		if !ok {
+			t.Fatalf("%s has no frozen copy of %s to keep", injectedFixtures, c.Name)
+		}
+		shared = append(shared, old)
+		split[file] = append(split[file], c)
+	}
+	// The shape every spec/fixtures domain has (spec/README.md "夹具约定"); a split file also names what it replaces.
+	golden := map[string]any{injectedFixtures: struct {
 		Version int            `json:"version"`
 		Cases   []injectedCase `json:"cases"`
-	}{1, cases}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
+	}{1, shared}}
+	for file, cs := range split {
+		var names []string
+		for _, c := range cs {
+			names = append(names, c.Name)
+		}
+		golden[filepath.Join(filepath.Dir(injectedFixtures), file)] = struct {
+			Version  int            `json:"version"`
+			Replaces []string       `json:"replaces"`
+			Cases    []injectedCase `json:"cases"`
+		}{1, names, cs}
 	}
-	b = append(b, '\n')
-	if os.Getenv("UPDATE_GOLDEN") != "" {
-		if err := os.MkdirAll(filepath.Dir(injectedFixtures), 0o755); err != nil {
+	for file, v := range golden {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(injectedFixtures, b, 0o644); err != nil {
-			t.Fatal(err)
+		b = append(b, '\n')
+		if os.Getenv("UPDATE_GOLDEN") != "" {
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		}
-		return
-	}
-	have, err := os.ReadFile(injectedFixtures)
-	if err != nil {
-		t.Fatalf("%v (UPDATE_GOLDEN=1 writes it)", err)
-	}
-	if !bytes.Equal(have, b) {
-		t.Errorf("%s is out of date (UPDATE_GOLDEN=1 rewrites it)", injectedFixtures)
+		have, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("%v (UPDATE_GOLDEN=1 writes it)", err)
+		}
+		if !bytes.Equal(have, b) {
+			t.Errorf("%s is out of date (UPDATE_GOLDEN=1 rewrites it)", file)
+		}
 	}
 }
 

@@ -114,7 +114,7 @@ func (r *Reader) denied(st Status) Status {
 		st.Guide = []string{
 			"在这台 Mac 上打开「系统设置 › 隐私与安全性 › 完全磁盘访问权限」",
 			"点「+」，按 ⇧⌘G 输入 " + exe + "，选中它，打开它的开关",
-			"回到 Persona 刷新。personad 更新后如果又读不了，把它的开关关了再打开",
+			"回到 Persona 刷新。Persona 更新后如果又读不了，把它的开关关了再打开",
 		}
 	} else {
 		st.Guide = []string{

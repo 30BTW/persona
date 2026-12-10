@@ -219,9 +219,9 @@ func TestPreflightCheckWordsOnAMac(t *testing.T) {
 		{item: 1, path: items[1].path + "/review", target: "../../Desktop/skills/review", link: true, state: "hung"},
 	}, unchecked: 1}
 	for via, who := range map[string]string{
-		"launchd": "/Users/me/.persona/bin/personad（启动 node 的 launchd 服务运行的程序）",
+		"launchd": "/Users/me/.persona/bin/personad（Persona 后台服务运行的程序）",
 		"ssh":     "sshd-keygen-wrapper",
-		"":        "运行 node 的终端或 App",
+		"":        "运行这台电脑上 Persona 的终端或 App",
 	} {
 		env := preflightEnv{goos: "darwin", home: home, via: via, exe: "/Users/me/.persona/bin/personad", stall: preflightStall}
 		c := preflightCheck(link, items, env)

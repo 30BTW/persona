@@ -142,7 +142,7 @@ func TestOfflineMachine(t *testing.T) {
 func TestEveryFailureSaysWhatToDo(t *testing.T) {
 	for err, want := range map[error]string{
 		ErrNoMachine:   "不是已有的电脑",
-		ErrNodeTooOld:  "Mac 的 personad 太旧",
+		ErrNodeTooOld:  "Mac 上的 Persona 太旧",
 		ErrNoGh:        "Mac 上没有 gh",
 		ErrNotSignedIn: "gh auth login --insecure-storage",
 	} {

@@ -1,11 +1,11 @@
 {
   "manifest_description": "Let the assistant use ego lite on your Mac to open web pages, click, fill forms and take screenshots, using the sites you are signed into in ego. Install ego lite on that Mac and finish its first-time setup.",
   "manifest_name": "Browser (ego lite)",
-  "note_outdated": "The personad on this computer is too old to use ego lite. Redeploy it",
+  "note_outdated": "Persona on this computer is too old to use ego lite. Redeploy it",
   "err_off": "The browser extension is off, or this isn’t a Mac",
   "err_not_enabled": "The browser extension isn’t on for this computer",
   "err_offline": "Machine offline",
-  "err_outdated_install": "The personad on this computer is too old to install ego lite. Redeploy it",
+  "err_outdated_install": "Persona on this computer is too old to install ego lite. Redeploy it",
   "confirm_script": "Run a script in the browser on “{machine}”: {line}",
   "confirm_download": "Retrieve “{filename}” from Persona browser downloads on “{source}” for “{destination}”",
   "fill_agent": "Browser",

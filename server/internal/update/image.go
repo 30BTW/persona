@@ -73,7 +73,7 @@ func (im Image) base() string {
 }
 
 // ErrPrivate: the registry wants credentials for the image (a private package).
-var ErrPrivate = errors.New("镜像是私有的，hub 查不了")
+var ErrPrivate = errors.New("镜像是私有的，Persona 服务器查不了")
 
 // LatestVersion asks the registry for the image's tags and returns the newest release among them (X.Y.Z, no
 // pre-releases, edge or sha-…); "" when it has none. token is a read token for a private image ("" for none).

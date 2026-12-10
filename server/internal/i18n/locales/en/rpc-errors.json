@@ -21,7 +21,7 @@
   "modes_partial_terminal_finished": "Earlier settings in this request may already have changed or been queued, but the agent’s terminal ended before the remaining change could be sent. Check the current settings, then reopen or resume the agent before trying again.",
   "modes_partial_dialog_open": "Earlier settings in this request may already have changed or been queued, but the terminal is waiting for a choice before the remaining change can run. Check the current settings and resolve the terminal prompt first.",
   "modes_partial_failed": "Earlier settings in this request may already have changed or been queued, but a remaining change could not be completed. Check the current settings before trying again.",
-  "modes_partial_node_outdated": "Earlier settings in this request may already have changed or been queued, but personad on this computer is too old for ultracode. Check the current settings and update this computer’s node before trying ultracode again.",
+  "modes_partial_node_outdated": "Earlier settings in this request may already have changed or been queued, but Persona on this computer is too old for ultracode. Check the current settings and update Persona on this computer before trying ultracode again.",
   "prompt_changed": "The terminal prompt has changed. Refresh before answering.",
   "attach_busy": "This session is busy in another client. Wait until it is available.",
   "terminal_not_ready": "The computer’s terminal wasn’t ready to start the agent. Nothing was sent; try again.",

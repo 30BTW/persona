@@ -53,7 +53,7 @@
   "reason_machines_missing": "These machines didn’t reconnect within 2 minutes: {machines}",
   "list_sep": ", ",
   "push_updated_title": "Hub updated to {version}",
-  "push_updated_body": "Installed automatically while the assistant and agents were idle. personad on your computers will switch to this version too.",
+  "push_updated_body": "Installed automatically while the assistant and agents were idle. Persona on your computers will switch to this version too.",
   "check_failed": "Couldn’t check for updates: {error}",
   "not_release_docker": "This hub can’t update itself: a hub in Docker updates with a new image (docker compose pull && docker compose up -d)",
   "not_release_no_source": "This hub can’t update itself. No release update source is configured. Set update.url in hub.json and restart the hub.",

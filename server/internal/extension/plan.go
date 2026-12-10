@@ -271,7 +271,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 			}
 		}
 		if len(failures) > 0 {
-			r.planProblem = &PlanError{"恢复未完成，已保留包和备份，请重新加载 hub 后核对", errors.Join(append([]error{cause}, failures...)...)}
+			r.planProblem = &PlanError{"恢复未完成，已保留包和备份，请重新加载 Persona 服务器后核对", errors.Join(append([]error{cause}, failures...)...)}
 			return nil, nil, r.planProblem
 		}
 		_ = os.RemoveAll(backupRoot)
@@ -333,7 +333,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 		}
 		var unknown *CommitUnknownError
 		if errors.As(err, &unknown) {
-			r.planProblem = &PlanError{"提交确认丢失，未激活；已保留包和备份，请重新加载 hub 后核对", err}
+			r.planProblem = &PlanError{"提交确认丢失，未激活；已保留包和备份，请重新加载 Persona 服务器后核对", err}
 			return nil, nil, r.planProblem
 		}
 		return restore(err)

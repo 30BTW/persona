@@ -72,7 +72,7 @@
   "protocol_version": "プロトコルのバージョンは{current}ですが、ハブには{required}が必要です",
   "wrong_id": "プログラムのIDは「{current}」ですが、「{required}」ではありません",
   "wrong_version": "プログラムのバージョンは「{current}」ですが、「{required}」ではありません",
-  "attached_version": "単独で動いているプログラムはバージョン {current} ですが、このアシスタントが承認したのは {approved} です。ハブのマシン上（personad extension upgrade {id} <その remote: ソース>）でそのバージョンを承認するまで使われません",
+  "attached_version": "単独で動いているプログラムはバージョン {current} ですが、このアシスタントが承認したのは {approved} です。Persona サーバーを動かしているコンピューター上（personad extension upgrade {id} <その remote: ソース>）でそのバージョンを承認するまで使われません",
   "attached_package_version": "単独で動いているプログラムはバージョン {current} ですが、インストール済みのパッケージは {approved} です。一致するまで使われません。バージョン {approved} を動かすか、切り離して（personad extension detach {id}）パッケージをアップグレードし、もう一度接続してください",
   "attach_source": "接続にはプログラムのソケットが必要です：remote:rpc=<socket>,http=<socket>",
   "attach_not_installed": "拡張機能{id}はインストールされたパッケージではありません（内蔵のものとmanager.jsonのものは接続できません）",
