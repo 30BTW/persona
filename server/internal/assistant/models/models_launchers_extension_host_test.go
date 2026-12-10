@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"encoding/json"
@@ -10,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,20 +35,20 @@ var strippedLauncherKeys = []string{
 }
 
 // extensionListRequest answers GET /api/v1/launchers as an extension's token (the hub already checked its scope).
-func extensionListRequest(t *testing.T, s *Service) *httptest.ResponseRecorder {
+func extensionListRequest(t *testing.T, s *Component) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/launchers", nil)
-	req.Header.Set(RoleHeader, roleExtension)
-	req.Header.Set(ExtensionHeader, "notes.extension")
+	req.Header.Set(assistantwire.RoleHeader, roleExtension)
+	req.Header.Set(assistantwire.ExtensionHeader, "notes.extension")
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
+	s.host.(*serviceHost).ServeHTTP(rec, req)
 	return rec
 }
 
 // seedRedactionProvider stores a launcher carrying every kind of sensitive field through the service's own path.
-func seedRedactionProvider(t *testing.T, s *Service) {
+func seedRedactionProvider(t *testing.T, s *Component) {
 	t.Helper()
-	putLaunchers(t, s, models.StoredLauncher{
+	putLaunchers(t, s, StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{
 			Name:       "gw",
 			BaseURL:    "https://gw.example.com",

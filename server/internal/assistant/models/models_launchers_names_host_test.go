@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"encoding/json"
@@ -10,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,10 +15,10 @@ import (
 // docs/integrations/launchers.md "Display names").
 
 // addCustom is POST /api/v1/launchers without a preset, with a model so the rest of the checks pass.
-func addCustom(t *testing.T, s *Service, fields string) (int, models.LauncherView) {
+func addCustom(t *testing.T, s *Component, fields string) (int, LauncherView) {
 	t.Helper()
 	code, out := postLauncher(t, s, "en", `{`+fields+`,"model":"m"}`)
-	var v models.LauncherView
+	var v LauncherView
 	if code == 200 {
 		if err := json.Unmarshal(out["launcher"], &v); err != nil {
 			t.Fatal(err)
@@ -80,10 +77,10 @@ func TestAddWithoutAPresetGetsAName(t *testing.T) {
 	}
 }
 
-func managedView(t *testing.T, s *Service, name string) models.LauncherView {
+func managedView(t *testing.T, s *Component, name string) LauncherView {
 	t.Helper()
 	var out struct {
-		Launcher models.LauncherView `json:"launcher"`
+		Launcher LauncherView `json:"launcher"`
 	}
 	if err := json.Unmarshal(getJSON(t, s, "/api/v1/launchers/"+name), &out); err != nil {
 		t.Fatal(err)

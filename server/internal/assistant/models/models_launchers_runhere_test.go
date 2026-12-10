@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -27,7 +25,7 @@ func TestManagedCodexLauncherFollowsTheNodes(t *testing.T) {
 			if rec := request(s, "POST", "/api/v1/launchers", `{"name":"mycx","agent":"codex","base_url":"https://gw.example.com","model":"m"}`); rec.Code != 200 {
 				t.Fatalf("%d %s", rec.Code, rec.Body.String())
 			}
-			got, err := s.models().MachineLaunchers(context.Background(), "server")
+			got, err := s.MachineLaunchers(context.Background(), "server")
 			if err != nil {
 				t.Fatal(err)
 			}

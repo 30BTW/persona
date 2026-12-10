@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -11,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -51,7 +48,7 @@ func rowsText(models []proto.AgentModel) []string {
 func TestGatewayProviderListOneRowPerModel(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := modelService(t)
-	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway-api", BaseURL: "https://gateway.example.com/v1",
+	putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway-api", BaseURL: "https://gateway.example.com/v1",
 		Model: "claude-opus-5-5", Models: []proto.ProviderModel{{ID: "claude-opus-5-5"}}}, DisplayName: "Gateway API"})
 	f.agentModels = map[string][]proto.AgentModel{"gateway-api": gatewayCatalog()}
 	for i, m := range f.agentModels["gateway-api"] {
@@ -68,7 +65,7 @@ func TestGatewayProviderListOneRowPerModel(t *testing.T) {
 		"/api/v1/machines/server/launchers/gateway-api/models?purpose=agent.new"} {
 		r := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path, nil)
-		s.ServeHTTP(r, req.WithContext(i18n.With(req.Context(), i18n.En))) // the hub's middleware sets the request's language
+		s.host.(*serviceHost).ServeHTTP(r, req.WithContext(i18n.With(req.Context(), i18n.En))) // the hub's middleware sets the request's language
 		var res proto.LauncherModels
 		if err := json.Unmarshal(r.Body.Bytes(), &res); err != nil || r.Code != 200 {
 			t.Fatalf("%s: %d %s", path, r.Code, r.Body.String())
@@ -80,31 +77,31 @@ func TestGatewayProviderListOneRowPerModel(t *testing.T) {
 			t.Fatalf("%s returned internal node catalog metadata", path)
 		}
 	}
-	res, err := s.models().AskLauncherModels(ctx, "server", "gateway-api", false)
+	res, err := s.AskLauncherModels(ctx, "server", "gateway-api", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, model := range []string{"opus", "fable", "sonnet", "haiku", "claude-opus-5-5", "kiro/claude-opus-5-5"} {
-		if !models.ListsModel(res, model) { // Lark's /modelchange, an agent that takes no typed model
+		if !ListsModel(res, model) { // Lark's /modelchange, an agent that takes no typed model
 			t.Errorf("%s is not listed", model)
 		}
-		if !s.models().LauncherHasModel(ctx, "server", "gateway-api", model) {
+		if !s.LauncherHasModel(ctx, "server", "gateway-api", model) {
 			t.Errorf("%s is not the launcher's", model)
 		}
-		if err := s.models().PickedModelRefusal(ctx, "server", "gateway-api", model); err != nil {
+		if err := s.PickedModelRefusal(ctx, "server", "gateway-api", model); err != nil {
 			t.Errorf("%s refused: %v", model, err)
 		}
 	}
-	if aliases, def := s.models().LauncherModelResolution(ctx, "server", "gateway-api"); aliases["opus"] != "claude-opus-5-5" || aliases["haiku"] != "claude-opus-5-5" || def != "claude-opus-5-5" {
+	if aliases, def := s.LauncherModelResolution(ctx, "server", "gateway-api"); aliases["opus"] != "claude-opus-5-5" || aliases["haiku"] != "claude-opus-5-5" || def != "claude-opus-5-5" {
 		t.Fatalf("resolution: %v %q", aliases, def)
 	}
 	// A saved alias is the launcher's own, not a typed ID to offer again.
-	s.models().RememberCustomModel(ctx, "server", "gateway-api", "sonnet")
-	if got := s.models().CustomModels(ctx, "server", "gateway-api"); len(got) != 0 {
+	s.RememberCustomModel(ctx, "server", "gateway-api", "sonnet")
+	if got := s.CustomModels(ctx, "server", "gateway-api"); len(got) != 0 {
 		t.Fatalf("remembered a folded alias: %v", got)
 	}
 	// An ID remembered as typed before that is one of the folded spellings now is not listed twice.
-	if err := s.models().PutSetting(ctx, models.LaunchersCustomModelsKey, []models.CustomModel{{Machine: "server", Launcher: "gateway-api", Model: "fable"},
+	if err := s.PutSetting(ctx, LaunchersCustomModelsKey, []CustomModel{{Machine: "server", Launcher: "gateway-api", Model: "fable"},
 		{Machine: "server", Launcher: "gateway-api", Model: "gw/typed"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,27 +115,27 @@ func TestGatewayProviderListOneRowPerModel(t *testing.T) {
 func TestFoldRepresentativeFollowsTheEffectiveGateway(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := modelService(t)
-	env, err := s.models().SealKey("# the provider's own endpoint\nexport ANTHROPIC_BASE_URL=\"https://api.anthropic.com\" \n")
+	env, err := s.SealKey("# the provider's own endpoint\nexport ANTHROPIC_BASE_URL=\"https://api.anthropic.com\" \n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	toGateway, err := s.models().SealKey("ANTHROPIC_BASE_URL=https://gateway.example.com # its relay")
+	toGateway, err := s.SealKey("ANTHROPIC_BASE_URL=https://gateway.example.com # its relay")
 	if err != nil {
 		t.Fatal(err)
 	}
 	putLaunchers(t, s,
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "official", BaseURL: "https://gateway.example.com", Model: "claude-opus-5-5"}, EnvSealed: env},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "account", Model: "claude-opus-5-5"}},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "relayed", Model: "claude-opus-5-5"}, EnvSealed: toGateway},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "official", BaseURL: "https://gateway.example.com", Model: "claude-opus-5-5"}, EnvSealed: env},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "account", Model: "claude-opus-5-5"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "relayed", Model: "claude-opus-5-5"}, EnvSealed: toGateway},
 		// A Messages API provider is started as Claude Code too, with the same tier alias rows.
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "messages-gw", Kind: "api", API: "messages", BaseURL: "https://gateway.example.com", Model: "claude-opus-5-5"}},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "messages-official", Kind: "api", Model: "claude-opus-5-5"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "messages-gw", Kind: "api", API: "messages", BaseURL: "https://gateway.example.com", Model: "claude-opus-5-5"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "messages-official", Kind: "api", Model: "claude-opus-5-5"}},
 	)
 	f.agentModels = map[string][]proto.AgentModel{"official": gatewayCatalog(), "account": gatewayCatalog(), "relayed": gatewayCatalog(), "zsh-gw": gatewayCatalog(),
 		"messages-gw": gatewayCatalog(), "messages-official": gatewayCatalog()}
 	for name, want := range map[string]string{"official": "opus", "account": "opus", "relayed": "claude-opus-5-5", "zsh-gw": "opus",
 		"messages-gw": "claude-opus-5-5", "messages-official": "opus"} {
-		res, err := s.models().AskLauncherModels(ctx, "server", name, false)
+		res, err := s.AskLauncherModels(ctx, "server", name, false)
 		if err != nil || len(res.Models) != 3 || res.Models[1].ID != want {
 			t.Errorf("%s: %v %v", name, rowsText(res.Models), err)
 		}
@@ -149,11 +146,11 @@ func TestFoldRepresentativeFollowsTheEffectiveGateway(t *testing.T) {
 		{"ANTHROPIC_BASE_URL= # none", ""},
 		{"ANTHROPIC_BASE_URL=https://c.example.com\nANTHROPIC_BASE_URL=https://d.example.com", "https://d.example.com"},
 	} {
-		if got, ok := models.EnvValue(c.env, "ANTHROPIC_BASE_URL"); !ok || got != c.want {
+		if got, ok := EnvValue(c.env, "ANTHROPIC_BASE_URL"); !ok || got != c.want {
 			t.Errorf("%q: %q %v", c.env, got, ok)
 		}
 	}
-	if _, ok := models.EnvValue("OTHER=1", "ANTHROPIC_BASE_URL"); ok {
+	if _, ok := EnvValue("OTHER=1", "ANTHROPIC_BASE_URL"); ok {
 		t.Error("found a variable the env does not set")
 	}
 }
@@ -163,14 +160,14 @@ func TestFoldRepresentativeFollowsTheEffectiveGateway(t *testing.T) {
 func TestDatedSnapshotPickStillSelected(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := modelService(t)
-	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway-api", BaseURL: "https://gateway.example.com/v1",
+	putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway-api", BaseURL: "https://gateway.example.com/v1",
 		Model: "claude-opus-5-5", Models: []proto.ProviderModel{{ID: "claude-opus-5-5"}}}, DisplayName: "Gateway API"})
 	f.agentModels = map[string][]proto.AgentModel{"gateway-api": {
 		{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
 		{ID: "claude-haiku-4-5", Name: "Haiku 4.5"},
 		{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
 	}}
-	res, err := s.models().AskLauncherModels(ctx, "server", "gateway-api", false)
+	res, err := s.AskLauncherModels(ctx, "server", "gateway-api", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,18 +181,18 @@ func TestDatedSnapshotPickStillSelected(t *testing.T) {
 		t.Fatalf("haiku rows:\n%s", strings.Join(haiku, "\n"))
 	}
 	for _, model := range []string{"claude-haiku-4-5", "claude-haiku-4-5-20251001"} {
-		if !models.ListsModel(res, model) {
+		if !ListsModel(res, model) {
 			t.Errorf("%s is not listed", model)
 		}
-		if !s.models().LauncherHasModel(ctx, "server", "gateway-api", model) {
+		if !s.LauncherHasModel(ctx, "server", "gateway-api", model) {
 			t.Errorf("%s is not the launcher's", model)
 		}
-		if err := s.models().PickedModelRefusal(ctx, "server", "gateway-api", model); err != nil {
+		if err := s.PickedModelRefusal(ctx, "server", "gateway-api", model); err != nil {
 			t.Errorf("%s refused: %v", model, err)
 		}
 	}
-	s.models().RememberCustomModel(ctx, "server", "gateway-api", "claude-haiku-4-5-20251001")
-	if got := s.models().CustomModels(ctx, "server", "gateway-api"); len(got) != 0 {
+	s.RememberCustomModel(ctx, "server", "gateway-api", "claude-haiku-4-5-20251001")
+	if got := s.CustomModels(ctx, "server", "gateway-api"); len(got) != 0 {
 		t.Fatalf("remembered a folded snapshot as typed: %v", got)
 	}
 }
@@ -245,7 +242,7 @@ func TestTierAliasRowsNameTheirModel(t *testing.T) {
 			"claude-opus-4-1 Opus 4.1",
 		}},
 	} {
-		res, err := s.models().AskLauncherModels(i18n.With(ctx, c.lang), "server", "work", false)
+		res, err := s.AskLauncherModels(i18n.With(ctx, c.lang), "server", "work", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +250,7 @@ func TestTierAliasRowsNameTheirModel(t *testing.T) {
 			t.Fatalf("%s: got\n%s\nwant\n%s", c.lang, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
 	}
-	res, err := s.models().AskLauncherModels(i18n.With(ctx, i18n.En), "server", "codex-work", false)
+	res, err := s.AskLauncherModels(i18n.With(ctx, i18n.En), "server", "codex-work", false)
 	if err != nil {
 		t.Fatal(err)
 	}

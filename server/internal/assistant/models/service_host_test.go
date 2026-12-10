@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -77,6 +78,10 @@ type serviceHost struct {
 	nodes        map[string]nodeAnswer
 	// offline are the machines whose nodes the test has answer offline (its own answers read it).
 	offline map[string]bool
+	// catalogNodes: the nodes take launchers.catalog (a node from before it answers unknown method); catalog is what
+	// each got.
+	catalogNodes bool
+	catalog      map[string][]proto.ManagedLauncher
 	// The hub's plugins app: the launcher presets and the extensions granted models.
 	presets   []LauncherPreset
 	modelExts []assistantwire.ModelExtension
@@ -359,7 +364,20 @@ func (h *serviceHost) deviceCall(_ context.Context, p assistantwire.DeviceCall) 
 			list = []proto.AgentModel{}
 		}
 		return json.Marshal(proto.LauncherModels{Agent: launcherAgent(name), Models: list})
-	case DeviceLaunchersCatalog, DeviceLaunchersOwnService:
+	case DeviceLaunchersCatalog:
+		if !h.catalogNodes {
+			return nil, fmt.Errorf("unknown method %s", p.Method)
+		}
+		var m struct {
+			Launchers []proto.ManagedLauncher `json:"launchers"`
+		}
+		_ = json.Unmarshal(p.Params, &m)
+		if h.catalog == nil {
+			h.catalog = map[string][]proto.ManagedLauncher{}
+		}
+		h.catalog[p.Device] = m.Launchers
+		return json.RawMessage(`{"ok":true}`), nil
+	case DeviceLaunchersOwnService:
 		return nil, fmt.Errorf("unknown method %s", p.Method)
 	case assistantwire.DeviceLaunchersManaged:
 		var m struct {
@@ -536,6 +554,26 @@ func (h *serviceHost) MachineByName(ctx context.Context, id string) (assistantwi
 	return assistantwire.Device{}, false
 }
 
+// AdmissionLauncherGroups is the root's admissionLauncherGroups: the launcher groups of the admission setting as
+// saved, and whether the gate is on (Enabled nil means on). With no store, nothing saved or a store that cannot be
+// read, that is the zero AdmissionSettings: no launcher groups and the gate on (Service.admissionSettings, whose
+// cache these tests never fill). The root reads this key; a test that saves it gets its own groups here too.
+func (h *serviceHost) AdmissionLauncherGroups(ctx context.Context) ([]LauncherGroup, bool) {
+	var v assistantwire.AdmissionSettings
+	if st := h.Store(); st != nil {
+		if _, err := st.Setting(ctx, "assistant.admission", &v); err != nil {
+			v = assistantwire.AdmissionSettings{}
+		}
+	}
+	return v.LauncherGroups, v.Enabled == nil || *v.Enabled
+}
+
+// OrcaChatDefault: the root's test Service is given no OrcaChats (Options{}), so no computer starts New Agents as Orca
+// chats and a default opens nowhere else (Service.orcaChatDefault).
+func (h *serviceHost) OrcaChatDefault(context.Context, assistantwire.Device, map[string]any, string) map[string]any {
+	return nil
+}
+
 // ProfileChanged: of what the root does when the profile changes, the launcher lists are the models'.
 func (h *serviceHost) ProfileChanged(context.Context) { h.c.InvalidateLauncherListCache("") }
 
@@ -591,6 +629,17 @@ func modelService(t *testing.T) (*Component, *serviceHost, *platformtest.MemStor
 	return newServiceOn(t, f, st), f, st
 }
 
+// scopeService is the root's scopeService: modelService's component with three computers, "server" (the assistant's),
+// "mac", and "work" (carrying legacy WorkMachines metadata), whose nodes take launchers.catalog.
+func scopeService(t *testing.T) (*Component, *serviceHost) {
+	t.Helper()
+	s, f, _ := modelService(t)
+	f.sessions["mac"], f.sessions["work"] = nil, nil
+	f.hello.Assistant.WorkMachines = []string{"work"}
+	f.catalogNodes = true
+	return s, f
+}
+
 // launcherTestService is the root's launcherTestService: modelService's component with its routes served.
 func launcherTestService(t *testing.T) (*Component, http.Handler) {
 	s, h, _ := modelService(t)
@@ -615,6 +664,69 @@ func request(s *Component, method, path, body string) *httptest.ResponseRecorder
 	w := httptest.NewRecorder()
 	s.host.(*serviceHost).ServeHTTP(w, r)
 	return w
+}
+
+// getJSON is the root's getJSON (testkit_launcher): GET path's body, failing the test on anything but 200.
+func getJSON(t *testing.T, s *Component, path string) []byte {
+	t.Helper()
+	w := request(s, "GET", path, "")
+	if w.Code != 200 {
+		t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
+	}
+	return w.Body.Bytes()
+}
+
+// launcherNamesAt is the root's launcherNamesAt (testkit_launcher): what GET path offers, in order.
+func launcherNamesAt(t *testing.T, s *Component, path string) []string {
+	t.Helper()
+	var body struct {
+		Launchers []LauncherWithHealth `json:"launchers"`
+	}
+	raw := getJSON(t, s, path)
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	names := make([]string, 0, len(body.Launchers))
+	for _, l := range body.Launchers {
+		names = append(names, l.Name)
+	}
+	return names
+}
+
+// customIDs is the root's customIDs (models_custom_test): the ids of a /model list's custom entries, in order.
+func customIDs(res proto.LauncherModels) []string {
+	var out []string
+	for _, m := range res.Models {
+		if m.Custom {
+			out = append(out, m.ID)
+		}
+	}
+	return out
+}
+
+// machineModels is the root's machineModels (models_custom_test): the /model list of launcher on machine.
+func machineModels(t *testing.T, s *Component, machine, launcher string) proto.LauncherModels {
+	t.Helper()
+	r := request(s, "GET", "/api/v1/machines/"+machine+"/launchers/"+launcher+"/models", "")
+	if r.Code != http.StatusOK {
+		t.Fatalf("models: %d %s", r.Code, r.Body.String())
+	}
+	var res proto.LauncherModels
+	if err := json.Unmarshal(r.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// mustManagedForNodes is the root's mustManagedForNodes (models_test): what the nodes are given, failing the test on
+// an error.
+func mustManagedForNodes(t *testing.T, s *Component, ctx context.Context) []proto.ManagedLauncher {
+	t.Helper()
+	list, err := s.ManagedForNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
 }
 
 // purposeOf is the root's purposeOf: the purpose id as the model configuration route answers it.
@@ -780,22 +892,6 @@ func putLaunchers(t *testing.T, s *Component, list ...StoredLauncher) {
 	}
 }
 
-func probeResult(t *testing.T, mux http.Handler, path, body string) map[string]any {
-	t.Helper()
-	code, raw := launcherCall(t, mux, "POST", path, body)
-	if code != 200 {
-		t.Fatalf("%s: %d %s", path, code, raw)
-	}
-	if strings.Contains(raw, fakeKey) || strings.Contains(raw, "hdr-secret-value") {
-		t.Fatalf("%s leaked a secret: %s", path, raw)
-	}
-	var out map[string]any
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 type probeRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f probeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -810,6 +906,19 @@ func interceptProbe(t *testing.T, f probeRoundTrip) {
 
 func probeResponse(r *http.Request, status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}
+}
+
+// noCatalog is the root's noCatalog (testkit_models): a fake gateway without a model catalog. Since #25509 a read of
+// the provider list starts a background GET /v1/models per managed gateway; it answers that and local node port probes
+// 404, so h sees only the calls under test.
+func noCatalog(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/v1/models" || r.URL.Path == "/" && (r.UserAgent() == "persona-ports" || r.UserAgent() == compat.PortProbeAgent)) {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	})
 }
 
 // jsonText is v as JSON text (the root's inbox_group.go).

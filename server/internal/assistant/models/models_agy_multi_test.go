@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -8,7 +6,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -29,19 +26,19 @@ func TestCustomAntigravityRuntimeLauncherViewsAndDetails(t *testing.T) {
 	f.mu.Unlock()
 
 	// Listed in Settings > Model Providers with its display name preserved.
-	listRes, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{
+	listRes, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{
 		Method: "GET", Path: "/api/v1/launchers",
-	}, s.lang)
+	}, s.host.Lang)
 	if err != nil || listRes.Status != http.StatusOK {
 		t.Fatalf("GET /api/v1/launchers: %d %s %v", listRes.Status, listRes.Body, err)
 	}
 	var listed struct {
-		Launchers []models.LauncherView `json:"launchers"`
+		Launchers []LauncherView `json:"launchers"`
 	}
 	if err := json.Unmarshal(listRes.Body, &listed); err != nil {
 		t.Fatal(err)
 	}
-	var found *models.LauncherView
+	var found *LauncherView
 	for i := range listed.Launchers {
 		if listed.Launchers[i].Name == "agy-wrap" {
 			found = &listed.Launchers[i]
@@ -56,14 +53,14 @@ func TestCustomAntigravityRuntimeLauncherViewsAndDetails(t *testing.T) {
 	}
 
 	// Detail route populates Antigravity ACP details and models for custom runtime sources.
-	detailRes, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{
+	detailRes, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{
 		Method: "GET", Path: "/api/v1/launchers/agy-wrap",
-	}, s.lang)
+	}, s.host.Lang)
 	if err != nil || detailRes.Status != http.StatusOK {
 		t.Fatalf("GET /api/v1/launchers/agy-wrap: %d %s %v", detailRes.Status, detailRes.Body, err)
 	}
 	var detail struct {
-		Launcher models.LauncherView `json:"launcher"`
+		Launcher LauncherView `json:"launcher"`
 	}
 	if err := json.Unmarshal(detailRes.Body, &detail); err != nil {
 		t.Fatal(err)
@@ -77,14 +74,14 @@ func TestCustomAntigravityRuntimeLauncherViewsAndDetails(t *testing.T) {
 	}
 
 	// Main chat picker offers both the default agy and the custom agy-wrap companion.
-	pickerRes, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{
+	pickerRes, err := serveHTTP(context.Background(), s.host.(*serviceHost), assistantwire.HTTPRequest{
 		Method: "GET", Path: "/api/v1/machines/server/launchers?purpose=assistant",
-	}, s.lang)
+	}, s.host.Lang)
 	if err != nil || pickerRes.Status != http.StatusOK {
 		t.Fatalf("GET assistant picker: %d %s %v", pickerRes.Status, pickerRes.Body, err)
 	}
 	var picker struct {
-		Launchers []ConfiguredLauncher `json:"launchers"`
+		Launchers []assistantwire.ConfiguredLauncher `json:"launchers"`
 	}
 	if err := json.Unmarshal(pickerRes.Body, &picker); err != nil {
 		t.Fatal(err)

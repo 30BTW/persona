@@ -340,71 +340,12 @@ func richLauncherView() LauncherView {
 	}
 }
 
-// extensionLauncherKeys is the exact key set the launchers.read redacted view may carry
-// (extwire/contract.go's ScopeLaunchersRead comment). Every other LauncherView JSON key stays with full credentials.
-var extensionLauncherKeys = []string{
-	"name", "display_name", "kind", "agent", "model", "small_model", "effort",
-	"models", "has_key", "hidden", "pi",
-}
-
-// strippedLauncherKeys are the fields a redacted view must never name: topology, local configuration, billing and
-// secret metadata.
-var strippedLauncherKeys = []string{
-	"api", "source", "base_url", "subagent_model", "custom_model", "custom_model_name", "custom_model_description",
-	"args", "auth", "machines", "permission_modes", "rc_files", "stale", "versions", "opus_model", "sonnet_model",
-	"haiku_model", "fable_model", "subagent_force", "has_headers", "header_names", "has_env", "proxy", "no_proxy",
-	"timeout_ms", "compact_window", "max_context", "disable_one_million_suffix", "origin", "share", "scope_machines",
-	"delivery", "own_service", "key_machines", "legacy_scope", "via_machine", "key_reference",
-	"machine_key_references", "definitions", "details",
-}
-
-var extensionProviderModelKeys = []string{"id", "name"}
-
-// gatewayCatalog is Claude Code's /model list on a Persona-managed gateway provider whose tiers all name one model, as
-// captured live (2026-11-18, Claude Code 2.1.291; IDs, names and resolutions only): every tier alias reads "Opus 5.5",
-// and the gateway's own entry for another route of it reads the same.
-func gatewayCatalog() []proto.AgentModel {
-	return []proto.AgentModel{
-		{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
-		{ID: "opus", Name: "Opus 5.5", Description: "Custom Opus model (claude-opus-5-5)", Resolved: "claude-opus-5-5", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "high"},
-		{ID: "fable", Name: "Opus 5.5", Description: "Custom Fable model (claude-opus-5-5)", Resolved: "claude-opus-5-5"},
-		{ID: "sonnet", Name: "Opus 5.5", Description: "Custom Sonnet model (claude-opus-5-5)", Resolved: "claude-opus-5-5"},
-		{ID: "haiku", Name: "Opus 5.5", Description: "Custom Haiku model (claude-opus-5-5)", Resolved: "claude-opus-5-5"},
-		{ID: "kiro/claude-opus-5-5", Name: "Opus 5.5", Description: "From gateway"},
-	}
-}
-
-// rowsText is a list as one line a row: id, name, what it resolves to and its aliases.
-func rowsText(models []proto.AgentModel) []string {
-	var out []string
-	for _, m := range models {
-		s := m.ID + " " + m.Name
-		if m.Resolved != "" {
-			s += " → " + m.Resolved
-		}
-		if len(m.Aliases) > 0 {
-			s += fmt.Sprintf(" %v", m.Aliases)
-		}
-		out = append(out, s)
-	}
-	return out
-}
-
 func orStr(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
 }
-
-// Recorded 403 bodies (#4482). Anthropic's region block comes before the key is looked at; the rest are a key that
-// lacks access, at Anthropic and at other vendors, and keep the plain 403 text.
-const (
-	anthropicRegionBlocked = `{"type":"error","error":{"type":"forbidden","message":"Request not allowed"}}`
-	anthropicPermission    = `{"type":"error","error":{"type":"permission_error","message":"Your API key does not have permission to use the specified resource."}}`
-	openAIStyleForbidden   = `{"error":{"message":"The API key doesn't have permission to access this model","type":"permission_denied_error"}}`
-	plainForbidden         = `<html><body>403 Forbidden</body></html>`
-)
 
 func golden(t *testing.T, name, got string) {
 	t.Helper()

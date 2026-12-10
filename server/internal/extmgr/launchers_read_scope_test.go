@@ -9,8 +9,8 @@ import (
 
 // The named launchers.read scope opens exactly GET /api/v1/launchers. A launcher's detail, quota, uses and health
 // routes, the per-machine launcher routes and every write stay full-credentials only, so the hub relay answers an
-// extension's token with 403 there. The redacted shape itself is covered in the assistant package's
-// models_launchers_extension_test.go.
+// extension's token with 403 there. The redacted shape itself is covered in the models package's
+// models_launchers_extension_host_test.go.
 func TestLaunchersReadScopeOpensOnlyTheList(t *testing.T) {
 	const list = "GET /api/v1/launchers"
 	token := extToken{extension: "notes", scopes: []string{extwire.ScopeLaunchersRead}}

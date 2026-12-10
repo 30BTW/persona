@@ -1,13 +1,11 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
 	"slices"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,7 +14,7 @@ import (
 func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	f.devices = []Device{
+	f.devices = []assistantwire.Device{
 		{ID: "server", Name: "server", Online: true, Reachable: true, ClaudeVersion: "2.1.322"},
 		{ID: "without-version", Name: "without-version", Online: true, Reachable: true},
 	}
@@ -26,7 +24,7 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 		"without-version": {{Name: "work", Source: "zshrc"}},
 	}
 
-	got, err := s.models().MachineLaunchers(ctx, "server")
+	got, err := s.MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +40,7 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	}
 
 	// A version reported for another computer, or wrappers alone, are not evidence that this computer has claude.
-	got, err = s.models().MachineLaunchers(ctx, "without-version")
+	got, err = s.MachineLaunchers(ctx, "without-version")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,23 +49,23 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 	}
 
 	// Hide / restore keeps working while wrappers remain.
-	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"claude"}); err != nil {
+	if err := s.PutSetting(ctx, LaunchersHiddenKey, []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.models().MachineLaunchers(ctx, "server")
+	got, err = s.MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "claude" }) {
 		t.Fatalf("the hidden built-in is still offered: %+v", got)
 	}
-	if err := s.models().PutSetting(ctx, models.LaunchersHiddenKey, []string{}); err != nil {
+	if err := s.PutSetting(ctx, LaunchersHiddenKey, []string{}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Newer nodes that list claude themselves, and a hub.json override, must not create a second row.
 	f.zshrc["server"] = append(f.zshrc["server"], proto.Launcher{Name: "claude"})
-	got, err = s.models().MachineLaunchers(ctx, "server")
+	got, err = s.MachineLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,14 +73,14 @@ func TestMachineLaunchersIncludeReportedBuiltinClaude(t *testing.T) {
 		t.Fatalf("node-listed claude appears %d times: %+v", n, got)
 	}
 	f.zshrc["server"] = f.zshrc["server"][:1]
-	f.hello.Models.Launchers = map[string][]ConfiguredLauncher{
+	f.hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{
 		"server": {{Launcher: proto.Launcher{Name: "claude", Model: "configured-model"}, AgentType: "claude"}},
 	}
-	picker, err := s.models().PickerLaunchers(ctx, "server")
+	picker, err := s.PickerLaunchers(ctx, "server")
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured := slices.DeleteFunc(slices.Clone(picker), func(l ConfiguredLauncher) bool { return l.Name != "claude" })
+	configured := slices.DeleteFunc(slices.Clone(picker), func(l assistantwire.ConfiguredLauncher) bool { return l.Name != "claude" })
 	if len(configured) != 1 || configured[0].Model != "configured-model" || configured[0].Source != "builtin" {
 		t.Fatalf("configured claude picker: %+v", picker)
 	}
