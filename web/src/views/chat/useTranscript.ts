@@ -300,7 +300,17 @@ function cachedPage(mid: string, sid: string, cache?: TranscriptCache): FeedCach
  *  ends it); otherwise it is an agent's message as Claude shows it, which the transcript replaces by its start. */
 const NO_TAIL_BRANCHES: BranchSummary[] = [];
 
-export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; readOnly?: boolean; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; isFollowing?: () => boolean } = {}): Transcript {
+/** How long a Persona conversation's live text may go without a delta while its session row says the turn is not
+ *  running, before the page reads its newest items to see whether it missed the turn's end (#28694): its empty delta
+ *  and its reply item come through the same subscription, and a subscription that drops after the first deltas leaves
+ *  the preview and the running status up. Ten seconds: the row stays `working` through a pause between chunks and a
+ *  tool round, so those never get here; ten quiet seconds on a row that already says the turn is over is enough time for
+ *  a late push to land first. */
+const LIVE_QUIET_MS = 10_000;
+/** The reads one live text gets that way; a turn whose end the newest items never show is left as it is. */
+const LIVE_QUIET_READS = 3;
+
+export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; readOnly?: boolean; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; isFollowing?: () => boolean; busy?: boolean } = {}): Transcript {
   const [initial] = useState(() => cachedPage(mid, sid, opts.cache));
   const [items, setItems] = useState<Item[]>(initial?.items ?? []);
   const [loading, setLoading] = useState(!initial);
@@ -332,6 +342,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   const [streaming, setStreaming] = useState("");
   const [streamEndedThrough, setStreamEndedThrough] = useState<number>();
   const reread = useRef<(silent?: boolean) => Promise<void>>(() => Promise.resolve());
+  // The session row's own word on whether the turn runs (working or blocked); unknown counts as running.
+  const busy = useRef(opts.busy ?? true);
+  busy.current = opts.busy ?? true;
   const replacing = useRef(false);
   const [isReplacing, setIsReplacing] = useState(false);
   const setReplacing = useCallback((next: boolean) => {
@@ -446,6 +459,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let pendingDelta: string | undefined;
     let pendingEnd = false;
     let handoffTimer: number | undefined;
+    let quietTimer: number | undefined;
+    let quietReads = 0;
+    let quietReading = false;
     let savePending = false;
     let saveTimer: number | undefined;
     let saveIdle: number | undefined;
@@ -786,12 +802,47 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     const endLive = () => {
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
+      clearTimeout(quietTimer);
+      quietTimer = undefined;
       liveInput = undefined;
       liveInputClientMsgId = undefined;
       livePriorAnswerId = undefined;
       liveRaw.current = liveShown.current = "";
       deltas.current.flush("");
       setStreamEndedThrough(undefined);
+    };
+    // Where a Persona conversation's live text ended, for whoever opens the browser console (#28694); nothing is sent.
+    const noteLiveEnd = (how: "end delta" | "reply item" | "fallback") => {
+      if (assistant) console.debug(`[live] ${mid}/${sid}: live text ended by ${how}`);
+    };
+    // The live text's last resort (#28694): quiet for LIVE_QUIET_MS while the row says the turn is over, read the newest
+    // items, and end it when they hold the turn's end or a reply after it began.
+    const armQuiet = () => {
+      clearTimeout(quietTimer);
+      quietTimer = assistant ? window.setTimeout(() => void checkQuiet(), LIVE_QUIET_MS) : undefined;
+    };
+    // A turn's end is the node's turn_duration item (proto.Item.TurnDuration), a kind lib/types.ts does not list.
+    const turnOver = () => latest.some((i) => i.seq >= liveThrough &&
+      ((i.kind as string) === "turn_duration" || (isAssistantAnswer(i) && i.id !== livePriorAnswerId)));
+    const checkQuiet = async () => {
+      quietTimer = undefined;
+      if (dead || !liveRaw.current || handoffTimer !== undefined) return;
+      if (busy.current) return armQuiet();
+      if (quietReads >= LIVE_QUIET_READS) return;
+      quietReads++;
+      quietReading = true;
+      try {
+        await reread.current(true);
+      } finally {
+        quietReading = false;
+      }
+      if (dead || !liveRaw.current) return;
+      if (turnOver()) {
+        endLive();
+        noteLiveEnd("fallback");
+        return;
+      }
+      armQuiet();
     };
     // Preserve an active or ended live preview across a history rotation (such as tail graduation)
     // when the replacement page still ends on the same unanswered turn.
@@ -828,7 +879,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         if (handoffTimer !== undefined) setStreamEndedThrough(liveThrough);
       }
       if (assistant) {
-        if (batch?.some((i) => isAssistantAnswer(i) && i.seq >= liveThrough && i.id !== livePriorAnswerId)) endLive();
+        if (liveRaw.current && batch?.some((i) => isAssistantAnswer(i) && i.seq >= liveThrough && i.id !== livePriorAnswerId)) {
+          endLive();
+          noteLiveEnd(quietReading ? "fallback" : "reply item");
+        }
         return;
       }
       const want = liveRaw.current && unlandedLive(liveRaw.current, latest);
@@ -860,7 +914,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         // The end marker and saved words travel separately. If a run ended without an item, release its preview.
         setStreamEndedThrough(liveThrough);
         deltas.current.flush(liveShown.current);
+        clearTimeout(quietTimer);
+        quietTimer = undefined;
         handoffTimer = window.setTimeout(endLive, READ_TIMEOUT_MS);
+        noteLiveEnd("end delta");
         return;
       }
       if (!liveRaw.current || handoffTimer !== undefined) {
@@ -874,7 +931,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
       setStreamEndedThrough(undefined);
+      if (!liveRaw.current) quietReads = 0;
       liveRaw.current = text;
+      armQuiet();
       if (assistant) {
         liveShown.current = text;
         applyDelta(deltas.current, text);
@@ -1863,6 +1922,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       offPageReads();
       clearTimeout(refused);
       clearTimeout(handoffTimer);
+      clearTimeout(quietTimer);
       itemCoalescer.cancel();
       if (coalescer.current === itemCoalescer) coalescer.current = null;
       deltas.current.cancel();
