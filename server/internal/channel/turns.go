@@ -287,7 +287,7 @@ type Look struct {
 	Now time.Time
 	// Exists: the conversation is listed; Online: its machine is connected.
 	Exists, Online bool
-	Working        bool      // working, or starting
+	Working        bool      // working, starting, or running standalone compaction
 	Waiting        bool      // blocked on the owner, or a card waits for an answer
 	Offline        bool      // the conversation's own status is offline
 	Background     int       // background work still running (commands, Monitors, subagents)
@@ -577,6 +577,12 @@ func StopReason(text string) string {
 		text = string(r[:StoppedMost]) + "…"
 	}
 	return text
+}
+
+// Working reports whether the conversation is starting, turning, or running standalone compaction. A done/idle
+// status during compaction is not the end of the wait: the substantive answer can follow the compaction.
+func Working(s proto.Session) bool {
+	return s.Status != proto.StatusOffline && (s.Status == proto.StatusWorking || s.Starting || s.Compaction.Running())
 }
 
 // Background is how much background work a conversation still runs (commands, Monitors, subagents).

@@ -179,6 +179,44 @@ func TestPluginFeatures(t *testing.T) {
 
 var t0 = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 
+func TestWorking(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session proto.Session
+		want    bool
+	}{
+		{name: "working", session: proto.Session{Status: proto.StatusWorking}, want: true},
+		{name: "starting", session: proto.Session{Starting: true}, want: true},
+		{name: "compaction running while done", session: proto.Session{Status: proto.StatusDone,
+			Compaction: &proto.Compaction{State: proto.CompactionRunning}}, want: true},
+		{name: "compaction running while idle", session: proto.Session{Status: proto.StatusIdle,
+			Compaction: &proto.Compaction{State: proto.CompactionRunning}}, want: true},
+		{name: "done", session: proto.Session{Status: proto.StatusDone}, want: false},
+		{name: "idle", session: proto.Session{Status: proto.StatusIdle}, want: false},
+		{name: "compaction done", session: proto.Session{Status: proto.StatusDone,
+			Compaction: &proto.Compaction{State: proto.CompactionDone}}, want: false},
+		{name: "compaction failed", session: proto.Session{Status: proto.StatusIdle,
+			Compaction: &proto.Compaction{State: proto.CompactionFailed}}, want: false},
+		{name: "offline compaction still finishes offline", session: proto.Session{Status: proto.StatusOffline,
+			Compaction: &proto.Compaction{State: proto.CompactionRunning}}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Working(tc.session); got != tc.want {
+				t.Fatalf("Working(%+v) = %v, want %v", tc.session, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunCheckOfflineCompactionUsesOfflineGrace(t *testing.T) {
+	r := &Run{Started: t0, Seen: true}
+	sess := proto.Session{Status: proto.StatusOffline, Compaction: &proto.Compaction{State: proto.CompactionRunning}}
+	look := Look{Now: t0.Add(OfflineGrace + time.Second), Exists: true, Offline: true, Working: Working(sess)}
+	if step := r.Check(look); step.Do != Read {
+		t.Fatalf("offline compaction after grace = %+v, want Read", step)
+	}
+}
+
 // Check: a working conversation marks the run seen; a quiet one waits a little; a gone one is given up on.
 func TestRunCheck(t *testing.T) {
 	r := &Run{Started: t0}

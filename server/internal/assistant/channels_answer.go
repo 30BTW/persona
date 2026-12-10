@@ -83,7 +83,7 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	if err != nil {
 		return // the hub could not be asked: next tick
 	}
-	look := channel.Look{Exists: exists, Working: working(sess), Offline: sess.Status == proto.StatusOffline, Background: channel.Background(sess),
+	look := channel.Look{Exists: exists, Working: channel.Working(sess), Offline: sess.Status == proto.StatusOffline, Background: channel.Background(sess),
 		Lang: s.botLang(ctx)}
 	if !exists {
 		d, _, _ := s.deviceKnown(ctx, r.MachineID)
