@@ -417,8 +417,8 @@ def rest_batches(packages):
 
 # Outer ci_run bounds for scripts/ci/affected.sh, whose package set varies with the diff instead of being a fixed
 # shard. A small closure gets 900 s (still above the old fixed 600 s bound); a run that lists a partitioned giant,
-# warms a large rest set or runs the repository guard tests gets 1800 s, the same outer bound as the managers shard
-# in server.sh. The partitioned set and warm threshold come from the same functions the test run itself uses, so the
+# warms a large rest set or runs the repository guard tests gets 1800 s, the managers shard's
+# outer bound in server.sh before #28119. The partitioned set and warm threshold come from the same functions the test run itself uses, so the
 # budget cannot drift from what the run actually does. These are kill bounds, not targets: a passing small run is not
 # deliberately slowed, and every Go test keeps its own -timeout=10m.
 AFFECTED_TEST_BUDGET_SECONDS = 900

@@ -549,7 +549,7 @@ class ShardTests(unittest.TestCase):
     def test_managers_outer_budget_lets_the_inner_go_timeout_report(self):
         script = (ROOT / "scripts/ci/server.sh").read_text()
         self.assertIn("shard_budget=600", script)
-        self.assertIn('if [ "$shard" = managers ]; then shard_budget=1800; fi', script)
+        self.assertIn('if [ "$shard" = managers ]; then shard_budget=3300; fi', script)
         self.assertIn('ci_run "Server $shard tests with Postgres" "$shard_budget"', script)
         self.assertIn('GOFLAGS="$GOFLAGS -tags=persona_core_only" ci_run "Server $shard tests with Postgres, core only" "$shard_budget"', script)
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
@@ -558,8 +558,10 @@ class ShardTests(unittest.TestCase):
         # The inner Go timeout, test selection and assertions stay unchanged: a genuinely stuck test still gets 10m.
         shards = (ROOT / "scripts/ci/server-shards.py").read_text()
         self.assertIn('"--", "go", "test", "-json", "-p", str(workers), "-count=1", "-timeout=10m"]', shards)
-        # The managers outer bound (1800s) stays comfortably above the inner per-process 10m Go timeout (600s).
-        self.assertGreater(1800, 600)
+        # The managers outer bound (3300s) stays above the inner per-process 10m Go timeout (600s) and inside the
+        # hosted 60-minute job limit (#28119).
+        self.assertGreater(3300, 600)
+        self.assertLess(3300, 60 * 60)
 
     def test_warm_and_listing_defaults_are_raised_and_env_overridable(self):
         self.assertEqual(server.DEFAULT_WARM_TIMEOUT_SECONDS, 1200)
