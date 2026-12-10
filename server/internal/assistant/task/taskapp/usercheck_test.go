@@ -7,11 +7,11 @@ import (
 
 func TestScopeChangeReopensVerification(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		state            string
-		criteriaChanged  bool
-		contractChanged  bool
-		want             bool
+		name            string
+		state           string
+		criteriaChanged bool
+		contractChanged bool
+		want            bool
 	}{
 		{name: "criteria always reopens", state: "pending_review", criteriaChanged: true, want: true},
 		{name: "contract always reopens", state: "pending_review", contractChanged: true, want: true},
