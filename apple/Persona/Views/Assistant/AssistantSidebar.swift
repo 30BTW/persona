@@ -2540,8 +2540,7 @@ extension AssistantSidebar {
             ThemedIcon(symbol)
                 .font(Theme.Font.heading)
                 .foregroundStyle(ink)
-                .scaledFrame(width: Theme.Size.avatarL, height: Theme.Size.avatarL)
-                .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget)
+                .tapTargetFrame(drawn: Theme.Size.avatarL)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
