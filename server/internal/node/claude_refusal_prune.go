@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -27,6 +28,7 @@ const refusalBackupSuffix = ".refusal.bak"
 // real prompt line (roundLine.prompt) and the lines after it, up to the next prompt.
 type refusalPruneTurn struct {
 	startOffset   int64 // the turn's first line, its queue-operation prefix included
+	afterBarrier  bool  // a main-chain compaction barrier preceded this turn
 	sawAssistant  bool
 	lastSynthetic bool
 	lastRefusal   bool
@@ -60,14 +62,20 @@ type refusalLine struct {
 	} `json:"message"`
 }
 
-// prompt says the line is a message someone wrote to the conversation (the same rule as roundLine.prompt).
+// prompt says the line is a message someone wrote to the conversation (the same rule as roundLine.prompt),
+// ignoring Claude Code's local-command records (<command-name>/<local-command-*>) so a slash command tail
+// after a refused turn does not mask the trailing refusal.
 func (l refusalLine) prompt() bool {
 	if l.Type != "user" || l.Sidechain || l.Meta || l.Virtual || l.CompactSummary || l.Message == nil {
 		return false
 	}
 	c := bytes.TrimSpace(l.Message.Content)
 	if len(c) > 0 && c[0] == '"' {
-		return true
+		var text string
+		if json.Unmarshal(c, &text) != nil {
+			return true
+		}
+		return !isLocalCommandRecord(text)
 	}
 	var blocks []struct {
 		Type string `json:"type"`
@@ -204,7 +212,7 @@ func pruneClaudeRefusalFile(path string) (pruned bool, hasCleanTurns bool, err e
 	if err := backupRefusalFile(f, path); err != nil {
 		return false, true, err
 	}
-	if firstRefused > 0 {
+	if firstRefused > 0 || turns[firstRefused].afterBarrier {
 		if err := f.Truncate(turns[firstRefused].startOffset); err != nil {
 			return false, true, err
 		}
@@ -224,11 +232,21 @@ func pruneClaudeRefusalFile(path string) (pruned bool, hasCleanTurns bool, err e
 	return true, false, nil
 }
 
+// isRefusalCompactBarrier reports a main-chain record marking a successful Claude Code compaction.
+func isRefusalCompactBarrier(l refusalLine) bool {
+	return l.CompactSummary || l.Type == "system" && l.Subtype == "compact_boundary"
+}
+
 // refusalTurns reads f into its prompt turns, with each turn's start offset.
 func refusalTurns(f *os.File) ([]refusalPruneTurn, error) {
 	var turns []refusalPruneTurn
 	var offset int64
 	queueStart := int64(-1) // the offset of a queue-operation run right before a prompt, -1 when there is none
+	active := -1            // index of the prompt turn assistant/system records attribute to; -1 right after a barrier
+	sawBarrier := false
+	orphanNoFallback := false
+	orphanFallback := false
+	orphanStart := int64(-1)
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -238,13 +256,32 @@ func refusalTurns(f *os.File) ([]refusalPruneTurn, error) {
 			var l refusalLine
 			if json.Unmarshal(line, &l) == nil {
 				switch {
+				case !l.Sidechain && isRefusalCompactBarrier(l):
+					// A successful compaction boundary/summary seals all earlier turns so a later heal
+					// never truncates across the compaction summary.
+					queueStart = -1
+					active = -1
+					sawBarrier = true
+					orphanNoFallback = false
+					orphanFallback = false
+					orphanStart = -1
+					for i := range turns {
+						turns[i].lastRefusal = false
+						turns[i].lastSynthetic = false
+						turns[i].noFallback = false
+						turns[i].fallback = false
+					}
 				case l.prompt():
 					begin := start
 					if queueStart >= 0 {
 						begin = queueStart
 					}
-					turns = append(turns, refusalPruneTurn{startOffset: begin})
+					turns = append(turns, refusalPruneTurn{startOffset: begin, afterBarrier: sawBarrier})
+					active = len(turns) - 1
 					queueStart = -1
+					orphanNoFallback = false
+					orphanFallback = false
+					orphanStart = -1
 				case l.Type == "queue-operation":
 					if queueStart < 0 {
 						queueStart = start
@@ -252,18 +289,54 @@ func refusalTurns(f *os.File) ([]refusalPruneTurn, error) {
 				default:
 					queueStart = -1
 				}
-				if !l.Sidechain && len(turns) > 0 {
-					t := &turns[len(turns)-1]
-					switch {
-					case l.Type == "system" && l.Subtype == "model_refusal_no_fallback":
-						t.noFallback = true
-						t.lastRefusal = false
-					case l.Type == "system" && l.Subtype == "model_refusal_fallback":
-						t.fallback = true
-					case l.Type == "assistant" && l.Message != nil:
-						t.sawAssistant = true
-						t.lastSynthetic = l.Message.Model == "<synthetic>"
-						t.lastRefusal = t.lastSynthetic && refusalReply(l, t)
+				if !l.Sidechain {
+					if active >= 0 {
+						t := &turns[active]
+						switch {
+						case l.Type == "system" && l.Subtype == "model_refusal_no_fallback":
+							t.noFallback = true
+							t.lastRefusal = false
+						case l.Type == "system" && l.Subtype == "model_refusal_fallback":
+							t.fallback = true
+						case l.Type == "assistant" && l.Message != nil:
+							t.sawAssistant = true
+							t.lastSynthetic = l.Message.Model == "<synthetic>"
+							t.lastRefusal = t.lastSynthetic && refusalReply(l, t)
+						}
+					} else if sawBarrier {
+						switch {
+						case l.Type == "system" && l.Subtype == "model_refusal_no_fallback":
+							orphanNoFallback = true
+							if orphanStart < 0 {
+								orphanStart = start
+							}
+						case l.Type == "system" && l.Subtype == "model_refusal_fallback":
+							orphanFallback = true
+							if orphanStart < 0 {
+								orphanStart = start
+							}
+						case l.Type == "assistant" && l.Message != nil:
+							probe := refusalPruneTurn{noFallback: orphanNoFallback, fallback: orphanFallback}
+							if l.Message.Model == "<synthetic>" && refusalReply(l, &probe) {
+								begin := start
+								if orphanStart >= 0 {
+									begin = orphanStart
+								}
+								turns = append(turns, refusalPruneTurn{
+									startOffset:   begin,
+									afterBarrier:  true,
+									sawAssistant:  true,
+									lastSynthetic: true,
+									lastRefusal:   true,
+									noFallback:    orphanNoFallback,
+									fallback:      orphanFallback,
+								})
+								active = len(turns) - 1
+							}
+							orphanNoFallback = false
+							orphanFallback = false
+							orphanStart = -1
+						}
 					}
 				}
 			}
@@ -298,23 +371,43 @@ func refusalReply(l refusalLine, t *refusalPruneTurn) bool {
 // errorIs: the entry's error names code.
 func (l refusalLine) errorIs(code string) bool { return strings.Trim(string(l.Error), `"`) == code }
 
-// backupRefusalFile copies all of f to path+".refusal.bak" with mode 0600.
+// backupRefusalFile copies all of f to path+".refusal.bak" with mode 0600 via a same-directory temp file and rename,
+// so a failed write never truncates an existing recoverable backup.
 func backupRefusalFile(f *os.File, path string) error {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	backup, err := os.OpenFile(path+refusalBackupSuffix, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".refusal-bak-*")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(backup, f); err != nil {
-		backup.Close()
+	tmpName := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	if err := backup.Close(); err != nil {
+	if _, err := io.Copy(tmp, f); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return os.Chmod(path+refusalBackupSuffix, 0o600) // an older backup must not keep its own mode
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path+refusalBackupSuffix); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }
 
 // healClaudeRefusalTranscript prunes a trailing refused turn from conversation id's transcript before it is resumed.
