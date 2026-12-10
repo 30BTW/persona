@@ -1,4 +1,4 @@
-package assistant
+package entitylinks
 
 import (
 	"cmp"
@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,8 +25,10 @@ const (
 )
 
 var (
-	errEntityNotFound = errors.New("entity not found")
-	errEntityCycle    = errors.New("parent link would create a cycle")
+	// ErrNotFound is a write that names a resource or a link the graph does not have: the routes answer it with 404,
+	// and the bus's entities.session_links with not_found.
+	ErrNotFound    = errors.New("entity not found")
+	errEntityCycle = errors.New("parent link would create a cycle")
 )
 
 type entityGraphDoc struct {
@@ -36,13 +40,13 @@ type entityGraphState struct {
 	Revision int64 `json:"revision"`
 }
 
-func (s *Service) readEntityGraph(ctx context.Context) (entityGraphDoc, entityGraphState, error) {
+func (c *Component) readEntityGraph(ctx context.Context) (entityGraphDoc, entityGraphState, error) {
 	doc := entityGraphDoc{
 		Resources: []proto.ResourceEntity{},
 		Links:     []proto.EntityLink{},
 	}
 	var stState entityGraphState
-	st := s.store()
+	st := c.host.Store()
 	if st == nil {
 		return doc, stState, nil
 	}
@@ -61,8 +65,8 @@ func (s *Service) readEntityGraph(ctx context.Context) (entityGraphDoc, entityGr
 	return doc, stState, nil
 }
 
-func (s *Service) writeEntityGraph(ctx context.Context, doc entityGraphDoc, rev int64) error {
-	st := s.store()
+func (c *Component) writeEntityGraph(ctx context.Context, doc entityGraphDoc, rev int64) error {
+	st := c.host.Store()
 	if st == nil {
 		return errors.New("settings store is unavailable")
 	}
@@ -113,10 +117,10 @@ func parseEntityLinkRelation(raw proto.EntityLinkRelation) (proto.EntityLinkRela
 	}
 }
 
-func (s *Service) listEntityResources(ctx context.Context, kind, uri, query string) (proto.EntityResourcesView, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
-	doc, st, err := s.readEntityGraph(ctx)
+func (c *Component) listEntityResources(ctx context.Context, kind, uri, query string) (proto.EntityResourcesView, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return proto.EntityResourcesView{}, err
 	}
@@ -141,9 +145,9 @@ func (s *Service) listEntityResources(ctx context.Context, kind, uri, query stri
 	return proto.EntityResourcesView{Revision: st.Revision, Resources: out}, nil
 }
 
-func (s *Service) upsertEntityResource(ctx context.Context, in proto.ResourceEntity) (proto.ResourceEntity, int64, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
+func (c *Component) upsertEntityResource(ctx context.Context, in proto.ResourceEntity) (proto.ResourceEntity, int64, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(string(in.ID))
 	if err != nil {
 		return proto.ResourceEntity{}, 0, err
@@ -167,7 +171,7 @@ func (s *Service) upsertEntityResource(ctx context.Context, in proto.ResourceEnt
 	in.Summary = strings.TrimSpace(in.Summary)
 	in.Updated = time.Now().UTC()
 
-	doc, st, err := s.readEntityGraph(ctx)
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return proto.ResourceEntity{}, 0, err
 	}
@@ -183,15 +187,15 @@ func (s *Service) upsertEntityResource(ctx context.Context, in proto.ResourceEnt
 		doc.Resources = append(doc.Resources, in)
 	}
 	rev := st.Revision + 1
-	if err := s.writeEntityGraph(ctx, doc, rev); err != nil {
+	if err := c.writeEntityGraph(ctx, doc, rev); err != nil {
 		return proto.ResourceEntity{}, 0, err
 	}
 	return in, rev, nil
 }
 
-func (s *Service) deleteEntityResource(ctx context.Context, rawID string) (int64, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
+func (c *Component) deleteEntityResource(ctx context.Context, rawID string) (int64, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(rawID)
 	if err != nil {
 		return 0, err
@@ -199,7 +203,7 @@ func (s *Service) deleteEntityResource(ctx context.Context, rawID string) (int64
 	resID := proto.ResourceEntityID(id)
 	resRef := proto.ResourceEntityRef(resID)
 
-	doc, st, err := s.readEntityGraph(ctx)
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -213,7 +217,7 @@ func (s *Service) deleteEntityResource(ctx context.Context, rawID string) (int64
 		nextRes = append(nextRes, r)
 	}
 	if !found {
-		return 0, errEntityNotFound
+		return 0, ErrNotFound
 	}
 	nextLinks := make([]proto.EntityLink, 0, len(doc.Links))
 	for _, l := range doc.Links {
@@ -225,7 +229,7 @@ func (s *Service) deleteEntityResource(ctx context.Context, rawID string) (int64
 	doc.Resources = nextRes
 	doc.Links = nextLinks
 	rev := st.Revision + 1
-	if err := s.writeEntityGraph(ctx, doc, rev); err != nil {
+	if err := c.writeEntityGraph(ctx, doc, rev); err != nil {
 		return 0, err
 	}
 	return rev, nil
@@ -262,10 +266,10 @@ func parentLinkCreatesCycle(links []proto.EntityLink, cand proto.EntityLink) boo
 	return false
 }
 
-func (s *Service) listEntityLinks(ctx context.Context, node, from, to, relation string) (proto.EntityLinksView, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
-	doc, st, err := s.readEntityGraph(ctx)
+func (c *Component) listEntityLinks(ctx context.Context, node, from, to, relation string) (proto.EntityLinksView, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return proto.EntityLinksView{}, err
 	}
@@ -347,7 +351,7 @@ func (doc entityGraphDoc) checkLink(link proto.EntityLink) error {
 		if id, ok := strings.CutPrefix(string(ref), "resource:"); ok && !slices.ContainsFunc(doc.Resources, func(r proto.ResourceEntity) bool {
 			return r.ID == proto.ResourceEntityID(id)
 		}) {
-			return errEntityNotFound
+			return ErrNotFound
 		}
 	}
 	if parentLinkCreatesCycle(doc.Links, link) {
@@ -356,9 +360,9 @@ func (doc entityGraphDoc) checkLink(link proto.EntityLink) error {
 	return nil
 }
 
-func (s *Service) upsertEntityLink(ctx context.Context, in proto.EntityLink) (proto.EntityLink, int64, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
+func (c *Component) upsertEntityLink(ctx context.Context, in proto.EntityLink) (proto.EntityLink, int64, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
 	in, err := checkEntityLink(in)
 	if err != nil {
 		return proto.EntityLink{}, 0, err
@@ -366,7 +370,7 @@ func (s *Service) upsertEntityLink(ctx context.Context, in proto.EntityLink) (pr
 	now := time.Now().UTC()
 	in.Updated = now
 
-	doc, st, err := s.readEntityGraph(ctx)
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return proto.EntityLink{}, 0, err
 	}
@@ -391,21 +395,21 @@ func (s *Service) upsertEntityLink(ctx context.Context, in proto.EntityLink) (pr
 		doc.Links = append(doc.Links, in)
 	}
 	rev := st.Revision + 1
-	if err := s.writeEntityGraph(ctx, doc, rev); err != nil {
+	if err := c.writeEntityGraph(ctx, doc, rev); err != nil {
 		return proto.EntityLink{}, 0, err
 	}
 	return in, rev, nil
 }
 
-func (s *Service) deleteEntityLink(ctx context.Context, rawID string) (int64, error) {
-	s.models().LockModels()
-	defer s.models().UnlockModels()
+func (c *Component) deleteEntityLink(ctx context.Context, rawID string) (int64, error) {
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
 	id, err := proto.ValidateEntitySlug(rawID)
 	if err != nil {
 		return 0, err
 	}
 	linkID := proto.EntityLinkID(id)
-	doc, st, err := s.readEntityGraph(ctx)
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -419,11 +423,11 @@ func (s *Service) deleteEntityLink(ctx context.Context, rawID string) (int64, er
 		next = append(next, l)
 	}
 	if !found {
-		return 0, errEntityNotFound
+		return 0, ErrNotFound
 	}
 	doc.Links = next
 	rev := st.Revision + 1
-	if err := s.writeEntityGraph(ctx, doc, rev); err != nil {
+	if err := c.writeEntityGraph(ctx, doc, rev); err != nil {
 		return 0, err
 	}
 	return rev, nil
@@ -437,10 +441,10 @@ func newAutoEntityLinkID() proto.EntityLinkID {
 	return proto.EntityLinkID(fmt.Sprintf("lnk-%x", time.Now().UTC().UnixNano()))
 }
 
-// attachSessionStartLinks keeps the links a start asked for (POST /api/v1/sessions parent and links), all of them or
+// AttachStartLinks keeps the links a start asked for (POST /api/v1/sessions parent and links), all of them or
 // none: each is checked, and the parent ones against the graph with the earlier ones in it, before one write. Every
 // link is new, under an id minted here, so a start never replaces a link that exists.
-func (s *Service) attachSessionStartLinks(ctx context.Context, sessRef proto.EntityRef, inputs []proto.EntityLinkInput) ([]proto.EntityLink, error) {
+func (c *Component) AttachStartLinks(ctx context.Context, sessRef proto.EntityRef, inputs []proto.EntityLinkInput) ([]proto.EntityLink, error) {
 	if len(inputs) == 0 {
 		return nil, nil
 	}
@@ -465,9 +469,9 @@ func (s *Service) attachSessionStartLinks(ctx context.Context, sessRef proto.Ent
 		links = append(links, link)
 	}
 
-	s.models().LockModels()
-	defer s.models().UnlockModels()
-	doc, st, err := s.readEntityGraph(ctx)
+	c.host.Models().LockModels()
+	defer c.host.Models().UnlockModels()
+	doc, st, err := c.readEntityGraph(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -479,17 +483,18 @@ func (s *Service) attachSessionStartLinks(ctx context.Context, sessRef proto.Ent
 		links[i].Created, links[i].Updated = now, now
 		doc.Links = append(doc.Links, links[i])
 	}
-	if err := s.writeEntityGraph(ctx, doc, st.Revision+1); err != nil {
+	if err := c.writeEntityGraph(ctx, doc, st.Revision+1); err != nil {
 		return nil, err
 	}
 	return links, nil
 }
 
 // hiddenSessionRef says, for the token that sent r (not a full device's), whether an entity is a session it is not
-// shown (docs/extensions/extensions.md, "Never shown to extensions"), as the session and conversation lists decide it:
-// a conversation by its own categories, another session by its space, and one its computer does not list always (its
-// space cannot be told). The graph names sessions by id and carries notes about them, so it follows their rule.
-func (s *Service) hiddenSessionRef(r *http.Request) func(proto.EntityRef) bool {
+// shown (docs/extensions/extensions.md, "Never shown to extensions"), as the session and conversation lists decide it
+// (the Host's HidesSession): a conversation by its own categories, another session by its space, and one its computer
+// does not list always (its space cannot be told). The graph names sessions by id and carries notes about them, so it
+// follows their rule.
+func (c *Component) hiddenSessionRef(r *http.Request) func(proto.EntityRef) bool {
 	ctx := r.Context()
 	listed := map[string]map[string]proto.Session{} // by computer, read once
 	return func(ref proto.EntityRef) bool {
@@ -501,21 +506,15 @@ func (s *Service) hiddenSessionRef(r *http.Request) func(proto.EntityRef) bool {
 		rows, read := listed[machine]
 		if !read {
 			rows = map[string]proto.Session{}
-			if list, err := s.sessions(ctx, machine); err == nil {
-				for _, c := range list {
-					rows[c.SessionID] = c
+			if list, err := c.host.Sessions(ctx, machine); err == nil {
+				for _, row := range list {
+					rows[row.SessionID] = row
 				}
 			}
 			listed[machine] = rows
 		}
-		c, ok := rows[sid]
-		switch {
-		case !ok:
-			return true
-		case c.Assistant:
-			return s.extensionHidesConversation(ctx, c)
-		}
-		return s.extensionHides(ctx, runSpace(c))
+		row, ok := rows[sid]
+		return !ok || c.host.HidesSession(ctx, row)
 	}
 }
 
@@ -559,10 +558,12 @@ func withoutHiddenSessionResources(v proto.EntityResourcesView, links []proto.En
 	return out
 }
 
-func (s *Service) entityLinksRoutes() {
+// Routes serves the graph's routes under /api/v1/entities/ (docs/assistant/execution-pools.md, "Routes"): a full
+// device and an extension's token write, and a token that is not a full device's reads no session it is not shown.
+func (c *Component) Routes() {
 	writer := func(fn http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !todoWriter(r) {
+			if !c.host.TodoWriter(r) {
 				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-execution.err_pool_role"))
 				return
 			}
@@ -571,7 +572,7 @@ func (s *Service) entityLinksRoutes() {
 	}
 	writeEntityErr := func(w http.ResponseWriter, err error) {
 		switch {
-		case errors.Is(err, errEntityNotFound):
+		case errors.Is(err, ErrNotFound):
 			apierr.Write(w, http.StatusNotFound, err)
 		case errors.Is(err, errEntityCycle):
 			apierr.Write(w, http.StatusConflict, err)
@@ -580,32 +581,32 @@ func (s *Service) entityLinksRoutes() {
 		}
 	}
 
-	s.handle("GET /api/v1/entities/resources", func(w http.ResponseWriter, r *http.Request) {
+	c.host.Handle("GET /api/v1/entities/resources", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		v, err := s.listEntityResources(r.Context(), q.Get("kind"), q.Get("uri"), q.Get("q"))
+		v, err := c.listEntityResources(r.Context(), q.Get("kind"), q.Get("uri"), q.Get("q"))
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
-		if !fullRole(r) {
-			all, err := s.listEntityLinks(r.Context(), "", "", "", "")
+		if !requestrole.Full(r) {
+			all, err := c.listEntityLinks(r.Context(), "", "", "", "")
 			if err != nil {
 				apierr.Write(w, http.StatusInternalServerError, err)
 				return
 			}
-			v = withoutHiddenSessionResources(v, all.Links, s.hiddenSessionRef(s.extensionReaderRequest(r)))
+			v = withoutHiddenSessionResources(v, all.Links, c.hiddenSessionRef(c.host.ExtensionReader(r)))
 		}
 		apierr.WriteJSON(w, v)
 	})
 
-	s.handle("PUT /api/v1/entities/resources/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
+	c.host.Handle("PUT /api/v1/entities/resources/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in proto.ResourceEntity
-		if err := decodeBody(w, r, &in, 1<<16); err != nil {
-			writeBodyErr(w, err, err)
+		if err := reqbody.Decode(w, r, &in, 1<<16); err != nil {
+			reqbody.WriteErr(w, err, err)
 			return
 		}
 		in.ID = proto.ResourceEntityID(r.PathValue("id"))
-		saved, rev, err := s.upsertEntityResource(r.Context(), in)
+		saved, rev, err := c.upsertEntityResource(r.Context(), in)
 		if err != nil {
 			writeEntityErr(w, err)
 			return
@@ -613,8 +614,8 @@ func (s *Service) entityLinksRoutes() {
 		apierr.WriteJSON(w, map[string]any{"ok": true, "resource": saved, "revision": rev})
 	}))
 
-	s.handle("DELETE /api/v1/entities/resources/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
-		rev, err := s.deleteEntityResource(r.Context(), r.PathValue("id"))
+	c.host.Handle("DELETE /api/v1/entities/resources/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
+		rev, err := c.deleteEntityResource(r.Context(), r.PathValue("id"))
 		if err != nil {
 			writeEntityErr(w, err)
 			return
@@ -622,27 +623,27 @@ func (s *Service) entityLinksRoutes() {
 		apierr.WriteJSON(w, map[string]any{"ok": true, "revision": rev})
 	}))
 
-	s.handle("GET /api/v1/entities/links", func(w http.ResponseWriter, r *http.Request) {
+	c.host.Handle("GET /api/v1/entities/links", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		v, err := s.listEntityLinks(r.Context(), q.Get("node"), q.Get("from"), q.Get("to"), q.Get("relation"))
+		v, err := c.listEntityLinks(r.Context(), q.Get("node"), q.Get("from"), q.Get("to"), q.Get("relation"))
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
-		if !fullRole(r) {
-			v = withoutHiddenSessionLinks(v, s.hiddenSessionRef(s.extensionReaderRequest(r)))
+		if !requestrole.Full(r) {
+			v = withoutHiddenSessionLinks(v, c.hiddenSessionRef(c.host.ExtensionReader(r)))
 		}
 		apierr.WriteJSON(w, v)
 	})
 
-	s.handle("PUT /api/v1/entities/links/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
+	c.host.Handle("PUT /api/v1/entities/links/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in proto.EntityLink
-		if err := decodeBody(w, r, &in, 1<<16); err != nil {
-			writeBodyErr(w, err, err)
+		if err := reqbody.Decode(w, r, &in, 1<<16); err != nil {
+			reqbody.WriteErr(w, err, err)
 			return
 		}
 		in.ID = proto.EntityLinkID(r.PathValue("id"))
-		saved, rev, err := s.upsertEntityLink(r.Context(), in)
+		saved, rev, err := c.upsertEntityLink(r.Context(), in)
 		if err != nil {
 			writeEntityErr(w, err)
 			return
@@ -650,8 +651,8 @@ func (s *Service) entityLinksRoutes() {
 		apierr.WriteJSON(w, map[string]any{"ok": true, "link": saved, "revision": rev})
 	}))
 
-	s.handle("DELETE /api/v1/entities/links/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
-		rev, err := s.deleteEntityLink(r.Context(), r.PathValue("id"))
+	c.host.Handle("DELETE /api/v1/entities/links/{id}", writer(func(w http.ResponseWriter, r *http.Request) {
+		rev, err := c.deleteEntityLink(r.Context(), r.PathValue("id"))
 		if err != nil {
 			writeEntityErr(w, err)
 			return

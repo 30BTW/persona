@@ -229,6 +229,11 @@ var movedClusters = []struct {
 	// The development update (#7891): the loop with which a manager that runs on its own follows its node's
 	// development build and stages its manager program, a leaf package with no Host; main.go calls devupdate.Follow.
 	{"assistant", "assistant/devupdate", []string{"development_update"}, nil},
+	// The entity graph (#7891): the peer resources and links with the parent links' cycle check, the routes under
+	// /api/v1/entities/ and the links a session start asks for. entitylinks_wire.go (the Host, with the session lists'
+	// rule for hiding a session, and the forwarders service.go and bus.go call) matches no prefix; the root's
+	// integration tests keep their file's name.
+	{"assistant", "assistant/entitylinks", []string{"entity_links"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

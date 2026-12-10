@@ -1986,6 +1986,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `development_update.go` and its test moved with the codemod (`server/scripts/assistant_extract/devupdate.map` has the
   replay command and the hand edits). It uses no `Service` member, so it has no `Host`, no wire file and no `Service`
   field: `main.go` calls `devupdate.Follow` with the root's idle check as a `func(context.Context) idleness.Report`.
+- **The entity graph** is `assistant/entitylinks` (#7891): the flat peer graph of `docs/assistant/execution-pools.md`
+  (the resources, the links between sessions, resources and extensions' nodes, and the parent links' cycle check, kept
+  in `persona_settings` under one revision), its routes under `/api/v1/entities/`, and the links a session start asks
+  for, kept all together or not at all. `entity_links.go` moved with the codemod
+  (`server/scripts/assistant_extract/entitylinks.map` has the replay command and the hand edits). It holds no state, so
+  the `Service` gains no field: the root makes it at each use through `s.entityLinks()` (`entitylinks_wire.go`, with
+  its `Host` over `platform.Base` and `platform.Routes`). The graph is read and written under the models'
+  configuration lock, as before, so the `Host` hands over the models component; the rest are narrow questions in its
+  own words (the reading extension's request, whether a request may write, and whether a session is hidden from the
+  reader), so no root type is in its signatures. Whether a session is hidden is the session lists' own rule, which
+  stays in the root behind the `Host`'s `HidesSession`: an assistant conversation by its categories, another session
+  by its space. `service.go` and `bus.go` compile unchanged through one-line forwarders in the wire file. The root's
+  integration tests (the extension trust's rule through a whole `Service`, and the bus's `entities.session_links`)
+  stay in the root and read the graph through its routes, so the component has no test hooks; the tests that need
+  only the store and the sessions are the component's, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
