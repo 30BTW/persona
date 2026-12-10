@@ -470,16 +470,16 @@ func TestTierCandidatesFilterInOrder(t *testing.T) {
 		t.Fatalf("none usable: %+v", pick)
 	}
 	// The ranker (#14701) may take another usable one, never an unusable or unlisted one.
-	c.SetTierRank(func(_ context.Context, in TierRankInput) (int, string, bool) { return 0, "score", true })
+	c.tierRank = func(_ context.Context, in TierRankInput) (int, string, bool) { return 0, "score", true }
 	if pick, _ = c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"}); pick.Candidate != 2 {
 		t.Fatalf("the ranker took an unusable candidate: %+v", pick)
 	}
-	c.SetTierRank(func(_ context.Context, in TierRankInput) (int, string, bool) { return 2, "score", true })
+	c.tierRank = func(_ context.Context, in TierRankInput) (int, string, bool) { return 2, "score", true }
 	c.RecordStartSuccess(ctx, "box", "fast")
 	if pick, _ = c.PickTierCandidate(ctx, "dev", TierFacts{Machine: "box"}); pick.Candidate != 2 || pick.Reason != "score" {
 		t.Fatalf("the ranker's pick: %+v", pick)
 	}
-	c.SetTierRank(nil)
+	c.tierRank = nil
 	_, tiers := c.PickerTiers(ctx, "box", []assistantwire.ConfiguredLauncher{{Launcher: proto.Launcher{Name: "claude"}}, {Launcher: proto.Launcher{Name: "fast"}}})
 	if len(tiers) != 1 || tiers[0].Name != "dev" || tiers[0].Launcher != "fast" || tiers[0].Candidate != 1 || tiers[0].Candidates != nil {
 		t.Fatalf("picker tiers: %+v", tiers)

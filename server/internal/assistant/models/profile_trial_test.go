@@ -71,12 +71,12 @@ func TestDispatchStartUnaffectedByTrialErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.panicOnTrial {
-				s.SetTierRank(func(_ context.Context, in TierRankInput) (int, string, bool) {
+				s.tierRank = func(_ context.Context, in TierRankInput) (int, string, bool) {
 					if !in.Active {
 						panic("simulated trial scoring panic")
 					}
 					return 0, DispatchFirst, true
-				})
+				}
 			}
 
 			pick, err := s.PickTierCandidate(ctx, "dev", TierFacts{Machine: "server"})

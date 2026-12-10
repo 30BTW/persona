@@ -20,9 +20,6 @@ func (c *Component) ModelPickState() *ModelPickBook { return &c.modelPicks }
 // ExecChannelState is the execution channels' catalog (execution_channels.go).
 func (c *Component) ExecChannelState() *execChannelBook { return &c.execChannels }
 
-// SetTierRank orders a tier's usable candidates with r instead of the scorer (tier_pick.go); nil: the scorer.
-func (c *Component) SetTierRank(r tierRanker) { c.tierRank = r }
-
 // AllowAllDiscovered lets a fake hub's synthetic launchers start everywhere (execution_discovered.go).
 func (c *Component) AllowAllDiscovered(on bool) { c.discoveredAllowAll = on }
 

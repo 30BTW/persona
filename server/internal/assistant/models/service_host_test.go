@@ -821,8 +821,8 @@ func (h *serviceHost) MissingCode(text string) string {
 }
 
 // The root's per-request device list memo (devices_list_cache.go): the fake keeps no list, only the marks the models
-// read, and the models' settings memo the root's memo turns on with it. WithRequestDevices is left to the nil Host: the
-// root's seeds the memo with the devices it is given, which Devices would then answer, and no moved test reaches it.
+// read, and the models' settings memo the root's memo turns on with it. The fake has no WithRequestDevices: the root's
+// seeds the memo with the devices it is given; the tests that reach it get rootHostM8's (host_m8_test.go).
 
 type requestDeviceMemoKey struct{}
 
@@ -1517,7 +1517,7 @@ func externalPickFixture(t *testing.T) (*Component, *serviceHost, proto.Launcher
 
 // providerReadFailureStore is the root's (models_read_failure_test): only managed-provider reads fail; writes and
 // unrelated settings remain available. A selected read fails once, so an unchecked reread can appear healthy again.
-// The root's recover is left out: no test here calls it.
+// The root's recover is in host_m8_test.go, beside the tests that call it.
 type providerReadFailureStore struct {
 	*platformtest.MemStore
 	faultMu           sync.Mutex

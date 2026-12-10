@@ -1,4 +1,4 @@
-package assistant
+package models
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,18 +15,18 @@ import (
 func TestChannelAliasTitleNamesRuntimeAndChannel(t *testing.T) {
 	s, f := scopeService(t)
 	f.launcherList = []proto.Launcher{{Name: "claude"}}
-	var mux http.Handler = s
+	var mux http.Handler = f
 	ctx := context.Background()
-	body := strings.Replace(testChannel, `{"base_url"`, `{"display_name":"Team Gateway","base_url"`, 1)
+	body := strings.Replace(testChannelM8, `{"base_url"`, `{"display_name":"Team Gateway","base_url"`, 1)
 	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/execution/channels/gw", body); code != 200 {
 		t.Fatal(code, raw)
 	}
 	want := map[string]string{"gw-claude": "Claude Code · Team Gateway", "gw-codex": "Codex · Team Gateway", "gw-omp": "Oh My Pi · Team Gateway"}
-	for _, l := range s.models().StoredLaunchers(ctx) {
-		if got := models.ChannelAliasTitle(l); got != want[l.Name] {
+	for _, l := range s.StoredLaunchers(ctx) {
+		if got := ChannelAliasTitle(l); got != want[l.Name] {
 			t.Errorf("%s: %q, want %q", l.Name, got, want[l.Name])
 		}
-		if strings.Contains(models.ChannelAliasTitle(l), l.Name) {
+		if strings.Contains(ChannelAliasTitle(l), l.Name) {
 			t.Errorf("%s: title shows the launcher ID", l.Name)
 		}
 	}
