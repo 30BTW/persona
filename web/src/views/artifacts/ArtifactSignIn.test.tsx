@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { ApiError } from "../../lib/api";
+import { ApiError, setToken } from "../../lib/api";
+import type { ArtifactOwnerSessionResponse } from "../../lib/artifacts";
 import { ArtifactSignIn, clearArtifactSignInCache } from "./ArtifactSignIn";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setToken("");
   clearArtifactSignInCache();
   vi.restoreAllMocks();
 });
@@ -204,5 +206,128 @@ describe("ArtifactSignIn", () => {
     await flush();
     expect(mintOwnerSession).toHaveBeenCalledTimes(2);
     expect(replaceLocation).toHaveBeenCalledWith("https://pages.example.com/s/tok_ok/__persona/claim?c=approved");
+  });
+
+  it("evicts settled mints after unmount, prevents cross-owner claim reuse on credential change, and keeps StrictMode deduplication (#28306)", async () => {
+    setToken("jd_owner_a_token");
+
+    // 1. Unmounting before a mint settles must not leave a stale one-time claim_url cached for later mounts.
+    let resolveFirst!: (res: ArtifactOwnerSessionResponse) => void;
+    const mintUnmount = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<ArtifactOwnerSessionResponse>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        public_url: "https://pages.example.com/s/tok_once/",
+        claim_url: "https://pages.example.com/s/tok_once/__persona/claim?c=fresh_second",
+        claim_expires_at: "2026-12-09T00:02:00Z",
+      });
+    const replaceUnmount = vi.fn();
+
+    act(() =>
+      root.render(
+        <ArtifactSignIn
+          returnTo="/s/tok_once/"
+          deps={{ mintOwnerSession: mintUnmount, replaceLocation: replaceUnmount, isTemporaryView: () => false }}
+        />,
+      ),
+    );
+    await flush();
+    expect(mintUnmount).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    resolveFirst({
+      public_url: "https://pages.example.com/s/tok_once/",
+      claim_url: "https://pages.example.com/s/tok_once/__persona/claim?c=stale_first",
+      claim_expires_at: "2026-12-09T00:01:00Z",
+    });
+    await flush();
+    expect(replaceUnmount).not.toHaveBeenCalled();
+
+    root = createRoot(host);
+    act(() =>
+      root.render(
+        <ArtifactSignIn
+          returnTo="/s/tok_once/"
+          deps={{ mintOwnerSession: mintUnmount, replaceLocation: replaceUnmount, isTemporaryView: () => false }}
+        />,
+      ),
+    );
+    await flush();
+    expect(mintUnmount).toHaveBeenCalledTimes(2);
+    expect(replaceUnmount).toHaveBeenCalledWith("https://pages.example.com/s/tok_once/__persona/claim?c=fresh_second");
+
+    // 2. Switching credentials while a mint is in-flight must not redirect the new owner to the previous owner's claim_url.
+    let resolveOwnerA!: (res: ArtifactOwnerSessionResponse) => void;
+    const mintSwitch = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<ArtifactOwnerSessionResponse>((resolve) => {
+            resolveOwnerA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        public_url: "https://pages.example.com/s/tok_switch/",
+        claim_url: "https://pages.example.com/s/tok_switch/__persona/claim?c=owner_b_claim",
+        claim_expires_at: "2026-12-09T00:02:00Z",
+      });
+    const replaceSwitch = vi.fn();
+
+    act(() =>
+      root.render(
+        <ArtifactSignIn
+          returnTo="/s/tok_switch/"
+          deps={{ mintOwnerSession: mintSwitch, replaceLocation: replaceSwitch, isTemporaryView: () => false }}
+        />,
+      ),
+    );
+    await flush();
+    expect(mintSwitch).toHaveBeenCalledTimes(1);
+
+    act(() => setToken("jd_owner_b_token"));
+    resolveOwnerA({
+      public_url: "https://pages.example.com/s/tok_switch/",
+      claim_url: "https://pages.example.com/s/tok_switch/__persona/claim?c=owner_a_secret",
+      claim_expires_at: "2026-12-09T00:01:00Z",
+    });
+    await flush();
+    expect(replaceSwitch).not.toHaveBeenCalledWith("https://pages.example.com/s/tok_switch/__persona/claim?c=owner_a_secret");
+    expect(mintSwitch).toHaveBeenCalledTimes(2);
+    expect(replaceSwitch).toHaveBeenCalledWith("https://pages.example.com/s/tok_switch/__persona/claim?c=owner_b_claim");
+
+    // 3. StrictMode double-mount still deduplicates a pending mint for the same owner.
+    let resolveStrict!: (res: ArtifactOwnerSessionResponse) => void;
+    const mintStrict = vi.fn().mockImplementation(
+      () =>
+        new Promise<ArtifactOwnerSessionResponse>((resolve) => {
+          resolveStrict = resolve;
+        }),
+    );
+    const replaceStrict = vi.fn();
+
+    act(() =>
+      root.render(
+        <StrictMode>
+          <ArtifactSignIn
+            returnTo="/s/tok_strict/"
+            deps={{ mintOwnerSession: mintStrict, replaceLocation: replaceStrict, isTemporaryView: () => false }}
+          />
+        </StrictMode>,
+      ),
+    );
+    expect(mintStrict).toHaveBeenCalledTimes(1);
+    resolveStrict({
+      public_url: "https://pages.example.com/s/tok_strict/",
+      claim_url: "https://pages.example.com/s/tok_strict/__persona/claim?c=strict_once",
+      claim_expires_at: "2026-12-09T00:02:00Z",
+    });
+    await flush();
+    expect(replaceStrict).toHaveBeenCalledTimes(1);
+    expect(replaceStrict).toHaveBeenCalledWith("https://pages.example.com/s/tok_strict/__persona/claim?c=strict_once");
   });
 });

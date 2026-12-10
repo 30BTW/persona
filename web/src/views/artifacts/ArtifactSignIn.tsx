@@ -3,9 +3,9 @@
 // as the owner, this page immediately mints a one-time claim URL via POST /api/v1/artifacts/owner-session
 // and replaces the location without requiring a click. When signed out, App renders Login at the same
 // URL, and once sign-in finishes this page mounts and redirects back automatically.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { errorText, isTemporaryViewSession } from "../../lib/api";
+import { credentialOwner, errorText, isTemporaryViewSession, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import {
   isArtifactErrorCode,
   isSafeArtifactClaimUrl,
@@ -39,9 +39,19 @@ type SignInViewState =
   | { kind: "disabled" }
   | { kind: "failed"; error: string };
 
-// Deduplicate an in-flight mint per return_to across StrictMode double-mounts;
-// clear on error so explicit retries or re-authentication mint a fresh claim code.
+// Deduplicate an in-flight mint per (owner, return_to) across StrictMode double-mounts;
+// always clear once settled or on credential change so single-use or cross-owner claim URLs are never reused.
 const inFlightMints = new Map<string, Promise<ArtifactOwnerSessionResponse>>();
+
+function mintCacheKey(owner: string, returnTo: string): string {
+  return `${owner}\0${returnTo}`;
+}
+
+if (typeof onCredentialChange === "function") {
+  onCredentialChange(() => {
+    inFlightMints.clear();
+  });
+}
 
 export function clearArtifactSignInCache(): void {
   inFlightMints.clear();
@@ -49,6 +59,7 @@ export function clearArtifactSignInCache(): void {
 
 export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps) {
   const trimmedReturnTo = returnTo?.trim() ?? "";
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "");
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<SignInViewState>(() => {
     if ((deps?.isTemporaryView ?? isTemporaryViewSession)()) return { kind: "owner_required" };
@@ -79,22 +90,28 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
 
     const mintFn = depsRef.current?.mintOwnerSession ?? mintArtifactOwnerSession;
     const replaceFn = depsRef.current?.replaceLocation ?? ((url: string) => window.location.replace(url));
+    const cacheKey = mintCacheKey(owner, trimmedReturnTo);
 
-    let req = inFlightMints.get(trimmedReturnTo);
+    let req = inFlightMints.get(cacheKey);
     if (!req) {
-      req = mintFn({ return_to: trimmedReturnTo });
-      inFlightMints.set(trimmedReturnTo, req);
-      void req.catch(() => {
-        if (inFlightMints.get(trimmedReturnTo) === req) {
-          inFlightMints.delete(trimmedReturnTo);
+      const nextReq = mintFn({ return_to: trimmedReturnTo });
+      req = nextReq;
+      inFlightMints.set(cacheKey, nextReq);
+      const cleanup = () => {
+        if (inFlightMints.get(cacheKey) === nextReq) {
+          inFlightMints.delete(cacheKey);
         }
-      });
+      };
+      void nextReq.then(cleanup, cleanup);
     }
 
-    void req.then(
+    const activeReq = req;
+    void activeReq.then(
       (res) => {
-        if (!live) return;
-        inFlightMints.delete(trimmedReturnTo);
+        if (!live || credentialOwner() !== owner) return;
+        if (inFlightMints.get(cacheKey) === activeReq) {
+          inFlightMints.delete(cacheKey);
+        }
         if (!isSafeArtifactClaimUrl(res.claim_url)) {
           setView({ kind: "failed", error: t("artifacts.sign_in_unsafe_url") });
           return;
@@ -102,7 +119,7 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
         replaceFn(res.claim_url);
       },
       (err) => {
-        if (!live) return;
+        if (!live || credentialOwner() !== owner) return;
         if (isArtifactErrorCode(err, "human_owner_required")) {
           setView({ kind: "owner_required" });
           return;
@@ -126,14 +143,14 @@ export function ArtifactSignIn({ returnTo, onSignIn, deps }: ArtifactSignInProps
     return () => {
       live = false;
     };
-  }, [trimmedReturnTo, attempt]);
+  }, [trimmedReturnTo, owner, attempt]);
 
   const go = useCallback((route: Route) => {
     (depsRef.current?.navigate ?? navigate)(route);
   }, []);
 
   const retry = () => {
-    inFlightMints.delete(trimmedReturnTo);
+    inFlightMints.delete(mintCacheKey(owner, trimmedReturnTo));
     setAttempt((n) => n + 1);
   };
 
