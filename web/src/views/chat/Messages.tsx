@@ -1,7 +1,7 @@
 // Messages that are not plain bubbles (iOS MergedUserBubble / PeerMessage / LoopTickRow): a finished exchange's several
 // messages in one bubble, a message another Claude session sent, and a /loop waking the agent again.
 import { openTask } from "../../lib/handoff";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { clock } from "../../lib/format";
 import { splitQuotes } from "../../lib/drafts";
 import { isApprovalResult, parseInjected, taskOfInjected } from "../../lib/injected";
@@ -22,6 +22,9 @@ import { PathTextOnDemand } from "../../ui/PathTextOnDemand";
 import { FoldedReport, isHandbackText } from "./FoldedReport";
 import { useFullText } from "./FullText";
 import { t } from "../../i18n";
+import { hasSystemEventSummary } from "./system-event-summary";
+
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid: string; sid: string; lineId?: string }) {
   const parts = msg.parts ?? [msg.text];
@@ -78,7 +81,13 @@ function MergedPart({ text, item, mid, sid, images }: { text: string; item?: Ite
 export function PeerMessage({ msg, mid, sid }: { msg: UserMessage; mid?: string; sid?: string }) {
   const full = useFullText(msg.rawInput?.find((item) => item.kind === "text" && item.full_size), mid, sid);
   const shown = full.loaded && full.text ? parseUserText(full.text).text : full.more ? withoutCutMark(msg.text) : msg.text;
-  const words = <MarkdownOnDemand text={keepLineBreaks(shown)} small />;
+  const words = hasSystemEventSummary(shown) ? (
+    <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
+      <SystemEventSummaryText text={shown} mid={mid} />
+    </Suspense>
+  ) : (
+    <MarkdownOnDemand text={keepLineBreaks(shown)} small />
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1.5 rounded-card bg-inset px-3.5 py-2.5 shadow-hairline sm:mr-[12%]" title={clock(msg.ts)}>
       <span className="flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-ink-3">
@@ -173,7 +182,15 @@ export function InjectedHint({ msg, mid, sid }: { msg: UserMessage; mid: string;
       )}
       {open && n.detail && (
         <div className="w-full max-w-[560px] rounded-card bg-inset px-3 py-2 text-[12.5px] leading-relaxed text-ink-2 shadow-hairline">
-          {approval ? <ApprovalResultDetail detail={n.detail} item={msg.rawInput?.[0]} mid={mid} sid={sid} /> : <MarkdownOnDemand text={keepLineBreaks(n.detail)} small />}
+          {approval ? (
+            <ApprovalResultDetail detail={n.detail} item={msg.rawInput?.[0]} mid={mid} sid={sid} />
+          ) : hasSystemEventSummary(n.detail) ? (
+            <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
+              <SystemEventSummaryText text={n.detail} mid={mid} />
+            </Suspense>
+          ) : (
+            <MarkdownOnDemand text={keepLineBreaks(n.detail)} small />
+          )}
         </div>
       )}
     </div>

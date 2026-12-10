@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { useDirectionName } from "../../lib/direction-names";
 import { injectedOf } from "../../lib/injected";
@@ -13,6 +13,9 @@ import { Icon } from "../../ui/icons";
 import { useFullText } from "./FullText";
 import { Thumb } from "./Steps";
 import { parseSupervisionPrompt, type SupervisionTask } from "./supervision-prompt";
+import { hasSystemEventSummary } from "./system-event-summary";
+
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 const SIGNALS = new Set([
   "all_stopped", "ask", "check", "decision_reply", "estimate_due", "failed", "idle", "inbox",
@@ -123,13 +126,20 @@ function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
 function TraceText({ item, mid, sid }: { item: Item; mid: string; sid: string }) {
   const full = useFullText(item, mid, sid);
   const tasks = useMemo(() => injectedOf(item)?.state === "supervise" ? parseSupervisionPrompt(full.text) : undefined, [item, full.text]);
+  const hasSummary = !tasks && hasSystemEventSummary(full.text);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-items={item.id}>
       {tasks ? (
         <div className="flex min-w-0 flex-col gap-2" data-supervision-summary>
           {tasks.map((task, i) => <TaskSummary key={i} task={task} sid={sid} />)}
         </div>
-      ) : <>
+      ) : hasSummary ? <>
+        <span className="text-[length:var(--chat-secondary)] text-ink-3">{t("chat-lines.supervision_input")}</span>
+        <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
+          <SystemEventSummaryText text={full.text} mid={mid} />
+        </Suspense>
+        {full.more}
+      </> : <>
         <span className="text-[length:var(--chat-secondary)] text-ink-3">{t("chat-lines.supervision_input")}</span>
         <pre className="rounded-card bg-inset p-3 text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{full.text}</pre>
         {full.more}

@@ -1,5 +1,5 @@
 // Context bodies (including selected-skill metadata) load only when the existing disclosure opens.
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { clickLink, linkHref } from "../../lib/links";
 import { useLinkManager } from "../../lib/manager-choice";
 import type { Context } from "../../lib/turns";
@@ -8,6 +8,9 @@ import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { contextLabel, CONTEXT_ICONS } from "./ContextGroup";
+import { hasSystemEventSummary } from "./system-event-summary";
+
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 export type ContextLinkClick = (
   event: ReactMouseEvent<HTMLAnchorElement>,
@@ -94,7 +97,21 @@ function ContextBodyView({ c, manager, resolveLinkHref, onLinkClick }: {
   return (
     <div className="flex flex-col gap-1.5 px-3 pb-2.5 pt-0.5">
       {c.text ? (
-        <div className="max-h-[320px] overflow-y-auto text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]">{c.text}</div>
+        hasSystemEventSummary(c.text) ? (
+          <div className="max-h-[320px] overflow-y-auto">
+            <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
+              <SystemEventSummaryText
+                text={c.text}
+                plain
+                linkManager={manager ?? null}
+                resolveLinkHref={resolveLinkHref}
+                onLinkClick={onLinkClick}
+              />
+            </Suspense>
+          </div>
+        ) : (
+          <div className="max-h-[320px] overflow-y-auto text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]">{c.text}</div>
+        )
       ) : (
         <span className="text-[12px] text-ink-3">{t("chat-contextgroup.no_content")}</span>
       )}

@@ -19,14 +19,16 @@ import { AttachedPhotos } from "./LazyPhotos";
 import { LazyFileCards } from "./LazyFileCards";
 import { Thumb } from "./Steps";
 import { ContextGroup } from "./ContextGroup";
+import { hasSystemEventSummary } from "./system-event-summary";
 
 export type SourceProps = { msg: UserMessage; mid: string; sid: string };
 
 /** A folded text's last line fading (the class LinkPanel's fold already ships, so it costs the first screen nothing). */
 export const FADE = "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]";
 
-// Keep the scheduled-task disclosure off the startup path for chats without one.
+// Keep the scheduled-task disclosure and system-event summary card off the startup path.
 const ScheduledTaskMessage = lazy(() => import("./ScheduledTaskMessage"));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 /** Opens the conversation a relayed message came from (#23779). The lookup happens on press, not on every store
  *  change: first a session row with that id on any computer (the page names its machine), then the assistant's own
@@ -63,11 +65,12 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
   const full = useFullText(msg.injected ? undefined : msg.rawInput?.find((item) => item.kind === "text" && item.full_size), mid, sid);
   // a scheduled task's prompt stays out of the main conversation while background rounds fold (promptHidden)
   const text = msg.injected ? (msg.promptHidden ? "" : msg.injected.detail) || msg.injected.line : full.text ? parseUserText(full.text).text : msg.text;
+  const hasSummary = hasSystemEventSummary(text);
   // folded, the words are clamped to three whole lines (line-clamp counts them across the Markdown's paragraphs; a
   // height cut halved one, #23466); past them (measured, or by their length before a layout) the shared fold's "Show
   // full text" goes under them and the last line fades (DESIGN_SYSTEM 3.10.1). Both classes already ship (first screen).
-  const clamp = useClamped<HTMLDivElement>(open, "y", text);
-  const long = clamp.cut || text.length > 180 || text.split("\n").length > 3;
+  const clamp = useClamped<HTMLDivElement>(open || hasSummary, "y", text);
+  const long = !hasSummary && (clamp.cut || text.length > 180 || text.split("\n").length > 3);
   useReveal(scope, [msg.id], () => {
     if (open) return;
     setOpen(true);
@@ -98,8 +101,14 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
           <span className={headerClass} title={label}>{header}</span>
         )
       )}
-      {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && "line-clamp-3", !open && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
-        <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
+      {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && !hasSummary && "line-clamp-3", !open && !hasSummary && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
+        {hasSummary ? (
+          <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
+            <SystemEventSummaryText text={text} mid={mid} />
+          </Suspense>
+        ) : (
+          <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
+        )}
       </div>}
       {(long || promoted) && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} />}
       {!collapsed && <>
