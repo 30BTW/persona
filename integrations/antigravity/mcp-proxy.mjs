@@ -207,7 +207,7 @@ const ASST_GATE = /_api$/;
 const ASST_CORE = /^(?:ask_user|notify_user|agents_list)$/;
 const ASST_HOT = /^(?:agent_read|todo_list|todo_get|kb_search|kb_get|conversations_list|conversation_read|interaction_answer)$/;
 const ASST_BUDGET = 16e3;
-const LEADER_MARKER = /^(?:task_review|leader_progress)$/;
+const LEADER_MARKER = /^leader_progress$/;
 const LEADER_PRIORITY = [
   "supervision_finish", "agent_read", "todo_create", "agent_send",
   "task_plan", "task_review", "leader_progress", "todo_update",
@@ -638,7 +638,7 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
               metaMax = Math.max(metaMax, size(t));
             }
           });
-          const priority = all.some((t) => LEADER_MARKER.test(t.name)) ? LEADER_PRIORITY : ["task_plan"];
+          const priority = all.some((t) => LEADER_MARKER.test(t.name)) ? LEADER_PRIORITY : ["task_plan", "task_review"];
           pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true, priority);
           const advertised = [];
           hidden = new Map();

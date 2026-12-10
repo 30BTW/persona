@@ -71,7 +71,7 @@ var GrantSafeTools = map[string]bool{
 // advertised list is stable regardless of map or input order.
 var sceneCores = map[Scene][]string{
 	SceneMain: {
-		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "task_plan",
+		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "task_plan", "task_review",
 		"todo_list", "todo_get", "todo_update", "kb_search", "kb_get", "conversations_list",
 		"conversation_read", "interaction_answer", "schedule_followup", "list_followups", "supervision_finish",
 	},
@@ -84,11 +84,11 @@ var sceneCores = map[Scene][]string{
 	},
 	SceneOrdinary: {
 		"ask_user", "notify_user", "kb_search", "kb_get", "todo_list", "todo_get",
-		"conversation_read", "schedule_followup",
+		"conversation_read", "schedule_followup", "task_plan", "task_review",
 	},
 	SceneSpace: {
 		"ask_user", "notify_user", "kb_search", "kb_get", "todo_list", "todo_get",
-		"conversation_read", "schedule_followup", "space_state_update",
+		"conversation_read", "schedule_followup", "space_state_update", "task_plan", "task_review",
 	},
 	SceneAgent: {
 		// assistantwire.AgentOwnTools without the leader's task_plan/task_review.

@@ -69,15 +69,16 @@ var (
 )
 
 // Scene byte budgets for the fixed core sets (the #23568 design). The budget test measures the real compact
-// definitions with prompts.Tool and fails if a core grows past its cap. Caps are in bytes (KiB). The AgentLeader
-// cap was re-baselined to 28 KiB at merge base 5773b594: its six contract-fixed tools (== assistantwire.AgentOwnTools)
+// definitions with prompts.Tool and fails if a core grows past its cap. The Main, Ordinary and Space caps are
+// pinned to the measured byte totals for the eager task tools (#28419). The AgentLeader cap was re-baselined to
+// 28 KiB at merge base 5773b594: its six contract-fixed tools (== assistantwire.AgentOwnTools)
 // measure 25,575 en compact bytes there (the design's 20,357 was measured at the older f674b2ed base; the growth
 // is upstream task_plan/task_review schema content, not a change to the core list). The cap still blocks growth.
 const (
-	MainCoreBudget     = 40 * 1024
+	MainCoreBudget     = 42_292
 	LeaderCoreBudget   = 60 * 1024
-	OrdinaryCoreBudget = 18 * 1024
-	SpaceCoreBudget    = 18 * 1024
+	OrdinaryCoreBudget = 28_922
+	SpaceCoreBudget    = 30_160
 	// agent_communication joins the card-free Agent core (#22464). Its real definition measures 12,859 B at this
 	// head; the 13 KiB Agent cap is the explicitly approved one-off exception for this addition, not a raise for
 	// the other scenes. The matching Agent and AgentLeader review-bound exceptions are pinned in core_budget_test.go.

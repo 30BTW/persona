@@ -348,6 +348,43 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     assert.ok(toolBytes(plan) > metaMax && toolBytes(ask) > metaMax, 'meta-tools remain strictly smallest (#10756)');
   });
 
+  it('protects planning and review in oversized non-leader assistant catalogs (#28419)', async (t) => {
+    // If task_review alone triggers Leader priority, agent_send crowds out the task tools in Main.
+    const agentSend = realAssistantTool('agent_send');
+    agentSend.description = agentSend.description.repeat(13);
+    // A hot tool in all three scenes can crowd out task_review unless review gets priority too.
+    const kbSearch = realAssistantTool('kb_search');
+    kbSearch.description = kbSearch.description.repeat(12);
+    const sceneTools = {
+      main: [agentSend, realAssistantTool('agents_list')],
+      ordinary: [realAssistantTool('todo_list')],
+      space: [realAssistantTool('todo_list'), bigTool('space_state_update')],
+    };
+    const weight = (tools) => tools.reduce((sum, tool) => sum + toolBytes(tool) + 256, 0);
+    for (const [scene, extras] of Object.entries(sceneTools)) {
+      await t.test(scene, async (t) => {
+        const catalog = [
+          ...extras, realAssistantTool('ask_user'), kbSearch,
+          realAssistantTool('task_plan'), realAssistantTool('task_review'), META_SEARCH, META_CALL,
+        ];
+        assert.ok(weight(catalog) > 26_000, 'fixture must require budget trimming');
+        const { call } = proxied(t, catalog);
+        const { result: { tools } } = await call('tools/list', {});
+        const declared = new Map(tools.map((tool) => [tool.name, tool]));
+        for (const name of ['task_plan', 'task_review', META_SEARCH.name, META_CALL.name]) {
+          assert.ok(declared.has(name), `${name} must stay declared, got ${[...declared.keys()]}`);
+        }
+        assert.ok(!declared.has('agent_send') && !declared.has('kb_search'), 'oversized competitors must be withheld');
+        assert.ok(weight(tools) <= 26_000, 'declarations must fit the weighted budget');
+        const metaMax = Math.max(toolBytes(declared.get(META_SEARCH.name)), toolBytes(declared.get(META_CALL.name)));
+        for (const tool of tools) {
+          if (tool.name === META_SEARCH.name || tool.name === META_CALL.name) continue;
+          assert.ok(toolBytes(tool) > metaMax, `${tool.name} must be larger than both meta-tools (#10756)`);
+        }
+      });
+    }
+  });
+
   it('caps oversized SceneLeader (23 tools, >43 KB) to safe budget, protects core supervision tools and meta-tools (#10756, #26405), and routes hidden core tools directly', async (t) => {
     const catalog = realLeaderCatalog();
     const rawTotal = catalog.reduce((s, x) => s + toolBytes(x), 0);

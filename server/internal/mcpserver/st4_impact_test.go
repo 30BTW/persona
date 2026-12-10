@@ -274,40 +274,45 @@ func TestST4MeasuredImpact(t *testing.T) {
 	t.Logf("ST4IMPACT_SUMMARY rows=%d worst_reduction_pct=%.2f", len(rows), worst)
 }
 
-func TestST4MainDelegationTools(t *testing.T) {
+func TestST4AssistantTaskToolsStayDirect(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "1")
-	reply, _ := st4BuildManagerReply(t, toolfold.SceneMain, st4BaseCatalog(t), nil,
-		toolfold.SensitiveModeExclude, nil, toolfold.WithTaskKernel(true))
-	body := foldReplyBody(t, "st4-main-delegation", true, reply)
-	listBytes, advertised := st4ListBytes(t, body)
-	t.Logf("Main with Task Kernel: %d declarations, %d compact JSON bytes", len(advertised), listBytes)
-	var names []string
-	for _, tool := range advertised {
-		names = append(names, tool["name"].(string))
-	}
-	if !slices.Contains(names, "task_plan") || slices.Contains(names, "agent_start") {
-		t.Errorf("Main must advertise task_plan and fold agent_start, got %v", names)
-	}
+	catalog := st4BaseCatalog(t)
+	for _, scene := range []toolfold.Scene{toolfold.SceneMain, toolfold.SceneOrdinary, toolfold.SceneSpace} {
+		t.Run(scene.Name(), func(t *testing.T) {
+			reply, _ := st4BuildManagerReply(t, scene, catalog, nil,
+				toolfold.SensitiveModeExclude, nil, toolfold.WithTaskKernel(true))
+			body := foldReplyBody(t, "st4-task-tools", true, reply)
+			listBytes, advertised := st4ListBytes(t, body)
+			t.Logf("%s with Task Kernel: %d declarations, %d compact JSON bytes", scene, len(advertised), listBytes)
+			var names []string
+			for _, tool := range advertised {
+				names = append(names, tool["name"].(string))
+			}
+			if !slices.Contains(names, "task_plan") || !slices.Contains(names, "task_review") || slices.Contains(names, "agent_start") {
+				t.Errorf("expected direct task_plan and task_review and deferred agent_start, got %v", names)
+			}
 
-	res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool,
-		map[string]any{"names": []string{"agent_start", "task_plan"}}))
-	if rerr != nil {
-		t.Fatalf("search: %+v", rerr)
-	}
-	text, isError := foldResultText(t, res)
-	if isError {
-		t.Fatalf("search error: %s", text)
-	}
-	var found struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal([]byte(text), &found); err != nil {
-		t.Fatalf("decode search reply: %v", err)
-	}
-	if len(found.Tools) != 1 || found.Tools[0].Name != "agent_start" {
-		t.Errorf("Main discovery must return agent_start alone, got %v", found.Tools)
+			res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool,
+				map[string]any{"names": []string{"agent_start", "task_plan", "task_review"}}))
+			if rerr != nil {
+				t.Fatalf("search: %+v", rerr)
+			}
+			text, isError := foldResultText(t, res)
+			if isError {
+				t.Fatalf("search error: %s", text)
+			}
+			var found struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			}
+			if err := json.Unmarshal([]byte(text), &found); err != nil {
+				t.Fatalf("decode search reply: %v", err)
+			}
+			if len(found.Tools) != 1 || found.Tools[0].Name != "agent_start" {
+				t.Errorf("discovery must return agent_start alone, got %v", found.Tools)
+			}
+		})
 	}
 }
 

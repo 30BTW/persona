@@ -41,7 +41,7 @@ func TestDecideFoldingLoadAllNeverFolds(t *testing.T) {
 func TestDecideFoldingSmallListDoesNotFold(t *testing.T) {
 	names := []string{"ask_user", "todo_list", "inbox_move"}
 	in := NewInput(SceneMain, names,
-		WithFolding(true), WithSizes(sizesMap(names, 100))) // 300 bytes << 40 KiB
+		WithFolding(true), WithSizes(sizesMap(names, 100)))
 	plan := Decide(in)
 	if plan.Fold() {
 		t.Fatal("list within budget must set Fold=false")
@@ -65,7 +65,7 @@ func TestDecideFoldingEngagesSceneCore(t *testing.T) {
 	names := append(slices.Clone(extras), core...)
 	slices.Reverse(names)
 	in := NewInput(SceneMain, names,
-		WithFolding(true), WithSizes(sizesMap(names, 2000))) // ~74 KB > 40 KiB
+		WithFolding(true), WithSizes(sizesMap(names, 2000)))
 	plan := Decide(in)
 	if !plan.Fold() {
 		t.Fatal("over-budget Main list must engage folding")
@@ -79,6 +79,26 @@ func TestDecideFoldingEngagesSceneCore(t *testing.T) {
 	}
 	if got := plan.EagerNames(); len(got) != len(core) {
 		t.Errorf("EagerNames len=%d want %d", len(got), len(core))
+	}
+}
+
+func TestDecideFoldingTaskToolsRespectVisibility(t *testing.T) {
+	for _, scene := range []Scene{SceneMain, SceneOrdinary, SceneSpace} {
+		t.Run(scene.Name(), func(t *testing.T) {
+			for _, permitted := range [][]string{{"task_plan", "task_review"}, {"task_plan"}, {"task_review"}, nil} {
+				names := namesWithExtras(permitted, "inbox_move")
+				plan := Decide(NewInput(scene, names, WithFolding(true), WithSizes(sizesMap(names, SceneBudget(scene)+1))))
+				if !plan.Fold() {
+					t.Fatal("over-budget list must engage folding")
+				}
+				if got := plan.EagerNames(); !slices.Equal(got, permitted) {
+					t.Errorf("eager tools = %v, want %v", got, permitted)
+				}
+				if got := plan.FoldedNames(); !slices.Equal(got, []string{"inbox_move"}) {
+					t.Errorf("folded tools = %v, want [inbox_move]", got)
+				}
+			}
+		})
 	}
 }
 
