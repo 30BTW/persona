@@ -204,4 +204,37 @@ describe("Settings › Agent check-ins", () => {
     await act(async () => named("定时唤醒")!.click());
     expect(pending[1].json).toEqual({ ...ON, wake: false, reply_reminder: false, reply_reminder_minutes: 60 });
   });
+
+  it("rejects malformed GET/PUT replies instead of rendering all switches off, blocks double-submit, and silences post-unmount toasts", async () => {
+    // Malformed GET reply must show load error instead of rendering all switches off.
+    await render();
+    await answer(0, null);
+    expect(switches()).toHaveLength(0);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+
+    await act(async () => retry()!.click());
+    await answer(1, ON);
+    expect(switches()).toHaveLength(8);
+
+    // Clicking two switches before re-render sends only one whole-set PUT.
+    await act(async () => {
+      named("定时唤醒")!.click();
+      named("出错自动继续")!.click();
+    });
+    expect(pending).toHaveLength(3);
+    expect(pending[2].method).toBe("PUT");
+
+    // Malformed PUT reply rolls back to previous state and shows save failure toast.
+    await answer(2, {});
+    expect(named("定时唤醒")!.getAttribute("aria-checked")).toBe("true");
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^保存失败：/), "error");
+
+    // Unmounting while a PUT is in flight suppresses post-unmount error toast.
+    toast.mockClear();
+    await act(async () => named("定时唤醒")!.click());
+    expect(pending).toHaveLength(4);
+    act(() => root.unmount());
+    await fail(3, hubSays(500, "late"));
+    expect(toast).not.toHaveBeenCalled();
+  });
 });

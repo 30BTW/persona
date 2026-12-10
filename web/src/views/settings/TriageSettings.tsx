@@ -7,7 +7,7 @@
 // "Loading" or why it could not read them and "Retry". A hub with no such route (404) is older than the triage: it says so,
 // without a "Retry" that could not help (iOS / Android do the same).
 // "Remind when seen, unanswered" (#5096) is rule-based and spends no tokens: on unless the hub says false, and not tied to the main switch.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { api, ApiError, errorText } from "../../lib/api";
@@ -16,6 +16,11 @@ import { Button, Loading, toast } from "../../ui/atoms";
 import { Group, Row, Switch } from "./SettingsParts";
 
 const OFF: TriageSwitches = { enabled: false, auto_continue: false, wake: false, decide: false };
+
+function isTriageSwitches(v: unknown): v is TriageSwitches {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v)
+    && typeof (v as TriageSwitches).enabled === "boolean";
+}
 
 // the hub's default wait before Remind When Seen, Unanswered (assistant/agents_reply.go), when it does not send its own
 const REPLY_REMINDER_MINUTES = 30;
@@ -31,12 +36,28 @@ export function TriageSettings({ onModel }: { onModel?: () => void }) {
   const [unsupported, setUnsupported] = useState(false);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let dead = false;
     setError("");
     api<TriageSwitches>("/agents/triage")
-      .then((r) => !dead && setSw({ ...OFF, ...r }))
+      .then((r) => {
+        if (dead) return;
+        if (!isTriageSwitches(r)) {
+          setError(errorText(new ApiError(502, "", {}, false)));
+          return;
+        }
+        setSw({ ...OFF, ...r });
+      })
       .catch((e) => {
         if (dead) return;
         if (e instanceof ApiError && e.status === 404) setUnsupported(true);
@@ -48,16 +69,23 @@ export function TriageSettings({ onModel }: { onModel?: () => void }) {
   }, [reload]);
 
   const change = async (next: TriageSwitches) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const before = sw;
     setSw(next);
     setBusy(true);
     try {
-      setSw({ ...OFF, ...(await api<TriageSwitches>("/agents/triage", { method: "PUT", json: next })) });
+      const reply = await api<TriageSwitches>("/agents/triage", { method: "PUT", json: next });
+      if (!mountedRef.current) return;
+      if (!isTriageSwitches(reply)) throw new ApiError(502, "", {}, false);
+      setSw({ ...OFF, ...reply });
     } catch (e) {
+      if (!mountedRef.current) return;
       setSw(before);
       toast(t("settings-triagesettings.save_failed", { error: errorText(e) }), "error");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
   const flip = (k: "enabled" | "auto_continue" | "wake" | "decide" | "tool_loop" | "closeout" | "closeout_ask" | "reply_reminder") => (on: boolean) => sw && change({ ...sw, [k]: on });

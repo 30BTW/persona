@@ -2,7 +2,7 @@
 // default, and an optional separate address can be set here (applied at once, with no restart;
 // server/internal/hub/sharing_site.go). When the hub is only reachable on a private network, this offers a one-click
 // fix from the browser's current internet address where available or a plain address field.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { publicBrowserOrigin } from "../../sharing/model";
@@ -14,35 +14,55 @@ import { SettingsChapter } from "./SettingsToc";
 const SITE_ERRORS = new Set(["site_invalid", "site_private_address", "site_same_as_app", "site_conflict", "site_private_network", "site_config", "site_member_hub", "site_needs_admin"]);
 const errorKey = (code: string) => `settings-hubsettings.sharing_${SITE_ERRORS.has(code) ? code : "site_failure"}`;
 
+function isSharingSite(v: unknown): v is SharingSite {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v)
+    && typeof (v as SharingSite).can_edit === "boolean"
+    && typeof (v as SharingSite).origin === "string";
+}
+
 export function SharingSiteSettings() {
   const [site, setSite] = useState<SharingSite | null | undefined>(undefined);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
   const id = useId();
   useEffect(() => {
+    mountedRef.current = true;
     let live = true;
     api<SharingSite>("/sharing/site").then((v) => {
       if (!live) return;
       // Only a hub that knows the route answers with its shape; anything else hides the chapter.
-      const known = Boolean(v) && typeof v.can_edit === "boolean" && typeof v.origin === "string";
+      const known = isSharingSite(v);
       setSite(known ? v : null);
       if (known) setValue(v.source === "settings" ? v.origin : "");
     }, () => { if (live) setSite(null); });
-    return () => { live = false; };
+    return () => { live = false; mountedRef.current = false; };
   }, []);
   // An older hub without the route has nothing to show here, and no chapter in the table of contents.
   if (!site) return null;
   const save = async (origin: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     try {
       const next = await api<SharingSite>("/sharing/site", { method: "PUT", json: { origin } });
+      if (!mountedRef.current) return;
+      if (!isSharingSite(next)) {
+        setError(t(errorKey("")));
+        return;
+      }
       setSite(next); setValue(next.source === "settings" ? next.origin : "");
       toast(t(origin ? "settings-hubsettings.sharing_saved" : next.default_origin ? "settings-hubsettings.sharing_restored_default" : "settings-hubsettings.sharing_cleared"), "ok");
     } catch (e) {
-      const code = e instanceof ApiError && typeof e.body.code === "string" ? e.body.code : "";
+      if (!mountedRef.current) return;
+      const code = e instanceof ApiError && e.body && typeof e.body.code === "string" ? e.body.code : "";
       setError(t(errorKey(code)));
-    } finally { setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   const readOnly = !site.can_edit;
   const reason = site.reason === "config" ? "settings-hubsettings.sharing_from_config"

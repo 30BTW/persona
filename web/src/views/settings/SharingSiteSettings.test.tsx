@@ -158,4 +158,63 @@ describe("SharingSiteSettings", () => {
       await view.cleanup();
     }
   });
+
+  it("fences double-submit, malformed PUT replies, and unmount during save", async () => {
+    await initI18n("en");
+    const initial: SharingSite = {
+      origin: "https://hub.example.com",
+      default_origin: "https://hub.example.com",
+      source: "default",
+      ready: true,
+      http: false,
+      can_edit: true,
+    };
+    const pendingPuts: Array<(res: Response) => void> = [];
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (init?.method === "PUT") {
+        return new Promise<Response>((resolve) => { pendingPuts.push(resolve); });
+      }
+      return jsonResponse(initial);
+    }));
+
+    const view = await renderSettings();
+    try {
+      const input = view.host.querySelector<HTMLInputElement>("input[type=url]")!;
+      const saveBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="settings-sharing-save"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(input, "https://share.example.com");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      // Double-submit before re-render sends only one PUT.
+      await act(async () => {
+        saveBtn.click();
+        saveBtn.click();
+      });
+      expect(pendingPuts).toHaveLength(1);
+
+      // Malformed PUT reply surfaces an error and keeps the previous valid site intact.
+      await act(async () => {
+        pendingPuts[0](jsonResponse(null));
+      });
+      await flush();
+      expect(view.host.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+      expect(view.host.querySelector("[data-settings-sharing-current]")?.textContent).toBe("https://hub.example.com");
+
+      // Unmounting while a PUT is in flight does not fire post-unmount toasts or errors.
+      await act(async () => {
+        saveBtn.click();
+      });
+      expect(pendingPuts).toHaveLength(2);
+      await view.cleanup();
+      await act(async () => {
+        pendingPuts[1](jsonResponse({ ...initial, origin: "https://share.example.com", source: "settings" }));
+      });
+      await flush();
+      expect(document.querySelector('[role="status"]')).toBeNull();
+    } finally {
+      if (view.host.isConnected) await view.cleanup();
+    }
+  });
 });
