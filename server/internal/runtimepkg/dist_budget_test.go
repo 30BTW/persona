@@ -472,7 +472,9 @@ func TestDistBudget(t *testing.T) {
 	// (#28668) adds 226 B packed (498,593 B -> 498,819 B).
 	// Aborting in-flight refreshWaiting queries on offline and removed Desktop sessions in
 	// `integrations/antigravity/lib/desktop.js` (#28698) adds 34 B packed (498,819 B -> 498,853 B).
-	const budget = 498_853
+	// Looping readSync across short reads in `integrations/antigravity/lib/media-guard.js` (#28767)
+	// adds 50 B packed (498,853 B -> 498,903 B).
+	const budget = 498_903
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

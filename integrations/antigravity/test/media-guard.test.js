@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -231,4 +231,44 @@ test('Cellar Node.js is replaced by an executable stable Homebrew or PATH binary
   const dir = installMediaGuard({ agyDir: join(home, 'antigravity-cli'), script: SCRIPT, node: cellar })
   const command = JSON.parse(readFileSync(join(dir, 'hooks.json'), 'utf8'))['persona-media-guard'].PreToolUse[0].hooks[0].command
   assert.ok(command.includes(stableNodePath(cellar)) && !command.includes('/Cellar/'))
+})
+
+test('readSmall loops across short readSync calls so valid images are not falsely denied (#28767)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-media-guard-short-read-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const jpgFile = join(dir, 'intact.jpg')
+  const pngFile = join(dir, 'intact.png')
+  const cutFile = join(dir, 'cut.jpg')
+  writeFileSync(jpgFile, jpeg)
+  writeFileSync(pngFile, png)
+  writeFileSync(cutFile, jpeg.subarray(0, jpeg.length - 3))
+  const state = join(dir, 'state')
+
+  const makeChunkedRead = (maxChunk) => {
+    let calls = 0
+    const fn = (fd, buf, off, len, pos) => {
+      calls++
+      return readSync(fd, buf, off, Math.min(len, maxChunk), pos)
+    }
+    return { fn, count: () => calls }
+  }
+
+  const jpgRead = makeChunkedRead(16)
+  assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: jpgFile } } }, state, jpgRead.fn), { decision: 'ask' })
+  assert.ok(jpgRead.count() > 1, 'intact JPEG must be read across multiple short reads')
+
+  const pngRead = makeChunkedRead(16)
+  assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: pngFile } } }, state, pngRead.fn), { decision: 'ask' })
+  assert.ok(pngRead.count() > 1, 'intact PNG must be read across multiple short reads')
+
+  const cutRead = makeChunkedRead(16)
+  const denied = decide({ toolCall: { name: 'read_file', args: { Path: cutFile } } }, state, cutRead.fn)
+  assert.equal(denied.decision, 'deny')
+  assert.ok(cutRead.count() > 1, 'truncated JPEG must still read to EOF before denying')
+
+  let eofCalls = 0
+  const earlyEof = (fd, buf, off, len, pos) => (++eofCalls === 1 ? readSync(fd, buf, off, Math.min(len, 16), pos) : 0)
+  const shrunk = decide({ toolCall: { name: 'read_file', args: { Path: jpgFile } } }, state, earlyEof)
+  assert.equal(shrunk.decision, 'deny')
+  assert.equal(eofCalls, 2, 'early EOF must stop looping and deny incomplete bytes')
 })
