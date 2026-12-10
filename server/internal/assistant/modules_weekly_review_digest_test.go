@@ -230,3 +230,12 @@ func TestWeeklyReviewSkipsHealthInTheKnowledgeBase(t *testing.T) {
 		t.Fatalf("meetings %+v %v", meetings, err)
 	}
 }
+
+type kbSentSource struct{}
+
+func (kbSentSource) Name() string                                        { return "example" }
+func (kbSentSource) Chats(context.Context, int) ([]kb.SourceChat, error) { return nil, nil }
+func (kbSentSource) Messages(context.Context, kb.SourceChat, string, int) ([]kb.SourceMessage, string, bool, error) {
+	return nil, "", false, nil
+}
+func (kbSentSource) Download(context.Context, string, string) error { return nil }

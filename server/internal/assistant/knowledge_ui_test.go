@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -348,4 +350,53 @@ func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 			s.knowledge.End()
 		}
 	}
+}
+
+// kbSentLedgerStore is a store with a sent-as-user ledger: the rows it was given, by connector and time.
+type kbSentLedgerStore struct {
+	*kbStore
+	rows   []db.SentAsUser
+	fail   bool   // the ledger does not answer
+	onRead func() // runs as the ledger is read
+}
+
+func (st *kbSentLedgerStore) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error) {
+	if st.onRead != nil {
+		st.onRead()
+	}
+	if st.fail {
+		return nil, errors.New("ledger unavailable")
+	}
+	var out []db.SentAsUser
+	for _, row := range st.rows {
+		if row.Connector == connector && !row.At.Before(since) && row.At.Before(until) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// sentLedgerDay archives two lines of yesterday in a chat of the connector "example", the first sent from Persona
+// (st's ledger has it), and gives the day as an extension with sent.read reads it (kb.extension_day).
+func sentLedgerDay(t *testing.T, s *Service, st *kbSentLedgerStore) assistantwire.KBDayResult {
+	t.Helper()
+	e := kbEng(t, s)
+	chat := &kb.Chat{ID: "example-thread", Source: "example", SourceID: "thread", Name: "Example"}
+	if err := e.Store.PutChat(chat); err != nil {
+		t.Fatal(err)
+	}
+	y := time.Now().In(e.Store.Zone()).AddDate(0, 0, -1)
+	at := time.Date(y.Year(), y.Month(), y.Day(), 12, 0, 0, 0, e.Store.Zone())
+	// i18n-ignore: the archive's canonical owner label
+	owner := "我"
+	if err := e.Store.AppendMessages(chat, []kb.Line{{At: at, Sender: owner, Text: "sent from Persona"}, {At: at.Add(time.Minute), Sender: owner, Text: "typed by hand"}}); err != nil {
+		t.Fatal(err)
+	}
+	st.rows = []db.SentAsUser{{ID: 7, At: at.Add(10 * time.Second), Connector: "example", Target: json.RawMessage(`{"chat":"thread"}`), Text: "sent from Persona"}}
+	params, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(chat.ID), Day: at.Format("2006-01-02")})
+	out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
+	if err != nil || !ok {
+		t.Fatalf("kb.extension_day: %v %v", ok, err)
+	}
+	return out.(assistantwire.KBDayResult)
 }

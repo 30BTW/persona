@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -24,7 +25,7 @@ func TestKBDaySentDatabaseAndTimezone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	s := kbServiceOn(t, newFakeHub(), database, t.TempDir(), nil)
+	s := kbServiceOn(t, rootDayHub(), database, t.TempDir(), nil)
 	e := kbEng(t, s)
 	zone, err := time.LoadLocation("Etc/GMT-8")
 	if err != nil {
@@ -63,7 +64,7 @@ func TestKBDaySentDatabaseAndTimezone(t *testing.T) {
 	}
 	for _, day := range []string{"2026-01-02", "2026-01-03"} {
 		params, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(chat.ID), Day: day})
-		out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
+		out, ok, err := s.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
 		if err != nil || !ok {
 			t.Fatalf("RPC: %v %v", ok, err)
 		}
@@ -79,7 +80,7 @@ func TestKBDaySentDatabaseAndTimezone(t *testing.T) {
 		}
 	}
 	// Direct, ordinary kb.day never leaks privileged markers.
-	out, _, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBDay, json.RawMessage(`{"id":"example-sent-thread","day":"2026-01-03"}`))
+	out, _, err := s.Request(context.Background(), assistantwire.MethodKBDay, json.RawMessage(`{"id":"example-sent-thread","day":"2026-01-03"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +91,8 @@ func TestKBDaySentDatabaseAndTimezone(t *testing.T) {
 }
 
 func TestKBDaySentStoreFailure(t *testing.T) {
-	for _, store := range []Store{newKBStore(), &kbSentFailure{newKBStore()}} {
-		s := kbServiceOn(t, newFakeHub(), store, t.TempDir(), nil)
+	for _, store := range []platform.Store{newKBStore(), &kbSentFailure{newKBStore()}} {
+		s := kbServiceOn(t, rootDayHub(), store, t.TempDir(), nil)
 		e := kbEng(t, s)
 		chat := &kb.Chat{ID: "example-thread", Source: "example", SourceID: "thread"}
 		if err := e.Store.PutChat(chat); err != nil {
@@ -101,7 +102,7 @@ func TestKBDaySentStoreFailure(t *testing.T) {
 		if err := e.Store.AppendMessages(chat, []kb.Line{{At: at, Sender: "Example", Text: "content"}}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.kbDaySent(context.Background(), e, assistantwire.KBDayParams{ID: assistantwire.KBEntityID(chat.ID), Day: at.In(e.Store.Zone()).Format("2006-01-02")})
+		got, err := s.host.DaySent(context.Background(), e, assistantwire.KBDayParams{ID: assistantwire.KBEntityID(chat.ID), Day: at.In(e.Store.Zone()).Format("2006-01-02")})
 		_, failure := store.(*kbSentFailure)
 		if failure && err == nil || !failure && (err != nil || got.SentOrigin != "unavailable") {
 			t.Fatalf("got=%+v err=%v", got, err)
@@ -135,7 +136,7 @@ func (st *kbSentLedgerStore) SentAsUsersForArchive(_ context.Context, connector 
 
 // sentLedgerDay archives two lines of yesterday in a chat of the connector "example", the first sent from Persona
 // (st's ledger has it), and gives the day as an extension with sent.read reads it (kb.extension_day).
-func sentLedgerDay(t *testing.T, s *Service, st *kbSentLedgerStore) assistantwire.KBDayResult {
+func sentLedgerDay(t *testing.T, s *Component, st *kbSentLedgerStore) assistantwire.KBDayResult {
 	t.Helper()
 	e := kbEng(t, s)
 	chat := &kb.Chat{ID: "example-thread", Source: "example", SourceID: "thread", Name: "Example"}
@@ -151,7 +152,7 @@ func sentLedgerDay(t *testing.T, s *Service, st *kbSentLedgerStore) assistantwir
 	}
 	st.rows = []db.SentAsUser{{ID: 7, At: at.Add(10 * time.Second), Connector: "example", Target: json.RawMessage(`{"chat":"thread"}`), Text: "sent from Persona"}}
 	params, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(chat.ID), Day: at.Format("2006-01-02")})
-	out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
+	out, ok, err := s.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
 	if err != nil || !ok {
 		t.Fatalf("kb.extension_day: %v %v", ok, err)
 	}
@@ -162,13 +163,13 @@ func sentLedgerDay(t *testing.T, s *Service, st *kbSentLedgerStore) assistantwir
 // off module have it) marks the lines its ledger has, and an ordinary kb.day never shows them.
 func TestKBDaySentWithoutTheModule(t *testing.T) {
 	st := &kbSentLedgerStore{kbStore: newKBStore()}
-	s := kbServiceOn(t, newFakeHub(), st, t.TempDir(), nil)
-	s.ui = nil
+	s := kbServiceOn(t, rootDayHub(), st, t.TempDir(), nil)
+	s.host.(*fakeHub).ui = nil
 	day := sentLedgerDay(t, s, st)
 	if day.SentOrigin != "available" || len(day.Messages) != 2 || day.Messages[0].SentBy != "assistant" || day.Messages[0].SentLedgerID != 7 || day.Messages[1].SentBy != "" {
 		t.Fatalf("marked day: %+v", day)
 	}
-	out, _, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBDay, json.RawMessage(`{"id":"example-thread","day":"`+day.Day+`"}`))
+	out, _, err := s.Request(context.Background(), assistantwire.MethodKBDay, json.RawMessage(`{"id":"example-thread","day":"`+day.Day+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestKBDaySentIngestedReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	s := kbServiceOn(t, newFakeHub(), database, t.TempDir(), nil)
+	s := kbServiceOn(t, rootDayHub(), database, t.TempDir(), nil)
 	e := kbEng(t, s)
 	recent := time.Now().In(e.Store.Zone()).AddDate(0, 0, -1)
 	at := time.Date(recent.Year(), recent.Month(), recent.Day(), 12, 0, 0, 0, e.Store.Zone())
@@ -208,7 +209,7 @@ func TestKBDaySentIngestedReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	params, _ := json.Marshal(assistantwire.KBDayParams{ID: "example-thread", Day: at.In(e.Store.Zone()).Format("2006-01-02")})
-	out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
+	out, ok, err := s.Request(context.Background(), assistantwire.MethodKBExtensionDay, params)
 	if err != nil || !ok {
 		t.Fatalf("RPC handled=%v error=%v", ok, err)
 	}

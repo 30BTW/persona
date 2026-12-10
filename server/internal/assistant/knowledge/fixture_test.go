@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/kbsent"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -56,6 +58,8 @@ type fakeHub struct {
 	workErr  error                                                              // OpenTodoProjects fails with it (the to-dos cannot be read)
 	ui       knowledgeuihost.Layer                                              // UI: the knowledge-history module's layer; nil without the module
 	daySent  func(assistantwire.KBDayParams) (assistantwire.KBDayResult, error) // DaySent; nil: no recording module
+	// sentMarks: DaySent is the root's own (rootDayHub), the day with the owner's sends marked from the store's ledger.
+	sentMarks bool
 }
 
 var _ Host = (*fakeHub)(nil)
@@ -251,10 +255,13 @@ func (f *fakeHub) OpenTodoProjects(context.Context) ([]string, error) {
 func (f *fakeHub) InboxOfKBChat(context.Context, *kb.Chat) []ChatInboxItem { return nil }
 
 func (f *fakeHub) AttendResume(*kb.Engine) {}
-func (f *fakeHub) DaySent(_ context.Context, _ *kb.Engine, p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
+func (f *fakeHub) DaySent(ctx context.Context, e *kb.Engine, p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
 	f.mu.Lock()
-	daySent := f.daySent
+	daySent, sentMarks := f.daySent, f.sentMarks
 	f.mu.Unlock()
+	if sentMarks {
+		return kbsent.Day(ctx, f.Store(), feedwindow.DayStart, e, p)
+	}
 	if daySent == nil {
 		return assistantwire.KBDayResult{}, errors.New("no recording module")
 	}
@@ -414,6 +421,14 @@ func newComponent(t *testing.T, h interface {
 }
 
 func (f *fakeHub) fake() *fakeHub { return f }
+
+// rootDayHub is a hub whose DaySent is what the root's is (knowledge_ui.go's Service.kbDaySent): kbsent.Day over the
+// assistant's store, with the day starting as the root's dayStart has it (feedwindow.DayStart).
+func rootDayHub() *fakeHub {
+	f := newFakeHub()
+	f.sentMarks = true
+	return f
+}
 
 // newKBService is the knowledge base in a directory of its own, on as the hub says (its hello's kb section, the
 // defaults unless the test set one).

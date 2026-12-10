@@ -16,8 +16,8 @@ import (
 )
 
 // The installed import provider's checkpoint and sent markers (kb_provider.go), moved from the root package
-// (#22701). Which archived lines were sent from Persona is the root's (DaySent: its sent-as-user ledger,
-// kb_sent_test.go there); here the host marks the first line of the day.
+// (#22701). Which archived lines were sent from Persona is the root's (DaySent: its sent-as-user ledger, which
+// kb_sent_test.go reads on rootDayHub); here the host marks the first line of the day.
 
 // kbCheckpointHarness wires the component on a fake host and a bound provider to a real plan on disk.
 type kbCheckpointHarness struct {

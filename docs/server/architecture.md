@@ -1483,7 +1483,10 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   answers its `Host`, and moving it with the schedule would widen the `Host` (`schedule.map` lists them with the
   numbers); the availability metrics, which name nothing of the schedule, moved next (below). The root's integration tests
   seed and read the schedule's state through its `hooks.go`; its tests that need no root production code are internal
-  tests of the component.
+  tests of the component. A root test that built a `Service` only to reach the schedule moves there too and runs on
+  `serviceHost` (`server/internal/assistant/schedule/service_host_test.go`), a `Host` that answers as that `Service`
+  does; one whose check goes through the root's wiring stays (a task view's request memo, the root's push path, or a
+  task route's model resolution, which reaches the schedule again through the models' `Host`).
 - **The availability component** is `assistant/availability` (#24055): the owner's wait for an assistant
   conversation's reply, what its rounds are spent on, how long system messages wait in its queue, who answers the
   cards, and what supervision costs per accepted task, two files moved with the same codemod
