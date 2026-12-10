@@ -52,6 +52,8 @@ export interface UsageAccount {
   sources?: string[];
   /** The computers (by name) that read it (#1907); an older hub only says `local`. */
   machines?: string[];
+  /** Per-machine local launcher names whose readings backed this account (e.g. `{"m1": ["agy", "agy-alt"]}`). */
+  machine_launchers?: Record<string, string[]>;
   /** Why a gateway's numbers are old: "error" (it could not read this account just now) or, when its own last read
    *  failed, "rejected" (the key was turned away), "unreachable" or "failed" (docs/server/usage-windows.md). */
   problem?: string;

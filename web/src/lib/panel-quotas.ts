@@ -35,6 +35,8 @@ export function quotaFetchSkipped(name: string, launcher?: QuotaLauncher | null)
   if (!name || isExecutionProviderId(name)) return true;
   if (launcher?.base_url) return false;
   if (launcher?.source && GATEWAYLESS_QUOTA_SOURCES.has(launcher.source)) return true;
+  const agent = (launcher?.agent_type || launcher?.agent || "").toLowerCase();
+  if (agent === "agy" || agent === "antigravity") return true;
   if (name === "claude" && !launcher) return true;
   return false;
 }
@@ -85,13 +87,26 @@ function selectLocalWindows(windows: readonly UsageWindow[]): readonly UsageWind
 }
 
 /** Converts an unambiguous live local subscription account for `provider` ("codex" | "claude" | "antigravity") on
- *  `machineName` into a `LauncherQuotaAnswer` for the model panel rail. Never guesses when multiple local accounts match. */
-export function localSubscriptionQuota(accounts: readonly UsageAccount[], provider: string, machineName?: string): LauncherQuotaAnswer | undefined {
+ *  `machineName` into a `LauncherQuotaAnswer` for the model panel rail. When `options` supplies `(machineId, launcherName)`
+ *  and accounts advertise server-owned `machine_launchers` bindings, prefers an unambiguous launcher binding before
+ *  falling back to the single-account rule. Never guesses when multiple local accounts match. */
+export function localSubscriptionQuota(
+  accounts: readonly UsageAccount[],
+  provider: string,
+  machineName?: string,
+  options?: { machineId?: string; launcherName?: string },
+): LauncherQuotaAnswer | undefined {
   const canonical = canonicalLocalProvider(provider);
   if (canonical !== "codex" && canonical !== "claude" && canonical !== "antigravity") return undefined;
-  const matched = accounts.filter(
-    (a) => a.local && !a.stale && canonicalUsageProvider(a.provider) === canonical && (!machineName || !a.machines?.length || a.machines.includes(machineName)),
-  );
+  const live = accounts.filter((a) => a.local && !a.stale && canonicalUsageProvider(a.provider) === canonical);
+  const machineId = options?.machineId?.trim();
+  const launcherName = options?.launcherName?.trim();
+  const bound = machineId && launcherName
+    ? live.filter((a) => a.machine_launchers?.[machineId]?.includes(launcherName))
+    : [];
+  const matched = bound.length > 0
+    ? bound
+    : live.filter((a) => !machineName || !a.machines?.length || a.machines.includes(machineName));
   if (matched.length !== 1) return undefined;
   const acct = matched[0];
   const budget = selectLocalWindows(acct.windows).map((w) => ({
@@ -148,9 +163,9 @@ export function usePanelQuotas(mid: string, providers: readonly { id: string }[]
       if (!id || isExecutionProviderId(id) || out[id]?.quota) continue;
       const l = launchers?.find((x) => x.name === id);
       if (l?.base_url) continue;
-      const local = localSubscriptionQuota(live, localLauncherProvider(id, l), machineName);
+      const local = localSubscriptionQuota(live, localLauncherProvider(id, l), machineName, { machineId: mid, launcherName: id });
       if (local) out[id] = local;
     }
     return out;
-  }, [fetched, usage, providers, launchers, machineName]);
+  }, [fetched, usage, providers, launchers, machineName, mid]);
 }

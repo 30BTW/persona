@@ -184,6 +184,7 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 		view := maps.Clone(st.accounts)
 		at := st.at
 		st.mu.Unlock()
+		n.backfillAgyWrapperLaunchers(view)
 		return formatUsageSnapshot(view, at)
 	}
 	gen := st.scanGen
@@ -210,6 +211,7 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 	if scanned {
 		n.persistUsageWindows()
 	}
+	n.backfillAgyWrapperLaunchers(view)
 	return formatUsageSnapshot(view, at)
 }
 
@@ -261,6 +263,9 @@ func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) ma
 			if a.Name == "" || a.Name == "Claude" {
 				a.Name = claudeAccountName(previous.Plan)
 			}
+		}
+		if len(a.Launchers) == 0 && len(previous.Launchers) > 0 {
+			a.Launchers = previous.Launchers
 		}
 		out[k] = a
 	}

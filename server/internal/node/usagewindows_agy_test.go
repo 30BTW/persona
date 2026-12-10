@@ -254,6 +254,70 @@ func TestAgyUsageSnapshotKeepsFreshestAccountSample(t *testing.T) {
 	}
 }
 
+func TestDedupeAgyUsagePreservesMergedLaunchers(t *testing.T) {
+	now := time.Now().UTC()
+	sourceA := proto.AgyLauncherUsageSource("agy-acct-a")
+	sourceB := proto.AgyLauncherUsageSource("agy-acct-b")
+	accounts := map[string]proto.UsageNodeAccount{
+		"runtime:agy:acct-a": {
+			UsageAccount: proto.UsageAccount{Provider: "antigravity", SampledAt: now},
+			SourceKey:    "runtime:agy:acct-a",
+			AccountKey:   "acct-a",
+		},
+		sourceA: {
+			UsageAccount: proto.UsageAccount{Provider: "antigravity", SampledAt: now.Add(-time.Minute)},
+			SourceKey:    sourceA,
+			AccountKey:   "acct-a",
+			Launchers:    []string{"agy-acct-a"},
+		},
+		sourceB: {
+			UsageAccount: proto.UsageAccount{Provider: "antigravity", SampledAt: now},
+			SourceKey:    sourceB,
+			AccountKey:   "acct-b",
+			Launchers:    []string{"agy-acct-b"},
+		},
+	}
+
+	dedupeAgyUsage(accounts)
+	if len(accounts) != 2 {
+		t.Fatalf("expected 2 deduplicated accounts, got %+v", accounts)
+	}
+	if want := []string{"agy", "agy-acct-a"}; !reflect.DeepEqual(accounts["runtime:agy:acct-a"].Launchers, want) {
+		t.Fatalf("runtime:agy:acct-a launchers = %v, want %v", accounts["runtime:agy:acct-a"].Launchers, want)
+	}
+	if want := []string{"agy-acct-b"}; !reflect.DeepEqual(accounts[sourceB].Launchers, want) {
+		t.Fatalf("sourceB launchers = %v, want %v", accounts[sourceB].Launchers, want)
+	}
+}
+
+func TestBackfillAgyWrapperLaunchersResolvesHashedSources(t *testing.T) {
+	launcherCache.Lock()
+	prevList := launcherCache.list
+	launcherCache.list = []proto.Launcher{
+		{Name: "agy-acct-b", Agent: agyAgent, Source: "path"},
+	}
+	launcherCache.Unlock()
+	t.Cleanup(func() {
+		launcherCache.Lock()
+		launcherCache.list = prevList
+		launcherCache.Unlock()
+	})
+
+	sourceB := proto.AgyLauncherUsageSource("agy-acct-b")
+	n := &Node{}
+	n.usageWin.accounts = map[string]proto.UsageNodeAccount{
+		sourceB: {
+			UsageAccount: proto.UsageAccount{Provider: "antigravity", SampledAt: time.Now().UTC()},
+			SourceKey:    sourceB,
+			AccountKey:   "acct-b",
+		},
+	}
+	snap := n.usageSnapshot()
+	if len(snap.Accounts) != 1 || !reflect.DeepEqual(snap.Accounts[0].Launchers, []string{"agy-acct-b"}) {
+		t.Fatalf("snapshot launchers = %+v, want [agy-acct-b]", snap.Accounts)
+	}
+}
+
 func TestDedupeAgyUsageByEmail(t *testing.T) {
 	now := time.Now().UTC()
 	for _, tc := range []struct {

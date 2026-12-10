@@ -61,6 +61,8 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
     public var sources: [String]
     /// The computers (by name) that read it (#1907); an older hub only says `local`.
     public var machines: [String]
+    /// Per-machine local launcher names whose readings backed this account (e.g. `{"m1": ["agy", "agy-alt"]}`).
+    public var machineLaunchers: [String: [String]]
     /// Why a gateway's numbers are old: "error" (it could not read this account just now) or, when its own last read
     /// failed, "rejected" (the key was turned away), "unreachable" or "failed" (docs/server/usage-windows.md).
     public var problem: String?
@@ -69,10 +71,12 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         case id, provider, name, plan, windows, stale, local, sources, machines, problem
         case sampledAt = "sampled_at"
         case staleAt = "stale_at"
+        case machineLaunchers = "machine_launchers"
     }
 
     public init(id: String, provider: String, name: String, plan: String? = nil, windows: [UsageWindow], sampledAt: Date?,
-         stale: Bool = false, staleAt: Date? = nil, local: Bool = false, sources: [String] = [], machines: [String] = [], problem: String? = nil) {
+         stale: Bool = false, staleAt: Date? = nil, local: Bool = false, sources: [String] = [], machines: [String] = [],
+         machineLaunchers: [String: [String]] = [:], problem: String? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
@@ -84,6 +88,7 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         self.local = local
         self.sources = sources
         self.machines = machines
+        self.machineLaunchers = machineLaunchers
         self.problem = problem
     }
 
@@ -100,6 +105,7 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         local = try c.decodeIfPresent(Bool.self, forKey: .local) ?? false
         sources = try c.decodeIfPresent([String].self, forKey: .sources) ?? []
         machines = try c.decodeIfPresent([String].self, forKey: .machines) ?? []
+        machineLaunchers = try c.decodeIfPresent([String: [String]].self, forKey: .machineLaunchers) ?? [:]
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
     }
 }

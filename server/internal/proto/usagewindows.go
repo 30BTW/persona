@@ -94,6 +94,10 @@ type UsageAccount struct {
 	// Machines are the names of the computers whose agents' files reported it (#1907), set with Local; clients name
 	// those instead of a word like "this computer", which reads as the device in hand.
 	Machines []string `json:"machines,omitempty"`
+	// MachineLaunchers maps each reporting machine ID to the sorted local launcher names whose readings backed this
+	// merged account (e.g. {"m1": ["agy", "agy-alt"]}), so clients can match per-launcher quota without guessing when
+	// multiple local accounts exist on the same machine.
+	MachineLaunchers map[string][]string `json:"machine_launchers,omitempty"`
 	// MachineIDs are the canonical IDs of the machines whose nodes reported this account. Hub-internal: never sent out.
 	// Unlike Machines (display names) and Origin (which keeps only one origin after merging), MachineIDs preserves every
 	// reporting machine so per-machine quota headroom can scope local subscriptions accurately.
@@ -143,6 +147,9 @@ type UsageNodeAccount struct {
 	UsageAccount
 	AccountKey string `json:"account_key,omitempty"` // digest of the Codex ID from this usage snapshot
 	SourceKey  string `json:"source_key,omitempty"`  // digest of the Codex home, scoped to the reporting machine
+	// Launchers lists the local launcher names on this node whose readings map to this account (e.g. ["agy", "agy-alt"]).
+	// Carried on node usage.windows RPC only; the hub aggregates it into UsageAccount.MachineLaunchers.
+	Launchers []string `json:"launchers,omitempty"`
 	// Details is the persona_account object an opt-in local collector wrote next to the windows it dropped
 	// (docs/server/usage-windows.md "Account details"): the email and plan of the account those windows belong to.
 	Details *UsageAccountDetails `json:"persona_account,omitempty"`
