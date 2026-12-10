@@ -6,16 +6,20 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.hoisted(() => {
+const motion = vi.hoisted(() => {
+  const preference = { reduced: false };
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  // a precise pointer (the keyboard goes back to the composer); nothing else matches
-  window.matchMedia = ((query: string) => ({ matches: query === "(any-pointer: fine)", media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    get matches() { return query === "(any-pointer: fine)" || (query === "(prefers-reduced-motion: reduce)" && preference.reduced); },
+    media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  return preference;
 });
 
 import type { RunStep } from "../../lib/run-step";
 import type { SessionLive } from "../../lib/types";
 import { clearRateHistories } from "../../lib/token-rate";
-import { FADE_OUT_MS, LINGER_MS } from "../../ui/motion";
+import { COUNT_MS, FADE_OUT_MS, LINGER_MS } from "../../ui/motion";
 import { RunningStatusView } from "./RunningStatusBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,6 +30,7 @@ let root: Root;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
+  motion.reduced = false;
   clearRateHistories();
   box = document.createElement("div");
   document.body.append(box);
@@ -34,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   box.remove();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -61,6 +67,87 @@ const click = (el: Element) => act(() => el.dispatchEvent(new MouseEvent("click"
 const key = (k: string) => act(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
 /** The speed button and its card load once an Agent's turn runs. */
 const loaded = () => act(async () => { await import("./RunningSpeedCard"); await vi.advanceTimersByTimeAsync(0); });
+
+function controlFrames() {
+  const pending = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  const request = vi.fn((callback: FrameRequestCallback) => {
+    pending.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal("requestAnimationFrame", request);
+  vi.stubGlobal("cancelAnimationFrame", (frame: number) => pending.delete(frame));
+  function advance(timestamp: number) {
+    act(() => {
+      const callbacks = [...pending.values()];
+      pending.clear();
+      for (const callback of callbacks) callback(timestamp);
+    });
+  }
+  return { pending, request, advance };
+}
+
+describe("the running bar's token animation", () => {
+  const tokens = () => q("[data-running-tokens]");
+
+  it("cancels the pending count frame when speed takes over and requests none while speed shows", async () => {
+    const frames = controlFrames();
+    draw(bar(line(1, 50)));
+    await loaded();
+    await run(2, 4);
+    expect(tokens()).not.toBeNull();
+    expect(frames.pending.size).toBe(1);
+
+    await run(5, 5);
+    expect(q("[data-running-rate]")?.textContent).toBe("50 tok/s");
+    expect(tokens()).toBeNull();
+    expect(frames.pending.size).toBe(0);
+
+    frames.request.mockClear();
+    await run(6, 6);
+    expect(q("[data-running-rate]")?.textContent).toBe("50 tok/s");
+    expect(frames.request).not.toHaveBeenCalled();
+    await tick(4000);
+    expect(tokens()?.textContent).toBe("300 tok");
+    expect(frames.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Assistant", { plain: true }],
+    ["background subtasks", { subtasks: true }],
+    ["a background command", { command: { what: "Check the build", more: 0 } }],
+  ])("requests no count frames in %s", (_branch, props) => {
+    const frames = controlFrames();
+    draw(<RunningStatusView live={line(1, 100)} working {...props} />);
+    draw(<RunningStatusView live={line(2, 300)} working {...props} />);
+    expect(tokens()).toBeNull();
+    expect(frames.request).not.toHaveBeenCalled();
+  });
+
+  it("animates a visible count and stops at the exact target", async () => {
+    const frames = controlFrames();
+    draw(bar(line(1, 100)));
+    await loaded();
+    draw(bar(line(2, 300)));
+    expect(tokens()?.textContent).toBe("100 tok");
+    frames.advance(0);
+    frames.advance(COUNT_MS / 2);
+    expect(tokens()?.textContent).toBe("275 tok");
+    frames.advance(COUNT_MS);
+    expect(tokens()?.textContent).toBe("300 tok");
+    expect(frames.pending.size).toBe(0);
+  });
+
+  it("shows the updated count immediately under reduced motion", async () => {
+    motion.reduced = true;
+    const frames = controlFrames();
+    draw(bar(line(1, 100)));
+    await loaded();
+    draw(bar(line(2, 300)));
+    expect(tokens()?.textContent).toBe("300 tok");
+    expect(frames.request).not.toHaveBeenCalled();
+  });
+});
 
 describe("the running bar's speed (#5312)", () => {
   it("shows the latest speed or the tokens, never both, and drops the speed once the count stands still", async () => {

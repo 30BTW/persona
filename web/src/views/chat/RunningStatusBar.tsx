@@ -210,7 +210,6 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
   const lastElapsed = useRef(visibleCounted);
   if (working) lastElapsed.current = visibleCounted;
   const elapsed = working ? visibleCounted : lastElapsed.current;
-  const tokens = useCountUp(shown?.tokens_down ?? 0);
   const done = !working && Boolean(finished) && !behind && !usage && !task;
   const state = statusWords(shown, kept.step, plain);
   const commandWords = task ? [t("chat-runningstatusbar.background_task"), task.what ? formatBackgroundWhat(task.what) : "", task.more > 0 ? t("chat-runningstatusbar.more_waits", { count: task.more }) : ""].filter(Boolean).join(" · ") : "";
@@ -226,12 +225,7 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
   const fade: CSSProperties | undefined = hidden ? undefined : { opacity: phase === "fading" ? 0 : 1, transition: `opacity ${FADE_OUT_MS}ms ease-out` };
   const icon: IconName = retry ? "retry" : behind ? "workflow" : usage ? "activity" : task ? "terminal" : done ? "check" : compacting ? "layers" : "sparkles";
   const iconTone = retry ? "text-status-working" : behind ? "text-ai" : "text-accent-ink";
-  const count = own && shown?.tokens_down ? (
-    <>
-      <Icon name="arrowDown" size={13} className="shrink-0" />
-      <span data-running-tokens>{t("chat-runningstatusbar.token_count", { tokens: formatTokens(tokens) })}</span>
-    </>
-  ) : null;
+  const count = own && shown?.tokens_down ? <RunningTokenCount tokens={shown.tokens_down} /> : null;
   const time = !working || kept.clock || behind || task ? <span data-running-elapsed>{elapsedText(elapsed)}</span> : null;
   const hideLeft = Boolean(hideForegroundVerb && working && !retry && !offline && !done && !behind && !usage && !task && !compacting);
   // The dock needs no metrics card when the in-stream clock has taken over and there are no tokens to show.
@@ -258,7 +252,16 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
         </div>
       )}
       {/* the time and Interrupt on a card of their own: the row's controls, apart from what moves the reader (2026-12-02) */}
-      <div data-status-card={cardless ? undefined : ""} className={cx("flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ink-3 tabular-nums", !cardless && "rounded-full border border-line bg-surface py-0.5 px-2.5")} style={pinned ? undefined : fade}>
+      <div
+        data-status-card={cardless ? undefined : ""}
+        className={cx(
+          "flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ink-3 tabular-nums",
+          !cardless && "rounded-full border border-line bg-surface py-0.5 px-2.5",
+          // Reserve the speed button's height including the card's padding and border.
+          !cardless && own && "min-h-7.5",
+        )}
+        style={pinned ? undefined : fade}
+      >
         {usage || (task && !commandTimed) ? null : own && SpeedView ? (
           <SpeedView speedKey={speedKey} turn={startedAt} live={shown} working={working} paused={kept.step?.kind === "tool"} offline={offline} now={now} elapsed={elapsedText(elapsed)} time={time} count={count} onPinned={onPinned} />
         ) : (
@@ -284,6 +287,17 @@ export function RunningStatusView({ live, working, done: finished, withdrawn, st
         )}
       </div>
     </div>
+  );
+}
+
+/** Only a visible count schedules frames. When speed takes over, this component unmounts and cancels its frame. */
+function RunningTokenCount({ tokens }: { tokens: number }) {
+  const count = useCountUp(tokens);
+  return (
+    <>
+      <Icon name="arrowDown" size={13} className="shrink-0" />
+      <span data-running-tokens>{t("chat-runningstatusbar.token_count", { tokens: formatTokens(count) })}</span>
+    </>
   );
 }
 
