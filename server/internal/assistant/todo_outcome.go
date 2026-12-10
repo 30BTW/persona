@@ -515,9 +515,9 @@ func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcome
 	source := kb.TodoLogSource + kb.TodoLogTitle(t.Title)
 	var settleIn kb.AcceptedProjectMemoryInput
 	if accepted && !doneAt.IsZero() {
-		settleIn = kb.AcceptedProjectMemoryInput{TodoID: t.ID, Agent: bySession, DoneAt: doneAt, Outcome: o.Outcome, Links: o.Links, Pitfalls: o.Pitfalls}
+		settleIn = kb.NewAcceptedProjectMemoryInput(t.ID, bySession, doneAt, o.Outcome, o.Links, o.Pitfalls)
 		for _, d := range o.Decisions {
-			settleIn.Decisions = append(settleIn.Decisions, kb.AcceptedProjectMemoryDecision{Question: d.Question, Choice: d.Choice, Reason: d.Reason})
+			settleIn.AddDecision(d.Question, d.Choice, d.Reason)
 		}
 	}
 	for _, p := range s.outcomeProjects(ctx, e, t, agents) {

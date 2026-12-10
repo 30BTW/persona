@@ -239,12 +239,20 @@ const (
 	LessonSourcesMost   = 5 // to-dos a lesson keeps as the ones that taught it
 )
 
-// FoundLesson is one tidied lesson returned by the retrospective model.
+// FoundLesson is one tidied lesson returned by the retrospective model. NewFoundLesson builds it; it is comparable.
 type FoundLesson struct {
-	Kind   string
-	Text   string
-	SameAs string
+	kind   string
+	text   string
+	sameAs string
 }
+
+// NewFoundLesson is a lesson of kind saying text; sameAs is the ID of the known lesson the model says it repeats, or "".
+func NewFoundLesson(kind, text, sameAs string) FoundLesson {
+	return FoundLesson{kind: kind, text: text, sameAs: sameAs}
+}
+
+// Text is what the lesson says.
+func (l FoundLesson) Text() string { return l.text }
 
 // LessonKeyForCompletion deterministically keys one completion of a to-do among lesson IDs.
 func LessonKeyForCompletion(todoID string, doneAt time.Time) string {
@@ -283,13 +291,13 @@ func PlanLessons(cur ProjectLessons, todoID, key string, now time.Time, found []
 	at := now.UTC().Format(time.RFC3339Nano)
 	var out []ProjectMemoryRecord
 	for i, l := range found {
-		k := LessonKey(l.Text)
-		if _, retired := cur.RetiredTextByID[l.SameAs]; retired || retiredKeys[k] {
+		k := LessonKey(l.text)
+		if _, retired := cur.RetiredTextByID[l.sameAs]; retired || retiredKeys[k] {
 			continue
 		}
 		target := -1
-		if l.SameAs != "" {
-			target = slices.IndexFunc(live, func(r ProjectMemoryRecord) bool { return r.ID == l.SameAs })
+		if l.sameAs != "" {
+			target = slices.IndexFunc(live, func(r ProjectMemoryRecord) bool { return r.ID == l.sameAs })
 		}
 		if j, ok := byKey[k]; target < 0 && ok {
 			target = j
@@ -312,7 +320,7 @@ func PlanLessons(cur ProjectLessons, todoID, key string, now time.Time, found []
 			out = append(out, r)
 			continue
 		}
-		r := ProjectMemoryRecord{ID: id, Type: ProjectMemoryLesson, Kind: l.Kind, Conclusion: l.Text, TodoID: todoID,
+		r := ProjectMemoryRecord{ID: id, Type: ProjectMemoryLesson, Kind: l.kind, Conclusion: l.text, TodoID: todoID,
 			Verification: ProjectMemoryAccepted, RecordedAt: at, Seen: 1, FirstSeenAt: at, LastSeenAt: at, Sources: []string{todoID}}
 		byKey[k] = len(live)
 		live = append(live, r)

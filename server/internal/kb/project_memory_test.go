@@ -390,14 +390,9 @@ func TestSettleAcceptedProjectMemoryPromotesIdempotentlyAndPreservesConflicts(t 
 	}
 
 	doneAt := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
-	in := AcceptedProjectMemoryInput{
-		TodoID:     "todo-1",
-		Agent:      "a1",
-		DoneAt:     doneAt,
-		Outcome:    "Verified in-memory cache with race tests",
-		Links:      []string{"https://example.com/pr/2", "https://example.com/pr/1"},
-		RecordedAt: doneAt,
-	}
+	in := NewAcceptedProjectMemoryInput("todo-1", "a1", doneAt, "Verified in-memory cache with race tests",
+		[]string{"https://example.com/pr/2", "https://example.com/pr/1"}, nil)
+	in.recordedAt = doneAt
 	if err := e.SettleAcceptedProjectMemory("persona", in); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +422,7 @@ func TestSettleAcceptedProjectMemoryPromotesIdempotentlyAndPreservesConflicts(t 
 	if !ok {
 		t.Fatal("ProjectMemoryForDispatch returned ok=false")
 	}
-	if len(disp.Outcomes) != 1 || disp.Outcomes[0].Verification != ProjectMemoryAccepted ||
+	if len(disp.Outcomes) != 1 || disp.Outcomes[0].Verification != ProjectMemoryAccepted || disp.Outcomes[0].Agent != "a1" ||
 		disp.Outcomes[0].Conclusion != "Verified in-memory cache with race tests" ||
 		!slices.Equal(disp.Outcomes[0].Links, []string{"https://example.com/pr/2", "https://example.com/pr/1"}) {
 		t.Fatalf("Outcomes = %+v", disp.Outcomes)
@@ -443,22 +438,18 @@ func TestSettleAcceptedProjectMemoryPromotesIdempotentlyAndPreservesConflicts(t 
 
 	// Direct accepted settlement when no worker records existed for todo-3.
 	done3 := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
-	if err := e2.SettleAcceptedProjectMemory("persona", AcceptedProjectMemoryInput{
-		TodoID:     "todo-3",
-		Agent:      "a3",
-		DoneAt:     done3,
-		Outcome:    "Shipped retry guard",
-		Decisions:  []AcceptedProjectMemoryDecision{{Question: "Backoff", Choice: "Exponential", Reason: "Avoid storms"}},
-		Pitfalls:   []string{"Reset backoff after success"},
-		RecordedAt: done3,
-	}); err != nil {
+	in3 := NewAcceptedProjectMemoryInput("todo-3", "a3", done3, "Shipped retry guard", nil, []string{"Reset backoff after success"})
+	in3.AddDecision("Backoff", "Exponential", "Avoid storms")
+	in3.recordedAt = done3
+	if err := e2.SettleAcceptedProjectMemory("persona", in3); err != nil {
 		t.Fatal(err)
 	}
 	disp3, _ := e2.ProjectMemoryForDispatch("persona", 5, 5, 3)
 	if len(disp3.Outcomes) != 2 || disp3.Outcomes[0].TodoID != "todo-3" || disp3.Outcomes[0].Verification != ProjectMemoryAccepted {
 		t.Fatalf("todo-3 outcome = %+v", disp3.Outcomes)
 	}
-	if len(disp3.Decisions) != 3 || disp3.Decisions[0].TodoID != "todo-3" || disp3.Decisions[0].Verification != ProjectMemoryAccepted || disp3.Decisions[0].Decision != "Exponential" {
+	if len(disp3.Decisions) != 3 || disp3.Decisions[0].TodoID != "todo-3" || disp3.Decisions[0].Verification != ProjectMemoryAccepted || disp3.Decisions[0].Decision != "Exponential" ||
+		disp3.Decisions[0].Question != "Backoff" || disp3.Decisions[0].Reason != "Avoid storms" || disp3.Decisions[0].Agent != "a3" {
 		t.Fatalf("todo-3 decisions = %+v", disp3.Decisions)
 	}
 	if len(disp3.Pitfalls) != 2 || disp3.Pitfalls[0].TodoID != "todo-3" || disp3.Pitfalls[0].Verification != ProjectMemoryAccepted {
@@ -484,16 +475,17 @@ func TestFormatLeaderKBMemoryDeterministicAndBounded(t *testing.T) {
 	if !reflect.DeepEqual(a, b) || len(a) != 3 {
 		t.Fatalf("FormatLeaderKBMemory non-deterministic or wrong count: a=%+v b=%+v", a, b)
 	}
-	if !strings.Contains(a[0].Text, "[decision|accepted] Auth mode -> Strict (reason: Fail closed)") ||
-		!strings.Contains(a[1].Text, "[pitfall|agent_reported] Check empty cwd") ||
-		!strings.Contains(a[2].Text, "[lesson:repeated_mistake] Run -race on all store tests (seen 3x)") {
+	if !strings.Contains(a[0].Text(), "[decision|accepted] Auth mode -> Strict (reason: Fail closed)") ||
+		!strings.Contains(a[1].Text(), "[pitfall|agent_reported] Check empty cwd") ||
+		!strings.Contains(a[2].Text(), "[lesson:repeated_mistake] Run -race on all store tests (seen 3x)") ||
+		a[0].Source() != "project/persona/memory.jsonl#d1" || a[2].Source() != "project/persona/memory.jsonl#l1" {
 		t.Fatalf("unexpected formatted entries: %+v", a)
 	}
 	// Strict byte bound check.
 	capped := FormatLeaderKBMemory("persona", mem, lessons, 90)
 	total := 0
 	for _, e := range capped {
-		total += len(e.Text)
+		total += len(e.Text())
 	}
 	if total == 0 || total > 90 {
 		t.Fatalf("byte budget violated: total=%d capped=%+v", total, capped)

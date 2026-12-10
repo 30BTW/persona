@@ -283,7 +283,7 @@ func tidyLessons(r lessonsReply) []kb.FoundLesson {
 			continue
 		}
 		seen[key] = true
-		out = append(out, kb.FoundLesson{Kind: kind, Text: text, SameAs: strings.TrimSpace(l.SameAs)})
+		out = append(out, kb.NewFoundLesson(kind, text, strings.TrimSpace(l.SameAs)))
 		if len(out) == lessonsPerTask {
 			break
 		}

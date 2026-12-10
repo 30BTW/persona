@@ -216,8 +216,8 @@ func (s *Service) leaderKBMemoryEntries(ctx context.Context, machine, session st
 	raw := kb.FormatLeaderKBMemory(slug, mem, lessons, leaderProjectMemoryMax)
 	out := make([]prompts.RecoveryEntry, 0, len(raw))
 	for _, r := range raw {
-		if text := oneLine(prompts.ContextBody(r.Text)); text != "" {
-			out = append(out, prompts.RecoveryEntry{Source: r.Source, Text: text})
+		if text := oneLine(prompts.ContextBody(r.Text())); text != "" {
+			out = append(out, prompts.RecoveryEntry{Source: r.Source(), Text: text})
 		}
 	}
 	return name, out
