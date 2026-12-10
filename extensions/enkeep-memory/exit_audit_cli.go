@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/profile"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // ErrExitAuditFailed is returned when one or more of the audit's hard checks
@@ -43,7 +44,7 @@ const exitAuditPerTurn = "per_turn"
 
 // exitAuditDefaultWireHubCaps is the default comma-separated Hub capability
 // list assumed by offline exit-audit wire evaluation.
-const exitAuditDefaultWireHubCaps = memsrc.HubCapMemoryApplicability + "," + memsrc.HubCapMemoryApplicabilityReincluded
+const exitAuditDefaultWireHubCaps = wire.HubCapabilityMemoryApplicability + "," + wire.HubCapabilityMemoryApplicabilityReincluded
 
 // exitAuditOpts are the command's options.
 type exitAuditOpts struct {
@@ -171,7 +172,7 @@ func exitAuditCandidatesWithExtrasAndClaims(st *store.State, extras []memsrc.Ext
 func parseExitAuditWireHubCaps(raw string) ([]string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return []string{memsrc.HubCapMemoryApplicability, memsrc.HubCapMemoryApplicabilityReincluded}, nil
+		return []string{wire.HubCapabilityMemoryApplicability, wire.HubCapabilityMemoryApplicabilityReincluded}, nil
 	}
 	if strings.EqualFold(s, "none") {
 		return []string{}, nil
@@ -182,21 +183,21 @@ func parseExitAuditWireHubCaps(raw string) ([]string, error) {
 		switch tok {
 		case "":
 			return nil, fmt.Errorf("-wire-hub-caps %q: empty capability token", raw)
-		case memsrc.HubCapMemoryApplicability:
+		case wire.HubCapabilityMemoryApplicability:
 			hasApp = true
-		case memsrc.HubCapMemoryApplicabilityReincluded:
+		case wire.HubCapabilityMemoryApplicabilityReincluded:
 			hasReinc = true
 		default:
 			return nil, fmt.Errorf("-wire-hub-caps %q: unknown capability %q (want %s, %s, or none)",
-				raw, tok, memsrc.HubCapMemoryApplicability, memsrc.HubCapMemoryApplicabilityReincluded)
+				raw, tok, wire.HubCapabilityMemoryApplicability, wire.HubCapabilityMemoryApplicabilityReincluded)
 		}
 	}
 	caps := make([]string, 0, 2)
 	if hasApp {
-		caps = append(caps, memsrc.HubCapMemoryApplicability)
+		caps = append(caps, wire.HubCapabilityMemoryApplicability)
 	}
 	if hasReinc {
-		caps = append(caps, memsrc.HubCapMemoryApplicabilityReincluded)
+		caps = append(caps, wire.HubCapabilityMemoryApplicabilityReincluded)
 	}
 	return caps, nil
 }
@@ -213,6 +214,10 @@ var exitAuditWireHubPage = func(st *store.State, extras []memsrc.Extra, p memsrc
 // the shared offline extras, the shared claims input constructor, and the
 // assumed Hub capability list.
 func exitAuditWireApplicability(st *store.State, extras []memsrc.Extra, today string, room int, mode string, claimsIn sharedClaimsInput, hubCaps []string) (*exitaudit.WireAssumptions, *memsrc.WireApplicabilityAudit) {
+	return exitAuditWireApplicabilityWithPlaces(st, extras, today, room, mode, claimsIn, hubCaps, nil)
+}
+
+func exitAuditWireApplicabilityWithPlaces(st *store.State, extras []memsrc.Extra, today string, room int, mode string, claimsIn sharedClaimsInput, hubCaps []string, sidecar *wirePlacesSidecar) (*exitaudit.WireAssumptions, *memsrc.WireApplicabilityAudit) {
 	if !memsrc.HubSupportsWireApplicability(hubCaps) {
 		assumptions, audit, _ := exitaudit.ResolveWireEvaluation(hubCaps, nil, nil)
 		return assumptions, audit
@@ -222,6 +227,16 @@ func exitAuditWireApplicability(st *store.State, extras []memsrc.Extra, today st
 		KnownProjects:  claimsIn.Base.KnownProjects,
 		MainSpaceNames: claimsIn.Base.MainSpaceNames,
 		TodoClosed:     claimsIn.Base.TodoClosed,
+	}
+	var projects []entry.KBProject
+	if st != nil && st.Exits != nil {
+		projects = st.Exits.Projects
+	}
+	var sessions map[string]memsrc.WireSessionPlace
+	var conversations map[string]memsrc.WireConversationPlace
+	if sidecar != nil {
+		sessions = sidecar.Sessions
+		conversations = sidecar.Conversations
 	}
 	params := memsrc.Params{
 		Contribution:      memorySourceID,
@@ -234,6 +249,7 @@ func exitAuditWireApplicability(st *store.State, extras []memsrc.Extra, today st
 		WireHubReincluded: hubReincluded,
 		WireBase:          wireBase,
 		WireSource:        claimsIn.Source,
+		WirePlaceIndex:    memsrc.BuildWirePlaceIndex(projects, nil, sessions, conversations),
 	}
 	if claimsIn.Mode != curate.ClaimsReadOn && !claimsIn.CorrectionsUnreadable {
 		// When claims_read is off or shadow and the correction log read
@@ -351,7 +367,23 @@ func runExitAudit(o exitAuditOpts) (*exitaudit.Report, error) {
 		return nil, err
 	}
 	entries := exitAuditEntries(st, cands, files, log)
-	wireAssumptions, wireAudit := exitAuditWireApplicability(st, extras, today, room, mode, claimsIn, wireHubCaps)
+	var wirePlaces *wirePlacesSidecar
+	var wirePlacesStatus string
+	var wirePlacesErr error
+	if memsrc.HubSupportsWireApplicability(wireHubCaps) {
+		auditRefTime := time.Now().UTC()
+		if parsedDay, perr := time.Parse("2006-01-02", today); perr == nil {
+			auditRefTime = parsedDay.Add(24 * time.Hour)
+		}
+		wirePlaces, wirePlacesStatus, wirePlacesErr = loadWirePlacesSidecarStatusAt(dir, auditRefTime)
+	}
+	wireAssumptions, wireAudit := exitAuditWireApplicabilityWithPlaces(st, extras, today, room, mode, claimsIn, wireHubCaps, wirePlaces)
+	if wireAssumptions != nil && memsrc.HubSupportsWireApplicability(wireHubCaps) {
+		wireAssumptions.PlacesCacheStatus = wirePlacesStatus
+		if wirePlacesErr != nil {
+			wireAssumptions.PlacesCacheReason = strings.TrimSpace(wirePlacesErr.Error())
+		}
+	}
 	facts := settle.SessionFacts{
 		Place:            settle.Place{System: settle.SystemPersona},
 		MainConversation: true,
