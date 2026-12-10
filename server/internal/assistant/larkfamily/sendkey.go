@@ -8,9 +8,10 @@
 package larkfamily
 
 import (
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // The owner-message-send red line is enforced at the node classifier, which is the only layer with the full Lark
@@ -23,16 +24,16 @@ import (
 var (
 	// sendKeyHTTP matches blanked OpenAPI/gate routes that emit a message, reply, forward or comment. The ids are
 	// already "*" by the time a key is stored, but the patterns tolerate literal segments too.
-	sendKeyHTTP          = regexp.MustCompile(`^lark:(?:POST|PUT|PATCH) /(?:(?:open-apis/)?(?:im|conversations|mail[a-z_]*|drive|docs|docx)/).*(?:messages|message|comments?|replies|reply|forward|send|urgent)(?:/|$)`)
-	sendKeyConversations = regexp.MustCompile(`^lark:(?:POST|PUT|PATCH) /conversations/[^/]+/(?:messages|files|images)(?:/|$)`)
-	sendKeyMailSend      = regexp.MustCompile(`^lark:(?:POST|PUT|PATCH) /.*(?:mail|mailboxes).*/(?:send|reply|forward)(?:/|$)`)
+	sendKeyHTTP          = lazyre.New(`^lark:(?:POST|PUT|PATCH) /(?:(?:open-apis/)?(?:im|conversations|mail[a-z_]*|drive|docs|docx)/).*(?:messages|message|comments?|replies|reply|forward|send|urgent)(?:/|$)`)
+	sendKeyConversations = lazyre.New(`^lark:(?:POST|PUT|PATCH) /conversations/[^/]+/(?:messages|files|images)(?:/|$)`)
+	sendKeyMailSend      = lazyre.New(`^lark:(?:POST|PUT|PATCH) /.*(?:mail|mailboxes).*/(?:send|reply|forward)(?:/|$)`)
 	// sendKeyHTTPComment mirrors the node's domain-agnostic generic comment rule: task/okr/base and every other
 	// OpenAPI domain can carry comment/replies write routes, and a legacy session key for one must be stripped too.
-	sendKeyHTTPComment = regexp.MustCompile(`^lark:(?:POST|PUT|PATCH) /.*(?:comments?|replies?)(?:/|$)`)
+	sendKeyHTTPComment = lazyre.New(`^lark:(?:POST|PUT|PATCH) /.*(?:comments?|replies?)(?:/|$)`)
 	// sendKeyCLIExact matches the precise IM/mail shortcut and terminal action shapes (the underscore boundary keeps
 	// `send_status`/`send_as` reads from matching). Message *creation* is handled in cliSendKey so a `chats/create`
 	// (group creation) or mail draft create is not mistaken for a send.
-	sendKeyCLIExact = regexp.MustCompile(`^lark:CLI /(?:im|mail)/.*(?:\+[^/]*(?:send|reply|forward)|/(?:send|reply|forward|urgent(?:[_-][a-z]+)?)(?:/|$))`)
+	sendKeyCLIExact = lazyre.New(`^lark:CLI /(?:im|mail)/.*(?:\+[^/]*(?:send|reply|forward)|/(?:send|reply|forward|urgent(?:[_-][a-z]+)?)(?:/|$))`)
 )
 
 // IsSendKey reports whether one session Always key names an owner outbound message/comment/mail action. It is
@@ -53,7 +54,7 @@ func IsSendKey(key string) bool {
 		}
 		return cliSendKey(path)
 	}
-	for _, re := range []*regexp.Regexp{sendKeyHTTP, sendKeyConversations, sendKeyMailSend, sendKeyHTTPComment} {
+	for _, re := range []*lazyre.Regexp{sendKeyHTTP, sendKeyConversations, sendKeyMailSend, sendKeyHTTPComment} {
 		if re.MatchString(key) {
 			return true
 		}
