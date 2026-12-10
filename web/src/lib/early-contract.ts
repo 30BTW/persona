@@ -4,11 +4,12 @@
 export const CLIENT_PLATFORM = "web";
 export const CLIENT_VERSION = "1";
 export const CLIENT_HEADERS = ["X-Persona-Client", "X-Jarvis-Client"] as const;
+export const UI_PLACEMENTS_FEATURE = "ui_placements_v1";
 
 /** Capabilities declared on requests and in client_hello. The hub pushes roster updates to `managers` clients,
  *  keeps rings for `persona_card_ring` clients, and delivers held-message state to `agent_message_hold` clients.
  *  Keep the socket replay features at 4–6 so the store can reuse them without repeating their strings. */
-export const CLIENT_FEATURES = ["elicitation", "extension_operations", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "approval_mirrors", "persona_card_ring", "closeout.markdown.v1", "agent_message_hold", "tool_views", "counts_view", "urgent_call_ring", "feed_full"];
+export const CLIENT_FEATURES = ["elicitation", "extension_operations", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "approval_mirrors", "persona_card_ring", "closeout.markdown.v1", "agent_message_hold", "tool_views", "counts_view", "urgent_call_ring", "feed_full", UI_PLACEMENTS_FEATURE];
 
 export const MANAGER_HEADER = "X-Persona-Manager";
 export const MANAGER_CHOICE_KEY = "persona.currentManager";

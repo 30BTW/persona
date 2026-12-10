@@ -1,15 +1,20 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { projectUIPlacements } from "./ui-placements-projection";
 import {
   parseUIPlacementVisibility,
+  uIPlacementID,
+  uIPlacementScope,
   UIPLACEMENT_OP_OPS,
   type UIPlacementBucket,
   type UIPlacementInvalidation,
   type UIPlacementLayout,
   type UIPlacementPatch,
+  type UIPlacementRecommendation,
   type UIPlacementReceipt,
   type UIPlacementRejection,
   type UIPlacementScope,
+  type UIPlacementVisibility,
 } from "./ui-placements-wire";
 
 function fixture<T>(file: string): T[] {
@@ -26,12 +31,28 @@ type WireCase = {
   };
 };
 
+type View = { host?: string; scope: UIPlacementScope; projection: UIPlacementBucket[]; visible?: unknown[] };
 type UpgradeCase = {
   name: string;
-  expected: {
-    views: { host: string; scope: UIPlacementScope; projection: UIPlacementBucket[]; visible: unknown[] }[];
-  };
+  input: { layout: UIPlacementLayout; before: UIPlacementRecommendation; after: UIPlacementRecommendation };
+  expected: { views: View[] };
 };
+
+function expectProjection(layout: UIPlacementLayout, recommendation: UIPlacementRecommendation, view: View) {
+  const projection = projectUIPlacements(layout, recommendation, view.scope);
+  expect(projection).toEqual(view.projection);
+  if (!view.host) return;
+  const visible = projection.flatMap((bucket) =>
+    (bucket.entries ?? []).filter((entry) => entry.binding?.hosts.includes(view.host!) && entry.visibility !== "hidden")
+      .map((entry) => ({
+        region_id: bucket.region_id, id: entry.id, visibility: entry.visibility,
+        group: entry.binding?.group, variant: bucket.variant,
+      })),
+  );
+  expect(visible).toEqual(view.visible);
+}
+
+const upgrades = fixture<UpgradeCase>("upgrades");
 
 describe("optional UI placements", () => {
   it.each(fixture<WireCase>("wire"))("reads all named operations and the canonical outcome for $name", ({ input, expected }) => {
@@ -49,18 +70,48 @@ describe("optional UI placements", () => {
     expect(expected.rejection).toEqual({ code: "revision_conflict", reread: true });
   });
 
-  it.each(fixture<UpgradeCase>("upgrades"))("renders the frozen projection for $name", ({ expected }) => {
-    for (const { host, scope, projection, visible } of expected.views) {
-      // The Host claims its own implementations from the server's projection.
-      const entries = projection.filter((bucket) => bucket.scope === scope).flatMap((bucket) =>
-        (bucket.entries ?? []).flatMap((entry) => {
-          const visibility = parseUIPlacementVisibility(entry.visibility ?? "");
-          if (!entry.binding?.hosts.includes(host) || typeof visibility !== "string" || visibility === "hidden") return [];
-          return [{ region_id: bucket.region_id, id: entry.id, visibility, group: entry.binding.group, variant: bucket.variant }];
-        }),
-      );
-      expect(entries).toEqual(visible);
+  it.each(upgrades)("replays the frozen projections before and after $name", ({ input, expected }) => {
+    for (const view of expected.views) {
+      expectProjection(input.layout, input.before, view);
+      expectProjection(input.layout, input.after, view);
     }
+  });
+
+  type SavedCase = {
+    name: string;
+    input: { recommendation: UIPlacementRecommendation };
+    expected: { layout: UIPlacementLayout; views?: View[] };
+  };
+
+  it.each(fixture<SavedCase>("writes").filter(({ expected }) => expected.views))(
+    "projects the committed snapshot for $name",
+    ({ input, expected }) => {
+      for (const view of expected.views!) expectProjection(expected.layout, input.recommendation, view);
+    },
+  );
+
+  it("skips dormant IDs, a newer visibility value and unknown scopes", () => {
+    const { input, expected } = upgrades[0];
+    const [view] = expected.views;
+    const [bucket] = input.layout.baseline;
+    const [tasks, find] = bucket.entries!;
+    const futureID = uIPlacementID("core/conversation.unavailable");
+    const unknownScope = uIPlacementScope("future:wide");
+    const layout: UIPlacementLayout = {
+      ...input.layout,
+      overrides: [...input.layout.overrides,
+        {
+          scope: view.scope, region_id: bucket.region_id,
+          entries: [{ ...tasks, visibility: "glance" as UIPlacementVisibility }, { ...tasks, id: futureID }],
+          order: [futureID, find.id],
+        },
+        { ...bucket, scope: unknownScope, limit: 0 },
+      ],
+    };
+    const [projection] = projectUIPlacements(layout, input.after, view.scope);
+    expect(projection.entries?.map(({ id }) => id)).toEqual([find.id]);
+    expect(projection.limit).toBe(view.projection[0].limit);
+    expect(projectUIPlacements(layout, input.after, unknownScope)).toEqual([]);
   });
 
   it("a writer with the original fields sends only the selected leaves of a newer layout", () => {

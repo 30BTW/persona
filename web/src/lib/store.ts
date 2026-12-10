@@ -837,10 +837,16 @@ type HubListener = (msg: Record<string, unknown>) => void;
 const hubListeners = new Map<string, Set<HubListener>>();
 // Private UI trees retain their original JSON for strict numeric/schema validation.
 const privateStreamListeners = new Set<(raw: string) => void>();
+const uiPlacementListeners = new Set<HubListener>();
 const socketListeners = new Set<(connected: boolean) => void>();
 export function onPrivateUIStream(listener: (raw: string) => void) {
   privateStreamListeners.add(listener);
   return () => { privateStreamListeners.delete(listener); };
+}
+/** Public placement hello and invalidation frames belong to the authenticated socket's owner. */
+export function onUIPlacementMessage(listener: HubListener) {
+  uiPlacementListeners.add(listener);
+  return () => { uiPlacementListeners.delete(listener); };
 }
 export function onAppSocket(listener: (connected: boolean) => void) {
   socketListeners.add(listener);
@@ -972,6 +978,11 @@ export function connect() {
       if (appSocketReady()) privateStreamListeners.forEach((listener) => listener(ev.data));
       return; // Private trees never enter the global replay cursor or store.
     }
+    if (msg.type === "ui_placements_changed") {
+      // The placement reader checks the public source identity independently of the assistant displayed.
+      if (appSocketReady() && sockOwner === credentialOwner()) uiPlacementListeners.forEach((listener) => listener(msg));
+      return;
+    }
     const refreshAfterHello = refreshOnHello;
     if (msg.type === "hello") {
       refreshOnHello = refresh;
@@ -983,7 +994,10 @@ export function connect() {
     pushing = true;
     try {
       onMessage(msg, refreshAfterHello);
-      if (msg.type === "hello") socketChanged(true);
+      if (msg.type === "hello") {
+        socketChanged(true);
+        if (appSocketReady() && sockOwner === credentialOwner()) uiPlacementListeners.forEach((listener) => listener(msg));
+      }
     } finally {
       pushing = false;
     }
