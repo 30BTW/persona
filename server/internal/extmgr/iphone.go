@@ -553,7 +553,7 @@ type iphoneSeenMac struct {
 }
 
 // iphoneList is GET /api/v1/iphone: whether the extension is on and every iPhone the Macs reach (each once, with the
-// Macs that reach it), for Settings › Connectors › This iPhone.
+// Macs that reach it), for Settings › Devices & Persona Server › This iPhone.
 type iphoneList struct {
 	On      bool         `json:"on"`
 	Devices []iphoneSeen `json:"devices"`
