@@ -21,7 +21,7 @@ func TestAskCardHold(t *testing.T) {
 		shown          bool
 		busy           bool
 		deliveryFailed bool
-		want           HoldAction
+		want           int
 	}{
 		{name: "busy undelivered chain rung pauses the hold", chain: true, held: held, since: since, expiresAt: expires, busy: true, want: HoldPause},
 		{name: "busy chain rung past the maximum runs its hold", chain: true, held: now.Add(-61 * time.Minute), since: now.Add(-6 * time.Minute), expiresAt: expires, busy: true, want: HoldMove},
