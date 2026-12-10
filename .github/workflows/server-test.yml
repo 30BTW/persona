@@ -14,8 +14,10 @@ on:
         default: true
 permissions:
   contents: read
+# The compile-only runs (CI's routine dispatch, tests: false) have a group of their own, so one never cancels a run with
+# the test shards, such as the daily one release selection needs (#28208).
 concurrency:
-  group: server-${{ github.repository }}-${{ github.ref_name }}-server
+  group: server-${{ github.repository }}-${{ github.ref_name }}-server${{ !inputs.tests && '-build' || '' }}
   cancel-in-progress: true
 jobs:
   server:
