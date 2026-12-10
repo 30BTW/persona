@@ -163,6 +163,41 @@ func TestHowTheTriageCommandEnds(t *testing.T) {
 	}
 }
 
+// --dry-run --manager-model (#28779) asks the running manager for a dry window run: the route is sent dry_run, the run
+// is followed and printed as a window run's, said to have written nothing; it needs no model file and opens no
+// database.
+func TestTheTriageCommandMeasuresWithTheManagersModel(t *testing.T) {
+	done := runJSON("done", 1, `,"dry_run":true,"attached":3,"opened":1,"not_task":15,"unsure":1,"left":0,`+
+		`"opened_tasks":[{"title":"Plan the trip"}],"calls":1,"input_tokens":50000,"output_tokens":900`)
+	hub := &fakeHub{answers: []hubAnswer{{http.StatusAccepted, runJSON("running", 0, `,"dry_run":true`)}, {http.StatusOK, done}}}
+	out, err := runWindow(t, hub, "--dry-run", "--manager-model", "--manager", "mgr-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hub.calls) != 2 || hub.calls[0].method != http.MethodPost || hub.calls[0].body["dry_run"] != true ||
+		!strings.Contains(hub.calls[0].path, "manager=mgr-2") {
+		t.Fatalf("calls = %+v", hub.calls)
+	}
+	for _, want := range []string{"dry window triage started on manager mgr-2", "dry run: nothing was written",
+		"(suggested)  Plan the trip", "model calls: 1, input tokens 50000"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	// A real window run of the same window that runs already is not followed as the dry one, nor the other way round.
+	running := `{"code":"window_running","run":` + runJSON("running", 1, "") + `}`
+	hub = &fakeHub{answers: []hubAnswer{{http.StatusConflict, running}}}
+	if _, err := runWindow(t, hub, "--dry-run", "--manager-model"); err == nil || !strings.Contains(err.Error(), "another window triage") {
+		t.Errorf("a real run of the same window: %v", err)
+	}
+	if _, err := runWindow(t, &fakeHub{answers: []hubAnswer{{http.StatusAccepted, runJSON("done", 0, "")}}}, "--manager-model"); err == nil {
+		t.Error("--manager-model without --dry-run ran")
+	}
+	if _, err := runWindow(t, &fakeHub{answers: []hubAnswer{{http.StatusAccepted, runJSON("done", 0, "")}}}, "--dry-run", "--manager-model", "--model-file", "m.json"); err == nil {
+		t.Error("--manager-model with --model-file ran")
+	}
+}
+
 // The running manager's triage takes neither the dry run's model nor its options, and the dry run none of the
 // manager's; a limit out of range is refused before the hub is called.
 func TestTheTriageCommandsOptions(t *testing.T) {

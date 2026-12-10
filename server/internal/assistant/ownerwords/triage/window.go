@@ -86,6 +86,13 @@ func (t *Triage) Window(ctx context.Context, w modapi.OwnerUtteranceWindow) (mod
 	if st == nil {
 		return modapi.OwnerUtteranceWindowRun{}, errNoStore
 	}
+	if w.DryRun { // a measurement: it writes nothing, so it holds no lease (drywindow.go)
+		win := &window{run: modapi.OwnerUtteranceWindowRun{Window: w, State: modapi.OwnerUtteranceWindowRunning,
+			Started: time.Now().UTC()}, done: make(chan struct{})}
+		t.win = win
+		go t.dryWindow(loop, st, win)
+		return win.snapshot(false), nil
+	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	holder := windowHolderPrefix + hex.EncodeToString(b)

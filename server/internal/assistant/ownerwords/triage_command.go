@@ -36,7 +36,9 @@ import (
 // none (#24292). --without-corrections shows the model none of the owner's corrections, so lines corrected by hand can
 // be measured against those corrections without their answers among its examples (#25154). --queue reads the window's
 // rows from the queue itself (owner_utterances) instead of what the backfill would keep: every channel, the lines nodes
-// report from Agents' terminals included, which the backfill's sources do not hold (#28732).
+// report from Agents' terminals included, which the backfill's sources do not hold (#28732). --manager-model makes the
+// measurement in the running manager instead, with the triage's own model whatever it is (a launcher run on a
+// computer, a key from a secret provider), so it needs no model file (window_command.go, #28779).
 
 // The settings the binding check reads, as the manager stores them (assistant/models/models.go modelKeyPrefix and
 // models_launchers.go launchersManagedKey): the triage's own record, its category's and the managed launchers.
@@ -77,7 +79,7 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	flags.SetOutput(stderr)
 	sinceRaw := flags.String("since", "", "the window's start, RFC 3339 (inclusive)")
 	untilRaw := flags.String("until", "", "the window's end, RFC 3339 (exclusive)")
-	dryRun := flags.Bool("dry-run", false, "open the database read-only, sort with --model-file and write nothing; without it the running manager sorts the window")
+	dryRun := flags.Bool("dry-run", false, "write nothing: open the database read-only and sort with --model-file, or with --manager-model have the running manager sort with the triage's own model; without it the running manager sorts the window")
 	modelPath := flags.String("model-file", "", "the model to call: JSON with provider, model, api, base_url, api_key_file, bearer")
 	allowOther := flags.Bool("allow-other-model", false, "run even when the file's provider and model are not the triage's stored ones")
 	langRaw := flags.String("lang", string(i18n.ZhHans), "the owner's language, for the reasons and titles (en, zh-Hans, ja)")
@@ -87,7 +89,8 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	fromQueue := flags.Bool("queue", false, "read the window's rows from the queue (owner_utterances: every channel, terminal lines included) instead of what the backfill would keep")
 	concurrency := flags.Int("concurrency", 1, "how many batches of 20 to sort at once (1 to 8); above 1 a batch does not see the tasks earlier batches would open")
 	maxNew := flags.Int("max-new", modapi.OwnerUtteranceWindowDefaultNew, "without --dry-run: the most tasks the run opens; it stops before opening one more, leaving the rest pending")
-	manager := flags.String("manager", assistantwire.AssistantID, "without --dry-run: the manager whose queue to sort")
+	manager := flags.String("manager", assistantwire.AssistantID, "without --dry-run or with --manager-model: the manager whose queue to sort")
+	managerModel := flags.Bool("manager-model", false, "with --dry-run: the running manager sorts every line of the window with the triage's own model and writes nothing (no --model-file)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -96,13 +99,17 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	given := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	inCommand := *dryRun && !*managerModel // the dry run sorts here, with the model file's model
+	if *managerModel && !*dryRun {
+		return errors.New("--manager-model is for --dry-run only")
+	}
 	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency", "without-opened", "without-corrections", "queue"} {
-		if given[name] && !*dryRun {
-			return fmt.Errorf("--%s is for --dry-run only: the running manager sorts with the triage's own model, in the owner's language, one batch after another", name)
+		if given[name] && !inCommand {
+			return fmt.Errorf("--%s is for --dry-run without --manager-model only: the running manager sorts with the triage's own model, in the owner's language, one batch after another", name)
 		}
 	}
 	for _, name := range []string{"max-new", "manager"} {
-		if given[name] && *dryRun {
+		if given[name] && *dryRun && !(name == "manager" && *managerModel) {
 			return fmt.Errorf("--%s is for the running manager's triage, not --dry-run", name)
 		}
 	}
@@ -121,7 +128,10 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 		if *maxNew < 1 || *maxNew > modapi.OwnerUtteranceWindowMostNew {
 			return fmt.Errorf("--max-new: %d is not 1 to %d", *maxNew, modapi.OwnerUtteranceWindowMostNew)
 		}
-		return windowCommand(ctx, hub, *manager, since.UTC(), until.UTC(), *maxNew, *rows, stdout)
+		return windowCommand(ctx, hub, *manager, since.UTC(), until.UTC(), *maxNew, false, *rows, stdout)
+	}
+	if *managerModel {
+		return windowCommand(ctx, hub, *manager, since.UTC(), until.UTC(), modapi.OwnerUtteranceWindowDefaultNew, true, *rows, stdout)
 	}
 	if *concurrency < 1 || *concurrency > maxConcurrency {
 		return fmt.Errorf("--concurrency: %d is not 1 to %d", *concurrency, maxConcurrency)

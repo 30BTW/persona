@@ -90,15 +90,7 @@ func DryRun(ctx context.Context, st DryStore, model *ai.Client, lang i18n.Lang, 
 	for from := 0; from < len(ordered); from += batchSize {
 		batches = append(batches, ordered[from:min(from+batchSize, len(ordered))])
 	}
-	ground := func() *dryGround {
-		g := &dryGround{st: st, queue: slices.Contains(tables, "owner_utterances"),
-			links: map[int64]db.TaskWordsLink{}, lines: map[int64]db.OwnerUtteranceRow{}, titles: map[string]string{},
-			opened: map[string]bool{}, logw: &bytes.Buffer{}}
-		for _, l := range ordered {
-			g.lines[l.ID] = l
-		}
-		return g
-	}
+	ground := func() *dryGround { return newDryGround(st, tables, ordered) }
 	// Each batch's outcome, in order: one ground for all of them one after another, one each when several run at once.
 	type done struct {
 		ran     bool
@@ -212,6 +204,17 @@ func DryRun(ctx context.Context, st DryStore, model *ai.Client, lang i18n.Lang, 
 		}
 	}
 	return cut
+}
+
+// newDryGround is a dry run's ground over st (whose tables are tables) for lines, nothing kept yet.
+func newDryGround(st DryStore, tables []string, lines []db.OwnerUtteranceRow) *dryGround {
+	g := &dryGround{st: st, queue: slices.Contains(tables, "owner_utterances"),
+		links: map[int64]db.TaskWordsLink{}, lines: map[int64]db.OwnerUtteranceRow{}, titles: map[string]string{},
+		opened: map[string]bool{}, logw: &bytes.Buffer{}}
+	for _, l := range lines {
+		g.lines[l.ID] = l
+	}
+	return g
 }
 
 // dryGround is a dry run's ground: the database read-only, and what the run would have written kept in memory.

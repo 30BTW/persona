@@ -119,6 +119,14 @@ func TestTheWindowTriageRoutes(t *testing.T) {
 	if len(words.asked) != 1 || !words.asked[0].Since.Equal(since) || !words.asked[0].Until.Equal(until) || words.asked[0].MaxNew != 2 {
 		t.Fatalf("the port was asked %+v", words.asked)
 	}
+	// A dry run (#28779) is asked of the port as one, and answered as one.
+	words.run.Window.DryRun = true
+	w = serve(h, http.MethodPost, windowPath, "full", `{"since":"2026-11-20T00:00:00Z","until":"2026-12-04T00:00:00Z","dry_run":true}`)
+	var dry windowResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &dry); w.Code != http.StatusAccepted || err != nil || !dry.DryRun || len(words.asked) != 2 || !words.asked[1].DryRun {
+		t.Fatalf("dry run start = %d %s, port asked %+v", w.Code, w.Body, words.asked)
+	}
+	words.run.Window.DryRun, words.asked = false, words.asked[:1]
 	for name, bad := range map[string]string{"unknown field": `{"since":"2026-11-20T00:00:00Z","dry":true}`,
 		"two objects": body + body, "not JSON": "since"} {
 		if w := serve(h, http.MethodPost, windowPath, "full", bad); w.Code != http.StatusBadRequest {

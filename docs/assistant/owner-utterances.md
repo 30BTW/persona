@@ -236,7 +236,25 @@ measured as rounds sort them (#28732: 552 of a real hub's 1,268 rows in two and 
 queue's, for matching a row of `--rows` to the table. A database without the queue's table is refused. `--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
 only what the database holds, so a matter spanning two batches opens two tasks and the session hints start empty.
 
-A command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`
+With the manager's model (#28779):
+
+```sh
+personad assistant owner-utterances triage --since 2026-12-08T00:00:00Z --until 2026-12-10T12:00:00Z --dry-run \
+  --manager-model [--manager ID] [--rows]
+```
+
+the running manager makes the measurement instead, with the triage's own model whatever it is: a launcher it runs on
+a computer (`model.run`: Claude Code, Codex, Antigravity), or a key from a secret provider, neither of which a command
+can call. It is a window run asked with `dry_run: true` (`POST …/triage/window`, `modapi.OwnerUtteranceWindow.DryRun`;
+"Sorting a past window" for the route and how the command follows it), and differs from a real one in three ways: it
+sorts every line that arrived in the window, whatever its state and the owner's corrections, as rounds would find them
+pending; it writes nothing (no verdict, link, task or lease; the batches go through the dry run's in-memory ground,
+`dryGround`, so a later batch is offered what an earlier one would suggest); and a failed model call leaves its batch
+unsorted and the run goes on, until 3 calls in a row failed. One batch at a time, so it takes one of a computer's two
+`model.run` slots. Only one window run, real or dry, runs at a time. Its rows and counts come back as a window run's;
+"left pending" counts the lines a failed call left unsorted. Code: `triage/drywindow.go`.
+
+Otherwise a command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`
 names one: `{"provider", "model", "api", "base_url", "api_key_file", "bearer"}`. It must be the triage's: the provider
 and model its own record stores (`model_config.owner_words.triage`, #28773) when that names a provider, else Sorting's
 (`model_config.inbox.triage`); the provider's default model when the record names none. The command prints both and refuses to run when they differ, or when nothing is stored, unless

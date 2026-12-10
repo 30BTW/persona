@@ -14,7 +14,8 @@ import (
 // (docs/assistant/owner-utterances.md "Sorting a past window"): owner-only routes (full-device credentials, the
 // request's manager checked first, as the module's other routes), served while the module runs the triage's loop.
 //
-//   - POST windowPath {since, until, max_new} starts a window run: 202 with the run; 409 window_running (with the run)
+//   - POST windowPath {since, until, max_new, dry_run} starts a window run (dry_run: a measurement that writes
+//     nothing, #28779): 202 with the run; 409 window_running (with the run)
 //     while the last one still runs, 409 triage_busy while a round holds the triage's lease; 400 for a window that is
 //     not one; 503 while the triage is unavailable (the module's loop, the Task Kernel).
 //   - GET windowPath[?rows=1] is the latest window run, with what each line became when rows=1 (the owner's words,
@@ -29,11 +30,13 @@ const (
 	correctionBodyMax = 4 << 10
 )
 
-// windowRequest is what POST windowPath takes: the window, and the most tasks it may open (0: the default).
+// windowRequest is what POST windowPath takes: the window, the most tasks it may open (0: the default), and whether
+// it is a dry run.
 type windowRequest struct {
 	Since  time.Time `json:"since"`
 	Until  time.Time `json:"until"`
 	MaxNew int       `json:"max_new"`
+	DryRun bool      `json:"dry_run,omitempty"`
 }
 
 // windowResponse is a window run as the routes answer it (modapi.OwnerUtteranceWindowRun).
@@ -41,6 +44,7 @@ type windowResponse struct {
 	Since           time.Time                        `json:"since"`
 	Until           time.Time                        `json:"until"`
 	MaxNew          int                              `json:"max_new"`
+	DryRun          bool                             `json:"dry_run,omitempty"`
 	State           modapi.OwnerUtteranceWindowState `json:"state"`
 	Detail          string                           `json:"detail,omitempty"`
 	Started         time.Time                        `json:"started"`
@@ -79,7 +83,7 @@ type windowRow struct {
 }
 
 func windowOf(r modapi.OwnerUtteranceWindowRun) windowResponse {
-	out := windowResponse{Since: r.Window.Since, Until: r.Window.Until, MaxNew: r.Window.MaxNew, State: r.State,
+	out := windowResponse{Since: r.Window.Since, Until: r.Window.Until, MaxNew: r.Window.MaxNew, DryRun: r.Window.DryRun, State: r.State,
 		Detail: r.Detail, Started: r.Started, Finished: r.Finished, Batches: r.Batches, Attached: r.Report.Attached,
 		Opened: r.Report.Opened, NotTask: r.Report.NotTask, Unsure: r.Report.Unsure, Invalid: r.Report.Invalid,
 		Left: r.Report.Left, OpenedTasks: []windowTask{}, Calls: r.Calls, InputTokens: r.InputTokens,
@@ -193,7 +197,8 @@ func startWindow(words modapi.OwnerUtterancePort, logf func(string, ...any)) htt
 		if !decodeStrict(w, r, windowBodyMax, &in) {
 			return
 		}
-		run, err := words.TriageOwnerUtteranceWindow(r.Context(), modapi.OwnerUtteranceWindow{Since: in.Since, Until: in.Until, MaxNew: in.MaxNew})
+		run, err := words.TriageOwnerUtteranceWindow(r.Context(), modapi.OwnerUtteranceWindow{Since: in.Since, Until: in.Until, MaxNew: in.MaxNew,
+			DryRun: in.DryRun})
 		switch {
 		case err == nil:
 			writeJSON(w, http.StatusAccepted, windowOf(run))

@@ -57,6 +57,7 @@ type windowAnswer struct {
 	Since       time.Time                        `json:"since"`
 	Until       time.Time                        `json:"until"`
 	MaxNew      int                              `json:"max_new"`
+	DryRun      bool                             `json:"dry_run"`
 	State       modapi.OwnerUtteranceWindowState `json:"state"`
 	Detail      string                           `json:"detail"`
 	Started     time.Time                        `json:"started"`
@@ -109,13 +110,13 @@ func hubFailure(what string, status int, body []byte) error {
 	return fmt.Errorf("%s: HTTP %d: %s", what, status, why)
 }
 
-// windowCommand starts a window run on the running manager, or follows the one of the same window that runs already,
-// and prints what it did.
-func windowCommand(ctx context.Context, hub Hub, manager string, since, until time.Time, maxNew int, rows bool, stdout io.Writer) error {
+// windowCommand starts a window run on the running manager (dryRun: one that writes nothing, #28779), or follows the
+// one of the same window that runs already, and prints what it did.
+func windowCommand(ctx context.Context, hub Hub, manager string, since, until time.Time, maxNew int, dryRun, rows bool, stdout io.Writer) error {
 	if hub == nil {
 		return errors.New("this command cannot reach the hub on this machine")
 	}
-	body, err := json.Marshal(map[string]any{"since": since, "until": until, "max_new": maxNew})
+	body, err := json.Marshal(map[string]any{"since": since, "until": until, "max_new": maxNew, "dry_run": dryRun})
 	if err != nil {
 		return err
 	}
@@ -132,12 +133,15 @@ func windowCommand(ctx context.Context, hub Hub, manager string, since, until ti
 		}
 		_ = json.Unmarshal(answer, &refusal)
 		switch {
+		case status == http.StatusAccepted && dryRun:
+			fmt.Fprintf(stdout, "dry window triage started on manager %s with the triage's own model: [%s, %s), every line, nothing written\n",
+				manager, since.Format(time.RFC3339), until.Format(time.RFC3339))
 		case status == http.StatusAccepted:
 			fmt.Fprintf(stdout, "window triage started on manager %s: [%s, %s), at most %d new tasks\n", manager,
 				since.Format(time.RFC3339), until.Format(time.RFC3339), maxNew)
 		case status == http.StatusConflict && refusal.Code == "window_running":
 			r := refusal.Run
-			if !r.Since.Equal(since) || !r.Until.Equal(until) || r.MaxNew != maxNew {
+			if !r.Since.Equal(since) || !r.Until.Equal(until) || r.DryRun != dryRun || (!dryRun && r.MaxNew != maxNew) {
 				return fmt.Errorf("another window triage is running ([%s, %s), at most %d new tasks, started %s): wait for it to end",
 					r.Since.UTC().Format(time.RFC3339), r.Until.UTC().Format(time.RFC3339), r.MaxNew, r.Started.UTC().Format(time.RFC3339))
 			}
@@ -221,6 +225,9 @@ func latestWindowRun(ctx context.Context, hub Hub, manager string, rows bool) (w
 // with rows its rows; a run that did not finish its window for another reason than its limit is an error.
 func printWindow(run windowAnswer, rows bool, out io.Writer) error {
 	fmt.Fprintf(out, "window triage of [%s, %s): %s\n", run.Since.UTC().Format(time.RFC3339), run.Until.UTC().Format(time.RFC3339), run.State)
+	if run.DryRun {
+		fmt.Fprintln(out, "dry run: nothing was written; \"left pending\" counts the lines a failed model call left unsorted")
+	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "attached\tsuggested new\tnot a task\tnot sure\tof those, answer did not hold\tleft pending")
 	fmt.Fprintf(w, "%d\t%d\t%d\t%d\t%d\t%d\n", run.Attached, run.Opened, run.NotTask, run.Unsure, run.Invalid, run.Left)
@@ -245,7 +252,7 @@ func printWindow(run windowAnswer, rows bool, out io.Writer) error {
 		err = errors.New("the manager stopped, or the task-workspace module was switched off, during the window triage: run the same command again")
 	}
 	if rows {
-		fmt.Fprintf(out, "\nrows: one per line written, oldest first (words masked, cut to 300 characters)\n")
+		fmt.Fprintf(out, "\nrows: one per line %s, oldest first (words masked, cut to 300 characters)\n", map[bool]string{false: "written", true: "sorted"}[run.DryRun])
 		enc := json.NewEncoder(out)
 		enc.SetEscapeHTML(false)
 		for _, r := range run.Rows {
