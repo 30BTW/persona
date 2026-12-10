@@ -88,7 +88,7 @@ final class CallScreenTests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["重新连接中…"].exists, "no 重新连接中…\n\(app.debugDescription)")
             }),
             ("ended", "call-ended", { app in
-                XCTAssertTrue(app.staticTexts["通话已结束 · 连不上 hub"].exists, "no ended note\n\(app.debugDescription)")
+                XCTAssertTrue(app.staticTexts["通话已结束 · 连不上 Persona 服务器"].exists, "no ended note\n\(app.debugDescription)")
                 XCTAssertFalse(app.buttons["call-end"].isEnabled, "End after the end")
             }),
             ("audioRoute", "call-audio-route", { app in

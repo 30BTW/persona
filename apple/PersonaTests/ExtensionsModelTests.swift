@@ -106,7 +106,7 @@ struct ExtensionsModelTests {
             try JSON.decoder.decode(HubExtension.self, from: Data(#"{"id":"p","name":"P","kind":"connectors","status":"\#(status)"}"#.utf8))
         }
         let words = try ["running", "stopped", "disabled", "starting", "needs_setup", "incompatible", "error", "new"].map { try ExtensionText.state(plugin($0)) }
-        #expect(words == ["启动", "启动", "停用", "正在启动", "需要设置", "这台 hub 用不了", "出错了", "状态未知"])
+        #expect(words == ["启动", "启动", "停用", "正在启动", "需要设置", "这台 Persona 服务器用不了", "出错了", "状态未知"])
         #expect(try ExtensionText.runNote(plugin("running")) == "正在运行")
         #expect(try ExtensionText.runNote(plugin("stopped")) == "暂未运行，用到时自动启动")
         for status in ["disabled", "starting", "needs_setup", "incompatible", "error"] {
@@ -325,7 +325,7 @@ struct ExtensionsModelTests {
         #expect(ExtensionNodeState.status(d.plugin.nodes?[1]) == "程序出错：退出码 3")
         #expect(ExtensionNodeState.exitText("1.0.0 没有起来：exit status 3") == "1.0.0 没有起来：退出码 3")
         #expect(ExtensionNodeState.exitText("signal: killed") == "被信号结束（killed）")
-        #expect(ExtensionNodeState.status(nil) == "等 hub 把程序发过去")
+        #expect(ExtensionNodeState.status(nil) == "等 Persona 服务器把程序发过去")
         #expect(ExtensionNodeState.status(ExtensionNodeState(machineID: "x", state: "outdated")).contains("personad 太旧"))
     }
 

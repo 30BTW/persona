@@ -25,7 +25,7 @@ import PersonaWire
 
     /// What the title shows is also what VoiceOver reads (#3441): Connecting… becomes Hub updating… only while the hub restarts.
     @Test func labelTextWhileTheHubRestarts() {
-        #expect(ConnectionLabel.text(.connecting, hubRestarting: true) == "hub 正在更新…")
+        #expect(ConnectionLabel.text(.connecting, hubRestarting: true) == "Persona 服务器正在更新…")
         #expect(ConnectionLabel.text(.connecting, hubRestarting: false) == "连接中…")
         #expect(ConnectionLabel.text(.waitingForNetwork, hubRestarting: true) == "等待网络")
         #expect(ConnectionLabel.text(.rejected, hubRestarting: true) == "配对已失效")

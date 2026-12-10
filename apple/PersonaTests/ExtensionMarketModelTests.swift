@@ -181,10 +181,10 @@ struct ExtensionMarketModelTests {
     }
 
     @Test func removalCopyCoversUnknownNoneOneAndSeveral() {
-        #expect(ExtensionMarketText.removalReason(nil) == "hub 不再读这个市场。从它装的扩展留着，但不再升级，直到用同样的地址把市场加回来。")
-        #expect(ExtensionMarketText.removalReason(0) == "hub 不再读这个市场。没有扩展是从它装的。")
-        #expect(ExtensionMarketText.removalReason(1) == "hub 不再读这个市场。从它装的 1 个扩展留着，但不再升级，直到用同样的地址把市场加回来。")
-        #expect(ExtensionMarketText.removalReason(2) == "hub 不再读这个市场。从它装的 2 个扩展留着，但不再升级，直到用同样的地址把市场加回来。")
+        #expect(ExtensionMarketText.removalReason(nil) == "Persona 服务器不再读这个市场。从它装的扩展留着，但不再升级，直到用同样的地址把市场加回来。")
+        #expect(ExtensionMarketText.removalReason(0) == "Persona 服务器不再读这个市场。没有扩展是从它装的。")
+        #expect(ExtensionMarketText.removalReason(1) == "Persona 服务器不再读这个市场。从它装的 1 个扩展留着，但不再升级，直到用同样的地址把市场加回来。")
+        #expect(ExtensionMarketText.removalReason(2) == "Persona 服务器不再读这个市场。从它装的 2 个扩展留着，但不再升级，直到用同样的地址把市场加回来。")
     }
 
     @Test func installingGoesThroughThePreviewsDigest() async throws {

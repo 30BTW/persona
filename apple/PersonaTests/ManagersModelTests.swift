@@ -63,7 +63,7 @@ struct ManagersModelTests {
         let page = model(hub)
         await page.load()
         let now = Self.start
-        #expect(ManagersText.whereItRuns(try #require(page.manager("assistant"))) == "server · Linux · hub 自己的")
+        #expect(ManagersText.whereItRuns(try #require(page.manager("assistant"))) == "server · Linux · Persona 服务器内置")
         #expect(ManagersText.whereItRuns(try #require(page.manager("m-1"))) == "MacBook · macOS · 服务")
         #expect(ManagersText.whereItRuns(try #require(page.manager("m-2"))) == "NAS · Linux · 容器")
         #expect(ManagersText.whereItRuns(try #require(page.manager("m-3"))) == "")
@@ -132,7 +132,7 @@ struct ManagersModelTests {
     }
 
     @Test func deleteIsOffForTheHubsOwnAndTheDefault() {
-        #expect(ManagersText.deleteBlocked(HubManager(id: "a", name: "a", online: true, isDefault: true, builtin: true)) == "hub 自己运行的助手不能删除")
+        #expect(ManagersText.deleteBlocked(HubManager(id: "a", name: "a", online: true, isDefault: true, builtin: true)) == "Persona 服务器自己运行的助手不能删除")
         #expect(ManagersText.deleteBlocked(HubManager(id: "b", name: "b", online: true, isDefault: true)) == "默认助手不能删除，先把别的设为默认")
         #expect(ManagersText.deleteBlocked(HubManager(id: "c", name: "c", online: false)) == nil)
     }
@@ -288,7 +288,7 @@ struct ManagersModelTests {
         oldHub = true
         hub.on("PATCH", "/api/v1/managers/assistant", json: #"{"manager":{"id":"assistant","name":"助手","online":true}}"#)
         #expect(await page.showInSwitcher(try #require(page.manager("assistant")), false) == false)
-        #expect(page.manager("assistant")?.hide == false && page.failure == "这台 hub 的版本还不能隐藏它，升级 hub 后再试")
+        #expect(page.manager("assistant")?.hide == false && page.failure == "这台 Persona 服务器的版本还不能隐藏它，升级 Persona 服务器后再试")
     }
 
     /// Why the switch is off-limits or what it waits for, under it.
@@ -314,7 +314,7 @@ struct ManagersModelTests {
         #expect(await page.delete(try #require(page.manager("m-1"))) == false)
         #expect(page.failure == "这是默认助手，先把别的设为默认再删除")
         let say = { (status: Int, code: String?) in ManagersText.failure(APIError(status: status, message: "raw", fields: code.map { ["code": $0] } ?? [:])) }
-        #expect(say(409, "builtin_manager") == "这是 hub 自己运行的助手，不能删除或换地方装")
+        #expect(say(409, "builtin_manager") == "这是 Persona 服务器自己运行的助手，不能删除或换地方装")
         #expect(say(404, "no_manager") == "这个助手已经不在了")
         #expect(say(409, "installing") == "它还没装好，装好后才能改名或设为默认")
         #expect(say(400, nil) == "名字要 1 到 40 个字")

@@ -699,7 +699,7 @@ struct ChatLinesTests {
         #expect(ModeChangeWords.label(modeChange(t0, from: nil), session: nil) == "Phone 把权限模式改成了「\(auto)」")
         #expect(ModeChangeWords.label(modeChange(t0, to: "bypassPermissions", applied: "restart"), session: nil)
                 == "Phone 选了「\(all)」，这一轮结束后会重启会话再切过去")
-        #expect(ModeChangeWords.label(modeChange(t0, who: nil), session: nil).hasPrefix("hub 把权限模式"))
+        #expect(ModeChangeWords.label(modeChange(t0, who: nil), session: nil).hasPrefix("Persona 服务器 把权限模式"))
         func outcome(_ kind: String, _ reason: String?) -> String {
             ModeChangeWords.label(modeChange(t0, kind, to: "bypassPermissions", applied: nil, reason: reason, from: nil), session: nil)
         }

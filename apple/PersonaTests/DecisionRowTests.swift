@@ -305,7 +305,7 @@ import PersonaWire
         let model = DecisionAnswers(api: { _ in nil }, failed: { failures.messages.append($0) }, taken: {})
         let item = try todo(decision()), ask = try #require(item.openAsk)
         await model.choose(0, of: ask, todo: item.id, group: "")
-        #expect(model.state(todo: item.id, ask: ask, group: "") == nil && failures.messages == ["回答没发出去。未连接 hub"])
+        #expect(model.state(todo: item.id, ask: ask, group: "") == nil && failures.messages == ["回答没发出去。未连接 Persona 服务器"])
     }
 
     /// The same round on two surfaces is one answer; a new round of the same to-do starts clean.

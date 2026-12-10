@@ -106,7 +106,7 @@ struct RewindTests {
     }
 
     @Test func refusalsInWords() {
-        #expect(Rewind.failure(APIError(status: 404, message: "not found")) == "这个 hub 还不支持回退，需要更新")
+        #expect(Rewind.failure(APIError(status: 404, message: "not found")) == "这台 Persona 服务器还不支持回退，需要更新")
         #expect(Rewind.failure(APIError(status: 403, message: "x")) == "回退要用完整权限的设备")
         #expect(Rewind.failure(APIError(status: 409, message: "Claude 的列表和这条消息对不上", fields: ["code": "rewind_mismatch"]))
             == "Claude 的列表和这条消息对不上")

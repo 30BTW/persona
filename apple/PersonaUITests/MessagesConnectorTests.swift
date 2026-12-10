@@ -66,7 +66,7 @@ final class MessagesConnectorTests: XCTestCase {
         XCTAssertFalse(delete.isEnabled, "delete while on")
         shot(app, "switch-on")
         toggle.switches.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["现在不交给 Persona：不同步、不进收件箱，助手读不到。hub 上之前存下的还在，可以删除。"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["现在不交给 Persona：不同步、不进收件箱，助手读不到。Persona 服务器上之前存下的还在，可以删除。"].waitForExistence(timeout: 10))
         XCTAssertTrue(delete.isEnabled)
         delete.tap()
         app.buttons["删除"].firstMatch.tap()

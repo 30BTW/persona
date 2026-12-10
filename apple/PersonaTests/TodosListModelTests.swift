@@ -795,9 +795,9 @@ struct TodosListWritesTests {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let words = TodoWords(locale: Locale(identifier: "en_US"))
         #expect(TodoOfflineLine.text(readAt: nil, now: now, words: words, calendar: calendar)
-            == "Can't reach your hub · showing what was saved")
+            == "Can't reach your Persona server · showing what was saved")
         let today = TodoOfflineLine.text(readAt: now.addingTimeInterval(-600), now: now, words: words, calendar: calendar)
-        #expect(today.hasPrefix("Can't reach your hub · showing what was saved ") && today.contains(":"))
+        #expect(today.hasPrefix("Can't reach your Persona server · showing what was saved ") && today.contains(":"))
         let earlier = TodoOfflineLine.text(readAt: now.addingTimeInterval(-2 * 86_400), now: now, words: words, calendar: calendar)
         #expect(earlier != today && earlier.count > today.count, "another day says its day")
     }

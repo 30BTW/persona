@@ -113,7 +113,7 @@ struct AssistantTopBarTests {
         // The new-conversation page: no session lines.
         let home = AssistantCopyText.info(title: nil, isMain: false, sessionID: nil, machine: nil, machineID: "server",
                                           cwd: "~/.persona/assistant", launcher: "claude", model: nil)
-        #expect(home == "Persona 助手（hub 上的 Claude）\n所在机器：server\n工作目录：~/.persona/assistant\n启动器：claude")
+        #expect(home == "Persona 助手（Persona 服务器上的 Claude）\n所在机器：server\n工作目录：~/.persona/assistant\n启动器：claude")
     }
 
     @Test func dragSettles() {

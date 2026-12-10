@@ -5,7 +5,7 @@
   "extension_off": "Computer control or Browser isn't on for this Mac yet. Turn one on from its page in Resources.",
   "sharing_off": "Screen Sharing is off on this Mac. Turn it on in System Settings › General › Sharing.",
   "not_found": "This computer isn't connected to the Persona server, or isn't a Mac.",
-  "unauthorized_app": "The hub didn't accept this device's credentials. Pair again in the app under Settings › hub.",
+  "unauthorized_app": "The Persona server didn't accept this device's credentials. Pair again in the app under Settings › Persona Server.",
   "unauthorized_web": "The Persona server didn't accept these credentials. Sign in to the Persona server again on the web.",
   "kept_password_wrong": "The saved password no longer works (the Mac's password may have changed). Enter it again; it replaces the saved one once connected.",
   "sign_in_failed": "Couldn't sign in: {reason}",

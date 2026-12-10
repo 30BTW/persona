@@ -328,6 +328,9 @@ struct SettingsV2CategoryView: View {
         .accessibilityIdentifier("settings-v2-category-list-" + category.id)
         .themedPage()
         .detailTitle(category.title(in: model))
+        // Devices & Persona Server, the longest category name, was cut short as a large title in English and Japanese on
+        // an iPhone; the standard title fits it whole.
+        .navigationBarTitleDisplayMode(category == .devices ? .inline : .automatic)
     }
 }
 

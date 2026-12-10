@@ -134,7 +134,7 @@ final class TurnChangesSettingUITests: XCTestCase {
         var (app, toggle) = agentSettings()
         XCTAssertEqual(toggle.value as? String, "0")
         XCTAssertFalse(toggle.isEnabled, "nothing to turn on on a hub without the switch")
-        let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "hub")).firstMatch
+        let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Persona 服务器")).firstMatch
         XCTAssertTrue(why.exists, "no note to update the hub:\n\(app.debugDescription)")
         try shot(app, "settings-old")
         app.terminate()

@@ -26,7 +26,7 @@ import Testing
         for e: Error in [URLError(.timedOut), URLError(.cannotConnectToHost), URLError(.notConnectedToInternet)] {
             let m = NotificationSettingsModel(deps: .init(load: { throw e }))
             await m.load()
-            #expect(!m.spinning && m.error == "没读到：连不上 hub")
+            #expect(!m.spinning && m.error == "没读到：连不上 Persona 服务器")
         }
     }
 

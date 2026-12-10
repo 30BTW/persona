@@ -68,7 +68,7 @@ final class MeetingHubStopUITests: XCTestCase {
                       "the hub's stop didn't end the meeting:\n\(app.debugDescription)")
         XCTAssertFalse(banner.exists, "a reminder after the end")
         // In front, a toast says why the meeting ended.
-        let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "由 hub 结束")).firstMatch // i18n-ignore
+        let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "由 Persona 服务器结束")).firstMatch // i18n-ignore
         XCTAssertTrue(why.waitForExistence(timeout: 5), "no toast saying the hub ended it:\n\(app.debugDescription)")
         sleep(1)
         try shot(app, "stopped-by-hub")

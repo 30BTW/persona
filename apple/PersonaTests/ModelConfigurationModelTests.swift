@@ -324,7 +324,7 @@ struct ModelConfigurationModelTests {
         hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: #"{"purpose":\#(old),"providers":[]}"#)
         let page = make(hub)
         await page.load(purposeID: "lark.agent")
-        #expect(page.purpose == nil && page.error?.contains("更新服务器") == true)
+        #expect(page.purpose == nil && page.error?.contains("更新 Persona 服务器") == true)
         #expect(await page.save() == false)
         #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/lark.agent").isEmpty)
     }
@@ -336,7 +336,7 @@ struct ModelConfigurationModelTests {
         let page = make(hub)
         await page.load()
         #expect(page.categories.isEmpty)
-        #expect(page.error?.contains("更新服务器") == true)
+        #expect(page.error?.contains("更新 Persona 服务器") == true)
     }
 
     /// A use whose connection the hub holds (docs/assistant/model-config.md「Upstream rate limits」): the time as Go writes it, counted down.
@@ -362,7 +362,7 @@ struct ModelConfigurationModelTests {
         hub.on("GET", "/api/v1/model-config") { _ in throw APIError(status: 404, message: "not found") }
         let page = make(hub)
         await page.load()
-        #expect(page.loaded && page.error?.contains("更新服务器") == true)
+        #expect(page.loaded && page.error?.contains("更新 Persona 服务器") == true)
         #expect(!page.loading && page.purpose == nil)
         #expect(await page.save() == false)
         #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/agent.new").isEmpty)

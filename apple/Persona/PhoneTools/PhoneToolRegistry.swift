@@ -182,7 +182,7 @@ enum PhoneToolRegistry {
         }
         guard tool.source.isEnabled else {
             return ([.text("“\(tool.source.title)” 已在手机上关闭 / The \(tool.source.rawValue) data source is turned off on the phone. " // i18n-ignore
-                + "The user can enable it in Persona › 设置 › 连接器 › 这台 iPhone.")], true) // i18n-ignore
+                + "The user can enable it in Persona › Settings › Devices & Persona Server › This iPhone (设置 › 设备与 Persona 服务器 › 这台 iPhone).")], true) // i18n-ignore
         }
         // The card is only a question on iOS (no write is prepared by it), so an autonomous call skips building it too.
         let skipsCard = autonomous && autonomousEligible(name: name, args: args)

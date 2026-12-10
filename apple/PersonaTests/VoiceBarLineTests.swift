@@ -210,7 +210,7 @@ struct VoiceNotesTests {
         #expect(VoiceUnavailableNote.make(.available(extensionID: "voice"), extensionID: "voice") == nil)
         #expect(VoiceUnavailableNote.make(.unsupported, extensionID: nil) == nil)
         let none = try #require(VoiceUnavailableNote.make(.noExtension, extensionID: nil))
-        #expect(none.title == "hub 上还没开实时语音" && none.settings == .extensions)
+        #expect(none.title == "Persona 服务器上还没开实时语音" && none.settings == .extensions)
         let off = try #require(VoiceUnavailableNote.make(.noExtension, extensionID: "voice"))
         #expect(off.settings == .voiceExtension("voice"))
         let setup = try #require(VoiceUnavailableNote.make(.needsSetup(["还没填 Key"]), extensionID: "voice"))
