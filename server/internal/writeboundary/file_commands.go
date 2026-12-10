@@ -53,9 +53,16 @@ func fileCommandOptions(command string) (short string, long []string) {
 
 // fileOperands handles options with no arguments and never ignores unknown flags that can change an operation's target.
 func fileOperands(args []shellWord, short string, long []string) ([]shellWord, bool) {
+	return fileOperandsWithShortArgs(args, short, "", long)
+}
+
+// fileOperandsWithShortArgs additionally accepts valued short options in valuedShort
+// (either attached, e.g. -k2,2n / -t: / -L2, or consuming the next argument).
+func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long []string) ([]shellWord, bool) {
 	var paths []shellWord
 	options := true
-	for _, word := range args {
+	for i := 0; i < len(args); i++ {
+		word := args[i]
 		if word.dynamic {
 			return nil, false
 		}
@@ -66,8 +73,24 @@ func fileOperands(args []shellWord, short string, long []string) ([]shellWord, b
 				if !slices.Contains(long, word.text) {
 					return nil, false
 				}
-			} else if strings.Trim(word.text[1:], short) != "" {
-				return nil, false
+			} else {
+				flags := word.text[1:]
+				for j := 0; j < len(flags); j++ {
+					ch := flags[j]
+					if strings.IndexByte(short, ch) >= 0 {
+						continue
+					}
+					if strings.IndexByte(valuedShort, ch) >= 0 {
+						if j+1 == len(flags) {
+							if i+1 >= len(args) || args[i+1].dynamic {
+								return nil, false
+							}
+							i++
+						}
+						break
+					}
+					return nil, false
+				}
 			}
 		} else {
 			paths = append(paths, word)

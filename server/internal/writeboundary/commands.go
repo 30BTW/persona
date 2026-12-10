@@ -165,8 +165,19 @@ func readOnlyGit(words []shellWord) (string, bool) {
 	return "", true
 }
 
-var gitExecOrOutputFlags = []string{
-	"--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--exec", "--exec-path", "--external-diff",
+type gitFlagPrefix struct {
+	flag   string
+	minLen int
+}
+
+var gitExecOrOutputFlags = []gitFlagPrefix{
+	{"--output", len("--out")},
+	{"--ext-diff", len("--ext")},
+	{"--external-diff", len("--ext")},
+	{"--textconv", len("--textc")},
+	{"--open-files-in-pager", len("--op")},
+	{"--exec", len("--exe")},
+	{"--exec-path", len("--exec-p")},
 }
 
 func gitSubcommandReadOnly(sub string, args []string) bool {
@@ -175,8 +186,8 @@ func gitSubcommandReadOnly(sub string, args []string) bool {
 			break
 		}
 		flag, _, _ := strings.Cut(arg, "=")
-		if strings.HasPrefix(flag, "--") && slices.ContainsFunc(gitExecOrOutputFlags, func(unsafe string) bool {
-			return strings.HasPrefix(unsafe, flag)
+		if strings.HasPrefix(flag, "--") && slices.ContainsFunc(gitExecOrOutputFlags, func(unsafe gitFlagPrefix) bool {
+			return len(flag) >= unsafe.minLen && strings.HasPrefix(unsafe.flag, flag)
 		}) {
 			return false
 		}
@@ -257,9 +268,9 @@ func readOnlyUtility(command string, args []shellWord) bool {
 	values := wordValues(args)
 	switch command {
 	case "rg", "grep", "egrep", "fgrep":
-		return lacksOptionPrefix(values, "--pre", "--engine=")
+		return readOnlyGrepArgs(values)
 	case "sort":
-		_, ok := fileOperands(args, "bcdfghikMmnRrsuVz", []string{"--reverse", "--unique", "--numeric-sort"})
+		_, ok := fileOperandsWithShortArgs(args, "bcdfghiMmnRrsuVz", "kt", []string{"--reverse", "--unique", "--numeric-sort"})
 		return ok
 	case "uniq":
 		paths, ok := fileOperands(args, "cdiuz", []string{"--count", "--repeated", "--ignore-case", "--unique", "--zero-terminated"})
@@ -269,12 +280,30 @@ func readOnlyUtility(command string, args []shellWord) bool {
 	case "jq":
 		return lacksOptionPrefix(values, "--run-tests")
 	case "tree":
-		_, ok := fileOperands(args, "aAdDfFiJlnNpqQrstuUx", nil)
+		_, ok := fileOperandsWithShortArgs(args, "aAdDfFiJlnNpqQrstuUx", "LIP", nil)
 		return ok
 	case "column", "fold", "expand", "unexpand", "fmt", "rev", "strings", "tac", "comm":
 		return true
 	}
 	return false
+}
+
+func readOnlyGrepArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return true
+		}
+		if arg == "-e" || arg == "--regexp" {
+			i++
+			continue
+		}
+		flag, _, inline := strings.Cut(arg, "=")
+		if flag == "--pre" || flag == "--pre-glob" || (inline && flag == "--engine") {
+			return false
+		}
+	}
+	return true
 }
 
 func safeDate(args []shellWord) bool {
