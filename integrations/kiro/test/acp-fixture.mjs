@@ -138,14 +138,15 @@ async function acp() {
         const text = prompt.find((block) => block.type === 'text')?.text ?? ''
         const images = prompt.filter((block) => block.type === 'image')
         active = { id, text, images }
-        if (images.length) {
-          await finish([agent(`images: ${images.length} ${images[0].mimeType || 'image/png'}`)])
-          break
-        }
+        // A disconnecting prompt may carry images too; the saved transcript keeps both.
         if (text === 'disconnect') process.exit(1)
         if (text === 'saved disconnect') {
           await save([agent('saved before exit')])
           process.exit(1)
+        }
+        if (images.length) {
+          await finish([agent(`images: ${images.length} ${images[0].mimeType || 'image/png'}`)])
+          break
         }
         if (text === 'close input') {
           await finish([agent('input closed')])
