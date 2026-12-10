@@ -930,8 +930,9 @@ func TestMinutesOverviewFixture(t *testing.T) {
 }
 
 // A part's notes for the merging call: every point and decision it gave, in a topic or not, those of a titled topic
-// tagged with it, without marks; each section in the order of what it cites before the per-part cap, so the cap
-// drops the part's latest lines, not a whole topic; a part's headline and conclusions are not read.
+// tagged with it, without marks; each section in the order of what it cites before the per-part cap, which keeps
+// notes spread over the whole part, its first and last included (#28751), not a whole topic; a part's headline and
+// conclusions are not read.
 func TestMinutesNotesForMerge(t *testing.T) {
 	chunk := []minutesLine{{N: 5, At: 40}, {N: 6, At: 50}, {Photo: 2, At: 55}, {N: 7, At: 60}, {N: 8, At: 70}}
 	var a minutesAnswer
@@ -951,7 +952,7 @@ func TestMinutesNotesForMerge(t *testing.T) {
 		}
 		return strings.Join(out, " | ")
 	}
-	if got := show(p.Points); got != "early〈Early〉 | untitled〈〉 | outside〈〉" {
+	if got := show(p.Points); got != "early〈Early〉 | untitled〈〉 | late one〈Late〉" {
 		t.Errorf("points %s", got)
 	}
 	if got := show(p.Decisions); got != "board〈Early〉 | decided〈Early〉" || p.Decisions[0].Photo != 2 {

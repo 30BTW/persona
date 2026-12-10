@@ -875,6 +875,18 @@ check, such as a verbatim quote from the chosen candidate.
   burst early and waits. Measure on recorded streams (`scripts/mock/stream_traces/`, `/mock/say?trace=…`) and report the
   gaps between visible text changes and the added lag, not only frames: an evenly timed mock stream hides all of this.
 
+## A merging model call that ends normally can still drop the end (#28751)
+
+A 73-minute meeting was noted in two parts and merged by one more call. The merge kept to the card's limits from the
+single-call prompt (at most 10 topics, in the order first discussed), filled them with the first part, and stopped:
+`end_turn`, valid JSON, no truncation, so no log line. The minutes ended at minute 50. Models differ here: two models
+on a test gateway overran the cap and kept the end, so a test with one model says little. A map-and-merge model step
+needs a check the code can make: compare what the merged answer cites with what the parts cite, keep the parts' own
+items for any stretch the merge left bare, and give the merge its own limits sized for a whole meeting. A cap that
+keeps "the first N" drops the end first wherever it sits. Prompt wording can also trip a gateway's refusal classifier
+on one particular transcript (the same chunk refused every time with one wording of the figures rule, never with
+another or with the old prompt): run a changed prompt live over long, real-shaped inputs before calling it done.
+
 ## "Busy" must mean a request is out, and one probe must not strand the rest (#6698)
 
 A report said Inbox triage stayed "the model is at its concurrency limit" forever after a short upstream outage,

@@ -609,11 +609,12 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	in := e.minutesInput(&r, zone)
 	model := e.modelFor(PurposeMeetingMinutes)
 	callTime := minutesCallTime(minutesTimeouts(&r))
-	call := func(system, user string, out *minutesAnswer) error {
+	callMax := func(system, user string, maxTokens int, out *minutesAnswer) error {
 		cctx, cancel := context.WithTimeout(ctx, callTime)
 		defer cancel()
-		return jsonMaxNoThinking(cctx, model, system, user, 6000, out)
+		return jsonMaxNoThinking(cctx, model, system, user, maxTokens, out)
 	}
+	call := func(system, user string, out *minutesAnswer) error { return callMax(system, user, minutesTokens, out) }
 	lang := e.outputLang(&r)
 	owner := e.writingOwner(lang)
 	owner.Speakers = numbered
@@ -621,18 +622,35 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	owner.Online = r.Device == recordingwire.DeviceLark
 	owner.PersonaSpoke = len(personaSpans) > 0
 	system := prompts.RenderKBMinutes(owner)
-	type chunkAnswer struct {
-		lines []minutesLine
-		ans   minutesAnswer
+	// withTail is c's answer ans, and when ans stops well before c's end (partTail) the answers for the rest of c,
+	// asked for again as part of the same total: a model that stopped early must not take the rest of the meeting with
+	// it (#28751). A rest whose answer can't be used leaves ans as it is; a rest that can't be had now (the round
+	// stopped, the model paused or unreachable, out of time) leaves the minutes to a later round, as any part does.
+	var collectChunk func(c []minutesLine, part, total, depth int) ([]partAnswer, error)
+	withTail := func(c []minutesLine, ans minutesAnswer, part, total, depth int) ([]partAnswer, error) {
+		tail := partTail(c, ans)
+		if tail == nil || depth >= minutesMaxSplitDepth {
+			return []partAnswer{{lines: c, ans: ans}}, nil
+		}
+		e.logf("recording %s: minutes: an answer cites nothing after %s; asking again for its last %d lines as part %d of %d",
+			id, clockAt(r.StartedAt, tail[0].At, zone), len(tail), part, total)
+		rest, err := collectChunk(tail, part, total, depth+1)
+		switch {
+		case err == nil:
+			return append([]partAnswer{{lines: c[:len(c)-len(tail)], ans: ans}}, rest...), nil
+		case unusableAnswer(err) && ctx.Err() == nil:
+			e.logf("recording %s: minutes: part %d of %d, its last %d lines: %v", id, part, total, len(tail), err)
+			return []partAnswer{{lines: c, ans: ans}}, nil
+		}
+		return nil, err
 	}
-	var collectChunk func(c []minutesLine, part, total, depth int) ([]chunkAnswer, error)
-	collectChunk = func(c []minutesLine, part, total, depth int) ([]chunkAnswer, error) {
+	collectChunk = func(c []minutesLine, part, total, depth int) ([]partAnswer, error) {
 		partIn := in
 		partIn.Part, partIn.Parts, partIn.Transcript = part, total, renderMinutesLines(c, r.StartedAt, zone)
 		var notes minutesAnswer
 		err := call(system, prompts.RenderKBMinutesInput(partIn), &notes)
 		if err == nil {
-			return []chunkAnswer{{lines: c, ans: notes}}, nil
+			return withTail(c, notes, part, total, depth)
 		}
 		if errors.Is(err, ai.ErrTruncated) && len(c) >= 2 && depth < minutesMaxSplitDepth {
 			e.logf("recording %s: minutes: part %d of %d truncated; splitting %d lines into halves (depth %d)",
@@ -650,7 +668,7 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 		}
 		return nil, err
 	}
-	mergeParts := func(collected []chunkAnswer) (minutesAnswer, []minutesLine, error) {
+	mergeParts := func(collected []partAnswer) (minutesAnswer, []minutesLine, error) {
 		buildMerge := func(each int) (prompts.KBMinutesMergeInput, []minutesLine) {
 			merge := prompts.KBMinutesMergeInput{Meeting: in}
 			merge.Meeting.Transcript = ""
@@ -669,16 +687,39 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 		each := max(2, minutesMergeItems/len(collected))
 		merge, mergedRead := buildMerge(each)
 		var merged minutesAnswer
-		err := call(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), &merged)
+		err := callMax(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), minutesMergeTokens, &merged)
 		if errors.Is(err, ai.ErrTruncated) && each > 2 {
 			smaller := max(2, each/2)
 			e.logf("recording %s: minutes: merge of %d parts truncated; retrying with %d items/part", id, len(collected), smaller)
 			merge, mergedRead = buildMerge(smaller)
 			merged = minutesAnswer{}
-			err = call(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), &merged)
+			err = callMax(prompts.RenderKBMinutesMerge(owner), prompts.RenderKBMinutesMergeInput(merge), minutesMergeTokens, &merged)
+		}
+		// An answer that cites none of the notes is no merge (an empty or unrelated one): unusable, not a start to fill
+		// in from the parts.
+		if err == nil {
+			if at, _ := timesOf(mergedRead).cited(merged); len(at) == 0 {
+				err = errMinutesUnusable
+			}
+		}
+		// An answer too long for its output even with fewer notes would be as long at the next try, and another
+		// unusable one now would leave the minutes failed: the parts' own answers are the minutes rather than none
+		// (#28751). Any other unusable answer is tried again at the next round, as before.
+		lastTry := r.MinutesFailRev == r.Revision && r.MinutesFails+1 >= minutesTries
+		if err != nil && (errors.Is(err, ai.ErrTruncated) || lastTry && unusableAnswer(err)) {
+			e.logf("recording %s: minutes: merging %d parts: %v; the parts' own notes are the minutes", id, len(collected), err)
+			merged, mergedRead = joinParts(collected)
+			return merged, mergedRead, nil
 		}
 		if err != nil {
 			return minutesAnswer{}, nil, fmt.Errorf("merging %d parts: %w", len(collected), err)
+		}
+		// The merged answer is all the minutes keep: what the parts noted of a stretch it says nothing of is kept from
+		// the parts (#28751).
+		merged, mergedRead, gaps := coverParts(merged, mergedRead, collected)
+		if len(gaps) > 0 {
+			e.logf("recording %s: minutes: the merge of %d parts left out what the parts noted at %s; kept the parts' items there",
+				id, len(collected), gapsText(gaps, r.StartedAt, zone))
 		}
 		return merged, mergedRead, nil
 	}
@@ -689,7 +730,14 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 		singleIn := in
 		singleIn.Part, singleIn.Parts, singleIn.Transcript = 1, 1, renderMinutesLines(chunks[0], r.StartedAt, zone)
 		err := call(system, prompts.RenderKBMinutesInput(singleIn), &ans)
-		if errors.Is(err, ai.ErrTruncated) && len(chunks[0]) >= 2 {
+		if err == nil {
+			// An answer that stops well before the end: the rest asked for as part 2 of 2, then both merged as a long
+			// meeting's parts are (an unusable merge counted, one that can't be had now left to a later round).
+			var got []partAnswer
+			if got, err = withTail(chunks[0], ans, 2, 2, 1); err == nil && len(got) > 1 {
+				ans, read, err = mergeParts(got)
+			}
+		} else if errors.Is(err, ai.ErrTruncated) && len(chunks[0]) >= 2 {
 			e.logf("recording %s: minutes: single call truncated; splitting %d lines into halves", id, len(chunks[0]))
 			mid := len(chunks[0]) / 2
 			left, lerr := collectChunk(chunks[0][:mid], 1, 2, 1)
@@ -706,7 +754,7 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 			return err
 		}
 	} else {
-		var collected []chunkAnswer
+		var collected []partAnswer
 		for i, c := range chunks {
 			got, err := collectChunk(c, i+1, len(chunks), 0)
 			if err != nil {
@@ -771,7 +819,22 @@ func (e *engine) minutesInput(r *Recording, zone *time.Location) prompts.KBMinut
 	if c := r.Calendar; c != nil {
 		in.Attendees, in.Location = c.Attendees, c.Location
 	}
+	if people, joined := minutesPeople(r); joined {
+		in.Participants, in.Attendees = people, nil
+	}
 	return in
+}
+
+// minutesPeople is who attended r: the people the meeting platform says joined when it named them (#28751), else the
+// calendar's attendees; joined says which.
+func minutesPeople(r *Recording) (people []string, joined bool) {
+	if r.Conv != nil && r.Conv.Capture != nil && len(r.Conv.Capture.Participants) > 0 {
+		return r.Conv.Capture.Participants, true
+	}
+	if r.Calendar != nil {
+		return r.Calendar.Attendees, false
+	}
+	return nil, false
 }
 
 var weekdayZH = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
@@ -860,8 +923,9 @@ func renderMinutesLines(lines []minutesLine, start time.Time, zone *time.Locatio
 // notesForMerge is a chunk's notes for the merging call, keeping only items citing a line or a photo of that chunk,
 // each without the model's marks (the merging call marks them again) and clipped to minutesNoteRunes. Every point and
 // decision is kept, in a topic or not; one in a titled topic carries its title (#6563). Each section is put in the
-// order of what its items cite, then cut to each: a part's latest lines go, not whole topics. Its headline and
-// conclusions are not read: the merging call writes the meeting's own.
+// order of what its items cite, then cut to each spread over the whole part (spreadN), so the merging call sees the
+// part to its end (#28751); what the merged minutes then say nothing of comes back from the part's own answer
+// (coverParts). Its headline and conclusions are not read: the merging call writes the meeting's own.
 func notesForMerge(part int, a minutesAnswer, chunk []minutesLine, start time.Time, zone *time.Location, each int) prompts.KBMinutesPart {
 	lines, photos, artifacts := map[int]int{}, map[int]int{}, map[int]int{} // what the chunk has, by its place in it
 	lineByN := map[int]minutesLine{}
@@ -946,7 +1010,7 @@ func notesForMerge(part int, a minutesAnswer, chunk []minutesLine, start time.Ti
 	section := func(list []placedNote) []prompts.KBMinutesNote {
 		slices.SortStableFunc(list, func(x, y placedNote) int { return cmp.Compare(x.at, y.at) })
 		var out []prompts.KBMinutesNote
-		for _, n := range firstN(list, each) {
+		for _, n := range spreadN(list, each) {
 			out = append(out, n.note)
 		}
 		return out
@@ -1036,9 +1100,15 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 	}
 	raw := saidB.String()
 	said := strings.ToLower(raw)
-	var calendar []string
+	// Who is named: the people who joined (else the calendar's), or anyone the calendar lists or the transcript says.
+	people, joined := minutesPeople(r)
+	calendar := slices.Clone(people)
 	if r.Calendar != nil {
-		calendar = r.Calendar.Attendees
+		for _, c := range r.Calendar.Attendees {
+			if !slices.Contains(calendar, c) {
+				calendar = append(calendar, c)
+			}
+		}
 	}
 	named := func(who string) string {
 		who = plainLine(who)
@@ -1090,8 +1160,13 @@ func (e *engine) buildMinutesWith(r *Recording, a minutesAnswer, read []minutesL
 	} else if w := plainLine(a.Where); w != "" && strings.Contains(said, strings.ToLower(w)) {
 		m.Where = w
 	}
-	m.Attendees = append(m.Attendees, calendar...)
+	// The attendees: the people who joined when the meeting platform named them, and nobody else; otherwise the
+	// calendar's and those the model heard named.
+	m.Attendees = append(m.Attendees, people...)
 	for _, p := range a.Attendees {
+		if joined {
+			break
+		}
 		if n := named(p); n != "" && !slices.Contains(m.Attendees, n) {
 			if hasPersona && strings.EqualFold(n, "Persona") {
 				continue
@@ -1219,12 +1294,8 @@ func buildMinutesReferences(artifacts []storedArtifact, cited map[int]bool) []Mi
 	return out
 }
 
-func capItems[T any](s []T) []T {
-	if len(s) > minutesMaxItems {
-		return s[:minutesMaxItems]
-	}
-	return s
-}
+// capItems is at most minutesMaxItems of s (in time order), spread over the whole meeting rather than its first ones.
+func capItems[T any](s []T) []T { return spreadN(s, minutesMaxItems) }
 
 // dueDate is s when it is a YYYY-MM-DD day from day (the meeting's, YYYY-MM-DD) to a year after it, else "". Days are
 // compared as calendar dates (UTC midnights), so a time zone's missing midnight can't move one.

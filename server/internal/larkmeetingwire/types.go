@@ -64,6 +64,9 @@ const (
 	ParticipantStatusLeft      ParticipantStatus = 4
 )
 
+// ParticipantUserRoom is MeetingParticipant.UserType for a meeting room's device (Feishu Rooms): a place, not a person.
+const ParticipantUserRoom = 2
+
 // ConfigureIssue is why applying or publishing meeting app permissions stopped.
 type ConfigureIssue string
 

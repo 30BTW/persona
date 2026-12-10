@@ -235,6 +235,7 @@ func (m Meeting) Clone() Meeting {
 	out.Speakers = m.Speakers.Clone()
 	if m.Capture != nil {
 		c := *m.Capture
+		c.Participants = slices.Clone(c.Participants)
 		out.Capture = &c
 	}
 	return out

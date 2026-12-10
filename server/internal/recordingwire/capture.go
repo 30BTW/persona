@@ -54,6 +54,10 @@ func (v CaptureChatID) String() string { return string(v) }
 // store pagination state, live card message identity, and recover active captures across restarts.
 // Apps do not read it, so its changes raise no live-view revision.
 type MeetingCapture struct {
+	// Participants is who the meeting platform says joined, by name: meeting rooms, the bot and people only called
+	// are left out; empty when it said nothing. The minutes list them as the attendees (#28751).
+	Participants []string `json:"participants,omitempty"`
+
 	Kind          CaptureKind      `json:"kind"`
 	MeetingID     CaptureMeetingID `json:"meeting_id,omitempty"`
 	MeetingNo     string           `json:"meeting_no,omitempty"`

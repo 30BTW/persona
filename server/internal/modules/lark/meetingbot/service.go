@@ -846,6 +846,7 @@ func (s *Service) finalizeRecoveredEnded(
 	}
 
 	cal := ac.Calendar
+	participants := slices.Clone(ac.Capture.Participants)
 	if info.Topic != "" || len(info.Participants) > 0 {
 		var cp recordingwire.RecordingCalendar
 		if cal != nil {
@@ -855,14 +856,30 @@ func (s *Service) finalizeRecoveredEnded(
 		if cp.Title == "" {
 			cp.Title = info.Topic
 		}
+		// A meeting room is a place, not an attendee; who joined are the participants (#28751). Names compare on one
+		// line, as the session stores them.
+		var rooms []string
+		bot := strings.TrimSpace(string(ac.Capture.BotOpenID))
 		for _, p := range info.Participants {
-			if p.UserName == "" || (ac.Capture.BotOpenID != "" && string(p.OpenID) == string(ac.Capture.BotOpenID)) {
+			name := strings.Join(strings.Fields(p.UserName), " ")
+			if name == "" || (bot != "" && strings.TrimSpace(string(p.OpenID)) == bot) {
 				continue
 			}
-			if !containsString(cp.Attendees, p.UserName) {
-				cp.Attendees = append(cp.Attendees, p.UserName)
+			if p.UserType == larkmeetingwire.ParticipantUserRoom {
+				rooms = append(rooms, name)
+				continue
+			}
+			if !containsString(cp.Attendees, name) {
+				cp.Attendees = append(cp.Attendees, name)
+			}
+			if joinedMeeting(p) && !containsString(participants, name) {
+				participants = append(participants, name)
 			}
 		}
+		isRoom := func(n string) bool { return containsString(rooms, strings.Join(strings.Fields(n), " ")) }
+		cp.Attendees = slices.DeleteFunc(cp.Attendees, isRoom)
+		participants = slices.DeleteFunc(participants, isRoom)
+		cal = nil // a calendar left with nothing but a room says nothing
 		if cp.Title != "" || len(cp.Attendees) > 0 {
 			cal = &cp
 		}
@@ -881,6 +898,7 @@ func (s *Service) finalizeRecoveredEnded(
 		attendance = recordingwire.AttendanceListener
 	}
 	capCopy := ac.Capture
+	capCopy.Participants = participants
 	u := recordingwire.RecordingUpload{
 		Revision:      ac.Revision + 1,
 		StartedAt:     ac.StartedAt,

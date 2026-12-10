@@ -122,6 +122,7 @@ func cleanUpload(u *RecordingUpload) error {
 		c.PageToken = strings.TrimSpace(c.PageToken)
 		c.CardMessageID = recordingwire.CaptureCardID(strings.TrimSpace(string(c.CardMessageID)))
 		c.CardChatID = recordingwire.CaptureChatID(strings.TrimSpace(string(c.CardChatID)))
+		c.Participants = cleanNames(c.Participants)
 		if !c.JoinedAt.IsZero() {
 			c.JoinedAt = c.JoinedAt.UTC()
 		}
@@ -162,6 +163,19 @@ func cleanUploadCalendar(u *RecordingUpload) error {
 		u.Calendar = nil
 	}
 	return nil
+}
+
+// cleanNames is names on one line each, without empty, repeated or overlong ones (over maxCalendarName characters),
+// at most maxCalendarAttendees: a meeting platform's participants, never a reason to refuse the upload.
+func cleanNames(names []string) []string {
+	var out []string
+	for _, n := range names {
+		n = strings.Join(strings.Fields(n), " ")
+		if n != "" && len([]rune(n)) <= maxCalendarName && !slices.Contains(out, n) && len(out) < maxCalendarAttendees {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // PutRecording stores an upload (the whole state of recording id): RecordingStale when a newer revision is there,

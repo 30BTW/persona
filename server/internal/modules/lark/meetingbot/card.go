@@ -403,7 +403,7 @@ func (sess *session) buildLiveCardData(ctx context.Context, state larkmeetingwir
 	recordingID := sess.recordingID
 	title := strings.TrimSpace(sess.topic)
 	startedAt := sess.startedAt
-	attendees := append([]string(nil), sess.attendees...)
+	attendees := sess.withoutRoomsLocked(sess.attendees)
 	sess.mu.Unlock()
 
 	var snap recordingwire.CaptureLiveSnapshot
