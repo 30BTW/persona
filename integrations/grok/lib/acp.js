@@ -133,7 +133,8 @@ export class GrokAcp extends EventEmitter {
   }
 
   raw(method, params, timeout = 30_000) {
-    if (!this._stdinWritable(this.child)) return Promise.reject(new Error('Grok is not connected'))
+    const child = this.child
+    if (!this._stdinWritable(child)) return Promise.reject(new Error('Grok is not connected'))
     const id = ++this.nextId
     let payload
     try {
@@ -149,10 +150,12 @@ export class GrokAcp extends EventEmitter {
       timer?.unref?.()
       this.pending.set(id, { resolve, reject, timer })
       try {
-        this.child.stdin.write(payload)
+        child.stdin.write(payload)
       } catch (error) {
         clearTimeout(timer)
         this.pending.delete(id)
+        this.log(`Grok ACP ${method} write failed: ${error?.message ?? error}`)
+        void this._retire(child, error)
         reject(error)
       }
     })
