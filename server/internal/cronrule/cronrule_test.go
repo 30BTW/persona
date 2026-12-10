@@ -49,6 +49,7 @@ func TestParseCron(t *testing.T) {
 		{"*/30 9-18 * * 1-5", "*/30 9-18 * * 1-5", "*/30 9-18 * * 1-5"},
 		{"  0   10 1 * *  ", "0 10 1 * *", "0 10 1 * *"},
 		{"0 9 * * 7", "0 9 * * 7", "0 9 * * 0"},                   // 7 is Sunday too
+		{"0 9 * * 7-7", "0 9 * * 7-7", "0 9 * * 0"},               // single-day Sunday range
 		{"0 9 * * 5-7", "0 9 * * 5-7", "0 9 * * 5-6,0"},           // as is a range up to it
 		{"0 9 * * MON-FRI", "0 9 * * MON-FRI", "0 9 * * MON-FRI"}, // names
 		{"0 9 * JAN,JUL *", "0 9 * JAN,JUL *", "0 9 * JAN,JUL *"},
@@ -192,12 +193,49 @@ func TestCronNextAcrossClockChanges(t *testing.T) {
 	spring := time.Date(2026, 3, 8, 0, 0, 0, 0, ny)
 	sameRuns(t, "02:30 on the spring-forward day", list("30 2 * * *", spring, ny, 2),
 		[]string{"03-08 07:30Z 03:30 EDT", "03-09 06:30Z 02:30 EDT"})
+	sameRuns(t, "02:30 queried from 03:00 EDT inside the shifted window",
+		list("30 2 * * *", time.Date(2026, 3, 8, 3, 0, 0, 0, ny), ny, 2),
+		[]string{"03-08 07:30Z 03:30 EDT", "03-09 06:30Z 02:30 EDT"})
+	sameRuns(t, "multiple skipped runs in the spring-forward hour", list("0,30 2 * * *", spring, ny, 3),
+		[]string{"03-08 07:00Z 03:00 EDT", "03-08 07:30Z 03:30 EDT", "03-09 06:00Z 02:00 EDT"})
+	sameRuns(t, "skipped and real runs that collide at 03:00 and 03:30",
+		list("0,30 2,3 * * *", time.Date(2026, 3, 8, 3, 0, 0, 0, ny), ny, 2),
+		[]string{"03-08 07:30Z 03:30 EDT", "03-09 06:00Z 02:00 EDT"})
 	sameRuns(t, "every 30 minutes over the spring-forward", list("*/30 * * * *", spring.Add(90*time.Minute), ny, 3),
 		[]string{"03-08 07:00Z 03:00 EDT", "03-08 07:30Z 03:30 EDT", "03-08 08:00Z 04:00 EDT"})
+	// 30-minute spring-forward: 2026-10-04 02:00 +10:30 -> 02:30 +11:00.
+	// 02:20 shifts to 02:50 +11:00, which is after the real 02:35 +11:00 run.
+	lordHowe := mustZone(t, "Australia/Lord_Howe")
+	sameRuns(t, "30m spring-forward preserves chronological order",
+		list("20,35 2 * * *", time.Date(2026, 10, 4, 0, 0, 0, 0, lordHowe), lordHowe, 3),
+		[]string{"10-03 15:35Z 02:35 +11", "10-03 15:50Z 02:50 +11", "10-04 15:20Z 02:20 +11"})
+	// 2-hour spring-forward: 2026-03-29 01:00 +00 -> 03:00 +02.
+	// 02:00 shifts to 04:00 +02, which is after the real 03:00 +02 run.
+	troll := mustZone(t, "Antarctica/Troll")
+	sameRuns(t, "2h spring-forward preserves chronological order",
+		list("0 2,3 * * *", time.Date(2026, 3, 29, 0, 0, 0, 0, troll), troll, 3),
+		[]string{"03-29 01:00Z 03:00 +02", "03-29 02:00Z 04:00 +02", "03-30 00:00Z 02:00 +02"})
 	// East of UTC Go picks the second pass of an ambiguous time; the run still takes the first.
 	berlin := mustZone(t, "Europe/Berlin") // 2026-10-25: 03:00 CEST goes back to 02:00 CET
 	sameRuns(t, "02:30 in Berlin on the fall-back day", list("30 2 * * *", time.Date(2026, 10, 25, 0, 0, 0, 0, berlin), berlin, 2),
 		[]string{"10-25 00:30Z 02:30 CEST", "10-26 01:30Z 02:30 CET"})
+}
+
+func TestCronZeroRuleAndWallInstantSeconds(t *testing.T) {
+	ny := mustZone(t, "America/New_York")
+	var zero Rule
+	if got := zero.Next(time.Date(2026, 3, 8, 0, 0, 0, 0, ny), ny); !got.IsZero() {
+		t.Fatalf("zero Rule.Next = %v, want zero", got)
+	}
+	if got := zero.NextRuns(time.Date(2026, 3, 8, 0, 0, 0, 0, ny), ny, 2); len(got) != 0 {
+		t.Fatalf("zero Rule.NextRuns = %v, want empty", got)
+	}
+	// WallInstant truncates seconds consistently even for skipped wall-clock times.
+	skipped := time.Date(2026, 3, 8, 2, 30, 45, 0, time.UTC)
+	want := time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)
+	if got := WallInstant(skipped, ny); !got.Equal(want) {
+		t.Fatalf("WallInstant(%v) = %v, want %v", skipped, got, want)
+	}
 }
 
 func TestCronGap(t *testing.T) {

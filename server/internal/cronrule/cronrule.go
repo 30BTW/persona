@@ -142,7 +142,7 @@ func sundaySeven(f string) string {
 	items := strings.Split(f, ",")
 	for i, it := range items {
 		switch {
-		case it == "7":
+		case it == "7" || it == "7-7":
 			items[i] = "0"
 		case strings.HasSuffix(it, "-7") && !strings.Contains(it, "/"):
 			items[i] = strings.TrimSuffix(it, "-7") + "-6,0"
@@ -154,6 +154,9 @@ func sundaySeven(f string) string {
 // Gap is the fewest minutes between two runs: within an hour, and from the last minute of one hour to the first of the
 // next when two hours in a row run (23 and 0 count as in a row).
 func (c Rule) Gap() int {
+	if c.spec == nil {
+		return 0
+	}
 	var mins []int
 	for m := range 60 {
 		if c.spec.Minute&(1<<m) != 0 {
@@ -173,17 +176,38 @@ func (c Rule) Gap() int {
 
 // Next is the first run strictly after `after` in loc; zero when there is none in the next five years.
 func (c Rule) Next(after time.Time, loc *time.Location) time.Time {
+	if c.spec == nil {
+		return time.Time{}
+	}
 	w := WallClock(after, loc)
-	// A match can come out at or before `after`: the second pass of a fall-back hour maps it back to the first.
-	for range 1000 {
-		if w = c.spec.Next(w); w.IsZero() {
-			return time.Time{}
-		}
-		if at := WallInstant(w, loc); at.After(after) {
-			return at
+	// When loc sprang forward within the last gap, skipped wall-clock times before w can shift past `after`.
+	_, afterOff := after.In(loc).Zone()
+	if _, prevOff := after.Add(-12 * time.Hour).In(loc).Zone(); afterOff > prevOff {
+		gap := time.Duration(afterOff-prevOff) * time.Second
+		if _, beforeGap := after.Add(-gap).In(loc).Zone(); beforeGap < afterOff {
+			w = w.Add(-gap)
 		}
 	}
-	return time.Time{}
+	// A match can come out at or before `after` (fall-back second pass or spring-forward lookback), and a skipped
+	// wall time can shift later than a subsequent real wall time (e.g. 30m or 2h DST). Once a match is found, keep
+	// scanning until wall time reaches WallClock(best, loc) so the earliest actual instant wins.
+	var best, stop time.Time
+	for range 1000 {
+		if w = c.spec.Next(w); w.IsZero() {
+			break
+		}
+		if !best.IsZero() && !w.Before(stop) {
+			break
+		}
+		if at := WallInstant(w, loc); at.After(after) && (best.IsZero() || at.Before(best)) {
+			best = at
+			stop = WallClock(best, loc)
+			if !w.Before(stop) {
+				break
+			}
+		}
+	}
+	return best
 }
 
 // NextRuns are the n runs after `after`.
@@ -210,7 +234,8 @@ func WallInstant(w time.Time, loc *time.Location) time.Time {
 	t := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, loc)
 	_, before := t.Add(-12 * time.Hour).Zone()
 	if !shows(t, w, loc) {
-		return time.Unix(w.Unix()-int64(before), 0).In(loc)
+		m := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, time.UTC)
+		return time.Unix(m.Unix()-int64(before), 0).In(loc)
 	}
 	if _, off := t.Zone(); before > off { // the clock went back in the last 12 hours: is there an earlier pass?
 		if e := t.Add(-time.Duration(before-off) * time.Second); shows(e, w, loc) {
