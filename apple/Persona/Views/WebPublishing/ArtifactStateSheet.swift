@@ -4,8 +4,9 @@ import UIKit
 #endif
 
 /// A published page's data (#26631, docs/server/web-publishing.md "Owner API"): what the page keeps for its owner
-/// ("My Data") and what anyone with its link can read ("Public Data"), with usage, a key-prefix search, each key's value,
-/// who last changed it, deleting, clearing, export and the read-only lock. Opens for online, expired and offline pages.
+/// ("My Data"), what anyone with its link can read ("Public Data") and, while the page takes or holds them, what its
+/// visitors added ("Visitors", #28536), with usage, a key-prefix search, each key's value, who last changed it,
+/// deleting, clearing, export and the read-only lock. Opens for online, expired and offline pages.
 struct ArtifactStateSheet: View {
     @Environment(AppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
@@ -132,7 +133,7 @@ struct ArtifactStateSheet: View {
 
             Section {
                 Picker(String(localized: "Data [Web Publishing]"), selection: $model.scope) {
-                    ForEach(WebPublishing.StateScope.allCases) { scope in
+                    ForEach(model.scopes) { scope in
                         Text(WebPublishingText.stateScopeLabel(scope)).tag(scope)
                     }
                 }
@@ -141,7 +142,7 @@ struct ArtifactStateSheet: View {
                 .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.flush, bottom: Theme.Space.xs, trailing: Theme.Space.flush))
                 .accessibilityIdentifier("page-data.scope")
             } footer: {
-                Text(WebPublishingText.stateScopeHint(model.scope))
+                Text(WebPublishingText.stateScopeHint(model.scope, takesGuestEntries: model.takesGuestEntries))
             }
 
             itemsSection
@@ -157,7 +158,7 @@ struct ArtifactStateSheet: View {
                 .disabled(model.isUpdatingLock)
                 .accessibilityIdentifier("page-data.lock")
             } footer: {
-                Text("While it's on, the page and the assistant can't change this page's data. You can still delete it here. [Web Publishing]")
+                Text("While it's on, the page, its visitors and the assistant can't change this page's data. You can still delete it here. [Web Publishing]")
             }
         }
     }
@@ -169,6 +170,7 @@ struct ArtifactStateSheet: View {
                     title: String(localized: "This Page [Web Publishing]"),
                     detail: String(localized: "\(WebPublishingText.formattedQuotaBytes(usage.bytes)) of \(WebPublishingText.formattedQuotaBytes(limits.maxPageBytes)) · \(usage.keys) of \(limits.maxPageKeys) items [Web Publishing]"),
                     fraction: max(model.pageFraction, limits.maxPageKeys > 0 ? Double(usage.keys) / Double(limits.maxPageKeys) : 0),
+                    breakdown: model.showsGuestEntries ? WebPublishingText.stateUsageBreakdown(usage) : nil,
                     id: "page-data.usage.page"
                 )
                 usageRow(
@@ -183,7 +185,7 @@ struct ArtifactStateSheet: View {
         }
     }
 
-    private func usageRow(title: String, detail: String, fraction: Double, id: String) -> some View {
+    private func usageRow(title: String, detail: String, fraction: Double, breakdown: String? = nil, id: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                 Text(title)
@@ -196,6 +198,12 @@ struct ArtifactStateSheet: View {
                     .multilineTextAlignment(.trailing)
             }
             MeterBar(fraction: max(fraction, 0), color: fraction >= 0.8 ? Theme.caution : Theme.accent)
+            if let breakdown {
+                Text(breakdown)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, Theme.Space.xxs)
         .accessibilityElement(children: .combine)
@@ -208,10 +216,10 @@ struct ArtifactStateSheet: View {
                 EmptyStateView(
                     symbol: model.prefix.isEmpty ? Theme.Icon.pageData : Theme.Icon.search,
                     title: model.prefix.isEmpty
-                        ? String(localized: "Nothing Saved Yet [Web Publishing]")
+                        ? emptyTitle
                         : String(localized: "No Matching Items [Web Publishing]"),
                     message: model.prefix.isEmpty
-                        ? String(localized: "What the page saves in this place shows up here. [Web Publishing]")
+                        ? emptyMessage
                         : (model.prefixIsValid
                             ? String(localized: "No item name starts with this. Try a shorter start. [Web Publishing]")
                             : String(localized: "Item names use only letters, digits and . _ : / - [Web Publishing]"))
@@ -285,10 +293,19 @@ struct ArtifactStateSheet: View {
     }
 
     private var clearTitle: String {
-        switch model.scope {
-        case .mine: return String(localized: "Clear My Data… [Web Publishing]")
-        case .publicRead: return String(localized: "Clear Public Data… [Web Publishing]")
-        }
+        WebPublishingText.stateClearTitle(model.scope)
+    }
+
+    private var emptyTitle: String {
+        model.scope == .guestAppend
+            ? String(localized: "No Entries Yet [Web Publishing]")
+            : String(localized: "Nothing Saved Yet [Web Publishing]")
+    }
+
+    private var emptyMessage: String {
+        model.scope == .guestAppend
+            ? String(localized: "Comments, sign-ups and votes that visitors add on the page show up here. [Web Publishing]")
+            : String(localized: "What the page saves in this place shows up here. [Web Publishing]")
     }
 
     private var clearMessage: String {
@@ -296,7 +313,8 @@ struct ArtifactStateSheet: View {
     }
 }
 
-/// One key: its name, size, who last changed it and when.
+/// One key: its name, size, who last changed it and when; a visitors' entry also shows its value as plain text and
+/// who added it.
 private struct ArtifactStateRow: View {
     let item: WebPublishing.StateItem
     let deleting: Bool
@@ -309,6 +327,13 @@ private struct ArtifactStateRow: View {
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(2)
                     .truncationMode(.middle)
+                if let text = item.entryText {
+                    // Verbatim: what a visitor typed is never read as Markdown, a link or anything but text.
+                    Text(verbatim: text)
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(3)
+                }
                 Text(detail)
                     .font(Theme.Font.caption)
                     .foregroundStyle(.secondary)
@@ -322,7 +347,7 @@ private struct ArtifactStateRow: View {
 
     private var detail: String {
         var parts = [WebPublishingText.formattedBytes(item.bytes)]
-        if let writer = WebPublishingText.stateWriterLabel(item.updatedBy) { parts.append(writer) }
+        if let writer = WebPublishingText.stateItemAuthorLabel(item) { parts.append(writer) }
         parts.append(item.updatedAt.formatted(.relative(presentation: .named)))
         return parts.joined(separator: " · ")
     }
@@ -347,9 +372,9 @@ private struct ArtifactStateValueView: View {
                     .foregroundStyle(Theme.primaryText)
                     .textSelection(.enabled)
                 LabeledContent(String(localized: "Size [Web Publishing]"), value: WebPublishingText.formattedBytes(shown.bytes))
-                LabeledContent(String(localized: "Updated [Web Publishing]"),
+                LabeledContent(isGuestEntry ? String(localized: "Added [Web Publishing]") : String(localized: "Updated [Web Publishing]"),
                                value: shown.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                if let writer = WebPublishingText.stateWriterLabel(shown.updatedBy) {
+                if let writer = WebPublishingText.stateItemAuthorLabel(shown) {
                     Text(writer)
                         .font(Theme.Font.secondary)
                         .foregroundStyle(.secondary)
@@ -426,6 +451,10 @@ private struct ArtifactStateValueView: View {
     }
 
     private var shown: WebPublishing.StateItem { currentItem }
+
+    private var isGuestEntry: Bool {
+        item.scope == WebPublishing.StateScope.guestAppend.rawValue
+    }
 }
 
 /// A file to hand to the share sheet (an export).

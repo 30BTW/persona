@@ -351,13 +351,19 @@ enum WebPublishingText {
         switch scope {
         case .mine: return String(localized: "My Data [Web Publishing]")
         case .publicRead: return String(localized: "Public Data [Web Publishing]")
+        case .guestAppend: return String(localized: "Visitors [Web Publishing]")
         }
     }
 
-    static func stateScopeHint(_ scope: WebPublishing.StateScope) -> String {
+    /// What the scope shown holds; for visitors' entries, also whether the page still takes new ones.
+    static func stateScopeHint(_ scope: WebPublishing.StateScope, takesGuestEntries: Bool = true) -> String {
         switch scope {
         case .mine: return String(localized: "Only you can see and change this data. [Web Publishing]")
         case .publicRead: return String(localized: "Anyone with the link can see this data. Only you can change it. [Web Publishing]")
+        case .guestAppend:
+            return takesGuestEntries
+                ? String(localized: "Anyone with the link can add entries here and read them. Only you can delete them. [Web Publishing]")
+                : String(localized: "This page no longer takes visitors' entries. The ones already added stay here to read or delete. [Web Publishing]")
         }
     }
 
@@ -366,8 +372,32 @@ enum WebPublishingText {
         case .ownerPage: return String(localized: "Changed by the page [Web Publishing]")
         case .ownerApp: return String(localized: "Changed by you in Persona [Web Publishing]")
         case .assistant: return String(localized: "Changed by the assistant [Web Publishing]")
+        case .guest: return stateEntryAuthorLabel(visitor: true)
         case .unknown, nil: return nil
         }
+    }
+
+    /// Who added a visitors' entry: a visitor, or the owner on their own page.
+    static func stateEntryAuthorLabel(visitor: Bool) -> String {
+        visitor
+            ? String(localized: "Added by a visitor [Web Publishing]")
+            : String(localized: "Added by you [Web Publishing]")
+    }
+
+    /// Who last changed an item; for a visitors' entry, who added it.
+    static func stateItemAuthorLabel(_ item: WebPublishing.StateItem) -> String? {
+        if item.scope == WebPublishing.StateScope.guestAppend.rawValue {
+            return stateEntryAuthorLabel(visitor: item.isVisitorEntry)
+        }
+        return stateWriterLabel(item.updatedBy)
+    }
+
+    /// The page's data by scope, under This Page while visitors' entries are offered.
+    static func stateUsageBreakdown(_ usage: WebPublishing.StateUsage) -> String {
+        let mine = formattedQuotaBytes(usage.mineBytes)
+        let shared = formattedQuotaBytes(usage.publicReadBytes)
+        let visitors = formattedQuotaBytes(usage.guestAppendBytes)
+        return String(localized: "Mine \(mine) · Public \(shared) · Visitors \(visitors) [Web Publishing]")
     }
 
     static func stateClearedToast(_ deleted: Int) -> String {
@@ -375,6 +405,14 @@ enum WebPublishingText {
             return String(localized: "Deleted 1 item [Web Publishing]")
         }
         return String(localized: "Deleted \(deleted) items [Web Publishing]")
+    }
+
+    static func stateClearTitle(_ scope: WebPublishing.StateScope) -> String {
+        switch scope {
+        case .mine: return String(localized: "Clear My Data… [Web Publishing]")
+        case .publicRead: return String(localized: "Clear Public Data… [Web Publishing]")
+        case .guestAppend: return String(localized: "Clear Entries… [Web Publishing]")
+        }
     }
 
     static func stateClearMessage(scope: WebPublishing.StateScope, keys: Int) -> String {
@@ -387,6 +425,10 @@ enum WebPublishingText {
             return String(localized: "Deletes the 1 public item; visitors stop seeing it at once. This can't be undone. [Web Publishing]")
         case (.publicRead, false):
             return String(localized: "Deletes all \(keys) public items; visitors stop seeing them at once. This can't be undone. [Web Publishing]")
+        case (.guestAppend, true):
+            return String(localized: "Deletes the 1 entry added on the page; nobody sees it there any more. This can't be undone. [Web Publishing]")
+        case (.guestAppend, false):
+            return String(localized: "Deletes all \(keys) entries added on the page; nobody sees them there any more. This can't be undone. [Web Publishing]")
         }
     }
 

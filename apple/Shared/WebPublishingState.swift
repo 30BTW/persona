@@ -85,9 +85,13 @@ nonisolated extension WebPublishing {
         }
     }
 
+    /// Where a page keeps a value: for the owner only (`mine`), for anyone with the link to read (`public-read`), or
+    /// entries anyone with the link adds while the page takes them (`guest-append`, docs/server/web-publishing.md
+    /// "Guest entries").
     enum StateScope: String, CaseIterable, Identifiable, Sendable {
         case mine
         case publicRead = "public-read"
+        case guestAppend = "guest-append"
 
         var id: String { rawValue }
     }
@@ -97,24 +101,38 @@ nonisolated extension WebPublishing {
         case all
         case mine
         case publicRead = "public-read"
+        case guestAppend = "guest-append"
 
         init(_ scope: StateScope) {
             switch scope {
             case .mine: self = .mine
             case .publicRead: self = .publicRead
+            case .guestAppend: self = .guestAppend
             }
         }
     }
 
-    /// Who last changed a key: the page itself, the owner in an app, or the assistant.
+    /// Who last changed a key: the page itself, the owner in an app, the assistant, or a visitor (a guest entry).
     enum StateWriter: String, Decodable, Hashable, Sendable {
         case ownerPage = "owner_page"
         case ownerApp = "owner_app"
         case assistant
+        case guest
         case unknown
 
         init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Who added a guest entry, as the hub sets it (`by`): a visitor, or the owner on their own page. A page cannot
+    /// forge it.
+    enum GuestEntryAuthor: String, Decodable, Hashable, Sendable {
+        case guest
+        case owner
+
+        init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .owner
         }
     }
 
@@ -126,9 +144,20 @@ nonisolated extension WebPublishing {
         let bytes: Int64
         let updatedAt: Date
         let updatedBy: StateWriter?
+        /// A guest entry's author; nil outside `guest-append` and from a hub that does not send it.
+        let by: GuestEntryAuthor?
+        /// The value as plain text for a list row (`WebPublishing.stateEntryText`), filled when the list was asked
+        /// with its values (`include_values`); nil otherwise. Only ever drawn as text.
+        var entryText: String? = nil
+
+        /// Whether a visitor added this guest entry (rather than the owner's own page).
+        var isVisitorEntry: Bool {
+            if let by { return by == .guest }
+            return updatedBy == .guest
+        }
 
         enum CodingKeys: String, CodingKey {
-            case key, scope, rev, bytes
+            case key, scope, rev, bytes, by
             case updatedAt = "updated_at"
             case updatedBy = "updated_by"
         }
@@ -139,12 +168,48 @@ nonisolated extension WebPublishing {
         let mineKeys: Int
         let publicReadBytes: Int64
         let publicReadKeys: Int
+        /// Visitors' entries; 0 from a hub without `guest-append`.
+        let guestAppendBytes: Int64
+        let guestAppendKeys: Int
 
-        var bytes: Int64 { mineBytes + publicReadBytes }
-        var keys: Int { mineKeys + publicReadKeys }
+        init(mineBytes: Int64, mineKeys: Int, publicReadBytes: Int64, publicReadKeys: Int,
+             guestAppendBytes: Int64 = 0, guestAppendKeys: Int = 0) {
+            self.mineBytes = mineBytes
+            self.mineKeys = mineKeys
+            self.publicReadBytes = publicReadBytes
+            self.publicReadKeys = publicReadKeys
+            self.guestAppendBytes = guestAppendBytes
+            self.guestAppendKeys = guestAppendKeys
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            mineBytes = try c.decode(Int64.self, forKey: .mineBytes)
+            mineKeys = try c.decode(Int.self, forKey: .mineKeys)
+            publicReadBytes = try c.decode(Int64.self, forKey: .publicReadBytes)
+            publicReadKeys = try c.decode(Int.self, forKey: .publicReadKeys)
+            guestAppendBytes = try c.decodeIfPresent(Int64.self, forKey: .guestAppendBytes) ?? 0
+            guestAppendKeys = try c.decodeIfPresent(Int.self, forKey: .guestAppendKeys) ?? 0
+        }
+
+        /// The page's data in every scope, as the hub counts the page's `state_bytes` / `state_key_count`.
+        var bytes: Int64 { mineBytes + publicReadBytes + guestAppendBytes }
+        var keys: Int { mineKeys + publicReadKeys + guestAppendKeys }
 
         func keys(in scope: StateScope) -> Int {
-            scope == .mine ? mineKeys : publicReadKeys
+            switch scope {
+            case .mine: return mineKeys
+            case .publicRead: return publicReadKeys
+            case .guestAppend: return guestAppendKeys
+            }
+        }
+
+        func bytes(in scope: StateScope) -> Int64 {
+            switch scope {
+            case .mine: return mineBytes
+            case .publicRead: return publicReadBytes
+            case .guestAppend: return guestAppendBytes
+            }
         }
 
         enum CodingKeys: String, CodingKey {
@@ -152,6 +217,8 @@ nonisolated extension WebPublishing {
             case mineKeys = "mine_keys"
             case publicReadBytes = "public_read_bytes"
             case publicReadKeys = "public_read_keys"
+            case guestAppendBytes = "guest_append_bytes"
+            case guestAppendKeys = "guest_append_keys"
         }
     }
 
@@ -172,7 +239,7 @@ nonisolated extension WebPublishing {
     /// One page of a page's data in one scope, with the page's usage, the owner's total across pages, the limits and the
     /// read-only lock (`GET /api/v1/artifacts/{id}/state`).
     struct StatePage: Decodable, Equatable, Sendable {
-        let items: [StateItem]
+        var items: [StateItem]
         let nextCursor: String?
         let usage: StateUsage
         let ownerBytes: Int64
@@ -184,6 +251,26 @@ nonisolated extension WebPublishing {
             case nextCursor = "next_cursor"
             case ownerBytes = "owner_bytes"
         }
+    }
+
+    /// The most of a guest entry's text a list row holds; its page shows the whole value.
+    static let stateEntryTextLimit = 500
+
+    /// A value as plain text for a list row: a string as written, a flat object (the usual comment, such as
+    /// `{"name","text"}`) as `name: … · text: …` in the page's own order, anything else as compact JSON. Callers draw
+    /// it only as verbatim text, never as Markdown, HTML or a link.
+    static func stateEntryText(rawJSON raw: String) -> String {
+        let text: String
+        if let scalar = RawJSON.scalarText(raw) {
+            text = scalar
+        } else if let members = RawJSON.members(of: raw), !members.isEmpty,
+                  case let parts = members.compactMap({ m in RawJSON.scalarText(m.value).map { "\(m.key): \($0)" } }),
+                  parts.count == members.count {
+            text = parts.joined(separator: " · ")
+        } else {
+            text = RawJSON.compact(raw)
+        }
+        return text.count > stateEntryTextLimit ? String(text.prefix(stateEntryTextLimit)) + "…" : text
     }
 
     /// One key with its value as the page wrote it (object key order kept), formatted for reading.
@@ -215,6 +302,77 @@ nonisolated enum RawJSON {
             range = next
         }
         return String(decoding: bytes[range], as: UTF8.self)
+    }
+
+    /// For each element of the array at `path` (object members, outermost first) in `data`, the text of its member
+    /// `key`, nil where it has none; nil when the array is absent or malformed.
+    static func texts(of key: String, inEachElementAt path: [String], in data: Data) -> [String?]? {
+        let bytes = [UInt8](data)
+        var range = 0..<bytes.count
+        for name in path {
+            guard let next = member(name, in: bytes, within: range) else { return nil }
+            range = next
+        }
+        guard let elements = elements(in: bytes, within: range) else { return nil }
+        return elements.map { element in
+            member(key, in: bytes, within: element).map { String(decoding: bytes[$0], as: UTF8.self) }
+        }
+    }
+
+    /// An object's members in their own order, each value as raw text; nil when `raw` is not an object.
+    static func members(of raw: String) -> [(key: String, value: String)]? {
+        let b = Array(raw.utf8)
+        var i = skipSpace(b, 0, b.count)
+        guard i < b.count, b[i] == UInt8(ascii: "{") else { return nil }
+        var out: [(key: String, value: String)] = []
+        i = skipSpace(b, i + 1, b.count)
+        if i < b.count, b[i] == UInt8(ascii: "}") { return out }
+        while true {
+            i = skipSpace(b, i, b.count)
+            guard i < b.count, b[i] == UInt8(ascii: "\""), let keyEnd = skipString(b, i, b.count),
+                  let name = try? JSONDecoder().decode(String.self, from: Data(b[i..<keyEnd]))
+            else { return nil }
+            i = skipSpace(b, keyEnd, b.count)
+            guard i < b.count, b[i] == UInt8(ascii: ":") else { return nil }
+            let start = skipSpace(b, i + 1, b.count)
+            guard let end = skipValue(b, start, b.count) else { return nil }
+            out.append((name, String(decoding: b[start..<end], as: UTF8.self)))
+            i = skipSpace(b, end, b.count)
+            guard i < b.count else { return nil }
+            if b[i] == UInt8(ascii: "}") { return out }
+            guard b[i] == UInt8(ascii: ",") else { return nil }
+            i += 1
+        }
+    }
+
+    /// A scalar as text: a string's characters (unescaped), a number, `true`, `false` or `null` as written; nil for an
+    /// object, an array or nothing.
+    static func scalarText(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.first {
+        case nil, "{", "[": return nil
+        case "\"": return try? JSONDecoder().decode(String.self, from: Data(trimmed.utf8))
+        default: return trimmed
+        }
+    }
+
+    /// `raw` without the whitespace between its tokens; strings are left exactly as written.
+    static func compact(_ raw: String) -> String {
+        var out = ""
+        var inString = false
+        var escaped = false
+        for c in raw {
+            if inString {
+                out.append(c)
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+            } else if c == "\"" {
+                inString = true
+                out.append(c)
+            } else if !c.isWhitespace {
+                out.append(c)
+            }
+        }
+        return out
     }
 
     /// `raw` indented two spaces per level, members in their own order; strings are left exactly as written.
@@ -287,6 +445,25 @@ nonisolated enum RawJSON {
             i = skipSpace(b, end, range.upperBound)
             guard i < range.upperBound else { return nil }
             if b[i] == UInt8(ascii: ",") { i += 1 } else { return nil }
+        }
+    }
+
+    /// The ranges of the elements of the array that `range` holds; nil when it is not an array.
+    private static func elements(in b: [UInt8], within range: Range<Int>) -> [Range<Int>]? {
+        var i = skipSpace(b, range.lowerBound, range.upperBound)
+        guard i < range.upperBound, b[i] == UInt8(ascii: "[") else { return nil }
+        var out: [Range<Int>] = []
+        i = skipSpace(b, i + 1, range.upperBound)
+        if i < range.upperBound, b[i] == UInt8(ascii: "]") { return out }
+        while true {
+            let start = skipSpace(b, i, range.upperBound)
+            guard let end = skipValue(b, start, range.upperBound) else { return nil }
+            out.append(start..<end)
+            i = skipSpace(b, end, range.upperBound)
+            guard i < range.upperBound else { return nil }
+            if b[i] == UInt8(ascii: "]") { return out }
+            guard b[i] == UInt8(ascii: ",") else { return nil }
+            i += 1
         }
     }
 

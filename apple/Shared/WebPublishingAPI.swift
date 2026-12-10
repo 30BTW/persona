@@ -134,13 +134,31 @@ nonisolated extension APIClient {
         try await post(Self.artifactsPath + "/owner-sessions/revoke-all", as: RevokedResponse.self).revoked
     }
 
-    /// One page of a page's data in one scope, without values, with the page's usage, limits and lock.
+    /// One page of a page's data in one scope, with the page's usage, limits and lock. Without values, or with
+    /// `includeValues` (the hub then sends at most 50 items and 512 KiB of values) each item's value as text for its
+    /// row (`StateItem.entryText`).
     func listArtifactState(_ id: WebPublishing.ArtifactID, scope: WebPublishing.StateScope, prefix: String = "",
-                           limit: Int = 50, cursor: String? = nil) async throws -> WebPublishing.StatePage {
+                           limit: Int = 50, cursor: String? = nil,
+                           includeValues: Bool = false) async throws -> WebPublishing.StatePage {
         var query = ["scope": scope.rawValue, "limit": String(limit)]
         query["prefix"] = prefix.isEmpty ? nil : prefix
         query["cursor"] = cursor
-        return try await getDecodedOffMain(Self.artifactPath(id) + "/state", query: query)
+        guard includeValues else { return try await getDecodedOffMain(Self.artifactPath(id) + "/state", query: query) }
+        query["include_values"] = "1"
+        let data = try await request("GET", Self.artifactPath(id) + "/state", query: query)
+        return try await Task.detached(priority: .userInitiated) { try Self.statePageWithEntryTexts(data) }.value
+    }
+
+    /// A list answer with values: each item with its value as row text, read from the raw JSON so an object keeps the
+    /// order the page wrote it in.
+    private static func statePageWithEntryTexts(_ data: Data) throws -> WebPublishing.StatePage {
+        var page = try JSON.decoder.decode(WebPublishing.StatePage.self, from: data)
+        if let values = RawJSON.texts(of: "value", inEachElementAt: ["items"], in: data), values.count == page.items.count {
+            for i in page.items.indices {
+                page.items[i].entryText = values[i].map(WebPublishing.stateEntryText(rawJSON:))
+            }
+        }
+        return page
     }
 
     /// One key with its value exactly as stored, formatted for reading.

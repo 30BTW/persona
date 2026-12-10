@@ -261,6 +261,8 @@ Live interactive owner device only (as every owner artifact endpoint), answered 
 
 Artifact DTOs (`GET /api/v1/artifacts`, `GET /api/v1/artifacts/{id}` and every owner mutation) carry `state_bytes` and `state_key_count` (every scope), `owner_state_locked` and `guest_append_enabled`. Hub Admin's listing carries per-page `state_bytes` and `state_key_count` and the hub's totals, never keys or values.
 
+The iPhone app's page data sheet (`apple/Persona/Views/WebPublishing/ArtifactStateSheet.swift`, #28536) offers `guest-append` as a third scope, Visitors, while the page takes entries (`guest_append_enabled`), holds any, or the scope is shown. It lists them with `include_values` and shows each entry's value as plain text (`WebPublishing.stateEntryText`: a string as written, a flat object as `name: … · text: …` in the page's order, anything else as compact JSON; drawn verbatim, never as Markdown or a link), who added it (`by`) and when; the entry's page shows the whole value as JSON. Swipe or the entry's page deletes one, the menu clears the scope. This Page counts every scope, with a line breaking it down by scope while Visitors is offered, and the read-only lock's hint names visitors.
+
 ### New versions and update drafts
 
 A new version of a live page is a draft with `target_artifact_id`: an upload (`POST /api/v1/artifact-drafts` with the HTML or

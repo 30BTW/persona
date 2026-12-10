@@ -985,6 +985,104 @@ struct WebPublishingUITests {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
+    @Test func pageDataPanelOffersVisitorsEntriesOnlyWhereThePageTakesOrHoldsThem() async throws {
+        func model(guestAppend: Bool?, guestKeys: Int) async throws -> ArtifactStateModel {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/artifacts/art_1/state", json: guestKeys > 0
+                   ? StateFixture.guestPage(entries: [], guestKeys: guestKeys)
+                   : StateFixture.page(keys: ["todos"]))
+            let artifact = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(
+                StateFixture.artifact(keys: 5, bytes: 300, locked: false, guestAppend: guestAppend).utf8))
+            let model = ArtifactStateModel(artifact: artifact, deps: .init(api: { hub.client }))
+            await model.load()
+            return model
+        }
+        // A page that neither takes nor holds visitors' entries (or a hub without them) keeps its two scopes.
+        for plain in [try await model(guestAppend: nil, guestKeys: 0), try await model(guestAppend: false, guestKeys: 0)] {
+            #expect(!plain.showsGuestEntries && plain.scopes == [.mine, .publicRead])
+        }
+        // Taking entries, or holding some after it stopped: three scopes.
+        let open = try await model(guestAppend: true, guestKeys: 0)
+        #expect(open.takesGuestEntries && open.showsGuestEntries && open.scopes == [.mine, .publicRead, .guestAppend])
+        let closed = try await model(guestAppend: false, guestKeys: 2)
+        #expect(!closed.takesGuestEntries && closed.showsGuestEntries && closed.scopes == WebPublishing.StateScope.allCases)
+        #expect(WebPublishingText.stateScopeHint(.guestAppend, takesGuestEntries: false)
+                != WebPublishingText.stateScopeHint(.guestAppend, takesGuestEntries: true))
+    }
+
+    @Test func pageDataPanelListsDeletesAndClearsVisitorsEntries() async throws {
+        let hub = FakeHub()
+        var guestEntries = StateFixture.guestItems
+        hub.on("GET", "/api/v1/artifacts/art_1/state") { req in
+            switch (req.query["scope"], req.query["cursor"]) {
+            case ("guest-append"?, nil):
+                Data(StateFixture.guestPage(entries: guestEntries, next: guestEntries.count == 3 ? "dm90ZXM" : nil,
+                                            guestKeys: guestEntries.count).utf8)
+            case ("guest-append"?, "dm90ZXM"?):
+                Data(StateFixture.guestPage(entries: [], guestKeys: guestEntries.count).utf8)
+            default:
+                Data(StateFixture.guestPage(entries: [], guestKeys: guestEntries.count).utf8)
+            }
+        }
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state/item") { _ in
+            guestEntries.removeFirst()
+            return Data(#"{"deleted":true}"#.utf8)
+        }
+        hub.on("DELETE", "/api/v1/artifacts/art_1/state") { _ in
+            let n = guestEntries.count
+            guestEntries = []
+            return Data(#"{"deleted":\#(n)}"#.utf8)
+        }
+        let artifact = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(
+            StateFixture.artifact(keys: 8, bytes: 478, locked: false, guestAppend: true).utf8))
+        let model = ArtifactStateModel(artifact: artifact, deps: .init(api: { hub.client }))
+        await model.load()
+        // This Page counts every scope, visitors' entries included.
+        #expect(model.usage?.bytes == 478 && model.usage?.keys == 8)
+        #expect(abs(model.pageFraction - 478.0 / 10_485_760) < 1e-12)
+        let breakdown = WebPublishingText.stateUsageBreakdown(try #require(model.usage))
+        #expect(breakdown.contains(WebPublishingText.formattedQuotaBytes(178)) && breakdown.contains(WebPublishingText.formattedQuotaBytes(200)))
+        // The other scopes are listed without values, as before.
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query["include_values"] == nil)
+
+        model.scope = .guestAppend
+        await model.load()
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query
+                == ["scope": "guest-append", "limit": "50", "include_values": "1"])
+        #expect(model.scopeKeyCount == 3)
+        #expect(model.items.map(\.entryText) == [
+            "text: Count me in <b>twice</b> [link](https://evil.example) · name: Ana",
+            "Thanks for coming!",
+            #"{"choice":"Saturday","extra":{"note":"x"}}"#,
+        ])
+        #expect(model.items.map(WebPublishingText.stateItemAuthorLabel) == [
+            String(localized: "Added by a visitor [Web Publishing]"),
+            String(localized: "Added by you [Web Publishing]"),
+            String(localized: "Added by a visitor [Web Publishing]"),
+        ])
+        await model.loadMore()
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query
+                == ["scope": "guest-append", "limit": "50", "cursor": "dm90ZXM", "include_values": "1"])
+
+        // Delete one entry at the revision shown.
+        #expect(await model.delete(model.items[0]))
+        let delete = try #require(hub.sent("DELETE", "/api/v1/artifacts/art_1/state/item").last)
+        #expect(delete.query == ["scope": "guest-append", "key": "thread-1/1765357200000-0a1b2c3d4e5f"])
+        #expect(delete.headers["If-Match"] == "\"1\"")
+        #expect(model.items.count == 2 && model.scopeKeyCount == 2)
+
+        // Clear them all with the confirmation's words for this scope.
+        #expect(WebPublishingText.stateClearTitle(.guestAppend) == String(localized: "Clear Entries… [Web Publishing]"))
+        #expect(WebPublishingText.stateClearMessage(scope: .guestAppend, keys: 2).contains("2"))
+        #expect(WebPublishingText.stateClearMessage(scope: .guestAppend, keys: 1)
+                != WebPublishingText.stateClearMessage(scope: .guestAppend, keys: 2))
+        #expect(await model.clear() == 2)
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "guest-append"])
+        #expect(model.items.isEmpty && model.scopeKeyCount == 0)
+        // The scope stays offered while it is the one shown.
+        #expect(model.showsGuestEntries)
+    }
+
     @Test func permanentDeleteWarnsAboutSavedDataAndExportsItFirst() async throws {
         let hub = FakeHub()
         let model = storageModel(hub, artifacts: [StateFixture.artifact(keys: 3, bytes: 2048, locked: false, id: "art_2", status: "revoked")])

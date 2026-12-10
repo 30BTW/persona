@@ -312,6 +312,8 @@ nonisolated enum WebPublishing {
         let stateBytes: Int64?
         let stateKeyCount: Int?
         let ownerStateLocked: Bool?
+        /// Anyone with the link can add entries to the page's `guest-append` data; nil from a hub without it.
+        let guestAppendEnabled: Bool?
 
         var origin: Origin {
             Origin(
@@ -398,6 +400,7 @@ nonisolated enum WebPublishing {
             case stateBytes = "state_bytes"
             case stateKeyCount = "state_key_count"
             case ownerStateLocked = "owner_state_locked"
+            case guestAppendEnabled = "guest_append_enabled"
         }
     }
 

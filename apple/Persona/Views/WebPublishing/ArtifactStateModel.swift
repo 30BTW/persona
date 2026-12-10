@@ -4,6 +4,7 @@ import Observation
 /// Logic model for a published page's data panel (#26631, docs/server/web-publishing.md "Owner API"): one scope at a
 /// time with a key-prefix search and paging, a key's value, deleting a key, clearing a scope, export, the read-only lock,
 /// and the page's usage against its own limit and the owner's total. Works for online, expired and offline pages.
+/// Visitors' entries (`guest-append`, #28536) are a third scope, offered while the page takes or holds them.
 @MainActor
 @Observable
 final class ArtifactStateModel {
@@ -59,7 +60,7 @@ final class ArtifactStateModel {
         prefix.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The page's data (both scopes) against its own limit, 0…1.
+    /// The page's data (every scope) against its own limit, 0…1.
     var pageFraction: Double {
         guard let usage, let limits, limits.maxPageBytes > 0 else { return 0 }
         return min(1, Double(usage.bytes) / Double(limits.maxPageBytes))
@@ -74,6 +75,27 @@ final class ArtifactStateModel {
     /// Keys stored in the scope shown, whatever the search.
     var scopeKeyCount: Int {
         usage?.keys(in: scope) ?? 0
+    }
+
+    /// The page takes visitors' entries now (the owner turned `guest-append` on).
+    var takesGuestEntries: Bool {
+        artifact.guestAppendEnabled ?? false
+    }
+
+    /// Visitors' entries are offered while the page takes them, holds some, or they are the scope shown (so the
+    /// choice does not vanish under the owner after clearing them).
+    var showsGuestEntries: Bool {
+        takesGuestEntries || (usage?.guestAppendKeys ?? 0) > 0 || scope == .guestAppend
+    }
+
+    /// The scopes to choose from.
+    var scopes: [WebPublishing.StateScope] {
+        showsGuestEntries ? WebPublishing.StateScope.allCases : [.mine, .publicRead]
+    }
+
+    /// Visitors' entries are at most 4 KiB each, so their list carries the values the rows show.
+    private var listsValues: Bool {
+        scope == .guestAppend
     }
 
     func load() async {
@@ -92,7 +114,8 @@ final class ArtifactStateModel {
         }
         if loadState != .ready { loadState = .loading }
         do {
-            let page = try await api.listArtifactState(artifact.id, scope: scope, prefix: trimmedPrefix, limit: Self.pageSize)
+            let page = try await api.listArtifactState(artifact.id, scope: scope, prefix: trimmedPrefix, limit: Self.pageSize,
+                                                       includeValues: listsValues)
             guard mine == generation else { return }
             adopt(page)
             items = page.items
@@ -114,7 +137,7 @@ final class ArtifactStateModel {
         defer { isLoadingMore = false }
         do {
             let page = try await api.listArtifactState(artifact.id, scope: scope, prefix: trimmedPrefix,
-                                                       limit: Self.pageSize, cursor: cursor)
+                                                       limit: Self.pageSize, cursor: cursor, includeValues: listsValues)
             guard mine == generation else { return }
             adopt(page)
             let known = Set(items.map(\.key))
@@ -203,7 +226,7 @@ final class ArtifactStateModel {
         }
     }
 
-    /// Both scopes in the hub's export file, written to a temporary file for the share sheet.
+    /// Every scope in the hub's export file, written to a temporary file for the share sheet.
     func export() async -> URL? {
         guard let api = deps.api(), !isExporting else { return nil }
         isExporting = true

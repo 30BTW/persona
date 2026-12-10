@@ -2,7 +2,8 @@
 apps' screens (#26631). The claim link signs a browser in only on a top-level navigation, once; page data reads, deletes,
 clears and exports; the read-only lock needs the page's revision; sign-out of all pages ends every session. Drafts
 (#26825): a new version keeps the page's expiry unless told otherwise, a draft_id updates the draft in place, restore
-refuses a page that is not online, and the preview pages can be made to fail."""
+refuses a page that is not online, and the preview pages can be made to fail. Visitors' entries (#28536): the
+guest-append scope lists with values and `by`, counts in the page's totals, and deletes and clears."""
 import json
 import socket
 import unittest
@@ -46,7 +47,9 @@ class WebPublishingMockTests(unittest.TestCase):
         self.assertEqual(config["public_origin"], "http://localhost:%d" % self.port)
         _, _, listed = self.call("GET", "/api/v1/artifacts")
         pages = {a["artifact_id"]: a for a in listed["artifacts"]}
-        self.assertEqual(pages["art_trip"]["state_key_count"], 6)
+        self.assertEqual(pages["art_trip"]["state_key_count"], 10)
+        self.assertTrue(pages["art_trip"]["guest_append_enabled"])
+        self.assertFalse(pages["art_reading"]["guest_append_enabled"])
         self.assertGreater(pages["art_trip"]["state_bytes"], 0)
         self.assertEqual(pages["art_reading"]["state_key_count"], 0)
         self.assertTrue(pages["art_old"]["owner_state_locked"])
@@ -126,6 +129,30 @@ class WebPublishingMockTests(unittest.TestCase):
         self.assertNotIn("todos", export["scopes"]["mine"])
         _, _, cleared = self.call("DELETE", "/api/v1/artifacts/art_trip/state?scope=public-read")
         self.assertEqual(cleared, {"deleted": 2})
+
+    def test_visitors_entries_list_with_values_count_and_clear(self):
+        _, _, page = self.call("GET", "/api/v1/artifacts/art_trip/state?scope=guest-append&include_values=1")
+        self.assertEqual(len(page["items"]), 4)
+        self.assertEqual([i["by"] for i in page["items"]], ["guest", "guest", "owner", "guest"])
+        self.assertEqual(page["items"][0]["value"], {"name": "Mika", "text": "Count me in for Saturday! Bringing snacks."})
+        self.assertEqual(page["usage"]["guest_append_keys"], 4)
+        self.assertGreater(page["usage"]["guest_append_bytes"], 0)
+        _, _, bare = self.call("GET", "/api/v1/artifacts/art_trip/state?scope=guest-append")
+        self.assertNotIn("value", bare["items"][0])
+        _, _, mine = self.call("GET", "/api/v1/artifacts/art_trip/state?scope=mine")
+        self.assertNotIn("by", mine["items"][0])
+
+        key = page["items"][0]["key"]
+        _, _, gone = self.call("DELETE", "/api/v1/artifacts/art_trip/state/item?scope=guest-append&key=" + key,
+                               headers={"If-Match": '"1"'})
+        self.assertEqual(gone, {"deleted": True})
+        _, _, export = self.call("GET", "/api/v1/artifacts/art_trip/state/export?scope=all")
+        self.assertEqual(len(export["scopes"]["guest-append"]), 3)
+        _, _, cleared = self.call("DELETE", "/api/v1/artifacts/art_trip/state?scope=guest-append")
+        self.assertEqual(cleared, {"deleted": 3})
+        _, _, listed = self.call("GET", "/api/v1/artifacts")
+        trip = next(a for a in listed["artifacts"] if a["artifact_id"] == "art_trip")
+        self.assertEqual(trip["state_key_count"], 6)
 
     def test_read_only_lock_needs_the_current_revision(self):
         status, _, _ = self.call("PATCH", "/api/v1/artifacts/art_trip", {"expected_revision": 1, "owner_state_locked": True})

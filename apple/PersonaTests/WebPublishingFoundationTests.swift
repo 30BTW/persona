@@ -452,7 +452,10 @@ struct WebPublishingFoundationTests {
         // A hub from before page storage sends none of the fields: no sign-in, no data panel.
         let older = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(Fixture.artifact.utf8))
         #expect(!older.supportsPageStorage && !older.hasStoredData)
-        #expect(older.stateBytes == nil && older.ownerStateLocked == nil)
+        #expect(older.stateBytes == nil && older.ownerStateLocked == nil && older.guestAppendEnabled == nil)
+        // Whether the page takes visitors' entries (#28536).
+        let takesEntries = try JSON.decoder.decode(WebPublishing.Artifact.self, from: Data(StateFixture.artifact(keys: 3, bytes: 2048, locked: false, guestAppend: true).utf8))
+        #expect(takesEntries.guestAppendEnabled == true)
     }
 
     @Test func ownerSessionKeepsTheClaimLinkApartFromThePublicLink() throws {
@@ -522,6 +525,9 @@ struct WebPublishingFoundationTests {
         #expect(try await api.revokeAllWebPageSessions() == 3)
 
         let page = try await api.listArtifactState(id, scope: .publicRead, prefix: "prog", cursor: "abc")
+        // A hub without visitors' entries sends no guest usage: they count as none.
+        #expect(page.usage.guestAppendKeys == 0 && page.usage.guestAppendBytes == 0)
+        #expect(page.items.allSatisfy { $0.entryText == nil && $0.by == nil })
         #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "public-read", "prefix": "prog", "limit": "50", "cursor": "abc"])
         #expect(page.items.map(\.key) == ["progress:1", "todos"])
         #expect(page.items.first?.updatedBy == .assistant)
@@ -543,6 +549,8 @@ struct WebPublishingFoundationTests {
         #expect(delete.headers["If-Match"] == "\"7\"")
         #expect(try await api.clearArtifactState(id, scope: .publicRead) == 4)
         #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "public-read"])
+        #expect(try await api.clearArtifactState(id, scope: .guestAppend) == 4)
+        #expect(hub.sent("DELETE", "/api/v1/artifacts/art_1/state").last?.query == ["scope": "guest-append"])
         let export = try await api.exportArtifactState(id)
         #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state/export").last?.query == ["scope": "all"])
         #expect(String(decoding: export, as: UTF8.self).contains("persona.artifact.state.v1"))
@@ -551,6 +559,45 @@ struct WebPublishingFoundationTests {
         #expect(locked.ownerStateLocked == true)
         let patch = try JSON.decoder.decode([String: JSONValue].self, from: try #require(hub.sent("PATCH", "/api/v1/artifacts/art_1").last?.body))
         #expect(patch == ["expected_revision": .number(9), "owner_state_locked": .bool(true)])
+    }
+
+    @Test func listsVisitorsEntriesWithTheirValuesAsPlainText() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/artifacts/art_1/state", json: StateFixture.guestPage(next: "dm90ZXM"))
+        let page = try await hub.client.listArtifactState(.init("art_1"), scope: .guestAppend, cursor: "abc", includeValues: true)
+        #expect(hub.sent("GET", "/api/v1/artifacts/art_1/state").last?.query
+                == ["scope": "guest-append", "limit": "50", "cursor": "abc", "include_values": "1"])
+        #expect(page.items.map(\.by) == [.guest, .owner, .guest])
+        #expect(page.items.map(\.isVisitorEntry) == [true, false, true])
+        #expect(page.items.first?.updatedBy == .guest)
+        // The page's own order; HTML and a Markdown link stay as the characters a visitor typed.
+        #expect(page.items.map(\.entryText) == [
+            "text: Count me in <b>twice</b> [link](https://evil.example) · name: Ana",
+            "Thanks for coming!",
+            #"{"choice":"Saturday","extra":{"note":"x"}}"#,
+        ])
+        #expect(page.usage.guestAppendKeys == 3 && page.usage.guestAppendBytes == 178)
+        #expect(page.usage.keys == 8 && page.usage.bytes == 478)
+        #expect(page.usage.keys(in: .guestAppend) == 3 && page.usage.bytes(in: .guestAppend) == 178)
+        #expect(page.usage.bytes(in: .mine) == 200 && page.usage.bytes(in: .publicRead) == 100)
+        #expect(page.nextCursor == "dm90ZXM")
+        #expect(WebPublishing.StateScopes(.guestAppend) == .guestAppend)
+    }
+
+    @Test func entryTextIsOneLineOfTheValueInItsOwnOrder() {
+        func text(_ raw: String) -> String { WebPublishing.stateEntryText(rawJSON: raw) }
+        #expect(text(#""Line one\nline \"two\"""#) == "Line one\nline \"two\"")
+        #expect(text("42") == "42" && text("true") == "true" && text("null") == "null")
+        #expect(text(#" { "zeta" : "z" , "alpha" : 1, "ok": false, "none": null } "#) == "zeta: z · alpha: 1 · ok: false · none: null")
+        #expect(text(#"{"name":"Bo","tags":["a","b"]}"#) == #"{"name":"Bo","tags":["a","b"]}"#)
+        #expect(text(#"[ 1, "two words" ]"#) == #"[1,"two words"]"#)
+        #expect(text("{}") == "{}")
+        let long = text("\"" + String(repeating: "a", count: 600) + "\"")
+        #expect(long.count == WebPublishing.stateEntryTextLimit + 1 && long.hasSuffix("…"))
+        #expect(RawJSON.members(of: "[1]") == nil && RawJSON.scalarText("{}") == nil)
+        #expect(RawJSON.texts(of: "value", inEachElementAt: ["items"], in: Data(#"{"items":[{"value":1},{"key":"k"},{"value":{"a":"]"}}]}"#.utf8))
+                == ["1", nil, #"{"a":"]"}"#])
+        #expect(RawJSON.texts(of: "value", inEachElementAt: ["items"], in: Data(#"{"items":{}}"#.utf8)) == nil)
     }
 
     @Test func rawJSONReadsAValueAsWrittenAndFormatsIt() {
@@ -691,13 +738,13 @@ private nonisolated final class PublishingHTTPFixture: URLProtocol, @unchecked S
 /// Page storage fixtures (#26631): the hub's owner API shapes (docs/server/web-publishing.md "Owner API").
 nonisolated enum StateFixture {
     static func artifact(keys: Int, bytes: Int64, locked: Bool, id: String = "art_1", status: String = "active",
-                         revision: Int64 = 9) -> String {
+                         revision: Int64 = 9, guestAppend: Bool? = nil) -> String {
         """
         {"artifact_id":"\(id)","title":"Trip checklist","status":"\(status)","expired":false,"current_version":3,
         "revision":\(revision),"network_level":"standard","allow_downloads":false,"entry_path":"index.html",
         "content_sha256":"sha","total_bytes":1024,"file_count":2,"auto_update_enabled":false,"can_toggle_auto_update":true,
         "view_count":3,"url":\(status == "active" ? "\"https://pages.example.com/s/live_1/\"" : "null"),
-        "created_at":"2026-12-06T08:00:00Z","updated_at":"2026-12-07T08:00:00Z",
+        "created_at":"2026-12-06T08:00:00Z","updated_at":"2026-12-07T08:00:00Z",\(guestAppend.map { #""guest_append_enabled":\#($0),"# } ?? "")
         "state_bytes":\(bytes),"state_key_count":\(keys),"owner_state_locked":\(locked)}
         """
     }
@@ -715,4 +762,23 @@ nonisolated enum StateFixture {
     }
 
     static let itemResponse = #"{"item":{"key":"todos","scope":"mine","value":{"zeta":1,"alpha":["a, b",{}]},"rev":7,"bytes":30,"updated_at":"2026-12-09T08:00:00Z","updated_by":"owner_page"}}"#
+
+    /// Visitors' entries as the owner's list sends them with `include_values`: a visitor's comment whose text holds
+    /// HTML and a Markdown link, the owner's own entry (a string), and a vote with a nested object.
+    static let guestItems = [
+        #"{"key":"thread-1/1765357200000-0a1b2c3d4e5f","scope":"guest-append","value":{"text":"Count me in <b>twice</b> [link](https://evil.example)","name":"Ana"},"rev":1,"bytes":84,"updated_at":"2026-12-09T08:00:00Z","updated_by":"guest","by":"guest"}"#,
+        #"{"key":"thread-1/1765357300000-1a2b3c4d5e6f","scope":"guest-append","value":"Thanks for coming!","rev":1,"bytes":20,"updated_at":"2026-12-09T09:00:00Z","updated_by":"owner_page","by":"owner"}"#,
+        #"{"key":"votes/1765357400000-2b3c4d5e6f70","scope":"guest-append","value":{"choice":"Saturday","extra":{"note":"x"}},"rev":1,"bytes":74,"updated_at":"2026-12-09T10:00:00Z","updated_by":"guest","by":"guest"}"#,
+    ]
+
+    /// One page of visitors' entries (`guest-append`) with the page's usage in all three scopes.
+    static func guestPage(entries: [String] = guestItems, next: String? = nil, guestKeys: Int = 3, guestBytes: Int64 = 178) -> String {
+        """
+        {"items":[\(entries.joined(separator: ","))],"next_cursor":\(next.map { "\"\($0)\"" } ?? "null"),
+        "usage":{"mine_bytes":200,"mine_keys":4,"public_read_bytes":100,"public_read_keys":1,
+        "guest_append_bytes":\(guestBytes),"guest_append_keys":\(guestKeys)},"owner_bytes":4096,
+        "limits":{"max_value_bytes":262144,"max_page_bytes":10485760,"max_page_keys":5000,"max_owner_bytes":104857600},
+        "locked":false}
+        """
+    }
 }

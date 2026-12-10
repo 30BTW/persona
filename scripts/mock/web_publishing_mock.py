@@ -2,9 +2,10 @@
 
 MOCK_WEB_PUBLISHING=1 makes the mock hub a hub with web publishing whose publishing origin is
 `http://localhost:<the mock's port>` (the app pairs with 127.0.0.1, so the two are separate origins), and serves:
-  - the owner API: GET /api/v1/artifacts/config, GET /api/v1/artifacts (with state_bytes, state_key_count and
-    owner_state_locked), GET /api/v1/artifacts/{id}, GET …/{id}/link, …/{id}/versions, POST …/{id}/preview-token,
-    PATCH /api/v1/artifacts/{id} (owner_state_locked with expected_revision), POST …/{id}/permanent-delete,
+  - the owner API: GET /api/v1/artifacts/config, GET /api/v1/artifacts (with state_bytes, state_key_count,
+    owner_state_locked and guest_append_enabled), GET /api/v1/artifacts/{id}, GET …/{id}/link, …/{id}/versions,
+    POST …/{id}/preview-token, PATCH /api/v1/artifacts/{id} (owner_state_locked or guest_append_enabled with
+    expected_revision), POST …/{id}/permanent-delete,
     POST …/{id}/restore (409 not_active on a page that is not online);
   - drafts (#26825): GET /api/v1/artifact-drafts (the pending ones), POST /api/v1/artifact-drafts (HTML or ZIP bytes with
     the options in the query, or JSON with `html`; `target_artifact_id` makes a new version that keeps the page's title,
@@ -15,15 +16,16 @@ MOCK_WEB_PUBLISHING=1 makes the mock hub a hub with web publishing whose publish
     version of Trip checklist that keeps its expiry);
   - page sign-in: POST /api/v1/artifacts/owner-session ({"artifact_id"} or {"return_to"}: public_url, claim_url with a
     60-second one-time code), POST /api/v1/artifacts/owner-sessions/revoke-all;
-  - page data: GET /api/v1/artifacts/{id}/state (scope, prefix, limit, cursor), GET|DELETE …/state/item (scope, key,
-    If-Match), DELETE …/state (scope=all|mine|public-read), GET …/state/export;
+  - page data: GET /api/v1/artifacts/{id}/state (scope mine|public-read|guest-append, prefix, limit, cursor,
+    include_values; guest-append items carry `by`), GET|DELETE …/state/item (scope, key, If-Match), DELETE …/state
+    (scope=all|mine|public-read|guest-append), GET …/state/export;
   - the publishing origin: /s/<token>/ (a page that asks __state/_session and shows whether it sees the owner, with a
     "Sign in with Persona" link for visitors), /s/<token>/__persona/claim?c= (sets `persona_owner_dev` only on a
     top-level navigation, `Sec-Fetch-Dest: document`, then 303 to the page), /s/<token>/__persona/login?return_to=
     (302 to the app origin's /artifacts/sign-in), /s/<token>/__state/_session and …/__state/<scope>/item?key=, and a
     preview page at /p/<token>/.
-Three made-up pages: Trip checklist (online, with data in both scopes), Reading tracker (online, no data) and Old
-launch notes (taken down, with data). GET /mock/web_publishing answers the sessions, the claim requests' headers and
+Three made-up pages: Trip checklist (online, with data in every scope, taking visitors' entries, #28536), Reading
+tracker (online, no data) and Old launch notes (taken down, with data). GET /mock/web_publishing answers the sessions, the claim requests' headers and
 the API calls, and the drafts' states; ?reset=1 puts the fixtures back, ?preview_fail=drop|502|off makes the preview pages
 (/p/…) close the connection unanswered or answer 502 (off again with off), ?refuse_claims=<n> makes the next n claim links sign nobody in (so a
 page shows what its stored sign-in gives) and ?auto_sign_in=on makes a visitor page follow its own sign-in link at once
@@ -44,7 +46,8 @@ from urllib.parse import quote, urlencode
 MODE = os.environ.get("MOCK_WEB_PUBLISHING", "")
 
 HELP = ("MOCK_WEB_PUBLISHING=1  web publishing with page storage and owner sign-in (#26565, #26631): publishing origin "
-        "http://localhost:<port>, three made-up pages (one with data in both scopes, one taken down with data), the owner "
+        "http://localhost:<port>, three made-up pages (one with data in every scope and visitors' entries, one taken down "
+        "with data), the owner "
         "API (owner-session, revoke-all, state list/item/clear/export, the read-only lock) and the pages themselves "
         "with __persona/claim, __persona/login and __state/_session; GET /mock/web_publishing shows sessions and claims, "
         "?reset=1 starts over")
@@ -60,9 +63,13 @@ def _item(value, by, hours, rev=1):
     return {"value": value, "rev": rev, "by": by, "at": _ts(hours=hours)}
 
 
+SCOPES = ("mine", "public-read", "guest-append")
+
+
 PAGES = [
     {"artifact_id": "art_trip", "token": "trip_token", "title": "Trip checklist", "summary": "Packing and day plans",
      "status": "active", "revision": 4, "locked": False, "views": 23, "version": 3, "expires_in_days": 20,
+     "guest_append": True,
      "state": {
          "mine": {
              "todos": _item([{"text": "Book the ferry", "done": True}, {"text": "Pack rain jackets", "done": False},
@@ -75,15 +82,25 @@ PAGES = [
              "schedule": _item({"day": 1, "stops": ["Old town", "Harbour", "Night market"]}, "owner_page", 26, rev=4),
              "announcement": _item("Meeting point moved to the north gate.", "assistant", 3),
          },
+         # Visitors' entries (#28536): keys as the hub picks them (prefix, Unix milliseconds, random hex), one holding
+         # HTML and a Markdown link that the apps must show as text, one added by the owner's own page.
+         "guest-append": {
+             "rsvp/1765330800000-4f1c2a9be3d0": _item({"name": "Mika", "text": "Count me in for Saturday! Bringing snacks."},
+                                                      "guest", 30),
+             "rsvp/1765339200000-8a2d5e7c1b9f": _item({"name": "Jo", "text": "<b>Can't wait</b>, see [the map](https://example.com/map)"},
+                                                      "guest", 28),
+             "rsvp/1765346400000-c3b7e9a0d4f2": _item("Thanks, everyone. Bring a rain jacket.", "owner_page", 26),
+             "votes/1765350000000-1e6f8b2c7a5d": _item({"choice": "Old town", "seats": {"adults": 2, "kids": 1}}, "guest", 2),
+         },
      }},
     {"artifact_id": "art_reading", "token": "reading_token", "title": "Reading tracker", "summary": "Books this winter",
      "status": "active", "revision": 2, "locked": False, "views": 5, "version": 2, "expires_in_days": None,
-     "state": {"mine": {}, "public-read": {}}},
+     "state": {"mine": {}, "public-read": {}, "guest-append": {}}},
     {"artifact_id": "art_old", "token": "old_token", "title": "Old launch notes", "summary": "Retired page",
      "status": "revoked", "revision": 6, "locked": True, "views": 41, "version": 2, "expires_in_days": 4,
      "state": {"mine": {"draft": _item({"lines": 12}, "owner_page", 200),
                         "votes": _item({"yes": 4, "no": 1}, "owner_page", 190)},
-               "public-read": {"banner": _item("We launched!", "owner_app", 180)}}},
+               "public-read": {"banner": _item("We launched!", "owner_app", 180)}, "guest-append": {}}},
 ]
 
 
@@ -146,12 +163,18 @@ class WebPublishing:
         return "http://127.0.0.1:%d" % self.port(h)
 
     def usage(self, p):
-        mine, public = p["state"]["mine"], p["state"]["public-read"]
+        mine, public, guest = (p["state"].get(sc, {}) for sc in SCOPES)
         return {"mine_bytes": sum(_size(i["value"]) for i in mine.values()), "mine_keys": len(mine),
-                "public_read_bytes": sum(_size(i["value"]) for i in public.values()), "public_read_keys": len(public)}
+                "public_read_bytes": sum(_size(i["value"]) for i in public.values()), "public_read_keys": len(public),
+                "guest_append_bytes": sum(_size(i["value"]) for i in guest.values()), "guest_append_keys": len(guest)}
+
+    def total(self, p):
+        u = self.usage(p)
+        return (u["mine_bytes"] + u["public_read_bytes"] + u["guest_append_bytes"],
+                u["mine_keys"] + u["public_read_keys"] + u["guest_append_keys"])
 
     def dto(self, h, p):
-        u = self.usage(p)
+        state_bytes, state_keys = self.total(p)
         active = p["status"] == "active"
         return {
             "artifact_id": p["artifact_id"], "title": p["title"], "summary": p["summary"], "status": p["status"],
@@ -162,19 +185,21 @@ class WebPublishing:
             "view_count": p["views"], "url": (self.origin(h) + "/s/" + p["token"] + "/") if active else None,
             "expires_at": p["expires_at"], "revoked_at": None if active else _ts(days=6),
             "revoked_by_kind": None if active else "owner", "created_at": _ts(days=12), "updated_at": _ts(days=1),
-            "state_bytes": u["mine_bytes"] + u["public_read_bytes"], "state_key_count": u["mine_keys"] + u["public_read_keys"],
-            "owner_state_locked": p["locked"],
+            "state_bytes": state_bytes, "state_key_count": state_keys,
+            "owner_state_locked": p["locked"], "guest_append_enabled": bool(p.get("guest_append")),
         }
 
     def item_dto(self, key, scope, it, values):
         out = {"key": key, "scope": scope, "rev": it["rev"], "bytes": _size(it["value"]), "updated_at": it["at"],
                "updated_by": it["by"]}
+        if scope == "guest-append":
+            out["by"] = "guest" if it["by"] == "guest" else "owner"
         if values:
             out["value"] = it["value"]
         return out
 
     def owner_bytes(self):
-        return sum(self.usage(p)["mine_bytes"] + self.usage(p)["public_read_bytes"] for p in self.pages)
+        return sum(self.total(p)[0] for p in self.pages)
 
     def note(self, method, path):
         self.calls.append(method + " " + path)
@@ -425,6 +450,8 @@ class WebPublishing:
                     return h.send_json({"error": "This page changed.", "code": "revision_conflict"}, 409)
                 if "owner_state_locked" in body:
                     p["locked"] = bool(body["owner_state_locked"])
+                if "guest_append_enabled" in body:
+                    p["guest_append"] = bool(body["guest_append_enabled"])
                 p["revision"] += 1
             return h.send_json({"artifact": self.dto(h, p)})
 
@@ -495,16 +522,20 @@ class WebPublishing:
         prefix = (q.get("prefix") or [""])[0]
         limit = min(int((q.get("limit") or ["100"])[0]), 200)
         cursor = (q.get("cursor") or [""])[0]
+        values = (q.get("include_values") or [""])[0] in ("1", "true")
+        if values:
+            limit = min(limit, 50)
         with self.lock:
             p = self.page(req.match["id"])
             if p is None:
                 return h.send_json({"error": "Not found", "code": "not_found"}, 404)
-            if scope not in ("mine", "public-read"):
+            if scope not in SCOPES:
                 return h.send_json({"error": "Invalid request", "code": "invalid_request"}, 400)
-            keys = sorted(k for k in p["state"][scope] if k.startswith(prefix) and (not cursor or k > cursor))
+            stored = p["state"].setdefault(scope, {})
+            keys = sorted(k for k in stored if k.startswith(prefix) and (not cursor or k > cursor))
             page, rest = keys[:limit], keys[limit:]
             return h.send_json({
-                "items": [self.item_dto(k, scope, p["state"][scope][k], False) for k in page],
+                "items": [self.item_dto(k, scope, stored[k], values) for k in page],
                 "next_cursor": page[-1] if rest else None,
                 "usage": self.usage(p), "owner_bytes": self.owner_bytes(),
                 "limits": {"max_value_bytes": 262144, "max_page_bytes": 10485760, "max_page_keys": 5000,
@@ -516,9 +547,9 @@ class WebPublishing:
         key = (req.query.get("key") or [""])[0]
         with self.lock:
             p = self.page(req.match["id"])
-            if p is None or scope not in ("mine", "public-read"):
+            if p is None or scope not in SCOPES:
                 return h.send_json({"error": "Not found", "code": "not_found"}, 404)
-            it = p["state"][scope].get(key)
+            it = p["state"].setdefault(scope, {}).get(key)
             if req.method == "GET":
                 if it is None:
                     return h.send_json({"error": "Not found", "code": "not_found"}, 404)
@@ -535,10 +566,12 @@ class WebPublishing:
             p = self.page(req.match["id"])
             if p is None:
                 return h.send_json({"error": "Not found", "code": "not_found"}, 404)
-            scopes = ["mine", "public-read"] if scope == "all" else [scope]
+            if scope != "all" and scope not in SCOPES:
+                return h.send_json({"error": "Invalid request", "code": "invalid_request"}, 400)
+            scopes = list(SCOPES) if scope == "all" else [scope]
             n = 0
             for sc in scopes:
-                n += len(p["state"][sc])
+                n += len(p["state"].get(sc, {}))
                 p["state"][sc] = {}
             self.note("DELETE", req.path + " " + scope)
             return h.send_json({"deleted": n})
@@ -552,7 +585,7 @@ class WebPublishing:
             out = {"format": "persona.artifact.state.v1", "artifact_id": p["artifact_id"], "title": p["title"],
                    "version": 3, "exported_at": _ts(),
                    "scopes": {sc: {k: {"value": it["value"], "rev": it["rev"], "updated_at": it["at"], "updated_by": it["by"]}
-                                   for k, it in p["state"][sc].items()} for sc in ("mine", "public-read")}}
+                                   for k, it in p["state"].get(sc, {}).items()} for sc in SCOPES}}
             return h.send_json(out, headers={"Content-Disposition": 'attachment; filename="page-data-%s.json"' % p["artifact_id"]})
 
     # ---- the publishing origin ----

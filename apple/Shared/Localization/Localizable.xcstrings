@@ -20936,6 +20936,75 @@
         }
       }
     },
+    "Added [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投稿日時"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加时间"
+          }
+        }
+      }
+    },
+    "Added by a visitor [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added by a visitor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訪問者が投稿"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访客添加"
+          }
+        }
+      }
+    },
+    "Added by you [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added by you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたが投稿"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你添加"
+          }
+        }
+      }
+    },
     "AI Assistant": {
       "comment": "A personal Agent's row in the Messages list without a latest message",
       "localizations": {
@@ -21772,6 +21841,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "所有 Agent 都已停止"
+          }
+        }
+      }
+    },
+    "Anyone with the link can add entries here and read them. Only you can delete them. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone with the link can add entries here and read them. Only you can delete them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクを知っている人は誰でもここに投稿・閲覧できます。削除できるのはあなただけです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拿到链接的人都能在这里添加和查看留言，只有你能删除。"
           }
         }
       }
@@ -44608,6 +44700,29 @@
         }
       }
     },
+    "Clear Entries… [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Entries…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投稿を消去…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空访客留言…"
+          }
+        }
+      }
+    },
     "Clear My Data… [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -44996,6 +45111,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择 ZIP 文件"
+          }
+        }
+      }
+    },
+    "Comments, sign-ups and votes that visitors add on the page show up here. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments, sign-ups and votes that visitors add on the page show up here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訪問者がページで追加したコメント・参加登録・投票がここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访客在网页上添加的评论、报名或投票会显示在这里。"
           }
         }
       }
@@ -76595,6 +76733,29 @@
         }
       }
     },
+    "Deletes all %lld entries added on the page; nobody sees them there any more. This can't be undone. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletes all %lld entries added on the page; nobody sees them there any more. This can't be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページで投稿された%lld件をすべて削除します。ページにはもう表示されません。元に戻せません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除网页上添加的全部 %lld 条留言，网页上随即不再显示。无法撤销。"
+          }
+        }
+      }
+    },
     "Deletes all %lld items the page keeps for you. This can't be undone. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -76637,6 +76798,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除全部 %lld 项公开数据，访客会立即看不到。无法撤销。"
+          }
+        }
+      }
+    },
+    "Deletes the 1 entry added on the page; nobody sees it there any more. This can't be undone. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletes the 1 entry added on the page; nobody sees it there any more. This can't be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページで投稿された1件を削除します。ページにはもう表示されません。元に戻せません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除网页上添加的这 1 条留言，网页上随即不再显示。无法撤销。"
           }
         }
       }
@@ -133591,6 +133775,29 @@
       },
       "extractionState": "manual"
     },
+    "Mine %@ · Public %@ · Visitors %@ [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mine %1$@ · Public %2$@ · Visitors %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分%1$@・公開%2$@・訪問者%3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的 %1$@ · 公开 %2$@ · 访客 %3$@"
+          }
+        }
+      }
+    },
     "Minimal": {
       "comment": "Thinking effort level",
       "localizations": {
@@ -135430,6 +135637,29 @@
         }
       }
     },
+    "No Entries Yet [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Entries Yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ投稿はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有留言"
+          }
+        }
+      }
+    },
     "No open task matches [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -136783,6 +137013,29 @@
         }
       }
     },
+    "This page no longer takes visitors' entries. The ones already added stay here to read or delete. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page no longer takes visitors' entries. The ones already added stay here to read or delete."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは訪問者の投稿を受け付けていません。投稿済みのものはここで閲覧・削除できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个网页已不再接受访客留言；已有的留言仍可在这里查看或删除。"
+          }
+        }
+      }
+    },
     "This task starts once the one you pick is done. [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -136938,6 +137191,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "新版本已发布"
+          }
+        }
+      }
+    },
+    "Visitors [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visitors"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訪問者の投稿"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访客留言"
           }
         }
       }
@@ -137132,6 +137408,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "要等什么，比如审批通过"
+          }
+        }
+      }
+    },
+    "While it's on, the page, its visitors and the assistant can't change this page's data. You can still delete it here. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While it's on, the page, its visitors and the assistant can't change this page's data. You can still delete it here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンの間は、ページ、訪問者、アシスタントのいずれもこのページのデータを変更できません。ここから削除することはできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开后，网页、访客和助手都不能改这个网页的数据。你仍可以在这里删除。"
           }
         }
       }
@@ -282469,29 +282768,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "どのテストフレームワークを使いますか？Swift Testing をおすすめします。"
-          }
-        }
-      }
-    },
-    "While it's on, the page and the assistant can't change this page's data. You can still delete it here. [Web Publishing]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "While it's on, the page and the assistant can't change this page's data. You can still delete it here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オンの間は、ページもアシスタントもこのページのデータを変更できません。ここから削除することはできます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开后，网页和助手都不能改这个网页的数据。你仍可以在这里删除。"
           }
         }
       }
