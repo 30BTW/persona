@@ -34,7 +34,9 @@ import (
 // must finish in less time; each batch then sees only what the database holds (triage.DryRun). --without-opened leaves
 // out the tasks the triage opened itself, so a window can be measured again after a real run as if that run had opened
 // none (#24292). --without-corrections shows the model none of the owner's corrections, so lines corrected by hand can
-// be measured against those corrections without their answers among its examples (#25154).
+// be measured against those corrections without their answers among its examples (#25154). --queue reads the window's
+// rows from the queue itself (owner_utterances) instead of what the backfill would keep: every channel, the lines nodes
+// report from Agents' terminals included, which the backfill's sources do not hold (#28732).
 
 // The settings the binding check reads, as the manager stores them (assistant/models/models.go modelKeyPrefix and
 // models_launchers.go launchersManagedKey): the triage's category's record and the managed launchers.
@@ -44,6 +46,8 @@ const (
 	launcherPrefix       = "launcher."
 	// maxConcurrency is the most batches a dry run sorts at once.
 	maxConcurrency = 8
+	// queuePage is how many of the queue's rows --queue reads at a time.
+	queuePage = 500
 )
 
 // TriageStore is what the triage's dry run reads, read-only: the backfill's stores, the triage's, and the settings.
@@ -52,6 +56,7 @@ type TriageStore interface {
 	triage.DryStore
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	TriageOpenedTaskIDs(ctx context.Context) ([]string, error)
+	OwnerUtterances(ctx context.Context, q db.OwnerUtteranceQuery) ([]db.OwnerUtteranceRow, error)
 }
 
 var _ TriageStore = (*db.DB)(nil)
@@ -78,6 +83,7 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	rows := flags.Bool("rows", false, "also print each line's outcome as a JSON line (holds the owner's words, masked)")
 	leaveOutOpened := flags.Bool("without-opened", false, "leave out the tasks the triage opened itself, to measure a window again after a real run")
 	noCorrections := flags.Bool("without-corrections", false, "show the model none of the owner's corrections, to measure lines corrected by hand")
+	fromQueue := flags.Bool("queue", false, "read the window's rows from the queue (owner_utterances: every channel, terminal lines included) instead of what the backfill would keep")
 	concurrency := flags.Int("concurrency", 1, "how many batches of 20 to sort at once (1 to 8); above 1 a batch does not see the tasks earlier batches would open")
 	maxNew := flags.Int("max-new", modapi.OwnerUtteranceWindowDefaultNew, "without --dry-run: the most tasks the run opens; it stops before opening one more, leaving the rest pending")
 	manager := flags.String("manager", assistantwire.AssistantID, "without --dry-run: the manager whose queue to sort")
@@ -89,7 +95,7 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	given := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency", "without-opened", "without-corrections"} {
+	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency", "without-opened", "without-corrections", "queue"} {
 		if given[name] && !*dryRun {
 			return fmt.Errorf("--%s is for --dry-run only: the running manager sorts with the triage's own model, in the owner's language, one batch after another", name)
 		}
@@ -144,19 +150,34 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return fmt.Errorf("the model file's api_key_file: %w", err)
 	}
 	client := ai.New(ai.Config{API: mf.API, BaseURL: mf.BaseURL, Model: mf.Model, APIKey: strings.TrimSpace(string(key)), Bearer: mf.Bearer})
-	w, err := readWindow(ctx, st, since.UTC(), until.UTC())
-	if err != nil {
-		return err
-	}
-	lines := make([]db.OwnerUtteranceRow, len(w.kept))
-	for i, k := range w.kept {
-		lines[i] = k.row
-		lines[i].ID = int64(i + 1) // the window's own numbering: these rows are not stored
-	}
-	fmt.Fprintf(stdout, "window [%s, %s): %d lines the backfill would keep\n", since.UTC().Format(time.RFC3339),
-		until.UTC().Format(time.RFC3339), len(lines))
-	if w.truncated {
-		fmt.Fprintln(stdout, "warning: the chat search index has more lines in this window than one run reads: narrow it")
+	var lines []db.OwnerUtteranceRow
+	if *fromQueue {
+		if lines, err = readQueue(ctx, st, since.UTC(), until.UTC()); err != nil {
+			return err
+		}
+		terminal := 0
+		for _, l := range lines {
+			if l.Channel == db.UtteranceChannelTerminal {
+				terminal++
+			}
+		}
+		fmt.Fprintf(stdout, "queue [%s, %s): %d rows, %d of them typed into Agents' terminals\n", since.UTC().Format(time.RFC3339),
+			until.UTC().Format(time.RFC3339), len(lines), terminal)
+	} else {
+		w, err := readWindow(ctx, st, since.UTC(), until.UTC())
+		if err != nil {
+			return err
+		}
+		lines = make([]db.OwnerUtteranceRow, len(w.kept))
+		for i, k := range w.kept {
+			lines[i] = k.row
+			lines[i].ID = int64(i + 1) // the window's own numbering: these rows are not stored
+		}
+		fmt.Fprintf(stdout, "window [%s, %s): %d lines the backfill would keep\n", since.UTC().Format(time.RFC3339),
+			until.UTC().Format(time.RFC3339), len(lines))
+		if w.truncated {
+			fmt.Fprintln(stdout, "warning: the chat search index has more lines in this window than one run reads: narrow it")
+		}
 	}
 	var dry triage.DryStore = st
 	if *leaveOutOpened {
@@ -172,6 +193,35 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 		dry = withoutCorrections{DryStore: dry}
 	}
 	return triage.DryRun(ctx, dry, client, lang, lines, stdout, *rows, *concurrency)
+}
+
+// readQueue is the queue's rows of [since, until), every channel and state, each with its own id and its triage
+// cleared as a round finds a pending line (--queue). Nothing is written.
+func readQueue(ctx context.Context, st TriageStore, since, until time.Time) ([]db.OwnerUtteranceRow, error) {
+	tables, err := st.Tables(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the manager's database: %w", err)
+	}
+	if !slices.Contains(tables, "owner_utterances") {
+		return nil, errors.New("--queue: this database has no queue (owner_utterances) yet: measure the window without --queue")
+	}
+	var out []db.OwnerUtteranceRow
+	q := db.OwnerUtteranceQuery{Since: since, Until: until, Limit: queuePage}
+	for {
+		page, err := st.OwnerUtterances(ctx, q)
+		if err != nil {
+			return nil, fmt.Errorf("read the queue: %w", err)
+		}
+		for _, r := range page {
+			r.TriageState, r.Triage, r.TriageReason, r.TriageModel, r.TriagePromptVersion, r.TriagedAt =
+				db.UtteranceStatePending, "", "", "", 0, time.Time{}
+			out = append(out, r)
+		}
+		if len(page) < q.Limit {
+			return out, nil
+		}
+		q.AfterAt, q.AfterID = page[len(page)-1].At, page[len(page)-1].ID
+	}
 }
 
 // withoutCorrections is a dry run's store that has none of the owner's corrections (--without-corrections).
