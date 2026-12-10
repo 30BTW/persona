@@ -109,7 +109,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `runtime-packages/` | [Node Agent bridges](../../server/internal/node/opencodebridge.go) | No | No | Agent bridge packages installed and managed by the Node. |
 | `cache/` | [Hub, Manager, and Node](../../server/internal/identity/paths.go) | No | No | Derived images, media, downloads, package caches, and Hub What's New highlights can be fetched or rebuilt. |
 | `logs/` | [Local services](../../server/internal/node/machine_storage.go) | No | No | Local service diagnostics have their own lifecycle. |
-| `run/` | [Hub edge and local services](../../server/internal/hub/hub_edge.go) | No | No | Runtime sockets and live process coordination are recreated on restart. |
+| `run/` | [Hub edge and local services](../../server/internal/hub/hub_edge.go) | No | No | Runtime sockets and live process coordination, including the atomic runner-root record and its temporary staging files. The record preserves a private runner directory across restarts; it is not portable backup state. |
 | `update/` | [Hub updater](../../server/internal/update/install.go) | Yes | No | Hub updater staging, journals, and earlier development snapshots. |
 | `controlled-upgrade/` | [Controlled upgrades](../../server/internal/upgrade/install_state.go) | Yes | No | The installation's live commit fence and private recovery checklist. These survive rollback in place. |
 | `controlled-upgrade/backups/` | [Controlled upgrades](../../server/internal/upgrade/cutover.go) | Yes | No | Three private cutover snapshots with selected database dumps, matching executables, configuration, keys, and the local restore manifest. They survive rollback in place. |
@@ -202,6 +202,12 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `.persona-backup-publish-*` | [Whole-install backup](../../server/internal/operations/backup/bundle.go) | No | No | Temporary tar file for publishing a whole-install backup. |
 | `.node-packages.*/` | [Deployment script](../../scripts/deploy/deploy.sh) | Yes | No | Deployment staging for publishing platform Node packages. |
 | `deployed-commits.txt` | [Deployment script](../../scripts/deploy/deploy.sh) | No | No | Historical deployment log is separate from the installed program identity. |
+
+### Runner socket directories
+
+The standard `run/runners/` directory is used while the longest socket name fits. Otherwise `run/runner-root` records the selected private mirror, or a random 0700 `/tmp/pr-*` directory on Unix when no mirror fits. Readers reuse the record across environment changes only after checking the directory type, owner, permissions and socket length. Windows checks the owner and protected DACL and keeps the readable length error when no mirror fits.
+
+The `run/` directory lock serializes selection across processes; `.runner-root.tmp-*` staging files are published by atomic rename. Windows uses `run/.lock` for the lock. These files are covered by the excluded `run/` registry entry. A missing or invalid directory is replaced on the next resolution. System temporary-directory cleanup can remove a live runner's names, preventing adoption; the next start then uses a new directory rather than recovering that runner.
 
 ## Configured sources and other snapshot artifacts
 

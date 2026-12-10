@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -331,13 +332,28 @@ func leaveOwnerlessRunnerNames(t *testing.T, dir, id string) {
 // A data folder whose path leaves no directory for a conversation's runner socket names (a long custom data folder,
 // with no short runtime directory and a long home) refuses the start in words, data_dir_too_long with the folder and
 // nothing delivered, before anything is bound: not the bare "invalid argument" a bind would give.
-func TestRunnerStartRefusesADataFolderTooLongForItsSockets(t *testing.T) {
+func TestRunnerStartHandlesADataFolderTooLongForItsSockets(t *testing.T) {
 	n, _ := testNode(t)
 	long := filepath.Join(shortTempDir(t), strings.Repeat("d", 90))
 	n.dir = long
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	t.Setenv("HOME", long)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(long, ".cache"))
+	t.Setenv("LOCALAPPDATA", long)
+	if runtime.GOOS != "windows" {
+		if err := runnerPathsFit(long, newUUID()); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.ReadFile(filepath.Join(long, "run", "runner-root"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(string(root)) })
+		if filepath.Dir(string(root)) != "/tmp" {
+			t.Fatalf("root=%q", root)
+		}
+		return
+	}
 	_, err := n.prepareRunnerProcess(context.Background(), newUUID(), runnerproto.Resources{}, true)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != "data_dir_too_long" {

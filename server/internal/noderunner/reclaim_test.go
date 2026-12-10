@@ -76,7 +76,11 @@ func runIn(t *testing.T, dir, conv string) (runnerproto.Metadata, <-chan error) 
 		case <-deadline.C:
 			t.Fatal("metadata timeout")
 		case <-tick.C:
-			if m, e := ReadMetadata(filepath.Join(dir, "run", "runners", conv+".json")); e == nil {
+			_, meta, err := paths(dir, conv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, e := ReadMetadata(meta); e == nil {
 				if m.PID != cmd.Process.Pid {
 					t.Fatalf("runner pid %d, process %d", m.PID, cmd.Process.Pid)
 				}

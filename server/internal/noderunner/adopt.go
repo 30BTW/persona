@@ -85,7 +85,7 @@ func Settle(m runnerproto.Metadata) {
 		return
 	}
 	// Every name of the conversation shares the socket's directory (the conventional run/runners root or the
-	// deterministic short mirror for an over-long data directory). Verify the metadata still names this exact
+	// recorded private root for an over-long data directory). Verify the metadata still names this exact
 	// runner before removing anything.
 	root := filepath.Dir(m.Socket)
 	meta := filepath.Join(root, m.Conv+".json")
