@@ -160,12 +160,16 @@ func safeReadonlySegment(words []string, cwd string) bool {
 		return safeReadonlyCmp(words[1:], cwd)
 	case "comm":
 		return safeReadonlyComm(words[1:], cwd)
+	case "paste":
+		return safeReadonlyPaste(words[1:], cwd)
 	case "tac":
 		return safeReadonlyTac(words[1:], cwd)
 	case "rev":
 		return safeReadonlyStrictFileTool(words[1:], cwd, "", "", nil, nil, -1)
 	case "fold":
 		return safeReadonlyFold(words[1:], cwd)
+	case "fmt":
+		return safeReadonlyFmt(words[1:], cwd)
 	case "stat":
 		return safeReadonlyStat(words[1:], cwd)
 	case "file":
@@ -178,6 +182,8 @@ func safeReadonlySegment(words []string, cwd string) bool {
 		return safeReadonlyPathNameUtil(words[0], words[1:])
 	case "uname":
 		return safeReadonlyUname(words[1:])
+	case "whoami", "uptime", "nproc":
+		return safeReadonlySysInfo(words[0], words[1:])
 	case "cat":
 		return safeReadonlyFileTool(words[1:], cwd, false, false, false, nil)
 	case "head":
@@ -1346,14 +1352,16 @@ func safeReadonlyNl(args []string, cwd string) bool {
 
 func safeReadonlyDiff(args []string, cwd string) bool {
 	// File-to-file non-recursive diff only: rejects -r/--recursive, --from-file, --to-file, -X/--exclude-from.
-	return safeReadonlyStrictFileTool(args, cwd, "abBcdeinpqstuwyZ", "CUWLFI", map[string]bool{
+	return safeReadonlyStrictFileTool(args, cwd, "abBcdeEinpNqstuwyZ", "CUWLFI", map[string]bool{
 		"--brief": false, "--report-identical-files": false, "--unified": false, "--context": false,
 		"--minimal": false, "--ignore-case": false, "--ignore-space-change": false,
 		"--ignore-all-space": false, "--ignore-blank-lines": false, "--ignore-trailing-space": false,
+		"--ignore-tab-expansion": false, "--new-file": false,
 		"--strip-trailing-cr": false, "--show-c-function": false, "--side-by-side": false,
 		"--suppress-common-lines": false, "--text": false, "--expand-tabs": false,
 		"--no-dereference": false, "--color": false,
 		"--width": true, "--label": true, "--show-function-line": true, "--ignore-matching-lines": true,
+		"--tabsize": true,
 	}, map[string]bool{"--unified": true, "--context": true, "--color": true}, 2)
 }
 
@@ -1371,6 +1379,12 @@ func safeReadonlyComm(args []string, cwd string) bool {
 	}, nil, 2)
 }
 
+func safeReadonlyPaste(args []string, cwd string) bool {
+	return safeReadonlyStrictFileTool(args, cwd, "sz", "d", map[string]bool{
+		"--serial": false, "--zero-terminated": false, "--delimiters": true,
+	}, nil, -1)
+}
+
 func safeReadonlyTac(args []string, cwd string) bool {
 	return safeReadonlyStrictFileTool(args, cwd, "br", "s", map[string]bool{
 		"--before": false, "--regex": false, "--separator": true,
@@ -1380,6 +1394,14 @@ func safeReadonlyTac(args []string, cwd string) bool {
 func safeReadonlyFold(args []string, cwd string) bool {
 	return safeReadonlyStrictFileTool(args, cwd, "bs", "w", map[string]bool{
 		"--bytes": false, "--spaces": false, "--width": true,
+	}, nil, -1)
+}
+
+func safeReadonlyFmt(args []string, cwd string) bool {
+	// Reject -p fail-closed: BSD/macOS fmt -p is boolean while GNU fmt -p takes a prefix argument; --prefix remains available.
+	return safeReadonlyStrictFileTool(args, cwd, "cstu", "wg", map[string]bool{
+		"--crown-margin": false, "--split-only": false, "--tagged-paragraph": false, "--uniform-spacing": false,
+		"--width": true, "--goal": true, "--prefix": true,
 	}, nil, -1)
 }
 
@@ -1524,6 +1546,61 @@ func safeReadonlyUname(args []string) bool {
 		return false
 	}
 	return true
+}
+
+func safeReadonlySysInfo(cmd string, args []string) bool {
+	switch cmd {
+	case "whoami":
+		return len(args) == 0
+	case "uptime":
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "--") {
+				if arg != "--pretty" && arg != "--since" {
+					return false
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+				for j := 1; j < len(arg); j++ {
+					if arg[j] != 'p' && arg[j] != 's' {
+						return false
+					}
+				}
+				continue
+			}
+			return false
+		}
+		return true
+	case "nproc":
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--all" {
+				continue
+			}
+			if key, val, inline := strings.Cut(arg, "="); key == "--ignore" {
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
+				for j := 0; j < len(val); j++ {
+					if val[j] < '0' || val[j] > '9' {
+						return false
+					}
+				}
+				continue
+			}
+			return false
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeReadonlySlash(p string) string {

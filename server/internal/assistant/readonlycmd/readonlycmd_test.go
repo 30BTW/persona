@@ -812,3 +812,70 @@ func TestReadonlyCmdGHSearchRepoLabelStatusGitCherryAndGrepDevices(t *testing.T)
 		})
 	}
 }
+
+func TestReadonlyCmdPasteFmtSysInfoAndDiffOptions(t *testing.T) {
+	cwd := "/code/app"
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"diff -uN", `diff -uN a.txt b.txt`},
+		{"diff --new-file --ignore-tab-expansion", `diff --new-file --ignore-tab-expansion a.txt b.txt`},
+		{"diff -E --tabsize space", `diff -E --tabsize 4 a.txt b.txt`},
+		{"diff --tabsize inline", `diff --tabsize=8 a.txt b.txt`},
+		{"paste serial delimiter pipe", `cat names.txt | paste -sd ',' -`},
+		{"paste two files", `paste a.txt b.txt`},
+		{"paste long flags", `paste --serial --delimiters=, a.txt`},
+		{"fmt width space", `fmt -w 80 README.md`},
+		{"fmt bundled short flags", `fmt -su -w72 README.md`},
+		{"fmt long flags", `fmt --width=72 --prefix='# ' --uniform-spacing README.md`},
+		{"whoami", `whoami`},
+		{"uptime bare", `uptime`},
+		{"uptime pretty", `uptime -p`},
+		{"uptime since", `uptime --since`},
+		{"nproc bare", `nproc`},
+		{"nproc all", `nproc --all`},
+		{"nproc ignore space", `nproc --ignore 1`},
+		{"nproc ignore inline", `nproc --ignore=2`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, cwd) {
+				t.Fatalf("expected safe readonly command to be allowed: %q", tc.cmd)
+			}
+		})
+	}
+
+	blocked := []struct {
+		name string
+		cmd  string
+	}{
+		{"diff -r still blocked", `diff -ruN a b`},
+		{"diff --tabsize missing value", `diff --tabsize`},
+		{"diff -N secret file", `diff -N a.txt .env`},
+		{"paste secret file", `paste a.txt .env`},
+		{"paste traversal", `paste ../secret.txt`},
+		{"paste -d missing value", `paste -d`},
+		{"fmt -p BSD/GNU arity mismatch blocked", `fmt -p README.md`},
+		{"fmt secret file", `fmt -w 80 .env`},
+		{"fmt --width missing value", `fmt --width`},
+		{"whoami positional arg", `whoami extra`},
+		{"whoami flag", `whoami -a`},
+		{"uptime positional arg", `uptime extra`},
+		{"uptime unknown flag", `uptime -V`},
+		{"uptime --pretty inline value", `uptime --pretty=1`},
+		{"nproc positional arg", `nproc extra`},
+		{"nproc --ignore missing value", `nproc --ignore`},
+		{"nproc --all inline value", `nproc --all=1`},
+		{"nproc unknown short flag", `nproc -a`},
+	}
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, cwd) {
+				t.Fatalf("expected unsafe command to be blocked: %q", tc.cmd)
+			}
+		})
+	}
+}
