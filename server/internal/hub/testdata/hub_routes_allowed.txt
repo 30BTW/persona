@@ -139,6 +139,7 @@ GET /i/{code}/docker
 PATCH /api/v1/looks/uploads/{id} # the hub keeps the looks: personas/ is its own directory (look_uploads.go)
 PATCH /api/v1/machines/{mid}/files/entry
 PATCH /api/v1/managers/{id}
+POST /api/v1/admin/cli/bus-token
 POST /api/v1/admin/devices/pair
 POST /api/v1/admin/doctor
 POST /api/v1/admin/login

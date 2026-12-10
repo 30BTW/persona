@@ -139,6 +139,7 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 	// Hub mesh (docs/archive/operations/plan-hub-mesh.md 2.7): /peers and /routes, from the mesh's own file.
 	h.registerPeerAdmin(closed)
 	h.peerCLIRoutes(open) // personad hub pair --peer, personad hub peer … (peer_admin.go)
+	h.peerTokenRoutes(open)
 	signedIn := jsonRouteErrors(closed)
 	mux.Handle("/api/v1/admin/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hasForwardingHeaders(r) {

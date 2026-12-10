@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -318,6 +319,9 @@ func (c *Config) adminCall(ctx context.Context, method, path string, body, out a
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err() // stopped (Ctrl-C)
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return &cliError{text: i18n.T(l, "hub-cli.hub_unreachable"), err: errHubNotRunning}
 		}
 		if callCtx.Err() != nil {
 			return fmt.Errorf("the hub at %s did not answer within %s: it may be stuck, or another program is listening on hub.json's port", req.URL.Host, adminCallLimit)

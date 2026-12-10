@@ -14,7 +14,7 @@ import (
 )
 
 // TestStrayArgsRefused runs main in a child process (this test binary, re-executed): arguments after hub run, hub
-// slot, hub tailcat-key, hub doctor, hub manager-code, hub assistant-token and relay's config path, and an unknown hub
+// slot, hub tailcat-key, hub doctor, the hub token commands and relay's config path, and an unknown hub
 // command, are refused with exit 2 and the usage (no log timestamp), before anything starts or is written (no
 // hub.json, no tailcat key, no listener).
 func TestStrayArgsRefused(t *testing.T) {
@@ -35,6 +35,12 @@ func TestStrayArgsRefused(t *testing.T) {
 		{[]string{"hub", "doctor", "x"}, "personad hub doctor takes no arguments"},
 		{[]string{"hub", "manager-code", "x"}, "personad hub manager-code takes no arguments"},
 		{[]string{"hub", "assistant-token", "x"}, "personad hub assistant-token takes no arguments"},
+		{[]string{"hub", "component-token"}, "usage: personad hub component-token <id> [name]"},
+		{[]string{"hub", "component-token", "peer", "Peer", "extra"}, "usage: personad hub component-token <id> [name]"},
+		{[]string{"hub", "component-token", "assistant"}, "usage: personad hub component-token <id> [name]"},
+		{[]string{"hub", "carrier-token", "--unexpected"}, "usage: personad hub carrier-token [id] [name]"},
+		{[]string{"hub", "carrier-token", "carrier", "Carrier", "extra"}, "usage: personad hub carrier-token [id] [name]"},
+		{[]string{"hub", "carrier-token", "assistant"}, "usage: personad hub carrier-token [id] [name]"},
 		{[]string{"hub", "bogus"}, "unknown hub command \"bogus\"\nusage:\n" + named(hubcli.Usage)},
 		{[]string{"relay", "a", "b"}, "usage: personad relay [config]"},
 		{[]string{"upgrade", "check", "unexpected"}, "usage: personad upgrade check"},

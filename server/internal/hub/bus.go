@@ -114,6 +114,8 @@ type busState struct {
 	live                   map[*busConn]struct{} // every open connection, handshake or not
 	current                map[string]*busConn   // the roster: identity id -> the connection whose handshake went through last
 	componentPrefixes      map[string]string     // prefix -> owning component identity id, sticky across reconnects until revoked
+	hangUpSeq              uint64
+	lastHangUp             map[string]uint64
 	stopping               bool
 	settingsCopyAdmissions sync.Map // settingsCopyAdmissionKey -> *settingsCopyAdmission
 	// Tests shorten these; zero is the protocol's (internal/bus).
@@ -305,6 +307,9 @@ func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request, roles ...string)
 }
 
 func (h *Hub) serveBus(w http.ResponseWriter, r *http.Request) {
+	h.bus.mu.Lock()
+	beforeAuth := h.bus.hangUpSeq
+	h.bus.mu.Unlock()
 	ident, ok := h.busCaller(w, r, bus.RoleManager, bus.RoleComponent)
 	if !ok {
 		return
@@ -343,8 +348,8 @@ func (h *Hub) serveBus(w http.ResponseWriter, r *http.Request) {
 		return h.busRequest(ctx, c, method, params)
 	}
 	c.peer.OnEvent = func(event string, params json.RawMessage) { h.busEvent(c, event, params) }
-	if !h.busAdd(c) {
-		_ = ws.Close(websocket.StatusGoingAway, "hub stopping")
+	if code, reason := h.busAdd(c, beforeAuth); code != 0 {
+		_ = ws.Close(code, reason)
 		return
 	}
 	defer h.busEnded(c)
@@ -644,14 +649,19 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	return nil
 }
 
-func (h *Hub) busAdd(c *busConn) bool {
+func (h *Hub) busAdd(c *busConn, beforeAuth uint64) (websocket.StatusCode, string) {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
 	if h.bus.stopping {
-		return false
+		return websocket.StatusGoingAway, "hub stopping"
+	}
+	// A token looked up just before rotation must not connect after the
+	// rotation has already taken its snapshot of live connections.
+	if h.bus.lastHangUp[c.ident.ID] > beforeAuth {
+		return bus.CloseRevoked, "its token was replaced or revoked"
 	}
 	putEntry(&h.bus.live, c, struct{}{})
-	return true
+	return 0, ""
 }
 
 func (h *Hub) busEnded(c *busConn) {
@@ -695,7 +705,11 @@ func (h *Hub) busCurrent(c *busConn) bool {
 func (h *Hub) busConnOf(id string) *busConn {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
-	return h.bus.current[id]
+	c := h.bus.current[id]
+	if c != nil && c.replaced {
+		return nil
+	}
+	return c
 }
 
 // busRoster is who is connected now, by id.
@@ -869,9 +883,12 @@ func (h *Hub) notifyBusContext(ctx context.Context, id, event string, params any
 func (h *Hub) busHangUp(id string, code websocket.StatusCode, reason string) {
 	defer h.cutRelays(id, "")
 	h.bus.mu.Lock()
+	h.bus.hangUpSeq++
+	putEntry(&h.bus.lastHangUp, id, h.bus.hangUpSeq)
 	var cut []*busConn
 	for c := range h.bus.live {
 		if c.ident.ID == id {
+			c.replaced = true
 			cut = append(cut, c)
 		}
 	}

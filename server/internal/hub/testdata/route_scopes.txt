@@ -703,6 +703,7 @@ todos.write          PATCH /api/v1/todos/{id}
 -                    POST /api/v1/a2a/{mid}/{sid}/rpc
 -                    POST /api/v1/admin/artifacts/{id}/permanent-delete
 -                    POST /api/v1/admin/artifacts/{id}/revoke
+-                    POST /api/v1/admin/cli/bus-token
 -                    POST /api/v1/admin/devices/pair
 -                    POST /api/v1/admin/doctor
 -                    POST /api/v1/admin/extensions/install
