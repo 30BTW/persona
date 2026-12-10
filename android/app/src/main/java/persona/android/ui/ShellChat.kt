@@ -27,8 +27,9 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     terminal: persona.core.contracts.api.TerminalTransport? = session.terminal) {
     // The services of the session's own hub group, which need not be the selected one (docs/android/android.md "Multiple hubs").
     val source = chatWiringSource()
-    val activeWiring by remember(source, route.machineId) { source.bindingsFor(SessionKey(route.machineId, route.sessionId)) }
-        .collectAsStateWithLifecycle()
+    val activeWiring by key(source, route.machineId) {
+        remember { source.bindingsFor(SessionKey(route.machineId, route.sessionId)) }.collectAsStateWithLifecycle()
+    }
     val selectedWiring by source.current.collectAsStateWithLifecycle()
     val wiring = activeWiring?.takeIf { it.scope.path == session.identity || selectedWiring?.scope?.path == session.identity }
     val onClosed by rememberUpdatedState(onSessionClosed)
@@ -146,6 +147,7 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     androidx.compose.runtime.CompositionLocalProvider(
         persona.feature.chat.LocalUsageRead provides wiring?.usage,
         persona.feature.chat.LocalHostAbilities provides hostAbilities,
+        persona.core.moduleapi.LocalUIPlacementSnapshots provides wiring?.uiPlacements,
     ) {
         Box(Modifier.fillMaxSize()) {
             // Keep the composer and conversation mounted while browsing the session directory.

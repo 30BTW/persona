@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import persona.core.contracts.*
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.navigation.MessageJumps
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -202,6 +203,7 @@ internal fun ChatHeader(
     val worked = workedMinutes(since, now)?.let { m ->
         if (m < 60) stringResource(R.string.chat_chrome_worked_minutes, m) else stringResource(R.string.chat_chrome_worked_hours, m / 60, m % 60)
     }
+    val searchPlacement = if (onSearch != null) conversationSearchPlacement() else UIPlacementVisibility.Hidden
     // While the hub is out of reach the status line under the title says so ("Waiting for network" / "Connecting…" / "Updating…") instead of
     // the session's state, which may be stale; it is back the moment the connection is.
     ChatTopBar(
@@ -269,6 +271,9 @@ internal fun ChatHeader(
             ConversationTopicsEntryButton(topicsBadge, onClick = { scrollToSubagents = false; dialog = "info" })
         }
         actions()
+        if (onSearch != null && searchPlacement == UIPlacementVisibility.Pinned) {
+            JIconButton(PhIcons.MagnifyingGlass, stringResource(R.string.chat_chrome_search), onSearch)
+        }
         // Permission mode lives in the composer across every style (S-09); no duplicate top-bar button.
         JIconButton(PhIcons.DotsThree, stringResource(R.string.chat_chrome_more), { menu = true })
     }
@@ -300,7 +305,9 @@ internal fun ChatHeader(
         if (session != null && takeover != null && !session.archived) {
             addAll(codexTakeoverMenuActions(session, takeover, enabled = online && machine?.online != false))
         }
-        onSearch?.let { add(JAction(stringResource(R.string.chat_chrome_search), PhIcons.MagnifyingGlass, onClick = it)) }
+        if (onSearch != null && searchPlacement == UIPlacementVisibility.More) {
+            add(JAction(stringResource(R.string.chat_chrome_search), PhIcons.MagnifyingGlass, onClick = onSearch))
+        }
         onFiles?.let { add(JAction(stringResource(R.string.chat_chrome_files), PhIcons.FolderSimple, onClick = it)) }
         onGit?.let { add(JAction(gitLabel, onClick = it)) }
         onBackgroundTasks?.let { add(JAction(stringResource(R.string.chat_background_title), PersonaIcons.backgroundTasks, onClick = it)) }

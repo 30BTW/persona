@@ -8,12 +8,13 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// ConversationHeader is the region carrying the first registered Web conversation entry.
+// ConversationHeader is the region for optional conversation header actions.
 const ConversationHeader assistantwire.UIPlacementRegionID = "core/conversation.header"
 
 // ConversationTasks is the stable ID shared with the Web header.
 const ConversationTasks assistantwire.UIPlacementID = "core/conversation.tasks"
 
+const conversationFind assistantwire.UIPlacementID = "core/conversation.find"
 const conversationTopics assistantwire.UIPlacementID = "core/conversation.topics"
 
 const privateComposer assistantwire.UIPlacementRegionID = "core/composer.saved-prompts"
@@ -26,6 +27,8 @@ func publicRecommendation() assistantwire.UIPlacementRecommendation {
 				{ID: ConversationTasks, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"web"}},
 					Visibility: assistantwire.UIPlacementVisibilityPinned},
 				{ID: conversationTopics, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"harmony"}},
+					Visibility: assistantwire.UIPlacementVisibilityMore},
+				{ID: conversationFind, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"android"}},
 					Visibility: assistantwire.UIPlacementVisibilityMore},
 			},
 		},

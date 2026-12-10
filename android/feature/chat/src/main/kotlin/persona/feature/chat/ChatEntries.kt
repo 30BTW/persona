@@ -82,6 +82,7 @@ data class ChatAppBindings(
     val forwardMemory: ForwardMemory? = null,
     val execution: ExecutionConfig? = null,
     val review: ReviewApi? = null,
+    val uiPlacements: StateFlow<persona.core.contracts.UIPlacementSnapshot?>? = null,
 )
 
 interface ChatWiringSource {
@@ -207,7 +208,9 @@ fun ChatDestination(
     val services = remember(context) { EntryPointAccessors.fromApplication(context, ChatServices::class.java) }
     val requested = SessionKey(route.machineId, route.sessionId)
     val source = services.chatWiring()
-    val wiring by remember(source, requested) { source.bindingsFor(requested) }.collectAsStateWithLifecycle()
+    val wiring by key(source, requested) {
+        remember { source.bindingsFor(requested) }.collectAsStateWithLifecycle()
+    }
     if (wiring == null) { androidx.compose.material3.CircularProgressIndicator(); return }
     val metadata by services.sessions().sessions.collectAsStateWithLifecycle()
     val routingState = wiring?.connection?.state?.collectAsStateWithLifecycle()?.value
@@ -285,6 +288,7 @@ fun ChatDestination(
     androidx.compose.runtime.CompositionLocalProvider(
         LocalUsageRead provides wiring?.usage,
         LocalReviewApi provides activeReview,
+        persona.core.moduleapi.LocalUIPlacementSnapshots provides wiring?.uiPlacements,
     ) {
         Box(Modifier.fillMaxSize()) {
             ChatScreen(session, services.chats(), services.messages(),

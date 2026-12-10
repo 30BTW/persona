@@ -2,6 +2,8 @@
 
 package persona.core.contracts
 
+import persona.core.contracts.generated.UIPlacementOwnerRef
+
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.decodeSidebarPrefsOrNull
 import persona.core.contracts.stream.NativeStreamSchema
@@ -72,6 +74,8 @@ data class Hello(
     @SerialName("image_limits") val imageLimits: ImageLimitsTable? = null,
     /** True when the authenticated socket session is read-only (`wsHello.read_only`). */
     @SerialName("read_only") val readOnly: Boolean = false,
+    /** The Hub's fixed public layout owner, even when that Manager is offline. */
+    @SerialName("ui_placements_owner") val uiPlacementsOwner: UIPlacementOwnerRef? = null,
 ) : ServerEvent {
     fun imageLimitsFor(agent: String? = null): ImageLimits =
         (imageLimits ?: ImageLimitsTable.Standard).forAgent(agent)
@@ -432,6 +436,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
         val type = (obj["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         return when (type) {
             "hello" -> input.json.decodeFromJsonElement<Hello>(obj)
+            "ui_placements_changed" -> UIPlacementsChangedEvent(input.json.decodeFromJsonElement(obj))
             "items" -> input.json.decodeFromJsonElement<ItemsEvent>(obj)
             "sessions" -> input.json.decodeFromJsonElement<SessionsEvent>(obj).let { event ->
                 event.copy(sessions = event.sessions.map { it.copy(machineId = event.machineId) })
@@ -526,6 +531,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
         val output = encoder as? JsonEncoder ?: throw SerializationException("Events require JSON")
         val (type, payload) = when (value) {
             is Hello -> "hello" to output.json.encodeToJsonElement(value)
+            is UIPlacementsChangedEvent -> "ui_placements_changed" to output.json.encodeToJsonElement(value.invalidation)
             is ItemsEvent -> "items" to output.json.encodeToJsonElement(value)
             is SessionRowEvent -> "session" to output.json.encodeToJsonElement(value)
             is SessionsEvent -> "sessions" to output.json.encodeToJsonElement(value)
@@ -605,11 +611,16 @@ object HelloSerializer : WireSerializer<Hello>(Hello.generatedSerializer()) {
         val input = decoder as? JsonDecoder ?: throw SerializationException("Wire models require JSON")
         val obj = input.decodeJsonElement() as? JsonObject ?: throw SerializationException("Expected hello object")
         val limits = parseImageLimitsTable(obj["image_limits"])
-        val withoutLimits = JsonObject(obj.filterKeys { it != "image_limits" })
+        val placementOwner = obj["ui_placements_owner"]?.let { owner ->
+            runCatching {
+                input.json.decodeFromJsonElement<UIPlacementOwnerRef>(owner)
+            }.getOrNull()
+        }
+        val base = JsonObject(obj.filterKeys { it != "image_limits" && it != "ui_placements_owner" })
         return input.json.decodeFromJsonElement(
             object : WireSerializer<Hello>(Hello.generatedSerializer()) {},
-            withoutLimits,
-        ).copy(imageLimits = limits)
+            base,
+        ).copy(imageLimits = limits, uiPlacementsOwner = placementOwner)
     }
 }
 object HubMeshSerializer : WireSerializer<HubMesh>(HubMesh.generatedSerializer())

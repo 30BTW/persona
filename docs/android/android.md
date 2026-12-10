@@ -718,6 +718,12 @@ Four things the hub already sends, drawn on Android (the hub's rules: `docs/assi
 
 ## Session controls, session origin and capabilities
 
+**Search in a conversation** opens from **More actions** by default. An accepted Android placement can pin or hide the same
+action. The conversation uses its own Hub's public layout, read in the background when the authenticated socket announces
+`ui_placements_v1`. A matching invalidation or reconnection triggers another read. The app can reuse a snapshot during the
+current pairing when the Hub confirms the same scope and owner. With no matching snapshot, the native menu is ready immediately.
+The app reads the layout without offering placement editing. See [Optional UI placements](../protocol/protocol.md#optional-ui-placements).
+
 Ported 2026-11-02 from the old App on the main line (inventory items C5–C7, C9, D2–D5). The rules match iOS; the logic is in `core:domain`: `sort/SessionSource.kt` (capabilities, origin wording, resume commands), `sort/AgentClose.kt` (close confirmation), `answer/RequestPresentation.kt` ("Always allow").
 
 - Session origin and capabilities (`docs/protocol/protocol.md` ("Codex sources and capabilities")): `Session` carries `source_kind` (`codex_app_server` / `codex_history` / `identity_conflict` / `runtime`), `source_thread_id`, `read_only_reason`, `capabilities` (read / send / interrupt / approve / terminal / attach, plus optional `modes`, `close`, `rename`, `model`, `rewind` and `rewind_code`), `attached`, `agent_label`. Old sessions without `source_kind` can do everything; sessions with an origin only get capabilities that are explicitly true (a missing field means no, except that missing `modes` keeps the older agent-based fallback, and a missing `close`, `rename`, `model`, `rewind` or `rewind_code` keeps the terminal rule below: an older node; a declared one wins, the same rule on every client, #6294); `canAttach` = has an origin, `attach` is true, and not yet `attached`. Before session metadata arrives the phone doesn't block anything (the hub / node will still refuse); read-only and capability checks use the metadata that is known.

@@ -285,6 +285,60 @@ func TestUIPlacementsPreserveOpenScopeIDs(t *testing.T) {
 	requireLimit(reread.Layout.Overrides, futureScope, futureLimit)
 }
 
+func TestAndroidFindCanBeAdoptedWithoutChangingOtherHosts(t *testing.T) {
+	store := &platformtest.MemStore{}
+	mux := http.NewServeMux()
+	// An existing layout was saved before Find had an Android implementation.
+	Routes(muxBinder(mux), "carrier", func() Store { return store }, func(context.Context, assistantwire.UIPlacementInvalidation) {}, func() []assistantwire.UIPlacementBucket {
+		return []assistantwire.UIPlacementBucket{{
+			Scope: "global", RegionID: ConversationHeader, Entries: []assistantwire.UIPlacementEntry{{
+				ID: ConversationTasks, Binding: &assistantwire.UIPlacementBinding{Hosts: []string{"web"}},
+				Visibility: assistantwire.UIPlacementVisibilityPinned,
+			}},
+		}}
+	})
+	call := func(method string, body []byte) *httptest.ResponseRecorder {
+		return uiPlacementRequest(mux, method, assistantwire.UIPlacementsPath, "example-hub", "full", body)
+	}
+	find := func(state assistantwire.UIPlacementState, scope assistantwire.UIPlacementScope) (assistantwire.UIPlacementEntry, bool) {
+		for _, bucket := range state.Effective {
+			if bucket.Scope == scope && bucket.RegionID == ConversationHeader {
+				for _, entry := range bucket.Entries {
+					if entry.ID == conversationFind {
+						return entry, true
+					}
+				}
+			}
+		}
+		return assistantwire.UIPlacementEntry{}, false
+	}
+
+	before := response[assistantwire.UIPlacementState](t, call(http.MethodGet, nil), http.StatusOK)
+	if _, exists := find(before, "compact"); exists {
+		t.Fatal("recommendation alone added Find to the accepted layout")
+	}
+	target := &assistantwire.UIPlacementTarget{Scope: "android:compact", RegionID: ConversationHeader, ID: conversationFind}
+	req := assistantwire.UIPlacementPatch{Owner: before.Layout.Owner, Revision: before.Layout.Revision, Operations: []assistantwire.UIPlacementOp{{
+		Op: assistantwire.UIPlacementOpAdoptRecommendation, Revision: before.Layout.Revision,
+		RecommendationDigest: before.Recommendation.Digest,
+		Confirmed:            []assistantwire.UIPlacementConfirmation{{Target: *target, Leaf: assistantwire.UIPlacementLeafBinding}},
+	}, {
+		Op: assistantwire.UIPlacementOpSetVisibility, Target: target, Visibility: assistantwire.UIPlacementVisibilityPinned,
+	}}}
+	response[assistantwire.UIPlacementReceipt](t, call(http.MethodPatch, encode(t, req)), http.StatusOK)
+	after := response[assistantwire.UIPlacementState](t, call(http.MethodGet, nil), http.StatusOK)
+	entry, exists := find(after, "android:compact")
+	if !exists || entry.Binding == nil || !slices.Equal(entry.Binding.Hosts, []string{"android"}) ||
+		entry.Visibility != assistantwire.UIPlacementVisibilityPinned {
+		t.Fatalf("Android compact Find: %+v", entry)
+	}
+	for _, scope := range []assistantwire.UIPlacementScope{"global", "compact", "regular", "ios:compact", "android:regular"} {
+		if _, exists := find(after, scope); exists {
+			t.Fatalf("Android compact adoption reached %q", scope)
+		}
+	}
+}
+
 func TestUIPlacementsValidationAndFailedCommit(t *testing.T) {
 	store := &platformtest.MemStore{}
 	mux := http.NewServeMux()
