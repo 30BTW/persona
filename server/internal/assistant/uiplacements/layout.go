@@ -132,11 +132,19 @@ func withBucket(sheet Sheet, bucket Bucket) Sheet {
 }
 
 func (s Sheet) layers(where Location) []Bucket {
-	global := s.at(Location{scope: globalScope(), key: where.key})
-	if where.scope == globalScope() {
-		return []Bucket{global}
+	scopes := where.scope.layers()
+	layers := make([]Bucket, 0, len(scopes))
+	for _, scope := range scopes {
+		layers = append(layers, s.at(Location{scope: scope, key: where.key}))
 	}
-	return []Bucket{global, s.at(where)}
+	return layers
+}
+
+func (s Sheet) defines(where Location) bool {
+	scopes := where.scope.layers()
+	return slices.ContainsFunc(s.sheet, func(bucket Bucket) bool {
+		return bucket.location.key == where.key && slices.Contains(scopes, bucket.location.scope)
+	})
 }
 
 // Layout is the accepted baseline and explicit overrides for one owner. The zero Layout is unset.
@@ -199,9 +207,10 @@ func (r Recommendation) allowsVariant(where Location, variant Label) bool {
 	if recommended.style.variant == opt.Some(variant) {
 		return true
 	}
+	scopes := where.scope.layers()
 	for _, choice := range r.choices {
 		if choice.location.key == where.key &&
-			(choice.location.scope == where.scope || choice.location.scope == globalScope()) &&
+			slices.Contains(scopes, choice.location.scope) &&
 			slices.Contains(choice.variants, variant) {
 			return true
 		}

@@ -149,16 +149,6 @@ func (t Target) knownRegion(r Recommendation) bool {
 	return t.location.scope.editable() && r.baseline.defines(t.location)
 }
 
-func (s Sheet) defines(where Location) bool {
-	for _, bucket := range s.sheet {
-		if bucket.location.key == where.key &&
-			(bucket.location.scope == globalScope() || bucket.location.scope == where.scope) {
-			return true
-		}
-	}
-	return false
-}
-
 func (t Target) accepted(l Layout, r Recommendation) bool {
 	if t.key.IsNone() {
 		return false

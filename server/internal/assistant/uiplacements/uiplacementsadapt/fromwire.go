@@ -28,7 +28,7 @@ func (d *decoder) location(scope assistantwire.UIPlacementScope, region assistan
 	if d.err != nil {
 		return where
 	}
-	return uiplacements.NewLocation(uiplacements.ParseScope(string(scope)), key)
+	return uiplacements.NewLocation(uiplacements.ParseScope(scope.String()), key)
 }
 
 func (d *decoder) entry(row assistantwire.UIPlacementEntry) (entry uiplacements.Entry) {

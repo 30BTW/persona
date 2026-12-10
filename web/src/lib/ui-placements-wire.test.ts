@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  parseUIPlacementScope,
   parseUIPlacementVisibility,
   UIPLACEMENT_OP_OPS,
   type UIPlacementBucket,
@@ -41,7 +40,12 @@ describe("optional UI placements", () => {
     expect(zero?.limit).toBe(0);
     expect(expected.receipt.layout.revision).toBe(expected.invalidation.revision);
     expect(expected.receipt.layout.owner).toEqual(expected.invalidation.owner);
-    expect(expected.invalidation.scopes.map(parseUIPlacementScope)).toEqual(expected.invalidation.scopes);
+    const editedScopes = input.patch.operations.flatMap((operation) =>
+      operation.op === "adopt_recommendation"
+        ? operation.confirmed.map(({ target }) => target.scope)
+        : [operation.target.scope],
+    );
+    expect(new Set(expected.invalidation.scopes)).toEqual(new Set(editedScopes));
     expect(expected.rejection).toEqual({ code: "revision_conflict", reread: true });
   });
 

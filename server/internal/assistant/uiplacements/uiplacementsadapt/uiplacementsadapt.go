@@ -79,7 +79,7 @@ func Project(current Record, recommendation assistantwire.UIPlacementRecommendat
 	if err != nil {
 		return nil, err
 	}
-	view, failure := outcome.Unpack(uiplacements.Project(layout, rec, uiplacements.ParseScope(string(scope))))
+	view, failure := outcome.Unpack(uiplacements.Project(layout, rec, uiplacements.ParseScope(scope.String())))
 	if failure != nil {
 		return nil, failureError("projection", failure)
 	}

@@ -83,12 +83,12 @@
             },
             {
               "op": "set_limit",
-              "target": {"scope": "compact", "region_id": "core/conversation.header"},
+              "target": {"scope": "ios:compact", "region_id": "core/conversation.header"},
               "limit": 0
             },
             {
               "op": "set_variant",
-              "target": {"scope": "regular", "region_id": "core/conversation.header"},
+              "target": {"scope": "web:regular", "region_id": "core/conversation.header"},
               "variant": "padded"
             },
             {
@@ -107,7 +107,7 @@
               "confirmed": [
                 {
                   "target": {
-                    "scope": "compact",
+                    "scope": "ios:compact",
                     "region_id": "core/conversation.header",
                     "id": "core/conversation.tasks"
                   },
@@ -143,7 +143,7 @@
                 "variant": "standard"
               },
               {
-                "scope": "compact",
+                "scope": "ios:compact",
                 "region_id": "core/conversation.header",
                 "entries": [{"id": "core/conversation.tasks", "visibility": "more"}]
               }
@@ -155,15 +155,15 @@
                 "entries": [{"id": "core/conversation.find"}],
                 "order": ["core/conversation.find", "core/conversation.tasks"]
               },
-              {"scope": "compact", "region_id": "core/conversation.header", "limit": 0},
-              {"scope": "regular", "region_id": "core/conversation.header", "variant": "padded"}
+              {"scope": "ios:compact", "region_id": "core/conversation.header", "limit": 0},
+              {"scope": "web:regular", "region_id": "core/conversation.header", "variant": "padded"}
             ]
           }
         },
         "invalidation": {
           "owner": {"kind": "hub_public", "hub_scope": "example-hub", "manager_id": "layout-manager"},
           "revision": "layout-b",
-          "scopes": ["global", "compact", "regular"]
+          "scopes": ["global", "ios:compact", "web:regular"]
         },
         "rejection": {"code": "revision_conflict", "reread": true}
       }

@@ -116,44 +116,13 @@ value class UIPlacementManagerID(val raw: String) {
 }
 
 /**
- * Global defaults apply to both form factors. A scoped layer takes precedence over its global layer. A value this app
- * does not know decodes to Unknown with the raw value, and encodes back as it came.
+ * A shared, form-factor, or client-specific layer. Client-specific scopes inherit their form factor, which inherits
+ * global. It encodes as the bare string.
  */
-@Serializable(with = UIPlacementScopeSerializer::class)
-sealed interface UIPlacementScope {
-    val raw: String
-
-    data object Global : UIPlacementScope { override val raw: String = "global" }
-    data object Compact : UIPlacementScope { override val raw: String = "compact" }
-    data object Regular : UIPlacementScope { override val raw: String = "regular" }
-
-    /** A value this app does not know, kept as it came. */
-    data class Unknown(override val raw: String) : UIPlacementScope
-
-    companion object {
-        val ALL: List<UIPlacementScope> = listOf(UIPlacementScope.Global, UIPlacementScope.Compact, UIPlacementScope.Regular)
-
-        fun of(raw: String): UIPlacementScope = when (raw) {
-            "global" -> UIPlacementScope.Global
-            "compact" -> UIPlacementScope.Compact
-            "regular" -> UIPlacementScope.Regular
-            else -> UIPlacementScope.Unknown(raw)
-        }
-    }
-}
-
-object UIPlacementScopeSerializer : KSerializer<UIPlacementScope> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.UIPlacementScope", PrimitiveKind.STRING)
-
-    override fun deserialize(decoder: Decoder): UIPlacementScope {
-        val raw = decoder.decodeString()
-        val value = UIPlacementScope.of(raw)
-        return value
-    }
-
-    override fun serialize(encoder: Encoder, value: UIPlacementScope) {
-        encoder.encodeString(value.raw)
-    }
+@Serializable
+@JvmInline
+value class UIPlacementScope(val raw: String) {
+    override fun toString(): String = raw
 }
 
 /**
@@ -220,7 +189,7 @@ data class UIPlacementEntry(
  */
 @Serializable
 data class UIPlacementBucket(
-    val scope: UIPlacementScope = UIPlacementScope.Unknown(""),
+    val scope: UIPlacementScope = UIPlacementScope(""),
     @SerialName("region_id") val regionId: UIPlacementRegionID = UIPlacementRegionID(""),
     val entries: List<UIPlacementEntry>? = null,
     val order: List<UIPlacementID>? = null,
@@ -229,8 +198,8 @@ data class UIPlacementBucket(
 )
 
 /**
- * An owner's accepted baseline and explicitly edited leaves. Evaluation layers global baseline, scoped baseline,
- * global overrides and scoped overrides, in that order.
+ * An owner's accepted baseline and explicitly edited leaves. Apply the baseline first and then the overrides, from
+ * global through form factor to client within each sheet.
  */
 @Serializable
 data class UIPlacementLayout(
@@ -245,7 +214,7 @@ data class UIPlacementLayout(
  */
 @Serializable
 data class UIPlacementVariantChoices(
-    val scope: UIPlacementScope = UIPlacementScope.Unknown(""),
+    val scope: UIPlacementScope = UIPlacementScope(""),
     @SerialName("region_id") val regionId: UIPlacementRegionID = UIPlacementRegionID(""),
     val variants: List<UIPlacementVariantID> = emptyList(),
 )
@@ -266,7 +235,7 @@ data class UIPlacementRecommendation(
 
 @Serializable
 data class UIPlacementTarget(
-    val scope: UIPlacementScope = UIPlacementScope.Unknown(""),
+    val scope: UIPlacementScope = UIPlacementScope(""),
     @SerialName("region_id") val regionId: UIPlacementRegionID = UIPlacementRegionID(""),
     /**
      * Required for an entry leaf. Omit for a region leaf.

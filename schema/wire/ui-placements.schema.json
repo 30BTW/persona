@@ -58,9 +58,9 @@
     },
     "UIPlacementScope": {
       "type": "string",
-      "x-enum": "closed",
-      "enum": ["global", "compact", "regular"],
-      "description": "Global defaults apply to both form factors. A scoped layer takes precedence over its global layer."
+      "x-id": "UIPlacementScope",
+      "pattern": "^(global|compact|regular|[a-z][a-z0-9_-]*:(compact|regular))$",
+      "description": "A shared, form-factor, or client-specific layer. Client-specific scopes inherit their form factor, which inherits global."
     },
     "UIPlacementVisibility": {
       "type": "string",
@@ -100,7 +100,7 @@
     },
     "UIPlacementLayout": {
       "type": "object",
-      "description": "An owner's accepted baseline and explicitly edited leaves. Evaluation layers global baseline, scoped baseline, global overrides and scoped overrides, in that order.",
+      "description": "An owner's accepted baseline and explicitly edited leaves. Apply the baseline first and then the overrides, from global through form factor to client within each sheet.",
       "required": ["owner", "revision", "baseline", "overrides"],
       "properties": {
         "owner": {"$ref": "#/$defs/UIPlacementOwnerRef"},

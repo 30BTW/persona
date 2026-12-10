@@ -88,7 +88,10 @@ type writeCase struct {
 			Rejection    *assistantwire.UIPlacementRejection
 		}
 	}
-	Expected struct{ Layout json.RawMessage }
+	Expected struct {
+		Layout json.RawMessage
+		Views  []projectionFixture
+	}
 }
 
 func TestNamedWriteFixturesPreserveTheSettingOrRejectTheWholeBatch(t *testing.T) {
@@ -125,8 +128,25 @@ func TestNamedWriteFixturesPreserveTheSettingOrRejectTheWholeBatch(t *testing.T)
 				want = initial
 			}
 			matchJSON(t, current.Stored, want)
+			for _, view := range c.Expected.Views {
+				view.check(t, current, recommendation)
+			}
 		})
 	}
+}
+
+type projectionFixture struct {
+	Scope      assistantwire.UIPlacementScope
+	Projection []assistantwire.UIPlacementBucket
+}
+
+func (view projectionFixture) check(t *testing.T, current uiplacementsadapt.Record, rec assistantwire.UIPlacementRecommendation) []assistantwire.UIPlacementBucket {
+	t.Helper()
+	got, err := uiplacementsadapt.Project(current, rec, view.Scope)
+	if err != nil || !reflect.DeepEqual(got, view.Projection) {
+		t.Fatalf("%s at %s: projection = %+v, error %v, want %+v", view.Scope, rec.Digest, got, err, view.Projection)
+	}
+	return got
 }
 
 type visibleEntry struct {
@@ -146,10 +166,9 @@ type upgradeCase struct {
 	}
 	Expected struct {
 		Views []struct {
-			Scope      assistantwire.UIPlacementScope
-			Host       string
-			Projection []assistantwire.UIPlacementBucket
-			Visible    []visibleEntry
+			projectionFixture
+			Host    string
+			Visible []visibleEntry
 		}
 	}
 }
@@ -157,12 +176,10 @@ type upgradeCase struct {
 func TestUpgradeFixturesFreezeTheVisibleLayout(t *testing.T) {
 	for _, c := range fixtures[upgradeCase](t, "upgrades") {
 		t.Run(c.Name, func(t *testing.T) {
+			current := uiplacementsadapt.Record{Stored: c.Input.Layout}
 			for _, view := range c.Expected.Views {
 				for _, rec := range []assistantwire.UIPlacementRecommendation{c.Input.Before, c.Input.After} {
-					got, err := uiplacementsadapt.Project(uiplacementsadapt.Record{Stored: c.Input.Layout}, rec, view.Scope)
-					if err != nil || !reflect.DeepEqual(got, view.Projection) {
-						t.Fatalf("%s at %s: projection = %+v, error %v, want %+v", view.Host, rec.Digest, got, err, view.Projection)
-					}
+					got := view.check(t, current, rec)
 					var visible []visibleEntry
 					for _, bucket := range got {
 						for _, entry := range bucket.Entries {
@@ -172,7 +189,7 @@ func TestUpgradeFixturesFreezeTheVisibleLayout(t *testing.T) {
 							}
 						}
 					}
-					if !reflect.DeepEqual(visible, view.Visible) {
+					if !slices.Equal(visible, view.Visible) {
 						t.Errorf("%s at %s: visible = %+v, want %+v", view.Host, rec.Digest, visible, view.Visible)
 					}
 				}

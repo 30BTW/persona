@@ -193,38 +193,24 @@ public nonisolated struct UIPlacementManagerID: RawRepresentable, Codable, Hasha
     }
 }
 
-/// Global defaults apply to both form factors. A scoped layer takes precedence over its global layer.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum UIPlacementScope: Codable, Hashable, Sendable {
-    case global
-    case compact
-    case regular
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [UIPlacementScope] = [.global, .compact, .regular]
+/// A shared, form-factor, or client-specific layer. Client-specific scopes inherit their form factor, which inherits
+/// global.
+/// It encodes as the bare string.
+public nonisolated struct UIPlacementScope: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
 
     public init(rawValue: String) {
-        switch rawValue {
-        case "global": self = .global
-        case "compact": self = .compact
-        case "regular": self = .regular
-        default: self = .unknown(rawValue)
-        }
+        self.rawValue = rawValue
     }
 
-    public var rawValue: String {
-        switch self {
-        case .global: "global"
-        case .compact: "compact"
-        case .regular: "regular"
-        case .unknown(let raw): raw
-        }
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
     }
+
+    public var description: String { rawValue }
 
     public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
+        rawValue = try decoder.singleValueContainer().decode(String.self)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -331,7 +317,7 @@ public nonisolated struct UIPlacementBucket: Codable, Hashable, Sendable {
     public var limit: Int?
     public var variant: UIPlacementVariantID?
 
-    public init(scope: UIPlacementScope = .unknown(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), entries: [UIPlacementEntry]? = nil, order: [UIPlacementID]? = nil, limit: Int? = nil, variant: UIPlacementVariantID? = nil) {
+    public init(scope: UIPlacementScope = UIPlacementScope(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), entries: [UIPlacementEntry]? = nil, order: [UIPlacementID]? = nil, limit: Int? = nil, variant: UIPlacementVariantID? = nil) {
         self.scope = scope
         self.regionId = regionId
         self.entries = entries
@@ -351,7 +337,7 @@ public nonisolated struct UIPlacementBucket: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? .unknown("")
+        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? UIPlacementScope("")
         self.regionId = (try? c.decodeIfPresent(UIPlacementRegionID.self, forKey: .regionId)) ?? UIPlacementRegionID("")
         self.entries = try? c.decodeIfPresent([UIPlacementEntry].self, forKey: .entries)
         self.order = try? c.decodeIfPresent([UIPlacementID].self, forKey: .order)
@@ -360,8 +346,8 @@ public nonisolated struct UIPlacementBucket: Codable, Hashable, Sendable {
     }
 }
 
-/// An owner's accepted baseline and explicitly edited leaves. Evaluation layers global baseline, scoped baseline,
-/// global overrides and scoped overrides, in that order.
+/// An owner's accepted baseline and explicitly edited leaves. Apply the baseline first and then the overrides, from
+/// global through form factor to client within each sheet.
 public nonisolated struct UIPlacementLayout: Codable, Hashable, Sendable {
     public var owner: UIPlacementOwnerRef
     public var revision: UIPlacementRevision
@@ -397,7 +383,7 @@ public nonisolated struct UIPlacementVariantChoices: Codable, Hashable, Sendable
     public var regionId: UIPlacementRegionID
     public var variants: [UIPlacementVariantID]
 
-    public init(scope: UIPlacementScope = .unknown(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), variants: [UIPlacementVariantID] = []) {
+    public init(scope: UIPlacementScope = UIPlacementScope(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), variants: [UIPlacementVariantID] = []) {
         self.scope = scope
         self.regionId = regionId
         self.variants = variants
@@ -411,7 +397,7 @@ public nonisolated struct UIPlacementVariantChoices: Codable, Hashable, Sendable
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? .unknown("")
+        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? UIPlacementScope("")
         self.regionId = (try? c.decodeIfPresent(UIPlacementRegionID.self, forKey: .regionId)) ?? UIPlacementRegionID("")
         self.variants = (try? c.decodeIfPresent([UIPlacementVariantID].self, forKey: .variants)) ?? []
     }
@@ -451,7 +437,7 @@ public nonisolated struct UIPlacementTarget: Codable, Hashable, Sendable {
     /// Required for an entry leaf. Omit for a region leaf.
     public var id: UIPlacementID?
 
-    public init(scope: UIPlacementScope = .unknown(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), id: UIPlacementID? = nil) {
+    public init(scope: UIPlacementScope = UIPlacementScope(""), regionId: UIPlacementRegionID = UIPlacementRegionID(""), id: UIPlacementID? = nil) {
         self.scope = scope
         self.regionId = regionId
         self.id = id
@@ -465,7 +451,7 @@ public nonisolated struct UIPlacementTarget: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? .unknown("")
+        self.scope = (try? c.decodeIfPresent(UIPlacementScope.self, forKey: .scope)) ?? UIPlacementScope("")
         self.regionId = (try? c.decodeIfPresent(UIPlacementRegionID.self, forKey: .regionId)) ?? UIPlacementRegionID("")
         self.id = try? c.decodeIfPresent(UIPlacementID.self, forKey: .id)
     }

@@ -76,24 +76,13 @@ export function uIPlacementManagerID(raw: string): UIPlacementManagerID {
 }
 
 /**
- * Global defaults apply to both form factors. A scoped layer takes precedence over its global layer.
+ * A shared, form-factor, or client-specific layer. Client-specific scopes inherit their form factor, which inherits
+ * global.
  */
-export type UIPlacementScope = "global" | "compact" | "regular";
-export const UIPLACEMENT_SCOPES: readonly UIPlacementScope[] = ["global", "compact", "regular"];
-
-/** A UIPlacementScope this app does not know, kept as it came. */
-export interface UnknownUIPlacementScope {
-  unknown: string;
-}
-
-/** A raw UIPlacementScope: one this app knows, or UnknownUIPlacementScope with the raw value. */
-export function parseUIPlacementScope(raw: string): UIPlacementScope | UnknownUIPlacementScope {
-  const known = UIPLACEMENT_SCOPES.find((value) => value === raw);
-  if (known !== undefined) {
-    return known;
-  }
-  const unknown: UnknownUIPlacementScope = { unknown: raw };
-  return unknown;
+export type UIPlacementScope = string;
+/** A UIPlacementScope from its raw string. */
+export function uIPlacementScope(raw: string): UIPlacementScope {
+  return raw;
 }
 
 export type UIPlacementVisibility = "pinned" | "more" | "hidden";
@@ -143,8 +132,8 @@ export interface UIPlacementBucket {
 }
 
 /**
- * An owner's accepted baseline and explicitly edited leaves. Evaluation layers global baseline, scoped baseline,
- * global overrides and scoped overrides, in that order.
+ * An owner's accepted baseline and explicitly edited leaves. Apply the baseline first and then the overrides, from
+ * global through form factor to client within each sheet.
  */
 export interface UIPlacementLayout {
   owner: UIPlacementOwnerRef;

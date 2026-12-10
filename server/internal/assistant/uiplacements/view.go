@@ -12,7 +12,8 @@ import (
 func Project(layout Layout, recommendation Recommendation, scope Scope) (out outcome.Of[Sheet, Fail]) {
 	layout.known()
 	recommendation.known()
-	if !scope.editable() {
+	scopes := scope.layers()
+	if len(scopes) == 0 {
 		return out.Err(bad("scope"))
 	}
 	seen := make(map[Key]bool)
@@ -20,7 +21,7 @@ func Project(layout Layout, recommendation Recommendation, scope Scope) (out out
 	for _, sheet := range []Sheet{layout.baseline, layout.overrides} {
 		for _, layer := range sheet.sheet {
 			where := layer.location
-			if seen[where.key] || (where.scope != globalScope() && where.scope != scope) {
+			if seen[where.key] || !slices.Contains(scopes, where.scope) {
 				continue
 			}
 			seen[where.key] = true

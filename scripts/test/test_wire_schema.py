@@ -611,6 +611,15 @@ class WireSchema(unittest.TestCase):
         for fname, doc in docs.items():
             self.assertEqual(sorted(set(doc["$defs"]) - reached[fname]), [], f"{fname}: definitions no sample reaches")
 
+    def test_ui_placement_scope_ids(self):
+        scope = wire_schemas()["ui-placements.schema.json"]["$defs"]["UIPlacementScope"]
+        self.assertEqual(scope["x-id"], "UIPlacementScope")
+        self.assertNotIn("enum", scope)
+        for case in cases("ui-placements/scope-ids.json"):
+            raw = case["input"]
+            with self.subTest(scope=raw):
+                self.assertEqual(re.fullmatch(scope["pattern"], raw) is not None, case["valid"])
+
     def test_places_carry_the_list_counts(self):
         for where, c in domain_cases("todo-counts"):
             self.assertEqual(c["expected"]["places"]["counts"], c["expected"]["counts"], where)

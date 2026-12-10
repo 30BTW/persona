@@ -64,28 +64,12 @@ type UIPlacementManagerID string
 // String returns the ID as it is on the wire.
 func (v UIPlacementManagerID) String() string { return string(v) }
 
-// UIPlacementScope: global defaults apply to both form factors. A scoped layer takes precedence over its global
-// layer.
-// A value this side does not know keeps its raw string and is not Valid.
+// UIPlacementScope: A shared, form-factor, or client-specific layer. Client-specific scopes inherit their form
+// factor, which inherits global.
 type UIPlacementScope string
 
-const (
-	UIPlacementScopeGlobal  UIPlacementScope = "global"
-	UIPlacementScopeCompact UIPlacementScope = "compact"
-	UIPlacementScopeRegular UIPlacementScope = "regular"
-)
-
-// UIPlacementScopes are the values of UIPlacementScope, in order.
-var UIPlacementScopes = []UIPlacementScope{UIPlacementScopeGlobal, UIPlacementScopeCompact, UIPlacementScopeRegular}
-
-// Valid reports whether v is one of UIPlacementScopes.
-func (v UIPlacementScope) Valid() bool {
-	switch v {
-	case UIPlacementScopeGlobal, UIPlacementScopeCompact, UIPlacementScopeRegular:
-		return true
-	}
-	return false
-}
+// String returns the ID as it is on the wire.
+func (v UIPlacementScope) String() string { return string(v) }
 
 // UIPlacementVisibility is a closed set of values.
 // A value this side does not know keeps its raw string and is not Valid.
@@ -133,8 +117,8 @@ type UIPlacementBucket struct {
 	Variant  UIPlacementVariantID `json:"variant,omitempty"`
 }
 
-// UIPlacementLayout: an owner's accepted baseline and explicitly edited leaves. Evaluation layers global baseline,
-// scoped baseline, global overrides and scoped overrides, in that order.
+// UIPlacementLayout: an owner's accepted baseline and explicitly edited leaves. Apply the baseline first and then the
+// overrides, from global through form factor to client within each sheet.
 type UIPlacementLayout struct {
 	Owner     UIPlacementOwnerRef `json:"owner"`
 	Revision  UIPlacementRevision `json:"revision"`

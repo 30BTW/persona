@@ -11,18 +11,23 @@ import (
 // Key is an entry or region's stable namespaced identifier. The zero Key is no identifier.
 type Key struct{ key string }
 
+const lowerLetters = "abcdefghijklmnopqrstuvwxyz"
+const lowerAlphanumerics = lowerLetters + "0123456789"
+
+func validNamespace(name string) bool {
+	return name != "" && strings.ContainsRune(lowerLetters, rune(name[0])) &&
+		strings.Trim(name, lowerAlphanumerics+"_-") == ""
+}
+
 // ParseKey checks the syntax. Namespace grants and uniqueness across declarations belong to the composition root.
 func ParseKey(raw string) (out outcome.Of[Key, Fail]) {
 	namespace, path, ok := strings.Cut(raw, "/")
-	const letters = "abcdefghijklmnopqrstuvwxyz"
-	const alphanumerics = letters + "0123456789"
-	if !ok || namespace == "" || !strings.ContainsRune(letters, rune(namespace[0])) ||
-		strings.Trim(namespace, alphanumerics+"_-") != "" {
+	if !ok || !validNamespace(namespace) {
 		return out.Err(bad("key"))
 	}
 	for segment := range strings.SplitSeq(path, "/") {
-		if segment == "" || !strings.ContainsRune(alphanumerics, rune(segment[0])) ||
-			strings.Trim(segment, alphanumerics+"._-") != "" {
+		if segment == "" || !strings.ContainsRune(lowerAlphanumerics, rune(segment[0])) ||
+			strings.Trim(segment, lowerAlphanumerics+"._-") != "" {
 			return out.Err(bad("key"))
 		}
 	}
@@ -84,21 +89,29 @@ func ParseDigest(raw string) (out outcome.Of[Digest, Fail]) {
 	return out.Ok(Digest{digest: raw})
 }
 
-// Scope names a form factor or the shared layer. The zero Scope is unspecified.
+// Scope names the shared layer, a form factor, or a client's form factor. The zero Scope is unspecified.
 type Scope struct{ scope string }
 
 // ParseScope retains a scope from a stored row, including scopes introduced by a newer writer.
 func ParseScope(raw string) Scope { return Scope{scope: raw} }
 
-func (s Scope) editable() bool {
-	switch s.scope {
-	case "global", "compact", "regular":
-		return true
-	}
-	return false
-}
+func (s Scope) editable() bool { return len(s.layers()) != 0 }
 
-func globalScope() Scope { return Scope{scope: "global"} }
+// layers returns the applicable scopes in inheritance order. An unrecognized scope has no applicable layers.
+func (s Scope) layers() []Scope {
+	global := Scope{scope: "global"}
+	switch s.scope {
+	case "global":
+		return []Scope{global}
+	case "compact", "regular":
+		return []Scope{global, s}
+	}
+	client, formFactor, ok := strings.Cut(s.scope, ":")
+	if ok && (formFactor == "compact" || formFactor == "regular") && validNamespace(client) {
+		return []Scope{global, Scope{scope: formFactor}, s}
+	}
+	return nil
+}
 
 // Wire returns the scope for the adapter.
 func (s Scope) Wire() string { return s.scope }

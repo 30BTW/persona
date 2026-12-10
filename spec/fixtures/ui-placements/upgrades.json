@@ -91,7 +91,7 @@
         "views": [
           {
             "host": "web",
-            "scope": "regular",
+            "scope": "web:regular",
             "visible": [
               {
                 "region_id": "core/conversation.header",
@@ -110,7 +110,7 @@
             ],
             "projection": [
               {
-                "scope": "regular",
+                "scope": "web:regular",
                 "region_id": "core/conversation.header",
                 "entries": [
                   {
@@ -123,6 +123,26 @@
                     "binding": {"group": "work", "hosts": ["web", "ios"]},
                     "visibility": "pinned"
                   }
+                ],
+                "limit": 2,
+                "variant": "standard"
+              }
+            ]
+          },
+          {
+            "host": "ios",
+            "scope": "ios:compact",
+            "visible": [
+              {"region_id": "core/conversation.header", "id": "core/conversation.find", "visibility": "pinned", "group": "tools", "variant": "standard"},
+              {"region_id": "core/conversation.header", "id": "core/conversation.tasks", "visibility": "pinned", "group": "work", "variant": "standard"}
+            ],
+            "projection": [
+              {
+                "scope": "ios:compact",
+                "region_id": "core/conversation.header",
+                "entries": [
+                  {"id": "core/conversation.find", "binding": {"group": "tools", "hosts": ["web", "ios"]}, "visibility": "pinned"},
+                  {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "ios"]}, "visibility": "pinned"}
                 ],
                 "limit": 2,
                 "variant": "standard"
@@ -211,7 +231,7 @@
         "views": [
           {
             "host": "ios",
-            "scope": "compact",
+            "scope": "ios:compact",
             "visible": [
               {
                 "region_id": "core/library.toolbar",
@@ -223,7 +243,7 @@
             ],
             "projection": [
               {
-                "scope": "compact",
+                "scope": "ios:compact",
                 "region_id": "core/library.toolbar",
                 "entries": [
                   {
@@ -279,6 +299,142 @@
                 ],
                 "limit": 2,
                 "variant": "standard"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "three_layers_resolve_each_sheet_before_applying_the_next",
+      "input": {
+        "layout": {
+          "owner": {"kind": "hub_public", "hub_scope": "example-hub", "manager_id": "layout-manager"},
+          "revision": "layout-a",
+          "baseline": [
+            {
+              "scope": "global",
+              "region_id": "core/conversation.header",
+              "entries": [
+                {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "pinned"}
+              ],
+              "limit": 1,
+              "variant": "standard"
+            },
+            {
+              "scope": "regular",
+              "region_id": "core/conversation.header",
+              "entries": [{"id": "core/conversation.tasks", "visibility": "more"}],
+              "limit": 2,
+              "variant": "spacious"
+            },
+            {"scope": "web:regular", "region_id": "core/conversation.header", "limit": 3, "variant": "dense"},
+            {"scope": "compact", "region_id": "core/conversation.header", "variant": "slim"},
+            {"scope": "regular", "region_id": "core/library.toolbar", "limit": 2},
+            {"scope": "macos:regular", "region_id": "core/sidebar.navigation", "limit": 3},
+            {"scope": "ios:compact", "region_id": "core/file.toolbar", "limit": 4}
+          ],
+          "overrides": [
+            {
+              "scope": "global",
+              "region_id": "core/conversation.header",
+              "entries": [{"id": "core/conversation.tasks", "visibility": "hidden"}],
+              "limit": 4
+            },
+            {
+              "scope": "regular",
+              "region_id": "core/conversation.header",
+              "entries": [{"id": "core/conversation.tasks", "visibility": "more"}],
+              "limit": 5
+            },
+            {
+              "scope": "web:regular",
+              "region_id": "core/conversation.header",
+              "entries": [{"id": "core/conversation.tasks", "visibility": "pinned"}],
+              "limit": 0
+            }
+          ]
+        },
+        "before": {
+          "digest": "previous-recommendation",
+          "baseline": [
+            {
+              "scope": "global",
+              "region_id": "core/conversation.header",
+              "entries": [
+                {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "pinned"}
+              ]
+            }
+          ]
+        },
+        "after": {
+          "digest": "current-recommendation",
+          "baseline": [
+            {
+              "scope": "global",
+              "region_id": "core/conversation.header",
+              "entries": [
+                {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "pinned"},
+                {"id": "module/voice/open", "binding": {"group": "tools", "hosts": ["web", "macos", "harmony"]}, "visibility": "pinned"}
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "views": [
+          {
+            "host": "web",
+            "scope": "web:regular",
+            "visible": [
+              {"region_id": "core/conversation.header", "id": "core/conversation.tasks", "visibility": "pinned", "group": "work", "variant": "dense"}
+            ],
+            "projection": [
+              {
+                "scope": "web:regular",
+                "region_id": "core/conversation.header",
+                "entries": [
+                  {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "pinned"}
+                ],
+                "limit": 0,
+                "variant": "dense"
+              },
+              {"scope": "web:regular", "region_id": "core/library.toolbar", "limit": 2}
+            ]
+          },
+          {
+            "host": "macos",
+            "scope": "macos:regular",
+            "visible": [
+              {"region_id": "core/conversation.header", "id": "core/conversation.tasks", "visibility": "more", "group": "work", "variant": "spacious"}
+            ],
+            "projection": [
+              {
+                "scope": "macos:regular",
+                "region_id": "core/conversation.header",
+                "entries": [
+                  {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "more"}
+                ],
+                "limit": 5,
+                "variant": "spacious"
+              },
+              {"scope": "macos:regular", "region_id": "core/library.toolbar", "limit": 2},
+              {"scope": "macos:regular", "region_id": "core/sidebar.navigation", "limit": 3}
+            ]
+          },
+          {
+            "host": "harmony",
+            "scope": "harmony:compact",
+            "visible": [],
+            "projection": [
+              {
+                "scope": "harmony:compact",
+                "region_id": "core/conversation.header",
+                "entries": [
+                  {"id": "core/conversation.tasks", "binding": {"group": "work", "hosts": ["web", "macos", "harmony"]}, "visibility": "hidden"}
+                ],
+                "limit": 4,
+                "variant": "slim"
               }
             ]
           }
