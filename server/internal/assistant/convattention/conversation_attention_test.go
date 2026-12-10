@@ -27,12 +27,14 @@ func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 // (NodeLayer), so a verdict is not checked against a listed row.
 type attentionHost struct {
 	*platformtest.FakeBase
-	mu        sync.Mutex
-	items     []proto.Item
-	page      func(params map[string]any) (any, error)
-	reads     int
-	fail      int
-	published []string
+	mu          sync.Mutex
+	items       []proto.Item
+	page        func(params map[string]any) (any, error)
+	reads       int
+	fail        int
+	published   []string
+	nodeLayer   bool
+	nodeSession *proto.Session
 }
 
 // newAttention is the conversation attention on an attentionHost with no store.
@@ -76,7 +78,32 @@ func (h *attentionHost) setItems(items ...proto.Item) {
 	h.items = items
 }
 
-func (h *attentionHost) NodeLayer() bool { return false }
+func (h *attentionHost) NodeLayer() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.nodeLayer
+}
+
+func (h *attentionHost) NodeSession(machine, session string) (proto.Session, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.nodeSession == nil || h.nodeSession.MachineID != machine || h.nodeSession.SessionID != session {
+		return proto.Session{}, false
+	}
+	return *h.nodeSession, true
+}
+
+func (h *attentionHost) setNodeSession(sess *proto.Session) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.nodeLayer = true
+	if sess == nil {
+		h.nodeSession = nil
+		return
+	}
+	cp := *sess
+	h.nodeSession = &cp
+}
 
 func (h *attentionHost) PublishSessions(machine string) {
 	h.mu.Lock()
@@ -634,4 +661,78 @@ func (c *Component) mainConversationAttentionState(machine, session, state strin
 		return proto.StateUnread
 	}
 	return proto.StateIdle
+}
+
+func TestFinishConversationAttentionTransientNodeMismatchDoesNotPersistFailed(t *testing.T) {
+	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
+	doneRow := proto.Session{
+		MachineID: "server", SessionID: "conv1", Assistant: true,
+		Status: proto.StatusDone, State: proto.StateUnread, Rev: 11,
+		UpdatedAt: t0.Add(5 * time.Minute), SeenAt: t0.Add(2 * time.Minute),
+	}
+
+	cases := []struct {
+		name      string
+		transient *proto.Session
+	}{
+		{
+			name:      "transient_disconnect",
+			transient: nil,
+		},
+		{
+			name: "transient_working_same_rev",
+			transient: &proto.Session{
+				MachineID: "server", SessionID: "conv1", Assistant: true,
+				Status: proto.StatusWorking, Rev: 11,
+			},
+		},
+		{
+			name: "superseded_rev",
+			transient: &proto.Session{
+				MachineID: "server", SessionID: "conv1", Assistant: true,
+				Status: proto.StatusDone, Rev: 12,
+			},
+		},
+		{
+			name: "compaction_running",
+			transient: &proto.Session{
+				MachineID: "server", SessionID: "conv1", Assistant: true,
+				Status: proto.StatusDone, Rev: 11,
+				Compaction: &proto.Compaction{State: proto.CompactionRunning},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &platformtest.MemStore{}
+			c, h := newAttentionOn(t, store)
+			h.setItems(attentionTranscript(t0, false, false)...)
+			h.setNodeSession(tc.transient)
+
+			// Scan completes while NodeSession reports the transient/mismatched state.
+			if _, ok := c.mainConversationAttention(context.Background(), "server", "conv1", 11); ok {
+				t.Fatalf("expected scan during %s not to cache a verdict", tc.name)
+			}
+			// Must NOT negative-cache Failed: true in memory or store.
+			if entry, cached := c.conversationAttentionCached("server", "conv1", 11); cached {
+				t.Fatalf("unexpected cached entry during %s: %+v", tc.name, entry)
+			}
+			var persisted map[string]conversationAttentionEntry
+			if ok, err := store.Setting(context.Background(), conversationAttentionKey, &persisted); err != nil {
+				t.Fatalf("read store: %v", err)
+			} else if ok && len(persisted) > 0 {
+				t.Fatalf("transient %s persisted cache entries to store: %+v", tc.name, persisted)
+			}
+
+			// Once the node returns to StatusDone at Rev 11 (even across a restart), rescanning succeeds and clears unread.
+			h.setNodeSession(&doneRow)
+			restarted := New(h)
+			row := doneRow
+			restarted.decorateMainConversationAttention(&row)
+			if row.State != proto.StateIdle {
+				t.Fatalf("after recovering from %s: state = %s, want %s", tc.name, row.State, proto.StateIdle)
+			}
+		})
+	}
 }

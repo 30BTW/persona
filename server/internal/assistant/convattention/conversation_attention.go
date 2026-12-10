@@ -168,13 +168,15 @@ func (c *Component) failConversationAttention(machine, session string, rev int64
 }
 
 // finishConversationAttention caches only a revision the node still lists as
-// the same completed turn. Input or a promotion observed during a paged read
-// invalidates that read instead of letting its silent verdict hide new work.
+// the same completed turn. A transient disconnect, active work/compaction, or
+// superseded revision leaves the scan unsettled without persisting Failed: true
+// so a later stable list at the same revision can re-scan cleanly.
 func (c *Component) finishConversationAttention(machine, session string, rev int64, entry conversationAttentionEntry) (conversationAttentionEntry, bool) {
 	if c.host.NodeLayer() {
 		current, ok := c.host.NodeSession(machine, session)
-		if !ok || current.Rev != rev || current.Starting || (current.Status != proto.StatusDone && current.Status != proto.StatusIdle) {
-			return c.failConversationAttention(machine, session, rev)
+		if !ok || current.Rev != rev || current.Starting || current.Compaction.Running() ||
+			(current.Status != proto.StatusDone && current.Status != proto.StatusIdle) {
+			return conversationAttentionEntry{}, false
 		}
 	}
 	c.putConversationAttention(context.Background(), machine, session, entry)
