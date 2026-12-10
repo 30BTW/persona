@@ -810,3 +810,59 @@ test('undated catalog sessions do not fabricate now() and adopt real timestamps 
   assert.ok(Number.isFinite(Date.parse(created.updated_at)))
   assert.ok(Date.parse(created.updated_at) >= beforeStart - 1000)
 })
+
+test('HermesAcp handles synchronous stdin.write throws in answer(), notify(), and call() without unhandled rejections', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hermes-sync-write-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+
+  const makeWorker = async () => {
+    const worker = new HermesAcp({ bin: fixture, cwd: root, env: { ...process.env, HERMES_TEST_STATE: root } })
+    t.after(() => worker.stop())
+    await worker.initialize()
+    return worker
+  }
+
+  // 1. answer() must not reject or leak an unhandledRejection when stdin.write() throws synchronously.
+  const w1 = await makeWorker()
+  w1.child.stdin.write = () => { throw new Error('broken pipe in answer') }
+  await assert.doesNotReject(w1.answer({ id: 'rev-1', method: 'session/request_permission', params: {} }, () => ({ outcome: 'cancelled' })))
+  assert.equal(w1.writable, false, 'synchronous stdin.write throw must mark worker unwritable')
+
+  // 2. notify() must return false without throwing when stdin.write() throws synchronously.
+  const w2 = await makeWorker()
+  w2.child.stdin.write = () => { throw new Error('broken pipe in notify') }
+  assert.equal(w2.notify('session/cancel', { sessionId: 's1' }), false)
+  assert.equal(w2.writable, false)
+
+  // 3. call() must reject cleanly, clear pending, and mark worker unwritable on synchronous stdin.write throw.
+  const w3 = await makeWorker()
+  w3.child.stdin.write = () => { throw new Error('broken pipe in call') }
+  await assert.rejects(w3.call('session/list', {}), /Hermes ACP disconnected/)
+  assert.equal(w3.pending.size, 0)
+  assert.equal(w3.writable, false)
+  assert.deepEqual(unhandled, [])
+})
+
+test('HermesAcp stop() still terminates worker when stdin.end() throws synchronously', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hermes-sync-end-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const worker = new HermesAcp({ bin: fixture, cwd: root, env: { ...process.env, HERMES_TEST_STATE: root } })
+  const pid = worker.child.pid
+  assert.ok(pid)
+  t.after(() => {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    try { process.kill(pid, 'SIGKILL') } catch {}
+  })
+  await worker.initialize()
+  worker.child.stdin.end = () => { throw new Error('broken pipe on end') }
+
+  await assert.doesNotReject(worker.stop())
+  assert.equal(worker.closed, true)
+  assert.ok(worker.child.exitCode !== null || worker.child.signalCode !== null, 'worker process must be terminated even when stdin.end() throws')
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
