@@ -173,35 +173,34 @@ func serveCarrierHTTP(ctx context.Context, h http.Handler, params json.RawMessag
 	if p.Query != "" {
 		target += "?" + p.Query
 	}
-	if p.Caller != nil {
-		ctx = devicewire.WithCaller(ctx, *p.Caller)
-	}
-	if p.ShareAuthority != nil {
-		ctx = devicewire.WithShareAuthority(ctx, *p.ShareAuthority)
-	}
-	if p.ModeActor != nil {
-		ctx = devicewire.WithModeActor(ctx, p.ModeActor)
-	}
-	if p.OwnerAnswer {
-		ctx = devicewire.WithOwnerAnswer(ctx)
-	}
+	ctx = p.WithContext(ctx)
 	r, err := http.NewRequestWithContext(ctx, p.Method, target, bytes.NewReader(p.Body))
 	if err != nil {
 		return assistantwire.HTTPResponse{}, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
 	}
-	r.Header = http.Header(p.Header)
-	if r.Header == nil {
-		r.Header = http.Header{}
-	}
+	r.Header = p.CanonicalHeader()
 	r.ContentLength = int64(len(p.Body))
-	rec := httptest.NewRecorder()
+	rec := &carrierRecorder{ResponseRecorder: httptest.NewRecorder()}
 	h.ServeHTTP(rec, r)
 	res := rec.Result()
 	return assistantwire.HTTPResponse{
-		Status: res.StatusCode,
-		Header: map[string][]string(res.Header),
-		Body:   rec.Body.Bytes(),
-	}, nil
+		ShareAuthority:          rec.shareAuthority,
+		AssistantShareAuthority: rec.assistantShareAuthority,
+		Status:                  res.StatusCode,
+		Header:                  map[string][]string(res.Header),
+		Body:                    rec.Body.Bytes(),
+	}.WithBodyGzip(p.AcceptBodyGzip), nil
+}
+
+type carrierRecorder struct {
+	*httptest.ResponseRecorder
+	shareAuthority          *devicewire.ShareAuthority
+	assistantShareAuthority *devicewire.AssistantShareAuthority
+}
+
+func (w *carrierRecorder) SetShareAuthority(a devicewire.ShareAuthority) { w.shareAuthority = &a }
+func (w *carrierRecorder) SetAssistantShareAuthority(a devicewire.AssistantShareAuthority) {
+	w.assistantShareAuthority = &a
 }
 
 // The carrier does not include the node command. Use the installed persona-node
