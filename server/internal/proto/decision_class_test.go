@@ -58,6 +58,7 @@ func TestSettingDecisionClass(t *testing.T) {
 		{"extension.sample-ext.enabled", "set", false, DecisionIrreversible},
 		{"extension..enabled", "set", false, DecisionOwnerKnows},
 		{"assistant.outbound_identity", "set", false, DecisionOutward},
+		{"assistant.outbound_voice_gate", "set", false, DecisionOutward},
 		{"assistant.chat_reply_relay", "set", false, DecisionOutward},
 		{"assistant.launcher", "set", false, DecisionMoney},
 		{"execution.discovered_opt_in", "set", false, DecisionMoney},

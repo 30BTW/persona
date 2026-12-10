@@ -135,6 +135,13 @@ func TestAssistantLarkInjectsPolicyAndForwardsToOtherMachine(t *testing.T) {
 			t.Fatalf("other machine leaked %q: %s", secret, wire)
 		}
 	}
+	setSettings(t, s, func(v *Settings) { m := proto.OutboundVoiceGateModeStrict; v.OutboundVoiceGate = &m })
+	if pStrict, err := s.assistantLark(ctx, "server"); err != nil || pStrict.OutboundVoiceGate != proto.OutboundVoiceGateModeStrict {
+		t.Fatalf("primary strict voice gate = %q, err=%v", pStrict.OutboundVoiceGate, err)
+	}
+	if oStrict, err := s.assistantLark(ctx, "other"); err != nil || oStrict.OutboundVoiceGate != proto.OutboundVoiceGateModeStrict {
+		t.Fatalf("other strict voice gate = %q, err=%v", oStrict.OutboundVoiceGate, err)
+	}
 }
 
 type notifyingGateDevices struct {

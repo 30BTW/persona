@@ -166,8 +166,9 @@ type Placement struct {
 	// WorkMachines is retired; kept only for wire compatibility with older hubs and ignored.
 	WorkMachines []string `json:"work_machines,omitempty"`
 	// Standby: this hub is a member of a mesh group, whose center runs the scheduled tasks (docs/server/mesh.md).
-	Standby        bool `json:"standby,omitempty"`
-	MemoryDreaming bool `json:"memory_dreaming,omitempty"`
+	Standby           bool                        `json:"standby,omitempty"`
+	MemoryDreaming    bool                        `json:"memory_dreaming,omitempty"`
+	OutboundVoiceGate proto.OutboundVoiceGateMode `json:"outbound_voice_gate,omitempty"`
 	// CompleteAgentlessTodos lets a supervising conversation complete its own agentless memo without another card.
 	CompleteAgentlessTodos bool `json:"complete_agentless_todos,omitempty"`
 	// AutoApproveReversibleSettings skips confirmation cards only for the exact, restorable Assistant settings allowlist.

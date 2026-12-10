@@ -100,9 +100,10 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		return DecisionInPerson
 	}
 
-	// 3: outward identity and reply-relay behavior.
+	// 3: outward identity, voice gate, and reply-relay behavior.
 	switch key {
 	case "assistant.outbound_identity",
+		"assistant.outbound_voice_gate",
 		"assistant.chat_reply_relay",
 		"assistant.chat_reply_relay_muted_chats":
 		return DecisionOutward

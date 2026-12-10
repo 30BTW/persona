@@ -22,6 +22,7 @@ type batchTestHub struct {
 	*trustSettingsTestHub
 	locale                string
 	autoApproveReversible bool
+	outboundVoiceGate     proto.OutboundVoiceGateMode
 }
 
 func newBatchTestHub(locale string, autoApproveReversible bool, devices ...assistant.Device) *batchTestHub {
@@ -43,6 +44,7 @@ func (h *batchTestHub) Hello(context.Context) (assistant.Hello, error) {
 		Assistant: assistant.Placement{
 			MachineID:                     "server",
 			AutoApproveReversibleSettings: h.autoApproveReversible,
+			OutboundVoiceGate:             h.outboundVoiceGate,
 		},
 	}, nil
 }

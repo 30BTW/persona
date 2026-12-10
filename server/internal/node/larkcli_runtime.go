@@ -112,7 +112,7 @@ func (n *Node) serveLarkCLIApproval(w http.ResponseWriter, r *http.Request, key 
 		if known && !confirmWrites && !bypass && !c.isCLIResourceDownload() {
 			ix.AlwaysKeys = []string{"lark:" + larkPattern(c)}
 		}
-		out, err := n.confirmLark(r.Context(), key.session, ix, nil, confirmWrites, ix.ToolName)
+		out, err := n.confirmLark(r.Context(), key.session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, ix.ToolName)
 		if err != nil || out.decision != "allow" {
 			reply.Reason = out.reason
 			return

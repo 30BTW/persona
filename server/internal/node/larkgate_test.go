@@ -353,3 +353,31 @@ func TestAssistantProcessKnowsItsSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestLarkCallHasVoiceHardBlocksRespectsGateMode(t *testing.T) {
+	gate := exampleGate("https://api.example.test")
+	gate.Auth = &proto.GateAuth{Header: "Authorization", Value: "Bearer test-token"}
+	call := larkCall{
+		Gate:   0,
+		Method: "POST",
+		Path:   "/conversations/oc_1/messages",
+		Body:   `{"text":"我直接帮你把配置改掉"}`, // i18n-ignore: Chinese unprompted-commitment fixture
+	}
+	for _, tc := range []struct {
+		mode proto.OutboundVoiceGateMode
+		want bool
+	}{
+		{"", false},
+		{proto.OutboundVoiceGateModeOff, false},
+		{proto.OutboundVoiceGateModeAdvisory, false},
+		{proto.OutboundVoiceGateModeStrict, true},
+	} {
+		cfg := proto.AssistantLark{
+			Gates:             []proto.CommandGate{gate},
+			OutboundVoiceGate: tc.mode,
+		}
+		if got := larkCallHasVoiceHardBlocks(cfg, call); got != tc.want {
+			t.Errorf("mode=%q: larkCallHasVoiceHardBlocks = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+}

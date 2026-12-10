@@ -43,22 +43,23 @@ func (b *defaultTrueBool) UnmarshalJSON(data []byte) error {
 type ownConfig struct {
 	ProjectReview projectReviewConfig `json:"project_review"`
 	Assistant     *struct {
-		Owner                         *string                  `json:"owner"`
-		Notes                         *string                  `json:"notes"`
-		Machine                       *string                  `json:"machine"`
-		Launcher                      *string                  `json:"launcher"`
-		MemoryDreaming                bool                     `json:"memory_dreaming"`
-		CompleteAgentlessTodos        bool                     `json:"complete_agentless_todos"`
-		AutoApproveReversibleSettings bool                     `json:"auto_approve_reversible_settings"`
-		InternalFleetAutonomy         bool                     `json:"internal_fleet_autonomy"`
-		SupervisionBatchMinutes       *int                     `json:"supervision_batch_minutes"`
-		TaskExecutionWaitSeconds      *int                     `json:"task_execution_wait_seconds"`
-		TaskExecutionLegacyFallback   *bool                    `json:"task_execution_legacy_fallback"`
-		NodeUpdateHandoffGraceSeconds *int                     `json:"node_update_handoff_grace_seconds"`
-		ClosedWorktreeTTLHours        *int                     `json:"closed_worktree_ttl_hours"`
-		AssistantRewindEnabled        defaultTrueBool          `json:"assistant_rewind_enabled"`
-		CommandGate                   *proto.CommandGatePolicy `json:"command_gate,omitempty"`
-		AutoFreshSegment              *segmentrotate.Config    `json:"auto_fresh_segment,omitempty"`
+		Owner                         *string                     `json:"owner"`
+		Notes                         *string                     `json:"notes"`
+		Machine                       *string                     `json:"machine"`
+		Launcher                      *string                     `json:"launcher"`
+		MemoryDreaming                bool                        `json:"memory_dreaming"`
+		OutboundVoiceGate             proto.OutboundVoiceGateMode `json:"outbound_voice_gate"`
+		CompleteAgentlessTodos        bool                        `json:"complete_agentless_todos"`
+		AutoApproveReversibleSettings bool                        `json:"auto_approve_reversible_settings"`
+		InternalFleetAutonomy         bool                        `json:"internal_fleet_autonomy"`
+		SupervisionBatchMinutes       *int                        `json:"supervision_batch_minutes"`
+		TaskExecutionWaitSeconds      *int                        `json:"task_execution_wait_seconds"`
+		TaskExecutionLegacyFallback   *bool                       `json:"task_execution_legacy_fallback"`
+		NodeUpdateHandoffGraceSeconds *int                        `json:"node_update_handoff_grace_seconds"`
+		ClosedWorktreeTTLHours        *int                        `json:"closed_worktree_ttl_hours"`
+		AssistantRewindEnabled        defaultTrueBool             `json:"assistant_rewind_enabled"`
+		CommandGate                   *proto.CommandGatePolicy    `json:"command_gate,omitempty"`
+		AutoFreshSegment              *segmentrotate.Config       `json:"auto_fresh_segment,omitempty"`
 	} `json:"assistant"`
 	Agents *assistantwire.AgentsConfig `json:"agents"`
 	KB     *struct {
@@ -117,6 +118,10 @@ func readOwnConfig(file string) (ownConfig, error) {
 		return c, err
 	}
 	if a := c.Assistant; a != nil {
+		a.OutboundVoiceGate = proto.OutboundVoiceGateMode(strings.TrimSpace(string(a.OutboundVoiceGate)))
+		if a.OutboundVoiceGate != "" && !a.OutboundVoiceGate.Valid() {
+			return c, fmt.Errorf("assistant.outbound_voice_gate must be off, advisory or strict")
+		}
 		if a.SupervisionBatchMinutes != nil {
 			if minutes := *a.SupervisionBatchMinutes; minutes < 0 || minutes > maxSupervisionBatchMinutes {
 				return c, fmt.Errorf("assistant.supervision_batch_minutes must be between 0 and %d", maxSupervisionBatchMinutes)
@@ -151,6 +156,7 @@ func (c ownConfig) over(h Hello) Hello {
 	h.Assistant.InternalFleetAutonomy = c.Assistant != nil && c.Assistant.InternalFleetAutonomy
 	if a := c.Assistant; a != nil {
 		h.Assistant.MemoryDreaming = a.MemoryDreaming
+		h.Assistant.OutboundVoiceGate = a.OutboundVoiceGate
 		h.Assistant.CompleteAgentlessTodos = a.CompleteAgentlessTodos
 		if a.SupervisionBatchMinutes != nil {
 			h.Assistant.SupervisionBatchMinutes = a.SupervisionBatchMinutes

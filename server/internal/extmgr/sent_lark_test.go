@@ -473,3 +473,43 @@ func TestRecordNodeSentVoiceGateMetadata(t *testing.T) {
 		t.Fatalf("row 8 (DELETE non-text route) = %+v", r)
 	}
 }
+
+func TestRecordNodeSentSkipVoiceLint(t *testing.T) {
+	h, st := larkSentManager(t)
+	params := larkSentParams(t, proto.LarkSent{
+		Command:    "ex",
+		Method:     "POST",
+		Path:       "/conversations/oc_1/messages",
+		Text:       "要不我直接帮你把配置改掉", // i18n-ignore: Chinese unprompted-commitment fixture
+		SessionID:  "s_main",
+		LetThrough: proto.LarkLetThrough{Kind: proto.LarkThroughAlways},
+	}, nil)
+
+	// Gate mode "off": SkipVoiceLint=true skips fallback voicelint on cardless node sends.
+	ctxOff := connectorwire.WithNodeSentContext(context.Background(), connectorwire.NodeSentContext{
+		OriginKind:    connectorwire.SentOriginMain,
+		SkipVoiceLint: true,
+	})
+	if _, err := h.RecordNodeSent(ctxOff, "box", params); err != nil {
+		t.Fatal(err)
+	}
+	// Gate mode "advisory"/"strict": SkipVoiceLint=false still records raw LintHits on cardless sends.
+	ctxOn := connectorwire.WithNodeSentContext(context.Background(), connectorwire.NodeSentContext{
+		OriginKind:    connectorwire.SentOriginMain,
+		SkipVoiceLint: false,
+	})
+	if _, err := h.RecordNodeSent(ctxOn, "box", params); err != nil {
+		t.Fatal(err)
+	}
+	rows := st.all()
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+	if rows[0].LintHits != nil {
+		t.Fatalf("off mode cardless send must skip voicelint, got lint_hits=%+v", rows[0].LintHits)
+	}
+	if rows[1].LintHits == nil || len(rows[1].LintHits.HardBlocks) == 0 ||
+		rows[1].LintHits.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
+		t.Fatalf("enabled mode cardless send missing raw UNPROMPTED_COMMITMENT lint_hits: %+v", rows[1].LintHits)
+	}
+}

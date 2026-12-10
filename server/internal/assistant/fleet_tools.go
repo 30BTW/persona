@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -665,14 +666,16 @@ func (s *Service) isOwnTool(ctx context.Context, name string) bool {
 // keeps only credential-free relay metadata.
 func (s *Service) assistantLark(ctx context.Context, machine string) (proto.AssistantLark, error) {
 	policy := s.commandGate.Policy()
+	voiceGate := outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx))
 	if s.ext == nil {
-		return proto.AssistantLark{Policy: policy}, nil
+		return proto.AssistantLark{Policy: policy, OutboundVoiceGate: voiceGate}, nil
 	}
 	cfg, err := s.ext.AssistantLark(ctx)
 	if err != nil {
 		return cfg, err
 	}
 	cfg.Policy = policy
+	cfg.OutboundVoiceGate = voiceGate
 	if s.sameMachine(machine, s.settings(ctx).MachineID) {
 		return cfg, nil
 	}
@@ -686,7 +689,7 @@ func (s *Service) assistantLark(ctx context.Context, machine string) (proto.Assi
 // command gates, the extensions' MCP servers and the manager computer's profile stay here; that machine uses its
 // lark-cli's default profile, and an absolute bin is looked up there by its base name.
 func otherMachineLark(cfg proto.AssistantLark) proto.AssistantLark {
-	out := proto.AssistantLark{Rules: cfg.Rules, Policy: cfg.Policy}
+	out := proto.AssistantLark{Rules: cfg.Rules, Policy: cfg.Policy, OutboundVoiceGate: cfg.OutboundVoiceGate}
 	for _, g := range cfg.Gates {
 		if !g.Relay || g.BaseEnv == "" || g.SocketEnv == "" {
 			continue

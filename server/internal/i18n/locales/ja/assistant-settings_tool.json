@@ -402,6 +402,8 @@
   "change_memory_extension_standing_bytes": "メモリ拡張の常駐メモリ容量：{before} KB → {after} KB。次のメッセージから適用されます。容量を大きくすると、メインチャットの各メッセージに最大でその分のテキストが加わります。",
   "title_memory_dreaming": "好みをメモリに自動整理",
   "change_memory_dreaming": "「好みをメモリに自動整理」：{before} → {after}",
+  "title_outbound_voice_gate": "送信前ボイスチェック",
+  "change_outbound_voice_gate": "「送信前ボイスチェック」：{before} → {after}",
   "title_memory_entity_non_main": "メインチャット外のエンティティ言及メモリ",
   "change_memory_entity_non_main": "「メインチャット外のエンティティ言及メモリ」：{before} → {after}。次のメッセージから適用され、メインチャットは変更されません。",
   "title_memory_applicability": "メモリの適用条件チェックと配信記録",

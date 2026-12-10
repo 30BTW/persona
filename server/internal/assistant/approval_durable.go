@@ -933,6 +933,7 @@ type messageSendDurableMeta struct {
 	PrepOptions          []assistantwire.InboxOutboundOption `json:"prep_options,omitempty"`
 	PrepCanonicalTargets []string                            `json:"prep_canonical_targets,omitempty"`
 	LintReport           *proto.VoiceLintReport              `json:"lint_report,omitempty"`
+	TelemetryLintReport  *proto.VoiceLintReport              `json:"telemetry_lint_report,omitempty"`
 	DraftSHA256          string                              `json:"draft_sha256,omitempty"`
 	SourceFacts          string                              `json:"source_facts,omitempty"`
 }
@@ -1110,7 +1111,7 @@ func (s *Service) applyPreparedMessageSend(
 		Identity:   meta.Identity,
 		Machine:    machine,
 		Session:    session,
-		LintReport: meta.LintReport,
+		LintReport: outboundvoice.TelemetryLintReport(meta.TelemetryLintReport, meta.LintReport),
 	}
 	if edited && res.EditReason.Valid() {
 		a.EditReason = res.EditReason

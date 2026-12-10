@@ -548,7 +548,7 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 			}
 		}
 	}
-	if !hasCardRecord && row.LintHits == nil && strings.TrimSpace(row.Text) != "" && isNodeMessageTextRoute(method, path) {
+	if !hasCardRecord && !(hasMeta && meta.SkipVoiceLint) && row.LintHits == nil && strings.TrimSpace(row.Text) != "" && isNodeMessageTextRoute(method, path) {
 		rep := voicelint.LintMessage(row.Text)
 		row.LintHits = cloneVoiceLintReport(&rep)
 	}

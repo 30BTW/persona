@@ -62,6 +62,46 @@
         "definition": "VoiceAutoFixCode",
         "value": "cjk_latin_space"
       }
+    },
+    {
+      "name": "outbound voice gate mode off",
+      "expected": {
+        "definition": "OutboundVoiceGateMode",
+        "value": "off"
+      }
+    },
+    {
+      "name": "outbound voice gate mode advisory",
+      "expected": {
+        "definition": "OutboundVoiceGateMode",
+        "value": "advisory"
+      }
+    },
+    {
+      "name": "outbound voice gate mode strict",
+      "expected": {
+        "definition": "OutboundVoiceGateMode",
+        "value": "strict"
+      }
+    },
+    {
+      "name": "advisory downgraded entity swap and status hints",
+      "expected": {
+        "definition": "VoiceLintReport",
+        "value": {
+          "lang": "zh",
+          "soft_hints": [
+            {
+              "code": "ENTITY_NUM_SWAP",
+              "msg": "Possible swapped number for ClusterA: source has 2, draft has 8."
+            },
+            {
+              "code": "NEW_STATUS",
+              "msg": "Status claim not found in source."
+            }
+          ]
+        }
+      }
     }
   ]
 }

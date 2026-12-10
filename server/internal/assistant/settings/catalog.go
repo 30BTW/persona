@@ -51,6 +51,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "default Lark message sender; bot preserves existing behavior; changing it never broadens a standing message grant",
 			Value: `"bot" or "user"; only supported identity-aware transports use this setting`,
 		},
+		"assistant.outbound_voice_gate": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_outbound_voice_gate"),
+			About: "off (the default, or follows manager.json's assistant.outbound_voice_gate until changed here): skips outbound voice lint and auto-fixes while keeping silent SHA-256 tamper binding. " +
+				"advisory: runs calibrated voice lint and shows all findings as collapsed non-blocking soft hints without locking Allow or blocking standing grants. " +
+				"strict: enforces blocking acknowledgement on remaining high-precision fact/polarity/commitment hard blocks while keeping calibrated heuristics non-blocking",
+			Value: `"off", "advisory" or "strict" (default "off")`,
+		},
 		"modules": {
 			Title: "Built-in modules",
 			About: "built-in feature modules switched off, and the opt-in ones switched on; a change applies when the manager next starts, not to the running process",
@@ -950,6 +957,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.wait_until":                          "title_wait_until",
 	"assistant.task_lessons":                        "title_task_lessons",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
+	"assistant.outbound_voice_gate":                 "title_outbound_voice_gate",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
 	"assistant.memory_applicability":                "title_memory_applicability",
 	"assistant.memory_handoff_standing":             "title_memory_handoff_standing",

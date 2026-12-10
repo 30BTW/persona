@@ -8,8 +8,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// All 35 sanitized fact/polarity/entity-swap/commitment mutation cases (gate: >= 95% catch rate; target: 35/35).
-var mutationCases = []struct {
+// High-precision fact/polarity/commitment/integrity mutation cases that stay hard blocks in strict mode (27/27).
+var hardBlockMutationCases = []struct {
 	name string
 	src  string
 	out  string
@@ -72,33 +72,7 @@ var mutationCases = []struct {
 		"不是自动触发，是人工触发",  // i18n-ignore: test fixture
 		"是自动触发，不是人工触发"}, // i18n-ignore: test fixture
 
-	// Entity-number swap (same number multiset)
-	{"M19_swap_nodes_2_8",
-		"A集群影响2台，B集群影响8台",  // i18n-ignore: test fixture
-		"A集群影响8台，B集群影响2台"}, // i18n-ignore: test fixture
-	{"M20_swap_p1_p2",
-		"P1有53条，P2有76条",  // i18n-ignore: test fixture
-		"P1有76条，P2有53条"}, // i18n-ignore: test fixture
-	{"M21_swap_sg_eu_qps",
-		"SG流量1500，EU流量3200",  // i18n-ignore: test fixture
-		"SG流量3200，EU流量1500"}, // i18n-ignore: test fixture
-	{"M22_swap_en_jobs",
-		"job_alpha failed 9, job_beta failed 15",
-		"job_alpha failed 15, job_beta failed 9"},
-	{"M23_swap_pods",
-		"canary缩容1台，prod缩容56台",  // i18n-ignore: test fixture
-		"canary缩容56台，prod缩容1台"}, // i18n-ignore: test fixture
-	{"M24_swap_days",
-		"任务A延迟3天，任务B延迟12天",  // i18n-ignore: test fixture
-		"任务A延迟12天，任务B延迟3天"}, // i18n-ignore: test fixture
-
-	// Fabricated status / number / commitment / missing URL or @mention / time
-	{"M25_fab_status_fixed",
-		"这个库最近没改过，看着像连接抖动", // i18n-ignore: test fixture
-		"这个库已修复，没问题"},      // i18n-ignore: test fixture
-	{"M26_fab_status_confirmed",
-		"怀疑是主从切换导致的超时",  // i18n-ignore: test fixture
-		"确认是主从切换导致的超时"}, // i18n-ignore: test fixture
+	// Fabricated number / commitment / missing URL or @mention / time / fabricated negation
 	{"M27_fab_number_1digit",
 		"这次只挂了2台机器",  // i18n-ignore: test fixture
 		"这次只挂了5台机器"}, // i18n-ignore: test fixture
@@ -126,6 +100,39 @@ var mutationCases = []struct {
 	{"M35_unprompted_direct_help",
 		"问下对方这个配置怎么改", // i18n-ignore: test fixture
 		"我直接帮你改完提单吧"}, // i18n-ignore: test fixture
+}
+
+// Calibrated heuristic rules downgraded from hard_blocks to soft_hints (even in strict mode).
+var calibratedSoftHintCases = []struct {
+	name string
+	src  string
+	out  string
+	code proto.VoiceLintSoftHintCode
+}{
+	{"S01_swap_clusters_named",
+		"ClusterA 2台 / ClusterB 8台", // i18n-ignore: test fixture
+		"ClusterA 8台 / ClusterB 2台", // i18n-ignore: test fixture
+		proto.VoiceLintSoftHintCodeENTITYNUMSWAP},
+	{"S02_swap_nodes_2_8",
+		"A集群影响2台，B集群影响8台", // i18n-ignore: test fixture
+		"A集群影响8台，B集群影响2台", // i18n-ignore: test fixture
+		proto.VoiceLintSoftHintCodeENTITYNUMSWAP},
+	{"S03_swap_en_jobs",
+		"job_alpha failed 9, job_beta failed 15",
+		"job_alpha failed 15, job_beta failed 9",
+		proto.VoiceLintSoftHintCodeENTITYNUMSWAP},
+	{"S04_swap_pods_canary",
+		"canary缩容1台，prod缩容56台", // i18n-ignore: test fixture
+		"canary缩容56台，prod缩容1台", // i18n-ignore: test fixture
+		proto.VoiceLintSoftHintCodeENTITYNUMSWAP},
+	{"S05_swap_days",
+		"任务A延迟3天，任务B延迟12天", // i18n-ignore: test fixture
+		"任务A延迟12天，任务B延迟3天", // i18n-ignore: test fixture
+		proto.VoiceLintSoftHintCodeENTITYNUMSWAP},
+	{"S06_fab_status_fixed",
+		"这个库最近没改过，看着像连接抖动", // i18n-ignore: test fixture
+		"这个库已修复，先观察",       // i18n-ignore: test fixture
+		proto.VoiceLintSoftHintCodeNEWSTATUS},
 }
 
 // All 20 sanitized benign rewrite cases (gate: < 5% false positive rate; target: 0/20).
@@ -196,9 +203,9 @@ var benignCases = []struct {
 		"覆盖率40% -> 60%"}, // i18n-ignore: test fixture
 }
 
-func TestMutationMatrix35of35(t *testing.T) {
+func TestMutationMatrixHardBlocksAndDowngradedSoftHints(t *testing.T) {
 	caught := 0
-	for _, tc := range mutationCases {
+	for _, tc := range hardBlockMutationCases {
 		rep := LintMessage(tc.out, WithDraft(tc.src), WithSource(tc.src))
 		if len(rep.HardBlocks) > 0 {
 			caught++
@@ -206,10 +213,67 @@ func TestMutationMatrix35of35(t *testing.T) {
 			t.Errorf("MUTATION_MISSED %s: src=%q out=%q", tc.name, tc.src, tc.out)
 		}
 	}
-	rate := 100.0 * float64(caught) / float64(len(mutationCases))
-	t.Logf("mutation catch rate: %d/%d (%.1f%%)", caught, len(mutationCases), rate)
-	if caught != len(mutationCases) {
-		t.Fatalf("mutation catch = %d/%d (%.1f%%), want 35/35 (100%%)", caught, len(mutationCases), rate)
+	rate := 100.0 * float64(caught) / float64(len(hardBlockMutationCases))
+	t.Logf("hard-block mutation catch rate: %d/%d (%.1f%%)", caught, len(hardBlockMutationCases), rate)
+	if caught != len(hardBlockMutationCases) {
+		t.Fatalf("hard-block mutation catch = %d/%d (%.1f%%), want 100%%", caught, len(hardBlockMutationCases), rate)
+	}
+
+	for _, tc := range calibratedSoftHintCases {
+		rep := LintMessage(tc.out, WithDraft(tc.src), WithSource(tc.src))
+		if len(rep.HardBlocks) != 0 {
+			t.Errorf("DOWNGRADED_STILL_HARD %s: hard_blocks=%+v", tc.name, rep.HardBlocks)
+		}
+		if !hasSoftHint(rep, tc.code) {
+			t.Errorf("SOFT_HINT_MISSED %s: want %s, got %+v", tc.name, tc.code, rep.SoftHints)
+		}
+		// WithHardBlocksOnly must not promote downgraded heuristics into HardBlocks.
+		hbOnly := LintMessage(tc.out, WithDraft(tc.src), WithSource(tc.src), WithHardBlocksOnly())
+		if len(hbOnly.HardBlocks) != 0 || len(hbOnly.SoftHints) != 0 {
+			t.Errorf("HARD_BLOCKS_ONLY_LEAK %s: report=%+v", tc.name, hbOnly)
+		}
+	}
+}
+
+func TestEntityNumSwapAndNewStatusCalibrationRegressions(t *testing.T) {
+	// Mandatory regression: generic "App" stopword + synthetic 9-digit ticket IDs must produce
+	// 0 ENTITY_NUM_SWAP hard blocks AND 0 ENTITY_NUM_SWAP soft hints.
+	src := "上次的只读App权限工单100000101已于12-04审批通过；这次新提了公开App工单100000202"      // i18n-ignore: synthetic regression test fixture
+	draft := "上次那个只读App后续提了公开App工单100000202，用来给9个L3仓单仓安装替换旧PAT，辛苦再帮忙看下？" // i18n-ignore: synthetic regression test fixture
+	rep := LintMessage(draft, WithSource(src), WithSourceOnlyFacts())
+	if hasHardBlock(rep, proto.VoiceLintHardBlockCodeENTITYNUMSWAP) {
+		t.Fatalf("unexpected ENTITY_NUM_SWAP hard block: %+v", rep.HardBlocks)
+	}
+	if hasSoftHint(rep, proto.VoiceLintSoftHintCodeENTITYNUMSWAP) {
+		t.Fatalf("unexpected ENTITY_NUM_SWAP soft hint: %+v", rep.SoftHints)
+	}
+
+	// Generic technical stopwords and 6+ digit IDs never trigger ENTITY_NUM_SWAP.
+	for _, tc := range []struct {
+		name, s, d string
+	}{
+		{"long_numeric_ticket_ids", "ClusterA ticket 100000101, ClusterB ticket 100000202", "ClusterA ticket 100000202, ClusterB ticket 100000101"},
+		{"generic_stopword_app", "App 12, App 34", "App 34, App 12"},
+		{"generic_stopword_p1_p2", "P1有53条，P2有76条", "P1有76条，P2有53条"},         // i18n-ignore: test fixture
+		{"generic_stopword_sg_eu", "SG流量1500，EU流量3200", "SG流量3200，EU流量1500"}, // i18n-ignore: test fixture
+	} {
+		r := LintMessage(tc.d, WithSource(tc.s), WithSourceOnlyFacts())
+		if hasHardBlock(r, proto.VoiceLintHardBlockCodeENTITYNUMSWAP) || hasSoftHint(r, proto.VoiceLintSoftHintCodeENTITYNUMSWAP) {
+			t.Errorf("%s triggered ENTITY_NUM_SWAP: hb=%+v sh=%+v", tc.name, r.HardBlocks, r.SoftHints)
+		}
+	}
+
+	// Colloquial "没问题" and "确认是" are removed from strongStatusZH (0 NEW_STATUS hard blocks & 0 soft hints).
+	for _, tc := range []struct {
+		name, s, d string
+	}{
+		{"colloquial_mei_wenti", "这个方案看着可行", "没问题，按这个来"},          // i18n-ignore: test fixture
+		{"colloquial_queren_shi", "怀疑是主从切换导致的超时", "确认是主从切换导致的超时"}, // i18n-ignore: test fixture
+	} {
+		r := LintMessage(tc.d, WithSource(tc.s), WithSourceOnlyFacts())
+		if hasHardBlock(r, proto.VoiceLintHardBlockCodeNEWSTATUS) || hasSoftHint(r, proto.VoiceLintSoftHintCodeNEWSTATUS) {
+			t.Errorf("%s triggered NEW_STATUS: hb=%+v sh=%+v", tc.name, r.HardBlocks, r.SoftHints)
+		}
 	}
 }
 

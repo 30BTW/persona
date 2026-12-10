@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func inboxCallWithRole(t *testing.T, h http.Handler, method, path, body, role string) (int, map[string]any) {
@@ -340,27 +341,19 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		connState.mu.Lock()
 		connState.acct2Disabled = true
 		connState.mu.Unlock()
-		defer func() {
-			connState.mu.Lock()
-			connState.acct2Disabled = false
-			connState.mu.Unlock()
-		}()
+		defer func() { connState.mu.Lock(); connState.acct2Disabled = false; connState.mu.Unlock() }()
 
-		if code, _ := inboxCallWithRole(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion",
-			`{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`, "answer"); code != http.StatusForbidden {
+		if code, _ := inboxCallWithRole(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`, "answer"); code != http.StatusForbidden {
 			t.Fatalf("answer-only confirm with selected_sender = %d, want 403", code)
 		}
-		for _, tc := range []struct {
-			name, path, body string
-		}{
+		for _, tc := range []struct{ name, path, body string }{
 			{"unknown sender", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"evil:user"}`},
 			{"disabled sender", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`},
 			{"non-confirm action", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"reject","selected_sender":"larkcli:user"}`},
 			{"non-IM mail item", "/api/v1/inbox/mail:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`},
 			{"structured changes", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","changes":[{"ref":"r1","field":"Status","value":"Done"}],"selected_sender":"larkcli:user"}`},
 		} {
-			code, out := inboxCall(t, mux, "POST", tc.path, tc.body)
-			if code != http.StatusBadRequest || out["code"] != "invalid_sender_selection" || out["delivered"] != "none" || out["retryable"] != false {
+			if code, out := inboxCall(t, mux, "POST", tc.path, tc.body); code != http.StatusBadRequest || out["code"] != "invalid_sender_selection" || out["delivered"] != "none" || out["retryable"] != false {
 				t.Fatalf("%s: got %d %v, want 400 invalid_sender_selection", tc.name, code, out)
 			}
 		}
@@ -368,8 +361,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		attempts := len(h.Service.inbox.items["lark:s1"].SuggestionAttempts)
 		h.Service.inbox.mu.Unlock()
 		if attempts != 0 || len(larkCLI.sentList()) != 0 || len(larkPlug.sentList()) != 0 {
-			t.Fatalf("rejected confirms mutated state: attempts=%d cli=%d plug=%d",
-				attempts, len(larkCLI.sentList()), len(larkPlug.sentList()))
+			t.Fatalf("rejected confirms mutated state: attempts=%d cli=%d plug=%d", attempts, len(larkCLI.sentList()), len(larkPlug.sentList()))
 		}
 	})
 
@@ -377,38 +369,20 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		connState.mu.Lock()
 		connState.botOutcome = connector.OutboundOutcomeRefused
 		connState.mu.Unlock()
-
-		// 1) Confirm with larkcli:bot -> refused (confirmed delivered: "none", retryable: true), zero fallback.
-		code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion",
-			`{"version":1,"action":"confirm","selected_sender":"larkcli:bot"}`)
-		if code != http.StatusBadGateway || out["delivered"] != "none" || out["retryable"] != true {
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:bot"}`); code != http.StatusBadGateway || out["delivered"] != "none" || out["retryable"] != true {
 			t.Fatalf("refused suggestion confirm = %d %v", code, out)
 		}
 		if len(larkCLI.sentList()) != 1 || len(larkPlug.sentList()) != 0 {
 			t.Fatalf("refused must not fall back: cli=%d plug=%d", len(larkCLI.sentList()), len(larkPlug.sentList()))
 		}
-
-		// 2) Switch to larkcli:user -> succeeds with SAME intent-level RequestKey, clears foreign reply_to, formats XML <at>.
-		code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion",
-			`{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`)
-		if code != http.StatusOK {
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:s1/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`); code != http.StatusOK {
 			t.Fatalf("switched suggestion confirm = %d %v", code, out)
 		}
 		sent := larkCLI.sentList()
-		if len(sent) != 2 {
-			t.Fatalf("cli sent count = %d, want 2", len(sent))
+		if len(sent) != 2 || sent[0].RequestKey != sent[1].RequestKey || sent[1].Target != "oc_example_group" ||
+			sent[1].OptionKey != "user" || sent[1].ReplyTo != "" || sent[1].Text != `Hi <at user_id="ou_alice_1">Alice</at> and @Bob` {
+			t.Fatalf("switched suggestion reqs = %+v", sent)
 		}
-		if sent[0].RequestKey != sent[1].RequestKey {
-			t.Fatalf("switched retry changed RequestKey: %q vs %q", sent[0].RequestKey, sent[1].RequestKey)
-		}
-		if sent[1].Target != "oc_example_group" || sent[1].OptionKey != "user" || sent[1].ReplyTo != "" {
-			t.Fatalf("cross-channel suggestion req = %+v", sent[1])
-		}
-		if sent[1].Text != `Hi <at user_id="ou_alice_1">Alice</at> and @Bob` {
-			t.Fatalf("larkcli mention formatting = %q", sent[1].Text)
-		}
-
-		// Verify SentAsUser ledger settlement.
 		st.auditMu.Lock()
 		lastRow := st.audit[len(st.audit)-1]
 		st.auditMu.Unlock()
@@ -450,26 +424,49 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		connState.mu.Lock()
 		connState.userErr = errors.New("connection reset")
 		connState.mu.Unlock()
-		defer func() {
-			connState.mu.Lock()
-			connState.userErr = nil
-			connState.mu.Unlock()
-		}()
+		defer func() { connState.mu.Lock(); connState.userErr = nil; connState.mu.Unlock() }()
 
 		beforePlug := len(larkPlug.sentList())
-		code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:unknown/suggestion",
-			`{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`)
-		if code != http.StatusBadGateway || out["code"] != assistantwire.CodeAssistantInDoubt || out["delivered"] != "unknown" {
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:unknown/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`); code != http.StatusBadGateway || out["code"] != assistantwire.CodeAssistantInDoubt || out["delivered"] != "unknown" {
 			t.Fatalf("unknown suggestion confirm = %d %v", code, out)
 		}
-		// Switching sender while unknown MUST stay locked with zero second transport call.
-		code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/lark:unknown/suggestion",
-			`{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`)
-		if code != http.StatusBadGateway || out["code"] != assistantwire.CodeAssistantInDoubt || out["delivered"] != "unknown" {
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:unknown/suggestion", `{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`); code != http.StatusBadGateway || out["code"] != assistantwire.CodeAssistantInDoubt || out["delivered"] != "unknown" {
 			t.Fatalf("switched confirm while unknown = %d %v", code, out)
 		}
 		if len(larkPlug.sentList()) != beforePlug {
 			t.Fatalf("unknown suggestion allowed second send on switched connector")
+		}
+	})
+
+	t.Run("advisory suggestion strips telemetry_lint_report on wire and persists raw hard_blocks in sent_as_user", func(t *testing.T) {
+		setSettings(t, h.Service, func(v *Settings) { m := proto.OutboundVoiceGateModeAdvisory; v.OutboundVoiceGate = &m })
+		const draft = "要不我直接帮你把配置改掉" // i18n-ignore: Chinese unprompted-commitment fixture
+		h.Service.inbox.mu.Lock()
+		it := &InboxItem{ID: "lark:adv", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now, Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"}, Agent: &InboxAgent{MachineID: "server", SessionID: "s_adv"}}
+		h.Service.inbox.items["lark:adv"] = it
+		h.Service.inbox.mu.Unlock()
+		if _, err := h.Service.toolInboxSuggest(context.Background(), "s_adv", json.RawMessage(`{"kind":"reply","text":"`+draft+`"}`)); err != nil {
+			t.Fatalf("inbox_suggest err = %v", err)
+		}
+		h.Service.inbox.mu.Lock()
+		live := h.Service.inbox.items["lark:adv"]
+		listedItem := live.listed()
+		sameIgnoringTelemetry := live.Suggestion != nil && samePendingReply(live, &InboxSuggestion{Version: 99, Kind: SuggestReply, Text: draft, SourceOf: live.Suggestion.SourceOf, MailTarget: live.Suggestion.MailTarget, Owner: live.Suggestion.Owner})
+		h.Service.inbox.mu.Unlock()
+		wireJSON, _ := json.Marshal(listedItem)
+		if listedItem.Suggestion == nil || listedItem.Suggestion.LintReport == nil || len(listedItem.Suggestion.LintReport.HardBlocks) != 0 ||
+			len(listedItem.Suggestion.LintReport.SoftHints) == 0 || listedItem.Suggestion.TelemetryLintReport != nil ||
+			strings.Contains(string(wireJSON), "telemetry_lint_report") || !sameIgnoringTelemetry {
+			t.Fatalf("advisory listed=%+v same=%v wire=%s", listedItem.Suggestion, sameIgnoringTelemetry, wireJSON)
+		}
+		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:adv/suggestion", `{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`); code != http.StatusOK {
+			t.Fatalf("advisory suggestion confirm = %d %v", code, out)
+		}
+		st.auditMu.Lock()
+		lastRow := st.audit[len(st.audit)-1]
+		st.auditMu.Unlock()
+		if lastRow.LintHits == nil || len(lastRow.LintHits.HardBlocks) == 0 || lastRow.LintHits.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
+			t.Fatalf("advisory suggestion SentAsUser.LintHits must keep raw hard_blocks: %+v", lastRow.LintHits)
 		}
 	})
 }

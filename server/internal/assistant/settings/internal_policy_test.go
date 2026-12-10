@@ -103,6 +103,7 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 		InternalFleetAutonomyKey,
 		"assistant.outbound_identity",
 		"assistant.outbound_privacy",
+		"assistant.outbound_voice_gate",
 		"assistant.chat_reply_relay",
 		"assistant.chat_reply_relay_muted_chats",
 		"mail.accounts",

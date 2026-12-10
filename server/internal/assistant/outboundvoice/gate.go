@@ -46,17 +46,121 @@ func ShouldApplyStyleAndAutoFix(identity string, options []proto.SenderOption, f
 	return false
 }
 
-// HasHardBlocks reports whether standalone outbound text triggers any hard-block rule
-// (such as an unprompted commitment) so auto-send fast paths fail closed into manual review.
-func HasHardBlocks(text string) bool {
-	return HasHardBlocksWithSource(text, "")
+// NormalizeGateMode returns mode when valid, else OutboundVoiceGateModeOff.
+func NormalizeGateMode(mode proto.OutboundVoiceGateMode) proto.OutboundVoiceGateMode {
+	if mode.Valid() {
+		return mode
+	}
+	return proto.OutboundVoiceGateModeOff
 }
 
-// HasHardBlocksWithSource reports whether outbound text triggers any hard-block rule
-// (including source-anchored polarity, entity-number, status, and commitment guards when sourceFacts is non-empty)
-// so auto-send fast paths fail closed into manual review.
-func HasHardBlocksWithSource(text, sourceFacts string) bool {
-	if strings.TrimSpace(text) == "" {
+// ParseGateMode parses a raw string ("off", "advisory", or "strict") into an OutboundVoiceGateMode.
+func ParseGateMode(raw string) (proto.OutboundVoiceGateMode, bool) {
+	m := proto.OutboundVoiceGateMode(strings.TrimSpace(raw))
+	if !m.Valid() {
+		return "", false
+	}
+	return m, true
+}
+
+// ResolveGateMode resolves the effective outbound voice gate mode from saved settings,
+// falling back to manager.json's assistant.outbound_voice_gate, then "off".
+func ResolveGateMode(saved *proto.OutboundVoiceGateMode, fallback proto.OutboundVoiceGateMode) proto.OutboundVoiceGateMode {
+	if saved != nil && saved.Valid() {
+		return *saved
+	}
+	return NormalizeGateMode(fallback)
+}
+
+// WireGateMode returns the compact wire representation propagated on proto.AssistantLark:
+// omitted ("") when "off" or unset, otherwise "advisory" or "strict".
+func WireGateMode(mode proto.OutboundVoiceGateMode) proto.OutboundVoiceGateMode {
+	m := NormalizeGateMode(mode)
+	if m == proto.OutboundVoiceGateModeOff {
+		return ""
+	}
+	return m
+}
+
+// ApplyModeToWireReport projects a raw calibrated VoiceLintReport into the client wire report for mode:
+//   - "off": nil
+//   - "advisory": every HardBlock is moved into SoftHints (HardBlocks == nil) so clients show only a non-blocking disclosure
+//   - "strict": returns a clone preserving high-precision HardBlocks
+func ApplyModeToWireReport(mode proto.OutboundVoiceGateMode, raw *proto.VoiceLintReport) *proto.VoiceLintReport {
+	m := NormalizeGateMode(mode)
+	if m == proto.OutboundVoiceGateModeOff || raw == nil {
+		return nil
+	}
+	if m == proto.OutboundVoiceGateModeStrict {
+		return CloneLintReport(raw)
+	}
+	out := proto.VoiceLintReport{Lang: raw.Lang}
+	if len(raw.HardBlocks) > 0 || len(raw.SoftHints) > 0 {
+		out.SoftHints = make([]proto.VoiceLintSoftHint, 0, len(raw.HardBlocks)+len(raw.SoftHints))
+		for _, hb := range raw.HardBlocks {
+			out.SoftHints = append(out.SoftHints, proto.VoiceLintSoftHint{
+				Code: proto.VoiceLintSoftHintCode(hb.Code),
+				Msg:  formatDowngradedHardBlockMsg(hb),
+			})
+		}
+		out.SoftHints = append(out.SoftHints, raw.SoftHints...)
+	}
+	if len(raw.AutoFixes) > 0 {
+		out.AutoFixes = append([]proto.VoiceAutoFixCode(nil), raw.AutoFixes...)
+	}
+	return nonEmptyReport(out)
+}
+
+func formatDowngradedHardBlockMsg(hb proto.VoiceLintHardBlock) string {
+	msg := strings.TrimSpace(hb.Msg)
+	src := strings.TrimSpace(hb.SourceClause)
+	out := strings.TrimSpace(hb.OutClause)
+	if src != "" && out != "" {
+		suffix := src + " -> " + out
+		if msg == "" {
+			return suffix
+		}
+		return msg + " (" + suffix + ")"
+	}
+	if msg != "" {
+		return msg
+	}
+	if out != "" {
+		return out
+	}
+	return string(hb.Code)
+}
+
+// TelemetryLintReport selects the undistorted raw report for sent_as_user.lint_hits telemetry,
+// falling back to wire when raw is absent (for example on older durable cards).
+func TelemetryLintReport(raw, wire *proto.VoiceLintReport) *proto.VoiceLintReport {
+	if raw != nil {
+		return CloneLintReport(raw)
+	}
+	return CloneLintReport(wire)
+}
+
+// RawNodeLintReport returns the undistorted raw lint report for a resolved node outward card so
+// advisory-mode telemetry preserves original calibrated HardBlocks in sent_as_user.lint_hits.
+func RawNodeLintReport(mode proto.OutboundVoiceGateMode, ix proto.Interaction) *proto.VoiceLintReport {
+	if NormalizeGateMode(mode) == proto.OutboundVoiceGateModeAdvisory &&
+		ix.Kind == proto.IxPermission && ix.OutwardWrite && strings.TrimSpace(ix.EditableText) != "" {
+		return nonEmptyReport(voicelint.LintMessage(ix.EditableText))
+	}
+	return CloneLintReport(ix.LintReport)
+}
+
+// HasHardBlocks reports whether standalone outbound text triggers any hard-block rule in strict mode
+// so auto-send fast paths fail closed into manual review. Always false in "off" and "advisory" modes.
+func HasHardBlocks(mode proto.OutboundVoiceGateMode, text string) bool {
+	return HasHardBlocksWithSource(mode, text, "")
+}
+
+// HasHardBlocksWithSource reports whether outbound text triggers any hard-block rule in strict mode
+// (including source-anchored polarity and fact guards when sourceFacts is non-empty)
+// so auto-send fast paths fail closed into manual review. Always false in "off" and "advisory" modes.
+func HasHardBlocksWithSource(mode proto.OutboundVoiceGateMode, text, sourceFacts string) bool {
+	if NormalizeGateMode(mode) != proto.OutboundVoiceGateModeStrict || strings.TrimSpace(text) == "" {
 		return false
 	}
 	opts := []voicelint.Option{voicelint.WithHardBlocksOnly()}
@@ -67,22 +171,30 @@ func HasHardBlocksWithSource(text, sourceFacts string) bool {
 }
 
 // AutoFixMessageSendRaw applies zero-semantic-risk mechanical formatting fixes to raw message_send text
-// before freezing the approval card when user-voice policy applies. Never call this after owner approval.
-func AutoFixMessageSendRaw(rawText, identity string, options []proto.SenderOption) (string, []proto.VoiceAutoFixCode) {
-	if !ShouldApplyStyleAndAutoFix(identity, options, false) {
+// before freezing the approval card when mode is enabled ("advisory" or "strict") and user-voice policy applies.
+// Always a no-op in "off" mode. Never call this after owner approval.
+func AutoFixMessageSendRaw(mode proto.OutboundVoiceGateMode, rawText, identity string, options []proto.SenderOption) (string, []proto.VoiceAutoFixCode) {
+	if NormalizeGateMode(mode) == proto.OutboundVoiceGateModeOff || !ShouldApplyStyleAndAutoFix(identity, options, false) {
 		return rawText, nil
 	}
 	return voicelint.AutoFixMessage(rawText)
 }
 
-// LintMessageSend computes the deterministic VoiceLintReport and canonical DraftSHA256 for a frozen message_send draft.
-func LintMessageSend(editableText, sourceFacts, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (*proto.VoiceLintReport, string) {
-	return LintMessageSendBrief(editableText, sourceFacts, "", false, identity, options, autoFixes)
+// LintMessageSend computes the wire VoiceLintReport, raw telemetry VoiceLintReport, and canonical DraftSHA256
+// for a frozen message_send draft under mode.
+func LintMessageSend(mode proto.OutboundVoiceGateMode, editableText, sourceFacts, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (wireReport, rawReport *proto.VoiceLintReport, draftSHA string) {
+	return LintMessageSendBrief(mode, editableText, sourceFacts, "", false, identity, options, autoFixes)
 }
 
-// LintMessageSendBrief computes the deterministic VoiceLintReport and canonical DraftSHA256 for a frozen message_send
-// draft using optional structured brief controls (sourceFacts, msgType, allowLong).
-func LintMessageSendBrief(editableText, sourceFacts, msgType string, allowLong bool, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (*proto.VoiceLintReport, string) {
+// LintMessageSendBrief computes the wire VoiceLintReport, raw telemetry VoiceLintReport, and canonical DraftSHA256
+// for a frozen message_send draft using optional structured brief controls (sourceFacts, msgType, allowLong).
+// In "off" mode, voicelint does not run and both reports are nil while DraftSHA256 is still computed.
+func LintMessageSendBrief(mode proto.OutboundVoiceGateMode, editableText, sourceFacts, msgType string, allowLong bool, identity string, options []proto.SenderOption, autoFixes []proto.VoiceAutoFixCode) (wireReport, rawReport *proto.VoiceLintReport, draftSHA string) {
+	draftSHA = voicelint.DraftSHA256(editableText)
+	m := NormalizeGateMode(mode)
+	if m == proto.OutboundVoiceGateModeOff {
+		return nil, nil, draftSHA
+	}
 	var opts []voicelint.Option
 	if strings.TrimSpace(sourceFacts) != "" {
 		opts = append(opts, voicelint.WithSource(sourceFacts), voicelint.WithSourceOnlyFacts())
@@ -100,12 +212,14 @@ func LintMessageSendBrief(editableText, sourceFacts, msgType string, allowLong b
 	if len(autoFixes) > 0 {
 		rep.AutoFixes = append([]proto.VoiceAutoFixCode(nil), autoFixes...)
 	}
-	return nonEmptyReport(rep), voicelint.DraftSHA256(editableText)
+	raw := nonEmptyReport(rep)
+	return ApplyModeToWireReport(m, raw), raw, draftSHA
 }
 
-// PrepareNodeInteraction scrubs untrusted ingress lint metadata and runs LINT-ONLY voice checks on trusted
-// node outward-write permission cards. It NEVER mutates ix.EditableText so node command splicing stays intact.
-func PrepareNodeInteraction(ix *proto.Interaction, lang i18n.Lang) {
+// PrepareNodeInteraction scrubs untrusted ingress lint metadata, computes canonical DraftSHA256 for trusted
+// node outward-write permission cards, and runs LINT-ONLY voice checks when mode is enabled ("advisory" or "strict").
+// It NEVER mutates ix.EditableText so node command splicing stays intact.
+func PrepareNodeInteraction(mode proto.OutboundVoiceGateMode, ix *proto.Interaction, lang i18n.Lang) {
 	if ix == nil {
 		return
 	}
@@ -113,29 +227,43 @@ func PrepareNodeInteraction(ix *proto.Interaction, lang i18n.Lang) {
 	if ix.Kind != proto.IxPermission || !ix.OutwardWrite || strings.TrimSpace(ix.EditableText) == "" {
 		return
 	}
-	rep := voicelint.LintMessage(ix.EditableText)
 	ix.DraftSHA256 = voicelint.DraftSHA256(ix.EditableText)
-	ix.LintReport = nonEmptyReport(rep)
+	m := NormalizeGateMode(mode)
+	if m == proto.OutboundVoiceGateModeOff {
+		return
+	}
+	rep := voicelint.LintMessage(ix.EditableText)
+	ix.LintReport = ApplyModeToWireReport(m, nonEmptyReport(rep))
 	if ix.HasVoiceLintHardBlocks() {
 		ix.Summary = PrependHardBlockSummary(lang, ix.Summary, ix.LintReport)
 	}
 }
 
-// LintInboxReply lints an Inbox reply suggestion or on-demand draft.
+// LintInboxReply lints an Inbox reply suggestion or on-demand draft under mode and returns its wire report.
+// Returns nil in "off" mode; downgrades HardBlocks to SoftHints in "advisory" mode.
+func LintInboxReply(mode proto.OutboundVoiceGateMode, text, incomingContext, ownerInstruction string) *proto.VoiceLintReport {
+	wire, _ := LintInboxReplyReports(mode, text, incomingContext, ownerInstruction)
+	return wire
+}
+
+// LintInboxReplyReports lints an Inbox reply suggestion or on-demand draft under mode, returning both the
+// client-facing wire report (downgraded in "advisory" mode) and the undistorted raw report for sent_as_user telemetry.
 // Another party's incoming message (incomingContext) is intentionally NOT passed as a factual source
 // so answering someone's question with new times, statuses, or declines never triggers false hard blocks;
 // only an explicit owner-authored instruction anchors source-fact polarity/number checks, while
-// unprompted-commitment and style/language checks always run.
-func LintInboxReply(text, incomingContext, ownerInstruction string) *proto.VoiceLintReport {
+// unprompted-commitment and style/language checks always run when enabled.
+func LintInboxReplyReports(mode proto.OutboundVoiceGateMode, text, incomingContext, ownerInstruction string) (wireReport, rawReport *proto.VoiceLintReport) {
 	_ = incomingContext
-	if strings.TrimSpace(text) == "" {
-		return nil
+	m := NormalizeGateMode(mode)
+	if m == proto.OutboundVoiceGateModeOff || strings.TrimSpace(text) == "" {
+		return nil, nil
 	}
 	var opts []voicelint.Option
 	if ins := strings.TrimSpace(ownerInstruction); ins != "" {
 		opts = append(opts, voicelint.WithSource(ins), voicelint.WithSourceOnlyFacts())
 	}
-	return nonEmptyReport(voicelint.LintMessage(text, opts...))
+	raw := nonEmptyReport(voicelint.LintMessage(text, opts...))
+	return ApplyModeToWireReport(m, raw), raw
 }
 
 // HardBlockSummaryLine formats a concise localized N-1 fallback warning line for clients that do not render LintReport.

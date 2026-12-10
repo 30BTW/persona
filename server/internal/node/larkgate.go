@@ -425,7 +425,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			if gatewayTier2 != nil && strings.TrimSpace(ix.Summary) == "" {
 				ix.Summary = i18n.T(i18n.From(ctx), "node-larkgate.gateway_approval_needed")
 			}
-			return n.confirmLark(ctx, session, ix, nil, confirmWrites, title)
+			return n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
 		}
 		if effectivePolicy.AllowInboxLocalReadOnlyBash &&
 			origin == originInbox &&
@@ -519,7 +519,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if gatewayTier2 != nil && strings.TrimSpace(ix.Summary) == "" {
 		ix.Summary = i18n.T(lang, "node-larkgate.gateway_approval_needed")
 	}
-	out, err := n.confirmLark(ctx, session, ix, remember, confirmWrites, ix.ToolName)
+	out, err := n.confirmLark(ctx, session, ix, remember, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, ix.ToolName)
 	if out.decision == "allow" {
 		// When the owner changed editable_text, never mint an unedited grant for the original body: the edit path
 		// validates the replacement and mints only the single edited/rewrite grant, leaving zero TOCTOU window.
@@ -780,7 +780,7 @@ func wholeCommandTitle(gates []proto.CommandGate, v larkVerdict, command string,
 // reason a refusal gives the model ("" for a card that names none).
 // When it allows, card is how: the card, with who answered it, or that "Always allow" covered it (the manager's
 // answer says it kept one).
-func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interaction, ask []larkCall, confirmWrites bool, title string) (larkCheckOutcome, error) {
+func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interaction, ask []larkCall, confirmWrites, voiceGateStrict bool, title string) (larkCheckOutcome, error) {
 	if ix.ID == "" { // a gated tool's card has none yet: the ledger names the card by it
 		ix.ID = "ix_" + randHex(6)
 	}
@@ -821,8 +821,8 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 		}
 		return out, nil
 	}
-	// Assistant conversations consult the hub on every call, including after revocation; hard confirm-writes and voice-lint hard-block boundaries never remember.
-	hasVoiceHardBlocks := ix.HasVoiceLintHardBlocks() || (ix.EditableText != "" && len(voicelint.LintMessage(ix.EditableText, voicelint.WithHardBlocksOnly()).HardBlocks) > 0)
+	// Assistant conversations consult the hub on every call, including after revocation; hard confirm-writes and strict voice-lint hard-block boundaries never remember.
+	hasVoiceHardBlocks := ix.HasVoiceLintHardBlocks() || (voiceGateStrict && ix.EditableText != "" && len(voicelint.LintMessage(ix.EditableText, voicelint.WithHardBlocksOnly()).HardBlocks) > 0)
 	if res.Always && !confirmWrites && !hasVoiceHardBlocks && !n.isAssistantSession(session) {
 		for _, c := range ask {
 			n.rememberLarkAlways(session, larkPattern(c))
@@ -859,6 +859,9 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 }
 
 func larkCallHasVoiceHardBlocks(cfg proto.AssistantLark, c larkCall) bool {
+	if cfg.OutboundVoiceGate != proto.OutboundVoiceGateModeStrict {
+		return false
+	}
 	if c.CLI || c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil || c.relFile || c.fileBody || c.dataInQuery || c.queryUnknown {
 		return false
 	}

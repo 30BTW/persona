@@ -116,6 +116,7 @@ type NodeSentContext struct {
 	LintHits      *proto.VoiceLintReport
 	EditReason    proto.VoiceLintEditReason
 	HasCardRecord bool
+	SkipVoiceLint bool
 }
 
 type nodeSentContextKey struct{}

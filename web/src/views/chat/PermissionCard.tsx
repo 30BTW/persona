@@ -418,6 +418,17 @@ function detailsTitle(ix: Interaction): string {
   return ix.session_title?.trim() || cardToolName(ix) || t("ui-disclosure.details");
 }
 
+const VOICE_LINT_FALLBACK_WARNING_PREFIX =
+  /^(?:\[Check before sending\]|\[Pre-send check\]|【发送前核对】|【送信前確認】|【送信前チェック】)[^\n]*(?:(?:\r?\n){1,2}|$)/;
+
+/** Strip the N-1 plain-text hard-block prefix prepended by the server once the structured VoiceLintBanner renders it. */
+function summaryForPermissionBody(ix: Interaction): string | undefined {
+  const summary = ix.summary;
+  if (!summary || !ix.lint_report?.hard_blocks?.length) return summary;
+  const stripped = summary.replace(VOICE_LINT_FALLBACK_WARNING_PREFIX, "");
+  return stripped.trim() ? stripped : undefined;
+}
+
 function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean }) {
   const explanation = useApprovalExplanation(ix, complex);
   const gated = ix.gated_command;
@@ -431,11 +442,12 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
     ? editDiffs({ id: ix.id, seq: 0, role: "assistant", kind: "tool_use", tool_name: ix.tool_name, tool_input: input })
     : null;
   const reason = permissionReason(ix.agent, ix.reason);
+  const summary = summaryForPermissionBody(ix);
   // Extensions can supply the recipient and message in the hub's summary, while their raw arguments carry IDs.
-  const context = !gated && !command && !permissionDetail(ix.tool_name, input) ? ix.summary : undefined;
+  const context = !gated && !command && !permissionDetail(ix.tool_name, input) ? summary : undefined;
   const look = ix.format === "markdown" ? "markdown" : "text";
   const outward = ix.outward_write === true;
-  const trusted = ix.summary && !context && ix.summary !== command && (!gated || !gated.script && gated.risk !== "unknown") ? ix.summary : undefined;
+  const trusted = summary && !context && summary !== command && (!gated || !gated.script && gated.risk !== "unknown") ? summary : undefined;
   const title = detailsTitle(ix);
   const explanationLabel = explanation && t("approval-action.ai_label");
   return (
@@ -556,9 +568,10 @@ function ToolPermissionDetails({ ix }: { ix: Interaction }) {
   );
   const settingsStats = useMemo(() => (settingsDiffs ? diffStats(settingsDiffs) : null), [settingsDiffs]);
   const reason = permissionReason(ix.agent, ix.reason);
-  const extra = detail ? summaryExtra(ix.summary, detail.fields) : "";
+  const summary = summaryForPermissionBody(ix);
+  const extra = detail ? summaryExtra(summary, detail.fields) : "";
   const extraShown = extra && extra !== detail?.note && extra !== reason && !detail?.fields.some((f) => f.value === extra);
-  const lead = detail || settingsChange ? undefined : ix.summary?.trim();
+  const lead = detail || settingsChange ? undefined : summary?.trim();
   const hasPreview = Boolean(detail || settingsChange || lead);
   const look = ix.format === "markdown" ? "markdown" : "text";
   const outward = ix.outward_write === true;

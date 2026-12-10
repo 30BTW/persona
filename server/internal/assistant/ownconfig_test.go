@@ -9,13 +9,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The manager's manager.json goes over the hub's hello section by section; what it lacks keeps the hello's (an older
 // hub still sends them), and a machine it names that the hub doesn't have is not used.
 func TestOwnConfigOverTheHello(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
-	mine := `{"id":"x","token":"bus","assistant":{"owner":" Example ","machine":"laptop","launcher":"codex","memory_dreaming":true,"complete_agentless_todos":true,"auto_approve_reversible_settings":true,"internal_fleet_autonomy":true,"supervision_batch_minutes":45,"closed_worktree_ttl_hours":72},
+	mine := `{"id":"x","token":"bus","assistant":{"owner":" Example ","machine":"laptop","launcher":"codex","memory_dreaming":true,"outbound_voice_gate":"advisory","complete_agentless_todos":true,"auto_approve_reversible_settings":true,"internal_fleet_autonomy":true,"supervision_batch_minutes":45,"closed_worktree_ttl_hours":72},
 		"agents":{"triage":{"max_retries":2,"account_exhaustion_max_retries":3}},"kb":{"enabled":false,"read_only":true,"text_days":30,"trash_days":15,"select_days":7,"ai":{"model":"k"},"attachment_days_by_source":{"chat":3650,"off":0,"neg":-1}},
 		"ai":{"base_url":"https://gateway.example.com","model":"m"},
 		"inbox":{"triage_ai":{"model":"t"},"agent":{"machine":"gone"}},"hook_timeout_minutes":0}`
@@ -31,7 +32,7 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 		Notify: assistantwire.NotifyTimings{LongTurnMS: 5}}
 	h := c.over(hub)
 	if h.Owner != "Example" || h.OwnerNotes != "the hub's notes" || h.Assistant.MachineID != "laptop" || h.Assistant.Launcher != "codex" ||
-		!h.Assistant.MemoryDreaming || !h.Assistant.CompleteAgentlessTodos || !h.Assistant.AutoApproveReversibleSettings || !h.Assistant.InternalFleetAutonomy || h.Assistant.SupervisionBatchMinutes == nil ||
+		!h.Assistant.MemoryDreaming || h.Assistant.OutboundVoiceGate != proto.OutboundVoiceGateModeAdvisory || !h.Assistant.CompleteAgentlessTodos || !h.Assistant.AutoApproveReversibleSettings || !h.Assistant.InternalFleetAutonomy || h.Assistant.SupervisionBatchMinutes == nil ||
 		*h.Assistant.SupervisionBatchMinutes != 45 || h.Assistant.ClosedWorktreeTTLHours == nil || *h.Assistant.ClosedWorktreeTTLHours != 72 {
 		t.Fatalf("assistant %+v %q %q", h.Assistant, h.Owner, h.OwnerNotes)
 	}
@@ -54,11 +55,12 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 	fromHub := hub
 	fromHub.Assistant.AutoApproveReversibleSettings, fromHub.Assistant.InternalFleetAutonomy = true, true
 	none, _ := readOwnConfig(filepath.Join(t.TempDir(), "manager.json"))
-	if h := none.over(fromHub); h.OwnerNotes != "the hub's notes" || h.Models.JudgeAI.Model != "old" || h.KB == nil || h.KB.Off || h.KB.AttachmentDaysBySource != nil || h.Assistant.CompleteAgentlessTodos || h.Assistant.AutoApproveReversibleSettings || h.Assistant.InternalFleetAutonomy {
+	if h := none.over(fromHub); h.OwnerNotes != "the hub's notes" || h.Models.JudgeAI.Model != "old" || h.KB == nil || h.KB.Off || h.KB.AttachmentDaysBySource != nil || h.Assistant.OutboundVoiceGate != "" || h.Assistant.CompleteAgentlessTodos || h.Assistant.AutoApproveReversibleSettings || h.Assistant.InternalFleetAutonomy {
 		t.Fatalf("empty %+v", h)
 	}
-	// A machine the hub doesn't have keeps the hub's default.
-	if os.WriteFile(file, []byte(`{"assistant":{"closed_worktree_ttl_hours":8761}}`), 0o600) != nil || func() bool { _, err := readOwnConfig(file); return err == nil }() || os.WriteFile(file, []byte(`{"assistant":{"machine":"elsewhere"}}`), 0o600) != nil {
+	// A machine the hub doesn't have keeps the hub's default; invalid outbound_voice_gate or TTL fails closed.
+	if os.WriteFile(file, []byte(`{"assistant":{"outbound_voice_gate":"bogus"}}`), 0o600) != nil || func() bool { _, err := readOwnConfig(file); return err == nil }() ||
+		os.WriteFile(file, []byte(`{"assistant":{"closed_worktree_ttl_hours":8761}}`), 0o600) != nil || func() bool { _, err := readOwnConfig(file); return err == nil }() || os.WriteFile(file, []byte(`{"assistant":{"machine":"elsewhere"}}`), 0o600) != nil {
 		t.Fatal("a closed_worktree_ttl_hours over a year was read, or manager.json did not write")
 	}
 	c, _ = readOwnConfig(file)

@@ -216,8 +216,8 @@ func detectFactOrPolarityCodes(
 		afterForPolarity = maskPoliteNegFillers(after)
 	}
 
-	fwd := voicelint.LintMessage(afterForPolarity, voicelint.WithSource(beforeForPolarity), voicelint.WithSourceOnlyFacts(), voicelint.WithHardBlocksOnly())
-	rev := voicelint.LintMessage(beforeForPolarity, voicelint.WithSource(afterForPolarity), voicelint.WithSourceOnlyFacts(), voicelint.WithHardBlocksOnly())
+	fwd := voicelint.LintMessage(afterForPolarity, voicelint.WithSource(beforeForPolarity), voicelint.WithSourceOnlyFacts())
+	rev := voicelint.LintMessage(beforeForPolarity, voicelint.WithSource(afterForPolarity), voicelint.WithSourceOnlyFacts())
 
 	beforeNums := extractNumericSet(before)
 	afterNums := extractNumericSet(after)
@@ -239,6 +239,13 @@ func detectFactOrPolarityCodes(
 			}
 		}
 	}
+	for _, sh := range fwd.SoftHints {
+		switch sh.Code {
+		case proto.VoiceLintSoftHintCodeENTITYNUMSWAP,
+			proto.VoiceLintSoftHintCodeNEWSTATUS:
+			addCode(string(sh.Code))
+		}
+	}
 	for _, hb := range rev.HardBlocks {
 		switch hb.Code {
 		case proto.VoiceLintHardBlockCodePOLARITYFLIP,
@@ -253,6 +260,16 @@ func detectFactOrPolarityCodes(
 		case proto.VoiceLintHardBlockCodeNEWSTATUS:
 			if hasEngineeringStatusClaim(before) && !sameEngineeringStatusSet(before, after) {
 				addCode(string(hb.Code))
+			}
+		}
+	}
+	for _, sh := range rev.SoftHints {
+		switch sh.Code {
+		case proto.VoiceLintSoftHintCodeENTITYNUMSWAP:
+			addCode(string(sh.Code))
+		case proto.VoiceLintSoftHintCodeNEWSTATUS:
+			if hasEngineeringStatusClaim(before) && !sameEngineeringStatusSet(before, after) {
+				addCode(string(sh.Code))
 			}
 		}
 	}

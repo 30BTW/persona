@@ -402,6 +402,8 @@
   "change_memory_extension_standing_bytes": "记忆扩展常驻记忆容量：{before} KB → {after} KB。从下一条消息起生效；容量越大，主对话每条消息最多多带这么多文字。",
   "title_memory_dreaming": "自动整理偏好记忆",
   "change_memory_dreaming": "「自动整理偏好记忆」：{before} → {after}",
+  "title_outbound_voice_gate": "对外消息发送前检查",
+  "change_outbound_voice_gate": "「对外消息发送前检查」：{before} → {after}",
   "title_memory_entity_non_main": "其他对话的实体提及记忆",
   "change_memory_entity_non_main": "「其他对话的实体提及记忆」：{before} → {after}。从下一条消息起生效；主对话的行为保持不变。",
   "title_memory_applicability": "记忆适用条件核对与下发记录",

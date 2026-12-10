@@ -732,9 +732,10 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		nextSeq = max(nextSeq, 1)
 	}
 	now := time.Now().UTC()
+	wireLint, rawLint := outboundvoice.LintInboxReplyReports(outboundVoiceGateMode(s, ctx), text, it.Context, authorization.instruction)
 	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, At: now,
 		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: true, ReplyPublicationPending: true,
-		LintReport: outboundvoice.LintInboxReply(text, it.Context, authorization.instruction)}
+		LintReport: wireLint, TelemetryLintReport: rawLint}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}

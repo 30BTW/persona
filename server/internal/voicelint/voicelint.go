@@ -139,7 +139,7 @@ var enMsgFillers = []string{
 }
 
 var strongStatusZH = []string{
-	"已修复", "已确认", "已上线", "排查中", "已完成", "已解决", "确认是", "没问题", // i18n-ignore: Chinese strong status assertions
+	"已修复", "已确认", "已上线", "排查中", "已完成", "已解决", // i18n-ignore: Chinese strong status assertions
 }
 
 // Lexicalized Chinese words containing negation characters that are NOT clause negations.
@@ -173,6 +173,29 @@ var zhTermStopwords = map[string]bool{
 var clauseEntityStopwords = map[string]bool{
 	"the": true, "this": true, "that": true, "and": true, "for": true, "with": true,
 	"from": true, "failed": true, "running": true, "total": true, "needs": true, "still": true,
+	"app": true, "pr": true, "mr": true, "id": true, "v1": true, "v2": true, "v3": true,
+	"p0": true, "p1": true, "p2": true, "p3": true, "pod": true, "api": true, "sdk": true,
+	"bot": true, "job": true, "run": true, "log": true, "doc": true, "bug": true, "fix": true,
+	"cli": true, "url": true, "rds": true, "qps": true, "cpu": true, "mem": true, "tag": true,
+	"sha": true, "ref": true, "env": true, "key": true, "msg": true, "uid": true, "cid": true,
+	"gid": true, "tid": true, "cn": true, "sg": true, "us": true, "eu": true, "prod": true,
+	"dev": true, "test": true, "ops": true, "qa": true, "rd": true, "pm": true, "ep": true,
+	"tpm": true, "ui": true, "ux": true, "ai": true, "llm": true, "mcp": true, "git": true,
+	"ssh": true, "http": true, "https": true, "json": true, "yaml": true, "sql": true,
+	"csv": true, "pdf": true, "png": true, "jpg": true, "md": true, "go": true, "ts": true,
+	"js": true, "py": true, "pat": true, "l3": true, "ticket": true, "order": true,
+	"case": true, "issue": true, "item": true, "task": true, "step": true, "line": true,
+	"file": true, "repo": true, "branch": true, "build": true, "node": true, "host": true,
+	"port": true, "user": true, "chat": true, "group": true, "room": true, "code": true,
+	"rule": true, "flag": true, "mode": true, "type": true, "kind": true, "list": true,
+	"page": true, "view": true, "card": true, "form": true, "link": true, "path": true,
+	"dir": true, "disk": true, "ram": true, "gpu": true, "net": true, "dns": true, "tls": true,
+	"ssl": true, "tcp": true, "udp": true, "rpc": true, "grpc": true, "rest": true, "jwt": true,
+	"oauth": true, "sso": true, "rbac": true, "acl": true, "kms": true, "cdn": true, "vpc": true,
+	"vm": true, "k8s": true, "ci": true, "cd": true, "sla": true, "slo": true, "sli": true,
+	"kpi": true, "okr": true, "eta": true, "eod": true, "wip": true, "poc": true, "rfc": true,
+	"adr": true, "faq": true, "ide": true, "os": true, "ios": true, "mac": true, "win": true,
+	"web": true, "apk": true, "ipa": true, "hap": true,
 }
 
 func isCJK(r rune) bool {
@@ -712,6 +735,20 @@ type entityNumPair struct {
 	clause string
 }
 
+// isLongNumericID reports whether num (after comma normalization) is a pure integer ID of 6+ digits
+// (such as ticket, request, or application IDs) that must not trigger ENTITY_NUM_SWAP.
+func isLongNumericID(num string) bool {
+	if len(num) < 6 {
+		return false
+	}
+	for i := 0; i < len(num); i++ {
+		if !isASCIIDigit(num[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func extractClauseEntityNums(txt string) []entityNumPair {
 	norm := atTagRe.ReplaceAllString(txt, "")
 	norm = urlRe.ReplaceAllString(norm, "")
@@ -723,25 +760,29 @@ func extractClauseEntityNums(txt string) []entityNumPair {
 		if len(numSpans) == 0 {
 			continue
 		}
+		firstNum := cl[numSpans[0][0]:numSpans[0][1]]
+		if isLongNumericID(firstNum) {
+			continue
+		}
 		prefix := strings.TrimSpace(cl[:numSpans[0][0]])
 		if prefix == "" {
 			continue
 		}
+		rawEnts := clauseEntityRe.FindAllString(prefix, -1)
 		var ents []string
-		for _, e := range clauseEntityRe.FindAllString(prefix, -1) {
+		for _, e := range rawEnts {
 			if !clauseEntityStopwords[strings.ToLower(e)] {
 				ents = append(ents, e)
 			}
 		}
-		if len(ents) == 0 {
+		if len(rawEnts) == 0 {
 			zhPre := strings.TrimSpace(zhEntityTrimRe.ReplaceAllString(prefix, ""))
 			rc := utf8.RuneCountInString(zhPre)
-			if rc >= 2 && rc <= 8 {
+			if rc >= 2 && rc <= 8 && !clauseEntityStopwords[strings.ToLower(zhPre)] {
 				ents = []string{zhPre}
 			}
 		}
 		if len(ents) > 0 {
-			firstNum := cl[numSpans[0][0]:numSpans[0][1]]
 			pairs = append(pairs, entityNumPair{
 				entity: strings.ToLower(ents[0]),
 				num:    firstNum,
@@ -772,8 +813,9 @@ func hasListIndexLine(out, digit string) bool {
 	return false
 }
 
-func checkPolarityAndFacts(source, out, draft string, sourceOnlyFacts bool) []proto.VoiceLintHardBlock {
+func checkPolarityAndFacts(source, out, draft string, sourceOnlyFacts bool) ([]proto.VoiceLintHardBlock, []proto.VoiceLintSoftHint) {
 	var blocks []proto.VoiceLintHardBlock
+	var softHints []proto.VoiceLintSoftHint
 	base := draft
 	if base == "" && !sourceOnlyFacts {
 		base = source
@@ -993,20 +1035,18 @@ func checkPolarityAndFacts(source, out, draft string, sourceOnlyFacts bool) []pr
 					expected = append(expected, k)
 				}
 				slices.Sort(expected)
-				blocks = append(blocks, proto.VoiceLintHardBlock{
-					Code:         proto.VoiceLintHardBlockCodeENTITYNUMSWAP,
-					Msg:          fmt.Sprintf("Possible swapped number for %q: source has %s, draft has %s.", p.entity, strings.Join(expected, "/"), p.num),
-					SourceClause: srcPairClause[p.entity],
-					OutClause:    p.clause,
+				softHints = append(softHints, proto.VoiceLintSoftHint{
+					Code: proto.VoiceLintSoftHintCodeENTITYNUMSWAP,
+					Msg:  fmt.Sprintf("Possible swapped number for %q: source has %s, draft has %s.", p.entity, strings.Join(expected, "/"), p.num),
 				})
 			}
 		}
 
-		// 5. Fabricated strong status claims.
+		// 5. Fabricated strong status claims (calibrated advisory soft hint).
 		for _, st := range strongStatusZH {
 			if strings.Contains(out, st) && !strings.Contains(fullSrc, st) {
-				blocks = append(blocks, proto.VoiceLintHardBlock{
-					Code: proto.VoiceLintHardBlockCodeNEWSTATUS,
+				softHints = append(softHints, proto.VoiceLintSoftHint{
+					Code: proto.VoiceLintSoftHintCodeNEWSTATUS,
 					Msg:  fmt.Sprintf("Status claim %q not found in source.", st),
 				})
 			}
@@ -1042,7 +1082,7 @@ func checkPolarityAndFacts(source, out, draft string, sourceOnlyFacts bool) []pr
 		}
 	}
 
-	return blocks
+	return blocks, softHints
 }
 
 // LintMessage runs deterministic outbound message checks and returns a VoiceLintReport.
@@ -1054,16 +1094,17 @@ func LintMessage(out string, opts ...Option) proto.VoiceLintReport {
 		}
 	}
 	lang := DetectLanguage(out)
+	hardBlocks, factHints := checkPolarityAndFacts(cfg.source, out, cfg.draft, cfg.sourceOnlyFacts)
 	report := proto.VoiceLintReport{
 		Lang:       lang,
-		HardBlocks: checkPolarityAndFacts(cfg.source, out, cfg.draft, cfg.sourceOnlyFacts),
+		HardBlocks: hardBlocks,
 	}
 	if cfg.hardBlocksOnly {
 		return report
 	}
 
 	clean := strings.TrimSpace(stripProtected(out))
-	var hints []proto.VoiceLintSoftHint
+	hints := factHints
 
 	// Emoji check (both zh & en).
 	em := append(emojiRe.FindAllString(clean, -1), imShortcodeRe.FindAllString(clean, -1)...)

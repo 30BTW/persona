@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -205,6 +206,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-outbound.privacy_title") }},
 		{Setting: settings.ManagerEntry(outboundIdentityKey, getSet),
 			get: s.outboundIdentity, set: s.setOutboundIdentity},
+		{Setting: settings.ManagerEntry(outboundVoiceGateKey, getSet),
+			get: func(ctx context.Context) (string, error) { return string(outboundVoiceGateMode(s, ctx)), nil },
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				return setOutboundVoiceGate(s, ctx, raw)
+			}},
 		s.hiddenDirSetting(),
 		s.blockedHerdrSessionsSetting(),
 		{Setting: settings.ManagerEntry(modulesKey, getSet),
@@ -1667,6 +1673,37 @@ func (s *Service) setMemoryDreaming(ctx context.Context, v json.RawMessage) (*ow
 		return i18n.T(l, "assistant-settings_tool.change_memory_dreaming", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.MemoryDreaming },
 		"assistant.memory_dreaming is %v from the next idle main-chat check on (existing memory notes stay).")
+}
+
+func setOutboundVoiceGate(s *Service, ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	var raw string
+	if err := json.Unmarshal(v, &raw); err != nil {
+		return nil, errors.New("value must be off, advisory or strict")
+	}
+	mode, ok := outboundvoice.ParseGateMode(raw)
+	if !ok {
+		return nil, errors.New("value must be off, advisory or strict")
+	}
+	before := outboundVoiceGateMode(s, ctx)
+	if mode == before {
+		return &ownChange{summary: outboundVoiceGateKey + " is unchanged"}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	return &ownChange{
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_outbound_voice_gate", i18n.Args{"before": string(before), "after": string(mode)})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.updateSettings(ctx, func(st *Settings) error { st.OutboundVoiceGate = &mode; return nil }); err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			_, _ = s.invalidateAssistantLark(ctx)
+			return fmt.Sprintf("%s is %s from the next outbound message on.", outboundVoiceGateKey, mode), nil
+		},
+	}, nil
 }
 
 // setMemoryEntityNonMain opens entity-mentioned memory outside the main chat (H6).

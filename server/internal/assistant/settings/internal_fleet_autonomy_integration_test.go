@@ -588,6 +588,13 @@ func newFleetHarness(t *testing.T, on bool) (*assistant.Service, *fleetTestHub, 
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var logMu sync.Mutex
+	logDone := false
+	t.Cleanup(func() {
+		logMu.Lock()
+		logDone = true
+		logMu.Unlock()
+	})
 	s := assistant.New(assistant.Options{
 		Hub:           hub,
 		Store:         func() assistant.Store { return store },
@@ -596,7 +603,13 @@ func newFleetHarness(t *testing.T, on bool) (*assistant.Service, *fleetTestHub, 
 		AgentDirs:     dirs,
 		HerdrSessions: herdr,
 		SecretKey:     keyPath,
-		Logf:          t.Logf,
+		Logf: func(format string, args ...any) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			if !logDone {
+				t.Logf(format, args...)
+			}
+		},
 	})
 	return s, hub, store, trust, dirs, herdr
 }
@@ -1134,6 +1147,7 @@ func TestFleetAutonomyPermanentHardLocks(t *testing.T) {
 	}{
 		{"set", "assistant.outbound_identity", `{"name":"Example"}`},
 		{"set", "assistant.outbound_privacy", `"strict"`},
+		{"set", "assistant.outbound_voice_gate", `"strict"`},
 		{"set", "assistant.chat_reply_relay", `true`},
 		{"set", "assistant.claude_interactive", `true`},
 		{"set", "assistant.meeting_transcription_default", `"cloud"`},

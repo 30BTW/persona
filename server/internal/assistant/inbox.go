@@ -347,11 +347,8 @@ func (it *InboxItem) listed() InboxItem {
 		g.Mentions, g.Changes, g.Cwd = slices.Clone(g.Mentions), slices.Clone(g.Changes), ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
 		g.Owner, g.SourceOf, g.ReplyInstruction = nil, "", ""
-		g.ReplyPublicationFailed = false
-		g.OnDemand, g.ReplyPublicationPending = false, false
-		g.ReplyPolicy = nil
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed = false, false, false
-		g.ReplyInstruction = ""
+		g.ReplyPolicy, g.TelemetryLintReport = nil, nil
 		g.InboxSuggestionOffers = suggestionOffers(&g)
 		c.Suggestion = &g
 		if c.Handling == nil && g.Conversation == nil && it.Agent != nil { // an old draft: its conversation is done with this round

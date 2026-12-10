@@ -25,7 +25,14 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-const outboundIdentityKey = "assistant.outbound_identity"
+const (
+	outboundIdentityKey  = "assistant.outbound_identity"
+	outboundVoiceGateKey = "assistant.outbound_voice_gate"
+)
+
+func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceGateMode {
+	return outboundvoice.ResolveGateMode(s.settings(ctx).OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate)
+}
 
 // outboundChatTitleTimeout bounds the best-effort read-only chat title lookup
 // before showing a manual message_send approval card. It is a variable so tests
@@ -179,7 +186,8 @@ func classifySentOrigin(s *Service, ctx context.Context, kind, scenario, machine
 
 func nodeSentCtx(s *Service, ctx context.Context, machine string, params json.RawMessage) context.Context {
 	sessionID, interactionID, isCard := outboundvoice.ParseNodeSentMeta(params)
-	meta := connectorwire.NodeSentContext{OriginKind: classifySentOrigin(s, ctx, "", "", machine, sessionID)}
+	gateMode := outboundVoiceGateMode(s, ctx)
+	meta := connectorwire.NodeSentContext{OriginKind: classifySentOrigin(s, ctx, "", "", machine, sessionID), SkipVoiceLint: gateMode == proto.OutboundVoiceGateModeOff}
 	if isCard {
 		if recorder, ok := s.store().(interactionRecorder); ok {
 			readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
@@ -188,7 +196,7 @@ func nodeSentCtx(s *Service, ctx context.Context, machine string, params json.Ra
 			if err == nil && rec != nil && s.sameMachine(rec.Interaction.MachineID, machine) &&
 				(sessionID == "" || rec.Interaction.SessionID == "" || rec.Interaction.SessionID == sessionID) {
 				meta.HasCardRecord = true
-				meta.LintHits = outboundvoice.CloneLintReport(rec.Interaction.LintReport)
+				meta.LintHits = outboundvoice.RawNodeLintReport(gateMode, rec.Interaction)
 				meta.EditReason = outboundvoice.AttestedEditReason(rec.Interaction.EditableText, rec.Resolution)
 			}
 		}
@@ -424,7 +432,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	if target == "" {
 		return false, nil
 	}
-	if hasHardBlocks || outboundvoice.HasHardBlocks(text) {
+	if hasHardBlocks || outboundvoice.HasHardBlocks(outboundVoiceGateMode(s, ctx), text) {
 		return false, nil // leave the draft and its voice-gate warnings in the Inbox for owner review
 	}
 	// Re-read the grant before transport if screening waited for the model.
@@ -630,93 +638,19 @@ func (s *Service) outboundSendBlocked(ctx context.Context, machine, session stri
 }
 
 func outboundVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID string) bool {
-	if cfg == nil || (!cfg.DirectChats && len(cfg.Chats) == 0) {
-		return false
-	}
-	return (channel != "" && cfg.AppliesTo(channel)) || (connectorID != "" && cfg.AppliesTo(connectorID))
+	return outboundvoice.VisibilityApplies(cfg, channel, connectorID)
 }
-
 func outboundAnyAliasExcludedByChats(cfg *assistantwire.InboxVisibilityConfig, channel, rawTarget string, canonicalTargets []string, options []assistantwire.InboxOutboundOption) bool {
-	if cfg == nil || len(cfg.Chats) == 0 {
-		return false
-	}
-	matchesChat := func(id string) bool {
-		if id == "" {
-			return false
-		}
-		for _, excluded := range cfg.Chats {
-			if strings.TrimSpace(excluded) == id {
-				return true
-			}
-		}
-		return false
-	}
-	channelApplies := outboundVisibilityApplies(cfg, channel, "")
-	if channelApplies && matchesChat(rawTarget) {
-		return true
-	}
-	anyOptionApplies := false
-	for _, opt := range options {
-		if !outboundVisibilityApplies(cfg, channel, opt.Connector) {
-			continue
-		}
-		anyOptionApplies = true
-		if matchesChat(rawTarget) || matchesChat(opt.DispatchTarget) || matchesChat(opt.ResolvedTarget) {
-			return true
-		}
-	}
-	for _, ct := range canonicalTargets {
-		if ct == "" {
-			continue
-		}
-		applies := channelApplies || anyOptionApplies || (outboundChannelFamily(channel) == "lark" && outboundVisibilityApplies(cfg, "larkcli", "lark"))
-		if applies && matchesChat(ct) {
-			return true
-		}
-	}
-	return false
+	return outboundvoice.AnyAliasExcludedByChats(cfg, channel, rawTarget, canonicalTargets, options)
 }
-
 func outboundAnyOptionReportsDM(cfg *assistantwire.InboxVisibilityConfig, channel string, options []assistantwire.InboxOutboundOption) bool {
-	if cfg == nil || !cfg.DirectChats {
-		return false
-	}
-	for _, opt := range options {
-		if !outboundVisibilityApplies(cfg, channel, opt.Connector) {
-			continue
-		}
-		if opt.ChatScope == connectorwire.OutboundChatScopeOwnerDM || opt.ChatScope == connectorwire.OutboundChatScopeBotDM {
-			return true
-		}
-	}
-	return false
+	return outboundvoice.AnyOptionReportsDM(cfg, channel, options)
 }
-
 func outboundTargetExcludedByVisibility(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget string, scope connectorwire.OutboundChatScope) bool {
-	if !outboundVisibilityApplies(cfg, channel, connectorID) {
-		return false
-	}
-	for _, excluded := range cfg.Chats {
-		ex := strings.TrimSpace(excluded)
-		if ex == "" {
-			continue
-		}
-		if (rawTarget != "" && ex == rawTarget) ||
-			(dispatchTarget != "" && ex == dispatchTarget) ||
-			(resolvedTarget != "" && ex == resolvedTarget) {
-			return true
-		}
-	}
-	return cfg.DirectChats && scope != connectorwire.OutboundChatScopeGroup
+	return outboundvoice.TargetExcludedByVisibility(cfg, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget, scope)
 }
-
 func hasEnabledOutboundOption(options []assistantwire.InboxOutboundOption) bool {
-	for _, opt := range options {
-		if !opt.Disabled {
-			return true
-		}
-	}
-	return false
+	return outboundvoice.HasEnabledOption(options)
 }
 
 func isOutboundScopeChanged(err error) bool {
@@ -914,7 +848,8 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		}
 	)
 
-	hasVoiceHardBlocks := outboundvoice.HasHardBlocksWithSource(prepared.EditableText, lintSource)
+	gateMode := outboundVoiceGateMode(s, ctx)
+	hasVoiceHardBlocks := outboundvoice.HasHardBlocksWithSource(gateMode, prepared.EditableText, lintSource)
 	needsPrivacyReview := (grant != nil || s.autonomousOrchestration(ctx)) && s.outboundPrivacyNeedsOwner(ctx, prepared.WireText)
 	if grant != nil && !needsPrivacyReview && !hasVoiceHardBlocks {
 		visCfg, vErr := loadFreshCfg(ctx)
@@ -1234,14 +1169,14 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	defaultSender := chooseMessageSendDefaultSender(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity)
 	protoOpts := outboundvoice.ToProtoSenderOptions(prepOptions, outboundtext.SanitizeDisplay)
 	var autoFixes []proto.VoiceAutoFixCode
-	if fixedRaw, fixes := outboundvoice.AutoFixMessageSendRaw(in.Text, identity, protoOpts); fixedRaw != in.Text && len(fixes) > 0 {
+	if fixedRaw, fixes := outboundvoice.AutoFixMessageSendRaw(gateMode, in.Text, identity, protoOpts); fixedRaw != in.Text && len(fixes) > 0 {
 		if reprepared, rErr := outboundtext.Prepare(fixedRaw, in.Mentions); rErr == nil &&
 			strings.TrimSpace(reprepared.WireText) != "" && len(reprepared.WireText) <= outboundtext.MaxMessageBytes &&
 			slices.Equal(reprepared.Bindings, prepared.Bindings) {
 			in.Text, prepared, autoFixes = fixedRaw, reprepared, fixes
 		}
 	}
-	lintReport, draftSHA := outboundvoice.LintMessageSendBrief(prepared.EditableText, lintSource, in.MsgType, in.AllowLong, identity, protoOpts, autoFixes)
+	lintReport, rawLintReport, draftSHA := outboundvoice.LintMessageSendBrief(gateMode, prepared.EditableText, lintSource, in.MsgType, in.AllowLong, identity, protoOpts, autoFixes)
 	chatTitle := outboundvoice.ChatTitle(prepOptions, defaultSender, outboundtext.SanitizeDisplay)
 	if chatTitle == "" && validMessageChat(in.Target) {
 		chatTitle = s.lookupOutboundChatTitle(ctx, in.Channel, in.Target)
@@ -1294,6 +1229,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		PrepOptions:          prepOptions,
 		PrepCanonicalTargets: prepCanonicalTargets,
 		LintReport:           lintReport,
+		TelemetryLintReport:  rawLintReport,
 		DraftSHA256:          draftSHA,
 		SourceFacts:          lintSource,
 	}

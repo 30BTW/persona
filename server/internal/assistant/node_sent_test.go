@@ -34,11 +34,12 @@ func TestNodeRequestLarkSent(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MainMachineID, v.MachineID, v.Leaders = "s_main", "mac", "mac", []string{"s_lead"}
 	})
-	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", params)); !ok || meta.OriginKind != connectorwire.SentOriginMain {
-		t.Fatalf("main nodeSentCtx = %+v ok=%v", meta, ok)
+	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", params)); !ok || meta.OriginKind != connectorwire.SentOriginMain || !meta.SkipVoiceLint {
+		t.Fatalf("main default-off nodeSentCtx = %+v ok=%v", meta, ok)
 	}
-	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", json.RawMessage(`{"session_id":"s_lead"}`))); !ok || meta.OriginKind != connectorwire.SentOriginLeader {
-		t.Fatalf("leader nodeSentCtx = %+v ok=%v", meta, ok)
+	setSettings(t, s, func(v *Settings) { m := proto.OutboundVoiceGateModeAdvisory; v.OutboundVoiceGate = &m })
+	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", json.RawMessage(`{"session_id":"s_lead"}`))); !ok || meta.OriginKind != connectorwire.SentOriginLeader || meta.SkipVoiceLint {
+		t.Fatalf("leader advisory nodeSentCtx = %+v ok=%v", meta, ok)
 	}
 	yes := true
 	_ = ft.st.InsertResolvedInteraction(ctx, proto.Interaction{ID: "ix_ed", MachineID: "mac", SessionID: "s_main", EditableText: "a\r\nb"}, &proto.Resolution{Allow: &yes, EditedText: "edited", EditReason: proto.VoiceLintEditReasonTone})

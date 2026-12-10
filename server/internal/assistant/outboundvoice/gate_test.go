@@ -65,32 +65,35 @@ func TestAutoFixAndLintMessageSendPolicySeparation(t *testing.T) {
 	// i18n-ignore: Chinese linguistic test fixture
 	raw := "这个 API 已经就绪。"
 
-	// User identity applies mechanical auto-fixes before freezing the card.
-	fixed, fixes := AutoFixMessageSendRaw(raw, "user", nil)
+	// User identity applies mechanical auto-fixes before freezing the card in strict and advisory modes.
+	fixed, fixes := AutoFixMessageSendRaw(proto.OutboundVoiceGateModeStrict, raw, "user", nil)
 	if fixed == raw || len(fixes) != 2 || fixes[0] != proto.VoiceAutoFixCodeCjkLatinSpace || fixes[1] != proto.VoiceAutoFixCodeTrailingPeriod {
 		t.Fatalf("expected canonical user auto-fixes [cjk_latin_space trailing_period]; got %q fixes=%v", fixed, fixes)
 	}
-	rep, sha := LintMessageSend(fixed, "", "user", nil, fixes)
-	if rep == nil || len(rep.AutoFixes) != len(fixes) || rep.AutoFixes[0] != proto.VoiceAutoFixCodeCjkLatinSpace {
-		t.Fatalf("expected canonical AutoFixes carried in report, got %+v", rep)
+	rep, rawRep, sha := LintMessageSend(proto.OutboundVoiceGateModeStrict, fixed, "", "user", nil, fixes)
+	if rep == nil || rawRep == nil || len(rep.AutoFixes) != len(fixes) || rep.AutoFixes[0] != proto.VoiceAutoFixCodeCjkLatinSpace {
+		t.Fatalf("expected canonical AutoFixes carried in report, got wire=%+v raw=%+v", rep, rawRep)
 	}
 	if sha != voicelint.DraftSHA256(fixed) {
 		t.Fatalf("sha = %q, want %q", sha, voicelint.DraftSHA256(fixed))
 	}
-	if !HasHardBlocks("我直接帮你把配置改掉") || HasHardBlocks("今天先看下日志") { // i18n-ignore: Chinese linguistic test fixture
-		t.Fatal("HasHardBlocks did not distinguish commitment from benign draft")
+	if !HasHardBlocks(proto.OutboundVoiceGateModeStrict, "我直接帮你把配置改掉") || HasHardBlocks(proto.OutboundVoiceGateModeStrict, "今天先看下日志") { // i18n-ignore: Chinese linguistic test fixture
+		t.Fatal("HasHardBlocks did not distinguish commitment from benign draft in strict mode")
+	}
+	if HasHardBlocks(proto.OutboundVoiceGateModeOff, "我直接帮你把配置改掉") || HasHardBlocks(proto.OutboundVoiceGateModeAdvisory, "我直接帮你把配置改掉") { // i18n-ignore: Chinese linguistic test fixture
+		t.Fatal("HasHardBlocks must be false in off and advisory modes")
 	}
 
-	// Bot-only identity skips auto-fix and soft hints, but still enforces hard blocks.
-	botFixed, botFixes := AutoFixMessageSendRaw(raw, "bot", []proto.SenderOption{{Key: "c:bot", Identity: proto.OutboundIdentityBot}})
+	// Bot-only identity skips auto-fix and soft hints, but still enforces hard blocks in strict mode.
+	botFixed, botFixes := AutoFixMessageSendRaw(proto.OutboundVoiceGateModeStrict, raw, "bot", []proto.SenderOption{{Key: "c:bot", Identity: proto.OutboundIdentityBot}})
 	if botFixed != raw || len(botFixes) != 0 {
 		t.Fatalf("bot-only auto-fix must be no-op, got %q fixes=%v", botFixed, botFixes)
 	}
 	// i18n-ignore: Chinese linguistic test fixture
 	botCommitment := "我直接帮你把这个问题改掉。"
-	botRep, _ := LintMessageSend(botCommitment, "", "bot", []proto.SenderOption{{Key: "c:bot", Identity: proto.OutboundIdentityBot}}, nil)
+	botRep, _, _ := LintMessageSend(proto.OutboundVoiceGateModeStrict, botCommitment, "", "bot", []proto.SenderOption{{Key: "c:bot", Identity: proto.OutboundIdentityBot}}, nil)
 	if botRep == nil || len(botRep.HardBlocks) == 0 {
-		t.Fatalf("bot-only card must still surface hard blocks, got %+v", botRep)
+		t.Fatalf("bot-only card must still surface hard blocks in strict mode, got %+v", botRep)
 	}
 	if len(botRep.SoftHints) != 0 {
 		t.Fatalf("bot-only card must omit soft hints, got %+v", botRep.SoftHints)
@@ -116,7 +119,7 @@ func TestPrepareNodeInteractionIsLintOnlyAndNeverMutatesEditableText(t *testing.
 		},
 	}
 
-	PrepareNodeInteraction(&ix, i18n.En)
+	PrepareNodeInteraction(proto.OutboundVoiceGateModeStrict, &ix, i18n.En)
 
 	if ix.EditableText != original {
 		t.Fatalf("PrepareNodeInteraction MUST NEVER mutate EditableText: got %q, want %q", ix.EditableText, original)
@@ -149,7 +152,7 @@ func TestPrepareNodeInteractionIgnoresNonOutwardCards(t *testing.T) {
 		DraftSHA256:  "forged",
 		LintReport:   &proto.VoiceLintReport{Lang: proto.VoiceLintLangEn},
 	}
-	PrepareNodeInteraction(&ix, i18n.En)
+	PrepareNodeInteraction(proto.OutboundVoiceGateModeStrict, &ix, i18n.En)
 	if ix.LintReport != nil || ix.DraftSHA256 != "" {
 		t.Fatalf("non-outward card should stay scrubbed, got report=%+v sha=%q", ix.LintReport, ix.DraftSHA256)
 	}
@@ -158,7 +161,7 @@ func TestPrepareNodeInteractionIgnoresNonOutwardCards(t *testing.T) {
 func TestLintInboxReplySourceOnlyFactsAvoidsFalseMissingURL(t *testing.T) {
 	itemCtx := "Alice: Please see https://example.com/tickets/10042 for the rollout notes. Status is blocked."
 	// Short benign reply should NOT raise MISSING_URL from historical thread context.
-	rep := LintInboxReply("Got it, checking now.", itemCtx, "")
+	rep := LintInboxReply(proto.OutboundVoiceGateModeStrict, "Got it, checking now.", itemCtx, "")
 	if rep != nil && len(rep.HardBlocks) > 0 {
 		t.Fatalf("benign inbox reply triggered false hard blocks: %+v", rep.HardBlocks)
 	}
@@ -168,22 +171,22 @@ func TestLintInboxReplySourceOnlyFactsAvoidsFalseMissingURL(t *testing.T) {
 		"没问题，15点聊",     // i18n-ignore: Chinese linguistic test fixture
 		"今天下午不方便，改明天吧", // i18n-ignore: Chinese linguistic test fixture
 	} {
-		if r := LintInboxReply(benignReply, incomingQ, ""); r != nil && len(r.HardBlocks) > 0 {
+		if r := LintInboxReply(proto.OutboundVoiceGateModeStrict, benignReply, incomingQ, ""); r != nil && len(r.HardBlocks) > 0 {
 			t.Fatalf("benign reply %q to incoming question triggered false hard blocks: %+v", benignReply, r.HardBlocks)
 		}
 	}
-	// Unprompted commitment MUST still trigger hard block even without owner instruction.
+	// Unprompted commitment MUST still trigger hard block in strict mode even without owner instruction.
 	for _, commitReply := range []string{
 		"I'll go ahead and update your rollout config now.",
 		"我直接帮你把配置改掉", // i18n-ignore: Chinese linguistic test fixture
 	} {
-		badRep := LintInboxReply(commitReply, incomingQ, "")
+		badRep := LintInboxReply(proto.OutboundVoiceGateModeStrict, commitReply, incomingQ, "")
 		if badRep == nil || len(badRep.HardBlocks) == 0 || badRep.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
 			t.Fatalf("expected UNPROMPTED_COMMITMENT on %q, got %+v", commitReply, badRep)
 		}
 	}
-	// Contradicting an explicit owner instruction MUST still trigger POLARITY_FLIP.
-	flipRep := LintInboxReply("The rollout is ready now.", incomingQ, "Tell them the rollout is not ready yet.")
+	// Contradicting an explicit owner instruction MUST still trigger POLARITY_FLIP in strict mode.
+	flipRep := LintInboxReply(proto.OutboundVoiceGateModeStrict, "The rollout is ready now.", incomingQ, "Tell them the rollout is not ready yet.")
 	if flipRep == nil || len(flipRep.HardBlocks) == 0 || flipRep.HardBlocks[0].Code != proto.VoiceLintHardBlockCodePOLARITYFLIP {
 		t.Fatalf("expected POLARITY_FLIP against owner instruction, got %+v", flipRep)
 	}
@@ -195,7 +198,7 @@ func TestValidateVoiceGateResolutionAllPaths(t *testing.T) {
 	cleanEdit := "今天先排查原因，有进展再同步" // i18n-ignore: Chinese linguistic test fixture
 	stillBadEdit := "要不我先帮你把分支合了" // i18n-ignore: Chinese linguistic test fixture
 
-	rep, sha := LintMessageSend(draftWithCommit, "", "user", nil, nil)
+	rep, _, sha := LintMessageSend(proto.OutboundVoiceGateModeStrict, draftWithCommit, "", "user", nil, nil)
 	if rep == nil || len(rep.HardBlocks) == 0 {
 		t.Fatalf("test fixture must trigger hard block, got %+v", rep)
 	}
@@ -328,7 +331,7 @@ func TestValidateVoiceGateResolutionAllPaths(t *testing.T) {
 	t.Run("edited_allow_rechecks_against_durable_source_facts", func(t *testing.T) {
 		// Source says "not ready"; edited text flips polarity to "ready" without ack.
 		src := "The release is not ready yet."
-		srcRep, srcSHA := LintMessageSend("The release is ready now.", src, "user", nil, nil)
+		srcRep, _, srcSHA := LintMessageSend(proto.OutboundVoiceGateModeStrict, "The release is ready now.", src, "user", nil, nil)
 		srcIx := proto.Interaction{
 			ID:           "ix_src_1",
 			Kind:         proto.IxPermission,
@@ -378,4 +381,151 @@ func TestPrependHardBlockSummaryIdempotent(t *testing.T) {
 	if !strings.Contains(once, "Polarity reversed") || !strings.Contains(once, "Original summary") {
 		t.Fatalf("unexpected summary: %q", once)
 	}
+}
+
+func TestOutboundVoiceGateThreeModes(t *testing.T) {
+	// Mode resolution and wire helpers.
+	if got := NormalizeGateMode(""); got != proto.OutboundVoiceGateModeOff {
+		t.Fatalf("NormalizeGateMode('') = %q, want off", got)
+	}
+	if got := NormalizeGateMode("unknown"); got != proto.OutboundVoiceGateModeOff {
+		t.Fatalf("NormalizeGateMode('unknown') = %q, want off", got)
+	}
+	if _, ok := ParseGateMode("invalid"); ok {
+		t.Fatal("ParseGateMode('invalid') unexpectedly succeeded")
+	}
+	if m, ok := ParseGateMode(" advisory "); !ok || m != proto.OutboundVoiceGateModeAdvisory {
+		t.Fatalf("ParseGateMode(' advisory ') = (%q, %v)", m, ok)
+	}
+	advisory := proto.OutboundVoiceGateModeAdvisory
+	strict := proto.OutboundVoiceGateModeStrict
+	if got := ResolveGateMode(nil, ""); got != proto.OutboundVoiceGateModeOff {
+		t.Fatalf("ResolveGateMode(nil, '') = %q, want off", got)
+	}
+	if got := ResolveGateMode(nil, strict); got != strict {
+		t.Fatalf("ResolveGateMode(nil, strict) = %q, want strict", got)
+	}
+	if got := ResolveGateMode(&advisory, strict); got != advisory {
+		t.Fatalf("ResolveGateMode(&advisory, strict) = %q, want advisory", got)
+	}
+	if WireGateMode(proto.OutboundVoiceGateModeOff) != "" || WireGateMode("") != "" {
+		t.Fatal("WireGateMode must omit off/empty")
+	}
+	if WireGateMode(advisory) != advisory || WireGateMode(strict) != strict {
+		t.Fatal("WireGateMode must preserve advisory/strict")
+	}
+
+	// i18n-ignore: Chinese linguistic test fixture
+	rawZH := "这个 API 已经就绪，我直接帮你把配置改掉。"
+	srcFlip := "The rollout is not ready yet."
+	draftFlip := "The rollout is ready now."
+
+	t.Run("off_mode_zero_mutation_no_report_preserves_sha", func(t *testing.T) {
+		fixed, fixes := AutoFixMessageSendRaw(proto.OutboundVoiceGateModeOff, rawZH, "user", nil)
+		if fixed != rawZH || len(fixes) != 0 {
+			t.Fatalf("off mode mutated raw text: got %q fixes=%v", fixed, fixes)
+		}
+		wireRep, rawRep, sha := LintMessageSendBrief(proto.OutboundVoiceGateModeOff, draftFlip, srcFlip, "reply", false, "user", nil, nil)
+		if wireRep != nil || rawRep != nil || sha != voicelint.DraftSHA256(draftFlip) {
+			t.Fatalf("off mode LintMessageSendBrief = (wire=%+v, raw=%+v, sha=%q)", wireRep, rawRep, sha)
+		}
+		if HasHardBlocksWithSource(proto.OutboundVoiceGateModeOff, draftFlip, srcFlip) {
+			t.Fatal("off mode HasHardBlocksWithSource must be false")
+		}
+		if r := LintInboxReply(proto.OutboundVoiceGateModeOff, rawZH, "", srcFlip); r != nil {
+			t.Fatalf("off mode LintInboxReply = %+v, want nil", r)
+		}
+		ix := proto.Interaction{
+			ID:           "ix_off",
+			Kind:         proto.IxPermission,
+			OutwardWrite: true,
+			Summary:      "Original node summary",
+			EditableText: rawZH,
+			DraftSHA256:  "forged",
+			LintReport:   &proto.VoiceLintReport{Lang: proto.VoiceLintLangEn, HardBlocks: []proto.VoiceLintHardBlock{{Code: proto.VoiceLintHardBlockCodePOLARITYFLIP, Msg: "forged"}}},
+		}
+		PrepareNodeInteraction(proto.OutboundVoiceGateModeOff, &ix, i18n.En)
+		if ix.LintReport != nil || ix.Summary != "Original node summary" || ix.DraftSHA256 != voicelint.DraftSHA256(rawZH) {
+			t.Fatalf("off mode PrepareNodeInteraction = report:%+v summary:%q sha:%q", ix.LintReport, ix.Summary, ix.DraftSHA256)
+		}
+		// Tamper-binding SHA validation still works while ErrAckRequired never triggers.
+		if err := ValidateVoiceGateResolution(ix, proto.Resolution{Allow: boolPtr(true), ApprovedTextSHA256: ix.DraftSHA256}, srcFlip); err != nil {
+			t.Fatalf("off mode matching SHA should pass without ack: %v", err)
+		}
+		if err := ValidateVoiceGateResolution(ix, proto.Resolution{Allow: boolPtr(true), ApprovedTextSHA256: strings.Repeat("b", 64)}, srcFlip); !errors.Is(err, ErrApprovedTextMismatch) {
+			t.Fatalf("off mode mismatched SHA err = %v, want ErrApprovedTextMismatch", err)
+		}
+	})
+
+	t.Run("advisory_mode_downgrades_wire_preserves_raw_telemetry", func(t *testing.T) {
+		fixed, fixes := AutoFixMessageSendRaw(proto.OutboundVoiceGateModeAdvisory, rawZH, "user", nil)
+		if fixed == rawZH || len(fixes) != 2 {
+			t.Fatalf("advisory mode should apply mechanical auto-fixes for user sends: got %q fixes=%v", fixed, fixes)
+		}
+		wireRep, rawRep, sha := LintMessageSendBrief(proto.OutboundVoiceGateModeAdvisory, draftFlip, srcFlip, "reply", false, "user", nil, nil)
+		if sha != voicelint.DraftSHA256(draftFlip) {
+			t.Fatalf("sha = %q", sha)
+		}
+		if rawRep == nil || len(rawRep.HardBlocks) == 0 || rawRep.HardBlocks[0].Code != proto.VoiceLintHardBlockCodePOLARITYFLIP {
+			t.Fatalf("advisory raw telemetry must preserve POLARITY_FLIP HardBlock, got %+v", rawRep)
+		}
+		if wireRep == nil || len(wireRep.HardBlocks) != 0 || len(wireRep.SoftHints) == 0 || wireRep.SoftHints[0].Code != proto.VoiceLintSoftHintCodePOLARITYFLIP {
+			t.Fatalf("advisory wire report must downgrade HardBlocks to SoftHints, got %+v", wireRep)
+		}
+		if !strings.Contains(wireRep.SoftHints[0].Msg, "->") {
+			t.Fatalf("expected source -> out context in downgraded soft hint msg, got %q", wireRep.SoftHints[0].Msg)
+		}
+		if HasHardBlocksWithSource(proto.OutboundVoiceGateModeAdvisory, draftFlip, srcFlip) {
+			t.Fatal("advisory mode HasHardBlocksWithSource must be false")
+		}
+		// Advisory card allows immediately without AckHardBlocks.
+		ix := proto.Interaction{
+			ID:           "ix_adv",
+			Kind:         proto.IxPermission,
+			ToolName:     "message_send",
+			EditableText: draftFlip,
+			DraftSHA256:  sha,
+			LintReport:   wireRep,
+		}
+		if err := ValidateVoiceGateResolution(ix, proto.Resolution{Allow: boolPtr(true), ApprovedTextSHA256: sha}, srcFlip); err != nil {
+			t.Fatalf("advisory mode must never require AckHardBlocks: %v", err)
+		}
+		// Advisory node card: no HardBlocks, no PrependHardBlockSummary, raw telemetry recovered by RawNodeLintReport.
+		nodeIx := proto.Interaction{
+			ID:           "ix_node_adv",
+			Kind:         proto.IxPermission,
+			OutwardWrite: true,
+			Summary:      "Run node send",
+			EditableText: rawZH,
+		}
+		PrepareNodeInteraction(proto.OutboundVoiceGateModeAdvisory, &nodeIx, i18n.En)
+		if nodeIx.LintReport == nil || len(nodeIx.LintReport.HardBlocks) != 0 || len(nodeIx.LintReport.SoftHints) == 0 {
+			t.Fatalf("advisory node LintReport = %+v", nodeIx.LintReport)
+		}
+		if nodeIx.Summary != "Run node send" {
+			t.Fatalf("advisory node Summary mutated: %q", nodeIx.Summary)
+		}
+		nodeRaw := RawNodeLintReport(proto.OutboundVoiceGateModeAdvisory, nodeIx)
+		if nodeRaw == nil || len(nodeRaw.HardBlocks) == 0 || nodeRaw.HardBlocks[0].Code != proto.VoiceLintHardBlockCodeUNPROMPTEDCOMMITMENT {
+			t.Fatalf("RawNodeLintReport did not preserve raw HardBlocks in advisory mode: %+v", nodeRaw)
+		}
+		// Advisory inbox reply downgrades wire hard blocks to soft hints while preserving raw telemetry.
+		inboxWire, inboxRaw := LintInboxReplyReports(proto.OutboundVoiceGateModeAdvisory, draftFlip, "", srcFlip)
+		if inboxWire == nil || len(inboxWire.HardBlocks) != 0 || len(inboxWire.SoftHints) == 0 || inboxWire.SoftHints[0].Code != proto.VoiceLintSoftHintCodePOLARITYFLIP {
+			t.Fatalf("advisory LintInboxReplyReports wire = %+v", inboxWire)
+		}
+		if inboxRaw == nil || len(inboxRaw.HardBlocks) == 0 || inboxRaw.HardBlocks[0].Code != proto.VoiceLintHardBlockCodePOLARITYFLIP {
+			t.Fatalf("advisory LintInboxReplyReports raw = %+v", inboxRaw)
+		}
+		if offW, offR := LintInboxReplyReports(proto.OutboundVoiceGateModeOff, draftFlip, "", srcFlip); offW != nil || offR != nil {
+			t.Fatalf("off LintInboxReplyReports = (%+v, %+v), want (nil, nil)", offW, offR)
+		}
+		strictW, strictR := LintInboxReplyReports(proto.OutboundVoiceGateModeStrict, draftFlip, "", srcFlip)
+		if strictW == nil || len(strictW.HardBlocks) == 0 || strictR == nil || len(strictR.HardBlocks) == 0 {
+			t.Fatalf("strict LintInboxReplyReports = (%+v, %+v), want hard blocks", strictW, strictR)
+		}
+		if inboxRep := LintInboxReply(proto.OutboundVoiceGateModeAdvisory, draftFlip, "", srcFlip); inboxRep == nil || len(inboxRep.HardBlocks) != 0 || len(inboxRep.SoftHints) == 0 {
+			t.Fatalf("advisory LintInboxReply = %+v", inboxRep)
+		}
+	})
 }

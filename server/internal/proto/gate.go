@@ -74,6 +74,9 @@ type AssistantLark struct {
 	MCPServers []AssistantMCPServer `json:"mcp_servers,omitempty"`
 	// Policy holds opt-in, file-only operator overrides from manager.json. Omitted on the wire when all flags are false.
 	Policy CommandGatePolicy `json:"policy,omitzero"`
+	// OutboundVoiceGate propagates the active outbound voice gate mode ("advisory" or "strict") to nodes.
+	// Omitted on the wire when "off" or unset so default behavior stays unchanged.
+	OutboundVoiceGate OutboundVoiceGateMode `json:"outbound_voice_gate,omitempty"`
 }
 
 // AssistantMCPServer is one extension's MCP server for the Claude assistant: a command line on its machine, its tools

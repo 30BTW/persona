@@ -3,6 +3,47 @@
 
 import Foundation
 
+/// Opt-in outbound voice gate operating mode: off (default, silent SHA-256 tamper binding only), advisory
+/// (non-blocking collapsed soft hints), or strict (blocking acknowledgement lock on high-precision hard blocks).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum OutboundVoiceGateMode: Codable, Hashable, Sendable {
+    case off
+    case advisory
+    case strict
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [OutboundVoiceGateMode] = [.off, .advisory, .strict]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "off": self = .off
+        case "advisory": self = .advisory
+        case "strict": self = .strict
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .off: "off"
+        case .advisory: "advisory"
+        case .strict: "strict"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 /// Detected language of the outbound message draft.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum VoiceLintLang: Codable, Hashable, Sendable {
@@ -144,7 +185,7 @@ public nonisolated enum VoiceLintHardBlockCode: Codable, Hashable, Sendable {
     }
 }
 
-/// Non-blocking language-specific style or length advisory code.
+/// Non-blocking advisory code covering style, length, downgraded fact/status heuristics, and advisory-mode findings.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum VoiceLintSoftHintCode: Codable, Hashable, Sendable {
     case EMOJI
@@ -161,10 +202,19 @@ public nonisolated enum VoiceLintSoftHintCode: Codable, Hashable, Sendable {
     case ENDASH
     case ENMSGLONG
     case ENMSGTOOLONG
+    case MISSINGURL
+    case MISSINGMENTION
+    case POLARITYFLIP
+    case FABRICATEDNEGATION
+    case NEWNUMBER
+    case ENTITYNUMSWAP
+    case NEWSTATUS
+    case UNPROMPTEDCOMMITMENT
+    case MISSINGTIME
     /// A value this app does not know, kept as it came.
     case unknown(String)
 
-    public static let all: [VoiceLintSoftHintCode] = [.EMOJI, .ZHMSGCLICHE, .TRAILINGPERIOD, .FORBIDDENSYM, .EXCESSPARENS, .CJKLATINSPACE, .REDUNDANTHI, .NOTIFYASKTAIL, .ZHMSGLONG, .ZHMSGTOOLONG, .ENMSGFILLER, .ENDASH, .ENMSGLONG, .ENMSGTOOLONG]
+    public static let all: [VoiceLintSoftHintCode] = [.EMOJI, .ZHMSGCLICHE, .TRAILINGPERIOD, .FORBIDDENSYM, .EXCESSPARENS, .CJKLATINSPACE, .REDUNDANTHI, .NOTIFYASKTAIL, .ZHMSGLONG, .ZHMSGTOOLONG, .ENMSGFILLER, .ENDASH, .ENMSGLONG, .ENMSGTOOLONG, .MISSINGURL, .MISSINGMENTION, .POLARITYFLIP, .FABRICATEDNEGATION, .NEWNUMBER, .ENTITYNUMSWAP, .NEWSTATUS, .UNPROMPTEDCOMMITMENT, .MISSINGTIME]
 
     public init(rawValue: String) {
         switch rawValue {
@@ -182,6 +232,15 @@ public nonisolated enum VoiceLintSoftHintCode: Codable, Hashable, Sendable {
         case "EN_DASH": self = .ENDASH
         case "EN_MSG_LONG": self = .ENMSGLONG
         case "EN_MSG_TOO_LONG": self = .ENMSGTOOLONG
+        case "MISSING_URL": self = .MISSINGURL
+        case "MISSING_MENTION": self = .MISSINGMENTION
+        case "POLARITY_FLIP": self = .POLARITYFLIP
+        case "FABRICATED_NEGATION": self = .FABRICATEDNEGATION
+        case "NEW_NUMBER": self = .NEWNUMBER
+        case "ENTITY_NUM_SWAP": self = .ENTITYNUMSWAP
+        case "NEW_STATUS": self = .NEWSTATUS
+        case "UNPROMPTED_COMMITMENT": self = .UNPROMPTEDCOMMITMENT
+        case "MISSING_TIME": self = .MISSINGTIME
         default: self = .unknown(rawValue)
         }
     }
@@ -202,6 +261,15 @@ public nonisolated enum VoiceLintSoftHintCode: Codable, Hashable, Sendable {
         case .ENDASH: "EN_DASH"
         case .ENMSGLONG: "EN_MSG_LONG"
         case .ENMSGTOOLONG: "EN_MSG_TOO_LONG"
+        case .MISSINGURL: "MISSING_URL"
+        case .MISSINGMENTION: "MISSING_MENTION"
+        case .POLARITYFLIP: "POLARITY_FLIP"
+        case .FABRICATEDNEGATION: "FABRICATED_NEGATION"
+        case .NEWNUMBER: "NEW_NUMBER"
+        case .ENTITYNUMSWAP: "ENTITY_NUM_SWAP"
+        case .NEWSTATUS: "NEW_STATUS"
+        case .UNPROMPTEDCOMMITMENT: "UNPROMPTED_COMMITMENT"
+        case .MISSINGTIME: "MISSING_TIME"
         case .unknown(let raw): raw
         }
     }

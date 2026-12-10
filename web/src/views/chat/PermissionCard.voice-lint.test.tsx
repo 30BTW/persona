@@ -331,4 +331,144 @@ describe("PermissionCard outbound voice-gate UI", () => {
       },
     ]);
   });
+
+  it("strips duplicate N-1 hard-block prefix from PermissionBody across all locales in strict mode", async () => {
+    const cases = [
+      {
+        name: "en_current",
+        prefix: "[Check before sending] 1 fact or commitment warning(s): Polarity reversed",
+        rest: "Send update to Project Alpha",
+      },
+      {
+        name: "en_alt",
+        prefix: "[Pre-send check] 1 warning: Polarity reversed",
+        rest: "Send update to Project Alpha",
+      },
+      {
+        name: "zh",
+        prefix: "【发送前核对】发现 1 项事实或承诺风险：可能反转极性",
+        rest: "发送消息到项目群",
+      },
+      {
+        name: "ja_current",
+        prefix: "【送信前確認】事実・約束に関する警告が 1 件あります：極性の反転",
+        rest: "プロジェクトへメッセージを送信",
+      },
+      {
+        name: "ja_alt",
+        prefix: "【送信前チェック】警告：極性の反転",
+        rest: "プロジェクトへメッセージを送信",
+      },
+    ];
+    for (const tc of cases) {
+      act(() => root.render(<InteractionCard ix={makeLintCard({ summary: `${tc.prefix}\n\n${tc.rest}` })} />));
+      await flush();
+
+      expect(host.querySelector("[data-voice-lint-hard-blocks]")).not.toBeNull();
+      const lead = host.querySelector("[data-approval-lead]");
+      expect(lead?.textContent).toContain(tc.rest);
+      expect(lead?.textContent).not.toContain(tc.prefix);
+    }
+
+    // Warning-only summary becomes empty so no duplicate empty lead renders.
+    act(() => root.render(<InteractionCard ix={makeLintCard({ summary: "[Check before sending] 1 fact or commitment warning(s): Polarity reversed" })} />));
+    await flush();
+    expect(host.querySelector("[data-voice-lint-hard-blocks]")).not.toBeNull();
+    expect(host.querySelector("[data-approval-lead]")).toBeNull();
+
+    // Also strips from ApprovalDetails trusted/context summary when tool_input is present.
+    act(() => root.render(
+      <InteractionCard
+        ix={makeLintCard({
+          tool_name: "Lark",
+          tool_input: { channel: "lark", chat_id: "oc_1" },
+          summary: "【发送前核对】发现 1 项事实或承诺风险：可能反转极性\n\n向项目群发送一条消息",
+        })}
+      />,
+    ));
+    await flush();
+    const ctx = host.querySelector("[data-approval-context]");
+    expect(ctx?.textContent).toContain("向项目群发送一条消息");
+    expect(ctx?.textContent).not.toContain("【发送前核对】");
+
+    // When hard_blocks is empty, summary is never stripped.
+    act(() => root.render(
+      <InteractionCard
+        ix={makeLintCard({
+          lint_report: undefined,
+          summary: "[Check before sending] literal user text",
+        })}
+      />,
+    ));
+    await flush();
+    expect(host.querySelector("[data-approval-lead]")?.textContent).toContain("[Check before sending] literal user text");
+  });
+
+  it("renders advisory mode with collapsed downgraded soft hints, no checkbox, and enabled Allow", async () => {
+    act(() => root.render(
+      <InteractionCard
+        ix={makeLintCard({
+          lint_report: {
+            lang: "zh",
+            soft_hints: [
+              { code: "ENTITY_NUM_SWAP", msg: "Possible swapped number for ClusterA: source has 2, draft has 8." },
+              { code: "POLARITY_FLIP", msg: "Possible dropped negation on field." },
+            ],
+          },
+        })}
+      />,
+    ));
+    await flush();
+
+    // No red hard-blocks banner and no ack checkbox.
+    expect(host.querySelector("[data-voice-lint-hard-blocks]")).toBeNull();
+    expect(host.querySelector("[data-voice-lint-ack]")).toBeNull();
+
+    // Soft hints are collapsed by default.
+    const softSection = host.querySelector("[data-voice-lint-soft-hints]");
+    expect(softSection).not.toBeNull();
+    expect(host.querySelector("[data-voice-lint-soft-hint]")).toBeNull();
+
+    // Allow is enabled immediately without checking anything.
+    const allowBtn = button(t("chat-interactions.allow"))!;
+    expect(allowBtn.disabled).toBe(false);
+
+    // Expanding shows the downgraded hints cleanly.
+    const toggle = host.querySelector<HTMLButtonElement>("[data-voice-lint-soft-hints] button")!;
+    act(() => toggle.click());
+    await flush();
+    expect(host.querySelector("[data-voice-lint-soft-hint='ENTITY_NUM_SWAP']")?.textContent).toContain("ClusterA");
+    expect(host.querySelector("[data-voice-lint-soft-hint='POLARITY_FLIP']")?.textContent).toContain("dropped negation");
+  });
+
+  it("renders zero VoiceLintBanner in off mode while still submitting approved_text_sha256 silently", async () => {
+    act(() => root.render(
+      <InteractionCard
+        ix={makeLintCard({
+          lint_report: undefined,
+        })}
+      />,
+    ));
+    await flush();
+
+    expect(host.querySelector("[data-voice-lint-banner]")).toBeNull();
+    expect(host.querySelector("[data-voice-lint-hard-blocks]")).toBeNull();
+    expect(host.querySelector("[data-voice-lint-soft-hints]")).toBeNull();
+    expect(host.querySelector("[data-voice-lint-ack]")).toBeNull();
+
+    const allowBtn = button(t("chat-interactions.allow"))!;
+    expect(allowBtn.disabled).toBe(false);
+    act(() => allowBtn.click());
+    await flush();
+
+    expect(apiState.calls).toEqual([
+      {
+        path: "/interactions/p_voice_1/resolve",
+        body: {
+          allow: true,
+          approved_text_sha256: sha256HexSync(DRAFT),
+        },
+      },
+    ]);
+  });
 });

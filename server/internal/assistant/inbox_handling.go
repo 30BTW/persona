@@ -91,7 +91,8 @@ type InboxSuggestion struct {
 	// ReplyPolicy binds an accepted reply suggestion to the compiled upstream policy snapshot; persisted, not listed.
 	ReplyPolicy *InboxReplyPolicySnapshot `json:"reply_policy,omitempty"`
 	// LintReport holds deterministic outbound voice-gate diagnostics for reply suggestions when non-empty.
-	LintReport *proto.VoiceLintReport `json:"lint_report,omitempty"`
+	LintReport          *proto.VoiceLintReport `json:"lint_report,omitempty"`
+	TelemetryLintReport *proto.VoiceLintReport `json:"telemetry_lint_report,omitempty"` // raw diagnostics; persisted, never listed
 	// InboxSuggestionOffers are the card's buttons (actions, inbox_offers.go, #19151): listed only, written by listed().
 	assistantwire.InboxSuggestionOffers
 }
