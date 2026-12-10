@@ -132,10 +132,10 @@ func (h *tp1Host) ConversationEvent(_ context.Context, _ string, ev any) {
 	h.events = append(h.events, ev)
 }
 
-// HistoryNotReady is the root's isConversationTopicHistoryNotReady (topics_wire.go), verbatim. Its first check cannot
-// be true here: in the root, the logical history makes that refusal through its Host's Refusal, and
-// logicalHistoryHostTP1 has none (nil), so a test that reached one would panic there instead. It stays so that the copy
-// is the root's.
+// HistoryNotReady is the root's isConversationTopicHistoryNotReady (topics_wire.go), verbatim. Its first check is true
+// only on tp2Host (host_tp2_test.go): in the root, the logical history makes that refusal through its Host's Refusal,
+// which logicalHistoryHostTP1 leaves nil (a test on tp1Host that reached one would panic there) and
+// logicalHistoryHostTP2 answers as the root does.
 func (h *tp1Host) HistoryNotReady(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
@@ -159,7 +159,7 @@ func (h *tp1Host) HistoryNotReady(ctx context.Context, err error) bool {
 }
 
 // logicalRefusalErrorTP1 and isLogicalRefusalTP1 are the root's logicalRefusalError and isLogicalRefusal
-// (logical_calls.go), which HistoryNotReady asks. Nothing here makes a logicalRefusalErrorTP1.
+// (logical_calls.go), which HistoryNotReady asks. logicalHistoryHostTP2's Refusal (host_tp2_test.go) makes one.
 type logicalRefusalErrorTP1 struct {
 	code string
 	rpc  *rpc.Error
@@ -225,8 +225,9 @@ func (h *tp1Host) PhysicalLogicalConversation(ctx context.Context, st LogicalSto
 // lookupConversationOnMachines on the one machine: machine's listed assistant conversation id in the space in names
 // (in nil: any). The fake hub's machines have no other name, so the root's canonical ids are the machines' own, and no
 // conversation here is deleted, so the root's session list is the hub's. Where conversations only start with id, the
-// root sorts out duplicates by its settings and logical index; no moved test reaches that, so a test that does stops
-// here instead.
+// root sorts out the matches by its settings and logical index (dedupeAssistantConversations), which only ever
+// collapses one session id listed under two machines: the matches are the root's when no two share a session id, and a
+// test whose matches do stops here instead.
 func (h *tp1Host) SpaceConversationOnMachine(ctx context.Context, machine, id string, in *string) (proto.Session, error) {
 	allow := func(c proto.Session) bool { return in == nil || spaceOfTP1(c) == *in }
 	primary, err := h.Sessions(ctx, machine)
@@ -260,10 +261,20 @@ func (h *tp1Host) SpaceConversationOnMachine(ctx context.Context, machine, id st
 			found = append(found, c)
 		}
 	}
-	if len(found) > 0 {
-		panic("tp1Host: conversations that start with an id are sorted out by the root's settings and logical index")
+	for i := range found {
+		for _, other := range found[:i] {
+			if other.SessionID == found[i].SessionID {
+				panic("tp1Host: one conversation listed under two machines is sorted out by the root's settings and logical index")
+			}
+		}
 	}
-	return proto.Session{}, fmt.Errorf("no conversation %q (conversations_list has the ids)", id)
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return proto.Session{}, fmt.Errorf("no conversation %q (conversations_list has the ids)", id)
+	}
+	return proto.Session{}, fmt.Errorf("%q is the start of %d conversations: give more of the id", id, len(found))
 }
 
 // spaceOfTP1 is the root's spaceOf (health.go): the session's space, else its directory's.

@@ -12,7 +12,7 @@ import (
 // component, because they still organize a board through the whole Service. Each goes when the last root test that
 // uses it moves into this package (docs/server/architecture.md "The assistant root package"). The component's own
 // code uses the unexported names these wrap. A hook carries a name of its own where production code selects the plain
-// one for something else (Resolve, FromRequest, Schedule, BackoffActive, Materials): the guard that keeps
+// one for something else (Resolve, FromRequest, BackoffActive, Materials): the guard that keeps
 // production code off the hooks matches names.
 
 // WorkersState is the organization's book of jobs, follow-ups and backoffs, whose clock and timer a test sets and
@@ -35,18 +35,6 @@ func (c *Component) TopicsFromRequest(ctx context.Context, id string) (Conversat
 // Organize runs one organization pass over the resolved conversation now.
 func (c *Component) Organize(ctx context.Context, resolved ConversationTopicResolved) error {
 	return c.organizeConversationTopics(ctx, resolved)
-}
-
-// OrganizeWithOptions is Organize, forced past an active backoff when force is set; it reports whether another pass
-// should follow.
-func (c *Component) OrganizeWithOptions(ctx context.Context, resolved ConversationTopicResolved,
-	force bool) (bool, error) {
-	return c.organizeConversationTopicsWithOptions(ctx, resolved, force)
-}
-
-// ScheduleTopics queues an organization of the resolved conversation, as a settled turn does.
-func (c *Component) ScheduleTopics(resolved ConversationTopicResolved) {
-	c.scheduleConversationTopics(resolved)
 }
 
 // ReadHistory reads the history a pass over the resolved conversation reads, given the board's snapshot.
@@ -91,9 +79,7 @@ func TopicMaterials(items []proto.Item) ([]ConversationTopicMaterial, bool, int)
 
 // The organization's limits the root's tests assert.
 const (
-	InitialWindowSeqs  = conversationTopicInitialWindowSeqs
-	ItemRunes          = conversationTopicItemRunes
-	ErrorBackoffBase   = conversationTopicErrorBackoffBase
-	ErrorBackoffMax    = conversationTopicErrorBackoffMax
-	NotReadyMaxRetries = conversationTopicNotReadyMaxRetries
+	ItemRunes        = conversationTopicItemRunes
+	ErrorBackoffBase = conversationTopicErrorBackoffBase
+	ErrorBackoffMax  = conversationTopicErrorBackoffMax
 )
