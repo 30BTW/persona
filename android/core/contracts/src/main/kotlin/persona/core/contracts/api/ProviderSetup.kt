@@ -130,6 +130,8 @@ data class HubLauncher(
     @SerialName("machines") val machines: List<String> = emptyList(),
     @SerialName("hidden") val hidden: Boolean = false,
     @SerialName("models") val models: List<PresetModel> = emptyList(),
+    /** Full gateway catalog for the settings browser; [models] is the durable checked selection. */
+    @SerialName("catalog_models") val catalogModels: List<PresetModel> = emptyList(),
     /** "" made by hand, "zshrc:<alias>@<machine>", "preset:<id>". */
     @SerialName("origin") val origin: String? = null,
     /** The detail's: each machine's function body, keys masked. */

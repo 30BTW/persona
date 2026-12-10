@@ -85,6 +85,7 @@ internal fun NewProviderPage(
     var more by remember { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var newModel by rememberSaveable { mutableStateOf("") }
+    var modelQuery by rememberSaveable { mutableStateOf("") }
     var sub by rememberSaveable { mutableStateOf(if (startAtComputers) ProviderSub.Computers else null) }
     var discarding by remember { mutableStateOf(false) }
     var foundImport by remember { mutableStateOf<FoundAlias?>(null) }
@@ -224,7 +225,7 @@ internal fun NewProviderPage(
                         manualForm(state, editable, model::edit, onProbe = { scope.launch { model.probeForm() } },
                             onDiscover = { scope.launch { model.discoverForm() } }, onPickFound = { choosingModel = true },
                             referencesAvailable = referencesAvailable == true)
-                        modelsSection(state, editable, model::edit, newModel) { newModel = it }
+                        modelsSection(state, editable, model::edit, newModel, { newModel = it }, modelQuery, { modelQuery = it })
                         // Editing: "Computers" is its own row; adding: it waits under "Advanced" with the rest.
                         if (state.editing) computersRow(state, openComputers)
                         if (state.editing && draft.kind == "api") viaRow(state, editable) { choosingVia = true }
