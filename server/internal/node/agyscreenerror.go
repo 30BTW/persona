@@ -186,7 +186,7 @@ func (n *Node) agyScreenErrorDue(pane, conversation, status string, turn agyTurn
 	if !ok {
 		return true
 	}
-	if slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.seq > turn.inputSeq }) {
+	if slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.seq > turn.inputSeq && s.seq-turn.inputSeq <= agyScreenErrorGap }) {
 		return false // already read: the turn's error is kept
 	}
 	return e.input != turn.inputSeq || !e.read
@@ -230,12 +230,12 @@ func withAgyScreenErrors(steps, errs []agyStep) []agyStep {
 	return steps
 }
 
-// agyTurnScreenError is turn with the error its screen showed (agyTurnEvidence.withScreenError), and how many errors
-// are kept for conversation, which a row's Rev adds so the apps read its history again.
+// agyTurnScreenError is turn with the error its screen showed (agyTurnEvidence.withScreenError), and the monotonic
+// screen-error version for conversation, which a row's Rev adds so the apps read its history again.
 func (n *Node) agyTurnScreenError(conversation string, turn agyTurnEvidence) (agyTurnEvidence, int64) {
-	errs, _ := n.agyScreenErrorSteps(conversation)
+	errs, version := n.agyScreenErrorSteps(conversation)
 	for _, e := range errs {
 		turn = turn.withScreenError(e)
 	}
-	return turn, int64(len(errs))
+	return turn, int64(version)
 }
