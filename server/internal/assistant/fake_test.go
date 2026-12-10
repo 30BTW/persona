@@ -498,7 +498,7 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 		devices := f.devices
 		if devices == nil {
 			devices = []Device{}
-			for id := range f.sessions {
+			for _, id := range slices.Sorted(maps.Keys(f.sessions)) {
 				up := !f.down[id] && f.downLists[id] == 0
 				if f.downLists[id] > 0 {
 					f.downLists[id]--
@@ -584,13 +584,7 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 			return nil, fmt.Errorf("%s: %w", p.Device, apierr.ErrOffline)
 		}
 		sid, _ := a["session_id"].(string)
-		exists := false
-		for _, s := range list {
-			if sessionNamesID(s, sid) {
-				exists = true
-				break
-			}
-		}
+		exists := slices.ContainsFunc(list, func(s proto.Session) bool { return sessionNamesID(s, sid) })
 		return json.Marshal(map[string]any{"exists": exists})
 	case DeviceSessionItems:
 		if after, ok := a["after_seq"].(float64); ok && f.itemsPage > 0 {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -584,7 +585,7 @@ func storeToneSentinels(s *Service) {
 func styleFleet(s *Service, machine string, list ...proto.Session) *fleetDevs {
 	fd := newFleetDevs()
 	fd.add(machine, machine)
-	s.devs = styleNodes{fleetDevs: fd}
+	s.devs = &styleNodes{fleetDevs: fd}
 	m, _ := s.fleetMachine(machine)
 	for i := range list {
 		list[i].Cwd, list[i].Assistant = m.assistantCwd(), true
@@ -597,11 +598,11 @@ func styleFleet(s *Service, machine string, list ...proto.Session) *fleetDevs {
 // styleNodes are nodes that take style_instructions unless old.
 type styleNodes struct {
 	*fleetDevs
-	old bool
+	old atomic.Bool
 }
 
-func (d styleNodes) NodeAnnounced(_, capability string) bool {
-	return !d.old && capability == nodeproto.AssistantStyleInstructions
+func (d *styleNodes) NodeAnnounced(_, capability string) bool {
+	return !d.old.Load() && capability == nodeproto.AssistantStyleInstructions
 }
 
 // A tone card rides style_instructions only into conversations whose words the owner reads or that write as the owner;
@@ -623,7 +624,8 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 		"background": {OriginTask}, "taskworker": {OriginTask}, "guest": {OriginChannel, "feishu"}, "spawned": {OriginSpawned}}
 	fd := newFleetDevs() // with devices the manager reads its nodes' lists, an assistant conversation by its directory
 	fd.add("server", "server")
-	s.devs = styleNodes{fleetDevs: fd}
+	nodes := &styleNodes{fleetDevs: fd}
+	s.devs = nodes
 	m, _ := s.fleetMachine("server")
 	var list []proto.Session
 	for id := range rows {
@@ -652,6 +654,9 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 	plainMD := s.claudeMD(ctx, here, false)
 	before := map[string]any{}
 	for id := range rows {
+		if devices := s.devices(ctx); len(devices) != 2 || devices[0].ID != "box" || devices[1].ID != "server" {
+			t.Fatalf("fake hub device order: %+v", devices)
+		}
 		got := send(id)
 		if _, ok := got["style_instructions"]; ok {
 			t.Fatalf("%s: style_instructions sent with no card stored", id)
@@ -703,7 +708,7 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 	if b, _ := json.Marshal(startsOf(f)); strings.Contains(string(b), "TONE-SENTINEL") {
 		t.Fatal("a task's start carried the card")
 	}
-	s.devs = styleNodes{fleetDevs: fd, old: true}
+	nodes.old.Store(true)
 	if _, ok := send("conv1")["style_instructions"]; ok {
 		t.Fatal("a node that cannot take style_instructions got it")
 	}
