@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
@@ -344,6 +345,23 @@ func (t *branchTree) prepend(older []treeRec) []string {
 // kept is a new tree with what survives a rebuild: the roots the node set, and the lines that were under them then.
 func (t *branchTree) kept() branchTree {
 	return branchTree{manual: t.manual, marked: t.marked, told: t.told}
+}
+
+// keptCopy is kept with maps of its own, for a tree built away from this one's lock (cold_scan.go): building it
+// changes told.
+func (t *branchTree) keptCopy() branchTree {
+	if t == nil {
+		return branchTree{}
+	}
+	return branchTree{manual: maps.Clone(t.manual), marked: maps.Clone(t.marked), told: maps.Clone(t.told)}
+}
+
+// sameKept says t keeps what k kept: nothing set a root, marked a line or told of a withdrawn message since.
+func (t *branchTree) sameKept(k branchTree) bool {
+	if t == nil {
+		return len(k.manual) == 0 && len(k.marked) == 0 && len(k.told) == 0
+	}
+	return maps.Equal(t.manual, k.manual) && maps.Equal(t.marked, k.marked) && maps.Equal(t.told, k.told)
 }
 
 // subtree is a line and everything that grew from it, abandoned or not.

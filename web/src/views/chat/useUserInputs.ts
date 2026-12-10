@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { api, sessionHistoryNotFound, sessionPath } from "../../lib/api";
+import { api, ApiError, HubTimeoutError, sessionHistoryNotFound, sessionPath } from "../../lib/api";
 import { validUserInputIndex, type UserInputIndex } from "../../lib/user-input-index";
-import { endPull, pullKey, startPull } from "../../lib/pull-gate";
+import { endPull, pullKey, pullStopped, resumePull, startPull } from "../../lib/pull-gate";
 import { onHubEvent } from "../../lib/store";
 
 function sameStringList(a?: string[], b?: string[]): boolean {
@@ -28,6 +28,11 @@ function sameUserInputIndex(a: UserInputIndex, b: UserInputIndex): boolean {
     }
   }
   return true;
+}
+
+/** The computer did not read the index in its time: the hub's timeout, or the hub not answering in the page's. */
+function timedOut(e: unknown): boolean {
+  return e instanceof HubTimeoutError || (e instanceof ApiError && (e.code === "timeout" || e.status === 504 || e.status === 408));
 }
 
 /** Separate lightweight metadata from transcript loading; never fetch older bodies for a hover or a scroll frame. */
@@ -60,6 +65,8 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
   useEffect(() => {
     requestRefresh.current?.();
   }, [newestInput, refreshSeq]);
+  // Opening the chat (or another) is a person asking: an index stopped after timeouts in a row is read again.
+  useEffect(() => resumePull(pullKey("inputs", mid, sid)), [mid, sid]);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
@@ -70,7 +77,7 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
     // longer, up to five minutes (lib/pull-gate.ts, #13677): it reads the whole transcript on the computer.
     const key = pullKey("inputs", mid, sid);
     let holding = false; // this view's read is out: it ends the gate's turn, at the latest when the view goes away
-    const finish = (outcome: "ok" | "failed" | "aborted") => {
+    const finish = (outcome: "ok" | "failed" | "timeout" | "aborted") => {
       if (!holding) return;
       holding = false;
       endPull(key, outcome, Date.now());
@@ -78,6 +85,8 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
     const load = async () => {
       if (!alive || scopeNow.current !== scope) return;
       window.clearTimeout(timer);
+      // Stopped after timeouts in a row (lib/pull-gate.ts, #28382): no retry and no refresh until the chat is opened again.
+      if (pullStopped(key)) return;
       const wait = startPull(key, Date.now());
       if (wait > 0) {
         timer = window.setTimeout(load, wait);
@@ -89,6 +98,7 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
         ? `${sessionPath(mid, sid)}/items?user_inputs=1&meta_only=1&highlights=1`
         : `${sessionPath(mid, sid)}/items?user_inputs=1&meta_only=1`;
       let retry = false;
+      let timeout = false;
       try {
         const index = await api<unknown>(url + (includeBeforeClear ? "&include_before_clear=1" : ""), { signal: ctl.signal });
         if (!alive) return;
@@ -106,8 +116,9 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
         if (!alive) return;
         // A history 404 with a reason stops automatic retries. A detail-only answer may recover (#11470).
         retry = !sessionHistoryNotFound(e) || typeof e.body.reason !== "string";
+        timeout = timedOut(e);
       }
-      finish(retry ? "failed" : "ok");
+      finish(timeout ? "timeout" : retry ? "failed" : "ok");
       // On failure the gate delays this read. The retry also covers any queued refresh.
       if (retry || trailing) void load();
     };

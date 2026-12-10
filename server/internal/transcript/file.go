@@ -44,6 +44,9 @@ type File struct {
 	partialMeta    bool
 	coldInputs     *coldInputStructure
 	coldHighlights *coldHighlightStructure
+	// The scans building coldInputs and coldHighlights, while they run (cold_scan.go).
+	inputScan     *coldScan
+	highlightScan *coldScan
 }
 
 type lineRef struct {
@@ -131,6 +134,7 @@ func (f *File) refreshSpan(strict bool) ([]proto.Item, Span, error) {
 	f.base, f.win, f.partialMeta, f.firstHash = 0, nil, false, 0
 	f.coldInputs = nil
 	f.coldHighlights = nil
+	f.dropColdScans()
 	f.tree = &branchTree{manual: manual, marked: f.tree.marked}
 	f.gen++
 	return f.refresh(strict)
@@ -201,6 +205,7 @@ func (f *File) refresh(strict bool) ([]proto.Item, Span, error) {
 		f.base, f.win, f.partialMeta = 0, nil, false
 		f.coldInputs = nil
 		f.coldHighlights = nil
+		f.dropColdScans()
 		f.firstHash = 0
 		f.readMtime = time.Time{}
 		f.gen++

@@ -248,6 +248,43 @@ describe("independent user-input metadata", () => {
     expect(read()?.total).toBe(8);
   });
 
+  // #28382: on a transcript of a few GB the computer could not read the index in its time, and every ask held the
+  // session's other reads up until the hub gave up on it.
+  it("stops asking after three timeouts in a row, until the chat is opened again", async () => {
+    vi.useFakeTimers();
+    const timeout = () => new ApiError(502, "The computer did not answer in time", { code: "timeout" });
+    const { render, unmount } = mountIndex();
+    await act(async () => pending[0].resolve(Promise.reject(timeout())));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1].resolve(Promise.reject(timeout())));
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[2].resolve(Promise.reject(timeout())));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(pending).toHaveLength(3);
+    render({ newestInput: "u2" }); // a new message does not ask either
+    act(() => { hubEvents.get("timeline_highlights")?.forEach((fn) => fn({ type: "timeline_highlights", conversation: "chat" })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(pending).toHaveLength(3);
+
+    unmount();
+    const { read } = mountIndex(); // opened again: asked at once
+    expect(pending).toHaveLength(4);
+    await act(async () => pending[3].resolve(answer("h1", 5)));
+    expect(read().index).toEqual(answer("h1", 5));
+  });
+
+  it("keeps asking after failures that are not timeouts", async () => {
+    vi.useFakeTimers();
+    mountIndex();
+    for (let i = 0; i < 4; i++) {
+      await act(async () => pending[i].resolve(Promise.reject(new ApiError(503, "Unavailable", { code: "unavailable" }))));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000 * 2 ** i); });
+      expect(pending).toHaveLength(i + 2);
+    }
+  });
+
   it("does not read indexes on touch-only or unmounted chats", async () => {
     const host = document.createElement("div"); const root = createRoot(host);
     function Probe() { useUserInputs("example", "synthetic", "fixture", "last", false); return null; }

@@ -518,6 +518,7 @@ func (f *File) loadOlder() int64 {
 	if f.base == 0 {
 		f.coldInputs = nil
 		f.coldHighlights = nil
+		f.dropColdScans()
 	}
 	if f.base == 0 && !f.partialMeta {
 		f.win = nil

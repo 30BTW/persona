@@ -154,52 +154,11 @@ func (f *File) navigationItems(ctx context.Context, from, through int) ([]proto.
 	return append(out, f.items[f.before(from):f.before(through+1)]...), nil
 }
 
-// ensureColdInputStructure reads just the missing prefix using structural decoders. It is installed only after a
-// complete scan, leaving the ordinary tail and its parser state intact. Callers hold f.mu.
+// ensureColdInputStructure installs the user inputs of the cold prefix (lines 1..f.base), decoded structurally and
+// installed only after a complete scan, leaving the ordinary tail and its parser state intact. The scan runs outside
+// f.mu and survives a cancelled request (cold_scan.go). Callers hold f.mu; it is released while the scan runs.
 func (f *File) ensureColdInputStructure(ctx context.Context) error {
-	if err := ctx.Err(); err != nil || f.base == 0 || f.coldInputs != nil {
-		return err
-	}
-	fh, err := f.openNavigationFile()
-	if err != nil {
-		return err
-	}
-	defer fh.Close()
-	prefix := &coldInputStructure{}
-	needTree := f.coldHighlights == nil
-	var tree *branchTree
-	if needTree {
-		tree = f.freshTree()
-	}
-	meta := Meta{Sidechain: f.meta.Sidechain, Codex: f.win.codex}
-	if err := readNavigationLines(ctx, fh, f.win, 1, f.base, func(seq int, line []byte) {
-		items := navigationInputLine(seq, line, &meta)
-		if needTree {
-			if tl := meta.tree; tl.uuid != "" && !tl.sidechain && !meta.Sidechain && !meta.Codex {
-				tree.add(tl.rec(items))
-			}
-		}
-		meta.tree = treeLine{}
-		for i := range items {
-			if items[i].Role == "user" && items[i].Kind == proto.KindText {
-				items[i] = LightItem(items[i])
-			}
-		}
-		prefix.inputs = append(prefix.inputs, inputGroups(items, nil)...)
-	}); err != nil {
-		return err
-	}
-	if needTree {
-		if f.tree != nil {
-			for _, rec := range f.tree.recs {
-				tree.add(rec)
-			}
-		}
-		f.items = withoutLines(f.items, tree.hidden)
-		f.tree = tree
-	}
-	f.coldInputs = prefix
-	return nil
+	return f.ensureColdStructure(ctx, coldScanInputs)
 }
 
 func (f *File) openNavigationFile() (*os.File, error) {

@@ -395,6 +395,25 @@ A view that fetches once per id cannot recover when the store puts the same id b
   must not hide a newer copy that appears in another config directory meanwhile
   (`TestAssistantResumeKeepsARunningProcessProfile`).
 
+## A whole-file read behind a request must not hold the file's lock, nor start over (2026-12-10, #28382)
+
+- The user input index (`items?user_inputs=1&meta_only=1`) needs every line before the parsed window
+  (`ensureColdInputStructure`). It ran under `File.mu` with the request's context. On a 1.75 GB, 158k-line live
+  transcript it took 2 min 39 s, and the hub cancels a node call at 29.5 s. Each cancelled request threw away what it had
+  read, so the next one started from line 1 and the index never finished. Meanwhile every other read of the session
+  (pages, catch-up, watch, info, the send path) queued behind the lock for up to 29.5 s. The page showed only its last few
+  messages, and sends failed with 502.
+- A read whose cost grows with the file runs off the lock on its own goroutine, keeps its progress, and is installed
+  under the lock only if the file, its window and its tree's kept roots are still the ones it read
+  (`transcript/cold_scan.go`). A request waits for it until its own deadline only.
+- Most of the 2 min 39 s was not decoding (about 5 s) but building the branch tree. `goesOnFrom` walked a line's
+  ancestry once per withdrawn message and allocated a `seen` map each time: 56k records × 13 withdrawn messages. One
+  walk that checks the withdrawn set as it goes gives the same result. The index then builds in 11 s, and the lock is
+  never held longer than 55 ms. Profile on the real file (`go test -cpuprofile` on a throwaway test that reads it, timings
+  only) before choosing what to move off the lock: moving the work to the install step held the lock for 65 s instead.
+- Paging is not cut at a compaction: `before_compact` only limits rewind and edit. When a long session seems to stop at
+  its last compaction, look for reads queuing behind one slow read first.
+
 ## Structural tool-input clipping must count its own marker (#2907)
 
 - A size-indexed clip pass must include the appended marker, its root comma and every change in the omission counts before

@@ -79,14 +79,36 @@ func (t *branchTree) unwithdraw(uuid string) {
 
 // goesOnFrom takes back the mark of a withdrawn message r grew from, when r is something Claude wrote for it (a reply, a
 // user line such as the interrupt notice, a system line, a turn end).
+//
+// The withdrawn messages r grew from are those on the way up from its parent: one walk up takes back each of them, where
+// asking under(r.parent, w) for every w walked the line's whole ancestry once per withdrawn message, and allocated for
+// it. On a transcript of a few GB with a dozen withdrawn messages that was most of the time it took to read the file's
+// branches (#28382). The walk stops round a cycle (a corrupt file) without a seen set: Brent's cycle check has gone
+// round the whole cycle by the time it notices it.
 func (t *branchTree) goesOnFrom(r treeRec) {
 	if len(t.withdrawn) == 0 || r.parent == "" || !(r.reply || r.user || r.system || r.turnEnd || r.compact) {
 		return
 	}
-	for w := range t.withdrawn {
-		if t.under(r.parent, w) {
-			t.unwithdraw(w)
+	left := len(t.withdrawn)
+	take := func(u string) bool {
+		if t.withdrawn[u] {
+			t.unwithdraw(u)
+			left--
 		}
+		return left == 0
+	}
+	if take(r.parent) {
+		return
+	}
+	tortoise, power, lam := r.parent, 1, 1
+	for u := t.up[r.parent]; u != "" && u != tortoise; u = t.up[u] {
+		if take(u) {
+			return
+		}
+		if lam == power {
+			tortoise, power, lam = u, power*2, 0
+		}
+		lam++
 	}
 }
 
