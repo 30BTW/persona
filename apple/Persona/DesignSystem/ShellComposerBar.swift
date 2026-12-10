@@ -188,6 +188,16 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         return true
     }
 
+    /// The composer is a flat card rather than glass (`ComposerSurface`'s `flat`): it has the keyboard and that keyboard is
+    /// docked on the screen. Elsewhere there is no on-screen keyboard to stand on, and the glass stays (#28217).
+    private var flat: Bool {
+        #if os(iOS)
+        focused.wrappedValue && KeyboardState.shared.isUp
+        #else
+        false
+        #endif
+    }
+
     /// The dictation bar is up: the composer keeps its one-line shape under it.
     private var barOn: Bool {
         #if os(iOS)
@@ -318,7 +328,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                 )
             input
         }
-        .modifier(ComposerSurface(glass: true, flat: focused.wrappedValue))
+        .modifier(ComposerSurface(glass: true, flat: flat))
         #if os(iOS)
         .overlay { ComposerHoldOverlay(hold: hold, meter: dictation.meter) }
         .coordinateSpace(.named(ComposerHold.space))
@@ -848,10 +858,12 @@ private struct ComposerBoxLayout: Layout {
 /// the attach and image sheets, the meeting question, the held mic's card) keeps the solid card, so nothing under it reads
 /// through: the held mic's card covers the composer's own stop and send (#28095).
 ///
-/// `flat` (the shell composer while it has the keyboard, #28160): the glass is switched off and the card is the composer's
-/// fill and hairline with no shadow. With the keyboard up the list rests at its newest message and a scroll dismisses the
-/// keyboard, so nothing is ever behind the glass: all it drew was a frosted plate and the system's shadow, a gray halo
-/// out to the screen's edges and down into the keyboard, the whole reading as a masked bottom bar.
+/// `flat` (the shell composer while it has the docked keyboard, #28160): the glass is switched off and the card is the
+/// composer's fill and hairline with no shadow. With the docked keyboard up the list rests at its newest message and a
+/// scroll dismisses the keyboard, so nothing is ever behind the glass: all it drew was a frosted plate and the system's
+/// shadow, a gray halo out to the screen's edges and down into the keyboard, the whole reading as a masked bottom bar.
+/// Focus alone is not enough (#28217): on iPad the field keeps focus under a hardware or floating keyboard, which
+/// `KeyboardState` counts as down, the page keeps its height and messages still scroll behind the glass.
 struct ComposerSurface: ViewModifier {
     var glass = false
     var flat = false
