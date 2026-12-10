@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -176,7 +177,7 @@ func (s *Service) pushDeliveryFailedAsync(ctx context.Context, ev PushDeliveryFa
 	s.notifs.deliveryWG.Add(1)
 	go func() {
 		defer s.notifs.deliveryWG.Done()
-		s.PushDeliveryFailed(ctx, ev)
+		s.notifyLog().PushDeliveryFailed(ctx, ev)
 	}()
 }
 
@@ -246,7 +247,7 @@ func (s *Service) processNotificationDeliveryFailure(ctx context.Context, id ass
 		fbKey      string
 	)
 	s.notifs.mu.Lock()
-	if err := s.loadNotificationsLocked(ctx); err != nil {
+	if err := s.notifyLog().LoadLocked(ctx); err != nil {
 		s.notifs.mu.Unlock()
 		s.logf("assistant: load notifications for delivery follow-up: %v", err)
 		return
@@ -270,12 +271,12 @@ func (s *Service) processNotificationDeliveryFailure(ctx context.Context, id ass
 	if doFallback {
 		status, fbReason := s.runP0FeishuFallback(ctx, fbRec, fbKey)
 		s.notifs.mu.Lock()
-		if err := s.loadNotificationsLocked(ctx); err == nil {
+		if err := s.notifyLog().LoadLocked(ctx); err == nil {
 			if i := slices.IndexFunc(s.notifs.items, func(x assistantwire.NotificationRecord) bool { return x.ID == id }); i >= 0 {
 				s.notifs.items[i].FallbackChannel = channel.Feishu
 				s.notifs.items[i].FallbackStatus = status
 				s.notifs.items[i].FallbackReason = fbReason
-				if err := s.saveNotificationsLocked(ctx, time.Now().UTC()); err != nil {
+				if err := s.notifyLog().SaveLocked(ctx, time.Now().UTC()); err != nil {
 					s.logf("assistant: save notifications after P0 Feishu fallback: %v", err)
 				}
 			}
@@ -290,7 +291,7 @@ func (s *Service) processNotificationDeliveryFailure(ctx context.Context, id ass
 		wakeRec    assistantwire.NotificationRecord
 	)
 	s.notifs.mu.Lock()
-	if err := s.loadNotificationsLocked(ctx); err != nil {
+	if err := s.notifyLog().LoadLocked(ctx); err != nil {
 		s.notifs.mu.Unlock()
 		return
 	}
@@ -307,7 +308,7 @@ func (s *Service) processNotificationDeliveryFailure(ctx context.Context, id ass
 			r.DeliveryFollowupSent = true
 			wakeRec = *r
 			doFollowup = true
-			if err := s.saveNotificationsLocked(ctx, time.Now().UTC()); err != nil {
+			if err := s.notifyLog().SaveLocked(ctx, time.Now().UTC()); err != nil {
 				s.logf("assistant: save notifications before delivery follow-up: %v", err)
 			}
 		}
@@ -352,7 +353,7 @@ func (s *Service) runP0FeishuFallback(ctx context.Context, rec assistantwire.Not
 		if errors.Is(err, larkhost.ErrNoChannel) || answered(err) {
 			return assistantwire.PushFallbackNotConfigured, ""
 		}
-		reason := clip(oneLine(err.Error()), maxNotificationBodyRunes)
+		reason := clip(oneLine(err.Error()), notifylog.MaxBodyRunes)
 		s.logf("assistant: P0 Feishu fallback status failed (%s): %v", rec.ID, err)
 		return assistantwire.PushFallbackFailed, reason
 	}
@@ -362,7 +363,7 @@ func (s *Service) runP0FeishuFallback(ctx context.Context, rec assistantwire.Not
 	card, fallback := s.p0FeishuFallbackCard(ctx, rec)
 	postCtx := feishuSendAs(ctx, "push_fallback", string(rec.MachineID), string(rec.SessionID))
 	if _, err := s.chat().Post(postCtx, larkhost.Target{}, "", card, fallback, key); err != nil {
-		reason := clip(oneLine(err.Error()), maxNotificationBodyRunes)
+		reason := clip(oneLine(err.Error()), notifylog.MaxBodyRunes)
 		s.logf("assistant: P0 Feishu fallback post failed (%s): %v", rec.ID, err)
 		return assistantwire.PushFallbackFailed, reason
 	}
@@ -371,7 +372,7 @@ func (s *Service) runP0FeishuFallback(ctx context.Context, rec assistantwire.Not
 
 func (s *Service) p0FeishuFallbackCard(ctx context.Context, rec assistantwire.NotificationRecord) (*botcard.Card, string) {
 	l := s.botLang(ctx)
-	title := clip(strings.TrimSpace(rec.Title), maxNotificationTitleRunes)
+	title := clip(strings.TrimSpace(rec.Title), notifylog.MaxTitleRunes)
 	if title == "" {
 		title = i18n.T(l, "assistant-notify.feishu_fallback_tag")
 	}

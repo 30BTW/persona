@@ -13,10 +13,10 @@ import (
 
 // The snapshot's "recently notified" section (#20904). Repeat notifications are held back only at delivery (the same
 // related key interrupts at most once in 12 hours, push_decision), so the model itself did not know what it had just
-// told the user and could send the same thing again in other words. The section lists the last few notifications from
-// the durable log (notifications_log.go) so it can see them. It carries only what the owner already saw in their
-// Notifications list, less: the title (clipped), the level and the time; never the body, never a held-back notice's
-// reason, and nothing said in a space other than the main one (what is said there stays there, health.md).
+// told the user and could send the same thing again in other words. The section lists the last few notifications
+// from the durable log (internal/assistant/notifylog) so it can see them. It carries only what the owner already saw
+// in their Notifications list, less: the title (clipped), the level and the time; never the body, never a held-back
+// notice's reason, and nothing said in a space other than the main one (what is said there stays there, health.md).
 //
 // Titles are not all the assistant's own words: a notification record can hold text copied from outside (an external
 // watch's mail subject). So the section lists only the records of the sources whose title the assistant or a routine
@@ -52,8 +52,8 @@ func notifiedSource(kind assistantwire.NotificationKind, source string) bool {
 // write holds. After a restart the first message starts the read and waits notifiedColdWait for it; ok is false when
 // the log is still not in (the list is then unavailable, which is not an empty one: the node reports a section that
 // went missing as gone).
-func (s *Service) notifiedView(ctx context.Context) (*notificationView, bool) {
-	if v := s.notifs.view.Load(); v != nil {
+func (s *Service) notifiedView(ctx context.Context) ([]assistantwire.NotificationRecord, bool) {
+	if v, ok := s.notifyLog().View(); ok {
 		return v, true
 	}
 	done := s.warmNotifications()
@@ -62,8 +62,7 @@ func (s *Service) notifiedView(ctx context.Context) (*notificationView, bool) {
 	case <-time.After(notifiedColdWait):
 	case <-ctx.Done():
 	}
-	v := s.notifs.view.Load()
-	return v, v != nil
+	return s.notifyLog().View()
 }
 
 // warmNotifications reads the log into memory in the background (once at a time) and returns a channel closed when
@@ -80,7 +79,7 @@ func (s *Service) warmNotifications() <-chan struct{} {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		s.notifs.mu.Lock()
-		err := s.loadNotificationsLocked(ctx)
+		err := s.notifyLog().LoadLocked(ctx)
 		s.notifs.mu.Unlock()
 		if err != nil {
 			s.logf("assistant: read notifications for the snapshot: %v", err)
@@ -106,11 +105,11 @@ func (s *Service) snapshotNotified(ctx context.Context, now time.Time) (list []p
 
 // readNotified lists from the view already published; it never waits.
 func (s *Service) readNotified(ctx context.Context, now time.Time) ([]prompts.SnapshotNotified, int, bool) {
-	v := s.notifs.view.Load()
-	if v == nil {
+	v, ok := s.notifyLog().View()
+	if !ok {
 		return nil, 0, false
 	}
-	list, total := notifiedForSnapshot(v.items, now, s.location(ctx))
+	list, total := notifiedForSnapshot(v, now, s.location(ctx))
 	return list, total, true
 }
 

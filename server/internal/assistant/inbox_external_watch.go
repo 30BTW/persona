@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/externalwatch"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -256,9 +257,9 @@ func externalWatchSourceLabel(l i18n.Lang, ref w.ExternalRef) string {
 func externalWatchSender(senders []string) string { return inboxview.WatchSender(senders) }
 
 func externalWatchNotifyTitle(watchTitle, eventTitle, fallback string) string {
-	return inboxview.WatchNotifyTitle(watchTitle, eventTitle, fallback, maxNotificationTitleRunes)
+	return inboxview.WatchNotifyTitle(watchTitle, eventTitle, fallback, notifylog.MaxTitleRunes)
 }
 
 func externalWatchNotifyBody(l i18n.Lang, sender, title, summary, link string) string {
-	return inboxview.WatchNotifyBody(l, sender, title, summary, link, maxNotificationBodyRunes)
+	return inboxview.WatchNotifyBody(l, sender, title, summary, link, notifylog.MaxBodyRunes)
 }

@@ -432,7 +432,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 			at:         time.Now(),
 			needsOwner: needsOwner,
 		}
-		if run, ok := s.scheduleRunForSession(bg, machine, id, start, time.Now().UTC()); ok {
+		if run, ok := s.notifyLog().RunForSession(bg, machine, id, start, time.Now().UTC()); ok {
 			entry.runID = run.ID
 			entry.taskID = run.RefID
 			entry.taskTitle = run.Title

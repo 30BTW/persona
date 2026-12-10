@@ -1746,6 +1746,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `keptLocked` forwarder, and the root keeps `keptMessage`, `undeliveredGiveUp` and `undeliveredLocked` the same way.
   The root's tests stay in the root while they build a `Service`, reaching the book through `hooks.go` and keeping
   their spellings on forwarders in `testkit_inbox_test.go`; the component's own tests run on a `platformtest.FakeBase`.
+- **The notifications log's component** is `assistant/notifylog` (#7891): the durable log of what `notify_user` and
+  the scheduled tasks' pushes told the owner (`assistant.notifications` in `persona_settings`), the scheduled runs with
+  no record of their own merged into it, the owner's handled state, the hub's late word that a push reached no device,
+  and its two routes. `notifications_log.go` moved by hand, along the names in
+  `server/scripts/assistant_extract/notifylog.map`, whose header says why the codemod's rewrite does not fit: the log
+  shares the `Service`'s `notifs` book with root code that stays. The book keeps the log's lock and records
+  (`notifylog_wire.go`), and `New` is handed both, because the delivery follow-ups (`push_delivery_followup.go`), the
+  owner quotes (`notify_decision_gate.go`) and the snapshot's read (`notified_snapshot.go`) take the same lock, the
+  follow-ups mark records in place, and a test of #19908's lane reads the records; the log's own state (what it read,
+  the acknowledged and reopened runs, the early delivery failures and the lock-free view) is the component's, so the
+  `Service` gains no field. The root reaches it through `s.notifyLog()`, with its `Host` over `platform.Base` and
+  `platform.Routes`, which asks in narrow words: the apps' event, the follow-up of a push nobody got, the to-do's ID,
+  the main conversation and the schedule with its lock held. `recordNotification` and its entry stay the root's way to
+  write a record, so their writers (`stale_todo_owner.go`, #19908's lane, among them) compile unchanged. The root's
+  integration tests (the `notify_user` tool, the fleet's routine pushes, the snapshot, the delivery follow-ups) stay
+  in the root and take the setting's key and a restart's forgetting through `hooks.go`; the tests that need no root
+  production code are the component's own.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -77,8 +77,7 @@ func TestPushDeliveryFailedLogsAndMarksNotificationRecord(t *testing.T) {
 
 	// Clear in-memory notification cache and read back via HTTP to prove durable persistence.
 	s.notifs.mu.Lock()
-	s.notifs.loaded = false
-	s.notifs.items = nil
+	s.notifyLog().UnloadLocked()
 	s.notifs.mu.Unlock()
 
 	rec := httptest.NewRecorder()

@@ -670,7 +670,7 @@ func New(o Options) *Service {
 	s.infoAccessRoutes()
 	s.trackRoutes()
 	s.captureRoutes()      // captures.go: quick capture
-	s.notificationRoutes() // notifications_log.go: unified notification log
+	s.notifyLog().Routes() // notifylog/notifications_log.go: unified notification log
 	s.healthTellRoutes()
 	s.keptMessages().Routes()
 	s.standingAuthorizationRoutes()

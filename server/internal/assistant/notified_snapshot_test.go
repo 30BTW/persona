@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -341,11 +342,11 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		s.notifyFinishedNow("mac", "sess-r", gen, s.notifyTimings(), supervisionEnd{})
 		var rec assistantwire.NotificationRecord
 		waitFor(t, "the routine's record", func() bool {
-			v := s.notifs.view.Load()
-			if v == nil {
+			v, ok := s.notifyLog().View()
+			if !ok {
 				return false
 			}
-			for _, it := range v.items {
+			for _, it := range v {
 				if it.Source == "routine_done" {
 					rec = it
 					return true
@@ -383,7 +384,7 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		if got, _, _ := s.snapshotNotified(context.Background(), time.Now()); len(got) != 1 {
 			t.Fatalf("before the failure: %+v", got)
 		}
-		s.PushDeliveryFailed(context.Background(), assistantwire.PushDeliveryFailed{NotificationID: rec.ID, PushID: "push_late", Outcome: assistantwire.PushDeliveryOutcomeRefused, Reason: "no device took it"})
+		s.notifyLog().PushDeliveryFailed(context.Background(), assistantwire.PushDeliveryFailed{NotificationID: rec.ID, PushID: "push_late", Outcome: assistantwire.PushDeliveryOutcomeRefused, Reason: "no device took it"})
 		s.waitPushDeliveryFailed()
 		if got, total, ok := s.snapshotNotified(context.Background(), time.Now()); !ok || len(got) != 0 || total != 0 {
 			t.Fatalf("after the failure event it is still listed: %+v", got)
@@ -392,7 +393,7 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 	t.Run("the failure event arrives before the record", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		ctx := context.Background()
-		s.PushDeliveryFailed(ctx, assistantwire.PushDeliveryFailed{NotificationID: "ntf_early", PushID: "push_early", Outcome: assistantwire.PushDeliveryOutcomeUnknown, Reason: "timeout"})
+		s.notifyLog().PushDeliveryFailed(ctx, assistantwire.PushDeliveryFailed{NotificationID: "ntf_early", PushID: "push_early", Outcome: assistantwire.PushDeliveryOutcomeUnknown, Reason: "timeout"})
 		s.recordNotification(ctx, notificationEntry{id: "ntf_early", kind: assistantwire.NotificationKindRoutinePush, source: "routine_done", title: "Early", spaceKnown: true, at: time.Now()})
 		s.waitPushDeliveryFailed()
 		if got, total, ok := s.snapshotNotified(ctx, time.Now()); !ok || len(got) != 0 || total != 0 {
@@ -422,8 +423,8 @@ func TestBriefFallbackIsRecordedWithTheDeliveryResult(t *testing.T) {
 	if got, total, ok := s.snapshotNotified(ctx, time.Now()); !ok || len(got) != 0 || total != 0 {
 		t.Fatalf("listed %+v", got)
 	}
-	v := s.notifs.view.Load()
-	if v == nil || len(v.items) != 1 || !v.items[0].DeliveryFailed {
+	v, ok := s.notifyLog().View()
+	if !ok || len(v) != 1 || !v[0].DeliveryFailed {
 		t.Fatalf("the failed push is not in the log: %+v", v)
 	}
 }
@@ -437,7 +438,7 @@ type slowNotifStore struct {
 }
 
 func (s *slowNotifStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == notificationsKey {
+	if key == notifylog.LogSettingKey {
 		s.mu.Lock()
 		hold := s.hold
 		s.mu.Unlock()

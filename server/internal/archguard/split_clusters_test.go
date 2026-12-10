@@ -142,6 +142,12 @@ var movedClusters = []struct {
 	// conversation can start, looked for when its first attempt's outcome is unknown, and its retry and drop routes.
 	// undelivered_wire.go is the root's side (the Host, the shared lock and the forwarders) and matches no prefix.
 	{"assistant", "assistant/undelivered", []string{"undelivered.go"}, nil},
+	// The notifications log (#7891): the durable log of notify_user's and the scheduled tasks' pushes, the scheduled
+	// runs merged into it, the owner's handled state, the hub's late delivery failures and the two routes.
+	// notifylog_wire.go (the book's lock and records, the entry the root's writers fill, the Host) and the delivery
+	// follow-ups, owner quotes and snapshot read that share the book match no prefix; the root's integration tests
+	// keep their files' names.
+	{"assistant", "assistant/notifylog", []string{"notifications_log"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -110,7 +111,7 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 	var bestTask schedule.Task
 	foundRun := false
 	for _, run := range sc.Runs {
-		if !scheduleRunEligible(run) || run.At.IsZero() || !scheduleRunMatchesSession(run, machine, session) {
+		if !notifylog.RunEligible(run) || run.At.IsZero() || !notifylog.RunMatchesSession(run, machine, session) {
 			continue
 		}
 		if !endedAt.IsZero() && !run.At.After(endedAt) {
