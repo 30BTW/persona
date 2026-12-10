@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// failEmpty extends t's persisted empty-answer streak by one (#26235) and reports whether it reached the cap.
-func (t *Task) failEmpty(now time.Time) bool {
-	return schedulebackoff.FailEmpty(&t.EmptyAnswerFails, &t.EmptyAnswerUntil, &t.EmptyAnswerInput, t.emptyInput(), now)
+// failEmpty extends t's persisted empty-answer streak by one (#26235) against its current fingerprint input
+// (Component.emptyInputOf) and reports whether it reached the cap.
+func (t *Task) failEmpty(now time.Time, input string) bool {
+	return schedulebackoff.FailEmpty(&t.EmptyAnswerFails, &t.EmptyAnswerUntil, &t.EmptyAnswerInput, input, now)
 }
 
 // resetEmpty clears t's empty-answer streak: a real success, a Run now, or switching it back on.
@@ -26,32 +28,69 @@ func (t *Task) resetEmpty() {
 // emptyInput fingerprints what a run of t sends and where (its prompt, model, effort, permissions, machine and
 // conversation): an empty-answer streak recorded against another fingerprint no longer holds the task back, so an
 // owner's meaningful edit, whichever route made it, lets it run again. Titles, times and run bookkeeping are left out.
-func (t Task) emptyInput() string {
-	b, _ := json.Marshal([]any{t.Prompt, t.PromptSelections, t.Launcher, t.Model, t.ModelRevision, t.Effort, t.Tier,
-		t.PermissionMode, t.MachineID, t.SessionID, t.ExecutionMachineID, t.Cwd, t.Space, t.Facts, t.Report, t.RunIf})
+// own is the task's own launcher / model / effort from its model record (task.<id>): the apps' edits and the schedule
+// tools write them there, not into the Task, whose fields carry them only for tasks stored before the record. A
+// task without its own binding keeps the fingerprint it had before the record was folded in. The main chat's or a
+// global model change is not the task's own and does not release it.
+func (t Task) emptyInput(own assistantwire.ModelBinding) string {
+	fields := []any{t.Prompt, t.PromptSelections, t.Launcher, t.Model, t.ModelRevision, t.Effort, t.Tier,
+		t.PermissionMode, t.MachineID, t.SessionID, t.ExecutionMachineID, t.Cwd, t.Space, t.Facts, t.Report, t.RunIf}
+	if own != (assistantwire.ModelBinding{}) {
+		fields = append(fields, own)
+	}
+	b, _ := json.Marshal(fields)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
 
-// emptyHold says whether t's empty-answer streak holds automatic dispatch back at now: capped until the owner acts,
-// or backing off until EmptyAnswerUntil.
-func (t Task) emptyHold(now time.Time) (capped, backoff bool) {
+// emptyInputOf is t's empty-answer fingerprint now, with its own model record. When the record cannot be read the
+// recorded fingerprint stands, so a store error neither releases nor restarts a streak.
+func (c *Component) emptyInputOf(ctx context.Context, t Task) string {
+	record, err := c.host.Models().ModelRecord(ctx, "task."+t.ID)
+	if err != nil {
+		if t.EmptyAnswerInput != "" {
+			return t.EmptyAnswerInput
+		}
+		return t.emptyInput(assistantwire.ModelBinding{})
+	}
+	return t.emptyInput(record.Binding)
+}
+
+// emptyHold says whether t's empty-answer streak holds automatic dispatch back at now, given its current fingerprint
+// input: capped until the owner acts, or backing off until EmptyAnswerUntil.
+func (t Task) emptyHold(now time.Time, input string) (capped, backoff bool) {
 	if t.EmptyAnswerFails <= 0 {
 		return false, false
 	}
-	return schedulebackoff.EmptyHold(t.EmptyAnswerFails, t.EmptyAnswerUntil, t.EmptyAnswerInput, t.emptyInput(), now)
+	return schedulebackoff.EmptyHold(t.EmptyAnswerFails, t.EmptyAnswerUntil, t.EmptyAnswerInput, input, now)
+}
+
+// emptyHoldOf is t.emptyHold with t's current fingerprint; a task without a streak reads nothing.
+func (c *Component) emptyHoldOf(ctx context.Context, t Task, now time.Time) (capped, backoff bool) {
+	if t.EmptyAnswerFails <= 0 {
+		return false, false
+	}
+	return t.emptyHold(now, c.emptyInputOf(ctx, t))
 }
 
 // nextAfterEmptyHold moves a next-due moment for t's empty-answer streak: none while capped, no earlier than the
 // backoff deadline while it lasts.
-func (t Task) nextAfterEmptyHold(next, now time.Time) time.Time {
-	switch capped, backoff := t.emptyHold(now); {
+func (t Task) nextAfterEmptyHold(next, now time.Time, input string) time.Time {
+	switch capped, backoff := t.emptyHold(now, input); {
 	case capped && t.Enabled:
 		return time.Time{}
 	case backoff:
 		return schedulebackoff.ClampNext(t.Enabled, next, t.EmptyAnswerUntil, now)
 	}
 	return next
+}
+
+// nextAfterEmptyHoldOf is t.nextAfterEmptyHold with t's current fingerprint; a task without a streak reads nothing.
+func (c *Component) nextAfterEmptyHoldOf(ctx context.Context, t Task, next, now time.Time) time.Time {
+	if t.EmptyAnswerFails <= 0 {
+		return next
+	}
+	return t.nextAfterEmptyHold(next, now, c.emptyInputOf(ctx, t))
 }
 
 // emptyAnswerFailure says whether a failed scheduled turn ended with an empty model answer (#26235): a turn the hub
@@ -77,7 +116,7 @@ func (c *Component) emptyAnswerOutcome(id, runID, text string) (string, bool) {
 	defer sc.Mu.Unlock()
 	capped := false
 	if i := sc.IndexLocked(id); i >= 0 {
-		capped, _ = sc.Tasks[i].emptyHold(time.Now())
+		capped, _ = c.emptyHoldOf(context.Background(), sc.Tasks[i], time.Now())
 	}
 	if !capped {
 		return text, false

@@ -2575,7 +2575,7 @@ func (c *Component) NextDue(ctx context.Context, now time.Time) time.Time {
 	for _, t := range sc.Tasks {
 		n := t.Next(now, loc)
 		n = schedulebackoff.ClampNext(t.Enabled, n, t.FailureBackoffUntil, now)
-		n = t.nextAfterEmptyHold(n, now)
+		n = c.nextAfterEmptyHoldOf(ctx, t, n, now)
 		if until, ok := sc.held[t.ID]; ok && until.After(now) {
 			n = until // held for the owner (runDue): looked at again when the hold ends
 		}
@@ -2663,7 +2663,7 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 		if schedulebackoff.Active(t.FailureBackoffUntil, now) {
 			continue
 		} // deterministic config/auth backoff; manual Run-now bypasses
-		if capped, backoff := t.emptyHold(now); capped || backoff {
+		if capped, backoff := c.emptyHoldOf(ctx, *t, now); capped || backoff {
 			continue // repeated empty answers (#26235): backing off, or stopped until the owner acts; Run now bypasses
 		}
 		switch t.Repeat {
@@ -2905,7 +2905,7 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 		case status == RunOK:
 			task.resetEmpty() // a real success ends the empty-answer streak
 		case status == RunFailed && r.emptyAnswer && !r.transientRetrying:
-			if task.failEmpty(time.Now()) {
+			if task.failEmpty(time.Now(), c.emptyInputOf(context.Background(), *task)) {
 				// Automatic dispatch stops here: say so where the owner looks, once, instead of failing again.
 				errText = i18n.T(c.host.Lang(context.Background()), "assistant-schedule.empty_answer_paused",
 					i18n.Args{"n": task.EmptyAnswerFails})
@@ -4023,7 +4023,7 @@ func (c *Component) retryStillDueChecked(ctx context.Context, id string, failed 
 		c.host.Logf("task %s: %s since its run failed; not retried", id, why)
 		return Task{}, false, nil
 	}
-	if capped, _ := cur.emptyHold(now); capped {
+	if capped, _ := c.emptyHoldOf(ctx, cur, now); capped {
 		// A consumed one-off is switched off, so RetryCancelled lets its retry go: the cap must stop it too (#26235).
 		c.host.Logf("task %s: stopped after %d empty answers in a row; not retried", id, cur.EmptyAnswerFails)
 		return Task{}, false, nil
@@ -4364,7 +4364,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 		}
 		t.NextRun = t.Next(now, loc)
 		t.NextRun = schedulebackoff.ClampNext(t.Enabled, t.NextRun, t.FailureBackoffUntil, now)
-		t.NextRun = t.nextAfterEmptyHold(t.NextRun, now)
+		t.NextRun = c.nextAfterEmptyHoldOf(ctx, t, t.NextRun, now)
 		if !t.skipMatches(loc) {
 			t.clearSkip()
 		}

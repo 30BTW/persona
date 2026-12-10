@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -27,6 +29,9 @@ type emptyAnswerHost struct {
 }
 
 const emptyTaskPrompt = "Check status"
+
+// noOwnModel is a task without its own launcher / model / effort (no task.<id> model record).
+var noOwnModel assistantwire.ModelBinding
 
 // endTurn makes the conversation's latest turn the task's prompt followed by nothing (or by reply), ended.
 func (e *emptyAnswerHost) endTurn() {
@@ -164,7 +169,7 @@ func TestEmptyAnswersBackOffThenStopAutomaticRuns(t *testing.T) {
 			t.Fatalf("the edited task was not dispatched (%d sends)", len(times))
 		}
 		// TasksView shows the same next run (none) through nextAfterEmptyHold.
-		if next := got.nextAfterEmptyHold(got.Next(later, time.UTC), later); !next.IsZero() {
+		if next := got.nextAfterEmptyHold(got.Next(later, time.UTC), later, got.emptyInput(noOwnModel)); !next.IsZero() {
 			t.Fatalf("the view would show a next run %v for the capped task", next)
 		}
 		cancel()
@@ -203,7 +208,7 @@ func TestEmptyAnswerCapStopsAConsumedOneOffRetry(t *testing.T) {
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.Repeat, task.EveryMinutes, task.At, task.Enabled = RepeatOnce, 0, now, false // consumed when it was dispatched
-		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap-1, now, task.emptyInput()
+		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap-1, now, task.emptyInput(noOwnModel)
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		watchOneRun(t, c, e, task)
 		if times, _ := e.sendRecords(); len(times) != 0 {
@@ -229,7 +234,7 @@ func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.At = now.Add(-time.Minute) // due
-		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(-time.Hour), task.emptyInput()
+		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(-time.Hour), task.emptyInput(noOwnModel)
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		c.sched.Mu.Lock()
 		if err := c.SaveLocked(&c.sched, []Task{task}); err != nil {
@@ -274,14 +279,14 @@ func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 func TestEmptyAnswerStreakClearsOnlyOnOwnerAction(t *testing.T) {
 	now := time.Now().UTC()
 	capped := emptyTestTask(now)
-	capped.EmptyAnswerFails, capped.EmptyAnswerUntil, capped.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, capped.emptyInput()
+	capped.EmptyAnswerFails, capped.EmptyAnswerUntil, capped.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, capped.emptyInput(noOwnModel)
 
 	// Bookkeeping a run or a tick changes (its time, its status, its own conversation) keeps the task held.
 	ticked := capped
 	ticked.Started(now.Add(time.Hour))
 	ticked.ended(RunSkipped, "x", now.Add(time.Hour))
 	ticked.RunSessionID, ticked.At, ticked.Title = "chat-2", now.Add(2*time.Hour), "Renamed"
-	if held, _ := ticked.emptyHold(now.Add(time.Hour)); !held {
+	if held, _ := ticked.emptyHold(now.Add(time.Hour), ticked.emptyInput(noOwnModel)); !held {
 		t.Fatal("run bookkeeping or a rename released the capped task")
 	}
 	// A meaningful change of what it runs releases it.
@@ -292,7 +297,7 @@ func TestEmptyAnswerStreakClearsOnlyOnOwnerAction(t *testing.T) {
 	} {
 		changed := capped
 		edit(&changed)
-		if held, backoff := changed.emptyHold(now); held || backoff {
+		if held, backoff := changed.emptyHold(now, changed.emptyInput(noOwnModel)); held || backoff {
 			t.Fatalf("a %s change did not release the capped task", name)
 		}
 	}
@@ -313,7 +318,7 @@ func TestRunNowClearsTheEmptyAnswerStreak(t *testing.T) {
 		defer cancel()
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
-		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, task.emptyInput()
+		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, task.emptyInput(noOwnModel)
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		e.reply.Store("All good")
 		if _, err := c.RunTaskNow(context.Background(), task.ID, now); err != nil {
@@ -321,6 +326,145 @@ func TestRunNowClearsTheEmptyAnswerStreak(t *testing.T) {
 		}
 		if got := c.testTask(); got.EmptyAnswerFails != 0 || !got.EmptyAnswerUntil.IsZero() || got.EmptyAnswerInput != "" {
 			t.Fatalf("Run now kept the streak: (%d, %v, %q)", got.EmptyAnswerFails, got.EmptyAnswerUntil, got.EmptyAnswerInput)
+		}
+		cancel()
+		synctest.Wait()
+	})
+}
+
+// TestEmptyAnswerCapReleasedByTheTaskOwnModel: the apps and the schedule tools keep a task's own launcher, model and
+// effort in its model record (task.<id>), not in the Task. Changing only that releases the cap; a change of the main
+// chat's model, which is not the task's own, does not.
+func TestEmptyAnswerCapReleasedByTheTaskOwnModel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		now := time.Now().UTC()
+		task := emptyTestTask(now)
+		task.At = now.Add(-time.Minute) // due
+		c, e := newEmptyAnswerHarness(t, runCtx, task)
+		ctx := context.Background()
+		// An effort of its own: the task keeps running into its source conversation, where a model of its own would
+		// need a conversation of its own (taskExecutionNeedsOwnChat).
+		own := assistantwire.ModelBinding{Effort: "low"}
+		saveOwn := func(b assistantwire.ModelBinding) {
+			t.Helper()
+			r, err := c.host.Models().ModelRecord(ctx, "task."+task.ID)
+			if err == nil {
+				err = c.host.Models().SaveModelRecord(ctx, "task."+task.ID, r.Revision, b)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		saveOwn(own)
+		// Capped while it ran with that binding: the fingerprint the record path keeps (emptyInputOf).
+		c.sched.Mu.Lock()
+		c.sched.Tasks[0].EmptyAnswerFails, c.sched.Tasks[0].EmptyAnswerUntil = schedulebackoff.EmptyAnswerCap, now
+		c.sched.Tasks[0].EmptyAnswerInput = c.emptyInputOf(ctx, c.sched.Tasks[0])
+		c.sched.Mu.Unlock()
+		e.base.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "chat-1", Assistant: true,
+			Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: now})
+		c.RunDue(ctx, now)
+		synctest.Wait()
+		if times, _ := e.sendRecords(); len(times) != 0 {
+			t.Fatalf("the capped task was dispatched (%d sends)", len(times))
+		}
+		// The main chat's model changes: not the task's own, so it stays held.
+		if err := c.host.Models().SaveModelRecord(ctx, models.PurposeMain, 0, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "main-model"}); err != nil {
+			t.Fatal(err)
+		}
+		c.RunDue(ctx, now)
+		synctest.Wait()
+		if times, _ := e.sendRecords(); len(times) != 0 {
+			t.Fatalf("a main chat model change released the capped task (%d sends)", len(times))
+		}
+		if next := c.NextDue(ctx, now); !next.IsZero() {
+			t.Fatalf("next due %v for the capped task, want none", next)
+		}
+		// A change of only the task's own launcher, model or effort, as the task editor and SetTaskModel write it,
+		// releases it; the stored Task is untouched.
+		stored := c.testTask()
+		for name, change := range map[string]assistantwire.ModelBinding{
+			"launcher": {Provider: "launcher.codex", Effort: "low"},
+			"model":    {Model: "other-model", Effort: "low"},
+			"effort":   {Effort: "high"},
+		} {
+			saveOwn(change)
+			if capped, backoff := c.emptyHoldOf(ctx, stored, now); capped || backoff {
+				t.Fatalf("a change of the task's own %s did not release it", name)
+			}
+			saveOwn(own)
+			if capped, _ := c.emptyHoldOf(ctx, stored, now); !capped {
+				t.Fatalf("restoring the task's own %s left it released", name)
+			}
+		}
+		saveOwn(assistantwire.ModelBinding{Effort: "high"})
+		if after := c.testTask(); after.emptyInput(noOwnModel) != stored.emptyInput(noOwnModel) {
+			t.Fatal("the model change touched the stored Task's fingerprint fields; the test no longer covers the record")
+		}
+		if next := c.NextDue(ctx, now); next.IsZero() {
+			t.Fatal("no next due after the task's own effort changed")
+		}
+		c.RunDue(ctx, now)
+		synctest.Wait()
+		if times, _ := e.sendRecords(); len(times) != 1 {
+			t.Fatalf("the task was not dispatched after its own effort changed (%d sends)", len(times))
+		}
+		cancel()
+		synctest.Wait()
+	})
+}
+
+// TestTaskEditKeepsEmptyAnswerRecordedDuringValidation: the owner's edit reads the task, waits for its validation
+// (a structured prompt's edit can wait on the node for seconds) and only then commits. A run that records an empty
+// answer in that window neither refuses the edit as a conflict nor loses the streak it recorded.
+func TestTaskEditKeepsEmptyAnswerRecordedDuringValidation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		now := time.Now().UTC()
+		task := emptyTestTask(now)
+		c, _ := newEmptyAnswerHarness(t, runCtx, task)
+		ctx := context.Background()
+		run := ScheduleRun{ID: "run_1", Kind: "routine", RefID: task.ID, Title: task.Title, Due: now, At: now, Of: now,
+			Status: RunOK, MachineID: "mac", SessionID: "chat-1"}
+		c.sched.Mu.Lock()
+		c.sched.Runs = append(c.sched.Runs, run)
+		c.sched.Mu.Unlock()
+
+		// The edit starts: the route reads the task and prepares its execution change.
+		old := c.testTask()
+		edited := old
+		edited.EveryMinutes = 30
+		edit, err := c.prepareTaskExecutionEdit(ctx, old, &edited, map[string]json.RawMessage{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// While it is validated, the run's turn ends with an empty answer and the record path saves the streak.
+		empty := run
+		empty.emptyAnswer = true
+		if _, err := c.UpdateRunResult(empty, RunFailed, emptyModelAnswer); err != nil {
+			t.Fatal(err)
+		}
+		recorded := c.testTask()
+		if recorded.EmptyAnswerFails != 1 {
+			t.Fatalf("the run recorded a streak of %d, want 1", recorded.EmptyAnswerFails)
+		}
+
+		if err := c.commitTaskExecutionEdit(ctx, &old, edited, edit); err != nil {
+			t.Fatalf("the edit raced by an empty-answer run was refused: %v", err)
+		}
+		got := c.testTask()
+		if got.EveryMinutes != 30 {
+			t.Fatalf("the edit was not saved: every %d minutes", got.EveryMinutes)
+		}
+		if got.EmptyAnswerFails != 1 || !got.EmptyAnswerUntil.Equal(recorded.EmptyAnswerUntil) || got.EmptyAnswerInput != recorded.EmptyAnswerInput {
+			t.Fatalf("the edit lost the run's streak: (%d, %v, %q), want (1, %v, %q)", got.EmptyAnswerFails, got.EmptyAnswerUntil,
+				got.EmptyAnswerInput, recorded.EmptyAnswerUntil, recorded.EmptyAnswerInput)
+		}
+		if got.LastStatus != RunFailed {
+			t.Fatalf("the edit lost the run's status: %q", got.LastStatus)
 		}
 		cancel()
 		synctest.Wait()
