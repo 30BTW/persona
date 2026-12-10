@@ -245,13 +245,13 @@ describe("Antigravity folded variant effort resolution", () => {
       agent: "claude",
       model: "gemini-test-neon-xhigh",
       requested_model: "gemini-test-neon",
-      model_pick: { runtime: "claude", channel: "gw", model: "gemini-test-neon", effort: "xhigh" },
+      model_pick: { launcher: "", runtime: "claude", channel: "gw", model: "gemini-test-neon", effort: "xhigh" },
     })).toBe("gemini-test-neon-xhigh");
     expect(effectiveRequestedModel({
       agent: "claude",
       model: "gemini-test-neon-medium",
       requested_model: "gemini-test-neon",
-      model_pick: { runtime: "claude", channel: "gw", model: "gemini-test-neon", effort: "xhigh" },
+      model_pick: { launcher: "", runtime: "claude", channel: "gw", model: "gemini-test-neon", effort: "xhigh" },
     })).toBe("gemini-test-neon-xhigh");
 
     // Empty requested_model (launcher default) stays empty; non-variant Claude stays untouched.
