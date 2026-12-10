@@ -120,6 +120,11 @@ func (d *Devices) betterPathIn(ps []*nodePath, cur *nodePath, since map[string]t
 	maps.DeleteFunc(since, func(k string, _ time.Time) bool { return !seen[k] })
 	return pick
 }
+
+// pathRetry is the unit of a path's backoff after a connection on it ends unplanned: 2, 4, … 64 units, at most a
+// minute. A variable for tests, as deployPoll is: they cause reconnects and would wait out each backoff.
+var pathRetry = time.Second
+
 func (d *Devices) pathEnded(p *nodePath, online bool, err error, held time.Duration, planned bool) {
 	d.fleet.mu.Lock()
 	hl := d.fleet.healthLocked(p.key)
@@ -130,7 +135,7 @@ func (d *Devices) pathEnded(p *nodePath, online bool, err error, held time.Durat
 		hl.fails, hl.failUntil = 0, time.Now().Add(2*time.Second)
 	} else {
 		hl.fails = min(hl.fails+1, 6)
-		hl.failUntil = time.Now().Add(min(time.Second<<hl.fails, time.Minute))
+		hl.failUntil = time.Now().Add(min(pathRetry<<hl.fails, time.Minute))
 	}
 	if err != nil && !planned {
 		hl.err = err.Error()
