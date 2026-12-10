@@ -5,7 +5,7 @@ import { connectorStartPollMode, type HubConnector } from "../../../lib/connecto
 import { projectedConnectorsResource } from "../../../lib/integrations-projection";
 import { ownedAssistant } from "../../../lib/scoped-assistant-api";
 import type { IntegrationDetailModel } from "./detailModel";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 const EMPTY: HubConnector[] = [];
 

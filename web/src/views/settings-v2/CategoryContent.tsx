@@ -1,5 +1,5 @@
 // Category content renderer for Settings v2 (#23352, #23508, #24153):
-// Routes all 18 Settings v2 categories and in-place subpages to their polished pages
+// Routes all 17 Settings v2 categories and in-place subpages to their pages
 // while preserving lazy boundaries for heavy tabs.
 import { Suspense } from "react";
 import { lazyPage } from "../../lib/lazy-page";
@@ -21,8 +21,8 @@ import { NotificationsPage } from "./NotificationsPage";
 import { PermissionsPage } from "./PermissionsPage";
 import { RepositoriesPage } from "./RepositoriesPage";
 import { SkillsPage } from "./SkillsPage";
-import { DevicesPage, HubPage, IntegrationsPage, LabsPage, ModulesPage } from "./SystemIntegrationsPages";
-import type { V2CategoryId, V2ModuleSubpageMeta } from "./registry";
+import { DevicesPage, HubPage, IntegrationsPage, LabsPage } from "./SystemIntegrationsPages";
+import type { V2CategoryId } from "./registry";
 
 const AdmissionSettingsPage = lazyPage(() =>
   import("./AdmissionSettingsPage").then((m) => m.AdmissionSettingsPage),
@@ -38,7 +38,6 @@ export interface CategoryNavigationOptions {
 export interface CategoryContentProps {
   category: V2CategoryId;
   sub: string | null;
-  activeModuleSub: V2ModuleSubpageMeta | null;
   isRecoverySubpage: boolean;
   isAdmissionSubpage?: boolean;
   modelsPage: ModelsPage;
@@ -60,7 +59,6 @@ export interface CategoryContentProps {
 export function CategoryContent({
   category,
   sub,
-  activeModuleSub,
   isRecoverySubpage,
   isAdmissionSubpage = false,
   modelsPage,
@@ -115,8 +113,6 @@ export function CategoryContent({
         <AutomationPage
           manager={linkedManager}
           onTriageModel={() => navigateForAssistant("models", { sub: "agent.triage", view: "uses" })}
-          onOpenTaskWorkspace={() => navigateForAssistant("modules", { sub: "task-workspace" })}
-          onOpenModules={() => navigateForAssistant("modules", { anchor: "manager-modules" })}
           onOpenAdmission={() => navigateForAssistant("automation", { sub: "admission" })}
         />
       );
@@ -150,15 +146,6 @@ export function CategoryContent({
           onOpenIntegration={onOpenIntegration}
           onPageWide={onPageWide}
           onOpenSettingsUrl={onOpenSettingsUrl}
-        />
-      );
-    case "modules":
-      return (
-        <ModulesPage
-          activeModuleSub={activeModuleSub}
-          linkedManager={linkedManager}
-          onOpenModule={(modId) => onNavigate("modules", { sub: modId })}
-          onBackToModules={() => onNavigate("modules")}
         />
       );
     case "devices":

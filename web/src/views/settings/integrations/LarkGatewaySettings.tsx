@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../../../ui/icons";
 import { Count, LarkAvatar } from "../../inbox/InboxParts";
 import { LarkDisplaySettings } from "../LarkDisplaySettings";
 import { Group, Pill } from "../SettingsParts";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 interface LarkStatus {
   configured: boolean;

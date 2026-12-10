@@ -330,8 +330,8 @@ items:
         note: >-
           Both Labs switches and the writable `features/todos/` shell have been retired. Saved `/todos*` links normalize against the
           target Manager and preserve link scope. Confirmed legacy Managers use a thin read-only adapter. The sidebar shows Personal
-          To-dos when the module is loaded and visible, and explicit calendar links offer setup while it is off. Settings › Modules
-          controls the selected Manager's modules, including save, restart and reload. Settings › Automation has six task attention controls.
+          To-dos when the module is loaded and visible, and explicit calendar links offer setup while it is off. The module's detail
+          in Settings › Integrations controls the selected Manager's switch. Settings › Automation has six task attention controls.
       ios:
         status: experiment
         note: >-

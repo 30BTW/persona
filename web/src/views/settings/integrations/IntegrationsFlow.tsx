@@ -38,7 +38,7 @@ import { OwnerMark } from "../OwnerMark";
 import { Group, Row } from "../SettingsParts";
 import type { DataFlowTab } from "../../../lib/settings-href";
 import { SectionHeading } from "./primitives";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 const SourcesGraphView = lazyPage(() => import("../../subscriptions/SourcesGraph").then((m) => m.SourcesGraphView));
 

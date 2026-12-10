@@ -52,6 +52,7 @@ vi.mock("./settings/Skills", () => ({ SkillsGroup: () => null }));
 // the profile's links into other pages (their own sessions and pages are not this test's subject)
 vi.mock("./settings/StartPage", () => ({ StartPageGroup: () => null }));
 vi.mock("./settings/SidebarPages", () => ({ SidebarPagesGroup: () => null }));
+vi.mock("./settings/SidebarNavVisibility", () => ({ SidebarNavVisibilityGroup: () => null }));
 vi.mock("../lib/pwa", async (original) => ({ ...(await original<typeof import("../lib/pwa")>()), useInstall: () => "installed" }));
 
 import { initI18n, t } from "../i18n";

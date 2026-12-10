@@ -1,6 +1,6 @@
 // Start a fresh mock_hub.py with PORT=0 and these fixture settings:
 // MOCK_INTEGRATIONS_MATRIX=1 MOCK_CHANNELS=1 MOCK_EXTENSIONS=1 MOCK_EXTENSION_MANAGEMENT=1 MOCK_MANAGERS=1 MOCK_SENT=1
-// MOCK_SUBSCRIPTION_INBOX=1 MOCK_SPACES=1 MOCK_TASKS=1 MOCK_HUB_UPDATE=available MOCK_LARK_ACCOUNTS=1
+// MOCK_SUBSCRIPTION_INBOX=1 MOCK_SPACES=1 MOCK_TASKS=1 MOCK_HUB_UPDATE=available MOCK_LARK_ACCOUNTS=1 MOCK_WEEKLY_REVIEW=1
 // Build web and run vite preview --host 127.0.0.1 with PERSONA_HUB_URL set to that mock.
 // Set CHROME_BIN when using Chromium or a nonstandard Chrome installation.
 // node web/e2e/integrations-v2.mjs <loopback-preview-origin> [screenshot-directory]
@@ -19,6 +19,8 @@ if (shots) await mkdir(shots, { recursive: true });
 const integrationsField = '[data-configuration-field="integrations_v2"]';
 const channelPath = "/api/v1/channels/wechat";
 const projectionPath = "/api/v1/assistant/integrations";
+const capabilityPath = "/api/v1/assistant/capabilities";
+const modulesPath = "/api/v1/assistant/modules";
 const mixed = [
   { owner: "m-3fa21c", projection: true, enabled: false },
   { owner: "m-9b1001", projection: false, enabled: true },
@@ -165,6 +167,101 @@ async function layout(page, width) {
   }
 }
 
+async function unifiedModuleNavigation(page, context, requests, tag, phone) {
+  await page.goto("/settings");
+  const nav = page.locator(phone ? "[data-settings-v2-mobile-list] [data-settings-group] button" : "[data-settings-v2-tab]");
+  await expect(nav).toHaveCount(17);
+  const system = page.locator(phone ? '[data-settings-group="nav-system"]' : '[data-settings-nav-group="system"]');
+  await expect(system.getByRole("button")).toHaveCount(3);
+  for (const label of ["Devices", "Persona server", "Labs"]) await expect(system.getByText(label, { exact: true })).toBeVisible();
+  await noOverflow(page);
+  const settings = page.locator("[data-settings-v2]");
+  if (shots) {
+    await settings.screenshot({ path: join(shots, `settings-nav-${tag}.png`) });
+    if (phone) {
+      await system.scrollIntoViewIfNeeded();
+      await settings.screenshot({ path: join(shots, `settings-system-${tag}.png`) });
+    }
+  }
+
+  const search = page.locator("[data-settings-search-input]");
+  const pick = async (label, id) => {
+    if (!await search.isVisible()) await page.goto("/settings");
+    await search.fill(label);
+    await page.locator(".sv2-search-result").filter({ has: page.getByText(label, { exact: true }) }).first().click();
+    await page.waitForURL(url => url.searchParams.get("tab") === "integrations"
+      && url.searchParams.get("integration") === `builtin_module:${id}`);
+    const detail = page.locator(`[data-integration-detail="${id}"]`);
+    await expect(detail).toBeVisible();
+    await noOverflow(page);
+    return detail;
+  };
+
+  const recording = await pick("Persona in meetings", "recording");
+  const attendance = recording.getByRole("combobox", { name: "Persona in meetings" });
+  const nextRole = await attendance.inputValue() === "listener" ? "participant" : "listener";
+  const recordingReceipt = await save(page, "assistant", () => attendance.selectOption(nextRole));
+  assert.equal(recordingReceipt.request().headers()["x-persona-manager"], "assistant");
+  assert.equal((await recordingReceipt.json()).meeting_attendance_default, nextRole);
+  await expect(recording.locator('[data-settings-group="recordings"]')).toBeVisible();
+  assert.equal(await recording.locator('[data-settings-group="voice-dictation"]').count(), 0);
+  if (shots) await settings.screenshot({ path: join(shots, `settings-search-detail-${tag}.png`) });
+  if (phone) {
+    await page.getByRole("button", { name: "Back to Settings", exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get("tab") === "integrations" && !url.searchParams.has("integration"));
+    await expect(page.locator("[data-integrations-list]")).toBeVisible();
+  }
+
+  const voice = await pick("Transcription engine", "voice");
+  await expect(voice.locator('[data-settings-group="voice-dictation"]')).toBeVisible();
+  assert.ok(requests.some(r => r.owner === "assistant" && r.path === `${capabilityPath}/extension/voice`));
+  assert.ok(!requests.some(r => r.path === `${capabilityPath}/builtin_module/voice`));
+
+  await page.goto("/settings?tab=automation");
+  const workspaceLink = page.locator('[data-settings-row="task-workspace-moved"], [data-settings-row="task-workspace-enable"]');
+  await workspaceLink.click();
+  await page.waitForURL(url => url.searchParams.get("manager") === "assistant"
+    && url.searchParams.get("integration") === "builtin_module:task-workspace@assistant");
+  await expect(page.locator('[data-integration-detail="task-workspace"]')).toBeVisible();
+
+  // The same detail and switch remain available on a Manager with the older projection.
+  const old = mixed[0].owner;
+  const firstOldRequest = requests.length;
+  await page.goto(`/settings?tab=integrations&manager=${old}`);
+  await page.locator('[data-integration-id="engines-extra"]').click();
+  const oldDetail = page.locator(`[data-integrations-cross-assistant-detail="${old}"] [data-integration-detail="engines-extra"]`);
+  const oldSwitch = oldDetail.locator('[data-integration-hero-control] [role="switch"]');
+  await expect(oldSwitch).toHaveAttribute("aria-checked", "false");
+  const oldReceipt = await save(page, "assistant/modules", () => oldSwitch.click());
+  assert.equal(oldReceipt.request().headers()["x-persona-manager"], old);
+  assert.deepEqual(oldReceipt.request().postDataJSON(), { module: "engines-extra", state: "enabled" });
+  await expect(oldDetail.locator("[data-module-restart-banner]")).toHaveAttribute("data-restart-required", "true");
+  await save(page, "assistant/modules", () => oldSwitch.click());
+  assert.ok(requests.slice(firstOldRequest).some(r => r.path === modulesPath && r.method === "GET" && r.owner === old));
+  assert.ok(!requests.slice(firstOldRequest).some(r => r.path.startsWith(capabilityPath) && r.owner === old));
+
+  await page.goto("/settings");
+  const weekly = await pick("Weekly review", "weekly-review");
+  const weeklySwitch = weekly.locator('[data-integration-hero-control] [role="switch"]');
+  const disabled = await save(page, "assistant/modules", () => weeklySwitch.click());
+  assert.ok(!(await disabled.json()).loaded.includes("weekly-review"));
+  await expect(weekly.locator("[data-module-off-notice]")).toBeVisible();
+  await expect(weekly.getByRole("button", { name: "Review my week" })).toHaveCount(0);
+  const { reviews: [kept] } = await (await context.request.get("/api/v1/weekly-reviews")).json();
+  await weekly.getByRole("button").filter({ has: page.getByText(kept.title, { exact: true }) }).click();
+  await page.waitForURL(url => url.pathname === `/reviews/${kept.id}` && url.searchParams.get("manager") === "assistant");
+  await expect(page.locator('[data-testid="weekly-review-presenter"]')).toBeVisible();
+  await page.goto(`/reviews/${encodeURIComponent(kept.id)}`);
+  await expect(page.getByRole("heading", { name: kept.title })).toBeVisible();
+  await expect(page.locator('[data-testid="weekly-review-presenter"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Call Me Now" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Weekly review settings" }).click();
+  await page.waitForURL(url => url.searchParams.get("integration") === "builtin_module:weekly-review");
+  await save(page, "assistant/modules", () => weeklySwitch.click());
+  await expect(weeklySwitch).toHaveAttribute("aria-checked", "true");
+  await expect(weekly.locator("[data-module-restart-banner]")).toHaveCount(0);
+}
+
 async function scenario(browser, width, theme) {
   const context = await browser.newContext({ baseURL: base.origin, viewport: { width, height: 800 },
     hasTouch: width === 390, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });
@@ -182,16 +279,21 @@ async function scenario(browser, width, theme) {
       if (route.request().method() === "GET") {
         if (url.pathname === "/api/v1/assistant") {
           const response = await route.fetch();
-          return route.fulfill({ response, json: { ...await response.json(), inbox_todo_forward: false } });
+          return route.fulfill({ response, json: { ...await response.json(), inbox_todo_forward: false, tasks_kernel: true } });
         }
         if (url.pathname === "/api/v1/settings/web-fonts") return route.fulfill({ json: { sans: { preset: "default" }, mono: { preset: "default" } } });
+        if (url.pathname === "/api/v1/settings/inbox-twin") return route.fulfill({ json: { enabled: false, writable: true } });
+        if (url.pathname === "/api/v1/assistant/memory/dreams") return route.fulfill({ json: { current: { state: "idle" }, history: [] } });
+        if (url.pathname === "/api/v1/assistant/memory/dreams/proposals") return route.fulfill({ json: { proposals: [], regression_count: 0 } });
         if (url.pathname === "/api/v1/bots/feishu/sync") return route.fulfill({ json: { available: false } });
         if (url.pathname === "/api/v1/workspace-board/settings") return route.fulfill({ json: { enabled: false } });
         if (url.pathname === "/api/v1/assistant/external-source-bindings/summary") return route.fulfill({ json: { bindings: [] } });
         if (url.pathname === "/api/v1/assistant/external-source-policies") {
           return route.fulfill({ json: { external_ref: JSON.parse(url.searchParams.get("external_ref")), policy: {} } });
         }
-        if (url.pathname === "/api/v1/assistant/modules" || url.pathname === "/api/v1/admin/state") {
+        if (url.pathname === "/api/v1/artifacts/config") return route.fulfill({ json: { enabled: false } });
+        if (url.pathname === "/api/v1/review-shares") return route.fulfill({ json: { shares: [] } });
+        if (url.pathname === "/api/v1/admin/state") {
           return route.fulfill({ json: {} });
         }
       }
@@ -233,7 +335,9 @@ async function scenario(browser, width, theme) {
       if (width === 390) await page.getByRole("button", { name: "Back to Settings", exact: true }).click();
     };
     await openNav();
-    await page.getByRole("button", { name: /^Integrations & Extensions/ }).click();
+    await (width === 390
+      ? page.locator('[data-settings-v2-mobile-list]').getByText("Integrations", { exact: true })
+      : page.locator('[data-settings-v2-tab="integrations"]')).click();
     const wechat = page.locator('[data-integration-id="wechat"]');
     await wechat.waitFor();
     if (shots) await page.screenshot({ path: join(shots, `integrations-${width}-${theme}.png`) });
@@ -250,8 +354,8 @@ async function scenario(browser, width, theme) {
       await radio.click();
     });
     assert.equal((await updatedMode.json()).thread_mode, mode);
-    assert.ok(requests.some(r => r.path === projectionPath && r.owner === "assistant"));
-    assert.ok(requests.some(r => r.path === `${projectionPath}/channel/wechat` && r.owner === "assistant"));
+    assert.ok(requests.some(r => r.path === capabilityPath && r.owner === "assistant"));
+    assert.ok(requests.some(r => r.path === `${capabilityPath}/channel/wechat` && r.owner === "assistant"));
     await expect(detail.locator(`[data-target-override="${mode === "per_topic" ? "topics" : "groups_and_topics"}"]`)).toBeVisible();
     const hours = routing.locator('[data-configuration-field="thread_idle_hours"] input');
     await hours.waitFor();
@@ -286,8 +390,8 @@ async function scenario(browser, width, theme) {
     await noOverflow(page);
 
     await legacyPages(page, `${width}-${theme}`);
-    await page.goto("/settings?tab=persona");
-    const forwarding = page.locator('a[data-settings-row="inbox-todo-forward"]');
+    await page.goto("/settings?tab=automation");
+    const forwarding = page.locator('[data-settings-row="inbox-todo-forward"]');
     await forwarding.scrollIntoViewIfNeeded();
     if (shots) await page.screenshot({ path: join(shots, `forwarding-${width}-${theme}.png`) });
     await forwarding.click();
@@ -295,6 +399,7 @@ async function scenario(browser, width, theme) {
       && u.searchParams.get("manager") === "assistant" && u.searchParams.get("flow") === "rules" && u.hash === "#inbox-todo-forward");
     await expect(page.locator('[data-flow-panel="rules"] [data-settings-group="inbox-todo-forward"]')).toBeVisible();
     await page.goto("/assistant");
+    await page.getByRole("tab", { name: "Assistant Settings", exact: true }).click();
     await forwarding.scrollIntoViewIfNeeded();
     if (shots) await page.screenshot({ path: join(shots, `assistant-profile-${width}-${theme}.png`) });
     await page.goto("/subscriptions");
@@ -319,9 +424,10 @@ async function scenario(browser, width, theme) {
     assert.ok(requests.some(r => r.path === "/api/v1/connectors/sent" && r.owner === "m-3fa21c"));
     await noOverflow(page);
     if (shots) await page.screenshot({ path: join(shots, `sent-${width}-${theme}.png`) });
+    await unifiedModuleNavigation(page, context, requests, `${width}-${theme}`, width === 390);
     assert.ok(!requests.some(r => r.path === "/api/v1/assistant" && r.method === "PUT" && r.body?.includes("integrations_v2")));
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width}px ${theme}: four integration configurations, missing flag, legacy bookmarks, Lark return and Sent owner`);
+    console.log(`PASS ${width}px ${theme}: routing, legacy Managers, 17 settings destinations, module search, hot toggle and retained review`);
   } catch (error) {
     console.error(`FAIL ${width}px ${theme}`, errors);
     throw error;

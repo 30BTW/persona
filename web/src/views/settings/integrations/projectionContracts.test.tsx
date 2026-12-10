@@ -15,7 +15,7 @@ import { projectedDetailModel } from "./projectedDetail";
 import { useDetailConnectors } from "./useDetailConnectors";
 import { useExtensionAuthSync } from "./useExtensionAuthSync";
 import { useIntegrationCatalogProjection, useIntegrationDetailProjection, useIntegrationProjectionMode } from "./useIntegrationProjection";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

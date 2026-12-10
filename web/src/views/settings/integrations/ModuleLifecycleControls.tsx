@@ -140,7 +140,8 @@ export function useDetailModuleLifecycle(
       }
       const receipt = latestView();
       const loadedNow = receipt ? receipt.loaded.includes(id) : (serverLifecycle.hot_reload ? nextOn : serverLifecycle.loaded);
-      const needsRestart = serverLifecycle.compiled && !serverLifecycle.hot_reload && nextOn !== loadedNow;
+      const needsRestart = serverLifecycle.compiled && !serverLifecycle.hot_reload && nextOn !== loadedNow &&
+        (receipt?.restart_required ?? true);
       setOverride({
         manager,
         base: serverLifecycle,

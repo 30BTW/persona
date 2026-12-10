@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Settings v2 PR 4 (#23508):
-// - Polished Integrations, Modules (+ Voice & Meetings / Weekly Review / Task Workspace subpages),
-//   Devices, Hub (+ Recovery subpage), and Labs pages.
+// - Integrations and their configuration details, Devices, Hub and Labs.
 // - AssistantScopeBar wired to #23400 multi-assistant portable settings copy API (preview, apply, conflict, all 5 statuses).
 import { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -199,6 +198,7 @@ describe("Settings v2 System & Integrations pages", () => {
   });
 
   it("explains why auto-end is disabled when the silence reminder is off and preserves its saved value", async () => {
+    setRoster({ default: "m-default", managers: [makeManager("m-default", "Home")] });
     let profile = {
       manager: "m-default",
       meeting_quiet_minutes: 0,
@@ -207,6 +207,7 @@ describe("Settings v2 System & Integrations pages", () => {
     };
     const writes: Record<string, unknown>[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/v1/assistant/modules")) return json({ loaded: ["recording"] });
       if (!String(input).endsWith("/api/v1/assistant")) return json({});
       if (init?.method === "PUT") {
         const patch = JSON.parse(String(init.body));
@@ -215,7 +216,7 @@ describe("Settings v2 System & Integrations pages", () => {
       }
       return json(profile);
     }));
-    history.replaceState(null, "", "/settings?tab=meetings");
+    history.replaceState(null, "", "/settings?tab=integrations&integration=builtin_module%3Arecording");
     await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
     await act(async () => vi.dynamicImportSettled());
     await flush();
@@ -239,172 +240,100 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(description?.textContent).not.toContain(t("settings-assistantsettings.meeting_quiet_auto_end_inactive_hint"));
   });
 
-  it("renders Modules overview and dedicated voice-meetings, weekly-review, and task-workspace subpages with Back to Modules", async () => {
-    registerModule({
-      id: "voice",
-      title: () => "Voice",
-      description: () => "Voice dictation",
-      load: async () => ({}),
-    });
-    registerModule({
-      id: "weekly-review",
-      title: () => "Weekly Review",
-      description: () => "Weekly review schedule",
-      settingsTabs: [
-        {
-          key: "weekly-review",
-          label: () => "Weekly Review",
-          hint: () => "Schedule and sources",
-          icon: "history",
-          group: "assistant",
-        },
-      ],
-      load: async () => ({
-        settings: {
-          "weekly-review": () => <div data-testid="weekly-review-form">Weekly Review Dedicated Form</div>,
-        },
-      }),
-    });
-    registerModule({
-      id: "task-workspace",
-      title: () => "Task Workspace",
-      description: () => "Workspace rules and direction notes",
-      settingsTabs: [
-        {
-          key: "task-workspace",
-          label: () => "Task Workspace",
-          hint: () => "Workspace rules",
-          icon: "checklist",
-          group: "assistant",
-        },
-      ],
-      load: async () => ({
-        settings: {
-          "task-workspace": () => <div data-testid="task-workspace-form">Task Workspace Dedicated Form</div>,
-        },
-      }),
-    });
+  it("opens migrated settings in integrations and returns to the catalog on an older Manager", async () => {
+    setRoster({ default: "m-default", managers: [makeManager("m-default", "Home")] });
+    for (const id of ["weekly-review", "task-workspace"]) {
+      registerModule({
+        id,
+        title: () => id,
+        description: () => "",
+        settingsTabs: [{ key: id, label: () => id, hint: () => "", icon: "history", group: "assistant" }],
+        load: async () => ({ settings: { [id]: ({ manager }) => <div data-testid={id}>{manager}</div> } }),
+      });
+    }
 
-    const putBodies: Array<Record<string, unknown>> = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? "GET").toUpperCase();
-        if (url.endsWith("/api/v1/assistant") && method === "GET") {
-          return json({
-            manager: "m-default",
-            dictation_transcription_mode: "auto",
-            dictation_transcription_extension: "",
-            dictation_transcription_ready: true,
-            meeting_attendance_default: "listener",
-            meeting_transcription_extension: "",
-            meeting_glossary: ["Persona"],
-            meeting_quiet_minutes: 20,
-            meeting_limit_minutes: 180,
-            meeting_quiet_auto_end: false,
-            recording_audio_days: 30,
-            recording_text_days: 0,
-            minutes_days: 0,
-          });
+    let profile = {
+      manager: "m-default",
+      dictation_transcription_mode: "auto",
+      dictation_transcription_extension: "",
+      dictation_transcription_ready: true,
+      meeting_attendance_default: "listener",
+      meeting_transcription_extension: "",
+      meeting_glossary: ["Persona"],
+      meeting_quiet_minutes: 20,
+      meeting_limit_minutes: 180,
+      meeting_quiet_auto_end: false,
+      recording_audio_days: 30,
+      recording_text_days: 0,
+      minutes_days: 0,
+    };
+    const putBodies: Array<{ owner: string | null; patch: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/assistant/modules")) {
+        return json({ loaded: ["voice", "recording", "weekly-review", "task-workspace"] });
+      }
+      if (url.endsWith("/api/v1/assistant")) {
+        if (init?.method === "PUT") {
+          const patch = JSON.parse(String(init.body));
+          putBodies.push({ owner: new Headers(init.headers).get(MANAGER_HEADER), patch });
+          profile = { ...profile, ...patch };
         }
-        if (url.endsWith("/api/v1/assistant") && method === "PUT") {
-          const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-          putBodies.push(parsed);
-          return json({
-            manager: "m-default",
-            dictation_transcription_mode: "auto",
-            meeting_attendance_default: "participant",
-            ...parsed,
-          });
-        }
-        if (url.endsWith("/api/v1/extensions")) {
-          return json({ extensions: [] });
-        }
-        return json({});
-      }),
-    );
+        return json(profile);
+      }
+      if (url.endsWith("/api/v1/extensions")) return json({ extensions: [] });
+      return json({});
+    }));
 
-    history.replaceState(null, "", "/settings?tab=modules");
-    await act(async () => {
-      root.render(
-        <Suspense fallback={null}>
-          <SettingsV2Shell onToggleSidebar={() => {}} />
-        </Suspense>,
-      );
-    });
+    history.replaceState(null, "", "/settings?tab=integrations");
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Overview lists all three module subpage entries and optional features toggles.
-    expect(host.querySelector('[data-settings-v2-page="modules"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-row="module-entry-voice-meetings"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-row="module-entry-weekly-review"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-row="module-entry-task-workspace"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="optional-features"]')).not.toBeNull();
+    expect(host.querySelectorAll("[data-settings-v2-tab]")).toHaveLength(17);
+    expect(host.querySelector('[data-settings-v2-tab="modules"]')).toBeNull();
+    const clickIntegration = async (id: string) => {
+      const row = host.querySelector<HTMLButtonElement>(`[data-integration-id="${id}"]`);
+      expect(row).not.toBeNull();
+      await act(async () => row!.click());
+      await act(async () => vi.dynamicImportSettled());
+      await flush();
+      expect(host.querySelector(`[data-integration-detail="${id}"]`)).not.toBeNull();
+    };
+    const closeDetail = async () => {
+      const close = host.querySelector<HTMLButtonElement>("[data-integration-detail-close] button");
+      expect(close).not.toBeNull();
+      await act(async () => close!.click());
+      await flush();
+      expect(host.querySelector("[data-integration-detail]")).toBeNull();
+      expect(location.search).toBe("?tab=integrations");
+    };
 
-    // Right-rail TOC appears on Modules overview with 3 clear entries once ManagerModulesPanel and ModuleFeaturesForm load.
-    const modulesRail = host.querySelector('[data-settings-toc="rail"]');
-    expect(modulesRail).not.toBeNull();
-    const modulesToc = [...modulesRail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
-    expect(modulesToc).toEqual(["Assistant modules", "Module Settings", "Features in this browser"]);
-
-    // Open Voice & Meetings subpage: strictly dedicated 4 cards, NO monolithic AssistantSettings sections.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-settings-row="module-entry-voice-meetings"]')!.click();
-    });
-    await flush();
-
-    expect(host.querySelector("[data-settings-subpage-back]")?.textContent).toContain("Modules");
-    expect(host.querySelector("[data-settings-v2-voice-meetings]")).not.toBeNull();
+    await clickIntegration("voice");
     expect(host.querySelector('[data-settings-group="voice-dictation"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="meetings"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="meeting-reminders"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="recordings"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="knows"]')).toBeNull();
-    expect(host.querySelector('[data-settings-group="default-permissions"]')).toBeNull();
+    expect(host.querySelector('[data-settings-group="meetings"]')).toBeNull();
+    await closeDetail();
 
-    // Verify 1:1 right-rail TOC registration for the 4 Voice & Meetings groups.
-    const rail = host.querySelector('[data-settings-toc="rail"]');
-    expect(rail).not.toBeNull();
-    expect(rail!.querySelectorAll("button")).toHaveLength(4);
-
-    // Changing meeting attendance saves via PUT /api/v1/assistant.
-    const attendanceSelect = host.querySelector<HTMLSelectElement>(
-      '[data-settings-group="meetings"] select',
-    )!;
+    await clickIntegration("recording");
+    for (const anchor of ["meetings", "meeting-reminders", "recordings"]) {
+      expect(host.querySelector(`[data-settings-group="${anchor}"]`)).not.toBeNull();
+    }
+    expect(host.querySelector('[data-settings-group="meetings"]')?.textContent).toContain(t("settings-assistantsettings.meeting_glossary"));
+    expect(host.querySelector('[data-settings-group="voice-dictation"]')).toBeNull();
+    const attendance = host.querySelector<HTMLSelectElement>('[data-settings-group="meetings"] select')!;
     await act(async () => {
-      attendanceSelect.value = "participant";
-      attendanceSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      attendance.value = "participant";
+      attendance.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await flush();
-    expect(putBodies.some((b) => b.meeting_attendance_default === "participant")).toBe(true);
+    expect(putBodies).toEqual([{ owner: "m-default", patch: { meeting_attendance_default: "participant" } }]);
+    await closeDetail();
 
-    // Back to Modules overview.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>("[data-settings-subpage-back]")!.click();
-    });
-    await flush();
-    expect(host.querySelector('[data-settings-v2-page="modules"]')).not.toBeNull();
-
-    // Open Weekly Review subpage.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-settings-row="module-entry-weekly-review"]')!.click();
-    });
-    await flush();
-    expect(host.querySelector('[data-testid="weekly-review-form"]')).not.toBeNull();
-    expect(host.querySelector("[data-settings-subpage-back]")).not.toBeNull();
-
-    // Back to Modules and open Task Workspace subpage.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>("[data-settings-subpage-back]")!.click();
-    });
-    await flush();
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-settings-row="module-entry-task-workspace"]')!.click();
-    });
-    await flush();
-    expect(host.querySelector('[data-testid="task-workspace-form"]')).not.toBeNull();
-    expect(host.querySelector("[data-settings-subpage-back]")).not.toBeNull();
+    for (const id of ["weekly-review", "task-workspace"]) {
+      await clickIntegration(id);
+      expect(host.querySelector(`[data-testid="${id}"]`)?.textContent).toBe("m-default");
+      await closeDetail();
+    }
   });
 
   it("renders Devices with paired tokens, DesktopSettings, This Browser, and local preferences guidance", async () => {

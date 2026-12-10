@@ -87,7 +87,7 @@ export const TAB_INFO: Record<CoreTab, { label: string; icon: IconName; hint: st
   // #13398: the opt-in looks (theme color, extension theme, fonts, colored sidebar icons) live here, not in General.
   advanced: { label: t("settings-nav.tab_advanced"), icon: "sliders", hint: t("settings-nav.hint_advanced") },
   // Temporary trials with a stable default, lossless rollback and a tracked exit (docs/web/web.md "Labs").
-  // General owns permanent module switches. Put lasting advanced preferences in their owning category and
+  // Put lasting advanced preferences in their owning category and
   // keep debug controls, demos and irreversible changes out of Labs.
   labs: { label: t("settings-nav.tab_labs"), icon: "sparkles", hint: t("settings-nav.hint_labs") },
   devices: { label: t("settings-nav.tab_devices"), icon: "key", hint: t("settings-nav.hint_devices") },

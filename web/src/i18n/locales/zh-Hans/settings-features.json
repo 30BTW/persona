@@ -3,12 +3,7 @@
   "module_mail_hint": "使用已连接的账号收发邮件。",
   "module_office": "办公文件预览",
   "module_office_hint": "预览文档、电子表格和演示文稿。",
-  "area_features": "功能",
   "features_group": "此浏览器的界面功能",
-  "features_hint": "关闭后仅在此浏览器隐藏并停止加载，Persona 服务器的后台任务与数据不受影响。",
-  "features_not_offered": "当前 Persona 服务器未提供此功能。",
-  "features_activation": "立即生效，并同步应用于当前浏览器的所有标签页。",
-  "features_rollback": "随时可重新开启，数据不会删除。",
   "module_voice": "语音对话",
   "module_voice_hint": "从输入框直接发起语音对话，支持实时字幕。",
   "module_weekly_review": "每周回顾",
@@ -19,11 +14,8 @@
   "module_execution_pools_page_hint": "开始工作时可以指定的能力池。",
   "module_execution_pools_zones": "电脑分组",
   "manager_modules_title": "助手内置模块",
-  "manager_modules_footer": "这些开关控制当前助手加载哪些内置模块。更改会在重启助手后生效；关闭模块始终保留你的既有数据。",
   "manager_modules_search_hint": "内置模块 重启 助手 个人待办 任务工作台",
   "manager_modules_unsupported": "请更新当前助手，即可在此管理其内置模块。",
-  "manager_modules_empty": "当前助手未声明可切换的内置模块。",
   "manager_modules_reload": "刷新状态",
-  "manager_modules_conflict_refreshed": "模块设置已在其他位置修改，已刷新为当前助手的最新状态。",
-  "manager_module_builtin_hint": "助手内置模块，关闭后保留既有数据。"
+  "manager_modules_conflict_refreshed": "模块设置已在其他位置修改，已刷新为当前助手的最新状态。"
 }

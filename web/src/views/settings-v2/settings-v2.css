@@ -116,7 +116,7 @@
   }
 }
 
-/* Desktop 228px left sidebar (4 balanced groups x 18 categories, 100% visible at 1280x800 without scroll). */
+/* Desktop 228px left sidebar (17 categories across four groups). */
 .sv2-sidebar {
   display: flex;
   width: 228px;

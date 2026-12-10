@@ -22,14 +22,14 @@ function deferred<T>(): Deferred<T> {
 }
 
 const hub = vi.hoisted(() => ({
-  getRequests: [] as { path: string; signal?: AbortSignal; d: Deferred<WeeklyReview> }[],
+  getRequests: [] as { path: string; headers?: HeadersInit; signal?: AbortSignal; d: Deferred<WeeklyReview> }[],
   startRequests: [] as Deferred<WeeklyReview>[],
   navigated: [] as string[],
 }));
 
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
-  api: (path: string, init: { method?: string; signal?: AbortSignal } = {}) => {
+  api: (path: string, init: { method?: string; headers?: HeadersInit; signal?: AbortSignal } = {}) => {
     if (path === "/weekly-reviews" && init.method === "POST") {
       const d = deferred<WeeklyReview>();
       hub.startRequests.push(d);
@@ -37,7 +37,7 @@ vi.mock("../../lib/api", async (orig) => ({
     }
     if (path.startsWith("/weekly-reviews/")) {
       const d = deferred<WeeklyReview>();
-      hub.getRequests.push({ path, signal: init.signal, d });
+      hub.getRequests.push({ path, headers: init.headers, signal: init.signal, d });
       return d.promise;
     }
     return Promise.reject(new Error(`unexpected ${path}`));
@@ -50,6 +50,7 @@ vi.mock("../../lib/router", async (orig) => ({
 }));
 
 import { setToken } from "../../lib/api";
+import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { t } from "../../i18n";
 import { PREPARING_POLL_MS, useReview } from "./api";
 import { ReviewPage } from "./ReviewPage";
@@ -190,6 +191,20 @@ describe("useReview async race & polling safety", () => {
 });
 
 describe("ReviewPage retry safety", () => {
+  it("reads a saved review and opens its integration settings for the named assistant", async () => {
+    act(() => root.render(<ReviewPage path={["2026-W48"]} manager="work" />));
+    const request = hub.getRequests[0]!;
+    expect(new Headers(request.headers).get(MANAGER_HEADER)).toBe("work");
+    request.d.resolve(makeReview("2026-W48", "ready", "Work's weekly review"));
+    await flush();
+    expect(host.querySelector("h1")?.textContent).toBe("Work's weekly review");
+    const back = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === t("weekly-review.back"));
+    act(() => back!.click());
+    const address = new URL(hub.navigated[0]!, "https://example.invalid");
+    expect(address.searchParams.get("manager")).toBe("work");
+    expect(address.searchParams.get("integration")).toBe("builtin_module:weekly-review@work");
+  });
+
   it("deduplicates synchronous Try again clicks and does not navigate after unmount", async () => {
     act(() => root.render(<ReviewPage path={["2026-W48"]} />));
     expect(hub.getRequests).toHaveLength(1);

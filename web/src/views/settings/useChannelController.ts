@@ -11,7 +11,7 @@ import { toast } from "../../ui/atoms";
 import { channelRoutingSource, isChannelSettingsMoved, saveChannelFields } from "./integrations/model";
 import { abortedConfiguration, ResourceConfiguration, resourceConfigurations } from "./integrations/resourceConfiguration";
 import { useResourceConfiguration } from "./integrations/useResourceConfiguration";
-import { useScopedAssistant } from "./integrations/useScopedAssistant";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
 
 type TestFeedback = { tone: "ok" | "error"; text: string };
 type ChannelRouting = { form: ConfigurationController; start: () => () => void; reload: () => Promise<void> };

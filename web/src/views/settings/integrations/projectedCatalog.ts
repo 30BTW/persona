@@ -280,7 +280,10 @@ export function capabilityResource(
   items?: readonly DecodedCapabilityCatalogItem[],
 ): { kind: string; id: string } | null {
   if (view.kind === "builtin_module") {
-    return { kind: "builtin_module", id: view.id };
+    // Module settings links name the module. The target assistant's catalog owns the actual host address.
+    if (!items) return null;
+    const host = items.find(({ module_lifecycle }) => module_lifecycle?.module_id === view.id)?.ref;
+    return host ? { kind: host.kind, id: host.id } : { kind: "builtin_module", id: view.id };
   }
   if (view.kind === "builtin") {
     const matched = items?.find(({ ref }) => ref.id === view.id && ref.kind !== "extension" && ref.kind !== "push_source" && ref.kind !== "subscription");

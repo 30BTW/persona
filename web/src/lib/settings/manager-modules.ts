@@ -1,5 +1,5 @@
 // Owner controls for the named Manager's built-in modules and process restart (#19908).
-// Browser-only visibility preferences live in core/module-features.ts and core/module-switch.ts.
+// Browser visibility preferences live in core/module-switch.ts.
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText } from "../api";
 import { MANAGER_HEADER } from "../manager-choice";
@@ -24,7 +24,7 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
 }
 
-function normalizeView(raw: Partial<AssistantModulesView> | null | undefined): AssistantModulesView {
+export function normalizeAssistantModulesView(raw: Partial<AssistantModulesView> | null | undefined): AssistantModulesView {
   return {
     enabled: stringList(raw?.enabled),
     disabled: stringList(raw?.disabled),
@@ -56,7 +56,7 @@ export async function getAssistantModules(
     signal: opts.signal,
     dedupe: opts.dedupe,
   });
-  return normalizeView(raw);
+  return normalizeAssistantModulesView(raw);
 }
 
 /** Persists one built-in module switch ("enabled" | "disabled") on the named Manager. */
@@ -72,7 +72,7 @@ export async function setAssistantModuleState(
     json: { module: moduleId, state },
     signal,
   });
-  return normalizeView(raw);
+  return normalizeAssistantModulesView(raw);
 }
 
 /** Requests a controlled restart of the named Manager through the Hub. */

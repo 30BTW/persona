@@ -48,7 +48,9 @@ function bookedLead(m: WeeklyReviewMeeting, at: string): string {
   }
 }
 
-export function MeetingBar({ review, onReview, onStale }: { review: WeeklyReview; onReview: (r: WeeklyReview) => void; onStale: () => void }) {
+export function MeetingBar({ review, manager, onReview, onStale }: {
+  review: WeeklyReview; manager?: string; onReview: (r: WeeklyReview) => void; onStale: () => void;
+}) {
   const [busyState, setBusyState] = useState<{ id: string; key: string } | null>(null);
   const [failedState, setFailedState] = useState<{ id: string; message: string } | null>(null);
   const [changingId, setChangingId] = useState<string | null>(null);
@@ -85,7 +87,7 @@ export function MeetingBar({ review, onReview, onStale }: { review: WeeklyReview
     sendingRef.current = true;
     setBusyState({ id: reviewId, key });
     setFailedState(null);
-    pickMeeting(reviewId, pick).then((r) => {
+    pickMeeting(reviewId, pick, manager).then((r) => {
       if (!current()) return;
       onReview(r);
       setChangingId(null);

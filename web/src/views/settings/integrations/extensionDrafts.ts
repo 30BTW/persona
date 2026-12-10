@@ -16,7 +16,7 @@ import { toast } from "../../../ui/atoms";
 import { partitionExtensionFields } from "./model";
 import { abortedConfiguration, ResourceConfiguration, resourceConfigurations } from "./resourceConfiguration";
 import { useResourceConfiguration } from "./useResourceConfiguration";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 import { useExtensionAuthSync } from "./useExtensionAuthSync";
 
 export type Typed = Record<string, { text: string; integer: boolean }>;

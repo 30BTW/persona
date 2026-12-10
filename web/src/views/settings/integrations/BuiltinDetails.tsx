@@ -48,7 +48,7 @@ import {
 } from "./ModuleLifecycleControls";
 import { useDetailConnectors } from "./useDetailConnectors";
 import { useIMessageSettings } from "./useIMessageSettings";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 import { ScopedVoiceMeetingsSettings } from "./VoiceMeetingsSettings";
 
 const CONN_DOT: Record<ConnectorTone, string> = {
@@ -1363,7 +1363,7 @@ export function BuiltinModuleDetail({
   );
 
   const heroControl = lifecycle && compiled ? (
-    <div className="flex items-center gap-2" aria-busy={saving || undefined}>
+    <div data-settings-row="module-switch" className="flex items-center gap-2" aria-busy={saving || undefined}>
       {saving && <Spinner size={12} />}
       <Switch
         on={enabled}

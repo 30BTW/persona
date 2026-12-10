@@ -38,8 +38,6 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["persona", { category: "safety" }, [
     "default-permissions", "readonly-mode", "approval-mirror-main", "owner-reply-approval", "standing-authorizations",
   ]],
-  ["persona", { category: "modules" }, ["manager-modules"]],
-  ["persona", { category: "modules", subpage: "voice-meetings" }, ["meetings", "meeting-reminders", "voice-dictation", "recordings"]],
   ["persona", { category: "memory" }, ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"]],
   ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults"]],
   ["persona", { category: "skills" }, ["skills"]],
@@ -79,6 +77,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["devices", { category: "devices" }, ["devices", "browser-extension"]],
   ["integrations", { category: "integrations" }, [
     "", "mirrors", "mail", "lark-display", "sent", "inbox-sources", "inbox-todo-forward", "integrations",
+    "meetings", "meeting-reminders", "recordings", "voice-dictation",
     "configuration-channel-routing-feishu-thread_mode", "configuration-channel-routing-feishu-thread_idle_hours",
   ]],
 ];
@@ -98,9 +97,8 @@ function verifyResult(group: SearchGroup, route: SettingsV2Route, hasInboxSource
   expect(searchV2Settings(group.group, hasInboxSources, true, taskWorkspace).items, keyOf(group)).toContainEqual(
     expect.objectContaining({
       category: route.category,
-      subpage: route.category === "modules" ? route.subpage : undefined,
       anchor: group.anchor,
-      integrationSub: group.sub,
+      integrationSub: group.sub ?? route.integrationSub,
       title: group.group,
     }),
   );
@@ -116,6 +114,18 @@ describe("Settings v2 search destinations", () => {
       expect(searchSettings(group.group, hasInboxSources, true).groups, keyOf(group)).toContainEqual(group);
       verifyResult(group, routeByKey.get(keyOf(group))!, hasInboxSources);
     }
+  });
+
+  it.each([
+    ["settings-assistantsettings.dictation_engine", "voice", "voice-dictation"],
+    ["settings-assistantsettings.meeting_attendance", "recording", "meetings"],
+    ["settings-assistantsettings.meeting_transcription_title", "recording", "meetings"],
+    ["settings-assistantsettings.meeting_quiet_reminder", "recording", "meeting-reminders"],
+    ["settings-assistantsettings.recordings_title", "recording", "recordings"],
+  ])("opens %s in its capability detail", (key, module, anchor) => {
+    expect(searchV2Settings(t(key)).items).toContainEqual(expect.objectContaining({
+      category: "integrations", integrationSub: `builtin_module:${module}`, anchor, title: t(key),
+    }));
   });
 
   it("holds every v2-only index entry to the page with its group or row", () => {
@@ -138,7 +148,7 @@ describe("Settings v2 search destinations", () => {
     verifyResult(shell, { category: "appearance" });
 
     const directions = SEARCH_INDEX.find(({ anchor }) => anchor === "direction-notes")!;
-    verifyResult(directions, { category: "modules", subpage: "task-workspace" }, false, true);
+    verifyResult(directions, { category: "integrations", integrationSub: "builtin_module:task-workspace" }, false, true);
 
     for (const anchor of ["workspace-preference", "workspace-cleanup-retention", "workspace-naming"]) {
       const entry = SEARCH_INDEX.find((item) => item.anchor === anchor)!;
@@ -146,14 +156,11 @@ describe("Settings v2 search destinations", () => {
       verifyResult(entry, { category: "automation" }, false, true);
     }
 
-    const switches = MODULES.length
-      ? [["modules", t("settings-features.features_group")], ...MODULES.map((module) => [module.id, module.title()])]
-      : [];
-    for (const [id, group] of switches) {
-      const anchor = `configuration-features-${id}`;
-      const entry = searchSettings(group).groups.find((item) => item.anchor === anchor);
-      expect(entry, anchor).toBeDefined();
-      verifyResult(entry!, { category: "modules" });
+    for (const module of MODULES) {
+      const sub = `builtin_module:${module.id}`;
+      const entry = searchSettings(module.title()).groups.find((item) => item.sub === sub);
+      expect(entry, sub).toBeDefined();
+      verifyResult(entry!, { category: "integrations" });
     }
 
     for (const entry of MODULES.flatMap((module) => module.settingsSearch ?? [])) {

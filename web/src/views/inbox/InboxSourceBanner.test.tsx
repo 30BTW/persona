@@ -30,7 +30,8 @@ vi.mock("../../lib/store", async (load) => ({
     return () => hub.events.delete(event);
   },
 }));
-vi.mock("../settings/integrations/useScopedAssistant", () => ({
+vi.mock("../../lib/useScopedAssistant", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../lib/useScopedAssistant")>(),
   useScopedAssistant: () => ({
     client: scoped,
     roster: { managers: [{ id: "assistant", integrations_projection_v1: hub.projected }] },

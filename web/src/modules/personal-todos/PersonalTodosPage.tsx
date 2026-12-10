@@ -744,7 +744,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     [items, updateSavedSections],
   );
 
-  if (unavailable) return <ModuleUnavailable title={t("personal-todos.title")} onToggleSidebar={onToggleSidebar} />;
+  if (unavailable) return <ModuleUnavailable id="personal-todos" title={t("personal-todos.title")} manager={manager} onToggleSidebar={onToggleSidebar} />;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-page" data-testid="personal-todos-page">

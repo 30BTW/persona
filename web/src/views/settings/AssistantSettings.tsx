@@ -40,7 +40,6 @@ import { MemoryDialog, MemoryRow } from "./AssistantMemory";
 import { MemoryDreams } from "./MemoryDreams";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { TaskTrust } from "./TaskTrust";
-import { ManagerModulesPanel } from "./ManagerModulesPanel";
 import { TaskAttentionSettingsCard } from "./TaskAttentionSettingsCard";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
 import { PageBoundary } from "../PageBoundary";
@@ -281,10 +280,10 @@ export function AssistantSettings({ bare, manager, revealAnchor }: {
   revealAnchor?: string | null;
 } = {}) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
-  return <ConfigurationManager manager={manager}>{(target) => <AssistantSettingsForManager key={JSON.stringify([target, owner])} manager={target} owner={owner} explicitManager={manager} bare={bare} revealAnchor={revealAnchor} />}</ConfigurationManager>;
+  return <ConfigurationManager manager={manager}>{(target) => <AssistantSettingsForManager key={JSON.stringify([target, owner])} manager={target} owner={owner} bare={bare} revealAnchor={revealAnchor} />}</ConfigurationManager>;
 }
 
-function AssistantSettingsForManager({ manager, owner, explicitManager, bare, revealAnchor }: { manager: string; owner: string; explicitManager?: string; bare?: boolean; revealAnchor?: string | null }) {
+function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { manager: string; owner: string; bare?: boolean; revealAnchor?: string | null }) {
   useModuleStates();
   const [outboundRevision, setOutboundRevision] = useState(0);
   const outboundChanged = useCallback(() => setOutboundRevision(n => n + 1), []);
@@ -297,7 +296,8 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const machines = useStore((s) => s.machines);
   const readOnlySession = useStore((s) => s.readOnlySession);
   const [info, setInfo] = useState<AssistantState | null>(null);
-  const workspaceSettingsInModule = info?.tasks_kernel === true && moduleOn("task-workspace");
+  const workspaceSettingsInModule = info?.tasks_kernel === true && moduleOn("task-workspace", undefined, manager);
+  const taskWorkspaceHref = integrationHref({ kind: "builtin_module", id: "task-workspace" }, manager);
   const [dictationBusy, setDictationBusy] = useState(false);
   const [speechServices, setSpeechServices] = useState<HubExtension[]>([]);
   useEffect(() => {
@@ -1227,18 +1227,21 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         />
       )}
 
-      <ManagerModulesPanel manager={manager} />
+      <Group>
+        <Row icon="plug" label={t("settings-nav.tab_integrations")}
+          onClick={() => navigate(integrationHref({ kind: "list" }, manager))} />
+      </Group>
 
       {workspaceSettingsInModule && (
         <Group anchor="task-workspace-settings" title={t("settings-assistantsettings.task_workspace_moved_title")}>
           <a
             data-settings-row="task-workspace-moved"
             data-task-workspace-moved=""
-            href={BASE + settingsHref("task-workspace", null, false, explicitManager)}
+            href={BASE + taskWorkspaceHref}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
-              navigate(settingsHref("task-workspace", null, false, explicitManager));
+              navigate(taskWorkspaceHref);
             }}
             className="flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11"
           >
@@ -1690,11 +1693,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Group anchor="task-workspace-enable">
           <a
             data-task-workspace-enable-cta=""
-            href={`${BASE}${settingsHref("persona", null, false, explicitManager)}#manager-modules`}
+            href={BASE + taskWorkspaceHref}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
-              navigate(`${settingsHref("persona", null, false, explicitManager)}#manager-modules`);
+              navigate(taskWorkspaceHref);
             }}
             className="flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11"
           >

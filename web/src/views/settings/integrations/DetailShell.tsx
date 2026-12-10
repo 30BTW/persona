@@ -29,7 +29,7 @@ import {
   resolveWebModuleDescriptor, useDetailModuleLifecycle,
 } from "./ModuleLifecycleControls";
 import { builtinModuleIcon } from "./projectedCatalog";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 const CONN_DOT: Record<ConnectorTone, string> = {
   green: "bg-green",

@@ -218,7 +218,7 @@ function MemoryPageInner({
     typeof info?.memory_dreaming === "boolean" ||
     typeof info?.memory_extension_standing_bytes === "number" ||
     typeof info?.task_lessons === "boolean";
-  const hideDirections = info?.tasks_kernel === true && moduleOn("task-workspace");
+  const hideDirections = info?.tasks_kernel === true && moduleOn("task-workspace", undefined, manager);
   const originalNotes = info?.notes ?? info?.notes_effective ?? "";
   const usingHubNotes = Boolean(info && info.notes === undefined && originalNotes);
 

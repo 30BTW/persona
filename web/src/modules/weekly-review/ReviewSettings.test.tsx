@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings › Weekly review (docs/assistant/weekly-review.md "Settings"): every change sends the whole settings object,
+// Settings › Integrations › Weekly review (docs/assistant/weekly-review.md "Settings"): every change sends the whole settings object,
 // a refused one is put back, and Review my week opens the review being prepared.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

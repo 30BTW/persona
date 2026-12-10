@@ -650,7 +650,7 @@ describe("Settings v2 AutomationPage", () => {
       assistant: { manager: "assistant", tasks_kernel: true },
     });
 
-    history.replaceState(null, "", "/settings?tab=task-workspace#workspace-naming");
+    history.replaceState(null, "", "/settings?tab=automation#workspace-naming");
     await act(async () => {
       root.render(
         <Suspense fallback={null}>
@@ -948,16 +948,15 @@ describe("Settings v2 AutomationPage", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Tasks Kernel OFF + module ON -> shows Modules enablement CTA, hides moved link
+    // Task Workspace setup opens its capability detail.
     expect(host.querySelector('[data-settings-row="task-workspace-moved"]')).toBeNull();
     const enableRow = host.querySelector<HTMLButtonElement>('[data-settings-row="task-workspace-enable"]');
     expect(enableRow).not.toBeNull();
     expect(enableRow?.textContent).toContain(t("settings-assistantsettings.task_workspace_enable_label"));
 
-    // Clicking navigates directly to Settings v2 › Modules (#manager-modules)
     await act(async () => enableRow!.click());
     await flush();
-    expect(location.search + location.hash).toBe("?tab=modules#manager-modules");
+    expect(location.search + location.hash).toBe("?tab=integrations&manager=assistant&integration=builtin_module%3Atask-workspace%40assistant");
 
     // Switching the task-workspace module off in this browser gracefully hides both entries
     setModuleSwitchedOff("task-workspace", true);

@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { api } from "../../lib/api";
+import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import type { WeeklyReview } from "../../lib/weekly-review-wire";
@@ -26,7 +27,7 @@ function clock(seconds: number): string {
   return s >= 3600 ? `${Math.floor(s / 3600)}:${rest}` : rest;
 }
 
-export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyReview; call: Call; onToggleSidebar?: () => void }) {
+export function ReviewCall({ review, call, manager, onToggleSidebar }: { review: WeeklyReview; call: Call; manager?: string; onToggleSidebar?: () => void }) {
   const muted = useRef(false);
   const [mutedShown, setMuted] = useState(false);
   const [session] = useState(() => {
@@ -41,6 +42,7 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
   const now = useNow(1000);
   const seconds = (now - call.answeredAt) / 1000;
   const over = useRef(false);
+  const backToReview = reviewPath(review.id, manager);
 
   // the call ends once: the hub hears its length and what was said, and the review shows as it is
   const endCall = useRef(() => {});
@@ -51,6 +53,7 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
     voice.close();
     const length = Math.round((Date.now() - call.answeredAt) / 1000);
     void api(`/assistant/calls/${encodeURIComponent(call.id)}/state`, {
+      headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
       method: "POST", json: { state: "ended", seconds: length, transcript: walk.transcript().slice(0, 20_000) },
     }).catch(() => {});
     forgetReviewCall(call.id);
@@ -65,7 +68,7 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
       void walk.run().then(() => {
         if (!mounted.current || over.current) return;
         endCall.current();
-        navigate(reviewPath(review.id));
+        navigate(backToReview);
       });
     }
     return () => {
@@ -75,7 +78,7 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
         if (!mounted.current) endCall.current();
       }, 0);
     };
-  }, [walk, review.id]);
+  }, [walk, backToReview]);
 
   // the owner's ten minutes: Persona says the time is up, then hangs up
   const timeUp = seconds >= call.maxSeconds;
@@ -84,9 +87,9 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
     walk.end();
     void voice.say(t("weekly-review.call_time_up")).then(() => {
       endCall.current();
-      navigate(reviewPath(review.id));
+      navigate(backToReview);
     });
-  }, [timeUp, walk, voice, review.id]);
+  }, [timeUp, walk, voice, backToReview]);
 
   // another of the owner's devices asked this call to end (the calls going on now, #21320): it hangs up at once
   useEffect(
@@ -95,14 +98,14 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
         if (!Array.isArray(m.end) || !m.end.includes(call.id) || over.current) return;
         endCall.current();
         toast(t("weekly-review.call_ended_elsewhere"));
-        navigate(reviewPath(review.id));
+        navigate(backToReview);
       }),
-    [call.id, review.id],
+    [call.id, backToReview],
   );
 
   const hangUp = () => {
     endCall.current();
-    navigate(reviewPath(review.id));
+    navigate(backToReview);
   };
   const said = [...walk.lines].reverse().find((l) => l.who === "persona")?.text ?? "";
   void snapshot;
@@ -137,5 +140,5 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
       </div>
     </section>
   );
-  return <Presenter review={review} onToggleSidebar={onToggleSidebar} page={walk.index} onTurn={(n) => walk.turn(n)} callBar={bar} />;
+  return <Presenter review={review} manager={manager} onToggleSidebar={onToggleSidebar} page={walk.index} onTurn={(n) => walk.turn(n)} callBar={bar} />;
 }

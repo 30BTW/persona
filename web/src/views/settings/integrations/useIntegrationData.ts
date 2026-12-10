@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
+import { t } from "../../../i18n";
 import type { IntegrationCategoryMeta } from "../../../lib/capabilities-catalog-wire";
 import { hubHasExt } from "../../../lib/extension-api";
 import { onAuthChange } from "../../../lib/extension-auth";
@@ -13,6 +14,7 @@ import { onHubEvent, useStore } from "../../../lib/store";
 import { useInboxSourcesShown, useSubscriptionsShown } from "../../../lib/subscriptions";
 import { isIntegrationRowSelected, resolveIntegrationTarget, resolveSourceItem, type IntegrationItem } from "./catalog";
 import { legacyDetailModel, legacyDetailModuleOff, legacyDetailTarget, readLegacySettingsAccess, useLegacyCatalogAdapter } from "./compat/legacy-catalog-adapter";
+import { legacyModuleItems, readLegacyModules } from "./compat/legacy-modules";
 import { capabilityDetailModel, projectedDetailModel, projectedIntegrationTarget } from "./projectedDetail";
 import { integrationResourceKey } from "./model";
 import {
@@ -22,7 +24,7 @@ import {
   useCapabilitiesCatalogProjection, useCapabilityDetailProjection, useIntegrationCatalogProjection,
   useIntegrationDetailProjection, useIntegrationProjectionMode, useIntegrationRead, useProjectedMarkets,
 } from "./useIntegrationProjection";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 const EMPTY: IntegrationItem[] = [];
 const EMPTY_CATEGORIES: readonly IntegrationCategoryMeta[] = [];
@@ -36,22 +38,28 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const legacy = mode.mode === "legacy";
   const capabilities = mode.mode === "capabilities";
   const projected = mode.mode === "projection";
-  const needsCatalog = view.kind === "list" || split || view.kind === "source" || view.kind === "builtin" || view.kind === "builtin_module";
-  const projectCapabilitiesCatalog = capabilities && needsCatalog;
+  const moduleId = view.kind === "builtin_module" ? view.id : undefined;
+  const needsCatalog = view.kind === "list" || split || view.kind === "source" || view.kind === "builtin";
+  const projectCapabilitiesCatalog = capabilities && (needsCatalog || !!moduleId);
   const projectV1Catalog = projected && needsCatalog;
   const projectCatalog = projectCapabilitiesCatalog || projectV1Catalog;
+  const needsLegacyModules = (legacy || projected) && (view.kind === "list" || split || !!moduleId);
   const hasExtensions = useStore((s) => hubHasExt(s.features, "manager"));
   const hasSubscriptions = useSubscriptionsShown();
   const hasInboxSources = useInboxSourcesShown();
 
   const { client } = useScopedAssistant(ownedAssistant(manager), "integrations", "catalog");
   const legacyCatalog = useLegacyCatalogAdapter(legacy, client);
-  const legacyAccess = useIntegrationRead(manager, "legacy-integration-access", "", legacy && showDetail ? readLegacySettingsAccess : undefined);
+  const checkLegacyAccess = legacy && showDetail && !moduleId;
+  const legacyAccess = useIntegrationRead(manager, "legacy-integration-access", "", checkLegacyAccess ? readLegacySettingsAccess : undefined);
+  const legacyModules = useIntegrationRead(manager, "legacy-module-switches", "", needsLegacyModules ? readLegacyModules : undefined);
   const capCatalog = useCapabilitiesCatalogProjection(manager, projectCapabilitiesCatalog);
   const v1Catalog = useIntegrationCatalogProjection(manager, projectV1Catalog);
   const markets = useProjectedMarkets(manager, projectCatalog && hasExtensions && !crossAssistant);
 
-  const capResource = capabilities ? capabilityResource(view, capCatalog.value?.items) : null;
+  // A failed list read still allows a direct detail request on this assistant.
+  const capItems = capCatalog.value?.items ?? (capCatalog.error ? [] : undefined);
+  const capResource = capabilities ? capabilityResource(view, capItems) : null;
   const v1Resource = projected ? projectedResource(view, v1Catalog.value?.items) : null;
   const useCapabilityDetail = capabilities && showDetail && Boolean(capResource);
   const useV1Detail = projected && showDetail && Boolean(v1Resource);
@@ -67,16 +75,18 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const refreshV1Detail = v1Detail.refresh;
   const refreshLegacy = legacyCatalog.refresh;
   const refreshAccess = legacyAccess.refresh;
+  const refreshLegacyModules = legacyModules.refresh;
   const refreshLegacySubscriptions = legacyCatalog.refreshSubscriptions;
   const reloadDetail = useCallback(() => {
     if (useCapabilityDetail) refreshCapDetail();
     if (useV1Detail) refreshV1Detail();
     if (projectCapabilitiesCatalog) refreshCapCatalog();
     if (projectV1Catalog) refreshV1Catalog();
-    if (legacy && showDetail) refreshAccess();
+    if (checkLegacyAccess) refreshAccess();
+    if (needsLegacyModules) refreshLegacyModules();
   }, [
-    legacy, showDetail, useCapabilityDetail, useV1Detail, projectCapabilitiesCatalog, projectV1Catalog,
-    refreshCapDetail, refreshV1Detail, refreshCapCatalog, refreshV1Catalog, refreshAccess,
+    checkLegacyAccess, useCapabilityDetail, useV1Detail, projectCapabilitiesCatalog, projectV1Catalog,
+    needsLegacyModules, refreshLegacyModules, refreshCapDetail, refreshV1Detail, refreshCapCatalog, refreshV1Catalog, refreshAccess,
   ]);
   const reloadCatalog = useCallback(() => {
     reloadDetail();
@@ -129,22 +139,26 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
     if ((projectCatalog || useCapabilityDetail || useV1Detail) && from === manager) reloadDetail();
   }), [projectCatalog, useCapabilityDetail, useV1Detail, manager, reloadDetail]);
   useEffect(() => {
-    if (!capabilities) return;
+    if (!(capabilities || needsLegacyModules)) return;
     return onHubEvent("assistant_settings", (event) => {
       if (event.manager === manager) reloadDetail();
     });
-  }, [capabilities, manager, reloadDetail]);
+  }, [capabilities, needsLegacyModules, manager, reloadDetail]);
   useEffect(() => onHubEvent("hello", (m) => !isResumed(m) && reloadCatalog()), [reloadCatalog]);
 
   // Pure capabilities catalog preserves switched-off built-in modules (`module_off`) so users can discover and open them.
   const capabilityRows = useMemo(() => capCatalog.value?.items.map(capabilityCatalogItem) ?? EMPTY, [capCatalog.value]);
   const v1Rows = useMemo(() => v1Catalog.value?.items.filter((item) => item.availability.state !== "module_off").map(projectedCatalogItem)
     ?? EMPTY, [v1Catalog.value]);
-  const items = legacy ? legacyCatalog.items : capabilities ? capabilityRows : v1Rows;
+  const moduleRows = useMemo(() => legacyModules.value ? legacyModuleItems(manager, legacyModules.value) : EMPTY,
+    [manager, legacyModules.value]);
+  const catalogItems = legacy ? legacyCatalog.items : capabilities ? capabilityRows : v1Rows;
+  const items = useMemo(() => moduleRows.length ? [...catalogItems, ...moduleRows] : catalogItems, [catalogItems, moduleRows]);
   const categories = capabilities ? (capCatalog.value?.categories ?? EMPTY_CATEGORIES) : EMPTY_CATEGORIES;
 
-  const legacyTarget = legacy && showDetail && resolveIntegrationTarget(route, items, manager);
+  const legacyTarget = legacy && showDetail && !moduleId && resolveIntegrationTarget(route, catalogItems, manager);
   const local = legacyTarget ? legacyDetailTarget(legacyTarget, manager) : undefined;
+  const legacyModule = moduleId ? moduleRows.find(({ id }) => id === moduleId) : undefined;
   const fullAccess = !legacyAccess.error && legacyAccess.value === true;
   const loadModel = useMemo(() => {
     if (useCapabilityDetail && capDetail.value) {
@@ -153,8 +167,17 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
     if (useV1Detail && v1Detail.value) {
       return projectedDetailModel(v1Detail.value, reloadDetail, v1Detail.loading);
     }
+    if (legacyModule?.ref) {
+      return {
+        ...legacyDetailModel(legacyModule.ref, false, reloadDetail, legacyModules.loading),
+        item: legacyModule,
+        moduleOff: !legacyModule.moduleLifecycle?.loaded,
+        moduleLifecycle: legacyModule.moduleLifecycle,
+      };
+    }
     return undefined;
-  }, [useCapabilityDetail, capDetail.value, capDetail.loading, useV1Detail, v1Detail.value, v1Detail.loading, reloadDetail]);
+  }, [useCapabilityDetail, capDetail.value, capDetail.loading, useV1Detail, v1Detail.value, v1Detail.loading,
+    legacyModule, legacyModules.loading, reloadDetail]);
   const model = loadModel ?? (local && {
     ...legacyDetailModel(local.ref, fullAccess, reloadDetail, legacyAccess.loading),
     moduleOff: legacyDetailModuleOff(local.target, legacyCatalog.hasMail, legacyCatalog.larkModule),
@@ -162,7 +185,7 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const target = loadModel ? projectedIntegrationTarget(loadModel, view.kind === "channel" ? view.id : undefined)
     : local?.target;
   const activeResource = useCapabilityDetail ? capResource : v1Resource;
-  const ready = legacy || (capabilities || projected) && (!activeResource || Boolean(loadModel));
+  const ready = moduleId ? Boolean(loadModel) : legacy || (capabilities || projected) && (!activeResource || Boolean(loadModel));
   const sourceItem = legacy ? resolveSourceItem(route, items, manager)
     : loadModel?.ref.kind === activeResource?.kind && loadModel?.ref.id === activeResource?.id ? loadModel?.item : undefined;
   const source = sourceState && ready ? {
@@ -190,23 +213,30 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const activeCatalogErrorRaw = capabilities ? capCatalog.errorRaw : v1Catalog.errorRaw;
   const activeCatalogLoading = capabilities ? capCatalog.loading : v1Catalog.loading;
   const activeDetailError = useCapabilityDetail ? capDetail.error : v1Detail.error;
+  const moduleDetailError = moduleId && !ready
+    ? capabilities ? capCatalog.error
+      : legacyModules.error ?? (needsLegacyModules && !legacyModules.loading
+        ? t(legacyModules.value === null ? "settings-features.manager_modules_unsupported" : "settings-extensions.unavailable")
+        : undefined)
+    : undefined;
   return {
-    items, selected, counts: projected ? v1Catalog.value?.counts : undefined,
+    items, selected, counts: projected && !moduleRows.length ? v1Catalog.value?.counts : undefined,
     categories, supportsCategories: capabilities, catalogMode: mode.mode, hasInboxSources,
     hasFeishuBot: loaded
       ? items.some((it) => it.kind === "builtin" && it.id === "feishu-bot" && it.availabilityState !== "module_off" && sameManager(it.manager, manager))
       : legacyCatalog.larkModule,
-    loaded, canShowEmpty: loaded && (legacy || capabilities || !errors.length),
-    loading: legacy ? legacyCatalog.loading : activeCatalogLoading || mode.mode === "pending",
+    loaded, canShowEmpty: loaded && !legacyModules.loading && (legacy || capabilities || !errors.length),
+    loading: legacyModules.loading || (legacy ? legacyCatalog.loading : activeCatalogLoading || mode.mode === "pending"),
     markets: legacy ? legacyCatalog.markets : markets.value,
-    errors,
+    errors: legacyModules.error ? [...errors, legacyModules.error] : errors,
     error: mode.mode === "error" ? mode.error : activeCatalogError,
     /** `error` is the hub's or the network's text, not the page's own sentence: a list folds it (#24539). */
     errorRaw: mode.mode === "error" ? mode.raw : activeCatalogErrorRaw,
     refresh: mode.mode === "error" ? mode.retry : reloadCatalog,
     detail: {
       ready, model, target: target && { ...target, manager }, source,
-      error: mode.mode === "error" ? mode.error : activeDetailError ?? (sourceState && !catalogReadyForSource ? activeCatalogError : undefined),
+      error: mode.mode === "error" ? mode.error : activeDetailError ?? moduleDetailError ??
+        (sourceState && !catalogReadyForSource ? activeCatalogError : undefined),
       refresh: mode.mode === "error" ? mode.retry : reloadDetail,
     },
   };

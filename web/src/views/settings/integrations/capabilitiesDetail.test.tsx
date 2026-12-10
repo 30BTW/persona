@@ -110,7 +110,7 @@ afterEach(() => {
 });
 
 describe("Unified capability detail lifecycle, migrated configs, contributions & browser display", () => {
-  it("re-enables a switched-off hot built-in module in place without restart prompt and renders declared contributions", async () => {
+  it.each([200, 503])("re-enables a hot built-in module and renders declared contributions when the catalog returns %s", async (catalogStatus) => {
     const roster = makeRoster([
       { id: "assistant", name: "Home", online: true, capabilities_catalog_v1: true, integrations_projection_v1: true, module_features: [MODULES_FEATURE] },
     ]);
@@ -126,7 +126,8 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
       const manager = new Headers(init?.headers).get(MANAGER_HEADER);
       if (url.pathname === "/api/v1/managers") return Response.json(roster);
       if (url.pathname === "/api/v1/assistant/capabilities") {
-        return Response.json({ categories: [], items: [], total: 0 });
+        return catalogStatus === 200 ? Response.json({ categories: [], items: [], total: 0 })
+          : Response.json({ error: "Unavailable", code: "unavailable" }, { status: catalogStatus });
       }
       if (url.pathname === "/api/v1/assistant/capabilities/builtin_module/second-opinion") {
         capDetailCalls.push(url.pathname + url.search);
@@ -367,19 +368,20 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, "http://hub.example.com");
       const manager = new Headers(init?.headers).get(MANAGER_HEADER) ?? "assistant";
+      const voice = {
+        ref: { manager, kind: "extension", id: "talk" },
+        name: "Custom Voice",
+        origin: "builtin_extension",
+        categories: ["voice_media"],
+        tier: "featured",
+        availability: { state: "available" },
+        module_lifecycle: { module_id: "voice", enabled: true, loaded: true, compiled: true, restart_required: false, hot_reload: false },
+      };
       if (url.pathname === "/api/v1/managers") return Response.json(roster);
-      if (url.pathname === "/api/v1/assistant/capabilities") return Response.json({ categories: [], items: [], total: 0 });
+      if (url.pathname === "/api/v1/assistant/capabilities") return Response.json({ categories: [], items: [voice], total: 1 });
       if (url.pathname === "/api/v1/assistant/capabilities/extension/talk") {
         return Response.json({
-          item: {
-            ref: { manager, kind: "extension", id: "talk" },
-            name: "Custom Voice",
-            origin: "builtin_extension",
-            categories: ["voice_media"],
-            tier: "featured",
-            availability: { state: "available" },
-            module_lifecycle: { module_id: "voice", enabled: true, loaded: true, compiled: true, restart_required: false, hot_reload: false },
-          },
+          item: voice,
           sections: [{ kind: "configuration", ref: { manager, kind: "extension", id: "talk" }, availability: { state: "available" }, edit: "settings" }],
         });
       }
@@ -418,14 +420,14 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     // 1. Custom-ID voice extension on non-default manager (`work`) shows ONLY dictation, does NOT apply to local browser dictation config.
     await act(async () => root.render(
       <Integrations
-        route={{ scope: { kind: "owned", manager: "work" }, view: { kind: "extension", id: "talk" }, filter: "all" }}
+        route={{ scope: { kind: "owned", manager: "work" }, view: { kind: "builtin_module", id: "voice" }, filter: "all" }}
         onOpen={() => {}}
         onBack={() => {}}
       />,
     ));
     await settle();
 
-    expect(host.querySelector('[data-settings-group="voice-dictation"]')).not.toBeNull();
+    expect(host.querySelector('[data-integration-detail="talk"] [data-settings-group="voice-dictation"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="meetings"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="recordings"]')).toBeNull();
 
@@ -494,6 +496,63 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     await settle();
     const legacyGroup = host.querySelector('[data-settings-group="recordings"]')!;
     expect(legacyGroup.textContent).toContain(t("settings-assistantsettings.recording_days"));
+  });
+
+  it.each([true, false])("opens and enables a missing built-in from the older catalog (projection = %s)", async (projection) => {
+    let roster = makeRoster([
+      { id: "assistant", name: "Home", online: true, capabilities_catalog_v1: true },
+      { id: "work", name: "Work", online: true, since: "2026-12-10T10:00:00Z", integrations_projection_v1: projection },
+    ]);
+    installRoster(roster);
+    let enabled = false;
+    let loaded = false;
+    const writes: unknown[] = [];
+    const calls: { path: string; owner: string | null }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, "http://hub.example.com").pathname;
+      const owner = new Headers(init?.headers).get(MANAGER_HEADER);
+      calls.push({ path, owner });
+      if (path === "/api/v1/managers") return Response.json(roster);
+      if (path === "/api/v1/assistant/integrations") return Response.json({ items: [], availability: [], counts: { all: 0, channels: 0, data: 0, tools: 0 } });
+      if (path === "/api/v1/managers/work/restart" && init?.method === "POST") {
+        loaded = true;
+        roster = makeRoster(roster.managers.map((m) => m.id === "work" ? { ...m, since: "2026-12-10T10:01:00Z" } : m));
+        installRoster(roster);
+        return Response.json({ ok: true, manager: "work" });
+      }
+      if (path === "/api/v1/assistant/modules") {
+        if (init?.method === "PUT") {
+          const body = JSON.parse(String(init.body));
+          writes.push(body);
+          enabled = body.state === "enabled";
+        }
+        return Response.json({
+          opt_in: ["engines-extra"], enabled: enabled ? ["engines-extra"] : [], disabled: [],
+          loaded: loaded ? ["engines-extra"] : [], restart_required: enabled !== loaded,
+        });
+      }
+      return Response.json({});
+    }));
+    const renderRoute = (route: IntegrationsRoute) => root.render(
+      <Integrations route={route} onOpen={renderRoute} onBack={() => {}} />,
+    );
+    await act(async () => renderRoute({ scope: { kind: "owned", manager: "work" }, view: { kind: "list" }, filter: "all" }));
+    await settle();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-id="engines-extra"]')!.click());
+    await settle();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-integration-hero-control] [role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle.click());
+    await settle();
+    expect(writes).toEqual([{ module: "engines-extra", state: "enabled" }]);
+    expect(host.querySelector("[data-module-restart-banner]")?.getAttribute("data-restart-required")).toBe("true");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="detail-module-restart-button"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="detail-module-restart-confirm"]')!.click());
+    await settle();
+    expect(host.querySelector("[data-module-restart-banner]")?.getAttribute("data-restart-phase")).toBe("restarted");
+    expect(calls.filter(({ path }) => path === "/api/v1/assistant/modules").every(({ owner }) => owner === "work")).toBe(true);
+    expect(calls.some(({ path }) => path.includes("/assistant/capabilities"))).toBe(false);
   });
 
   it("scopes ModuleSettingsPage to the explicit target manager for task-workspace & weekly-review, and routes execution-pools with target manager", async () => {

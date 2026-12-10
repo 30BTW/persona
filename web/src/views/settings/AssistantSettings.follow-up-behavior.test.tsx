@@ -80,7 +80,7 @@ afterEach(async () => {
 });
 
 async function render(v2 = false) {
-  await act(async () => root.render(v2 ? <AutomationPage onTriageModel={() => {}} onOpenTaskWorkspace={() => {}} /> : <AssistantSettings />));
+  await act(async () => root.render(v2 ? <AutomationPage onTriageModel={() => {}} /> : <AssistantSettings />));
   await flush();
 }
 

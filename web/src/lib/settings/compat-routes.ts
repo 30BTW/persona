@@ -7,21 +7,17 @@ export const SETTINGS_CATEGORY_GROUPS = {
   preferences: ["general", "appearance", "notifications", "shortcuts"],
   intelligence: ["assistant", "memory", "knowledge", "automation", "safety"],
   capabilities: ["models", "agents", "repositories", "skills", "integrations"],
-  system: ["modules", "devices", "hub", "labs"],
+  system: ["devices", "hub", "labs"],
 } as const;
 
 export type SettingsCategoryId = (typeof SETTINGS_CATEGORY_GROUPS)[keyof typeof SETTINGS_CATEGORY_GROUPS][number];
-export const SETTINGS_MODULE_SUBPAGES = ["voice-meetings", "weekly-review", "task-workspace"] as const;
-export type SettingsModuleSubpage = (typeof SETTINGS_MODULE_SUBPAGES)[number];
-
-export type SettingsV2Route = Readonly<{ anchor?: string } & (
-  | { category: Exclude<SettingsCategoryId, "modules"> }
-  | { category: "modules"; subpage?: SettingsModuleSubpage }
-)>;
+export type SettingsV2Route = Readonly<{ category: SettingsCategoryId; anchor?: string; integrationSub?: string }>;
 
 const CATEGORIES = Object.values(SETTINGS_CATEGORY_GROUPS).flat();
-const VOICE = { category: "modules", subpage: "voice-meetings" } as const;
-const TASK_WORKSPACE = { category: "modules", subpage: "task-workspace" } as const;
+const moduleRoute = (id: string): SettingsV2Route => ({ category: "integrations", integrationSub: `builtin_module:${id}` });
+const VOICE = moduleRoute("voice");
+const RECORDING = moduleRoute("recording");
+const TASK_WORKSPACE = moduleRoute("task-workspace");
 const RECOVERY = { category: "hub", anchor: "hub-recovery" } as const;
 const LEGACY_TABS = new Map<string, SettingsV2Route>(Object.entries({
   system: { category: "hub" },
@@ -46,8 +42,10 @@ const LEGACY_TABS = new Map<string, SettingsV2Route>(Object.entries({
   sources: { category: "integrations" },
   sent: { category: "integrations" },
   voice: VOICE,
-  meetings: VOICE,
-  recordings: VOICE,
+  meetings: RECORDING,
+  recordings: RECORDING,
+  "weekly-review": moduleRoute("weekly-review"),
+  "task-workspace": TASK_WORKSPACE,
 } satisfies Record<Exclude<CoreTab, SettingsCategoryId> | AgentTab, SettingsV2Route> & Record<string, SettingsV2Route>));
 
 // Fragments that identify a page on their own, including sections moved out of General, Advanced or Persona.
@@ -89,7 +87,6 @@ const ANCHORED_CATEGORIES = {
   repositories: ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"],
   skills: ["skills", "cli-skills", "saved-prompts", "context-budget", "tools-mcp"],
   integrations: ["integrations"],
-  modules: ["optional-features", "manager-modules"],
   devices: ["devices", "this-browser", "hub-address", "computers", "install-app", "disconnect"],
   hub: ["hub-recovery", "hub-version", "hub-update", "hubs"],
   labs: ["labs"],
@@ -99,10 +96,10 @@ const ANCHORS = new Map<string, SettingsV2Route>([
   ...CATEGORIES.flatMap((category) => ANCHORED_CATEGORIES[category].map(
     (anchor): [string, SettingsV2Route] => [anchor, { category }],
   )),
-  ["meetings", VOICE],
-  ["meeting-reminders", VOICE],
+  ["meetings", RECORDING],
+  ["meeting-reminders", RECORDING],
   ["voice-dictation", VOICE],
-  ["recordings", VOICE],
+  ["recordings", RECORDING],
   ["task-workspace-settings", TASK_WORKSPACE],
 ]);
 const LEGACY_SECTION_TABS = new Set(["general", "advanced", "persona", "assistant"]);
@@ -110,8 +107,6 @@ const LEGACY_SECTION_TABS = new Set(["general", "advanced", "persona", "assistan
 function tabRoute(tab: string | null): SettingsV2Route | undefined {
   const category = CATEGORIES.find((id) => id === tab);
   if (category) return { category };
-  const subpage = SETTINGS_MODULE_SUBPAGES.find((id) => id === tab);
-  if (subpage) return { category: "modules", subpage };
   return tab ? LEGACY_TABS.get(tab) : undefined;
 }
 
@@ -122,7 +117,7 @@ export function resolveSettingsV2Route(
 ): SettingsV2Route | null {
   if (pathname !== "/settings" && !pathname.startsWith("/settings/")) return null;
   const query = new URLSearchParams(search);
-  const [, , pathTab, pathSubpage] = pathname.split("/");
+  const [, , pathTab] = pathname.split("/");
   const tab = (parseSettingsPath(pathname)?.tab ?? decodeURIComponentSafe(pathTab ?? "")) || query.get("tab");
   const fragment = hash.startsWith("#") ? hash.slice(1) : "";
   const anchor = /^[A-Za-z0-9_-]+$/.test(fragment) ? fragment : undefined;
@@ -133,23 +128,16 @@ export function resolveSettingsV2Route(
   }
 
   const route = tabRoute(tab);
-  const child = tab === "modules" ? tabRoute(decodeURIComponentSafe(pathSubpage ?? "") || query.get("subpage")) : undefined;
-  const selected = child?.category === "modules" ? child : route ?? { category: "general" };
+  const selected = route ?? { category: "general" };
   if (!anchor) return selected;
-  if (selected.category === "modules" && selected.subpage === "task-workspace") {
+  if (tab === "task-workspace") {
     if (anchor === "repositories") return { category: "repositories", anchor };
     if (anchor === "workspace-naming" || anchor === "workspace-preference") return { category: "automation", anchor };
   }
-  if (selected.category === "modules" && selected.subpage) return { ...selected, anchor };
   if (selected.category === "integrations" && anchor === "lark") return { ...selected, anchor: "lark-display" };
   // An explicit detail page owns its fragments, including when it reuses a Settings section's name.
-  const anchored: SettingsV2Route | undefined = anchor === "direction-notes" && taskWorkspace
-    ? TASK_WORKSPACE
-    : anchor.startsWith("configuration-features-")
-      ? { category: "modules" }
-      : ANCHORS.get(anchor);
+  const anchored = anchor === "direction-notes" && taskWorkspace ? TASK_WORKSPACE : ANCHORS.get(anchor);
   const canMove = !route || LEGACY_SECTION_TABS.has(tab ?? "") ||
-    (selected.category === "hub" && anchor === "about-persona") ||
-    (tab === "modules" && anchored?.category === "modules");
+    (selected.category === "hub" && anchor === "about-persona");
   return { ...((canMove && anchored) || selected), anchor };
 }

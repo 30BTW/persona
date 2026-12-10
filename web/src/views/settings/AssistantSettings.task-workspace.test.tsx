@@ -180,10 +180,10 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
     expect(host.querySelector('[data-settings-group="repositories"] [data-repository="repo_1"]')).not.toBeNull();
     expect(host.querySelector('[data-task-workspace-enable-cta]')).toBeNull();
 
-    // Single lightweight link pointing to Settings › Task Workspace
+    // Single lightweight link pointing to Settings › Integrations › Task Workspace
     const movedLink = host.querySelector<HTMLAnchorElement>('[data-task-workspace-moved]');
     expect(movedLink).not.toBeNull();
-    expect(movedLink?.getAttribute("href")).toBe("/settings?tab=task-workspace");
+    expect(movedLink?.getAttribute("href")).toBe("/settings?tab=integrations&manager=assistant&integration=builtin_module%3Atask-workspace%40assistant");
 
     // All other Assistant settings stay intact
     expect(host.querySelector('[data-settings-group="dispatch-tasks"]')).not.toBeNull();
@@ -230,7 +230,7 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
 
     const enableCta = host.querySelector<HTMLAnchorElement>('[data-task-workspace-enable-cta]');
     expect(enableCta).not.toBeNull();
-    expect(enableCta?.getAttribute("href")).toBe("/settings?tab=persona#manager-modules");
+    expect(enableCta?.getAttribute("href")).toBe("/settings?tab=integrations&manager=assistant&integration=builtin_module%3Atask-workspace%40assistant");
   });
 
   it("keeps all 3 sections when tasks_kernel is ON but task-workspace is switched off in this browser", async () => {

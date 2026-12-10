@@ -49,7 +49,7 @@ import { Group, Row, SettingsHint, Switch } from "./SettingsParts";
 import { useExtensionBinding, useExtensionConfiguration, type ExtensionBinding } from "./integrations/extensionDrafts";
 import { useDetailConnectors } from "./integrations/useDetailConnectors";
 import { useIMessageSettings } from "./integrations/useIMessageSettings";
-import { useScopedAssistant } from "./integrations/useScopedAssistant";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
 import {
   BuiltinModuleDetail, GitHubBuiltinDetail, IMessageBuiltinDetail, IMessageDangerZone, IMessageSettingsRow,
   LarkCLIIntegratedBanner, LarkGatewayDetail, MailBuiltinDetail, PersonaAppDetail,

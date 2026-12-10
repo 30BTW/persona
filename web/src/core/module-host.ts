@@ -5,7 +5,7 @@
 // sidebar entries, its titles), never a module's code.
 //
 // A module is present only while it is enabled: the hub serves it (the hub flag rule below) and this browser has not
-// switched it off (Settings › General › Optional features, core/module-switch.ts). An off module has no sidebar
+// hidden it in its integration detail (core/module-switch.ts). A hidden module has no sidebar
 // entry and does not load its code or strings. Its page can show a Settings link when the current assistant has it off.
 // Its code and strings load on first use (loadModule), never at start.
 // General owns the permanent browser switches. Labs admits only reversible trials with a stable default and a tracked exit.
@@ -464,7 +464,7 @@ export interface ModuleDescriptor {
   needs?: readonly string[];
   /** Declared, not yet served: modules it uses when they are there (#13430 `wants`). */
   wants?: readonly string[];
-  /** Its name and one line on what it does, for the switch in Settings › General › Optional features (shell namespaces). */
+  /** Its name and one line on what it does, for Settings search and module navigation (shell namespaces). */
   title: () => string;
   description: () => string;
   routes?: readonly ModuleRoute[];

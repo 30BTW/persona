@@ -28,7 +28,7 @@ import { forgetModuleSwitches } from "../../core/module-switch";
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
-import { resetRoster, setRoster } from "../../lib/managers";
+import { currentRoster, resetRoster, setRoster } from "../../lib/managers";
 import { resetTodosV2StateForTest } from "../../lib/settings/task-attention";
 import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
@@ -243,7 +243,7 @@ describe("TaskAttentionSettingsCard and Settings integration", () => {
     expect(puts.at(-1)).toEqual({ manager: "work", body: { todos_v2_fold_children: false } });
   });
 
-  it("renders formal Modules and Task Attention panels in Settings while omitting graduated Labs cards", async () => {
+  it("renders module lifecycle and Task Attention settings in Settings while omitting graduated Labs cards", async () => {
     registerModule({
       id: "personal-todos",
       feature: "module.personal-todos",
@@ -256,6 +256,7 @@ describe("TaskAttentionSettingsCard and Settings integration", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith("/api/v1/managers")) return json(currentRoster());
         if (url.endsWith("/api/v1/assistant/modules")) {
           return json({
             enabled: ["personal-todos"],
@@ -286,8 +287,7 @@ describe("TaskAttentionSettingsCard and Settings integration", () => {
 
     act(() => patchAssistant({ manager: "assistant", settings_v2: true, todos_v2: true, tasks_kernel: true }));
 
-    // 1. Settings v2 › Modules renders real ManagerModulesPanel with pending restart alongside browser features.
-    history.replaceState(null, "", "/settings?tab=modules");
+    history.replaceState(null, "", "/settings?tab=integrations&integration=builtin_module%3Apersonal-todos");
     await act(async () => {
       root.render(
         <Suspense fallback={null}>
@@ -296,10 +296,14 @@ describe("TaskAttentionSettingsCard and Settings integration", () => {
       );
     });
     await flush(12);
-    expect(host.querySelector('[data-settings-group="manager-modules"]')).not.toBeNull();
-    expect(host.querySelector('[data-manager-module="personal-todos"]')?.getAttribute("data-module-pending-restart")).toBe("true");
-    expect(host.querySelector('[data-manager-module="task-workspace"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="optional-features"]')).not.toBeNull();
+    await act(async () => vi.dynamicImportSettled());
+    const detail = await vi.waitFor(() => {
+      const pane = host.querySelector('[data-integration-detail="personal-todos"]');
+      expect(pane).not.toBeNull();
+      return pane;
+    });
+    expect(detail?.querySelector("[data-module-restart-banner]")?.getAttribute("data-restart-required")).toBe("true");
+    expect(detail?.querySelector('[data-browser-display-preference="personal-todos"]')).not.toBeNull();
 
     // 2. Settings v2 › Automation renders formal TaskAttentionSettingsCard with all 6 controls.
     const automationNav = host.querySelector<HTMLButtonElement>('[data-settings-v2-tab="automation"]')!;

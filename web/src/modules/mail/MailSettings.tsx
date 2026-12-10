@@ -2,7 +2,7 @@ import type { ModuleMailboxInboxSwitchProps } from "../../core/module-host";
 import type { MailSettingsProps } from "../../lib/mail";
 import { useEffect, useId, useRef, useState } from "react";
 import { currentAssistant, ownedAssistant, type ScopedAssistantClient } from "../../lib/scoped-assistant-api";
-import { useScopedAssistant } from "../../views/settings/integrations/useScopedAssistant";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
 import { clientIDError, EMPTY_MAIL_FORM, MAIL_KINDS, mailAccountLine, mailCodeGuide, mailErrors, mailProviderBadge, mailRequest, signsInOnPhone, type MailForm, type MicrosoftConfig } from "./account-form";
 import { mailSummary, type MailAccount } from "../../lib/agent-settings";
 import { t } from "../../i18n";

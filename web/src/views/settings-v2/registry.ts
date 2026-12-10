@@ -1,15 +1,12 @@
 // Settings v2 information architecture registry (#23352, #24153):
-// - 4 balanced groups x 18 concise categories matching SETTINGS_CATEGORY_GROUPS
+// - 17 categories across 4 groups, matching SETTINGS_CATEGORY_GROUPS
 // - Zero compound "A & B" / "与" labels; zero group/item name collisions
-// - Enabled feature modules open in-place under `modules`
-import { enabledSettingsContributions, moduleOn, registeredModules } from "../../core/module-host";
-import { MODULE_SWITCH_KEY } from "../../core/module-switch";
+import { readModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
 import {
   resolveSettingsV2Route,
   SETTINGS_CATEGORY_GROUPS,
   type SettingsCategoryId,
-  type SettingsModuleSubpage,
 } from "../../lib/settings/compat-routes";
 import type { IconName } from "../../ui/icons";
 import { SURFACE_STYLE_KEY, TEXT_SIZE_KEY, UI_PRESET_KEY } from "../../ui/look";
@@ -33,19 +30,9 @@ export interface V2CategoryMeta {
   assistantScoped?: boolean;
 }
 
-export interface V2ModuleSubpageMeta {
-  id: string;
-  icon: IconName;
-  label: () => string;
-  hint: () => string;
-  assistantScoped?: boolean;
-  kind: "voice-meetings" | "module-tab";
-}
-
 export interface V2SearchResult {
   key: string;
   category: V2CategoryId;
-  subpage?: SettingsModuleSubpage | string;
   integrationSub?: string;
   anchor?: string;
   title: string;
@@ -58,7 +45,7 @@ export const V2_GROUPS: readonly V2GroupMeta[] = [
   { id: "system", labelKey: "settings-v2.group_system" },
 ];
 
-/** Strictly 18 concise categories: 4 + 5 + 5 + 4. */
+/** Strictly 17 concise categories: 4 + 5 + 5 + 3. */
 export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
   // Preferences (4)
   { id: "general", group: "preferences", icon: "gear", labelKey: "settings-v2.cat_general", hintKey: "settings-v2.hint_general" },
@@ -80,8 +67,7 @@ export const V2_CATEGORIES: readonly V2CategoryMeta[] = [
   { id: "skills", group: "capabilities", icon: "bolt", labelKey: "settings-v2.cat_skills", hintKey: "settings-v2.hint_skills", assistantScoped: true },
   { id: "integrations", group: "capabilities", icon: "plug", labelKey: "settings-v2.cat_integrations", hintKey: "settings-v2.hint_integrations", assistantScoped: true },
 
-  // System (4)
-  { id: "modules", group: "system", icon: "grid", labelKey: "settings-v2.cat_modules", hintKey: "settings-v2.hint_modules", assistantScoped: true },
+  // System (3)
   { id: "devices", group: "system", icon: "key", labelKey: "settings-v2.cat_devices", hintKey: "settings-v2.hint_devices" },
   { id: "hub", group: "system", icon: "hub", labelKey: "settings-v2.cat_hub", hintKey: "settings-v2.hint_hub" },
   { id: "labs", group: "system", icon: "sparkles", labelKey: "settings-v2.cat_labs", hintKey: "settings-v2.hint_labs" },
@@ -105,58 +91,6 @@ export function groupLabel(group: V2GroupMeta): string {
   return t(group.labelKey);
 }
 
-/** Enabled feature modules that expose in-place configuration subpages under Modules. */
-export function enabledModuleSubpages(): V2ModuleSubpageMeta[] {
-  const out: V2ModuleSubpageMeta[] = [];
-  if (moduleOn("voice") || moduleOn("recording")) {
-    out.push({
-      id: "voice-meetings",
-      icon: "voice",
-      label: () => t("settings-v2.module_voice_meetings"),
-      hint: () => t("settings-v2.module_voice_meetings_hint"),
-      assistantScoped: true,
-      kind: "voice-meetings",
-    });
-  }
-  for (const contribution of enabledSettingsContributions()) {
-    if (contribution.kind !== "tab") continue;
-    const { tab } = contribution;
-    out.push({
-      id: tab.key,
-      icon: tab.icon,
-      label: tab.label,
-      hint: tab.hint,
-      assistantScoped: tab.group === "assistant",
-      kind: "module-tab",
-    });
-  }
-  return out;
-}
-
-export function findModuleSubpage(id: string | null | undefined): V2ModuleSubpageMeta | null {
-  if (!id) return null;
-  if (id === "voice-meetings") {
-    return {
-      id: "voice-meetings",
-      icon: "voice",
-      label: () => t("settings-v2.module_voice_meetings"),
-      hint: () => t("settings-v2.module_voice_meetings_hint"),
-      assistantScoped: true,
-      kind: "voice-meetings",
-    };
-  }
-  const tab = registeredModules().flatMap((m) => m.settingsTabs ?? []).find((item) => item.key === id);
-  if (!tab) return null;
-  return {
-    id: tab.key,
-    icon: tab.icon,
-    label: tab.label,
-    hint: tab.hint,
-    assistantScoped: tab.group === "assistant",
-    kind: "module-tab",
-  };
-}
-
 /** Extra Settings v2-specific search entries beyond the shared Settings index. */
 export const V2_EXTRA_SEARCH: readonly {
   category: V2CategoryId;
@@ -178,7 +112,7 @@ export const V2_EXTRA_SEARCH: readonly {
 
 const norm = (s: string) => s.toLocaleLowerCase().replace(/\s+/g, "");
 
-/** Live cross-page search across all 18 categories, shared Settings rows, and v2 controls. */
+/** Live cross-page search across all 17 categories, shared Settings rows, and v2 controls. */
 export function searchV2Settings(
   rawQuery: string,
   hasInboxSources?: boolean,
@@ -220,13 +154,12 @@ export function searchV2Settings(
     const url = new URL(`/settings?tab=${encodeURIComponent(g.tab)}${g.anchor ? `#${encodeURIComponent(g.anchor)}` : ""}`, "https://example.invalid");
     const route = resolveSettingsV2Route(url, { taskWorkspace });
     const category: V2CategoryId = route?.category ?? "general";
-    const subpage = route && route.category === "modules" ? route.subpage : undefined;
+    const integrationSub = category === "integrations" ? g.sub ?? route?.integrationSub : undefined;
     const anchor = route?.anchor ?? g.anchor;
     push({
-      key: `${category}/${subpage ?? ""}/${g.sub ?? ""}/${anchor ?? ""}/${g.group}`,
+      key: `${category}/${integrationSub ?? ""}/${anchor ?? ""}/${g.group}`,
       category,
-      subpage,
-      integrationSub: category === "integrations" ? g.sub : undefined,
+      integrationSub,
       anchor,
       title: g.group,
     });
@@ -236,8 +169,12 @@ export function searchV2Settings(
 }
 
 /** Lazily computes which categories currently have user-modified (non-default) settings. */
-export function detectModifiedCategories(assistant?: Record<string, unknown> | null): Set<V2CategoryId> {
+export function detectModifiedCategories(
+  assistant?: Record<string, unknown> | null,
+  hasHiddenModules = readModuleSwitches().some(Boolean),
+): Set<V2CategoryId> {
   const modified = new Set<V2CategoryId>();
+  if (hasHiddenModules) modified.add("integrations");
   try {
     const read = (k: string) => localStorage.getItem(k);
     if (read("persona.theme") && read("persona.theme") !== "system") modified.add("appearance");
@@ -249,17 +186,6 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     if (read("persona.language") && read("persona.language") !== "system") modified.add("general");
     if (read("persona.startPage")) modified.add("general");
     if (read("persona.shortcuts")) modified.add("shortcuts");
-    const rawModulesOff = read(MODULE_SWITCH_KEY);
-    if (rawModulesOff) {
-      try {
-        const parsed = JSON.parse(rawModulesOff);
-        if (Array.isArray(parsed) && parsed.some((id) => typeof id === "string" && id.length > 0)) {
-          modified.add("modules");
-        }
-      } catch {
-        // ignore malformed JSON
-      }
-    }
   } catch {
     // ignore storage failures
   }
@@ -291,7 +217,7 @@ export function detectModifiedCategories(assistant?: Record<string, unknown> | n
     }
     if (assistant.default_permission_mode && assistant.default_permission_mode !== "default") modified.add("safety");
     if (assistant.owner_reply_approval === true) modified.add("safety");
-    if (assistant.meeting_attendance_default && assistant.meeting_attendance_default !== "off") modified.add("modules");
+    if (assistant.meeting_attendance_default && assistant.meeting_attendance_default !== "off") modified.add("integrations");
     if (typeof assistant.main_compact_window === "number" && assistant.main_compact_window !== 400_000) modified.add("models");
   }
   return modified;

@@ -126,6 +126,18 @@ def build_capability_items():
         },
         # Featured built-in apps & voice
         {
+            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "health"},
+            "name": "Health",
+            "origin": "builtin_module",
+            "categories": ["apps"],
+            "tier": "featured",
+            "availability": {"state": "available"},
+            "module_lifecycle": {
+                "module_id": "health", "enabled": True, "loaded": True, "compiled": True,
+                "restart_required": False, "hot_reload": False,
+            },
+        },
+        {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "briefing"},
             "name": "Daily briefing",
             "origin": "builtin_module",
@@ -430,6 +442,14 @@ def register(d):
     aliases = {("connector", id): (kind, id) for kind, id in (("extension", "imessage"), ("service", "lark"), ("service", "mail"))}
 
     capability_items = build_capability_items()
+    for key, category in ((('channel', 'wechat'), 'channels'), (('service', 'lark'), 'data')):
+        if key in details:
+            item = details[key]["item"]
+            capability_items.append({
+                "ref": dict(item["ref"], manager="assistant"), "name": item["name"],
+                "origin": item["origin"], "availability": item["availability"],
+                "categories": [category], "tier": "featured",
+            })
     capability_by_key = {(item["ref"]["kind"], item["ref"]["id"]): item for item in capability_items}
     module_state_by_manager = {}
 
@@ -494,11 +514,13 @@ def register(d):
                 {"kind": "connection", "ref": {"manager": manager, "kind": "connector", "id": "larkcli"}, "availability": {"state": "available"}, "edit": "settings"},
                 {"kind": "routing", "ref": {"manager": manager, "kind": "connector", "id": "larkcli"}, "availability": {"state": "available"}, "edit": "settings"},
             ]
-        if kind == "service" and res_id == "mail":
+        if kind == "service" and res_id in ("lark", "mail"):
             return [
                 {"kind": "connection", "ref": ref, "availability": {"state": "available"}, "edit": "settings"},
                 {"kind": "routing", "ref": ref, "availability": {"state": "available"}, "edit": "settings"},
             ]
+        if kind == "channel" and res_id == "wechat":
+            return [{"kind": "routing", "ref": ref, "availability": item["availability"], "edit": "settings"}]
         if kind == "connector":
             return [
                 {"kind": "connection", "ref": ref, "availability": item["availability"], "edit": "settings"},

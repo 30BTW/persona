@@ -3,8 +3,7 @@
 // the `kb.detail` slot. Its code and its strings (recording.json, recording-*.json) load when a recording opens.
 //
 // Its hub flag is `module.recording` (the rule on #13844, core/module-host.ts): off only on a hub that publishes module
-// flags without it, so an older hub keeps it on as before. Settings › General › Optional features can turn it off
-// per browser. While off, existing recordings stay listed, searchable and readable through the default Knowledge
+// flags without it, so an older hub keeps it on as before. Its integration detail can hide it in this browser. While off, existing recordings stay listed, searchable and readable through the default Knowledge
 // panel's Core read-only detail; this module's code, strings, write controls and live views stay absent.
 //
 // Meetings (docs/web/web.md "Meetings"): the sidebar's Meetings entry (under More until the user moves it, as every

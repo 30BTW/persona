@@ -583,6 +583,7 @@ describe("Integrations server catalog", () => {
       }
       if (path === "/api/v1/assistant/integrations") return catalog();
       if (path.startsWith("/api/v1/assistant/integrations/") && detail) return detail(path);
+      if (path === "/api/v1/assistant/modules") return json({}, 404);
       if (path.endsWith("/-/markets")) return json({ markets: [{ id: "official" }] });
       return json({});
     });
@@ -610,7 +611,7 @@ describe("Integrations server catalog", () => {
     expect(host.querySelector('[data-integration-filter="all"]')?.textContent).toContain("2");
     expect(host.querySelector('[data-integration-filter="channels"]')?.textContent).toContain("1");
     expect(host.querySelector('[data-testid="integrations-market-entry"]')).not.toBeNull();
-    expect(fetcher.mock.calls.map(([url]) => url).filter((url) => !/\/managers$|\/integrations$|\/-\/markets$|\/workspace-board\/settings$/.test(url))).toEqual([]);
+    expect(fetcher.mock.calls.map(([url]) => url).filter((url) => !/\/managers$|\/integrations$|\/assistant\/modules$|\/-\/markets$|\/workspace-board\/settings$/.test(url))).toEqual([]);
     await act(async () => row.click());
     expect(onOpen).toHaveBeenCalledWith({ scope: { kind: "current" }, view: { kind: "extension", id: "gateway" }, filter: "all" }, "push");
   });
@@ -654,7 +655,7 @@ describe("Integrations server catalog", () => {
     await flush();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="integrations"] [data-integrations-empty]')).not.toBeNull();
-    expect(fetcher.mock.calls.map(([url]) => url).filter((url) => !/\/managers$|\/integrations$|\/-\/markets$|\/workspace-board\/settings$/.test(url))).toEqual([]);
+    expect(fetcher.mock.calls.map(([url]) => url).filter((url) => !/\/managers$|\/integrations$|\/assistant\/modules$|\/-\/markets$|\/workspace-board\/settings$/.test(url))).toEqual([]);
   });
 
   it("keeps cached catalog rows and shows read problem banner instead of replacing the list on transient refresh failure", async () => {

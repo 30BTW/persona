@@ -3,8 +3,7 @@
 // strings (voice.json) load when a chat page first reaches its slots; none of it is on the first screen.
 //
 // Its hub flag is module.voice (core/module-host.ts, the hub flag rule): a hub that publishes module flags turns it off
-// by leaving the flag out, every older hub keeps it on, and Settings › General › Optional features can turn it off
-// in a browser. Off, the composer has no voice button and no call can start; typing and sending are unchanged.
+// by leaving the flag out, every older hub keeps it on, and its integration detail can hide it in this browser. Off, the composer has no voice button and no call can start; typing and sending are unchanged.
 import { t, byLanguage, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
 import type { ModuleDescriptor } from "../../core/module-host";

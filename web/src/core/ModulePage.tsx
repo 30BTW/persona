@@ -52,7 +52,8 @@ export function ModulePage({ route, onToggleSidebar }: { route: Extract<Route, {
   if (modulePagesVisible(d, undefined, route.manager)) {
     return createElement(pageOf(d, route.manager), { path: route.path, manager: route.manager, onToggleSidebar });
   }
-  return route.manager || moduleDisabledForManager(d) ? <ModuleUnavailable title={d.title()} onToggleSidebar={onToggleSidebar} /> : null;
+  return route.manager || moduleDisabledForManager(d)
+    ? <ModuleUnavailable id={d.id} title={d.title()} manager={route.manager} onToggleSidebar={onToggleSidebar} /> : null;
 }
 
 const extensionPages = new WeakMap<ModuleDescriptor, LazyPageComponent<ModuleExtensionPageProps>>();

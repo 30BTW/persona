@@ -1,5 +1,5 @@
 // The presenter's address, /reviews/<id> (docs/assistant/weekly-review.md): the review while the hub prepares it, why it
-// failed with Try again, or its pages. /reviews alone opens the review's Settings category, where the past ones are.
+// failed with Try again, or its pages. Back opens the integration detail with past reviews.
 // /reviews/<id>/call/<call id> is the review meeting's call answered here (call.ts): Persona walks the review there; a
 // call this page does not hold (a reload) shows the review as it is.
 import { useEffect, useRef, useState } from "react";
@@ -7,29 +7,25 @@ import { hubServes, useModuleStates, type ModulePageProps } from "../../core/mod
 import { t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
-import { settingsHref } from "../../lib/settings-href";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
-import { reviewPath, startReview, useReview } from "./api";
+import { reviewPath, reviewSettingsHref, startReview, useReview } from "./api";
 import { reviewCall } from "./call";
 import { weeklyReviewFeature } from "./module";
 import { Presenter } from "./Presenter";
 import { ReviewCall } from "./ReviewCall";
 
-export function ReviewPage({ path, onToggleSidebar }: ModulePageProps) {
+export function ReviewPage({ path, manager, onToggleSidebar }: ModulePageProps) {
   const id = path[0];
-  useEffect(() => {
-    if (!id) navigate(settingsHref("weekly-review", null, false), true);
-  }, [id]);
   if (!id) return null;
   const callId = path[1] === "call" ? path[2] : undefined;
-  return <ReviewView key={`${id}/${callId ?? ""}`} id={id} callId={callId} onToggleSidebar={onToggleSidebar} />;
+  return <ReviewView key={JSON.stringify([manager, id, callId])} id={id} callId={callId} manager={manager} onToggleSidebar={onToggleSidebar} />;
 }
 
-function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: string; onToggleSidebar?: () => void }) {
+function ReviewView({ id, callId, manager, onToggleSidebar }: { id: string; callId?: string; manager?: string; onToggleSidebar?: () => void }) {
   useModuleStates();
-  const active = hubServes(weeklyReviewFeature);
+  const active = hubServes(weeklyReviewFeature, undefined, manager);
   const call = callId ? reviewCall(callId) : undefined;
-  const { review, error, reload, replace } = useReview(id, active);
+  const { review, error, reload, replace } = useReview(id, active, manager);
   const [starting, setStarting] = useState(false);
   const alive = useRef(true);
   const startingRef = useRef(false);
@@ -44,10 +40,10 @@ function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: stri
     startingRef.current = true;
     setStarting(true);
     try {
-      const r = await startReview();
+      const r = await startReview(manager);
       if (!current()) return;
       if (r.id === id) reload();
-      else navigate(reviewPath(r.id));
+      else navigate(reviewPath(r.id, manager));
     } catch (e) {
       if (current()) toast(t("weekly-review.start_failed", { error: errorText(e) }), "error");
     } finally {
@@ -55,13 +51,13 @@ function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: stri
       if (alive.current) setStarting(false);
     }
   };
-  if (review?.state === "ready" && call && review.pages?.length) return <ReviewCall review={review} call={call} onToggleSidebar={onToggleSidebar} />;
-  if (review?.state === "ready") return <Presenter review={review} onToggleSidebar={onToggleSidebar} onReview={active ? replace : undefined} onStale={active ? reload : undefined} />;
+  if (review?.state === "ready" && call && review.pages?.length) return <ReviewCall review={review} call={call} manager={manager} onToggleSidebar={onToggleSidebar} />;
+  if (review?.state === "ready") return <Presenter review={review} manager={manager} onToggleSidebar={onToggleSidebar} onReview={active ? replace : undefined} onStale={active ? reload : undefined} />;
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
         {onToggleSidebar && <IconButton icon="sidebar" label={t("weekly-review.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />}
-        <IconButton icon="arrowLeft" label={t("weekly-review.back")} onClick={() => navigate(settingsHref("weekly-review", null, false))} />
+        <IconButton icon="arrowLeft" label={t("weekly-review.back")} onClick={() => navigate(reviewSettingsHref(manager))} />
         {review && <h1 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">{review.title}</h1>}
       </header>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 text-center" role={error || review?.state === "failed" ? "alert" : "status"}>

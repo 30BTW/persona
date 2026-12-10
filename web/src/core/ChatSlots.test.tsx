@@ -168,7 +168,7 @@ describe("Settings categories", () => {
     expect(settingsAt("?tab=garden")).toEqual({ tab: "garden", sub: null, section: null });
     expect(navGroups().find((g) => g.key === "device")!.tabs.at(-1)).toBe("garden");
     expect(tabInfo("garden")).toEqual({ label: "Garden", icon: "heart", hint: "Plots and watering" });
-    expect(searchSettings("plots").tabs).toEqual(["garden"]);
+    expect(searchSettings("plots").groups).toContainEqual(expect.objectContaining({ tab: "integrations", sub: "builtin_module:garden" }));
     act(() => root.render(<ModuleSettingsPage tab="garden" />));
     await flush();
     expect(host.querySelector("[data-garden-settings]")?.textContent).toBe("garden");
@@ -177,8 +177,8 @@ describe("Settings categories", () => {
     expect(settingsAt("?tab=garden").tab).toBeNull();
   });
 
-  it("find each module's switch in General › Optional features", () => {
+  it("finds each module's detail in Integrations", () => {
     registerModule(garden);
-    expect(searchSettings("watering").groups).toEqual([expect.objectContaining({ tab: "general", anchor: "configuration-features-garden" })]);
+    expect(searchSettings("watering").groups).toEqual([expect.objectContaining({ tab: "integrations", sub: "builtin_module:garden" })]);
   });
 });

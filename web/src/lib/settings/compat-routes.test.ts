@@ -5,12 +5,12 @@ import { resolveSettingsV2Route, SETTINGS_CATEGORY_GROUPS } from "./compat-route
 const resolve = (path: string) => resolveSettingsV2Route(new URL(path, "https://example.invalid"));
 
 describe("Settings v2 destinations", () => {
-  it("keeps the eighteen canonical categories in sidebar order", () => {
+  it("keeps the seventeen canonical categories in sidebar order", () => {
     expect(SETTINGS_CATEGORY_GROUPS).toEqual({
       preferences: ["general", "appearance", "notifications", "shortcuts"],
       intelligence: ["assistant", "memory", "knowledge", "automation", "safety"],
       capabilities: ["models", "agents", "repositories", "skills", "integrations"],
-      system: ["modules", "devices", "hub", "labs"],
+      system: ["devices", "hub", "labs"],
     });
     for (const category of Object.values(SETTINGS_CATEGORY_GROUPS).flat()) {
       expect(resolve(`/settings?tab=${category}`)).toEqual({ category });
@@ -53,15 +53,15 @@ describe("Settings v2 destinations", () => {
   });
 
   it.each([
-    ["voice", "voice-meetings"],
-    ["meetings", "voice-meetings"],
-    ["recordings", "voice-meetings"],
-    ["voice-meetings", "voice-meetings"],
+    ["voice", "voice"],
+    ["meetings", "recording"],
+    ["recordings", "recording"],
     ["weekly-review", "weekly-review"],
     ["task-workspace", "task-workspace"],
-  ])("opens %s as a Modules subpage", (tab, subpage) => {
-    expect(resolve(`/settings?tab=${tab}`)).toEqual({ category: "modules", subpage });
-    expect(resolve(`/settings/modules/${tab}`)).toEqual({ category: "modules", subpage });
+  ])("resolves the existing %s client action to its integration detail", (tab, id) => {
+    expect(resolve(`/settings?tab=${tab}&manager=work`)).toEqual({
+      category: "integrations", integrationSub: `builtin_module:${id}`,
+    });
   });
 
   it.each([
@@ -83,24 +83,16 @@ describe("Settings v2 destinations", () => {
     ["/settings?tab=persona#watches", { category: "automation", anchor: "watches" }],
     ["/settings?tab=persona#inbox-todo-forward", { category: "automation", anchor: "inbox-todo-forward" }],
     ["/settings?tab=integrations&integration=-sources%3Arules#inbox-todo-forward", { category: "integrations", anchor: "inbox-todo-forward" }],
-    ["/settings?tab=general#configuration-features-example", { category: "modules", anchor: "configuration-features-example" }],
-    ["/settings?tab=persona#recordings", { category: "modules", subpage: "voice-meetings", anchor: "recordings" }],
-    ["/settings?tab=general#optional-features", { category: "modules", anchor: "optional-features" }],
-    ["/settings?tab=persona#manager-modules", { category: "modules", anchor: "manager-modules" }],
-    ["/settings?tab=general#manager-modules", { category: "modules", anchor: "manager-modules" }],
+    ["/settings?tab=persona#recordings", { category: "integrations", integrationSub: "builtin_module:recording", anchor: "recordings" }],
     ["/settings?tab=persona#task-attention", { category: "automation", anchor: "task-attention" }],
-    ["/settings?tab=task-workspace#attention-prefs", { category: "modules", subpage: "task-workspace", anchor: "attention-prefs" }],
+    ["/settings?tab=task-workspace#attention-prefs", { category: "integrations", integrationSub: "builtin_module:task-workspace", anchor: "attention-prefs" }],
     ["/settings?tab=task-workspace&manager=work#repositories", { category: "repositories", anchor: "repositories" }],
-    ["/settings/modules/task-workspace#repositories", { category: "repositories", anchor: "repositories" }],
     ["/settings?tab=task-workspace#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
     ["/settings?tab=task-workspace#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
-    ["/settings/modules/task-workspace#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
-    ["/settings/modules/task-workspace#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
     ["/settings?tab=persona#workspace-naming", { category: "automation", anchor: "workspace-naming" }],
     ["/settings?tab=persona#workspace-preference", { category: "automation", anchor: "workspace-preference" }],
     ["/settings?tab=persona#workspace-cleanup-retention", { category: "automation", anchor: "workspace-cleanup-retention" }],
     ["/settings?tab=persona#supervision-digest", { category: "automation", anchor: "supervision-digest" }],
-    ["/settings?tab=modules&subpage=weekly-review#schedule", { category: "modules", subpage: "weekly-review", anchor: "schedule" }],
     ["/settings?tab=notifications#system", { category: "notifications", anchor: "system" }],
     ["/settings?tab=notifications#extension-alerts", { category: "notifications", anchor: "extension-alerts" }],
     ["/settings?tab=system#system", { category: "hub", anchor: "system" }],
@@ -133,7 +125,7 @@ describe("Settings v2 destinations", () => {
     const url = new URL("https://example.invalid/settings?tab=persona#direction-notes");
     expect(resolveSettingsV2Route(url)).toEqual({ category: "memory", anchor: "direction-notes" });
     expect(resolveSettingsV2Route(url, { taskWorkspace: true })).toEqual({
-      category: "modules", subpage: "task-workspace", anchor: "direction-notes",
+      category: "integrations", integrationSub: "builtin_module:task-workspace", anchor: "direction-notes",
     });
   });
 
@@ -145,10 +137,15 @@ describe("Settings v2 destinations", () => {
     expect(url.hash).toBe("#import=payload");
   });
 
+  it("leaves the retired Modules tab and bookmarks without a redirect", () => {
+    expect(resolve("/settings?tab=modules")).toEqual({ category: "general" });
+    expect(resolve("/settings/modules")).toEqual({ category: "general" });
+    expect(resolve("/settings/modules/weekly-review")).toEqual({ category: "general" });
+  });
+
   it("uses General for a bare or unknown Settings tab and leaves other routes alone", () => {
     expect(resolve("/settings/")).toEqual({ category: "general" });
     expect(resolve("/settings?tab=constructor")).toEqual({ category: "general" });
-    expect(resolve("/settings?tab=modules&subpage=general")).toEqual({ category: "modules" });
     expect(resolve("/machines#settings-providers")).toBeNull();
   });
 });

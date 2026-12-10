@@ -15,7 +15,7 @@ import {
 } from "./ConnectorControls";
 import { SignInSteps } from "./ConnectorSignIn";
 import { Group, Row, SettingsHint } from "../SettingsParts";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 const DOT: Record<ConnectorTone, string> = {
   green: "bg-green",

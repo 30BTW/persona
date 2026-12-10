@@ -235,7 +235,7 @@ and searchable without you.
 
 | | Extension | In-tree module |
 | --- | --- | --- |
-| Switch | `personad extension enable \| disable`, **Settings › Extensions**; immediate | The `modules` settings row or a build tag; at the next manager start |
+| Switch | `personad extension enable \| disable`, **Settings › Integrations** on the web, immediate | The `modules` settings row or **Settings › Integrations** on the web. Hot switches apply live and other switches take effect after restarting the Manager. A build tag controls which modules are included. |
 | Flag | Its own name from `api.features` (never `module.…`) | `module.<id>`, with the `modules` marker |
 | Client entry | The apps list extension pages from the hub; nothing to register in a client | A registration in each client's module list |
 | Client code | None: a declarative View every client draws | Native code per client |

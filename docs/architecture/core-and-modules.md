@@ -225,6 +225,10 @@ Because a missing flag means off, every flag a client gates on has to be announc
   same view. `state` accepts `enabled` or `disabled`. The request sets one override atomically and preserves the other
   switches.
   Name the target explicitly with `X-Persona-Manager` for a write. Reads can also use the roster default.
+- On the web, **Settings › Integrations** shows each assistant's built-in capabilities and their settings. The catalog
+  chooses the real resource for a built-in module that shares its address with a service, extension or connector.
+  Its detail shows whether a saved change applies live or needs an assistant restart. Older Managers with the switch
+  endpoint provide their module list there through `GET /api/v1/assistant/modules`.
 - **One predicate for the seams** (#14405): `server/internal/moduleswitch`. A module that reaches the core through a
   provider seam (a port its file in a composition root fills in `init`, "Provider seams" below) is switched off by that
   port: the port is a `moduleswitch.Port`, which keeps the provider under the module's id and hands it out (`Get`)
@@ -247,7 +251,7 @@ Because a missing flag means off, every flag a client gates on has to be announc
 
 What switched off means, by seam (each port follows `Set.On`; a build without the module provides nothing at all):
 
-| Seam | Module | Switched off at the next manager start |
+| Seam | Module | While switched off |
 | --- | --- | --- |
 | Kernel slots (`settings`, `feature`, `hub_routes`, `mcp_tools`, `background_jobs`, schedule facts) | every module | Not loaded: no setting, route, tool or job, and its `module.<id>` flag is gone from the hello |
 | `server/internal/extmgr/githubport` | `github` | No built-in GitHub connector: not registered, listed or polled; `/api/v1/connectors/github/auth` answers 404 |
@@ -1072,10 +1076,10 @@ modules, shared domain logic lives in the Go server while clients stay thin (`do
   when the hello has the marker `modules` and lacks the flag; remembered per hub before the hello). See
   `docs/apple/ios.md`, "Modules" (#13849).
 - **Android** (#13433): `:core:moduleapi` and `:module:<id>`. See `docs/android/` (written with #13433).
-- **Web** (#13434, #13846): the module host `web/src/core/module-host.ts` and `web/src/modules/<id>/`, serving routes,
-  sidebar entries, chat slots, Settings categories and card renderers. Shipped module switches are lasting browser
-  preferences in Settings › General › Optional features. The form reads the registry and the browser stores disabled
-  module ids in `persona.modules.off`. A core-only build has no module switches. See `docs/web/web.md` ("Modules").
+- **Web** (#13434, #13846): the module host `web/src/core/module-host.ts` and `web/src/modules/<id>/` serve routes,
+  sidebar entries, chat slots, integration settings and card renderers. **Hide interface in this browser** lives in the
+  detail for each registered Web module. The browser stores hidden module IDs in `persona.modules.off`. A core-only Web
+  build can manage the server's built-ins and has no module display preferences. See `docs/web/web.md` ("Modules").
 
 Web Labs admits temporary trials or a choice between stable and new implementations of one capability. A trial keeps
 the stable default and a lossless rollback, and links a tracking issue with a plan to graduate or remove it. Put

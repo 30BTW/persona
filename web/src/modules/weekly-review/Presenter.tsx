@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { formatLocale, t } from "../../i18n";
 import { navigate } from "../../lib/router";
-import { settingsHref } from "../../lib/settings-href";
 import { IconButton } from "../../ui/atoms";
+import { reviewSettingsHref } from "./api";
 import { MeetingBar } from "./Meeting";
 import {
   parseWeeklyReviewPageKind, parseWeeklyReviewUnit,
@@ -15,8 +15,8 @@ import {
 /** How far a swipe must travel, in CSS pixels, to turn the page. */
 const SWIPE = 48;
 
-export function Presenter({ review, onToggleSidebar, onReview, onStale, page: shownPage, onTurn, callBar }: {
-  review: WeeklyReview; onToggleSidebar?: () => void;
+export function Presenter({ review, manager, onToggleSidebar, onReview, onStale, page: shownPage, onTurn, callBar }: {
+  review: WeeklyReview; manager?: string; onToggleSidebar?: () => void;
   /** The review as the hub answered a meeting pick, and a read of it again (a time taken meanwhile); without them no meeting is shown. */
   onReview?: (r: WeeklyReview) => void; onStale?: () => void;
   /** On a review meeting's call (#19127): the page Persona is on, a turn the owner asks for, and the call's bar, drawn
@@ -72,7 +72,7 @@ export function Presenter({ review, onToggleSidebar, onReview, onStale, page: sh
     <div ref={stage} className="flex h-full flex-col bg-page" data-testid="weekly-review-presenter">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
         {!full && onToggleSidebar && <IconButton icon="sidebar" label={t("weekly-review.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />}
-        {!full && <IconButton icon="arrowLeft" label={t("weekly-review.back")} onClick={() => navigate(settingsHref("weekly-review", null, false))} />}
+        {!full && <IconButton icon="arrowLeft" label={t("weekly-review.back")} onClick={() => navigate(reviewSettingsHref(manager))} />}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-card-title font-semibold text-ink">{review.title}</h1>
           <p className="truncate text-label text-ink-3">{windowText(review.from, review.to)}</p>
@@ -92,7 +92,7 @@ export function Presenter({ review, onToggleSidebar, onReview, onStale, page: sh
       >
         {page ? <Slide page={page} /> : <p className="m-auto text-meta text-ink-2">{t("weekly-review.no_pages")}</p>}
       </main>
-      {callBar ?? (!full && onReview && onStale && <MeetingBar review={review} onReview={onReview} onStale={onStale} />)}
+      {callBar ?? (!full && onReview && onStale && <MeetingBar review={review} manager={manager} onReview={onReview} onStale={onStale} />)}
       {pages.length > 1 && (
         <footer className="flex shrink-0 items-center justify-center gap-3 px-4 pb-4">
           <IconButton icon="chevronLeft" label={t("weekly-review.previous")} onClick={() => go(index - 1)} disabled={index === 0} />

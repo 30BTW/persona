@@ -15,7 +15,7 @@ import { documentPage, latestRequest, visiblePoll } from "../../lib/visible-poll
 import { integrationHref, type IntegrationView } from "../../lib/settings-href";
 import type { LarkGatewaySummary } from "../settings/integrations/catalog";
 import { projectedIntegrationView } from "../settings/integrations/projectedCatalog";
-import { useScopedAssistant } from "../settings/integrations/useScopedAssistant";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
 
 interface SourceProblem {
   name: string;

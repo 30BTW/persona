@@ -3,14 +3,14 @@
 // task dispatch & trust rules, agent follow-up, flat supervision & orchestration, session triage,
 // and consolidated session compaction & idle release.
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { moduleOn, useModuleStates } from "../../core/module-host";
+import { moduleById, moduleOn, useModuleStates } from "../../core/module-host";
+import { moduleSwitchedOff } from "../../core/module-switch";
 import { currentLanguage, t } from "../../i18n";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { ASSISTANT_PAGES_FEATURE } from "../../lib/extension-ui";
 import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
-import { preserveSafeUi } from "../../lib/settings/safe-ui";
 import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { integrationHref } from "../../lib/settings-href";
 import { refreshAssistant, useStore } from "../../lib/store";
@@ -149,12 +149,10 @@ function agentCardSupervisionOf(info: Pick<AutomationProfile, "agent_card_superv
 export interface AutomationPageProps {
   manager?: string;
   onTriageModel: () => void;
-  onOpenTaskWorkspace: () => void;
-  onOpenModules?: () => void;
   onOpenAdmission?: () => void;
 }
 
-export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, onOpenModules, onOpenAdmission }: AutomationPageProps) {
+export function AutomationPage({ manager, onTriageModel, onOpenAdmission }: AutomationPageProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
   return (
     <ConfigurationManager manager={manager}>
@@ -164,8 +162,6 @@ export function AutomationPage({ manager, onTriageModel, onOpenTaskWorkspace, on
           manager={target}
           owner={owner}
           onTriageModel={onTriageModel}
-          onOpenTaskWorkspace={onOpenTaskWorkspace}
-          onOpenModules={onOpenModules}
           onOpenAdmission={onOpenAdmission}
         />
       )}
@@ -177,15 +173,11 @@ function AutomationPageInner({
   manager,
   owner,
   onTriageModel,
-  onOpenTaskWorkspace,
-  onOpenModules,
   onOpenAdmission,
 }: {
   manager: string;
   owner: string;
   onTriageModel: () => void;
-  onOpenTaskWorkspace: () => void;
-  onOpenModules?: () => void;
   onOpenAdmission?: () => void;
 }) {
   useModuleStates();
@@ -433,6 +425,7 @@ function AutomationPageInner({
   const onCount = tasks?.filter((tk) => tk.enabled).length ?? 0;
   const next = tasks ? upcoming(tasks, 1)[0] : undefined;
   const inboxForwardHref = `${integrationHref({ kind: "data-flow", tab: "rules" }, manager)}#inbox-todo-forward`;
+  const openTaskWorkspace = () => navigate(integrationHref({ kind: "builtin_module", id: "task-workspace" }, manager));
 
   const agentCardSupervision = agentCardSupervisionOf(info);
   const agentCardChoices: readonly string[] = typeof info?.agent_card_supervision === "string"
@@ -764,24 +757,22 @@ function AutomationPageInner({
               onClick={onOpenAdmission}
             />
           )}
-          {moduleOn("task-workspace") && (
-            info.tasks_kernel === true ? (
+          {moduleById("task-workspace") && !moduleSwitchedOff("task-workspace") && (
+            info.tasks_kernel === true && moduleOn("task-workspace", undefined, manager) ? (
               <Row
                 anchor="task-workspace-moved"
                 label={t("settings-assistantsettings.task_workspace_moved_label")}
                 hint={t("settings-assistantsettings.task_workspace_moved_hint")}
                 wrapHint
-                onClick={onOpenTaskWorkspace}
+                onClick={openTaskWorkspace}
               />
-            ) : info.tasks_kernel === false && !readOnly ? (
+            ) : typeof info.tasks_kernel === "boolean" && !readOnly ? (
               <Row
                 anchor="task-workspace-enable"
                 label={t("settings-assistantsettings.task_workspace_enable_label")}
                 hint={t("settings-assistantsettings.task_workspace_enable_hint")}
                 wrapHint
-                onClick={
-                  onOpenModules ?? (() => navigate(preserveSafeUi("/settings?tab=modules#manager-modules", location)))
-                }
+                onClick={openTaskWorkspace}
               />
             ) : null
           )}

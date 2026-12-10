@@ -1,4 +1,4 @@
-// Settings › Weekly review (docs/assistant/weekly-review.md "Settings"): whether Persona prepares a review on its own
+// Settings › Integrations › Weekly review (docs/assistant/weekly-review.md "Settings"): whether Persona prepares a review on its own
 // each week and when, what it may read, Review my week, and the past reviews. Off by default; every change is the whole
 // settings object, saved at once (the hub answers the settings now in force).
 import { useEffect, useRef, useState } from "react";
@@ -163,7 +163,7 @@ function PastReviews({ canStart, manager }: { canStart: boolean; manager?: strin
     setStarting(true);
     try {
       const r = await startReview(manager);
-      if (current()) navigate(reviewPath(r.id));
+      if (current()) navigate(reviewPath(r.id, manager));
     } catch (e) {
       if (current()) toast(t("weekly-review.start_failed", { error: errorText(e) }), "error");
     } finally {
@@ -181,7 +181,7 @@ function PastReviews({ canStart, manager }: { canStart: boolean; manager?: strin
         <p className="px-4 py-3 text-meta text-ink-3">{t("weekly-review.none_yet")}</p>
       ) : (
         list.map((r) => (
-          <Row key={r.id} label={r.title} hint={rangeText(r.from, r.to)} onClick={() => navigate(reviewPath(r.id))}>
+          <Row key={r.id} label={r.title} hint={rangeText(r.from, r.to)} onClick={() => navigate(reviewPath(r.id, manager))}>
             {r.state === "preparing" && <Pill tone="accent" size="sm">{t("weekly-review.state_preparing")}</Pill>}
             {r.state === "failed" && <Pill tone="red" size="sm">{t("weekly-review.state_failed")}</Pill>}
           </Row>

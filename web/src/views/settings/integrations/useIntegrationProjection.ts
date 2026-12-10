@@ -10,7 +10,7 @@ import type { IntegrationCatalog, IntegrationKind } from "../../../lib/integrati
 import { BUILTIN_MANAGER } from "../../../lib/manager-choice";
 import { setRoster, useRoster, type ManagerList } from "../../../lib/managers";
 import { currentScopedAssistantRoster, ownedAssistant, verifyScopedAssistantRoster, type ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
 /** A failed read in words: the page's own sentence (`raw` false: the assistant is offline or gone), or the error as the
  *  hub or the network gave it (`raw` true), which a list folds under "Original" (DESIGN_SYSTEM.md 3.10.1, #24539). */

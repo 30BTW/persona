@@ -79,7 +79,6 @@
 /server/scripts/transcribelive/
 /web/eslint.modules.config.mjs @chyroc @szupzj18
 /web/src/core/module-boundary.lint.test.ts @chyroc @szupzj18
-/web/src/core/module-features.ts @chyroc @szupzj18
 /web/src/core/module-flags.ts @chyroc @szupzj18
 /web/src/core/module-host.test.ts @chyroc @szupzj18
 /web/src/core/module-host.ts @chyroc @szupzj18

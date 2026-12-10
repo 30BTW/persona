@@ -90,7 +90,7 @@ beforeEach(async () => {
     machines: [{ id: "m-dev", name: "Dev Mac", online: true }],
     assistant: { manager: "assistant", todos_v2: true, tasks_kernel: true },
   });
-  history.replaceState(null, "", "/settings?tab=task-workspace");
+  history.replaceState(null, "", "/settings?tab=integrations&integration=builtin_module%3Atask-workspace");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -317,13 +317,13 @@ describe("TaskWorkspaceSettings (P4-8 / #25963)", () => {
     await flush();
     expect(host.querySelector('[data-state="unavailable"]')).not.toBeNull();
     expect(host.textContent).toContain(enTaskWorkspace.settings_unavailable_title);
-    expect(host.textContent).toContain(enTaskWorkspace.settings_open_modules);
+    expect(host.textContent).toContain(enTaskWorkspace.settings_open_task_workspace);
     const openBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === enTaskWorkspace.settings_open_modules,
+      (b) => b.textContent === enTaskWorkspace.settings_open_task_workspace,
     )!;
     expect(openBtn).toBeDefined();
     act(() => openBtn.click());
-    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/settings?tab=persona&manager=assistant#manager-modules");
+    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/settings?tab=integrations&manager=assistant&integration=builtin_module%3Atask-workspace%40assistant#module-switch");
 
     status = 503;
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" manager="work" />));
@@ -611,7 +611,7 @@ describe("TaskWorkspaceSettings (P4-8 / #25963)", () => {
       return json({});
     }));
 
-    history.replaceState(null, "", "/settings?tab=task-workspace#repositories");
+    history.replaceState(null, "", "/settings?tab=repositories#repositories");
     act(() => root.render(<TaskWorkspaceSettings tab="task-workspace" />));
     await flush();
 

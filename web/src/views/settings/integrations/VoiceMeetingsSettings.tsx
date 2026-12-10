@@ -1,6 +1,4 @@
-// Shared target-manager-scoped Voice dictation and Meeting recording settings (#28451 PR 3).
-// Reused by both unified IntegrationDetail (`voice` / `recording` split by field) and the
-// legacy Settings › Modules › Voice & Meetings subpage (until PR 4 retires Modules).
+// Assistant-scoped dictation and meeting recording settings for integration details.
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../../lib/api";
@@ -20,9 +18,9 @@ import {
   settingsInputClass,
   Switch,
 } from "../SettingsParts";
-import { useScopedAssistant } from "./useScopedAssistant";
+import { useScopedAssistant } from "../../../lib/useScopedAssistant";
 
-export interface VoiceMeetingsProfile {
+interface VoiceMeetingsProfile {
   manager?: string;
   dictation_transcription_mode?: DictationMode;
   dictation_transcription_extension?: string;
@@ -40,12 +38,12 @@ export interface VoiceMeetingsProfile {
   minutes_days?: number;
 }
 
-export interface VoiceMeetingsTransport {
+interface VoiceMeetingsTransport {
   read<T>(path: string, fresh?: boolean): Promise<T>;
   put<T>(path: string, json: unknown): Promise<T>;
 }
 
-export type VoiceMeetingsScope = "voice" | "recording" | "all";
+type VoiceMeetingsScope = "voice" | "recording";
 
 type RetentionField = "recording_days" | "recording_audio_days" | "recording_text_days" | "minutes_days";
 
@@ -71,21 +69,20 @@ const reminderLabel = (minutes: number) =>
       : t("settings-assistantsettings.meeting_reminder_minutes", { minutes });
 
 /**
- * Renders Voice dictation (`scope="voice"`), Meeting & Recording (`scope="recording"`),
- * or both (`scope="all"`), preserving explicit target-manager scoping, write-receipt owner &
+ * Renders voice dictation or meeting recording settings with write-receipt owner and
  * field verification, default-manager-only local dictation config updates, and legacy retention compatibility.
  */
-export function VoiceMeetingsSections({
+function VoiceMeetingsSections({
   manager,
   owner,
-  scope = "all",
+  scope,
   transport,
   reloadKey = 0,
   hideWhenUnavailable = false,
 }: {
   manager: string;
   owner: string;
-  scope?: VoiceMeetingsScope;
+  scope: VoiceMeetingsScope;
   transport: VoiceMeetingsTransport;
   reloadKey?: number;
   /** When embedded inside an extension/module detail, silently omit if the assistant reports none of the scoped fields. */
@@ -99,8 +96,9 @@ export function VoiceMeetingsSections({
   const [retentionTries, setRetentionTries] = useState(0);
   const quietEndHintId = useId();
 
-  const includeVoice = scope === "voice" || scope === "all";
-  const includeRecording = scope === "recording" || scope === "all";
+  const includeVoice = scope === "voice";
+  const includeRecording = scope === "recording";
+  const sectionTitle = t(includeVoice ? "settings-assistantsettings.dictation_title" : "settings-assistantsettings.meetings_title");
 
   const load = useCallback((fresh = false) => {
     setError("");
@@ -144,13 +142,7 @@ export function VoiceMeetingsSections({
     return (
       <Group
         anchor={scope === "recording" ? "meetings" : "voice-dictation"}
-        title={t(
-          scope === "voice"
-            ? "settings-assistantsettings.dictation_title"
-            : scope === "recording"
-              ? "settings-assistantsettings.meetings_title"
-              : "settings-v2.module_voice_meetings",
-        )}
+        title={sectionTitle}
       >
         <RowFailed text={error} retry={t("settings-hubsettings.retry")} onRetry={() => void load(true)} />
       </Group>
@@ -332,7 +324,7 @@ export function VoiceMeetingsSections({
   if (!hasDictation && !hasMeetings && !hasReminders && !hasSplitRetention && !hasLegacyRetention) {
     if (hideWhenUnavailable) return null;
     return (
-      <Group anchor={scope === "recording" ? "meetings" : "voice-dictation"} title={t("settings-v2.module_voice_meetings")}>
+      <Group anchor={scope === "recording" ? "meetings" : "voice-dictation"} title={sectionTitle}>
         <SettingsHint>{t("settings-v2.voice_meetings_unavailable")}</SettingsHint>
       </Group>
     );
@@ -584,7 +576,7 @@ export function ScopedVoiceMeetingsSettings({
   hideWhenUnavailable = true,
 }: {
   manager: string;
-  scope: "voice" | "recording";
+  scope: VoiceMeetingsScope;
   reloadKey?: number;
   hideWhenUnavailable?: boolean;
 }) {

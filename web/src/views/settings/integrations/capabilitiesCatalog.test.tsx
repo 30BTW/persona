@@ -406,6 +406,7 @@ describe("Integrations capabilities catalog UI", () => {
           availability: [],
         });
       }
+      if (path === "/api/v1/assistant/modules") return Response.json({}, { status: 404 });
       if (path === "/api/v1/extensions" || path === "/api/v1/plugins") {
         return Response.json({
           extensions: [{
@@ -443,7 +444,9 @@ describe("Integrations capabilities catalog UI", () => {
     // Switch to legacy manager -> uses legacy /extensions and never calls /capabilities or /integrations.
     await act(async () => host.querySelector<HTMLButtonElement>('[data-switch="legacy-mgr"]')!.click());
     await vi.waitFor(() => expect(host.querySelector('[data-integration-id="legacy-ext"]')).not.toBeNull());
-    expect(calls.some((c) => c.manager === "legacy-mgr" && c.path.startsWith("/api/v1/assistant/"))).toBe(false);
+    expect(calls.some((c) => c.manager === "legacy-mgr" && c.path.startsWith("/api/v1/assistant/integrations"))).toBe(false);
+    expect(calls.some((c) => c.manager === "legacy-mgr" && c.path.startsWith("/api/v1/assistant/capabilities"))).toBe(false);
+    expect(calls.some((c) => c.manager === "legacy-mgr" && c.path === "/api/v1/assistant/modules")).toBe(true);
   });
 
   it("rejects a foreign-manager capabilities response without falling back to v1 or legacy", async () => {
