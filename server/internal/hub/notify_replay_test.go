@@ -156,6 +156,49 @@ func TestNotifyReplaySkipsLostCapability(t *testing.T) {
 	}
 }
 
+func TestNotifyReplayPreservesUnackedCapabilityForOverlappingReplaySocket(t *testing.T) {
+	h := ringHub(t)
+	capable := ringConnect(t, h, "phone", "elicitation", "ws_notify", proto.FeatureNotifyReplay)
+	payload := notifyPayload(notifyRequest{Title: "form", Level: levelActive}, "", "")
+	h.notifyWSFrom("", "interaction", func(i18n.Lang) map[string]any { return payload }, nil, quietNone, "elicitation")
+	live := ringDecoded(t, ringSent(capable))
+	if len(live) != 1 || live[0]["delivery_id"] == nil {
+		t.Fatalf("capable socket did not receive elicitation with delivery_id: %v", live)
+	}
+	incapable := ringConnect(t, h, "phone", "ws_notify", proto.FeatureNotifyReplay)
+	if got := ringSent(incapable); len(got) != 0 {
+		t.Fatalf("incapable replay socket should not receive elicitation: %q", got)
+	}
+	ringDisconnect(h, capable)
+	ringDisconnect(h, incapable)
+	reconnected := ringConnect(t, h, "phone", "elicitation", "ws_notify", proto.FeatureNotifyReplay)
+	got := ringDecoded(t, ringSent(reconnected))
+	if len(got) != 1 || got[0]["delivery_id"] != live[0]["delivery_id"] {
+		t.Fatalf("overlapping incapable replay socket dropped unacked elicitation: %v", got)
+	}
+}
+
+func TestNotifyReplayPreservesRingWhenOverlappingSocketOmitsWSNotify(t *testing.T) {
+	h := ringHub(t)
+	capable := ringConnect(t, h, "phone", "ws_notify", proto.FeatureNotifyReplay)
+	ringAlert(h, "pending alert")
+	live := ringDecoded(t, ringSent(capable))
+	if len(live) != 1 || live[0]["delivery_id"] == nil {
+		t.Fatalf("capable socket did not receive alert: %v", live)
+	}
+	aux := ringConnect(t, h, "phone", "app_ping")
+	if got := ringSent(aux); len(got) != 0 {
+		t.Fatalf("aux socket without ws_notify should not receive alert: %q", got)
+	}
+	ringDisconnect(h, capable)
+	ringDisconnect(h, aux)
+	reconnected := ringConnect(t, h, "phone", "ws_notify", proto.FeatureNotifyReplay)
+	got := ringDecoded(t, ringSent(reconnected))
+	if len(got) != 1 || got[0]["delivery_id"] != live[0]["delivery_id"] {
+		t.Fatalf("overlapping non-ws_notify socket wiped unacked ring: %v", got)
+	}
+}
+
 func TestNotifyReplayEligibility(t *testing.T) {
 	for _, mode := range []string{"muted", "push-route", "missing-capability", "unremembered", "unpaired"} {
 		t.Run(mode, func(t *testing.T) {

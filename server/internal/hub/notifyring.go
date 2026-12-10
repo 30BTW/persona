@@ -111,7 +111,9 @@ func (h *Hub) rememberNotify(c *client, features map[string]bool) *notifyRing {
 	}
 	r := &h.rings
 	if !features["ws_notify"] {
-		delete(r.devices, c.device)
+		if !h.hasNotifySocket(c.device, c) {
+			delete(r.devices, c.device)
+		}
 		return nil
 	}
 	return r.remember(c.device, c.lang(), features, r.clock())
@@ -131,7 +133,7 @@ func (h *Hub) replayNotifyRing(c *client, d *notifyRing, features map[string]boo
 	d.events = nil
 	replay := features[proto.FeatureNotifyReplay]
 	for _, e := range kept {
-		if !replay && e.deliveryID != "" && h.hasNotifyReplaySocket(c.device, e.required) {
+		if e.deliveryID != "" && (!replay || (e.required != "" && !features[e.required])) && h.hasNotifyReplaySocket(c.device, e.required) {
 			d.events = append(d.events, e)
 			continue
 		}
@@ -162,6 +164,15 @@ func (h *Hub) replayNotifyRing(c *client, d *notifyRing, features map[string]boo
 			d.events = append(d.events, e)
 		}
 	}
+}
+
+func (h *Hub) hasNotifySocket(device string, exclude *client) bool {
+	for c := range h.clients {
+		if c != exclude && c.device == device && c.takesNotify("") {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hub) hasNotifyReplaySocket(device, required string) bool {
