@@ -1825,3 +1825,109 @@ func TestInboxReadOnlyBashRGFindAndGitDiffPlumbing(t *testing.T) {
 		})
 	}
 }
+
+func TestInboxReadOnlyBashEchoBoolChecksumExpandAndDevNullRedir(t *testing.T) {
+	needsLarkGate(t)
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanDir := filepath.Join(f.home, "clean_echo_checksum_repo")
+	if err := os.MkdirAll(cleanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cleanDir, "README.md"), []byte("hello\tworld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		// static-literal echo and boolean true/false
+		{"echo plain", "echo hello"},
+		{"echo -n banner before git status", `echo -n "=== status ===" && git status`},
+		{"echo piped to wc", `echo "a b c" | wc -w`},
+		{"grep fallback || true", "grep -q needle README.md || true"},
+		{"bare false", "false"},
+		{"echo --help", "echo --help"},
+		// sha1sum / sha512sum
+		{"sha1sum file", "sha1sum README.md"},
+		{"sha1sum binary tag", "sha1sum -b --tag README.md"},
+		{"sha512sum file", "sha512sum README.md"},
+		{"sha512sum zero", "sha512sum -z --text README.md"},
+		{"sha1sum --version", "sha1sum --version"},
+		{"sha512sum --help", "sha512sum --help"},
+		// expand / unexpand
+		{"expand file", "expand README.md"},
+		{"expand -i -t 4", "expand -i -t 4 README.md"},
+		{"expand --tabs=2", "expand --initial --tabs=2 README.md"},
+		{"unexpand file", "unexpand README.md"},
+		{"unexpand -a -t 4", "unexpand -a -t 4 README.md"},
+		{"unexpand --first-only --tabs 4", "unexpand --first-only --tabs 4 README.md"},
+		{"expand piped", "cat README.md | expand -t 4"},
+		{"expand --help", "expand --help"},
+		{"unexpand --version", "unexpand --version"},
+		// /dev/null append and clobber redirects
+		{"stdout append /dev/null", "echo ok >>/dev/null"},
+		{"fd1 append /dev/null", "echo ok 1>>/dev/null"},
+		{"stderr append /dev/null", "ls 2>>/dev/null"},
+		{"stdout clobber /dev/null", "echo ok >|/dev/null"},
+		{"stderr clobber /dev/null", "ls 2>|/dev/null"},
+		{"all append /dev/null", "ls &>>/dev/null"},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			before := len(f.fh.interactions())
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec != "allow" {
+				t.Fatalf("read-only cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
+			}
+			if len(f.fh.interactions()) != before {
+				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name string
+		cmd  string
+	}{
+		{"echo param expansion", "echo $HOME"},
+		{"echo cmd subst", "echo $(id)"},
+		{"echo glob", "echo *"},
+		{"echo redirect to file", "echo hi > out.txt"},
+		{"echo append to file", "echo hi >> out.txt"},
+		{"echo clobber to file", "echo hi >| out.txt"},
+		{"echo all append to file", "echo hi &>> out.txt"},
+		{"fd3 append /dev/null", "echo hi 3>>/dev/null"},
+		{"fd3 clobber /dev/null", "echo hi 3>|/dev/null"},
+		{"true with extra operand", "true extra"},
+		{"false with extra operand", "false extra"},
+		{"sha1sum -c manifest", "sha1sum -c sums.txt"},
+		{"sha1sum --check manifest", "sha1sum --check sums.txt"},
+		{"sha512sum -c manifest", "sha512sum -c sums.txt"},
+		{"sha512sum --check manifest", "sha512sum --check sums.txt"},
+		{"sha1sum secret path", "sha1sum .env"},
+		{"sha512sum ssh key", "sha512sum ~/.ssh/id_rsa"},
+		{"expand missing -t value", "expand -t"},
+		{"expand missing --tabs value", "expand --tabs"},
+		{"expand unknown flag", "expand --unknown README.md"},
+		{"expand secret path", "expand .env"},
+		{"unexpand ssh key", "unexpand ~/.ssh/id_rsa"},
+		{"unexpand inline bool flag", "unexpand --all=1 README.md"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("unsafe cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+}

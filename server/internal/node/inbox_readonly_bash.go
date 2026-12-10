@@ -141,7 +141,8 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 }
 
 // inboxReadOnlyRedirAllowed accepts only inert stderr/stdout duplication (2>&1, 1>&2) and discarding output to
-// /dev/null (>/dev/null, 1>/dev/null, 2>/dev/null, &>/dev/null). All file writes, appends, clobbers, heredocs,
+// /dev/null (>/dev/null, >>/dev/null, >|/dev/null, 1>/dev/null, 1>>/dev/null, 1>|/dev/null, 2>/dev/null,
+// 2>>/dev/null, 2>|/dev/null, &>/dev/null, &>>/dev/null). All writes/appends/clobbers to any other path, heredocs,
 // input redirects, and inherited file descriptors (N != 1, 2) are rejected.
 func inboxReadOnlyRedirAllowed(r *syntax.Redirect) bool {
 	if r == nil || r.Hdoc != nil || r.Word == nil {
@@ -157,12 +158,12 @@ func inboxReadOnlyRedirAllowed(r *syntax.Redirect) bool {
 			return target == "2"
 		}
 		return (r.N.Value == "2" && target == "1") || (r.N.Value == "1" && target == "2")
-	case syntax.RdrOut:
+	case syntax.RdrOut, syntax.AppOut, syntax.ClbOut:
 		if r.N != nil && r.N.Value != "1" && r.N.Value != "2" {
 			return false
 		}
 		return target == "/dev/null"
-	case syntax.RdrAll:
+	case syntax.RdrAll, syntax.AppAll:
 		return r.N == nil && target == "/dev/null"
 	default:
 		return false
@@ -347,11 +348,11 @@ var inboxHelpAllowedCommands = map[string]bool{
 	// Category B single-layer audited read-only utilities (exact 2-word form only).
 	"pwd": true, "uname": true, "whoami": true, "uptime": true, "nproc": true,
 	"hostname": true, "free": true, "id": true, "which": true, "type": true,
-	"basename": true, "dirname": true, "date": true,
+	"basename": true, "dirname": true, "date": true, "echo": true, "true": true, "false": true,
 	"cat": true, "head": true, "tail": true, "wc": true, "nl": true,
-	"cut": true, "tr": true, "column": true, "fold": true, "fmt": true,
+	"cut": true, "tr": true, "column": true, "fold": true, "fmt": true, "expand": true, "unexpand": true,
 	"rev": true, "tac": true, "strings": true, "file": true, "stat": true,
-	"realpath": true, "readlink": true, "sha256sum": true, "shasum": true, "md5sum": true,
+	"realpath": true, "readlink": true, "sha1sum": true, "sha256sum": true, "sha512sum": true, "shasum": true, "md5sum": true,
 	"diff": true, "cmp": true, "comm": true, "paste": true,
 	"ls": true, "tree": true, "du": true, "df": true,
 	"sort": true, "uniq": true, "sed": true, "jq": true,
@@ -426,6 +427,11 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 		return n.inboxCheckPathNameUtil(cmd, args, baseCwd)
 	case "date":
 		return n.inboxCheckDate(args, baseCwd)
+	case "echo":
+		// Layer 1 already guarantees every argument is a static literal (no expansions, substitutions, globs, or file writes).
+		return true
+	case "true", "false":
+		return len(args) == 0
 	case "cat":
 		return n.inboxCheckFileReader(args, baseCwd, "nbseEtTvAu", "", map[string]bool{
 			"--number": false, "--number-nonblank": false, "--squeeze-blank": false,
@@ -469,6 +475,14 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 		}, false, false)
 	case "fmt":
 		return n.inboxCheckFmt(args, baseCwd)
+	case "expand":
+		return n.inboxCheckFileReader(args, baseCwd, "i", "t", map[string]bool{
+			"--initial": false, "--tabs": true,
+		}, false, false)
+	case "unexpand":
+		return n.inboxCheckFileReader(args, baseCwd, "a", "t", map[string]bool{
+			"--all": false, "--first-only": false, "--tabs": true,
+		}, false, false)
 	case "rev":
 		return n.inboxCheckFileReader(args, baseCwd, "", "", nil, false, false)
 	case "tac":
@@ -490,7 +504,7 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 		}, false, false)
 	case "realpath", "readlink":
 		return n.inboxCheckRealpathReadlink(cmd, args, baseCwd)
-	case "sha256sum", "shasum", "md5sum":
+	case "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum":
 		return n.inboxCheckChecksum(cmd, args, baseCwd)
 	case "diff":
 		return n.inboxCheckDiff(args, baseCwd)
@@ -1243,14 +1257,15 @@ func (n *Node) inboxCheckRealpathReadlink(cmd string, args []string, baseCwd str
 
 func (n *Node) inboxCheckChecksum(cmd string, args []string, baseCwd string) bool {
 	shortVal := ""
+	longFlags := map[string]bool{
+		"--binary": false, "--text": false, "--tag": false, "--zero": false,
+	}
 	if cmd == "shasum" {
 		shortVal = "a"
+		longFlags["--algorithm"] = true
 	}
 	// Deliberately excludes -c / --check because a checksum manifest file can name arbitrary secret paths.
-	return n.inboxCheckFileReader(args, baseCwd, "btz", shortVal, map[string]bool{
-		"--binary": false, "--text": false, "--tag": false, "--zero": false,
-		"--algorithm": cmd == "shasum",
-	}, false, false)
+	return n.inboxCheckFileReader(args, baseCwd, "btz", shortVal, longFlags, false, false)
 }
 
 func (n *Node) inboxCheckDiff(args []string, baseCwd string) bool {
