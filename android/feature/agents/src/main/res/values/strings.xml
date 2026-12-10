@@ -121,7 +121,6 @@
     <string name="agents_history_resume">Continue this session</string>
     <string name="agents_todo_move_title">Move to another to-do</string>
     <string name="agents_todo_link_title">Link to a to-do</string>
-    <string name="agents_new_session_unavailable">Creating sessions isn\'t connected in this app yet.</string>
     <string name="agents_close">Close</string>
     <string name="agents_approve_blocked">This session can\'t be approved from the phone. Open the session or handle it on the computer.</string>
     <string name="agents_request_fields_elsewhere">This request needs details filled in before it can be allowed: open its chat to fill them in. You can still deny it here.</string>

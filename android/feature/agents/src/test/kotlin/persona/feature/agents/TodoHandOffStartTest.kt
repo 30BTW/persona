@@ -68,7 +68,7 @@ class TodoHandOffStartTest {
         val service = FakeCreation { error("timeout") }
         val outcome = handOffToNewAgent(service, request, "do it", FakeSender(), {})
         assertTrue("A start whose answer was lost is unconfirmed: $outcome", outcome is HandOffOutcome.Unconfirmed)
-        assertEquals(HandOffOutcome.Failed(AgentText(R.string.agents_new_session_unavailable)),
+        assertEquals(HandOffOutcome.Failed(AgentText(R.string.agents_new_session_offline)),
             handOffToNewAgent(null, request, "do it", FakeSender(), {}))
     }
 

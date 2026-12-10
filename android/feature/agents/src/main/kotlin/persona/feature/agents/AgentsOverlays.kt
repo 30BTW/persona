@@ -268,7 +268,7 @@ internal fun AgentsOverlaysHost(
             onAddProvider = { navigator.navigate(persona.core.navigation.SettingsPageRoute(persona.core.navigation.SettingsPage.Providers)) },
             onOpenProvider = { navigator.navigate(persona.core.navigation.ModelProviderRoute(it)) }) { newAgent = false }
         else JDialog(onDismiss = { newAgent = false }, title = stringResource(R.string.agents_action_new_session),
-            text = stringResource(R.string.agents_new_session_unavailable), confirm = stringResource(R.string.agents_close) to { newAgent = false }, dismiss = null)
+            text = stringResource(R.string.agents_new_session_offline), confirm = stringResource(R.string.agents_close) to { newAgent = false }, dismiss = null)
     }
     if (allRequests) RequestsDialog(requests, names, metadata, now, delivery,
         onDismiss = { allRequests = false }, onOpen = { request ->

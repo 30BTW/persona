@@ -106,7 +106,6 @@
     <string name="agents_history_resume">このセッションを続ける</string>
     <string name="agents_todo_move_title">別のToDoに移動</string>
     <string name="agents_todo_link_title">ToDoに関連付け</string>
-    <string name="agents_new_session_unavailable">セッションの作成はまだこのアプリに接続されていません。</string>
     <string name="agents_close">閉じる</string>
     <string name="agents_approve_blocked">このセッションはスマートフォンから承認できません。セッションを開くか、コンピューターで対応してください。</string>
     <string name="agents_request_fields_elsewhere">このリクエストは許可する前に入力が必要です。会話を開いて入力してください。ここでは拒否のみできます。</string>

@@ -34,7 +34,7 @@ internal suspend fun handOffToNewAgent(
     adopt: suspend (Session) -> Unit,
     pending: TodoHandOffOperation? = null,
 ): HandOffOutcome {
-    service ?: return HandOffOutcome.Failed(AgentText(R.string.agents_new_session_unavailable))
+    service ?: return HandOffOutcome.Failed(AgentText(R.string.agents_new_session_offline))
     val check = pending?.takeIf { it.scope == service.scope }
     val operation = check ?: TodoHandOffOperation(service.scope, UUID.randomUUID().toString(), UUID.randomUUID().toString())
     val result = try {

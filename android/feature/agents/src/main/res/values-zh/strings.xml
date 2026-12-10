@@ -106,7 +106,6 @@
     <string name="agents_history_resume">继续这个会话</string>
     <string name="agents_todo_move_title">改挂到其他待办</string>
     <string name="agents_todo_link_title">关联到待办</string>
-    <string name="agents_new_session_unavailable">这个版本的 App 还不能新建会话。</string>
     <string name="agents_close">关闭</string>
     <string name="agents_approve_blocked">这个会话不允许在手机上审批，请打开会话或到电脑上处理。</string>
     <string name="agents_request_fields_elsewhere">这个请求要先填写内容才能允许，请打开它的对话填写；在这里仍可以拒绝。</string>

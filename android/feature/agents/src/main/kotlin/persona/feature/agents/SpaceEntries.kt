@@ -251,6 +251,6 @@ private fun SpacePage(route: SpaceRoute, model: AgentsViewModel, navigator: Navi
             onAddProvider = { navigator.navigate(persona.core.navigation.SettingsPageRoute(persona.core.navigation.SettingsPage.Providers)) },
             onOpenProvider = { navigator.navigate(persona.core.navigation.ModelProviderRoute(it)) }) { newAgent = false }
         else JDialog(onDismiss = { newAgent = false }, title = stringResource(R.string.agents_action_new_session),
-            text = stringResource(R.string.agents_new_session_unavailable), confirm = stringResource(R.string.agents_close) to { newAgent = false }, dismiss = null)
+            text = stringResource(R.string.agents_new_session_offline), confirm = stringResource(R.string.agents_close) to { newAgent = false }, dismiss = null)
     }
 }
