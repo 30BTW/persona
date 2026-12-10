@@ -23,6 +23,7 @@ READING_FILES = {
     "Views/Chat/SourceMessage.swift": "a message's source text",
     "Views/Chat/FileViewer.swift": "a Markdown file's body",
     "Views/Chat/NotebookFileView.swift": "a notebook's Markdown cells",
+    "Views/Chat/SupervisionActivityCard.swift": "an expanded supervision report's Markdown body (#28475)",
     "Views/Inbox/ConnectorThread/GitHubThreadView.swift": "a thread comment's body",
     "Views/Session/GitPRViews.swift": "a pull request review comment's body (#7014)",
     "Views/Inbox/Lark/LarkMessageContent.swift": "a Lark message's text",
