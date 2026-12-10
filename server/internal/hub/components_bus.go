@@ -100,6 +100,11 @@ func (h *Hub) releaseComponentPrefixes(id string) {
 	}
 }
 
+// componentsResponse is the reply to GET /api/v1/components: the online peer components.
+type componentsResponse struct {
+	Components []componentInfo `json:"components"`
+}
+
 func (h *Hub) componentRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/components", func(w http.ResponseWriter, r *http.Request) {
 		components := []componentInfo{}
@@ -108,7 +113,7 @@ func (h *Hub) componentRoutes(api *http.ServeMux) {
 				components = append(components, *p.component)
 			}
 		}
-		writeJSON(w, map[string]any{"components": components})
+		writeJSON(w, componentsResponse{Components: components})
 	})
 }
 
