@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,42 +37,7 @@ const modulesKey = db.ModulesSettingKey
 const modulesFeature = "modules"
 
 // ModuleSwitch is the value of the modules settings row.
-type ModuleSwitch db.ModuleSwitch
-
-// mergeOptIn merges extra opt-in module ids into modapi.OptInModules without duplicates.
-func mergeOptIn(extra []string) []string {
-	out := slices.Clone(modapi.OptInModules())
-	for _, modID := range extra {
-		if modID != "" && !slices.Contains(out, modID) {
-			out = append(out, modID)
-		}
-	}
-	return out
-}
-
-// Off evaluates the saved choices against the known opt-ins and the manifests in this build.
-func (sw ModuleSwitch) Off(mods []modapi.Module) []string {
-	var extra []string
-	for _, m := range mods {
-		if info := m.Info(); info.DefaultOff() {
-			extra = append(extra, info.ID)
-		}
-	}
-	return sw.off(mergeOptIn(extra))
-}
-
-// off evaluates the stored switch against the opt-in ids: the saved disabled names expanded by modapi.ImpliedOff
-// (disabling the client-only knowledge-ui flag also switches the knowledge-history importer off), plus every opt-in
-// module the owner did not enable. The startup read and the modules HTTP view share this.
-func (sw ModuleSwitch) off(optIn []string) []string {
-	off := modapi.WithImpliedOff(sw.Disabled)
-	for _, modID := range optIn {
-		if !slices.Contains(sw.Enabled, modID) && !slices.Contains(off, modID) {
-			off = append(off, modID)
-		}
-	}
-	return off
-}
+type ModuleSwitch = settings.ModuleSwitch
 
 // ReadModuleSwitch reads the modules settings row: the ids of the modules switched off, built-in ones, client-only
 // ones (modapi.ClientModules) and those installed extensions may supply (modapi.ExtensionModules). The manager reads it
@@ -107,30 +71,9 @@ func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, lo
 	return sw.Off(mods)
 }
 
-// storedModuleSwitch reads the row for persona_settings. A missing row or stored null is the default: every module on
-// but the opt-in ones.
-func (s *Service) storedModuleSwitch(ctx context.Context) (ModuleSwitch, error) {
-	var sw ModuleSwitch
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, modulesKey, &sw); err != nil {
-			return ModuleSwitch{}, err
-		}
-	}
-	return canonicalModuleSwitch(sw), nil
-}
-
-func canonicalModuleSwitch(sw ModuleSwitch) ModuleSwitch {
-	return ModuleSwitch(settings.CanonicalModuleSwitch(db.ModuleSwitch(sw)))
-}
-
-func (sw ModuleSwitch) equal(other ModuleSwitch) bool {
-	return slices.Equal(sw.Disabled, other.Disabled) && slices.Equal(sw.Enabled, other.Enabled)
-}
-
-// getModuleSwitch is persona_settings' read of the runtime module switch. A missing row, stored null and empty lists
-// all mean the default: every compiled-in module is on but the opt-in ones. Unlike startup's best-effort read, a database error is returned.
+// getModuleSwitch is persona_settings' read of the saved module switch.
 func (s *Service) getModuleSwitch(ctx context.Context) (string, error) {
-	sw, err := s.storedModuleSwitch(ctx)
+	sw, err := settings.ReadModuleSwitch(ctx, s.store())
 	if err != nil {
 		return "", err
 	}
@@ -138,85 +81,9 @@ func (s *Service) getModuleSwitch(ctx context.Context) (string, error) {
 	return string(raw), err
 }
 
-// optInModules are the ids of the opt-in modules this hub knows: modapi.OptInModules (known on any build, core-only
-// included) plus any module handed to this service's kernel whose manifest declares "default": "off".
+// optInModules includes opt-ins this Manager's kernel learned from its manifests.
 func (s *Service) optInModules() []string {
-	return mergeOptIn(s.modules.OptIn())
-}
-
-// validateSwitchModule is the known-ID check shared by both ways of editing the switch.
-func (s *Service) validateSwitchModule(modID string, optIn []string) error {
-	if s.modules.Loaded(modID) || s.modules.Skipped(modID) != "" || slices.Contains(modapi.ClientModules(), modID) || slices.Contains(optIn, modID) || extensionModule(modID) {
-		return nil
-	}
-	return errors.New("unknown module " + strconv.Quote(modID) + "; client-only modules: " + strings.Join(modapi.ClientModules(), ", ") +
-		"; modules from extensions: " + strings.Join(extensionModuleIDs(), ", "))
-}
-
-// setModuleSwitch prepares a validated, owner-approved change of the runtime module switch. The manager reads this row
-// only at startup, so saving never pretends to change the modules in the running process.
-func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var next ModuleSwitch
-	if err := json.Unmarshal(raw, &next); err != nil {
-		return nil, errors.New("modules must be null or an object with disabled and enabled string lists: " + err.Error())
-	}
-	optIn := s.optInModules()
-	seen := map[string]bool{}
-	for _, modID := range next.Disabled {
-		if err := s.validateSwitchModule(modID, optIn); err != nil {
-			return nil, err
-		}
-		if seen[modID] {
-			return nil, errors.New("duplicate module " + strconv.Quote(modID))
-		}
-		seen[modID] = true
-	}
-	for _, modID := range next.Enabled {
-		if !slices.Contains(optIn, modID) {
-			return nil, errors.New("module " + strconv.Quote(modID) + " is not opt-in; opt-in modules: " + strings.Join(optIn, ", "))
-		}
-		if seen[modID] {
-			return nil, errors.New("module " + strconv.Quote(modID) + " is both disabled and enabled, or enabled twice")
-		}
-		seen[modID] = true
-	}
-	next = canonicalModuleSwitch(next)
-	before, err := s.storedModuleSwitch(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if before.equal(next) {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.modules_unchanged")}, nil
-	}
-	st := s.store()
-	if st == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	beforeJSON, _ := json.Marshal(before)
-	afterJSON, _ := json.Marshal(next)
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_modules", i18n.Args{"before": string(beforeJSON), "after": string(afterJSON)})
-	}, apply: func(ctx context.Context) (string, error) {
-		if err := st.PutSetting(ctx, modulesKey, next); err != nil {
-			return "", err
-		}
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.modules_saved", i18n.Args{"after": string(afterJSON)}), nil
-	}}, nil
-}
-
-// extensionModule: id is a module an approved installed extension may supply (modapi.ExtensionModules). The modules
-// setting can switch it off on any build, one without the built-in module of that id too.
-func extensionModule(id string) bool {
-	return slices.Contains(extensionModuleIDs(), id)
-}
-
-// extensionModuleIDs are the ids of modapi.ExtensionModules.
-func extensionModuleIDs() []string {
-	var out []string
-	for _, m := range modapi.ExtensionModules() {
-		out = append(out, string(m.ID))
-	}
-	return out
+	return settings.ModuleOptIns(s.modules.OptIn())
 }
 
 // loadModules loads mods (nil: the built-in ones) into the kernel, leaving out those switched off. Service.New calls
@@ -237,7 +104,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 		// next one. A failed tool or route check reserves nothing.
 		return routes.check(proposed)
 	}
-	s.modulesOff = slices.Clone(off)
+	s.moduleSettings.offAtStart = slices.Clone(off)
 	s.modules = kernel.NewWithOptions(mods, kernel.LoadOptions{
 		Off:   func(id string) bool { return slices.Contains(off, id) },
 		Logf:  s.logf,
@@ -348,7 +215,7 @@ func (s *Service) moduleFeatures() []string {
 		}
 	}
 	for _, id := range modapi.ClientModules() {
-		if slices.Contains(s.modulesOff, id) || s.modules.Loaded(id) || s.modules.Skipped(id) != "" {
+		if slices.Contains(s.moduleSettings.offAtStart, id) || s.modules.Loaded(id) || s.modules.Skipped(id) != "" {
 			continue
 		}
 		if update.ThisEdition == nodeproto.EditionCore && slices.Contains(modapi.FullEditionClientModules(), id) {

@@ -1251,6 +1251,10 @@ On macOS the first lookup through libSystem opens `com.apple.netsrc`, an `AF_SYS
 
 Revocation ended pairing codes with `expires_at = now()` (Postgres's clock) while the hub judged them by its own `time.Now()`: with Postgres in a VM whose clock runs ahead (a macOS hub with Docker Desktop or colima), a revoked code kept working for the difference. When a time is written on one side and compared on the other, make it past by both (`LEAST(expires_at, now(), $hub_now)`, `endedNow`). A time the hub hands out has the same problem even when every check is in SQL: a voided manager install code still showed a future expiry in the roster (#6553). Tests that compare a database-written time with `time.Now()` fail on such a machine, while Linux CI, with Postgres on the same kernel clock, never shows it.
 
+## Compare approved settings under the row lock (#28451)
+
+A single-item edit can commit between rebuilding an approval and saving its full replacement. Compare the card's expected value in the same row-locked update that writes the replacement. Keep the edit callback free of I/O, then publish the committed value in the Manager's write order after the transaction returns. A repeated write can leave the saved row alone and still retry publication.
+
 ## Failed settings loads must remain retryable (#5827)
 
 - A loaded flag means a complete successful read, including an absent row. Decode into temporary state and publish it only after success; a canceled or failed read must not leave partial settings cached. Require a successful load before changing and saving settings, so a transient database failure cannot erase update history or bad builds. Keep rollback markers until their history and bad-build entries are persisted, and gate automatic update decisions on loaded settings.

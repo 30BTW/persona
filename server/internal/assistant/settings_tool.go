@@ -71,8 +71,8 @@ type ownChange struct {
 	modelProfileWrite bool
 	profileAfter      map[string]models.ModelProfile
 	// applyChecksProposal marks an apply that re-reads current state and
-	// atomically checks the exact card revision itself. Rebuilding such an
-	// operation would move its revision baseline forward and hide a conflict.
+	// atomically checks the approved state itself. Rebuilding such an
+	// operation would move its comparison baseline forward and hide a conflict.
 	applyChecksProposal bool
 	// reversible is present only on the audited, exactly restorable settings. Its raw before-image distinguishes an
 	// unset pointer from an explicitly saved default; applyAutomatic checks it again under the settings write lock.
@@ -191,6 +191,26 @@ var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weekly
 func (s *Service) ownModuleSetting(key, cardKey, applied string) ownSetting {
 	return ownSetting{Setting: settings.ManagerEntry(key, []string{"get", "set"}),
 		get: s.moduleSettingGet(key), set: s.moduleSettingSet(key, cardKey, applied)}
+}
+
+func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	st := s.store()
+	replacement, err := settings.PrepareModuleReplacement(ctx, st, s.modules, raw)
+	if err != nil {
+		return nil, err
+	}
+	if replacement.Unchanged() {
+		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.modules_unchanged")}, nil
+	}
+	if st == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	return &ownChange{applyChecksProposal: true, cardText: replacement.CardText, apply: func(ctx context.Context) (string, error) {
+		if err := s.moduleSettings.changes.Replace(ctx, s.store(), replacement); err != nil {
+			return "", err
+		}
+		return replacement.SavedText(s.lang(ctx)), nil
+	}}, nil
 }
 
 func (s *Service) allOwnSettings() []ownSetting {

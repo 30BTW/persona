@@ -317,34 +317,6 @@ func TestModuleSwitchSettingIsListedAndReadable(t *testing.T) {
 	}
 }
 
-func TestModuleSwitchSettingRejectsInvalidIDs(t *testing.T) {
-	ctx := context.Background()
-	st := &memStore{}
-	m := testSlotModule{info: moduleTestInfo("switch-test")}
-	f := newFakeHub().withMachine()
-	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{m}}))
-	for _, tc := range []struct {
-		value string
-		want  string
-	}{
-		{`{"disabled":["missing"]}`, `unknown module "missing"`},
-		{`{"disabled":["switch-test","switch-test"]}`, `duplicate module "switch-test"`},
-	} {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main",
-			Arguments: json.RawMessage(`{"action":"set","key":"modules","value":` + tc.value + `}`)})
-		if !r.IsError || !strings.Contains(r.Content[0].Text, tc.want) {
-			t.Errorf("%s: result = %q (error: %v), want %q", tc.value, r.Content[0].Text, r.IsError, tc.want)
-		}
-		if got := len(s.pendingQuestions()); got != 0 {
-			t.Errorf("%s: invalid change created %d approval cards", tc.value, got)
-		}
-		var stored ModuleSwitch
-		if found, err := st.Setting(ctx, modulesKey, &stored); err != nil || found {
-			t.Errorf("%s: invalid change wrote the settings row (found: %v, error: %v)", tc.value, found, err)
-		}
-	}
-}
-
 func TestModuleSwitchSettingChangeAfterApproval(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}

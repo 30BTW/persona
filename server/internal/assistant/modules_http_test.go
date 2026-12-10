@@ -2,12 +2,14 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -70,8 +72,13 @@ func TestModuleSwitchHTTP(t *testing.T) {
 	if saved, err := s.getModuleSwitch(t.Context()); err != nil || saved != `{"disabled":[]}` {
 		t.Fatalf("refused requests changed the settings tool's view: %s, %v", saved, err)
 	}
+	change, err := s.setModuleSwitch(t.Context(), json.RawMessage(`{"disabled":["default-on-test"]}`))
+	mustDo(t, err)
 	if v := view(http.MethodPut, enable); !slices.Equal(v.Enabled, []string{taskWorkspaceID}) || !v.RestartRequired || slices.Contains(v.Loaded, taskWorkspaceID) {
 		t.Fatalf("saving the module while the Task Kernel defaults on = %+v", v)
+	}
+	if _, err := change.apply(t.Context()); !errors.Is(err, approvalops.ErrStale) {
+		t.Fatalf("applying an earlier replacement after PUT returned %v, want stale approval", err)
 	}
 	s = newService()
 	if v := view(http.MethodGet, ""); v.RestartRequired || !slices.Contains(v.Loaded, taskWorkspaceID) {
