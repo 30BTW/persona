@@ -146,7 +146,17 @@ export function toolInput(update) {
 export function applyUpdate(state, update, replay, envelope) {
   switch (update.sessionUpdate) {
     case 'user_message_chunk':
-      if (replay) chunk(state, update, 'user', 'text', envelope)
+      if (replay) {
+        if (update.content?.type === 'image') {
+          flush(state)
+          const ts = updateTs(update, envelope)
+          addItem(state, { role: 'user', kind: 'image',
+            image: { mime: update.content.mimeType || 'image/png', data: update.content.data || '' },
+            ...(ts ? { ts } : {}) })
+        } else {
+          chunk(state, update, 'user', 'text', envelope)
+        }
+      }
       break
     case 'agent_message_chunk':
       chunk(state, update, 'assistant', 'text', envelope)

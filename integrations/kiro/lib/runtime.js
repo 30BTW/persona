@@ -43,11 +43,21 @@ function timestamp(value) {
   return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : undefined
 }
 
-function promptText(params, value, optional = false) {
-  if (params.images?.length) throw new RpcError('Kiro sessions accept text messages only', 'unsupported')
+function promptText(value, optional = false) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text && !optional) throw new RpcError('A message is required', 'invalid_params')
   return text
+}
+
+// Kiro's ACP initialize declares promptCapabilities.image, so prompt images travel
+// as image blocks next to the text. Entries without data carry nothing to send.
+function imageBlocks(images) {
+  return (Array.isArray(images) ? images : [])
+    .filter((image) => image?.data)
+    .map((image) => ({
+      type: 'image', data: image.data,
+      mimeType: image.media_type || image.mime || image.mimeType || 'image/png',
+    }))
 }
 
 // Kiro asks for every tool approval itself, so the launcher offers its own
@@ -82,7 +92,7 @@ export function createKiroRuntime({
   let stopped = false
   let catalog = [{ id: 'auto', name: 'auto', default: true }]
 
-  const rt = createRuntime({ listSessions, listHistory, items, item, cursor, start, send, interrupt, modes, models }, {
+  const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
     modelSwitch: true, socketPath, retryMs, log,
@@ -126,7 +136,7 @@ export function createKiroRuntime({
       session_id: s.id, cwd: s.cwd, title: s.title, status: s.turn ? 'working' : s.status,
       ...(s.updated ? { updated_at: s.updated } : {}), history: s.history, rev: s.rev, last_text: s.content?.lastText,
       model: s.model, started_by_persona: s.startedHere, turn_error: s.turnError,
-      permission_mode: s.mode,
+      permission_mode: s.mode, launcher: RUNTIME,
       capabilities: { permission_modes: PERMISSION_MODES },
     }
   }
@@ -224,6 +234,11 @@ export function createKiroRuntime({
     if (typeof value?.currentModelId === 'string' && value.currentModelId) s.model = value.currentModelId
   }
 
+  function errorDetail(error) {
+    return [error?.message, error?.rpc?.message, typeof error?.rpc?.data === 'string' ? error.rpc.data : JSON.stringify(error?.rpc?.data ?? '')]
+      .filter(Boolean).join(' | ').slice(0, 300)
+  }
+
   async function applyModel(s, acp, model) {
     if (typeof model !== 'string' || !model) return false
     if (model === s.model) return true
@@ -233,9 +248,7 @@ export function createKiroRuntime({
       s.model = model
       return true
     } catch (error) {
-      const detail = [error?.message, error?.rpc?.message, typeof error?.rpc?.data === 'string' ? error.rpc.data : JSON.stringify(error?.rpc?.data ?? '')]
-        .filter(Boolean).join(' | ').slice(0, 300)
-      log(`Kiro could not switch to ${model}; using its default (${detail || 'unknown error'})`)
+      log(`Kiro could not switch to ${model}; using its default (${errorDetail(error) || 'unknown error'})`)
       return false
     }
   }
@@ -259,8 +272,16 @@ export function createKiroRuntime({
       if (Number.isFinite(fallbackMs)) s.replay.fallbackTs = fallbackMs
       try {
         await acp.initialize()
-        const result = await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers: [] })
-        if (!result) throw new RpcError('Kiro could not load this session', 'not_found')
+        let result
+        try {
+          result = await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers: [] })
+          if (!result) throw new RpcError('Kiro could not load this session', 'not_found')
+        } catch (error) {
+          // Kiro refuses a session another kiro-cli process still holds; the raw
+          // RPC error is the only place that reason appears.
+          log(`Kiro could not load ${s.raw}: ${errorDetail(error) || 'unknown error'}`)
+          throw error
+        }
         adoptModels(s, result.models)
         flush(s.replay)
         const previous = s.content
@@ -307,6 +328,12 @@ export function createKiroRuntime({
     const value = (await content(s)).find((i) => i.id === params.item_id)
     if (!value) throw new RpcError('Kiro item not found', 'not_found')
     return value
+  }
+
+  async function image(params) {
+    const value = await item(params)
+    if (!value.image) throw new RpcError('Kiro image not found', 'not_found')
+    return value.image
   }
 
   async function cursor(id) {
@@ -422,7 +449,7 @@ export function createKiroRuntime({
       s.startedHere = true
       s.starting = false
       markDriven?.(s.id)
-      if (text) await begin(s, text, params.client_msg_id)
+      if (text || imageBlocks(params.images).length) await begin(s, text, params.client_msg_id, params.images)
       if (params.client_msg_id) {
         startClients.set(params.client_msg_id, s.id)
         if (startClients.size > 500) startClients.delete(startClients.keys().next().value)
@@ -442,7 +469,7 @@ export function createKiroRuntime({
     if (params.resume || (params.launcher && params.launcher !== RUNTIME)) {
       throw new RpcError('Select a Kiro session or the Kiro launcher', 'unsupported')
     }
-    const text = promptText(params, params.prompt, true)
+    const text = promptText(params.prompt, true)
     if (params.session_id !== undefined && (typeof params.session_id !== 'string' || !personaID.test(params.session_id))) {
       throw new RpcError('Invalid Kiro session ID', 'invalid_params')
     }
@@ -506,16 +533,20 @@ export function createKiroRuntime({
   }
 
   async function send(params) {
-    const text = promptText(params, params.text)
-    await begin(await requireSession(params.session_id), text, params.client_msg_id)
+    const images = imageBlocks(params.images)
+    const text = promptText(params.text, images.length > 0)
+    await begin(await requireSession(params.session_id), text, params.client_msg_id, params.images)
   }
 
   function seen(s, key) {
     return key && (s.seen.has(key) || s.content?.items.some((item) => item.client_msg_id === key))
   }
 
-  async function begin(s, text, key) {
+  async function begin(s, text, key, images) {
     if (seen(s, key)) return
+    const blocks = imageBlocks(images)
+    const prompt = [...(text ? [{ type: 'text', text }] : []), ...blocks]
+    if (prompt.length === 0) throw new RpcError('A message is required', 'invalid_params')
     if (s.turn) throw new RpcError('Kiro is already processing a message', 'turn_running', { delivered: 'none' })
     keepWorker(s)
     let settle
@@ -546,12 +577,20 @@ export function createKiroRuntime({
       if (s.seen.size > 500) s.seen.delete(s.seen.values().next().value)
       const from = s.content.items.length
       turn.from = from
-      addItem(s.content, { role: 'user', kind: 'text', text, ...(key ? { client_msg_id: key } : {}) })
+      // Images render before the text they arrived with; the first user item carries
+      // the client message ID so a resend is still recognized as already delivered.
+      const entries = [
+        ...blocks.map((block) => ({ role: 'user', kind: 'image', image: { mime: block.mimeType, data: block.data } })),
+        ...(text ? [{ role: 'user', kind: 'text', text }] : []),
+      ]
+      entries.forEach((entry, index) => {
+        addItem(s.content, index === 0 && key ? { ...entry, client_msg_id: key } : entry)
+      })
       s.updated = now()
       publish(s, from)
-      const prompt = turn.acp.call('session/prompt', { sessionId: s.raw, prompt: [{ type: 'text', text }] }, 0)
+      const answer = turn.acp.call('session/prompt', { sessionId: s.raw, prompt }, 0)
       turn.dispatched = true
-      void finish(s, turn, prompt).then(settle, () => {
+      void finish(s, turn, answer).then(settle, () => {
         log('Could not publish the final Kiro turn state')
         settle()
       })
