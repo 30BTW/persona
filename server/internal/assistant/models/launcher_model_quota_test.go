@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_launcher
-
-package assistant
+package models
 
 import (
 	"context"
@@ -8,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,9 +14,9 @@ func TestAGYQuotaIsModelScopedAndSuccessCorrectsItsOwnModel(t *testing.T) {
 	s, _ := launcherHealthHub(t)
 	ctx := context.Background()
 	reset := time.Now().Add(48 * time.Hour)
-	failed := models.HealthResult{Agent: "agy", Model: "gemini-4-carbon", Err: "Individual quota reached. Resets in 48h.", Kind: models.ErrKindUsageLimit, ResetsAt: &reset, Source: models.HealthSourceSession}
-	s.models().RecordHealth(ctx, "l4", "agy", failed)
-	if _, bad := s.models().LauncherUnusable(ctx, "l4", "agy"); bad {
+	failed := HealthResult{Agent: "agy", Model: "gemini-4-carbon", Err: "Individual quota reached. Resets in 48h.", Kind: ErrKindUsageLimit, ResetsAt: &reset, Source: HealthSourceSession}
+	s.RecordHealth(ctx, "l4", "agy", failed)
+	if _, bad := s.LauncherUnusable(ctx, "l4", "agy"); bad {
 		t.Fatal("one model disabled all AGY")
 	}
 	h := healthState(s, "l4", "agy")
@@ -29,12 +26,12 @@ func TestAGYQuotaIsModelScopedAndSuccessCorrectsItsOwnModel(t *testing.T) {
 	if _, bad := h.AgyModelQuota("gemini-4-neon-high"); bad {
 		t.Fatal("healthy model blocked")
 	}
-	view := s.models().LauncherModelQuotaView(ctx, "l4", "agy", proto.LauncherModels{Models: []proto.AgentModel{{ID: "gemini-4-carbon"}, {ID: "gemini-4-neon-high"}}})
+	view := s.LauncherModelQuotaView(ctx, "l4", "agy", proto.LauncherModels{Models: []proto.AgentModel{{ID: "gemini-4-carbon"}, {ID: "gemini-4-neon-high"}}})
 	if len(view) != 1 || view["gemini-4-carbon"] == nil || !view["gemini-4-carbon"].Equal(reset) {
 		t.Fatalf("wrong model projection: %+v", view)
 	}
 	beforeOtherSuccess := h.CheckedAt
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{Ok: true, Agent: "agy", Model: "gemini-4-neon-high", Source: models.HealthSourceCheck})
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{Ok: true, Agent: "agy", Model: "gemini-4-neon-high", Source: HealthSourceCheck})
 	h = healthState(s, "l4", "agy")
 	if !h.CheckedAt.Equal(beforeOtherSuccess) {
 		t.Fatal("another model success postponed recovery of the exhausted model")
@@ -42,8 +39,8 @@ func TestAGYQuotaIsModelScopedAndSuccessCorrectsItsOwnModel(t *testing.T) {
 	if _, bad := h.AgyModelQuota("gemini-4-carbon"); !bad {
 		t.Fatal("another model success erased exhausted tier")
 	}
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{Ok: true, Agent: "agy", Model: "gemini-4-carbon", Source: models.HealthSourceCheck})
-	if h = healthState(s, "l4", "agy"); h.State != models.HealthOK || len(h.LimitModels) != 0 {
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{Ok: true, Agent: "agy", Model: "gemini-4-carbon", Source: HealthSourceCheck})
+	if h = healthState(s, "l4", "agy"); h.State != HealthOK || len(h.LimitModels) != 0 {
 		t.Fatalf("own success did not recover: %+v", h)
 	}
 }
@@ -52,8 +49,8 @@ func TestAGYUnknownModelAndEstimatedResetNeverDisableOtherModels(t *testing.T) {
 	s, _ := launcherHealthHub(t)
 	ctx := context.Background()
 	reset := time.Now().Add(time.Hour)
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{Kind: models.ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset})
-	if _, bad := s.models().LauncherUnusable(ctx, "l4", "agy"); bad {
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{Kind: ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset})
+	if _, bad := s.LauncherUnusable(ctx, "l4", "agy"); bad {
 		t.Fatal("unknown model disabled launcher")
 	}
 	h := healthState(s, "l4", "agy")
@@ -73,12 +70,12 @@ func TestAGYSessionQuotaKeepsModelAndDoesNotPoisonAccount(t *testing.T) {
 	s, _ := launcherHealthHub(t)
 	reset := time.Now().Add(time.Hour)
 	sess := proto.Session{Launcher: "agy", Agent: "agy", Model: "gemini-4-carbon", UpdatedAt: time.Now(), TurnErrorKind: proto.TurnErrorUsageLimit, TurnError: "Individual quota reached. Resets in 1h.", TurnErrorResetsAt: &reset}
-	s.models().RecordLauncherSessionLimit(context.Background(), "l4", sess)
+	s.RecordLauncherSessionLimit(context.Background(), "l4", sess)
 	h := healthState(s, "l4", "agy")
 	if _, bad := h.AgyModelQuota(sess.Model); !bad {
 		t.Fatal("session lost failed model")
 	}
-	if _, bad := s.models().LauncherUnusable(context.Background(), "l4", "agy"); bad {
+	if _, bad := s.LauncherUnusable(context.Background(), "l4", "agy"); bad {
 		t.Fatal("session disabled launcher")
 	}
 }
@@ -88,20 +85,20 @@ func TestAGYModelQuotaAdmissionAndSettledReply(t *testing.T) {
 	f.launcherList = append(f.launcherList, agyRuntimeLauncher)
 	ctx := context.Background()
 	reset := time.Now().Add(time.Hour)
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{Agent: "agy", Model: "gemini-4-carbon", Kind: models.ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset, Source: models.HealthSourceSession})
-	avail := s.models().AvailabilityOn("l4")
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{Agent: "agy", Model: "gemini-4-carbon", Kind: ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset, Source: HealthSourceSession})
+	avail := s.AvailabilityOn("l4")
 	if got := avail.CheckQuota(ctx, "agy", "gemini-4-carbon"); got.Available || !got.Reset.IsZero() {
 		t.Fatal("exhausted model admitted or estimate leaked into dispatch decisions")
 	}
 	if got := avail.CheckQuota(ctx, "agy", "gemini-4-neon-high"); !got.Available {
 		t.Fatalf("healthy model refused: %+v", got)
 	}
-	d := newFleetDevs()
+	d := newFleetDevsT5()
 	d.add("l4", "l4")
-	s.devs = d
+	f.setDevsT5(d)
 	d.setSessions("l4", []proto.Session{{SessionID: "reply", Launcher: "agy", Agent: "agy", Model: "gemini-4-carbon", Status: proto.StatusIdle, LastText: "Ready", UpdatedAt: time.Now().Add(time.Second)}})
-	s.models().LauncherLimitTurnSettled(ctx, "l4", "reply")
-	if h := healthState(s, "l4", "agy"); h.State != models.HealthOK {
+	s.LauncherLimitTurnSettled(ctx, "l4", "reply")
+	if h := healthState(s, "l4", "agy"); h.State != HealthOK {
 		t.Fatalf("successful settled reply did not recover: %+v", h)
 	}
 }
@@ -109,7 +106,7 @@ func TestAGYModelQuotaAdmissionAndSettledReply(t *testing.T) {
 func TestAGYQuotaProbeRequestsTheFailedModel(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	reset := time.Now().Add(time.Hour)
-	s.models().RecordHealth(t.Context(), "l4", "agy", models.HealthResult{Agent: "agy", Model: "gemini-4-carbon", Kind: models.ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset, Source: models.HealthSourceSession})
+	s.RecordHealth(t.Context(), "l4", "agy", HealthResult{Agent: "agy", Model: "gemini-4-carbon", Kind: ErrKindUsageLimit, Err: "usage limit reached", ResetsAt: &reset, Source: HealthSourceSession})
 	f.answerNode(assistantwire.DeviceLaunchersCheck, func(_ string, raw json.RawMessage) (any, error) {
 		var p struct {
 			Model string `json:"model"`
@@ -122,33 +119,33 @@ func TestAGYQuotaProbeRequestsTheFailedModel(t *testing.T) {
 		}
 		return proto.LauncherCheck{OK: true, Agent: "agy", Model: p.Model}, nil
 	})
-	result, ok := s.models().ProbeLauncherHealth(t.Context(), "l4", "agy")
+	result, ok := s.ProbeLauncherHealth(t.Context(), "l4", "agy")
 	if !ok || !result.Ok {
 		t.Fatal("probe failed")
 	}
-	s.models().RecordHealth(t.Context(), "l4", "agy", result)
-	if h := healthState(s, "l4", "agy"); h.State != models.HealthOK {
+	s.RecordHealth(t.Context(), "l4", "agy", result)
+	if h := healthState(s, "l4", "agy"); h.State != HealthOK {
 		t.Fatalf("probe did not recover its model: %+v", h)
 	}
 }
 
 func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModels(t *testing.T) {
-	s, _ := launcherHealthHub(t)
+	s, f := launcherHealthHub(t)
 	ctx := context.Background()
-	d := newFleetDevs()
+	d := newFleetDevsT5()
 	d.add("l4", "l4")
-	s.devs = d
+	f.setDevsT5(d)
 
 	scope := proto.RuntimeQuotaScope("agy", "agy")
 	reset := time.Now().Add(time.Hour)
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{
 		Agent:    "agy",
 		Model:    "gemini-4-carbon",
-		Kind:     models.ErrKindUsageLimit,
+		Kind:     ErrKindUsageLimit,
 		Err:      "Individual quota reached. Resets in 1h.",
 		ResetsAt: &reset,
 		Scope:    scope,
-		Source:   models.HealthSourceSession,
+		Source:   HealthSourceSession,
 	})
 
 	// 1. An unrelated healthy AGY reply (empty QuotaScope, matching runtimes_events.go on non-limited sessions)
@@ -162,22 +159,22 @@ func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModel
 		LastText:  "Done on neon",
 		UpdatedAt: time.Now().Add(time.Second),
 	}})
-	s.models().LauncherLimitTurnSettled(ctx, "l4", "other-healthy")
-	if h := healthState(s, "l4", "agy"); h.State != models.HealthFailing {
+	s.LauncherLimitTurnSettled(ctx, "l4", "other-healthy")
+	if h := healthState(s, "l4", "agy"); h.State != HealthFailing {
 		t.Fatalf("unrelated settled AGY reply cleared exhausted model: %+v", h)
 	} else if _, blocked := h.AgyModelQuota("gemini-4-carbon"); !blocked {
 		t.Fatalf("unrelated settled AGY reply erased gemini-4-carbon quota: %+v", h)
 	}
 
 	// Same via direct RecordHealth with empty scope (e.g., terminal probe/session on unrelated healthy model).
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{
 		Ok:     true,
 		Agent:  "agy",
 		Model:  "gemini-4-neon-high",
 		Scope:  "",
-		Source: models.HealthSourceSession,
+		Source: HealthSourceSession,
 	})
-	if h := healthState(s, "l4", "agy"); h.State != models.HealthFailing {
+	if h := healthState(s, "l4", "agy"); h.State != HealthFailing {
 		t.Fatalf("empty-scope unrelated AGY success cleared exhausted model: %+v", h)
 	} else if _, blocked := h.AgyModelQuota("gemini-4-carbon"); !blocked {
 		t.Fatalf("empty-scope unrelated AGY success erased gemini-4-carbon quota: %+v", h)
@@ -185,14 +182,14 @@ func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModel
 
 	// 2. A terminal AGY quota failure (empty Scope) on a second model must fold into the existing scoped record
 	// rather than overwriting gemini-4-carbon or losing QuotaScope.
-	s.models().RecordHealth(ctx, "l4", "agy", models.HealthResult{
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{
 		Agent:    "agy",
 		Model:    "gemini-4-neon-high",
-		Kind:     models.ErrKindUsageLimit,
+		Kind:     ErrKindUsageLimit,
 		Err:      "Individual quota reached. Resets in 1h.",
 		ResetsAt: &reset,
 		Scope:    "",
-		Source:   models.HealthSourceSession,
+		Source:   HealthSourceSession,
 	})
 	h := healthState(s, "l4", "agy")
 	if _, blocked := h.AgyModelQuota("gemini-4-carbon"); !blocked {
@@ -216,7 +213,7 @@ func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModel
 		LastText:  "Carbon reply complete",
 		UpdatedAt: time.Now().Add(2 * time.Second),
 	}})
-	s.models().LauncherLimitTurnSettled(ctx, "l4", "carbon-done")
+	s.LauncherLimitTurnSettled(ctx, "l4", "carbon-done")
 	h = healthState(s, "l4", "agy")
 	if _, blocked := h.AgyModelQuota("gemini-4-carbon"); blocked {
 		t.Fatalf("StatusDone reply on gemini-4-carbon did not clear its exhaustion: %+v", h)
@@ -234,8 +231,8 @@ func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModel
 		LastText:  "Neon reply complete",
 		UpdatedAt: time.Now().Add(3 * time.Second),
 	}})
-	s.models().LauncherLimitTurnSettled(ctx, "l4", "neon-done")
-	if h = healthState(s, "l4", "agy"); h.State != models.HealthOK || len(h.LimitModels) != 0 {
+	s.LauncherLimitTurnSettled(ctx, "l4", "neon-done")
+	if h = healthState(s, "l4", "agy"); h.State != HealthOK || len(h.LimitModels) != 0 {
 		t.Fatalf("StatusDone reply on last exhausted model did not recover launcher: %+v", h)
 	}
 }

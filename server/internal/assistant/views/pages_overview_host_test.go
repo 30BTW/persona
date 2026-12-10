@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"context"
@@ -10,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -49,7 +46,7 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hook := views.PagesHook(func() *views.Component { return s.viewsComp() })
+	hook := PagesHook(func() *Component { return s })
 
 	// 1. Gating on overview flag and placement.
 	withoutOv := hook.Places(ctx, i18n.En, "", false)
@@ -62,7 +59,7 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 		t.Fatalf("placement=overview_card with overview=false must be empty: %+v", got)
 	}
 	onlyOv := hook.Places(ctx, i18n.En, "overview_card", true)
-	wantGID := views.OverviewCardID(onOv.ID)
+	wantGID := OverviewCardID(onOv.ID)
 	if len(onlyOv) != 1 {
 		t.Fatalf("want exactly 1 overview_card place, got %+v", onlyOv)
 	}
@@ -102,8 +99,8 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 		t.Fatalf("metric should still show total 8 rows: %+v", pageItem(v, "persona.reading"))
 	}
 	tbl := pageItem(v, "persona.rows")
-	if tbl.Type != wire.ComponentTable || len(tbl.Rows) != views.OverviewTableRows || tbl.Rows[4][0] != "5 Elm St" {
-		t.Fatalf("overview table must be capped to %d rows: %+v", views.OverviewTableRows, tbl.Rows)
+	if tbl.Type != wire.ComponentTable || len(tbl.Rows) != OverviewTableRows || tbl.Rows[4][0] != "5 Elm St" {
+		t.Fatalf("overview table must be capped to %d rows: %+v", OverviewTableRows, tbl.Rows)
 	}
 	if pageItem(v, "persona.footer").Type != "" || pageItem(v, "n1").Type != "" {
 		t.Fatalf("overview card must contain only the watch section: %+v", v.Sections)
@@ -119,14 +116,14 @@ func TestWatchOverviewPlacesGatingAndDrawing(t *testing.T) {
 	if _, err := pagesUI(t, s, wantGID, wire.UIRequest{Action: "persona.refresh"}); !pagesRefused(err, http.StatusBadRequest) {
 		t.Fatalf("action on overview card should 400: %v", err)
 	}
-	for _, gid := range []string{views.OverviewCardID(offOv.ID), views.OverviewCardID(removedOv.ID), views.OverviewCardID(plain.ID), "g_0000000000000000"} {
+	for _, gid := range []string{OverviewCardID(offOv.ID), OverviewCardID(removedOv.ID), OverviewCardID(plain.ID), "g_0000000000000000"} {
 		if _, err := pagesUI(t, s, gid, wire.UIRequest{}); !pagesRefused(err, http.StatusNotFound) {
 			t.Fatalf("%s should 404, got %v", gid, err)
 		}
 	}
 
 	// 4. Dashboards switch off hides Overview cards too.
-	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
+	setSettings(t, s, func(v *pagesSettings) { v.Dashboards = nil })
 	if got := hook.Places(ctx, i18n.En, "overview_card", true); len(got) != 0 {
 		t.Fatalf("dashboards off must list no overview cards: %+v", got)
 	}

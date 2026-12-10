@@ -1097,13 +1097,7 @@ type viaDevs struct {
 	saw   proto.ModelHTTPParams
 }
 
-func (d *viaDevs) setErr(err error) { d.viaMu.Lock(); d.err = err; d.viaMu.Unlock() }
-func (d *viaDevs) getErr() error    { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
-func (d *viaDevs) lastSaw() proto.ModelHTTPParams {
-	d.viaMu.Lock()
-	defer d.viaMu.Unlock()
-	return d.saw
-}
+func (d *viaDevs) getErr() error                { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
 func (d *viaDevs) Has(id string) bool           { return id == "server" }
 func (d *viaDevs) Canonical(id string) string   { return id }
 func (d *viaDevs) List() []devices.Summary      { return nil }

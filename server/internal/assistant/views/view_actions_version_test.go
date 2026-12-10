@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"context"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -26,8 +25,8 @@ const versionCard = `{"fallback":"Choose","sections":[{"items":[` +
 
 type cardFixture struct {
 	t            *testing.T
-	s            *Service
-	f            *fakeHub
+	s            *Component
+	f            *cardHost
 	database     *db.DB
 	conversation string
 	id           string
@@ -44,7 +43,7 @@ func newCardFixture(t *testing.T) *cardFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	f := newFakeHub().withMachine()
+	f := newCardHost(t)
 	c := &cardFixture{t: t, s: newServiceOn(t, f, database), f: f, database: database, conversation: "versions-" + randomHex(8), id: "view_" + randomHex(8)}
 	at := time.Now().UTC()
 	v := db.AssistantViewRow{ID: c.id, Conversation: c.conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at, View: json.RawMessage(versionCard)}
@@ -58,7 +57,7 @@ func newCardFixture(t *testing.T) *cardFixture {
 func (c *cardFixture) post(route, body string) (int, map[string]any) {
 	r := httptest.NewRequest("POST", "/api/v1/assistant/conversations/"+c.conversation+"/views/"+c.id+"/"+route, strings.NewReader(body))
 	w := httptest.NewRecorder()
-	c.s.ServeHTTP(w, r)
+	c.f.ServeHTTP(w, r)
 	out := map[string]any{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out
@@ -268,15 +267,15 @@ func TestHTMLBridgeRoleAndNoSwitch(t *testing.T) {
 	c := newCardFixture(t)
 	body := `{"kind":"open","component_key":"chart","expected_version":1,"url":"https://example.com","client_msg_id":"o","confirmed":true}`
 	r := httptest.NewRequest("POST", "/api/v1/assistant/conversations/"+c.conversation+"/views/"+c.id+"/html-actions", strings.NewReader(body))
-	r.Header.Set(RoleHeader, "answer")
+	r.Header.Set(assistantwire.RoleHeader, "answer")
 	w := httptest.NewRecorder()
-	c.s.ServeHTTP(w, r)
+	c.f.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "permission_denied") {
 		t.Fatalf("read-only: %d %s", w.Code, w.Body.String())
 	}
-	c.f.mu.Lock()
-	c.f.hello.PersonaView, c.f.hello.HTMLViews = false, false
-	c.f.mu.Unlock()
+	hello := c.f.base.Hello(context.Background())
+	hello.PersonaView, hello.HTMLViews = false, false
+	c.f.base.SetHello(hello)
 	if status, out := c.post("html-actions", body); status != 200 {
 		t.Fatalf("html open with an older hub's switches off: %d %v", status, out)
 	}

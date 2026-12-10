@@ -73,7 +73,7 @@
   "server/internal/assistant/todos_test.go": 3,
   "server/internal/assistant/tools_test.go": 1,
   "server/internal/assistant/view_actions_test.go": 1,
-  "server/internal/assistant/view_actions_version_test.go": 1,
+  "server/internal/assistant/views/view_actions_version_test.go": 1,
   "server/internal/assistant/views_inline_test.go": 1,
   "server/internal/assistant/work_machine_delegation_test.go": 1,
   "server/internal/bus/bus_test.go": 3,

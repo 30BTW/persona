@@ -51,7 +51,7 @@ type fleetDevs struct {
 	machines     map[string]*fleetNode
 	order        []string
 	usage        assistantwire.UsageSummary
-	capacity     proto.CapacitySnapshot // what CapacitySnapshot answers (capacity_test.go)
+	capacity     proto.CapacitySnapshot // what CapacitySnapshot answers (candidate_routing_trial_test.go)
 	accounts     []proto.UsageAccount   // what UsageAccounts answers (candidate_headroom_test.go)
 	gatewayRetry func(source, provider string, now time.Time) time.Time
 	gateways     proto.GatewayAccounts

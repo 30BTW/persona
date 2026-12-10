@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"context"
@@ -12,13 +10,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 // Follow the same navigation a current client uses. The state must come from the displayed
 // control, so the test also covers the head version carried from the list into the preview.
-func openHistoryControl(t *testing.T, s *Service, id string, view *wire.View, key string) *wire.View {
+func openHistoryControl(t *testing.T, s *Component, id string, view *wire.View, key string) *wire.View {
 	t.Helper()
 	control := pageItem(view, key)
 	if control.Action == nil || control.Action.Push == nil || control.Action.Push.UI != id || control.Action.Push.State == "" {
@@ -164,7 +161,7 @@ func TestDashboardHistoryRemovedAndLegacyNavigation(t *testing.T) {
 	if err != nil || saved.Status != db.AssistantPageRemoved || saved.Version != 2 {
 		t.Fatalf("removed dashboard: %+v %v", saved, err)
 	}
-	mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.delete:" + p.ID})
+	mustPage(t, s, PagesIndex, wire.UIRequest{Action: "persona.delete:" + p.ID})
 	_, err = pagesUI(t, s, p.ID, wire.UIRequest{State: version.State})
 	if !pagesRefused(err, http.StatusNotFound) {
 		t.Fatalf("deleted dashboard preview: %v", err)

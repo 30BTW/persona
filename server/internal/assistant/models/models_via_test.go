@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -14,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -64,21 +62,21 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 	if direct.Load() != 0 || viaNodeHits.Load() != 0 {
 		t.Fatalf("ignored probes counted: direct=%d via=%d", direct.Load(), viaNodeHits.Load())
 	}
-	s, _, _ := modelService(t)
+	s, f, _ := modelService(t)
 	devs := &viaDevs{}
-	// Wait for background refreshZshrcLaunchers before mutating s.devs.
+	// Wait for background refreshZshrcLaunchers before mutating f.devs.
 	settle := func() {
-		waitFor(t, "the launcher refresh", func() bool {
-			st := s.models().ModelsConfigState()
+		waitForT5(t, "the launcher refresh", func() bool {
+			st := &s.models
 			st.ZshrcMu.Lock()
 			defer st.ZshrcMu.Unlock()
 			return !st.ZshrcRefreshing
 		})
 	}
-	withDevs := func(fn func()) { settle(); s.devs = devs; defer func() { settle(); s.devs = nil }(); fn() }
+	withDevs := func(fn func()) { settle(); f.setDevsT5(devs); defer func() { settle(); f.setDevsT5(nil) }(); fn() }
 	save := func(method, path string, body map[string]any) (code int, res string) {
 		raw, _ := json.Marshal(body)
-		withDevs(func() { code, res = launcherCall(t, s, method, path, string(raw)) })
+		withDevs(func() { code, res = launcherCall(t, f, method, path, string(raw)) })
 		return code, res
 	}
 	conn := map[string]any{"name": "direct", "kind": "api", "api": "messages", "base_url": upstream.URL, "model": "m", "api_key": viaTestKey, "auth": "api_key"}
@@ -86,11 +84,11 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 		t.Fatalf("create: %d %s", code, res)
 	}
 	ask := func() (text string, err error) {
-		c, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"})
+		c, err := s.ApiConfig(context.Background(), assistantwire.ModelBinding{Provider: "launcher.direct"})
 		if err != nil {
 			return "", err
 		}
-		withDevs(func() { text, err = s.models().AiClient(c).Complete(context.Background(), "sys", "hi", 64) })
+		withDevs(func() { text, err = s.AiClient(c).Complete(context.Background(), "sys", "hi", 64) })
 		return text, err
 	}
 	// Unset: the manager sends it itself.
@@ -103,16 +101,16 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 	if code, res := save("PUT", "/api/v1/launchers/direct", conn); code != 200 {
 		t.Fatalf("set via_machine: %d %s", code, res)
 	}
-	stored := s.models().StoredLaunchers(t.Context())
+	stored := s.StoredLaunchers(t.Context())
 	if len(stored) != 1 || stored[0].Name != "direct" {
 		t.Fatalf("expected one stored provider, got %d", len(stored))
 	}
-	putLaunchers(t, s, withFreshGatewayCatalog(t, stored[0]))
-	if code, res := launcherCall(t, s, "GET", "/api/v1/launchers", ""); code != 200 || !strings.Contains(res, `"via_machine":"server"`) {
+	putLaunchers(t, s, withFreshGatewayCatalogT5(t, stored[0]))
+	if code, res := launcherCall(t, f, "GET", "/api/v1/launchers", ""); code != 200 || !strings.Contains(res, `"via_machine":"server"`) {
 		t.Fatalf("list: %d %s", code, res)
 	}
-	// GET /api/v1/launchers starts a background gateway catalog refresh; join it while s.devs is still nil.
-	if code, res := launcherCall(t, s, "GET", "/api/v1/launchers/direct", ""); code != 200 || !strings.Contains(res, `"via_machine":"server"`) {
+	// GET /api/v1/launchers starts a background gateway catalog refresh; join it while f.devs is still nil.
+	if code, res := launcherCall(t, f, "GET", "/api/v1/launchers/direct", ""); code != 200 || !strings.Contains(res, `"via_machine":"server"`) {
 		t.Fatalf("get: %d %s", code, res)
 	}
 	if text, err := ask(); err != nil || text != "hello" || viaNodeHits.Load() != 1 || direct.Load() != 1 || devs.calls.Load() != 1 {
@@ -122,26 +120,26 @@ func TestAPIConnectionSendsThroughAComputer(t *testing.T) {
 		t.Fatalf("model.http params: %+v", saw)
 	}
 	// Test connection goes the same way; the form's choice overrides the stored one.
-	probe := func(in models.ProbeInput) (out map[string]any) {
-		withDevs(func() { out = s.models().ProviderTest(context.Background(), in) })
+	probe := func(in ProbeInput) (out map[string]any) {
+		withDevs(func() { out = s.ProviderTest(context.Background(), in) })
 		return
 	}
-	if out := probe(models.ProbeInput{Name: "direct"}); out["ok"] != true || viaNodeHits.Load() != 2 || direct.Load() != 1 {
+	if out := probe(ProbeInput{Name: "direct"}); out["ok"] != true || viaNodeHits.Load() != 2 || direct.Load() != 1 {
 		t.Fatalf("test through the computer: %v (via node %d, direct %d)", out, viaNodeHits.Load(), direct.Load())
 	}
 	here := ""
-	if out := probe(models.ProbeInput{Name: "direct", ViaMachine: &here}); out["ok"] != true || viaNodeHits.Load() != 2 || direct.Load() != 2 {
+	if out := probe(ProbeInput{Name: "direct", ViaMachine: &here}); out["ok"] != true || viaNodeHits.Load() != 2 || direct.Load() != 2 {
 		t.Fatalf("test from the manager: %v (via node %d, direct %d)", out, viaNodeHits.Load(), direct.Load())
 	}
 	// Offline, unknown and old: errors that say so, never with the key.
-	lang := s.lang(context.Background())
+	lang := s.host.Lang(context.Background())
 	offline := i18n.T(lang, "assistant-models.err_via_offline", i18n.Args{"name": "server"})
 	for _, tc := range []struct {
 		err  error
 		want string
 	}{
 		{fmt.Errorf("server: %w", apierr.ErrOffline), offline}, {rpc.ErrClosed, offline},
-		{fmt.Errorf("server: %w", devices.ErrNoMachine), i18n.Localize(models.ErrViaMachine("server"), lang)},
+		{fmt.Errorf("server: %w", devices.ErrNoMachine), i18n.Localize(ErrViaMachine("server"), lang)},
 		{&rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer’s node can’t send model requests yet. Update the node"}, "Update the node"},
 	} {
 		devs.setErr(tc.err)
@@ -203,38 +201,38 @@ func TestViaDevsConcurrentCallNode(t *testing.T) {
 func TestViaMachineRoutedMachineKeyAndProbeOverrides(t *testing.T) {
 	const globalKey, routedKey, otherKey, headerName, headerValue = "sk-test-via-global-sentinel", "sk-test-via-routed-sentinel", "sk-test-via-other-sentinel", "X-Route-Sentinel", "synthetic-header"
 	s, _, _ := modelService(t)
-	direct := models.StoredLauncher{
+	direct := StoredLauncher{
 		ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api", API: "messages", BaseURL: "https://gateway.invalid", Model: "m"},
-		KeySealed:       sealedKey(t, s, globalKey), HeadersSealed: sealedKey(t, s, headerName+": "+headerValue), ViaMachine: " server ",
+		KeySealed:       sealedKeyT5(t, s, globalKey), HeadersSealed: sealedKeyT5(t, s, headerName+": "+headerValue), ViaMachine: " server ",
 	}
 	putLaunchers(t, s, direct)
-	putMachineKeys(t, s, models.MachineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKey(t, s, otherKey)},
-		models.MachineKey{Launcher: "direct", Machine: "server", KeySealed: sealedKey(t, s, routedKey)})
+	putMachineKeysT5(t, s, MachineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKeyT5(t, s, otherKey)},
+		MachineKey{Launcher: "direct", Machine: "server", KeySealed: sealedKeyT5(t, s, routedKey)})
 	checkAPI := func(name, wantKey, wantVia string) map[string]string {
 		t.Helper()
-		cfg, err := s.models().ApiConfig(context.Background(), ModelBinding{Provider: "launcher.direct"})
+		cfg, err := s.ApiConfig(context.Background(), assistantwire.ModelBinding{Provider: "launcher.direct"})
 		if err != nil || cfg.APIKey != wantKey || cfg.ViaMachine != wantVia {
 			t.Fatalf("%s: err=%v (wrong credential source or destination)", name, err)
 		}
 		return cfg.Headers
 	}
-	checkProbe := func(name string, in models.ProbeInput, wantKey, wantVia string) string {
+	checkProbe := func(name string, in ProbeInput, wantKey, wantVia string) string {
 		t.Helper()
-		target, err := s.models().ProbeTarget(context.Background(), in)
+		target, err := s.ProbeTarget(context.Background(), in)
 		if err != nil || target.Key != wantKey || target.Via != wantVia {
 			t.Fatalf("%s: err=%v (wrong credential source or destination)", name, err)
 		}
 		return target.Headers
 	}
-	if checkAPI("API config", routedKey, "server")[headerName] != headerValue || checkProbe("stored-route probe", models.ProbeInput{Name: "direct"}, routedKey, "server") != headerName+": "+headerValue {
+	if checkAPI("API config", routedKey, "server")[headerName] != headerValue || checkProbe("stored-route probe", ProbeInput{Name: "direct"}, routedKey, "server") != headerName+": "+headerValue {
 		t.Fatal("routed API config or stored-route probe did not preserve the provider headers")
 	}
 	here, other := "", " other "
-	checkProbe("explicit-manager probe", models.ProbeInput{Name: "direct", ViaMachine: &here}, globalKey, "")
-	checkProbe("form-override probe", models.ProbeInput{Name: "direct", ViaMachine: &other}, otherKey, "other")
-	putMachineKeys(t, s, models.MachineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKey(t, s, otherKey)})
+	checkProbe("explicit-manager probe", ProbeInput{Name: "direct", ViaMachine: &here}, globalKey, "")
+	checkProbe("form-override probe", ProbeInput{Name: "direct", ViaMachine: &other}, otherKey, "other")
+	putMachineKeysT5(t, s, MachineKey{Launcher: "direct", Machine: "other", KeySealed: sealedKeyT5(t, s, otherKey)})
 	checkAPI("API config global fallback", globalKey, "server")
-	checkProbe("probe global fallback", models.ProbeInput{Name: "direct"}, globalKey, "server")
+	checkProbe("probe global fallback", ProbeInput{Name: "direct"}, globalKey, "server")
 	direct.ViaMachine = ""
 	putLaunchers(t, s, direct)
 	checkAPI("unrouted API config", globalKey, "")

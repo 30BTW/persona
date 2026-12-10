@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package models
 
 import (
 	"context"
@@ -8,59 +6,60 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // capacityRig is a manager with two reachable machines and a fleet fake whose capacity snapshot a test controls.
-func capacityRig(t *testing.T) (*Service, *fleetDevs) {
+func capacityRig(t *testing.T) (*Component, *fleetDevsT5) {
 	t.Helper()
 	f := newFakeHub()
-	f.devices = []Device{
+	f.devices = []assistantwire.Device{
 		{ID: "m1", Name: "m1", Home: "/home/me", Online: true, Reachable: true},
 		{ID: "m2", Name: "m2", Home: "/home/me", Online: true, Reachable: true},
 	}
-	d := newFleetDevs()
+	d := newFleetDevsT5()
 	d.add("m1", "m1")
 	d.add("m2", "m2")
-	return New(Options{Hub: f, Logf: t.Logf, Devices: d}), d
+	f.setDevsT5(d)
+	return newComponentOn(t, f, nil), d
 }
 
 // capacityNote only speaks on fresh data that proves the launcher's provider is saturated.
 func TestCapacityNote(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
+	s.RecordHealth(ctx, "m1", "claude", HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: HealthSourceCheck})
 
-	if got := s.models().CapacityNote(ctx, "claude"); got != "" {
+	if got := s.CapacityNote(ctx, "claude"); got != "" {
 		t.Fatalf("no pool data yet: %q", got)
 	}
 
 	recovery := time.Now().Add(30 * time.Minute)
-	d.capacity = saturated("claude", recovery, false)
-	got := s.models().CapacityNote(ctx, "claude")
+	d.capacity = saturatedT5("claude", recovery, false)
+	got := s.CapacityNote(ctx, "claude")
 	if !strings.Contains(got, "no schedulable claude account") || !strings.Contains(got, "recovers in") {
 		t.Fatalf("saturated note: %q", got)
 	}
 
 	// a pool with room says nothing
 	d.capacity.Providers[0].Available = 1
-	if got := s.models().CapacityNote(ctx, "claude"); got != "" {
+	if got := s.CapacityNote(ctx, "claude"); got != "" {
 		t.Fatalf("available pool must stay quiet: %q", got)
 	}
 
 	// stale saturation is "unknown", not "full"
-	d.capacity = saturated("claude", recovery, true)
-	if got := s.models().CapacityNote(ctx, "claude"); got != "" {
+	d.capacity = saturatedT5("claude", recovery, true)
+	if got := s.CapacityNote(ctx, "claude"); got != "" {
 		t.Fatalf("stale data must stay quiet: %q", got)
 	}
 
 	// another provider's pool, or an unknown launcher, says nothing
-	d.capacity = saturated("codex", recovery, false)
-	if got := s.models().CapacityNote(ctx, "claude"); got != "" {
+	d.capacity = saturatedT5("codex", recovery, false)
+	if got := s.CapacityNote(ctx, "claude"); got != "" {
 		t.Fatalf("a different provider's pool: %q", got)
 	}
-	if got := s.models().CapacityNote(ctx, ""); got != "" {
+	if got := s.CapacityNote(ctx, ""); got != "" {
 		t.Fatalf("unknown provider: %q", got)
 	}
 }
@@ -69,11 +68,11 @@ func TestCapacityNote(t *testing.T) {
 func TestLauncherProviderResolution(t *testing.T) {
 	s, _ := capacityRig(t)
 	ctx := context.Background()
-	if got := s.models().LauncherProvider(ctx, "m1", "claude"); got != "" {
+	if got := s.LauncherProvider(ctx, "m1", "claude"); got != "" {
 		t.Fatalf("nothing known yet: %q", got)
 	}
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", Ok: true, Source: models.HealthSourceCheck})
-	if got := s.models().LauncherProvider(ctx, "m1", "claude"); got != "claude" {
+	s.RecordHealth(ctx, "m1", "claude", HealthResult{Agent: "claude", Ok: true, Source: HealthSourceCheck})
+	if got := s.LauncherProvider(ctx, "m1", "claude"); got != "claude" {
 		t.Fatalf("health record: %q", got)
 	}
 }
@@ -83,11 +82,11 @@ func TestLauncherProviderResolution(t *testing.T) {
 func TestHealthDetourNoteOnReroute(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
-	s.models().RecordHealth(ctx, "m2", "claude", models.HealthResult{Agent: "claude", Ok: true, Source: models.HealthSourceCheck})
-	d.capacity = saturated("claude", time.Now().Add(30*time.Minute), false)
+	s.RecordHealth(ctx, "m1", "claude", HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: HealthSourceCheck})
+	s.RecordHealth(ctx, "m2", "claude", HealthResult{Agent: "claude", Ok: true, Source: HealthSourceCheck})
+	d.capacity = saturatedT5("claude", time.Now().Add(30*time.Minute), false)
 
-	alt, note, moved := s.models().HealthDetour(ctx, Device{ID: "m1"}, "claude")
+	alt, note, moved := s.HealthDetour(ctx, assistantwire.Device{ID: "m1"}, "claude")
 	if !moved || alt.ID != "m2" {
 		t.Fatalf("want the healthy m2: %s %v", alt.ID, moved)
 	}
@@ -100,11 +99,11 @@ func TestHealthDetourNoteOnReroute(t *testing.T) {
 func TestHealthDetourNoteWhenStaying(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	s.models().RecordHealth(ctx, "m1", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
-	s.models().RecordHealth(ctx, "m2", "claude", models.HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: models.HealthSourceCheck})
-	d.capacity = saturated("claude", time.Now().Add(time.Hour), false)
+	s.RecordHealth(ctx, "m1", "claude", HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: HealthSourceCheck})
+	s.RecordHealth(ctx, "m2", "claude", HealthResult{Agent: "claude", NotLoggedIn: true, Err: "401 unauthorized", Source: HealthSourceCheck})
+	d.capacity = saturatedT5("claude", time.Now().Add(time.Hour), false)
 
-	alt, note, moved := s.models().HealthDetour(ctx, Device{ID: "m1"}, "claude")
+	alt, note, moved := s.HealthDetour(ctx, assistantwire.Device{ID: "m1"}, "claude")
 	if moved || alt.ID != "m1" {
 		t.Fatalf("want to stay on m1: %s %v", alt.ID, moved)
 	}
@@ -114,7 +113,7 @@ func TestHealthDetourNoteWhenStaying(t *testing.T) {
 
 	// No pool data: the original wording, untouched.
 	d.capacity = proto.CapacitySnapshot{}
-	_, note, _ = s.models().HealthDetour(ctx, Device{ID: "m1"}, "claude")
+	_, note, _ = s.HealthDetour(ctx, assistantwire.Device{ID: "m1"}, "claude")
 	if strings.Contains(note, "pool") {
 		t.Fatalf("note without pool data: %q", note)
 	}
@@ -124,8 +123,8 @@ func TestHealthDetourNoteWhenStaying(t *testing.T) {
 func TestHealthDetourOffWhenHealthy(t *testing.T) {
 	s, d := capacityRig(t)
 	ctx := context.Background()
-	d.capacity = saturated("claude", time.Now().Add(time.Hour), false)
-	m, note, moved := s.models().HealthDetour(ctx, Device{ID: "m1"}, "claude")
+	d.capacity = saturatedT5("claude", time.Now().Add(time.Hour), false)
+	m, note, moved := s.HealthDetour(ctx, assistantwire.Device{ID: "m1"}, "claude")
 	if moved || m.ID != "m1" || note != "" {
 		t.Fatalf("healthy launcher: %q %v", note, moved)
 	}

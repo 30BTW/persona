@@ -48,13 +48,6 @@ func (c *Component) PageRefreshOf(id string) (state string, startAt time.Time, w
 // PagesPreempted counts the tap deliveries that would have interrupted a turn (pages_actions.go: it must stay 0).
 func (c *Component) PagesPreempted() int64 { return c.pages.preempted.Load() }
 
-// ViewEventsWaiting counts the card notifications waiting to be coalesced (views.go).
-func (c *Component) ViewEventsWaiting() int {
-	c.viewEvents.mu.Lock()
-	defer c.viewEvents.mu.Unlock()
-	return len(c.viewEvents.pending)
-}
-
 // ViewMemoConversations counts the conversations whose cards the feed snapshot's memo holds (views.go).
 func (c *Component) ViewMemoConversations() int {
 	c.viewMemo.mu.Lock()
