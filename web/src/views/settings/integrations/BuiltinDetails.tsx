@@ -5,6 +5,7 @@
 //   - LarkGatewayDetail: Lark gateway without duplicate status/refresh, L2 accounts/display/policy, L3 work, L4 folded USES
 //   - LarkCLIIntegratedBanner: Gentle deep-link notice when opening standalone `connector:larkcli` alongside `feishu-bot`
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ModuleSettingsPage } from "../../../core/ModuleSettingsPage";
 import { ConnectedWorkGroup, useExternalBindingSummary } from "../../../features/external-sources/ConnectedWorkGroup";
 import { PolicySummaryGroup, PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
 import { isExternalSourcesUnsupported } from "../../../features/external-sources/api";
@@ -42,9 +43,13 @@ import { DangerZone, DisclosureRow, INSET_BANNER_CLASS, SectionHeading } from ".
 import { withChannelAccess, type IntegrationDetailModel } from "./detailModel";
 import { LARK_USES_COUNT, LarkGatewaySettings, LarkUsesRows, type LarkGatewaySnapshot } from "./LarkGatewaySettings";
 import { Mail, MailInboxSwitch } from "./MailBridge";
+import {
+  ModuleRestartStrip, useBrowserModuleHidden, useDetailModuleLifecycle,
+} from "./ModuleLifecycleControls";
 import { useDetailConnectors } from "./useDetailConnectors";
 import { useIMessageSettings } from "./useIMessageSettings";
 import { useScopedAssistant } from "./useScopedAssistant";
+import { ScopedVoiceMeetingsSettings } from "./VoiceMeetingsSettings";
 
 const CONN_DOT: Record<ConnectorTone, string> = {
   green: "bg-green",
@@ -1277,5 +1282,251 @@ export function IMessageDangerZone({ messages }: { messages: MessageSettings }) 
         <p className="text-meta leading-relaxed text-ink-2">{t("settings-hubconnector.imessage_delete_message")}</p>
       </Dialog>
     </>
+  );
+}
+
+// ── 7. Built-in modules & dormant (module-off) built-in hosts (#28451 PR 3) ──────────────
+
+export interface BuiltinModuleDetailProps {
+  resourceKey: string;
+  target: IntegrationTarget;
+  model: IntegrationDetailModel;
+  manager: string;
+  onBack?: () => void;
+  onSwitchAssistant?: () => void;
+  onSettings?: (url: string, manager?: string) => void;
+}
+
+/**
+ * Unified detail view for standalone built-in modules (`builtin_module:*`) and dormant
+ * (`module_off`) built-in hosts (`service:*`, `connector:*`, dormant `extension:*`),
+ * providing in-place hot/cold toggling, accurate restart guidance, migrated module settings
+ * (`recording`, `voice`, `weekly-review`, `task-workspace`, `execution-pools`), read-only
+ * feature contributions, and per-browser display preference.
+ */
+export function BuiltinModuleDetail({
+  resourceKey,
+  target,
+  model,
+  manager,
+  onBack,
+  onSwitchAssistant,
+  onSettings,
+}: BuiltinModuleDetailProps) {
+  const [reloadKey, setReloadKey] = useState(0);
+  const lifecycleCtl = useDetailModuleLifecycle(manager, model);
+  const { lifecycle, saving, saveError, conflictNotice, restartPhase, restartError, isRestarting, toggle } = lifecycleCtl;
+  const moduleId = lifecycle?.moduleId ?? (model.ref.kind === "builtin_module" ? model.ref.id : target.id);
+  const browserHidden = useBrowserModuleHidden(moduleId);
+
+  const refreshAll = () => {
+    model.refresh();
+    setReloadKey((k) => k + 1);
+  };
+
+  const title = model.item?.name ?? target.name ?? moduleId;
+  const description = model.item?.description ?? (target.kind === "builtin" ? target.description : undefined);
+  const compiled = lifecycle ? lifecycle.compiled : true;
+  const loaded = lifecycle ? lifecycle.loaded : !model.moduleOff;
+  const enabled = lifecycle ? lifecycle.enabled : !model.moduleOff;
+  const hotReload = lifecycle ? lifecycle.hotReload : false;
+  const restartRequired = Boolean(compiled && lifecycle?.restartRequired);
+  const loadFailed = Boolean(compiled && enabled && !loaded && !restartRequired && lifecycle?.reason);
+
+  const dotTone = !compiled
+    ? "bg-line-strong"
+    : restartRequired
+      ? "bg-orange"
+      : loadFailed
+        ? "bg-red"
+        : loaded
+          ? "bg-green"
+          : "bg-line-strong";
+
+  const statusText = !compiled
+    ? (lifecycle?.reason || t("settings-integrations.module_uncompiled_badge"))
+    : restartRequired
+      ? t("settings-integrations.restart_pending_badge")
+      : loadFailed
+        ? t("settings-integrations.status_error")
+        : loaded
+          ? (hotReload
+            ? `${t("settings-labs.personal_todos_status_active")} · ${t("settings-integrations.module_hot_badge")}`
+            : t("settings-labs.personal_todos_status_active"))
+          : t("settings-integrations.projection_module_off");
+
+  const status = (
+    <>
+      <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", dotTone)} />
+      <span className="truncate">{statusText}</span>
+    </>
+  );
+
+  const heroControl = lifecycle && compiled ? (
+    <div className="flex items-center gap-2" aria-busy={saving || undefined}>
+      {saving && <Spinner size={12} />}
+      <Switch
+        on={enabled}
+        disabled={saving || isRestarting}
+        label={title}
+        onChange={(nextOn) => void toggle(nextOn)}
+      />
+    </div>
+  ) : undefined;
+
+  const showRestartStrip = Boolean(
+    compiled && (restartRequired || isRestarting || restartPhase === "timeout" || restartPhase === "restarted" || restartError),
+  );
+  const showOffNotice = Boolean(compiled && !enabled && !loaded && !showRestartStrip);
+  const showUncompiledNotice = !compiled;
+  const hasActionStrip = Boolean(
+    showRestartStrip || showOffNotice || showUncompiledNotice || loadFailed || saveError || conflictNotice,
+  );
+  const heroActionTone: "neutral" | "caution" | "danger" =
+    saveError || loadFailed || restartError
+      ? "danger"
+      : restartRequired || isRestarting || restartPhase === "timeout" || conflictNotice
+        ? "caution"
+        : "neutral";
+
+  const heroActionStrip = hasActionStrip ? (
+    <>
+      {conflictNotice && (
+        <p role="alert" className="text-label leading-relaxed text-orange">{conflictNotice}</p>
+      )}
+      {saveError && (
+        <p role="alert" className="text-label leading-relaxed text-red">{saveError}</p>
+      )}
+      {loadFailed && lifecycle?.reason && (
+        <p role="alert" className="text-label leading-relaxed text-red">{lifecycle.reason}</p>
+      )}
+      {showRestartStrip && <ModuleRestartStrip ctl={lifecycleCtl} />}
+      {showOffNotice && (
+        <p data-module-off-notice className="text-label leading-relaxed text-ink-2">
+          {t(hotReload
+            ? "settings-integrations.module_off_hot_notice"
+            : "settings-integrations.module_off_cold_notice")}
+        </p>
+      )}
+      {showUncompiledNotice && (
+        <p data-module-uncompiled-notice className="text-label leading-relaxed text-ink-2">
+          {lifecycle?.reason || t("settings-integrations.module_uncompiled_hint")}
+        </p>
+      )}
+    </>
+  ) : undefined;
+
+  const isRecordingConfig = moduleId === "recording" && loaded;
+  const isVoiceConfig = moduleId === "voice" && loaded;
+  const isWeeklyReview = moduleId === "weekly-review";
+  const isTaskWorkspace = moduleId === "task-workspace" && loaded;
+  const isExecutionPools = moduleId === "execution-pools" && loaded;
+
+  let configSlot: React.ReactNode = undefined;
+  let configSectionTitle: string | undefined = undefined;
+  if (isRecordingConfig) {
+    configSectionTitle = t("settings-integrations.module_settings_section");
+    configSlot = (
+      <ScopedVoiceMeetingsSettings
+        manager={manager}
+        scope="recording"
+        reloadKey={reloadKey}
+        hideWhenUnavailable={false}
+      />
+    );
+  } else if (isVoiceConfig) {
+    configSectionTitle = t("settings-integrations.module_settings_section");
+    configSlot = (
+      <ScopedVoiceMeetingsSettings
+        manager={manager}
+        scope="voice"
+        reloadKey={reloadKey}
+        hideWhenUnavailable={false}
+      />
+    );
+  } else if (isWeeklyReview) {
+    configSectionTitle = t("settings-integrations.module_settings_section");
+    configSlot = browserHidden ? (
+      <Group anchor="module-browser-hidden">
+        <SettingsHint>{t("settings-integrations.module_hidden_in_browser_hint")}</SettingsHint>
+      </Group>
+    ) : (
+      <div data-embedded-module-settings="weekly-review">
+        <ModuleSettingsPage tab="weekly-review" manager={manager} />
+      </div>
+    );
+  } else if (isTaskWorkspace) {
+    configSectionTitle = t("settings-integrations.module_settings_section");
+    configSlot = browserHidden ? (
+      <Group anchor="module-browser-hidden">
+        <SettingsHint>{t("settings-integrations.module_hidden_in_browser_hint")}</SettingsHint>
+      </Group>
+    ) : (
+      <div data-embedded-module-settings="task-workspace">
+        <ModuleSettingsPage tab="task-workspace" manager={manager} />
+      </div>
+    );
+  } else if (isExecutionPools) {
+    configSectionTitle = t("settings-integrations.module_settings_section");
+    configSlot = (
+      <Group
+        anchor="execution-pools-shortcuts"
+        footer={t("settings-integrations.execution_pools_entry_footer")}
+      >
+        <Row
+          anchor="execution-pools-open-pools"
+          icon="hub"
+          label={t("settings-integrations.execution_pools_open_pools")}
+          hint={t("settings-integrations.execution_pools_open_pools_hint")}
+          wrapHint
+          onClick={() => openSettingsTarget("settings/models#settings-execution-pools", manager, onSettings)}
+        />
+        <Row
+          anchor="execution-pools-open-zones"
+          icon="machine"
+          label={t("settings-integrations.execution_pools_open_zones")}
+          hint={t("settings-integrations.execution_pools_open_zones_hint")}
+          wrapHint
+          onClick={() => openSettingsTarget("settings/models#settings-execution-zones", manager, onSettings)}
+        />
+      </Group>
+    );
+  }
+
+  const headerBody = (description || moduleId === "office") ? (
+    <>
+      {description && <p className="text-meta leading-relaxed text-ink-2">{description}</p>}
+      {moduleId === "office" && (
+        <p className="text-submeta leading-relaxed text-ink-3">{t("settings-integrations.office_cli_note")}</p>
+      )}
+    </>
+  ) : undefined;
+
+  return (
+    <IntegrationDetailShell
+      id={target.id}
+      kind={target.kind === "extension" ? "extension" : "builtin"}
+      resourceKey={resourceKey}
+      manager={manager}
+      onBack={onBack}
+      onSwitchAssistant={onSwitchAssistant}
+      onRefresh={refreshAll}
+      refreshDisabled={model.loading}
+      mark={<BuiltinMark id={target.id} moduleId={moduleId} muted={!loaded} />}
+      title={title}
+      badge={originBadgeLabel(model.item?.origin, target.kind === "extension" ? "extension" : "builtin")}
+      status={status}
+      headerBody={headerBody}
+      heroControl={heroControl}
+      heroActionStrip={heroActionStrip}
+      heroActionTone={heroActionTone}
+      model={model}
+      moduleLifecycleInHero
+      contributionsDefaultOpen={!configSlot}
+      slots={{
+        extensionSettings: configSlot,
+      }}
+      sectionTitles={configSectionTitle ? { "extension-settings": configSectionTitle } : undefined}
+    />
   );
 }

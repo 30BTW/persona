@@ -436,6 +436,34 @@ describe("chat slots, Settings categories and card renderers", () => {
     expect(cardRendererOf("garden-card")).toBeUndefined();
   });
 
+  it("scopes enabledSettingsTabs and manager-change notifications to the explicit target manager", () => {
+    const subs = new Set<() => void>();
+    const perManager: Record<string, string[]> = {
+      home: [MODULES_FEATURE],
+      work: [MODULES_FEATURE, "module.garden"],
+    };
+    connectModuleHub(getState, subscribe, {
+      read: (id = "home") => perManager[id],
+      subscribe: (l) => (subs.add(l), () => subs.delete(l)),
+    });
+    registerModule(garden({
+      settingsTabs: [{ key: "garden", label: () => "Garden", hint: () => "", icon: "heart", group: "assistant" }],
+    }));
+
+    expect(enabledSettingsTabs()).toEqual([]);
+    expect(enabledSettingsTabs(undefined, "home")).toEqual([]);
+    expect(enabledSettingsTabs(undefined, "work").map((x) => x.key)).toEqual(["garden"]);
+
+    // Updating non-selected manager (`work`) must notify module subscribers even though selected (`home`) did not change.
+    const seen = vi.fn();
+    const stop = subscribeModules(seen);
+    perManager.work = [MODULES_FEATURE];
+    subs.forEach((l) => l());
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(enabledSettingsTabs(undefined, "work")).toEqual([]);
+    stop();
+  });
+
   it("projects the four Settings mounts from enabled descriptors without loading module code", () => {
     const tab = { key: "garden", label: () => "Garden", hint: () => "Garden preferences", icon: "heart", group: "device" } as const;
     const page = { key: "garden", label: tab.label, hint: tab.hint, anchors: ["garden-models"] } as const;

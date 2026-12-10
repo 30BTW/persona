@@ -181,13 +181,15 @@ function managerModuleControl(manager: string) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    connect() {
+    connect(watchSettings = true) {
       if (!manager) return;
       const controller = new AbortController();
       connection = controller;
-      const unsubscribe = onHubEvent("assistant_settings", (event) => {
-        if (event.manager === manager) void load();
-      });
+      const unsubscribe = watchSettings
+        ? onHubEvent("assistant_settings", (event) => {
+            if (event.manager === manager) void load();
+          })
+        : () => {};
       return () => {
         controller.abort();
         unsubscribe();
@@ -201,12 +203,15 @@ function managerModuleControl(manager: string) {
 }
 
 /** Loads and controls the named Manager. A change to refreshKey reloads its configuration. */
-export function useManagerModules(manager: string, refreshKey?: boolean) {
+export function useManagerModules(manager: string, refreshKey?: boolean, opts?: { autoLoad?: boolean }) {
+  const autoLoad = opts?.autoLoad ?? true;
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const control = useMemo(() => managerModuleControl(manager), [manager, owner]);
   const { read, change, restartPhase, restartError } = useSyncExternalStore(control.subscribe, control.snapshot, control.snapshot);
-  useEffect(() => control.connect(), [control]);
-  useEffect(() => { void control.reload(); }, [control, refreshKey]);
+  useEffect(() => control.connect(autoLoad), [control, autoLoad]);
+  useEffect(() => {
+    if (autoLoad) void control.reload();
+  }, [control, refreshKey, autoLoad]);
 
   return {
     ...read,
@@ -223,6 +228,7 @@ export function useManagerModules(manager: string, refreshKey?: boolean) {
     restartError,
     isRestarting: restarting(restartPhase),
     reload: control.reload,
+    latestView: () => control.snapshot().read.view,
     setEnabled: control.setEnabled,
     restart: control.restart,
     clearRestartError: control.clearRestartError,

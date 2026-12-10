@@ -4,10 +4,8 @@ import { hubHasExt } from "../../../lib/extension-api";
 import { onAuthChange } from "../../../lib/extension-auth";
 import { watchOperations } from "../../../lib/extension-operations";
 import { EXTENSIONS_CHANGED } from "../../../lib/extension-prompts";
-import { supportsIntegrationsProjection } from "../../../lib/integrations-projection";
-import { INTEGRATION_KINDS, type IntegrationKind } from "../../../lib/integrations-projection-wire";
+import type { IntegrationKind } from "../../../lib/integrations-projection-wire";
 import { sameManager } from "../../../lib/manager-choice";
-import { useRoster } from "../../../lib/managers";
 import { isResumed } from "../../../lib/reconnect";
 import { ownedAssistant } from "../../../lib/scoped-assistant-api";
 import { isIntegrationDetailRoute, type IntegrationsRoute } from "../../../lib/settings-href";
@@ -34,12 +32,10 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const { view } = route;
   const sourceState = view.kind === "source" ? view.state : undefined;
   const showDetail = isIntegrationDetailRoute(view);
-  const roster = useRoster();
   const mode = useIntegrationProjectionMode(manager);
   const legacy = mode.mode === "legacy";
   const capabilities = mode.mode === "capabilities";
   const projected = mode.mode === "projection";
-  const hasV1Projection = supportsIntegrationsProjection(roster, manager);
   const needsCatalog = view.kind === "list" || split || view.kind === "source" || view.kind === "builtin" || view.kind === "builtin_module";
   const projectCapabilitiesCatalog = capabilities && needsCatalog;
   const projectV1Catalog = projected && needsCatalog;
@@ -56,12 +52,9 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const markets = useProjectedMarkets(manager, projectCatalog && hasExtensions && !crossAssistant);
 
   const capResource = capabilities ? capabilityResource(view, capCatalog.value?.items) : null;
-  const v1Resource = projected ? projectedResource(view, v1Catalog.value?.items)
-    : capabilities && capResource && INTEGRATION_KINDS.includes(capResource.kind as IntegrationKind)
-      ? { kind: capResource.kind as IntegrationKind, id: capResource.id }
-      : null;
-  const useCapabilityDetail = capabilities && showDetail && Boolean(capResource) && (!v1Resource || !hasV1Projection);
-  const useV1Detail = showDetail && Boolean(v1Resource) && (projected || (capabilities && hasV1Projection && !useCapabilityDetail));
+  const v1Resource = projected ? projectedResource(view, v1Catalog.value?.items) : null;
+  const useCapabilityDetail = capabilities && showDetail && Boolean(capResource);
+  const useV1Detail = projected && showDetail && Boolean(v1Resource);
 
   const catalogReadyForSource = capabilities ? Boolean(capCatalog.value) : Boolean(v1Catalog.value);
   const capDetail = useCapabilityDetailProjection(manager, useCapabilityDetail && (!sourceState || catalogReadyForSource) ? capResource : null);
@@ -135,6 +128,12 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   useEffect(() => onAuthChange((_id, _auth, from) => {
     if ((projectCatalog || useCapabilityDetail || useV1Detail) && from === manager) reloadDetail();
   }), [projectCatalog, useCapabilityDetail, useV1Detail, manager, reloadDetail]);
+  useEffect(() => {
+    if (!capabilities) return;
+    return onHubEvent("assistant_settings", (event) => {
+      if (event.manager === manager) reloadDetail();
+    });
+  }, [capabilities, manager, reloadDetail]);
   useEffect(() => onHubEvent("hello", (m) => !isResumed(m) && reloadCatalog()), [reloadCatalog]);
 
   // Pure capabilities catalog preserves switched-off built-in modules (`module_off`) so users can discover and open them.

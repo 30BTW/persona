@@ -3,7 +3,7 @@
 import type { State } from "../lib/store";
 import { modulePagesVisible, registeredModules, type ModuleSettingsTab } from "./module-host";
 
-/** The enabled modules' Settings categories. */
-export function enabledSettingsTabs(s?: Pick<State, "features" | "loaded">): (ModuleSettingsTab & { module: string })[] {
-  return registeredModules().filter((d) => modulePagesVisible(d, s)).flatMap((d) => (d.settingsTabs ?? []).map((tab) => ({ ...tab, module: d.id })));
+/** The enabled modules' Settings categories for the named (or selected) assistant. */
+export function enabledSettingsTabs(s?: Pick<State, "features" | "loaded">, manager?: string): (ModuleSettingsTab & { module: string })[] {
+  return registeredModules().filter((d) => modulePagesVisible(d, s, manager)).flatMap((d) => (d.settingsTabs ?? []).map((tab) => ({ ...tab, module: d.id })));
 }

@@ -24,6 +24,11 @@ import { Group, Row, SettingsHint } from "../SettingsParts";
 import type { IntegrationSectionId } from "./model";
 import { CrossAssistantBanner, IntegrationHero, ReadOnlyBanner, SectionHeading } from "./primitives";
 import { IntegrationReadProblem, type IntegrationDetailModel } from "./detailModel";
+import {
+  BrowserDisplayRow, FeatureContributionsRow, ModuleLifecycleManagementRow, ModuleRestartStrip,
+  resolveWebModuleDescriptor, useDetailModuleLifecycle,
+} from "./ModuleLifecycleControls";
+import { builtinModuleIcon } from "./projectedCatalog";
 import { useScopedAssistant } from "./useScopedAssistant";
 
 const CONN_DOT: Record<ConnectorTone, string> = {
@@ -110,6 +115,10 @@ export interface IntegrationDetailShellProps {
   readOnlyAction?: ReactNode;
   hideHeaderCard?: boolean;
   model?: IntegrationDetailModel;
+  /** When true, the caller already renders module lifecycle & restart controls inside L1 Hero. */
+  moduleLifecycleInHero?: boolean;
+  /** When true, expand Feature Contributions by default (used on compact standalone module details). */
+  contributionsDefaultOpen?: boolean;
   banner?: ReactNode;
   slots: IntegrationDetailSlots;
   /** Optional custom slot ordering for dynamic priority (e.g. GitHub connected vs disconnected). */
@@ -209,6 +218,8 @@ export function IntegrationDetailShell({
   readOnlyAction,
   hideHeaderCard = false,
   model,
+  moduleLifecycleInHero = false,
+  contributionsDefaultOpen = false,
   banner,
   slots,
   slotOrder = DEFAULT_SLOT_ORDER,
@@ -247,12 +258,29 @@ export function IntegrationDetailShell({
   ) : undefined;
   // Fold refresh and split-pane close into the Hero header; only render the top bar for single-column Back or headerless panes.
   const showTopBar = Boolean(onBack || (hideHeaderCard && headerActions));
-  const hasManagement = Boolean(slots.informationAccess || slots.lifecycle || slots.danger);
+  const lifecycleCtl = useDetailModuleLifecycle(manager, model);
+  const webModuleDescriptor = resolveWebModuleDescriptor(model);
+  const showShellModuleLifecycle = Boolean(!moduleLifecycleInHero && lifecycleCtl.lifecycle);
+  const showShellContributions = Boolean(model?.contributions?.length);
+  const showBrowserDisplay = Boolean(webModuleDescriptor);
+  const hasManagementCard = Boolean(
+    slots.informationAccess ||
+    slots.lifecycle ||
+    showShellModuleLifecycle ||
+    showShellContributions ||
+    showBrowserDisplay,
+  );
+  const hasManagement = Boolean(hasManagementCard || slots.danger);
+  const defaultManagementTitle = kind === "extension"
+    ? t("settings-integrations.section_management")
+    : t("settings-integrations.section_capability_management");
   const managementTitle = sectionTitles?.management !== undefined
-    ? sectionTitles.management
-    : kind === "builtin" && !slots.informationAccess && !slots.lifecycle
+    ? (sectionTitles.management === "" && (showShellModuleLifecycle || showShellContributions || showBrowserDisplay)
+        ? defaultManagementTitle
+        : sectionTitles.management)
+    : kind === "builtin" && !hasManagementCard
       ? ""
-      : t("settings-integrations.section_management");
+      : defaultManagementTitle;
 
   const renderOrderedSlot = (slotKey: IntegrationOrderedSlot) => {
     switch (slotKey) {
@@ -354,6 +382,8 @@ export function IntegrationDetailShell({
         />
       )}
 
+      {!moduleLifecycleInHero && <ModuleRestartStrip ctl={lifecycleCtl} standalone />}
+
       {readOnlyNotice && <ReadOnlyBanner reason={readOnlyNotice} action={readOnlyAction} />}
 
       {model?.issue && <IntegrationReadProblem {...model.issue} retry={model.refresh} busy={model.loading} />}
@@ -364,11 +394,11 @@ export function IntegrationDetailShell({
       {hasManagement && (
         <section
           data-integration-section="management"
-          aria-label={managementTitle || t("settings-integrations.section_management")}
+          aria-label={managementTitle || defaultManagementTitle}
           className="mb-6"
         >
           {managementTitle && <SectionHeading title={managementTitle} />}
-          {(slots.informationAccess || slots.lifecycle) && (
+          {hasManagementCard && (
             <div data-integration-maintenance>
               <Group>
                 {slots.informationAccess && (
@@ -376,9 +406,28 @@ export function IntegrationDetailShell({
                     {slots.informationAccess}
                   </div>
                 )}
+                {showShellModuleLifecycle && (
+                  <div data-integration-slot="module_lifecycle" className="divide-y divide-line empty:hidden">
+                    <ModuleLifecycleManagementRow ctl={lifecycleCtl} />
+                  </div>
+                )}
+                {showShellContributions && (
+                  <div data-integration-slot="contributions" className="divide-y divide-line empty:hidden">
+                    <FeatureContributionsRow
+                      contributions={model?.contributions}
+                      inactive={Boolean(model?.moduleOff || (lifecycleCtl.lifecycle && !lifecycleCtl.lifecycle.loaded))}
+                      defaultOpen={contributionsDefaultOpen}
+                    />
+                  </div>
+                )}
                 {slots.lifecycle && (
                   <div data-integration-slot="lifecycle" className="divide-y divide-line empty:hidden">
                     {slots.lifecycle}
+                  </div>
+                )}
+                {showBrowserDisplay && webModuleDescriptor && (
+                  <div data-integration-slot="browser_display" className="divide-y divide-line empty:hidden">
+                    <BrowserDisplayRow descriptor={webModuleDescriptor} />
                   </div>
                 )}
               </Group>
@@ -426,19 +475,26 @@ export function ConnectorReadError({ error, onRetry, loading = false }: { error:
   );
 }
 
-export function BuiltinMark({ id, channel }: { id: string; channel?: ChannelDetail | null }) {
+export function BuiltinMark({ id, channel, moduleId, muted = false }: { id: string; channel?: ChannelDetail | null; moduleId?: string; muted?: boolean }) {
   if (channel) return <ChannelMark c={channel} size={44} />;
   const brand = connectorBrand(id === "feishu-bot" ? "lark" : id);
   if (brand) {
     return (
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-card bg-surface shadow-hairline">
+      <span className={cx("flex size-11 shrink-0 items-center justify-center rounded-card bg-surface shadow-hairline", muted && "opacity-60")}>
         <BrandMark brand={brand} size={44} fit="tile" />
       </span>
     );
   }
-  const icon = id === "mail" ? "mail" : id === "imessage" || id === "lark" ? "chat" : id === "feishu-bot" ? "send" : "link";
+  const icon = moduleId
+    ? builtinModuleIcon(moduleId)
+    : id === "mail" ? "mail" : id === "imessage" || id === "lark" ? "chat" : id === "feishu-bot" ? "send" : "link";
   return (
-    <span className="flex size-11 shrink-0 items-center justify-center rounded-card bg-accent-tint text-accent-ink">
+    <span
+      className={cx(
+        "flex size-11 shrink-0 items-center justify-center rounded-card",
+        muted ? "bg-inset text-ink-3 shadow-hairline" : "bg-accent-tint text-accent-ink",
+      )}
+    >
       <Icon name={icon} size={20} />
     </span>
   );

@@ -65,26 +65,59 @@ export function capabilityDetailModel(detail: DecodedCapabilityDetail, refresh: 
   const catalogItem = capabilityCatalogItem(item);
   const matching = (kind: IntegrationSectionKind, resource?: IntegrationKind) =>
     sections.filter((section) => capabilitySectionMatches(section, kind) && (!resource || section.ref.kind === resource) && readableCapabilitySection(section));
-  const ownConfig = sections.filter((section) =>
-    item.ref.kind === "extension" &&
-    section.ref.kind === item.ref.kind &&
-    section.ref.id === item.ref.id &&
-    section.ref.manager === item.ref.manager &&
-    section.kind === "configuration");
+  const isExtension = item.ref.kind === "extension";
+  const ownSections = isExtension
+    ? sections.filter((section) =>
+        section.ref.kind === item.ref.kind &&
+        section.ref.id === item.ref.id &&
+        section.ref.manager === item.ref.manager)
+    : [];
+  const ownConfig = ownSections.filter((section) => section.kind === "configuration");
+  const extensionLive = isExtension && item.availability.state !== "module_off" && item.availability.reason !== "read_failed";
+  const extensionReadOnly = item.availability.state === "read_only" ||
+    Boolean(item.relationship_issue) ||
+    (ownSections.length > 0 && ownSections.every((section) => !editableCapabilitySection(section)));
+  const groupsFrom = (predicate: (section: DecodedCapabilitySection) => boolean) => {
+    const out = new Set<(typeof INTEGRATION_CONFIGURATION_GROUPS)[number]>();
+    for (const section of ownSections) {
+      if (!predicate(section)) continue;
+      if (section.kind === "connection") out.add("connection");
+      else if (section.kind === "routing") {
+        out.add("channel");
+        out.add("inbox");
+      } else if (section.kind === "configuration") {
+        out.add("general");
+        out.add("advanced");
+      }
+    }
+    return [...out];
+  };
   const hasFailedSection = sections.some(({ availability }) => availability.reason === "read_failed");
-  const hasEditConfig = ownConfig.some(editableCapabilitySection);
-  const hasReadConfig = ownConfig.some(readableCapabilitySection);
+  const configurationGroups = groupsFrom(readableCapabilitySection);
+  const editableConfigurationGroups = groupsFrom(editableCapabilitySection);
   return {
     ref: item.ref,
     item: catalogItem,
     moduleOff: item.availability.state === "module_off",
+    moduleLifecycle: item.module_lifecycle,
+    contributions: item.contributions,
     status: projectionStatus(item.availability, item.ref),
-    canShow: (kind, resource) => matching(kind, resource).length > 0,
-    canEdit: (kind, resource, id) => matching(kind, resource).some((s) => (!id || s.ref.id === id) && editableCapabilitySection(s)),
+    canShow: (kind, resource) => {
+      if (extensionLive && (!resource || resource === "extension") && (kind === "lifecycle" || kind === "information_access")) {
+        return true;
+      }
+      return matching(kind, resource).length > 0;
+    },
+    canEdit: (kind, resource, id) => {
+      if (extensionLive && (!resource || resource === "extension") && (kind === "lifecycle" || kind === "information_access")) {
+        return (!id || id === item.ref.id) && !extensionReadOnly;
+      }
+      return matching(kind, resource).some((s) => (!id || s.ref.id === id) && editableCapabilitySection(s));
+    },
     relatedIds: (kind, resource) => matching(kind, resource).map(({ ref }) => ref.id),
     externalSources: (_, resource) => matching("external_sources", resource).filter(editableCapabilitySection).map(({ ref }) => ref.id),
-    configurationGroups: hasReadConfig ? INTEGRATION_CONFIGURATION_GROUPS : [],
-    editableConfigurationGroups: hasEditConfig ? INTEGRATION_CONFIGURATION_GROUPS : [],
+    configurationGroups,
+    editableConfigurationGroups,
     configurationUnavailable: ownConfig.some(({ availability }) => availability.reason === "read_failed"),
     credentialsReadOnly: matching("connection", "service")[0]?.credentials_edit === "read_only",
     readConnectors: readProjectedConnectors,

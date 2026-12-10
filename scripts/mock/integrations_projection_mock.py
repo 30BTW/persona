@@ -69,6 +69,14 @@ def build_capability_items():
                 "module_id": "lark", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "channel_kinds", "count": 1, "names": ["feishu"]},
+                {"point": "connectors", "count": 1, "names": ["larkcli"]},
+                {"point": "hub_routes", "count": 4, "names": [
+                    "GET /api/v1/bots/feishu", "PUT /api/v1/bots/feishu",
+                    "POST /api/v1/bots/feishu/pair", "POST /api/v1/bots/feishu/test",
+                ]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "extension", "id": "imessage"},
@@ -81,6 +89,9 @@ def build_capability_items():
                 "module_id": "imessage", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "connectors", "count": 1, "names": ["imessage"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "service", "id": "mail"},
@@ -93,6 +104,10 @@ def build_capability_items():
                 "module_id": "mail", "enabled": False, "loaded": False, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "connectors", "count": 1, "names": ["mail"]},
+                {"point": "shell_places", "count": 1, "names": ["mail"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "connector", "id": "github"},
@@ -105,6 +120,9 @@ def build_capability_items():
                 "module_id": "github", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "connectors", "count": 1, "names": ["github"]},
+            ],
         },
         # Featured built-in apps & voice
         {
@@ -118,6 +136,11 @@ def build_capability_items():
                 "module_id": "briefing", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": True,
             },
+            "contributions": [
+                {"point": "hub_routes", "count": 1, "names": ["POST /api/v1/later/{id}/handled"]},
+                {"point": "background_jobs", "count": 1, "names": ["briefing_schedule"]},
+                {"point": "prompt_sections", "count": 1, "names": ["briefing_context"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "recording"},
@@ -130,6 +153,14 @@ def build_capability_items():
                 "module_id": "recording", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "shell_places", "count": 1, "names": ["meetings"]},
+                {"point": "settings", "count": 4, "names": [
+                    "meeting_attendance_default", "meeting_transcription_extension",
+                    "meeting_quiet_minutes", "recording_audio_days",
+                ]},
+                {"point": "background_jobs", "count": 1, "names": ["recording_finalize"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "personal-todos"},
@@ -142,6 +173,46 @@ def build_capability_items():
                 "module_id": "personal-todos", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": True,
             },
+            "contributions": [
+                {"point": "mcp_tools", "count": 4, "names": ["todo_list", "todo_add", "todo_done", "todo_update"]},
+                {"point": "shell_places", "count": 1, "names": ["personal-todos"]},
+            ],
+        },
+        {
+            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "weekly-review"},
+            "name": "Weekly review",
+            "origin": "builtin_module",
+            "categories": ["apps"],
+            "tier": "featured",
+            "availability": {"state": "available"},
+            "module_lifecycle": {
+                "module_id": "weekly-review", "enabled": True, "loaded": True, "compiled": True,
+                "restart_required": False, "hot_reload": True,
+            },
+            "contributions": [
+                {"point": "hub_routes", "count": 3, "names": [
+                    "GET /api/v1/weekly-reviews", "POST /api/v1/weekly-reviews", "PUT /api/v1/weekly-review/settings",
+                ]},
+                {"point": "background_jobs", "count": 2, "names": ["weekly_review_prepare", "weekly_review_call"]},
+                {"point": "settings", "count": 1, "names": ["weekly-review"]},
+            ],
+        },
+        {
+            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "task-workspace"},
+            "name": "Task workspace",
+            "origin": "builtin_module",
+            "categories": ["apps"],
+            "tier": "featured",
+            "availability": {"state": "available"},
+            "module_lifecycle": {
+                "module_id": "task-workspace", "enabled": True, "loaded": True, "compiled": True,
+                "restart_required": False, "hot_reload": True,
+            },
+            "contributions": [
+                {"point": "shell_places", "count": 2, "names": ["tasks.page", "tasks.detail"]},
+                {"point": "settings", "count": 1, "names": ["task-workspace"]},
+                {"point": "background_jobs", "count": 1, "names": ["workspace_progress"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "office"},
@@ -154,6 +225,10 @@ def build_capability_items():
                 "module_id": "office", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "shell_places", "count": 1, "names": ["office.preview"]},
+                {"point": "node_programs", "count": 1, "names": ["office"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "extension", "id": "voice"},
@@ -166,6 +241,10 @@ def build_capability_items():
                 "module_id": "voice", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "voice", "count": 1, "names": ["realtime-voice"]},
+                {"point": "settings", "count": 2, "names": ["dictation_transcription_mode", "dictation_transcription_extension"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "extension", "id": "iphone"},
@@ -178,6 +257,9 @@ def build_capability_items():
                 "module_id": "phone-extra", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "node_programs", "count": 1, "names": ["iphone"]},
+            ],
         },
         # Installed marketplace extensions (including custom category + attention state)
         {
@@ -188,6 +270,9 @@ def build_capability_items():
             "categories": ["appearance"],
             "tier": "featured",
             "availability": {"state": "disabled"},
+            "contributions": [
+                {"point": "themes", "count": 2, "names": ["nord-light", "nord-dark"]},
+            ],
         },
         # Advanced built-in system capabilities (folded in default All view)
         {
@@ -201,6 +286,9 @@ def build_capability_items():
                 "module_id": "cache-monitor", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "ui", "count": 1, "names": ["cache-overview"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "extension", "id": "volc"},
@@ -213,6 +301,10 @@ def build_capability_items():
                 "module_id": "volc", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "transcription", "count": 1, "names": ["volc-asr"]},
+                {"point": "tts", "count": 1, "names": ["volc-tts"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "engines-extra"},
@@ -225,6 +317,40 @@ def build_capability_items():
                 "module_id": "engines-extra", "enabled": False, "loaded": False, "compiled": True,
                 "restart_required": False, "hot_reload": False,
             },
+            "contributions": [
+                {"point": "node_programs", "count": 2, "names": ["tern", "rex"]},
+            ],
+        },
+        {
+            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "execution-pools"},
+            "name": "Execution pools",
+            "origin": "builtin_module",
+            "categories": ["models_engines"],
+            "tier": "advanced",
+            "availability": {"state": "available"},
+            "module_lifecycle": {
+                "module_id": "execution-pools", "enabled": True, "loaded": True, "compiled": True,
+                "restart_required": False, "hot_reload": False,
+            },
+            "contributions": [
+                {"point": "settings", "count": 2, "names": ["models.pools", "models.computers"]},
+                {"point": "hub_routes", "count": 2, "names": ["GET /api/v1/execution-pools", "PUT /api/v1/execution-pools/{id}"]},
+            ],
+        },
+        {
+            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "screen-share"},
+            "name": "Screen sharing",
+            "origin": "builtin_module",
+            "categories": ["voice_media"],
+            "tier": "advanced",
+            "availability": {"state": "available"},
+            "module_lifecycle": {
+                "module_id": "screen-share", "enabled": True, "loaded": True, "compiled": True,
+                "restart_required": False, "hot_reload": False,
+            },
+            "contributions": [
+                {"point": "shell_places", "count": 1, "names": ["screen"]},
+            ],
         },
         {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "second-opinion"},
@@ -237,6 +363,10 @@ def build_capability_items():
                 "module_id": "second-opinion", "enabled": True, "loaded": True, "compiled": True,
                 "restart_required": False, "hot_reload": True,
             },
+            "contributions": [
+                {"point": "mcp_tools", "count": 2, "names": ["second_opinion_ask", "second_opinion_review"]},
+                {"point": "hub_routes", "count": 1, "names": ["POST /api/v1/second-opinion"]},
+            ],
         },
     ]
     by_key = {}
@@ -301,6 +431,84 @@ def register(d):
 
     capability_items = build_capability_items()
     capability_by_key = {(item["ref"]["kind"], item["ref"]["id"]): item for item in capability_items}
+    module_state_by_manager = {}
+
+    def initial_module_state():
+        state = {}
+        for item in capability_items:
+            lc = item.get("module_lifecycle")
+            if lc:
+                state[lc["module_id"]] = {
+                    "enabled": lc["enabled"],
+                    "loaded": lc["loaded"],
+                    "compiled": lc["compiled"],
+                    "hot_reload": lc["hot_reload"],
+                }
+        return state
+
+    def manager_modules(manager):
+        if manager not in module_state_by_manager:
+            module_state_by_manager[manager] = initial_module_state()
+        return module_state_by_manager[manager]
+
+    def sync_roster_features(manager):
+        entry = next((e for e in hub.MANAGERS["list"] if e["id"] == manager), None)
+        if not entry:
+            return
+        mods = manager_modules(manager)
+        entry["module_features"] = ["modules", *[f"module.{mid}" for mid, st in sorted(mods.items()) if st["loaded"]]]
+
+    def project_item(item, manager, include_names):
+        projected = with_owner(item, manager)
+        lc = projected.get("module_lifecycle")
+        if lc:
+            st = manager_modules(manager).get(lc["module_id"])
+            if st:
+                lc = dict(lc)
+                lc["enabled"] = st["enabled"]
+                lc["loaded"] = st["loaded"]
+                lc["restart_required"] = bool(lc["compiled"] and not lc["hot_reload"] and st["enabled"] != st["loaded"])
+                projected["module_lifecycle"] = lc
+                if not st["loaded"]:
+                    projected["availability"] = {"state": "module_off"}
+                elif projected["availability"]["state"] == "module_off":
+                    projected["availability"] = {"state": "available"}
+        if not include_names and "contributions" in projected:
+            projected["contributions"] = [
+                {"point": c["point"], "count": c["count"]}
+                for c in projected["contributions"]
+            ]
+        return projected
+
+    def capability_sections(item, manager):
+        if item["availability"]["state"] == "module_off":
+            return []
+        ref = item["ref"]
+        kind, res_id = ref["kind"], ref["id"]
+        if kind == "builtin_module":
+            return []
+        if kind == "service" and res_id == "feishu-bot":
+            return [
+                {"kind": "connection", "ref": ref, "availability": {"state": "available"}, "edit": "settings", "credentials_edit": "read_only"},
+                {"kind": "routing", "ref": {"manager": manager, "kind": "channel", "id": "feishu"}, "availability": {"state": "available"}, "edit": "settings"},
+                {"kind": "connection", "ref": {"manager": manager, "kind": "connector", "id": "larkcli"}, "availability": {"state": "available"}, "edit": "settings"},
+                {"kind": "routing", "ref": {"manager": manager, "kind": "connector", "id": "larkcli"}, "availability": {"state": "available"}, "edit": "settings"},
+            ]
+        if kind == "service" and res_id == "mail":
+            return [
+                {"kind": "connection", "ref": ref, "availability": {"state": "available"}, "edit": "settings"},
+                {"kind": "routing", "ref": ref, "availability": {"state": "available"}, "edit": "settings"},
+            ]
+        if kind == "connector":
+            return [
+                {"kind": "connection", "ref": ref, "availability": item["availability"], "edit": "settings"},
+                {"kind": "routing", "ref": ref, "availability": item["availability"], "edit": "settings"},
+            ]
+        if kind == "extension":
+            return [
+                {"kind": "configuration", "ref": ref, "availability": item["availability"], "edit": "settings"},
+            ]
+        return []
 
     def detail_for(key, manager):
         detail = with_owner(details[key], manager)
@@ -309,6 +517,7 @@ def register(d):
         return detail
 
     def seed():
+        module_state_by_manager.clear()
         entries = {entry["id"]: entry for entry in hub.MANAGERS["list"]}
         for manager, (name, projection, cap_catalog, labs) in MATRIX.items():
             if manager not in entries:
@@ -318,6 +527,7 @@ def register(d):
                 entries[manager]["integrations_projection_v1"] = True
             if cap_catalog:
                 entries[manager]["capabilities_catalog_v1"] = True
+                sync_roster_features(manager)
             hub.MANAGER_INTEGRATIONS_V2[manager] = labs
 
     def read(h, req):
@@ -353,7 +563,7 @@ def register(d):
             return h.send_json({"error": "Forbidden"}, 403)
         lang = resolve_lang((req.query.get("lang") or [""])[0] or h.headers.get("Accept-Language"))
         if req.path == CAPABILITIES_BASE:
-            items = [with_owner(item, manager) for item in capability_items]
+            items = [project_item(item, manager, include_names=False) for item in capability_items]
             categories = build_categories_meta(items, lang)
             return h.send_json({"categories": categories, "items": items, "total": len(items)})
         key = tuple(map(unquote, req.match.groups()))
@@ -361,7 +571,69 @@ def register(d):
         item = capability_by_key.get(canonical)
         if item is None:
             return h.send_json({"error": "Not Found"}, 404, add_error_code=False)
-        return h.send_json({"item": with_owner(item, manager), "sections": []})
+        projected = project_item(item, manager, include_names=True)
+        return h.send_json({"item": projected, "sections": capability_sections(projected, manager)})
+
+    def modules_view_for(manager):
+        mods = manager_modules(manager)
+        enabled = sorted(mid for mid, st in mods.items() if st["enabled"])
+        disabled = sorted(mid for mid, st in mods.items() if not st["enabled"])
+        loaded = sorted(mid for mid, st in mods.items() if st["loaded"])
+        restart_required = any(st["compiled"] and not st["hot_reload"] and st["enabled"] != st["loaded"] for st in mods.values())
+        return {
+            "enabled": enabled,
+            "disabled": disabled,
+            "opt_in": ["personal-todos", "task-workspace"],
+            "loaded": loaded,
+            "restart_required": restart_required,
+        }
+
+    def read_modules(h, req):
+        selection = hub.other_manager(h)
+        if selection and selection[1]:
+            return h.send_json(*selection[1])
+        manager = selection[0] if selection else hub.MANAGERS["default"]
+        if hub.is_read_only(h):
+            return h.send_json({"error": "Forbidden"}, 403)
+        return h.send_json(modules_view_for(manager))
+
+    def write_modules(h, req):
+        selection = hub.other_manager(h)
+        if selection and selection[1]:
+            return h.send_json(*selection[1])
+        manager = selection[0] if selection else hub.MANAGERS["default"]
+        if hub.is_read_only(h):
+            return h.send_json({"error": "Forbidden"}, 403)
+        try:
+            body = req.json()
+        except ValueError:
+            return h.send_json({"error": "Invalid JSON"}, 400)
+        mod_id = body.get("module")
+        state = body.get("state")
+        if not isinstance(mod_id, str) or state not in ("enabled", "disabled"):
+            return h.send_json({"error": "Invalid module switch request"}, 400)
+        mods = manager_modules(manager)
+        entry = mods.get(mod_id)
+        if entry is None:
+            entry = {"enabled": False, "loaded": False, "compiled": True, "hot_reload": False}
+            mods[mod_id] = entry
+        next_on = state == "enabled"
+        entry["enabled"] = next_on
+        if entry["hot_reload"]:
+            entry["loaded"] = next_on
+        sync_roster_features(manager)
+        return h.send_json(modules_view_for(manager))
+
+    def restart_manager_route(h, req):
+        if hub.is_read_only(h):
+            return h.send_json({"error": "Forbidden"}, 403)
+        manager = unquote(req.match.group(1))
+        mods = manager_modules(manager)
+        for st in mods.values():
+            if st["compiled"]:
+                st["loaded"] = st["enabled"]
+        sync_roster_features(manager)
+        return h.send_json({"ok": True, "manager": manager, "mode": "supervised"})
 
     def graduated(h, req):
         manager = h.headers.get("X-Persona-Manager") or req.query.get("manager", [""])[0]
@@ -381,4 +653,7 @@ def register(d):
     d.route("GET", BASE + r"/([^/]+)/([^/]+)", read)
     d.route("GET", CAPABILITIES_BASE, read_capabilities)
     d.route("GET", CAPABILITIES_BASE + r"/([^/]+)/([^/]+)", read_capabilities)
+    d.route("GET", "/api/v1/assistant/modules", read_modules)
+    d.route("PUT", "/api/v1/assistant/modules", write_modules)
+    d.route("POST", r"/api/v1/managers/([^/]+)/restart", restart_manager_route)
     d.route("PUT", "/api/v1/assistant", graduated)

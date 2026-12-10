@@ -20,13 +20,13 @@ export function ReviewSettings({ manager }: ModuleSettingsProps) {
   const active = hubServes(weeklyReviewFeature, undefined, manager);
   return (
     <div>
-      {active && <ReviewOptions />}
-      <PastReviews canStart={active} />
+      {active && <ReviewOptions key={`options:${manager ?? ""}`} manager={manager} />}
+      <PastReviews key={`past:${manager ?? ""}`} canStart={active} manager={manager} />
     </div>
   );
 }
 
-function ReviewOptions() {
+function ReviewOptions({ manager }: { manager?: string }) {
   const [value, setValue] = useState<WeeklyReviewSettings | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,12 +40,12 @@ function ReviewOptions() {
   useEffect(() => {
     let live = true;
     const owner = credentialOwner();
-    getReviewSettings().then(
+    getReviewSettings(manager).then(
       (v) => { if (live && credentialOwner() === owner) setValue(v); },
       (e: unknown) => { if (live && credentialOwner() === owner) setFailed(errorText(e)); },
     );
     return () => { live = false; };
-  }, [round]);
+  }, [round, manager]);
 
   const save = async (next: WeeklyReviewSettings) => {
     if (savingRef.current) return;
@@ -56,7 +56,7 @@ function ReviewOptions() {
     setValue(next); // shown at once; put back if the hub refuses it
     setBusy(true);
     try {
-      const saved = await putReviewSettings(next);
+      const saved = await putReviewSettings(next, manager);
       if (current()) setValue(saved);
     } catch (e) {
       if (current()) {
@@ -135,7 +135,7 @@ function ReviewOptions() {
 }
 
 /** Review my week, then the kept reviews, newest first; each opens its presenter. */
-function PastReviews({ canStart }: { canStart: boolean }) {
+function PastReviews({ canStart, manager }: { canStart: boolean; manager?: string }) {
   const [list, setList] = useState<WeeklyReviewSummary[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -149,12 +149,12 @@ function PastReviews({ canStart }: { canStart: boolean }) {
   useEffect(() => {
     let live = true;
     const owner = credentialOwner();
-    listReviews().then(
+    listReviews(manager).then(
       (v) => { if (live && credentialOwner() === owner) setList(v.reviews ?? []); },
       (e: unknown) => { if (live && credentialOwner() === owner) setFailed(errorText(e)); },
     );
     return () => { live = false; };
-  }, [round]);
+  }, [round, manager]);
   const start = async () => {
     if (startingRef.current) return;
     const owner = credentialOwner();
@@ -162,7 +162,7 @@ function PastReviews({ canStart }: { canStart: boolean }) {
     startingRef.current = true;
     setStarting(true);
     try {
-      const r = await startReview();
+      const r = await startReview(manager);
       if (current()) navigate(reviewPath(r.id));
     } catch (e) {
       if (current()) toast(t("weekly-review.start_failed", { error: errorText(e) }), "error");
