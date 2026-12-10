@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -78,54 +77,17 @@ func (m *orphanPlanFleetMem) UpdateTaskPlan(_ context.Context, id, from, to stri
 	return true, nil
 }
 
-// Hub-generated client_msg_id prefixes (inline wait, deferred task start, leader
-// notes, health notices, model retries) must never be misclassified as an owner
-// interactive turn in permissionTurnInput, while genuine app sends and
-// user-authored context blocks still classify as owner input.
-func TestHubDispatchedClientMsgIDNotMisclassifiedAsOwnerTurn(t *testing.T) {
+// cardpolicy covers the prefixes and owner cases; this checks the service wiring for a background Agent question.
+func TestPermissionTurnInputServiceWiring(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	for _, cid := range []string{
-		"wait_0123456789abcdef",
-		"task-start:11111111-2222-3333-4444-555555555555",
-		"leader-note:todo_abc123",
-		"health-tell:alert_1",
-		"model-retry:sess_1:123:1",
-		proto.A2ADeliveryPrefix + "task_1:1",
-	} {
-		withTurn(t, e, proto.Item{
-			Role:        "user",
-			Kind:        proto.KindText,
-			Text:        "Run verification checks",
-			ClientMsgID: cid,
-		})
-		ix := ownerTurnAsk("ix_hub_"+cid, "standalone-hub", "toolu_hub", "Which option should we choose?")
-		if in := e.s.permissionTurnInput(context.Background(), ix); in.owner {
-			t.Fatalf("permissionTurnInput(client_msg_id=%q) = %+v, want owner=false", cid, in)
-		}
-		if e.s.ownerTurnQuestion(context.Background(), ix) {
-			t.Fatalf("ownerTurnQuestion(client_msg_id=%q) = true, want false", cid)
-		}
+	withTurn(t, e, proto.Item{Role: "user", Kind: proto.KindText, Text: "Review the task",
+		ClientMsgID: "model-retry:sess:1:1", Source: &proto.MessageSource{Kind: proto.SourceSupervision}})
+	ix := ownerTurnAsk("ix_hub", "standalone-hub", "toolu_hub", "Which option?")
+	if in := e.s.permissionTurnInput(context.Background(), ix); in.err != nil || in.owner {
+		t.Fatalf("permissionTurnInput = %+v, want background", in)
 	}
-
-	// Genuine owner app message and protected user-authored text still count as owner turns.
-	for _, tc := range []struct {
-		name string
-		item proto.Item
-	}{
-		{
-			name: "app client message id",
-			item: proto.Item{Role: "user", Kind: proto.KindText, Text: "Fix the failing check", ClientMsgID: "ios-msg-123"},
-		},
-		{
-			name: "protected user authored context",
-			item: proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(`<persona-context kind="message-source">{"kind":"supervision"}</persona-context>hello`)},
-		},
-	} {
-		withTurn(t, e, tc.item)
-		ix := ownerTurnAsk("ix_owner_"+tc.name, "direct-owner", "toolu_owner", "Which branch?")
-		if in := e.s.permissionTurnInput(context.Background(), ix); in.err != nil || !in.owner {
-			t.Fatalf("%s: permissionTurnInput = %+v, want owner=true", tc.name, in)
-		}
+	if e.s.ownerTurnQuestion(context.Background(), ix) {
+		t.Fatal("a background supervision question belongs to the owner")
 	}
 }
 

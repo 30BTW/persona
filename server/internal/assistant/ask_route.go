@@ -1389,6 +1389,7 @@ func (s *Service) sendCardAttribution(ctx context.Context, ix proto.Interaction,
 	}
 	params := sendParams(ix.SessionID, msg, false)
 	params["steer"] = true
+	params["message_source"] = cardreceipt.AttributionSource()
 	if err := s.call(context.WithoutCancel(ctx), ix.MachineID, DeviceSessionSend, params, nil); err != nil {
 		s.logf("card %s: attribution session send failed: %v", ix.ID, err)
 		return false

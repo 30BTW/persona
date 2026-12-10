@@ -153,8 +153,10 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 			sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", RunMachineID: "server", RunSessionID: ix.SessionID})
 			sc.Mu.Unlock()
 			e.f.mu.Lock()
-			e.f.items = append(e.f.items, proto.Item{ID: "owner-input", ClientMsgID: "owner-message", Role: "user", Kind: proto.KindText,
-				Text: "Please investigate this with me", Queued: queued})
+			e.f.items = append(e.f.items,
+				proto.Item{ID: "allow-attribution", Role: "user", Kind: proto.KindText, Queued: true, Source: &proto.MessageSource{Kind: proto.SourceNotice}},
+				proto.Item{ID: "owner-input", ClientMsgID: "owner-message", Role: "user", Kind: proto.KindText,
+					Text: "Please investigate this with me", Queued: queued})
 			e.f.mu.Unlock()
 			// No in-memory owner presence is needed: the transcript survives a manager restart.
 			e.s.origins.mu.Lock()
@@ -191,23 +193,6 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 				t.Fatalf("next scheduled round did not retain the reviewer's denial: %+v", got)
 			}
 		})
-	}
-}
-
-func TestPermissionTurnKeepsTheOwnerCardAnswerInteractive(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginTask)
-	for _, tc := range []struct {
-		kind  string
-		owner bool
-	}{
-		{proto.SourceNotice, true},
-		{proto.SourcePatrol, false},
-	} {
-		e.f.setItems(proto.Item{ID: "input", Role: "user", Kind: proto.KindText, Text: "Continue with the next step.",
-			Source: &proto.MessageSource{Kind: tc.kind, OwnerSubscribed: true}})
-		if got := e.s.permissionTurnInput(context.Background(), ix); got.err != nil || got.owner != tc.owner {
-			t.Errorf("permission turn from %q = %+v, want owner %v", tc.kind, got, tc.owner)
-		}
 	}
 }
 
@@ -394,6 +379,58 @@ func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
 		}
 		answerOf(t, done)
 	})
+}
+
+// A supervisor allow receipt stays queued in the background turn; its provenance must let the next permission route.
+func TestCardAttributionKeepsNextSameTurnPermissionRoutable(t *testing.T) {
+	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e.f.mu.Lock()
+	e.f.items = []proto.Item{{ID: "inbox-input", Role: "user", Kind: proto.KindText,
+		Text: prompts.MessageSourceText("Handle the inbox item", &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"})}}
+	e.f.mu.Unlock()
+	done := e.raise(ix)
+	e.noticeWith("conv1", "interaction_id="+ix.ID)
+	answer := map[string]any{"machine": ix.MachineID, "session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}
+	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", answer); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+	var receipt string
+	waitFor(t, "card attribution send", func() bool {
+		e.f.mu.Lock()
+		defer e.f.mu.Unlock()
+		for _, p := range e.f.agentSent {
+			steer, _ := p["steer"].(bool)
+			sid, _ := p["session_id"].(string)
+			if steer && sid == ix.SessionID {
+				receipt, _ = p["text"].(string)
+				return receipt != ""
+			}
+		}
+		return false
+	})
+	e.f.mu.Lock()
+	e.f.items = append(e.f.items, proto.Item{ID: "allow-attribution", Role: "user", Kind: proto.KindText, Text: receipt, Queued: true})
+	e.f.mu.Unlock()
+	if in := e.s.permissionTurnInput(context.Background(), ix); in.err != nil || in.owner {
+		t.Fatalf("turn after attribution: owner=%v err=%v, want background", in.owner, in.err)
+	}
+	ix.ID = "ix_second_same_turn"
+	second := e.raise(ix)
+	e.noticeWith("conv1", "interaction_id="+ix.ID)
+	if got := e.pushesOf(ix.ID); got != 0 {
+		t.Fatalf("second same-turn permission pushed to owner %d times", got)
+	}
+	answer["interaction_id"], answer["allow"], answer["reason"] = ix.ID, false, "Reviewed the second request"
+	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", answer); err != nil {
+		t.Fatal(err)
+	}
+	if got := answerOf(t, second); got.Allow == nil || *got.Allow || got.Dismiss {
+		t.Fatalf("second same-turn permission did not route to its reviewer: %+v", got)
+	}
+	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: receipt}); src == nil || src.Kind != proto.SourceNotice || src.OwnerSubscribed {
+		t.Fatalf("attribution provenance = %+v, want a non-owner notice", src)
+	}
 }
 
 func TestUnattendedPermissionBypassesStaleEmptyHistoryCache(t *testing.T) {

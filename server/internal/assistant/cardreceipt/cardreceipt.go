@@ -90,6 +90,13 @@ func Attribution(lang i18n.Lang, kind, actor string) string {
 	}
 }
 
+// AttributionSource is the trusted provenance of a supervisor decision receipt steered into the source session. It is
+// a notice, not an owner-subscribed card answer: OwnerSubscribed must stay false or the next permission in the same
+// background turn would be classified as owner-owned.
+func AttributionSource() *proto.MessageSource {
+	return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
+}
+
 // StampAttribution records the same attribution on the resolution that goes to the node. It never overwrites a
 // precise message a caller already supplied, and a failed answer call must not invoke it.
 func StampAttribution(lang i18n.Lang, kind, actor string, r *proto.Resolution) {
