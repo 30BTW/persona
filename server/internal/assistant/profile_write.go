@@ -57,6 +57,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		WorkspaceCleanupRetention    taskworkspace.Retention `json:"workspace_cleanup_retention"`
 		Permission                   json.RawMessage         `json:"default_permission_mode"`
 		Readonly                     json.RawMessage         `json:"readonly_mode"`
+		ExtensionInstructionsMode    *string                 `json:"extension_instructions_mode"`
 		OrchestrationPolicyRaw       json.RawMessage         `json:"orchestration_policy"`
 		ConfirmAutonomous            *bool                   `json:"confirm_autonomous"`
 		OwnerWordsTriagePatch        json.RawMessage         `json:"owner_words_triage_enabled"`
@@ -163,6 +164,16 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.Readonly != nil {
 		if err := json.Unmarshal(in.Readonly, &in.ReadonlyMode); err != nil || !validReadonlyMode(in.ReadonlyMode) {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_readonly_mode"))
+			return
+		}
+		if !s.explicitSettingsTarget(w, r) {
+			return
+		}
+	}
+	var extInstrMode string
+	if in.ExtensionInstructionsMode != nil {
+		if err := settings.ValidateExtensionInstructionsModeHTTP(in.ExtensionInstructionsMode, &extInstrMode); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
 		if !s.explicitSettingsTarget(w, r) {
@@ -656,6 +667,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Readonly != nil {
 			v.ReadonlyMode = in.ReadonlyMode
+		}
+		if in.ExtensionInstructionsMode != nil {
+			v.ExtensionInstructionsMode = extInstrMode
 		}
 		if in.OrchestrationPolicyRaw != nil {
 			v.OrchestrationPolicy = in.OrchestrationPolicy

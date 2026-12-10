@@ -6,6 +6,7 @@
   "todos_v2_graduated": "ToDo の新しいレイアウトは標準になり、常に有効です。",
   "tasks_kernel_graduated": "タスク機能は標準になり、常に有効です。",
   "bad_readonly_mode": "読み取り専用タスクの保護は sandbox または prompt を指定してください。",
+  "bad_extension_instructions_mode": "拡張機能の指示の読み込み方式は inline または indexed を指定してください。",
   "launcher_agent": "{launcher}は{agent}を起動します。アシスタントに使えるのは、Claude Code、Codex、またはアシスタントとして動作できるランタイムを起動するランチャーだけです。",
   "manager_required": "設定を変更する前に、対象のアシスタントを選んでください。",
   "other_manager": "別のアシスタントが指定されています。対象の設定を読み直してから再試行してください。",

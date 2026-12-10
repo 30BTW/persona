@@ -6,6 +6,7 @@
   "todos_v2_graduated": "待办页的新布局已成为标准功能，始终开启。",
   "tasks_kernel_graduated": "任务已成为标准功能，始终开启。",
   "bad_readonly_mode": "只读任务保护必须是 sandbox 或 prompt。",
+  "bad_extension_instructions_mode": "扩展说明加载方式必须是 inline 或 indexed。",
   "launcher_agent": "{launcher} 跑的是 {agent}，助手只能用启动 Claude Code、Codex 或能当助手的 runtime 的启动器",
   "manager_required": "请先选择助手，再修改设置。",
   "other_manager": "请求指定了另一位助手，请重新读取目标助手的设置后再试。",

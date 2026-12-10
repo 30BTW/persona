@@ -317,15 +317,17 @@ func (s SelfCheckBloatSeverity) Valid() bool {
 type SelfCheckBloatKind string
 
 const (
-	SelfCheckBloatAssistantNotes  SelfCheckBloatKind = "assistant_notes"
-	SelfCheckBloatDirectionNotes  SelfCheckBloatKind = "direction_notes"
-	SelfCheckBloatRepoInstruction SelfCheckBloatKind = "repo_instruction"
+	SelfCheckBloatAssistantNotes        SelfCheckBloatKind = "assistant_notes"
+	SelfCheckBloatDirectionNotes        SelfCheckBloatKind = "direction_notes"
+	SelfCheckBloatRepoInstruction       SelfCheckBloatKind = "repo_instruction"
+	SelfCheckBloatExtensionInstructions SelfCheckBloatKind = "extension_instructions"
 )
 
 // Valid reports whether k is a supported instruction-bloat kind.
 func (k SelfCheckBloatKind) Valid() bool {
 	switch k {
-	case SelfCheckBloatAssistantNotes, SelfCheckBloatDirectionNotes, SelfCheckBloatRepoInstruction:
+	case SelfCheckBloatAssistantNotes, SelfCheckBloatDirectionNotes, SelfCheckBloatRepoInstruction,
+		SelfCheckBloatExtensionInstructions:
 		return true
 	default:
 		return false

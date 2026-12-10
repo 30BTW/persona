@@ -467,6 +467,32 @@ func AuditInstructionBloat(
 	return out
 }
 
+// AppendExtensionInstructionsBloat adds a read-only size metric for persistent extension instructions
+// without retaining or exposing content and without altering SelfCheckReport.Actionable().
+func AppendExtensionInstructionsBloat(out *assistantwire.SelfCheckInstructionBloat, extInstructions string) {
+	if out == nil || extInstructions == "" {
+		return
+	}
+	size, lines := MeasureText(extInstructions)
+	sev := ClassifyBloatSeverity(size, ExtensionInstructionsWarnBytes, ExtensionInstructionsCriticalBytes)
+	out.Items = append(out.Items, assistantwire.SelfCheckBloatItem{
+		Kind:          assistantwire.SelfCheckBloatExtensionInstructions,
+		Target:        string(assistantwire.SelfCheckBloatExtensionInstructions),
+		Bytes:         size,
+		Lines:         lines,
+		WarnBytes:     ExtensionInstructionsWarnBytes,
+		CriticalBytes: ExtensionInstructionsCriticalBytes,
+		Severity:      sev,
+	})
+	switch sev {
+	case assistantwire.SelfCheckBloatCritical:
+		out.CriticalCount++
+	case assistantwire.SelfCheckBloatWarn:
+		out.WarnCount++
+	}
+	SortBloatItems(out.Items)
+}
+
 // SortBloatItems sorts audited bloat items deterministically:
 // severity desc (critical > warn > ok), then bytes desc, then target asc, then kind asc.
 func SortBloatItems(items []assistantwire.SelfCheckBloatItem) {

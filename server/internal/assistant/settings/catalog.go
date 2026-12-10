@@ -78,6 +78,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "off by default; enable shorter Assistant instructions tailored to the active runtime. Applies when the conversation loads its instructions again",
 			Value: "true or false",
 		},
+		ExtensionInstructionsModeKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_extension_instructions_mode"),
+			About: "inline (the default): keep every extension's instructions inline in CLAUDE.md and AGENTS.md, byte-for-byte unchanged. " +
+				"indexed (opt-in): keep extension blocks up to 512 UTF-8 bytes inline, materialize larger blocks to 1-hop managed skill reference files " +
+				"(.claude/skills/persona-ext-guides/references/ and .agents/skills/persona-ext-guides/references/), and leave compact index lines in CLAUDE.md and AGENTS.md. " +
+				"Older nodes and write/conflict errors fall back automatically to full inline instructions; switching back to inline removes the managed reference directory",
+			Value: `"inline" (default) or "indexed"`,
+		},
 		"assistant.conversation_topics_context": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_conversation_topics_context"),
 			About: "off by default; when on, each turn's context and compaction recovery list the conversation's open topics. " +
@@ -908,6 +916,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.standing_authorizations":             "title_standing_authorizations",
 	"assistant.notes":                               "title_notes",
 	"assistant.prompt_runtime_slim":                 "title_prompt_runtime_slim",
+	ExtensionInstructionsModeKey:                    "title_extension_instructions_mode",
 	"assistant.conversation_topics_context":         "title_conversation_topics_context",
 	"assistant.conversation_topics_auto":            "title_conversation_topics_auto",
 	"assistant.main_tasks_quiet":                    "title_main_tasks_quiet",

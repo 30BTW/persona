@@ -35,6 +35,11 @@ const (
 	// RepoInstructionCriticalBytes is the critical size threshold for bound repository AGENTS.md / CLAUDE.md (32 KiB).
 	RepoInstructionCriticalBytes int64 = 32 * 1024
 
+	// ExtensionInstructionsWarnBytes is the warning size threshold for persistent extension instructions (12 KiB).
+	ExtensionInstructionsWarnBytes int64 = 12 * 1024
+	// ExtensionInstructionsCriticalBytes is the critical size threshold for persistent extension instructions (19 KiB).
+	ExtensionInstructionsCriticalBytes int64 = 19 * 1024
+
 	// BloatMaxRepos caps deduplicated bound repositories probed per self-check call.
 	BloatMaxRepos = 20
 	// BloatRepoProbeTimeout caps the combined wall-clock budget for all repository instruction probes.

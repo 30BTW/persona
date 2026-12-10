@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -190,15 +191,24 @@ func (ps *extensions) extensionSkillsFor(machine, platform string) []ExtensionSk
 // assistant directory calls this; the health and space tracks replace the whole markdown with their own baseline in
 // assistant.prepareSpaceIf, so the sections never reach them.
 func (ps *extensions) extensionInstructions(ctx context.Context, base string) string {
+	instructions, _ := ps.extensionInstructionBlocks(ctx, base)
+	return instructions
+}
+
+// extensionInstructionBlocks returns the concatenated inline instructions and the corresponding per-extension
+// blocks in deterministic registry order. Concatenating every block's Content is byte-for-byte identical to the
+// returned inline instructions string.
+func (ps *extensions) extensionInstructionBlocks(ctx context.Context, base string) (string, []assistantwire.ExtensionInstructionBlock) {
 	if ps == nil {
-		return ""
+		return "", nil
 	}
 	data := ps.dataInstructions(ctx, base)
 	lang := i18n.Default
 	if ps.h != nil {
 		lang = ps.h.userLang()
 	}
-	var b strings.Builder
+	var all strings.Builder
+	var blocks []assistantwire.ExtensionInstructionBlock
 	// sectionBytes counts the rendered section blocks already written across every extension, so the 24 KB budget is
 	// global to one render and a skipped block leaves room for the smaller sections that follow.
 	sectionBytes := 0
@@ -208,22 +218,58 @@ func (ps *extensions) extensionInstructions(ctx context.Context, base string) st
 		if !p.Record.Enabled || p.Problem != "" || extension.DeclaresMemorySources(p) {
 			continue
 		}
+		var rawBuf strings.Builder
+		var bodyParts []string
 		for _, a := range p.Manifest.AssistantParts() { // with the declarative instructions (contributes.prompts)
 			if a.Instructions == "" || p.Dir == "" {
 				continue
 			}
 			text, err := os.ReadFile(filepath.Join(p.Dir, filepath.FromSlash(a.Instructions)))
-			if err != nil || len(strings.TrimSpace(string(text))) == 0 {
+			trimmed := strings.TrimSpace(string(text))
+			if err != nil || len(trimmed) == 0 {
 				continue
 			}
-			b.WriteString("\n\n<!-- plugin " + p.Record.ID + " -->\n")
-			b.WriteString(strings.TrimSpace(string(text)))
-			b.WriteString("\n")
+			rawBuf.WriteString("\n\n<!-- plugin " + p.Record.ID + " -->\n")
+			rawBuf.WriteString(trimmed)
+			rawBuf.WriteString("\n")
+			bodyParts = append(bodyParts, trimmed)
 		}
-		ps.writePromptSections(&b, p, lang, &sectionBytes)
-		b.WriteString(data[p.Record.ID])
+		var secBuf strings.Builder
+		ps.writePromptSections(&secBuf, p, lang, &sectionBytes)
+		if secBuf.Len() > 0 {
+			rawBuf.WriteString(secBuf.String())
+			if trimmed := strings.TrimSpace(secBuf.String()); trimmed != "" {
+				bodyParts = append(bodyParts, trimmed)
+			}
+		}
+		if dataText := data[p.Record.ID]; dataText != "" {
+			rawBuf.WriteString(dataText)
+			if trimmed := strings.TrimSpace(dataText); trimmed != "" {
+				bodyParts = append(bodyParts, trimmed)
+			}
+		}
+		if rawBuf.Len() == 0 {
+			continue
+		}
+		content := rawBuf.String()
+		all.WriteString(content)
+		displayName := strings.TrimSpace(p.Record.ID)
+		summary := ""
+		if p.Manifest != nil {
+			if name := strings.TrimSpace(p.Manifest.Name); name != "" {
+				displayName = name
+			}
+			summary = strings.TrimSpace(p.Manifest.Description)
+		}
+		blocks = append(blocks, assistantwire.ExtensionInstructionBlock{
+			Extension:   p.Record.ID,
+			DisplayName: displayName,
+			Summary:     summary,
+			Content:     content,
+			Body:        strings.Join(bodyParts, "\n\n"),
+		})
 	}
-	return b.String()
+	return all.String(), blocks
 }
 
 // writePromptSections appends one extension's switched-on prompt_sections, in manifest order, right after its package

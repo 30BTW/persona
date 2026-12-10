@@ -14,6 +14,12 @@ import (
 // What the assistant asks of the connectors and the extensions for its directory (app.call connectors.*,
 // plugins.*), answered here in its process; the hub answered it before (its assistant_apps.go).
 
+type pluginsAssistantResponse struct {
+	Instructions      string                                    `json:"instructions"`
+	InstructionBlocks []assistantwire.ExtensionInstructionBlock `json:"instruction_blocks,omitempty"`
+	Skills            []ExtensionSkill                          `json:"skills"`
+}
+
 func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall) (any, error) {
 	var a struct {
 		MachineID string   `json:"machine_id"`
@@ -47,7 +53,12 @@ func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall)
 	case assistantwire.AppConnectors + " " + assistantwire.ConnectorsLarkTopic:
 		return h.observeLarkTopic(ctx, p.Params)
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsAssistant:
-		return map[string]any{"instructions": h.extensions.extensionInstructions(ctx, a.BaseDigest), "skills": h.extensions.extensionSkillsFor(a.MachineID, h.skillPlatform(a.MachineID))}, nil
+		instructions, blocks := h.extensions.extensionInstructionBlocks(ctx, a.BaseDigest)
+		return pluginsAssistantResponse{
+			Instructions:      instructions,
+			InstructionBlocks: blocks,
+			Skills:            h.extensions.extensionSkillsFor(a.MachineID, h.skillPlatform(a.MachineID)),
+		}, nil
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsProjectContext: // extension_prompt_context.go
 		return assistantwire.ExtensionContextResult{Blocks: h.extensions.projectContext(a.Projects)}, nil
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsInboxContext:

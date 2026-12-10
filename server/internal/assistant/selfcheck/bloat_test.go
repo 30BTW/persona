@@ -421,3 +421,41 @@ func TestSafeRepoLabelsDisambiguationAndCap(t *testing.T) {
 		t.Fatalf("capped len = %d, want %d", len(got), BloatMaxRepos)
 	}
 }
+
+func TestAppendExtensionInstructionsBloat(t *testing.T) {
+	if !assistantwire.SelfCheckBloatExtensionInstructions.Valid() {
+		t.Fatal("SelfCheckBloatExtensionInstructions.Valid() = false")
+	}
+	bloat := AuditInstructionBloat(context.Background(), "", nil, nil, false, nil)
+	AppendExtensionInstructionsBloat(bloat, "")
+	if len(bloat.Items) != 0 {
+		t.Fatalf("empty extension instructions should not append item: %+v", bloat.Items)
+	}
+
+	marker := "EXT_GUIDE_CONTENT_MARKER"
+	text := marker + "\n" + strings.Repeat("guide line\n", 1800) // > 19 KiB -> critical
+	AppendExtensionInstructionsBloat(bloat, text)
+	if bloat.CriticalCount != 1 || bloat.WarnCount != 0 || len(bloat.Items) != 1 {
+		t.Fatalf("unexpected bloat summary: %+v", bloat)
+	}
+	it := bloat.Items[0]
+	if it.Kind != assistantwire.SelfCheckBloatExtensionInstructions || it.Target != "extension_instructions" {
+		t.Fatalf("unexpected item kind/target: %+v", it)
+	}
+	if it.Bytes != int64(len(text)) || it.Lines <= 0 || it.Severity != assistantwire.SelfCheckBloatCritical {
+		t.Fatalf("unexpected item metrics: %+v", it)
+	}
+
+	rep := assistantwire.SelfCheckReport{WindowHours: 24, InstructionBloat: bloat}
+	rep.Recommendations = BuildRecommendations(i18n.En, &rep, nil, 0, "", 10, 1, 5)
+	if rep.Actionable() {
+		t.Fatalf("extension_instructions bloat must not flip Actionable(): %+v", rep.Recommendations)
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), marker) {
+		t.Fatalf("serialized bloat report leaked extension content")
+	}
+}

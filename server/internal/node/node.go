@@ -3848,6 +3848,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			SettingsV2        bool                        `json:"settings_v2"`
 			// NonClaude carries runtime-neutral instructions.
 			NonClaude nodeproto.AssistantInstructionVariants `json:"non_claude_instructions"`
+			// ExtensionInstructionsIndex carries opt-in indexed extension instructions and managed reference files.
+			ExtensionInstructionsIndex *nodeproto.ExtensionInstructionsIndex `json:"extension_instructions_index,omitempty"`
 			// Connectors are the hub's signed in: the built-in skills that need one go in the directory (Requires).
 			Connectors []string `json:"connectors"`
 			// CLIs are their command lines (name → connector id), on the assistant's PATH (node/clicall.go).
@@ -3882,10 +3884,34 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		fullClaudeMD := a.ClaudeMD
+		fullNonClaudeMD := a.NonClaude.Full
 		nonClaudeMD := a.NonClaude.Full
 		compactViews := false
 		n.assistantSkillsMu.Lock()
 		defer n.assistantSkillsMu.Unlock()
+		if a.Space == nil {
+			if idx := a.ExtensionInstructionsIndex; idx != nil && len(idx.Guides) > 0 {
+				if err := syncExtensionGuideFiles(dir, idx.Guides); err != nil {
+					n.logger.Printf("assistant: extension guides fallback to inline: %v", err)
+				} else {
+					if idx.ClaudeMD != "" {
+						a.ClaudeMD = idx.ClaudeMD
+					}
+					if idx.WorkGuideMD != "" {
+						a.WorkGuideMD = idx.WorkGuideMD
+					}
+					if idx.ViewsGuideMD != "" {
+						a.ViewsGuideMD = idx.ViewsGuideMD
+					}
+					if idx.NonClaude.Full != "" {
+						a.NonClaude = idx.NonClaude
+						nonClaudeMD = a.NonClaude.Full
+					}
+				}
+			} else if err := syncExtensionGuideFiles(dir, nil); err != nil {
+				n.logger.Printf("assistant: cleanup extension guides: %v", err)
+			}
+		}
 		// Before every message: a connector signed out since the last one takes its skill (and tg) away.
 		key := assistantPrepareDir(dir)
 		var prepCats string
@@ -3946,8 +3972,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		nonClaudeFallback := filepath.Join(dir, assistantNonClaudeFallback)
-		if a.NonClaude.Full != "" {
-			if err := writeIfChanged(nonClaudeFallback, []byte(a.NonClaude.Full)); err != nil {
+		if fullNonClaudeMD != "" {
+			if err := writeIfChanged(nonClaudeFallback, []byte(fullNonClaudeMD)); err != nil {
 				return nil, err
 			}
 		} else if err := os.Remove(nonClaudeFallback); err != nil && !os.IsNotExist(err) {

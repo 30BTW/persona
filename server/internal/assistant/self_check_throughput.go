@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
+	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/selfcheck"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -869,5 +870,17 @@ func collectSelfCheckInstructionBloat(ctx context.Context, s *Service) *assistan
 		return measures, skipped
 	}
 
-	return selfcheck.AuditInstructionBloat(ctx, assistantNotes, dirInputs, repos, directionsUnknown, probe)
+	out := selfcheck.AuditInstructionBloat(ctx, assistantNotes, dirInputs, repos, directionsUnknown, probe)
+	if s.hub != nil {
+		var extPlugins struct {
+			Instructions      string                                    `json:"instructions"`
+			InstructionBlocks []assistantwire.ExtensionInstructionBlock `json:"instruction_blocks"`
+		}
+		if err := s.appCall(ctx, AppPlugins, PluginsAssistant, struct {
+			Machine string `json:"machine_id"`
+		}{Machine: cfg.MachineID}, &extPlugins); err == nil {
+			selfcheck.AppendExtensionInstructionsBloat(out, instprep.EffectiveExtensionInstructionsText(cfg.ExtensionInstructionsMode, extPlugins.Instructions, extPlugins.InstructionBlocks))
+		}
+	}
+	return out
 }
