@@ -182,7 +182,7 @@ final class PagerScrollView: UIScrollView, UIScrollViewDelegate {
         let target = min(max(0, wanted), max(0, count - 1))
         // A swipe under way decides where it ends; the binding catches up when it comes to rest.
         guard target != page, resting, !moving else { return }
-        let jump = abs(target - page) > 1 || window == nil || bounds.width == 0
+        let jump = abs(target - page) > 1 || window == nil || bounds.width == 0 || Theme.Motion.reduced
         page = target
         if jump {
             contentOffset.x = PagerMath.offset(page: target, width: bounds.width, count: count)
@@ -263,7 +263,7 @@ final class PagerScrollView: UIScrollView, UIScrollViewDelegate {
         let x = contentOffset.x
         let target = PagerMath.nearestPage(offset: x, width: bounds.width, count: count)
         let to = PagerMath.offset(page: target, width: bounds.width, count: count)
-        if PagerMath.isAligned(offset: x, width: bounds.width, count: count) {
+        if PagerMath.isAligned(offset: x, width: bounds.width, count: count) || Theme.Motion.reduced {
             moving = false
             if x != to { contentOffset.x = to }
             arrive(at: target)
@@ -492,13 +492,14 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
     @objc private func singleTapped() { handlers.tap() }
 
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+        let animated = !Theme.Motion.reduced
         if !isFitted {
-            setZoomScale(minimumZoomScale, animated: true)
+            setZoomScale(minimumZoomScale, animated: animated)
         } else {
             let scale = ZoomMath.doubleTapScale(fitted: imageView.bounds.size, bounds: bounds.size, maximum: maximumZoomScale)
             let finger = g.location(in: self)
             let shown = CGPoint(x: finger.x - contentOffset.x, y: finger.y - contentOffset.y)
-            zoom(to: ZoomMath.doubleTapRect(at: g.location(in: imageView), finger: shown, scale: scale, bounds: bounds.size), animated: true)
+            zoom(to: ZoomMath.doubleTapRect(at: g.location(in: imageView), finger: shown, scale: scale, bounds: bounds.size), animated: animated)
         }
         Haptics.tap()
     }
@@ -508,7 +509,7 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
         let progress = ZoomMath.pullProgress(translation: t.y, height: bounds.height)
         switch g.state {
         case .changed:
-            // A second finger: it was a pinch after all. Ends the pull (the picture springs back, nothing closes).
+            // A second finger: it was a pinch after all. Ends the pull and restores the picture.
             let pinching = pinchGestureRecognizer.map { $0.state == .began || $0.state == .changed } ?? false
             guard ZoomMath.pullGoesOn(touches: g.numberOfTouches, pinching: pinching) else {
                 g.isEnabled = false
@@ -522,12 +523,20 @@ final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
             if g.state == .ended, ZoomMath.pullCloses(translation: t.y, velocity: g.velocity(in: self).y) {
                 handlers.pullEnd(true)
             } else {
-                UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) {
-                    self.imageView.transform = .identity
-                }
+                resetPull()
                 handlers.pullEnd(false)
             }
         default: break
+        }
+    }
+
+    private func resetPull() {
+        if Theme.Motion.reduced {
+            UIView.performWithoutAnimation { imageView.transform = .identity }
+        } else {
+            UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) {
+                self.imageView.transform = .identity
+            }
         }
     }
 

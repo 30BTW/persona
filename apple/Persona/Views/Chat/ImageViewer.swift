@@ -64,6 +64,7 @@ struct ImageViewer: View {
     var attach: ((UIImage) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var presentation: ViewerPresentation?
     @State private var closeAfterEditing = false
     @State private var decoded: [Int: UIImage] = [:]
@@ -127,6 +128,7 @@ struct ImageViewer: View {
     /// The bars: shown, and not while the picture is being pulled away.
     private var barsOpacity: Double { showsChrome ? Double(max(0, 1 - pull * 3)) : 0 }
     private var chromeInteractive: Bool { showsChrome && pull == 0 && presentation == nil }
+    private var chromeMotion: Animation { reduceMotion ? Theme.Motion.tabFade : Theme.Motion.state }
 
     /// What covers the page's edges: the bars while they are shown (a little clear of them), else only the status bar
     /// and the Home indicator. A zoomed picture scrolls clear of it, so every edge of it can be brought into view; it
@@ -148,7 +150,7 @@ struct ImageViewer: View {
             (showsChrome ? Theme.Viewer.canvas : Theme.Viewer.immersive)
                 .opacity(Double(1 - pull))
                 .ignoresSafeArea()
-                .animation(Theme.Motion.state, value: showsChrome)
+                .animation(chromeMotion, value: showsChrome)
                 .sheet(item: fileSheet) { FileViewer(ref: $0) }
             pager
                 .allowsHitTesting(presentation == nil)
@@ -157,7 +159,7 @@ struct ImageViewer: View {
                 .opacity(barsOpacity)
                 .allowsHitTesting(chromeInteractive)
                 .accessibilityHidden(!chromeInteractive)
-                .animation(Theme.Motion.state, value: showsChrome)
+                .animation(chromeMotion, value: showsChrome)
         }
         .coordinateSpace(.named(BarsCover.space))
         .fullScreenCover(item: editorCover, onDismiss: {
@@ -210,7 +212,7 @@ struct ImageViewer: View {
                        onTap: toggleChrome,
                        onPull: { pull = $0 },
                        onPullEnd: { close in
-                           if close { dismiss() } else { withAnimation(Theme.Motion.state) { pull = 0 } }
+                           if close { dismiss() } else { withAnimation(chromeMotion) { pull = 0 } }
                        },
                        onNeed: { i in Task { await load(i) } },
                        failed: failed,
@@ -527,6 +529,9 @@ enum ViewerLoader {
 private struct ViewerThumbStrip: View {
     var images: [ViewerImage]
     @Binding var index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectionMotion: Animation? { reduceMotion ? nil : Theme.Motion.state }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -536,7 +541,7 @@ private struct ViewerThumbStrip: View {
                     .scrollIndicators(.hidden)
                     .contentMargins(.horizontal, Theme.Space.page, for: .scrollContent)
                     .onAppear { proxy.scrollTo(index, anchor: .center) }
-                    .onChange(of: index) { _, i in withAnimation(Theme.Motion.state) { proxy.scrollTo(i, anchor: .center) } }
+                    .onChange(of: index) { _, i in withAnimation(selectionMotion) { proxy.scrollTo(i, anchor: .center) } }
             }
         }
         .accessibilityIdentifier("viewer-thumbs")
@@ -547,7 +552,7 @@ private struct ViewerThumbStrip: View {
             ForEach(images.indices, id: \.self) { i in
                 Button {
                     Haptics.tap()
-                    withAnimation(Theme.Motion.state) { index = i }
+                    withAnimation(selectionMotion) { index = i }
                 } label: {
                     ViewerThumb(item: images[i])
                         .scaledFrame(width: i == index ? Theme.Size.avatarXL : Theme.Size.wellS, height: Theme.Size.wellXL)
@@ -560,7 +565,7 @@ private struct ViewerThumbStrip: View {
                 .accessibilityAddTraits(i == index ? .isSelected : [])
             }
         }
-        .animation(Theme.Motion.state, value: index)
+        .animation(selectionMotion, value: index)
     }
 }
 

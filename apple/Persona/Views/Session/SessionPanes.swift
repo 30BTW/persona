@@ -43,6 +43,7 @@ struct TerminalPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: SessionKey
     @State private var feed: TerminalFeed
     @State private var input = ""
@@ -131,8 +132,8 @@ struct TerminalPanel: View {
         .background(Color(hex: side.background), in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
         // The controls on the terminal take its look: dark keys on the dark theme whatever the app's appearance.
         .environment(\.colorScheme, side.isDark ? .dark : .light)
-        .animation(Theme.Motion.standard, value: typing)
-        .animation(Theme.Motion.standard, value: keyboardUp)
+        .animation(reduceMotion ? nil : Theme.Motion.standard, value: typing)
+        .animation(reduceMotion ? nil : Theme.Motion.standard, value: keyboardUp)
         .onChange(of: keyboardUp) { _, up in onKeyboard?(up) }
         .task {
             // Resume in Terminal (#5521): once, the way its Resume Session does, so the progress and the Agent show here.
@@ -223,7 +224,7 @@ struct TerminalPanel: View {
         VStack(spacing: Theme.Space.s) {
             if !autoHideKeys || typing || keyboardUp || mods.active {
                 TerminalKeyBar(mods: $mods, visible: Set(visibleKeys.split(separator: ",").map(String.init)),
-                               shortcuts: { withAnimation(.spring(duration: 0.3, bounce: 0.25)) { showShortcuts.toggle() } },
+                               shortcuts: { withAnimation(reduceMotion ? nil : Theme.Motion.springBack) { showShortcuts.toggle() } },
                                shortcutsOn: showShortcuts,
                                paste: pasteClipboard,
                                photos: { pickingPhotos = true },
@@ -237,10 +238,10 @@ struct TerminalPanel: View {
                                            send: { send(["enter"], text: $0); showShortcuts = false },
                                            edit: { showShortcuts = false; showSettings = true })
                                 .padding(.bottom, 52)
-                                .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                                .transition(reduceMotion ? .identity : .scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                         }
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
             if !direct {
                 if typing, !suggestions.isEmpty {
@@ -397,8 +398,8 @@ struct TerminalPanel: View {
                         .allowsHitTesting(false)
                 }
             }
-            .animation(Theme.Motion.standard, value: feed.paused)
-            .animation(Theme.Motion.standard, value: pinchHUD == nil)
+            .animation(reduceMotion ? nil : Theme.Motion.standard, value: feed.paused)
+            .animation(reduceMotion ? Theme.Motion.tabFade : Theme.Motion.standard, value: pinchHUD == nil)
     }
 
     private var liveContent: some View {
@@ -458,13 +459,13 @@ struct TerminalPanel: View {
                 .themedButton()
             }
             .padding(Theme.Space.m)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if Self.touchTips, !tipsSeen {
             TerminalTips(direct: direct, openSettings: { tipsSeen = true; showSettings = true }) {
-                withAnimation(Theme.Motion.standard) { tipsSeen = true }
+                withAnimation(reduceMotion ? Theme.Motion.tabFade : Theme.Motion.standard) { tipsSeen = true }
             }
             .padding(Theme.Space.m)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -911,6 +912,7 @@ struct TerminalTips: View {
 /// next try is — and a button to try now. Hidden while refreshes keep arriving. Before the first screen it counts from
 /// when the terminal asked for it (waitingSince), as the web does: a wait never goes unexplained (#6327).
 struct TerminalLinkStatus: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var lastOK: Date?
     var failure: String?
     var nextTry: Date
@@ -948,7 +950,7 @@ struct TerminalLinkStatus: View {
                 .padding(.vertical, Theme.Space.s)
                 .background(tint, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
                 .padding([.horizontal, .top], Theme.Space.sm)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
     }
@@ -1005,6 +1007,7 @@ struct BackgroundStallLine: View {
 
 /// Commands and subagents Claude left running in the background. Tap one to read its output file.
 struct BackgroundTasksStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var tasks: [BackgroundTask]
     var stalledSince: Date? = nil
     var openOutput: (BackgroundTask) -> Void
@@ -1036,7 +1039,7 @@ struct BackgroundTasksStrip: View {
     private var toggle: some View {
         Button {
             Haptics.tap()
-            withAnimation(Theme.Motion.standard) { expanded.toggle() }
+            withAnimation(reduceMotion ? nil : Theme.Motion.standard) { expanded.toggle() }
         } label: {
             if AppStyle.current.usesBeautifulUI {
                 ToolRunTitle(isOpen: expanded) {
@@ -1234,6 +1237,7 @@ struct ActivitySheet: View {
 
 /// The /loop driving this agent: what it repeats, how often, when it wakes next — and a way to stop it.
 struct LoopStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var loop: LoopInfo
     var stop: () -> Void
     @State var expanded = false
@@ -1267,7 +1271,7 @@ struct LoopStrip: View {
                 .tint(Theme.danger)
             }
             .contentShape(.rect)
-            .onTapGesture { withAnimation(Theme.Motion.standard) { expanded.toggle() } }
+            .onTapGesture { withAnimation(reduceMotion ? nil : Theme.Motion.standard) { expanded.toggle() } }
             if expanded {
                 Text(loop.task).font(Theme.Font.secondary).foregroundStyle(.secondary).textSelection(.enabled)
                 if let r = loop.reason, !r.isEmpty {
@@ -1328,6 +1332,7 @@ extension EnvironmentValues {
 /// header has one status line instead (`HeaderStatusLine`). Tap one to read its conversation in the same chat UI. When some of `all` are not chips
 /// (finished, nested), 「全部子 Agent N」 at the end opens every one by who launched whom.
 struct AgentStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var agents: [Subagent]
     var all: [Subagent]
     var viewing: String?
@@ -1353,7 +1358,7 @@ struct AgentStrip: View {
             // also scrolled the page around it and shifted the whole header).
             .onChange(of: viewing) { _, id in
                 guard let id else { return }
-                withAnimation(Theme.Motion.standard) { proxy.scrollTo(id, anchor: .trailing) }
+                withAnimation(reduceMotion ? nil : Theme.Motion.standard) { proxy.scrollTo(id, anchor: .trailing) }
             }
         }
         .sheet(isPresented: $showAll) {

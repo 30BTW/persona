@@ -659,7 +659,12 @@ struct AttachTabBar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         if tab == selected {
-                            Capsule().fill(Theme.Fill.chip).matchedGeometryEffect(id: "lens", in: lens)
+                            let highlight = Capsule().fill(Theme.Fill.chip)
+                            if reduceMotion {
+                                highlight
+                            } else {
+                                highlight.matchedGeometryEffect(id: "lens", in: lens)
+                            }
                         }
                     }
                     .contentShape(.rect)

@@ -167,7 +167,6 @@
     "rawSymbol" : 1
   },
   "Persona\/Views\/Session\/SessionPanes.swift" : {
-    "animation" : 1,
     "padding" : 1
   },
   "Persona\/Views\/Session\/Terminal\/TerminalTheme.swift" : {

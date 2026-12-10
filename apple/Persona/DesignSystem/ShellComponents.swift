@@ -353,11 +353,12 @@ private struct SegmentPress: ViewModifier {
 /// the finger lands, fading on the state spring as it lifts.
 private struct SegmentPressFill: View {
     @Environment(\.shellSegmentPressed) private var pressed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Capsule().fill(Theme.Fill.pressed)
             .opacity(pressed ? 1 : 0)
-            .animation(pressed ? nil : Theme.Motion.state, value: pressed)
+            .animation(pressed ? nil : (reduceMotion ? Theme.Motion.tabFade : Theme.Motion.state), value: pressed)
             .allowsHitTesting(false)
     }
 }
@@ -376,12 +377,13 @@ private struct PagerPill: View {
     let shell: ShellState
     var follows: Bool
     @Environment(\.buiTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { g in
             let count = shell.pager.pageCount
             let n = CGFloat(count)
-            let at = follows ? min(n - 1, max(0, shell.pager.position)) : CGFloat(shell.page)
+            let at = follows && !reduceMotion ? min(n - 1, max(0, shell.pager.position)) : CGFloat(shell.page)
             let size = CGSize(width: g.size.width / n, height: g.size.height)
             let offset = CGSize(width: at * size.width, height: 0)
             ForEach(0..<count, id: \.self) { i in
@@ -681,7 +683,7 @@ private struct SwitchMotion: ViewModifier {
                 .allowsHitTesting(!up)
                 .accessibilityHidden(up)
         } else {
-            content.animation(Theme.Motion.state, value: chosen)
+            content.animation(reduceMotion ? nil : Theme.Motion.state, value: chosen)
         }
     }
 }

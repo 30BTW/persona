@@ -475,6 +475,7 @@ enum MessageSwipe {
 
 private struct MessageActionBarHost: ViewModifier {
     @Environment(MessageMenu.self) private var menu: MessageMenu?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.layoutDirection) private var direction
     #endif
@@ -556,7 +557,7 @@ private struct MessageActionBarHost: ViewModifier {
     private func ended(_ x: CGFloat) {
         if armed { menu?.quote?(text, id, isUser, nil) }
         armed = false
-        withAnimation(Theme.Motion.springBack) { drag = 0 }
+        withAnimation(reduceMotion ? nil : Theme.Motion.springBack) { drag = 0 }
     }
 }
 

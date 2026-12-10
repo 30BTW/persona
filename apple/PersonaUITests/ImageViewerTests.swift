@@ -133,6 +133,24 @@ final class ImageViewerTests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), "a pull down did not close the viewer")
     }
 
+    @MainActor func testShortPullRestoresTheBarsAtTheSamePicture() throws {
+        let app = open(Self.fresh)
+        HomeScreen.dismissIconNote()
+        let close = app.buttons["viewer-close"]
+        let page = app.descendants(matching: .any)["viewer-page-1"]
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { close.isHittable })
+
+        let middle = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 70)),
+                     withVelocity: .slow, thenHoldForDuration: 0.2)
+
+        let title = app.descendants(matching: .any)["viewer-title"]
+        XCTAssertTrue(waitUntil { close.isHittable && title.label.contains("2 / 5") })
+        app.buttons["第 3 张"].tap()
+        XCTAssertTrue(waitUntil { title.label.contains("3 / 5") })
+    }
+
     /// Swiping between pictures always ends on a whole page (#5678): quick flicks, slow drags, drags let go halfway
     /// (forwards and back), with the next picture still loading (`-showViewerDecodeDelay`) and with the picture zoomed in.
     /// It used to stop now and then with the picture shifted and a strip of the neighbour showing.
