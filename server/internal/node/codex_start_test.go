@@ -879,6 +879,9 @@ func TestCodexStartHonorsLoginShellWithBothRCFiles(t *testing.T) {
 					cmd.Dir = root
 					cmd.Env = []string{
 						"HOME=" + home,
+						// The marker keeps the helper's TestMain from replacing HOME with a fresh throw-away one
+						// (isolateNodeTestHome): bash reads its .bashrc from HOME.
+						nodeTestHomeMarker + "=" + home,
 						"ZDOTDIR=" + home,
 						"SHELL=" + shell.path,
 						"PATH=" + bin,
