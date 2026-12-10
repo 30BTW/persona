@@ -47,12 +47,12 @@ func TestComponentDeclarations(t *testing.T) {
 	const prefix = "reports"
 	h.keepExtReport(assistantwire.AssistantID, &extwire.Report{APIs: []extwire.APIPrefix{{Prefix: "extension-reports"}}})
 	for _, bad := range [][]string{{"health"}, {"bus"}, {"machines"}, {"components"}, {"extension-reports"}, {"../auth"}, {prefix, prefix}} {
-		requireEqual(t, rpcCode(hello(peer, componentInfo{ID: peer.ident.ID, Prefixes: bad})), bus.CodeInvalidParams, "refused component prefix")
+		requireEqual(t, rpcCode(hello(peer, componentInfo{ID: extwire.ComponentID(peer.ident.ID), Prefixes: bad})), bus.CodeInvalidParams, "refused component prefix")
 	}
-	info := componentInfo{ID: peer.ident.ID, Prefixes: []string{prefix}, WSEvents: []string{"reports.updated", "notify"}}
+	info := componentInfo{ID: extwire.ComponentID(peer.ident.ID), Prefixes: []string{prefix}, WSEvents: []string{"reports.updated", "notify"}}
 	requireNoError(t, hello(peer, info))
 	requireEqual(t, h.componentOwner(prefix), peer.ident.ID, "accepted prefix owner")
-	requireEqual(t, rpcCode(hello(other, componentInfo{ID: other.ident.ID, Prefixes: []string{"unclaimed", prefix}})), bus.CodeInvalidParams, "prefix collision")
+	requireEqual(t, rpcCode(hello(other, componentInfo{ID: extwire.ComponentID(other.ident.ID), Prefixes: []string{"unclaimed", prefix}})), bus.CodeInvalidParams, "prefix collision")
 	requireEqual(t, h.componentOwner("unclaimed"), "", "rejected hello was atomic")
 	requireEqual(t, h.managerMaySend(peer.ident.ID, "reports.updated"), true, "declared event")
 	requireEqual(t, h.managerMaySend(peer.ident.ID, "notify"), false, "Hub event")
@@ -63,9 +63,9 @@ func TestComponentDeclarations(t *testing.T) {
 	requireEqual(t, code, http.StatusOK, "authenticated registry")
 	requireEqual(t, len(body["components"].([]any)), 1, "online components")
 	h.busEnded(peer)
-	requireEqual(t, rpcCode(hello(other, componentInfo{ID: other.ident.ID, Prefixes: []string{prefix}})), bus.CodeInvalidParams, "sticky claim blocks takeover after disconnect")
+	requireEqual(t, rpcCode(hello(other, componentInfo{ID: extwire.ComponentID(other.ident.ID), Prefixes: []string{prefix}})), bus.CodeInvalidParams, "sticky claim blocks takeover after disconnect")
 	h.releaseComponentPrefixes(peer.ident.ID)
-	requireNoError(t, hello(other, componentInfo{ID: other.ident.ID, Prefixes: []string{prefix}}))
+	requireNoError(t, hello(other, componentInfo{ID: extwire.ComponentID(other.ident.ID), Prefixes: []string{prefix}}))
 	requireEqual(t, h.componentOwner(prefix), other.ident.ID, "claim released on revoke")
 }
 
@@ -195,7 +195,7 @@ func TestComponentBus(t *testing.T) {
 	// A different component identity cannot hijack a prefix after the original owner disconnects.
 	otherID := "other-component"
 	otherConn := &busConn{ident: db.BusIdentity{ID: otherID, Role: bus.RoleComponent}, helloed: make(chan struct{})}
-	otherHello, err := json.Marshal(componentInfo{ID: otherID, Prefixes: []string{prefix}})
+	otherHello, err := json.Marshal(componentInfo{ID: extwire.ComponentID(otherID), Prefixes: []string{prefix}})
 	requireNoError(t, err)
 	if _, err := h.componentHello(ctx, otherConn, otherHello); err == nil {
 		t.Fatal("other component hijacked prefix after owner disconnected")
@@ -208,7 +208,7 @@ func TestComponentSecurityGuards(t *testing.T) {
 	id := "sec-comp"
 	c := &busConn{ident: db.BusIdentity{ID: id, Role: bus.RoleComponent}, helloed: make(chan struct{})}
 	rawHello, err := json.Marshal(componentInfo{
-		ID:       id,
+		ID:       extwire.ComponentID(id),
 		Prefixes: []string{"sec-probe"},
 		WSEvents: []string{"navigation", "inbox", "notify", "cap.sec.ok"},
 	})
