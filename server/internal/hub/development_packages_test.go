@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -112,6 +113,35 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 	}
 	h.build.Number++
 	request("manifest.json", token, http.StatusNotFound)
+}
+
+func TestManagerPackageHandoverDoesNotFollowDevicesOwner(t *testing.T) {
+	predecessor := publishedManagerPredecessor
+	publishedManagerPredecessor = func() int64 { return 7 }
+	t.Cleanup(func() { publishedManagerPredecessor = predecessor })
+
+	for _, owner := range []string{"", "carrier"} {
+		t.Run("owner="+owner, func(t *testing.T) {
+			h := newTestHub(t)
+			h.cfg.DevicesOwner = owner
+			target := devicewire.DevelopmentBuild(strings.Repeat("a", 40), "web-dev-aaaaaaaaaaaa-202611230910", 202611230910)
+			h.version, h.build.Number, h.build.Commit = target.Version, target.Build, target.Commit
+			h.upd.settings.ConfirmedDevelopment = &target
+			h.upd.loaded = true
+			h.bus.current = map[string]*busConn{}
+			for _, id := range []string{assistantwire.AssistantID, "carrier", "remote"} {
+				h.bus.current[id] = &busConn{presence: busPresence{Capabilities: []string{devicewire.DevelopmentPackagesCapability}}}
+				cfg := h.devicesConfigFor(id)
+				if id == assistantwire.AssistantID {
+					if cfg.ManagerFromGeneration != 0 || cfg.DevelopmentTarget != nil {
+						t.Fatalf("Assistant must not follow an independent Manager package: %+v", cfg)
+					}
+				} else if cfg.ManagerFromGeneration != 7 || cfg.DevelopmentTarget == nil || *cfg.DevelopmentTarget != target || cfg.DevelopmentHold {
+					t.Fatalf("Manager %q must receive the generation and development target: %+v", id, cfg)
+				}
+			}
+		})
+	}
 }
 
 func TestDevelopmentPackagesRequireConfirmedAdoptionAndManagerAuth(t *testing.T) {
