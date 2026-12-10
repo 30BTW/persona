@@ -246,7 +246,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     () => sidebarConversations(assistant?.conversations ?? NO_CONVERSATIONS, liveChats, manager),
     [assistant?.conversations, liveChats, manager],
   );
-  const unarchived = allConversations.length;
+  const unarchived = assistant?.sidebar?.unarchived_chat_count ?? allConversations.length;
   const { phase, online, total, main: mainConversation, sections, more, order } = useNavPages();
   // every page is in the list again, the ones used now and then (Scheduled tasks, Knowledge, Machines, Settings) under
   // More with the others (the owner, 2026-12-01: as before, folded away)
@@ -467,7 +467,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   };
 
   const historyRoute: Route = { name: "history" };
-  const allChatsCount = unarchived > 0 && <GroupCount n={unarchived} label={t("sidebar.unarchived_chat_count", { count: unarchived })} className="ml-auto shrink-0" />;
+  const allChatsCount = (unarchived > 0 || assistant?.sidebar?.unarchived_chat_count === 0) && <GroupCount n={unarchived} label={t("sidebar.unarchived_chat_count", { count: unarchived })} className="ml-auto shrink-0" />;
   const allChatsFooter = (
     <SidebarFooterLink
       ref={historyRef}

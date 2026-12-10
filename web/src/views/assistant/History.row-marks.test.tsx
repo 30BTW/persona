@@ -93,3 +93,14 @@ describe("All Persona chats rows", () => {
     expect(mark("lead", "row-todo")).toBeNull();
   });
 });
+
+
+describe("All Chats' authoritative total", () => {
+  it.each([undefined, null, { unarchived_chat_count: 42 }, { unarchived_chat_count: 0 }])("renders the hub total or the older-hub fallback: %j", async (sidebar) => {
+    hub.fetched = [conv("main"), conv("ordinary"), conv("archived", { archived: true })];
+    hub.state = { assistant: { machine_id: "server", main: "main", conversations: hub.fetched, sidebar }, sessions: {} };
+    await mount();
+    const count = sidebar?.unarchived_chat_count ?? 2;
+    expect(host.querySelector("h1")?.parentElement?.querySelector("[aria-hidden]")?.textContent).toBe(String(count));
+  });
+});

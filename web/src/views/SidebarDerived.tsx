@@ -126,7 +126,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     () => sidebarConversations(assistant?.conversations ?? NO_CONVERSATIONS, liveChats, manager),
     [assistant?.conversations, liveChats, manager],
   );
-  const unarchived = allConversations.length;
+  const unarchived = assistant?.sidebar?.unarchived_chat_count ?? allConversations.length;
   const { phase, online, total, main: mainConversation, sections, more, order } = useNavPages();
   // every page is in the list again, the ones used now and then (Scheduled tasks, Knowledge, Machines, Settings) under
   // More with the others (the owner, 2026-12-01: as before, folded away)

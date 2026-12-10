@@ -1,5 +1,12 @@
 # Lessons: web UI and interactions
 
+## Live totals can precede the first snapshot (#26180)
+
+A settings push can arrive while the initial assistant request is pending, before there is an assistant object to
+update. Keep the manager-scoped push revision independently and apply it over any response whose read started
+earlier; clear it with account state. Testing only a mounted sidebar misses this ordering. Older responses can omit
+`manager`, so use the established built-in manager identity rather than a new fallback.
+
 ## A suffix Range on an empty file is a malformed 206, not a failure (#28980)
 
 The hub serves files through Go's `http.ServeContent`. For a 0-byte file and `Range: bytes=-N` it answers `206` with

@@ -2,6 +2,16 @@
 
 > 实现与本地隔离验证清单。基线为 `39a706a338`；改名提交为 `5969be6293`。验收范围为服务端、脚本、网页及 Android 协议／逻辑；原生系统升级边界另由 #6152／#6192 验证。本清单不授权部署、上传或恢复发布循环。
 
+## Persona chat totals (#26180)
+
+The main-space assistant response may include `sidebar.unarchived_chat_count`; `assistant_settings` broadcasts carry
+that same manager-scoped object after chat inventory changes. The object is optional, but its integer count is not:
+zero means no matching chats, not an older manager. Old managers omit the object. The existing settings event crosses
+old hubs unchanged; old clients ignore the optional payload and retain their normal settings refresh. New clients
+apply a count-only settings event without reloading. The web falls back to its existing unarchived conversation list
+only for a missing/null object or count, never for zero. Native clients must omit the number when absent. A sidebar push received during an assistant
+read wins over that older response. Keep this compatibility path while older managers remain supported.
+
 ## 协商规则（各端共同遵循）
 
 - 新 hub 在认证后的 `hello.features` 与受保护的 health 能力中报告 `persona_contracts_v1`；app 可在 WebSocket URL 的 `features` 或 `client_hello.features` 中报告同名能力。

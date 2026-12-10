@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1259,6 +1260,7 @@ func stateDirOn(home, dataDir, name string) string {
 }
 
 type assistantView struct {
+	Sidebar *assistantwire.Sidebar `json:"sidebar,omitempty"`
 	assistantwire.TodoReadMetadata
 	MachineHandoffs           bool                    `json:"machine_handoffs,omitempty"`
 	WorkspaceNamingVersion    string                  `json:"workspace_naming_version"`
@@ -1581,24 +1583,10 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		NextSuggestions:                v.NextSuggestions != nil && *v.NextSuggestions}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)
-		list := s.viewMachineConversations(ctx, d)
-		if len(list) > 0 {
-			out.Conversations = make([]proto.Session, 0, len(list))
-		}
-		for _, c := range list {
-			if !c.Assistant || c.IsDeleted() || c.IsAgentIntroduced() || !(withArchived || !c.Archived) {
-				continue
-			}
-			rowSpace, known := s.conversationRowSpace(ctx, c)
-			if !known || rowSpace != sp {
-				continue
-			}
-			c.Space = rowSpace
-			out.Conversations = append(out.Conversations, c)
-		}
 	}
-	if sp == "" && s.hasExtraViewMachines(ctx, v) {
-		out.Conversations = s.appendExtraViewConversations(ctx, v, withArchived, out.Conversations)
+	out.Conversations = s.viewConversations(ctx, v, withArchived, sp)
+	if sp == "" {
+		out.Sidebar = sidebar.CountPtr(out.Conversations, s.managerIdentity())
 	}
 	var (
 		topicsAvailable bool
@@ -1611,6 +1599,21 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		}
 	}
 	return out, topicsAvailable, topicsErr
+}
+
+func (s *Service) viewConversations(ctx context.Context, v Settings, withArchived bool, space string) []proto.Session {
+	convs := []proto.Session{}
+	if d, ok := s.device(ctx, v.MachineID); ok {
+		convs = sidebar.Append(convs, s.viewMachineConversations(ctx, d), "", space, withArchived, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
+	}
+	if space == "" && s.hasExtraViewMachines(ctx, v) {
+		convs = s.appendExtraViewConversations(ctx, v, withArchived, convs)
+	}
+	return convs
+}
+
+func (s *Service) publishSidebar(ctx context.Context) {
+	s.fleet.sidebar.Publish(s.managerIdentity(), func() []proto.Session { return s.viewConversations(ctx, s.settings(ctx), false, "") }, func(event assistantwire.SidebarEvent) { s.broadcastEvent(ctx, event) })
 }
 
 func (s *Service) viewMachineConversations(ctx context.Context, d Device) []proto.Session {
@@ -1629,16 +1632,7 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 
 func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, withArchived bool, convs []proto.Session) []proto.Session {
 	appendConv := func(machine string, c proto.Session) {
-		if !c.Assistant || c.IsDeleted() || c.IsAgentIntroduced() || !(withArchived || !c.Archived) {
-			return
-		}
-		rowSpace, known := s.conversationRowSpace(ctx, c)
-		if !known || rowSpace != "" {
-			return
-		}
-		c.MachineID = cmp.Or(c.MachineID, machine)
-		c.Space = rowSpace
-		convs = append(convs, c)
+		convs = sidebar.Append(convs, []proto.Session{c}, machine, "", withArchived, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
 	}
 	if v.MainMachineID != "" && !s.sameMachine(v.MainMachineID, v.MachineID) {
 		if c, ok := s.session(ctx, v.MainMachineID, v.Main); ok && c.Assistant {

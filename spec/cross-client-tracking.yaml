@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: persona-chat-total
+    title: Server-owned View All Chats total
+    priority: P2
+    kind: feature
+    client_changes:
+      - Read sidebar.unarchived_chat_count from the assistant response and assistant_settings events.
+      - Preserve explicit zero; only older hubs use the Web local-list fallback or omit native counts.
+    impact: People see one authoritative total for available unarchived Persona chats across devices.
+    rollout: Additive optional sidebar object; old clients ignore it. Not deployed.
+    clients:
+      server:
+        status: experiment
+        note: Computes the manager-scoped total and broadcasts inventory changes, including explicit zero.
+      web:
+        status: experiment
+        note: Both sidebars and All Chats prefer the server total, with older-hub fallback.
+      ios:
+        status: gap
+        note: Trailing secondary-color count and optional decoder remain unimplemented; Xcode unavailable locally. Tracked by issue 26180.
+      android:
+        status: gap
+        note: Consume the same field when the drawer has View All Chats. Tracked by issue 26180.
+      harmony:
+        status: gap
+        note: Sidebar count presentation is not implemented. Tracked by issue 26180.
+    exit_bar: Verify and ship Hub and Web; implement and verify native decoding and rendering.
+    evidence:
+      issues: [26180]
+      paths:
+        - server/internal/assistant/sidebar/sidebar.go
+        - server/internal/assistantwire/sidebar.go
+        - web/src/views/Sidebar.tsx
+        - web/src/views/assistant/History.tsx
+        - docs/protocol/protocol.md
   - id: subscription-quota-account-label
     title: Subscription quota product titles and readable account labels
     priority: P2

@@ -459,6 +459,7 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 		f.sent.Forget(machine) // the next change may only be sent against a list known to have been written
 	}
 	s.liveChanged(false)
+	s.publishSidebar(context.Background())
 	return list, true
 }
 

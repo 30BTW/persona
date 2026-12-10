@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [subscription-quota-account-label](#subscription-quota-account-label) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [quiet-relay-deliver-now](#quiet-relay-deliver-now) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [park-watch-auto-approve](#park-watch-auto-approve) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `gap` |
@@ -62,6 +63,26 @@
 | [meeting-bot-attendance-switch](#meeting-bot-attendance-switch) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
+
+### persona-chat-total
+
+**Title:** Server-owned View All Chats total · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read sidebar.unarchived_chat_count from the assistant response and assistant_settings events.
+   - Preserve explicit zero; only older hubs use the Web local-list fallback or omit native counts.
+2. **Impact**: People see one authoritative total for available unarchived Persona chats across devices.
+3. **Rollout**: Additive optional sidebar object; old clients ignore it. Not deployed.
+4. **Client status**:
+   - **Server** (`experiment`): Computes the manager-scoped total and broadcasts inventory changes, including explicit zero.
+   - **Web** (`experiment`): Both sidebars and All Chats prefer the server total, with older-hub fallback.
+   - **iOS** (`gap`): Trailing secondary-color count and optional decoder remain unimplemented; Xcode unavailable locally. Tracked by issue 26180.
+   - **Android** (`gap`): Consume the same field when the drawer has View All Chats. Tracked by issue 26180.
+   - **Harmony** (`gap`): Sidebar count presentation is not implemented. Tracked by issue 26180.
+5. **Exit bar**: Verify and ship Hub and Web; implement and verify native decoding and rendering.
+6. **Evidence**:
+   - Issues: [#26180](https://github.com/nwverse/persona/issues/26180)
+   - Paths: `server/internal/assistant/sidebar/sidebar.go`, `server/internal/assistantwire/sidebar.go`, `web/src/views/Sidebar.tsx`, `web/src/views/assistant/History.tsx`, `docs/protocol/protocol.md`
 
 ### subscription-quota-account-label
 

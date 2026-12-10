@@ -1417,6 +1417,7 @@ func (s *Service) publish(ctx context.Context) {
 	s.directionTreeSoon() // invalidate before the hub can announce the snapshot (direction_tree.go)
 	_, err := s.currentHub().Snapshot(ctx, snap)
 	s.pubMu.Unlock()
+	s.publishSidebar(ctx)
 	if err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}

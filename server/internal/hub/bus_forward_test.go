@@ -489,6 +489,33 @@ func TestBusBroadcast(t *testing.T) {
 	}
 }
 
+// The sidebar total crosses the manager allowlist and reaches clients without a snapshot reload.
+func TestBusBroadcastSidebarTotal(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	app := wsApp(t, h)
+	r := helloAssistant(t, h, srv, echoService)
+	for _, count := range []int{2, 3, 2, 3, 2, 0} {
+		msg := map[string]any{"type": "assistant_settings", "manager": "assistant", "sidebar": map[string]any{"unarchived_chat_count": count}}
+		if err := r.peer.Notify("ws.broadcast", map[string]any{"message": msg}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case raw := <-app.out:
+			var got struct {
+				Type    string `json:"type"`
+				Sidebar struct {
+					Count *int `json:"unarchived_chat_count"`
+				} `json:"sidebar"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil || got.Type != "assistant_settings" || got.Sidebar.Count == nil || *got.Sidebar.Count != count {
+				t.Fatalf("count %d: %s, %v", count, raw, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("sidebar total did not reach the apps")
+		}
+	}
+}
+
 // wsApp is an app connected to the hub's WebSocket.
 func wsApp(t *testing.T, h *Hub) *client {
 	t.Helper()

@@ -33,8 +33,10 @@ function flush() {
 describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
   let host: HTMLDivElement;
   let root: Root;
+  let sidebar: { unarchived_chat_count: number } | null | undefined;
 
   beforeEach(() => {
+    sidebar = undefined;
     localStorage.clear();
     reset();
     const conv: Session = {
@@ -53,7 +55,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
       vi.fn((url: string) => {
         const path = new URL(url, "http://x").pathname;
         const body = path === "/api/v1/assistant"
-          ? { machine_id: "m1", main: "c1", name: "Assistant", conversations: [conv] }
+          ? { machine_id: "m1", main: "c1", name: "Assistant", conversations: [conv], sidebar }
           : path === "/api/v1/machines"
             ? { machines: [{ id: "m1", name: "Hub", online: true }] }
             : {};
@@ -72,6 +74,16 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     vi.unstubAllGlobals();
     localStorage.clear();
     reset();
+  });
+
+  it.each([undefined, null, { unarchived_chat_count: 42 }, { unarchived_chat_count: 0 }])("shows the hub total in derived navigation: %j", async (value) => {
+    sidebar = value;
+    await refreshAssistant();
+    writeSidebarDerivedNav(true);
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+    const count = value?.unarchived_chat_count ?? 1;
+    expect([...host.querySelectorAll("span[title]")].some((el) => el.textContent === String(count))).toBe(true);
   });
 
   it("defaults to off and toggles cleanly between classic Sidebar and 3-tab SidebarDerived", async () => {

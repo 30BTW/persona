@@ -603,6 +603,7 @@ func (s *Service) fleetUpReset(ctx context.Context, resetSent bool) {
 	defer s.boardFleetUp() // the pending cards are read: the board may have changed while the assistant was away
 	s.fleet.sentMu.Lock()
 	if resetSent {
+		s.fleet.sidebar.Reset()
 		s.fleet.sent.Reset()
 	}
 	s.fleet.archived = nil

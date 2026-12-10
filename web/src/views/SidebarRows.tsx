@@ -149,7 +149,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
           </span>
         )}
         {mark}
-        {rowDisplay.secondaryHints && unarchivedCount !== undefined && unarchivedCount > 0 && (
+        {rowDisplay.secondaryHints && unarchivedCount !== undefined && unarchivedCount >= 0 && (
           <span className="shrink-0 text-submeta tabular-nums text-ink-3" title={t("sidebar.unarchived_chat_count", { count: unarchivedCount })}>{unarchivedCount}</span>
         )}
       </a>
