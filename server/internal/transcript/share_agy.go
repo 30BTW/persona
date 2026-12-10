@@ -121,12 +121,22 @@ func CaptureAgyShareProjectionInRoot(ctx context.Context, root *os.Root, rel, so
 }
 
 type agyShareRecord struct {
-	step      agyShareStep
-	index     int
-	offset    int64
-	digest    string
-	branch    string
-	timestamp time.Time
+	step        agyShareStep
+	index       int
+	offset      int64
+	digest      string
+	firstDigest string
+	branch      string
+	timestamp   time.Time
+}
+
+func isAgyShareStepRunning(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
+		return true
+	default:
+		return false
+	}
 }
 
 func isAgyLateParallelGeneric(steps []agyShareRecord, floor int, rec agyShareRecord) bool {
@@ -252,13 +262,15 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 				ts = parsed.UTC()
 			}
 		}
+		digest := shareDigest(raw)
 		rec := agyShareRecord{
-			step:      step,
-			index:     *step.StepIndex,
-			offset:    offset,
-			digest:    shareDigest(raw),
-			branch:    branch,
-			timestamp: ts,
+			step:        step,
+			index:       *step.StepIndex,
+			offset:      offset,
+			digest:      digest,
+			firstDigest: digest,
+			branch:      branch,
+			timestamp:   ts,
 		}
 		if len(steps) == 0 || rec.index > steps[len(steps)-1].index {
 			steps = append(steps, rec)
@@ -269,6 +281,22 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 			floor--
 		}
 		if floor >= 0 && steps[floor].index == rec.index && steps[floor].digest == rec.digest {
+			continue
+		}
+		// Antigravity appends in-place status updates (same step_index, type, and
+		// created_at) when a RUNNING/PENDING/IN_PROGRESS/QUEUED step advances or
+		// completes. Preserve the initial record's offset, branch, and firstDigest
+		// so turn identity and FirstSeen stay stable without triggering branch_changed.
+		if floor >= 0 && steps[floor].index == rec.index && isAgyShareStepRunning(steps[floor].step.Status) &&
+			rec.step.Type == steps[floor].step.Type && rec.step.CreatedAt == steps[floor].step.CreatedAt {
+			prev := steps[floor]
+			rec.offset = prev.offset
+			rec.firstDigest = prev.firstDigest
+			rec.branch = prev.branch
+			if rec.timestamp.IsZero() {
+				rec.timestamp = prev.timestamp
+			}
+			steps[floor] = rec
 			continue
 		}
 		if isAgyLateParallelGeneric(steps, floor, rec) {
@@ -315,7 +343,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 	var current *turn
 
 	openTurn := func(rec agyShareRecord) bool {
-		id := rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.digest
+		id := rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.firstDigest
 		current = &turn{
 			id:         id,
 			first:      rec.offset,
@@ -332,7 +360,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 	}
 
 	addUser := func(rec agyShareRecord, text string) bool {
-		identity := shareDigest([]byte("user:" + rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.digest))
+		identity := shareDigest([]byte("user:" + rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.firstDigest))
 		first := rec.offset
 		if old, ok := frontier.FirstSeen[identity]; ok {
 			first = old

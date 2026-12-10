@@ -460,3 +460,134 @@ func TestShareAgyPrivateKeyAcrossAssistantSegments(t *testing.T) {
 		t.Fatalf("cross-segment private-key suffix published: %s", raw)
 	}
 }
+
+func TestShareAgyRunningToDoneUpdatesPreserveTurnsAndLiveFrontier(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("one-shot background GENERIC RUNNING->DONE preserves later turns", func(t *testing.T) {
+		data := []byte(strings.Join([]string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"Start server"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"npm start"}}]}`,
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-02-01T00:00:02Z","content":"Tool is running as a background task"}`,
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"Server started"}`,
+			`{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"Next question"}`,
+			`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Second answer"}`,
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"exit 0"}`,
+		}, "\n") + "\n")
+
+		out, err := ProjectShareBytes(ctx, data, "agy-bg-done", "inc-1", nil)
+		if err != nil || !out.Complete {
+			t.Fatalf("projection failed: %+v %v", out, err)
+		}
+		if len(out.Messages) != 4 {
+			t.Fatalf("messages = %d, want 4: %+v", len(out.Messages), out.Messages)
+		}
+		if out.Messages[0].Message.Text != "Start server" ||
+			out.Messages[1].Message.Text != "Server started" ||
+			out.Messages[2].Message.Text != "Next question" ||
+			out.Messages[3].Message.Text != "Second answer" {
+			t.Fatalf("unexpected texts: %+v", out.Messages)
+		}
+		if len(out.Messages[1].Message.Execution) != 1 ||
+			len(out.Messages[1].Message.Execution[0].Results) != 1 ||
+			out.Messages[1].Message.Execution[0].Results[0].Text != "exit 0" {
+			t.Fatalf("expected updated background tool output, got %+v", out.Messages[1].Message.Execution)
+		}
+		if out.Omitted != 0 {
+			t.Fatalf("unexpected omissions: %+v", out.OmissionCounts)
+		}
+	})
+
+	t.Run("live streaming PLANNER_RESPONSE RUNNING->DONE preserves branch, identity, and FirstSeen", func(t *testing.T) {
+		poll1Data := []byte(strings.Join([]string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"First prompt"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-02-01T00:00:01Z","content":"Streaming..."}`,
+		}, "\n") + "\n")
+		p1, err := ProjectShareBytes(ctx, poll1Data, "agy-live-stream", "inc-1", nil)
+		if err != nil || !p1.Complete || len(p1.Messages) != 1 {
+			t.Fatalf("poll 1: %+v %v", p1, err)
+		}
+
+		poll2Data := append(append([]byte(nil), poll1Data...), []byte(strings.Join([]string{
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-02-01T00:00:01Z","content":"Streaming more..."}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Pre-frontier finished"}`,
+			`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"Future prompt"}`,
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-02-01T00:01:01Z","content":"Future streaming..."}`,
+		}, "\n")+"\n")...)
+		p2, err := ProjectShareBytes(ctx, poll2Data, "agy-live-stream", "inc-1", &p1.Frontier)
+		if err != nil || !p2.Complete || len(p2.Messages) != 3 {
+			t.Fatalf("poll 2: %+v %v", p2, err)
+		}
+		if p2.Messages[1].Message.Text != "Pre-frontier finished" || p2.Messages[1].FirstSeen >= p1.Frontier.EOF {
+			t.Fatalf("pre-frontier RUNNING turn leaked as future content: firstSeen=%d eof=%d", p2.Messages[1].FirstSeen, p1.Frontier.EOF)
+		}
+		if p2.Messages[2].Message.Text != "Future prompt" || p2.Messages[2].FirstSeen < p1.Frontier.EOF {
+			t.Fatalf("future prompt lost eligibility: firstSeen=%d eof=%d", p2.Messages[2].FirstSeen, p1.Frontier.EOF)
+		}
+
+		poll3Data := append(append([]byte(nil), poll2Data...),
+			[]byte(`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Future finished"}`+"\n")...)
+		p3, err := ProjectShareBytes(ctx, poll3Data, "agy-live-stream", "inc-1", &p2.Frontier)
+		if err != nil || !p3.Complete || len(p3.Messages) != 4 {
+			t.Fatalf("poll 3: %+v %v", p3, err)
+		}
+		if p3.Messages[1].Identity != p2.Messages[1].Identity {
+			t.Fatalf("completed turn identity drifted: %q vs %q", p3.Messages[1].Identity, p2.Messages[1].Identity)
+		}
+		if p3.Messages[3].Message.Text != "Future finished" || p3.Messages[3].FirstSeen < p1.Frontier.EOF || p3.Messages[3].FirstSeen >= p2.Frontier.EOF {
+			t.Fatalf("future RUNNING->DONE turn FirstSeen mismatch: got=%d p1EOF=%d p2EOF=%d", p3.Messages[3].FirstSeen, p1.Frontier.EOF, p2.Frontier.EOF)
+		}
+
+		// Re-writing an already-DONE step must still trigger branch_changed.
+		rewound := append(append([]byte(nil), poll3Data...),
+			[]byte(`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Edited after DONE"}`+"\n")...)
+		bad, err := ProjectShareBytes(ctx, rewound, "agy-live-stream", "inc-1", &p3.Frontier)
+		if err != nil || bad.Complete || bad.Reason != "branch_changed" {
+			t.Fatalf("post-DONE edit accepted: %+v %v", bad, err)
+		}
+	})
+
+	t.Run("live background GENERIC RUNNING->DONE preserves branch and rejects mismatched created_at or type", func(t *testing.T) {
+		poll1Data := []byte(strings.Join([]string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"Start server"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"npm start"}}]}`,
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-02-01T00:00:02Z","content":"Running"}`,
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"Server started"}`,
+		}, "\n") + "\n")
+		p1, err := ProjectShareBytes(ctx, poll1Data, "agy-live-bg", "inc-1", nil)
+		if err != nil || !p1.Complete || len(p1.Messages) != 2 {
+			t.Fatalf("poll 1: %+v %v", p1, err)
+		}
+
+		// Mismatched created_at must still trigger branch_changed.
+		badTime := append(append([]byte(nil), poll1Data...),
+			[]byte(`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:05:00Z","content":"Rewound"}`+"\n")...)
+		if res, err := ProjectShareBytes(ctx, badTime, "agy-live-bg", "inc-1", &p1.Frontier); err != nil || res.Complete || res.Reason != "branch_changed" {
+			t.Fatalf("mismatched created_at accepted: %+v %v", res, err)
+		}
+
+		// Mismatched type must still trigger branch_changed.
+		badType := append(append([]byte(nil), poll1Data...),
+			[]byte(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"Wrong type"}`+"\n")...)
+		if res, err := ProjectShareBytes(ctx, badType, "agy-live-bg", "inc-1", &p1.Frontier); err != nil || res.Complete || res.Reason != "branch_changed" {
+			t.Fatalf("mismatched type accepted: %+v %v", res, err)
+		}
+
+		// Matching created_at & type advances without branch_changed and preserves sealed turn identity.
+		poll2Data := append(append([]byte(nil), poll1Data...), []byte(strings.Join([]string{
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"exit 0"}`,
+			`{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"Follow up"}`,
+			`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"All good"}`,
+		}, "\n")+"\n")...)
+		p2, err := ProjectShareBytes(ctx, poll2Data, "agy-live-bg", "inc-1", &p1.Frontier)
+		if err != nil || !p2.Complete || len(p2.Messages) != 4 {
+			t.Fatalf("poll 2: %+v %v", p2, err)
+		}
+		if p2.Messages[1].Identity != p1.Messages[1].Identity {
+			t.Fatalf("turn 1 identity changed: %q vs %q", p2.Messages[1].Identity, p1.Messages[1].Identity)
+		}
+		if p2.Messages[3].Message.Text != "All good" || p2.Messages[3].FirstSeen < p1.Frontier.EOF {
+			t.Fatalf("future turn mismatch: %+v (p1EOF=%d)", p2.Messages[3], p1.Frontier.EOF)
+		}
+	})
+}
