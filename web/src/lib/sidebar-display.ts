@@ -2,8 +2,9 @@
 // 1. Per-row metadata visibility on Persona chats & pinned direction rows (machine badge, fork/origin icon, timestamp,
 //    and secondary status/count hints). All enabled by default so fresh profiles render identically to main.
 // 2. Per-entry visibility for primary navigation and More pages (built-in optional pages and installed extension
-//    nav_page entries). Core recovery entries (Settings) are protected from being hidden; hiding only removes the
-//    sidebar/More entry while keeping direct routes and ⌘K quick search reachable.
+//    nav_page entries), chosen in Settings › Appearance (views/settings/SidebarNavVisibility.tsx). Core recovery entries
+//    (Settings) are protected from being hidden; hiding only removes the sidebar/More entry while keeping direct routes
+//    and ⌘K quick search reachable.
 //
 // Stored in localStorage in this browser only, synchronized across tabs via the `storage` event, and removed when at
 // default (matching lib/sidebar-icons.ts and lib/sidebar-recent.ts).

@@ -39,6 +39,7 @@ import { href } from "../lib/router";
 import type { Machine, Session } from "../lib/types";
 import { Toasts } from "../ui/atoms";
 import { Sidebar, SidebarRail, useNavPages } from "./Sidebar";
+import { SidebarNavVisibilityGroup } from "./settings/SidebarNavVisibility";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -205,7 +206,7 @@ async function mountSidebar(extra?: React.ReactNode) {
   await flush();
 }
 
-describe("sidebar outer display-options controls (#27527)", () => {
+describe("sidebar display options (#27527): the rows' button in the sidebar, the pages' checklist in Settings", () => {
   it("keeps sidebar-display menu copy out of startup catalogs", () => {
     const inStartup = startupMatcher(startupNamespaces);
     expect(inStartup("sidebar-display.row_header")).toBe(false);
@@ -302,92 +303,122 @@ describe("sidebar outer display-options controls (#27527)", () => {
     expect(host.querySelector('[data-origin-mark="spawned"]')).toBeNull();
   });
 
-  it("hides and restores built-in (External Reviews) and extension nav_page entries, protects Settings, keeps all/⌘K intact, and auto-hides empty More", async () => {
-    let latestNav: ReturnType<typeof useNavPages> | null = null;
-    function NavProbe() {
-      latestNav = useNavPages();
-      return null;
-    }
+  it("keeps the navigation display button out of the sidebar and the folded rail", async () => {
+    await mountSidebar();
+    // the page list and More still render; only the sliders button under them is gone
+    expect(host.querySelector('[data-page-list] [data-page-group="more"]')).not.toBeNull();
+    expect(host.querySelector("[data-sidebar-nav-display-btn]")).toBeNull();
+    expect(host.querySelector("[data-sidebar-nav-display-bar]")).toBeNull();
+    // the conversation rows' own display button beside Persona chats stays
+    expect(host.querySelector("[data-sidebar-row-display-btn]")).not.toBeNull();
 
-    await mountSidebar(<NavProbe />);
-    const navTrigger = () => host.querySelector<HTMLButtonElement>("[data-sidebar-nav-display-btn]")!;
-    const moreFold = () => host.querySelector<HTMLElement>('[data-page-list] [data-page-group="more"]');
-    const moreLinks = () =>
-      [...host.querySelectorAll<HTMLAnchorElement>('[data-page-list] [data-page-group="more"] a')].map((a) =>
-        a.getAttribute("href"),
-      );
-
-    const extHref = href({ name: "extension", extension: "demo-ext", ui: "dashboard" });
-    // Open More to verify External Reviews and extension page are present by default
-    act(() => moreFold()!.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!.click());
-    await flush();
-    expect(moreLinks()).toContain("/review-center");
-    expect(moreLinks()).toContain(extHref);
-
-    // Open outer nav display-options popover
-    expect(navTrigger().getAttribute("aria-haspopup")).toBe("menu");
-    expect(navTrigger().getAttribute("aria-expanded")).toBe("false");
-    await openMenuVia(navTrigger());
-    expect(navTrigger().getAttribute("aria-expanded")).toBe("true");
-
-    // Core protection: Settings is checked & disabled
-    const settingsItem = menuCheckbox(t("sidebar.nav_settings"))!;
-    expect(settingsItem.getAttribute("aria-checked")).toBe("true");
-    expect(settingsItem.disabled).toBe(true);
-
-    // Hide External Reviews and the installed extension nav_page
-    act(() => menuCheckbox(t("review-sharing.nav_title"))!.click());
-    act(() => menuCheckbox("Demo Board")!.click());
-    await flush();
-
-    expect(moreLinks()).not.toContain("/review-center");
-    expect(moreLinks()).not.toContain(extHref);
-    // Unfiltered `all` (used by ⌘K Quick Search and direct routes) still contains hidden entries
-    expect(latestNav!.all.some((p) => p.k === "review-center")).toBe(true);
-    expect(latestNav!.all.some((p) => p.k === "p:demo-ext/dashboard")).toBe(true);
-    // Persisted to localStorage
-    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toContain("review-center");
-    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toContain("p:demo-ext/dashboard");
-
-    await closeMenu();
-
-    // Move Settings to top and hide the remaining More entries -> More auto-collapses, outer trigger stays reachable
-    act(() => setPageShown("settings", true));
-    await flush();
-    await openMenuVia(navTrigger());
-    for (const label of [t("sidebar.nav_routines"), t("sidebar.nav_kb"), t("sidebar.nav_machines")]) {
-      act(() => menuCheckbox(label)!.click());
-    }
-    await flush();
-    await closeMenu();
-
-    expect(moreFold()).toBeNull();
-    // Outer display-options button stays mounted in place so hidden pages are always recoverable
-    expect(navTrigger()).not.toBeNull();
-    expect(navTrigger().getAttribute("aria-expanded")).toBe("false");
-
-    // Re-enable External Reviews in place -> More reappears immediately
-    await openMenuVia(navTrigger());
-    expect(navTrigger().getAttribute("aria-expanded")).toBe("true");
-    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
-    act(() => menuCheckbox(t("review-sharing.nav_title"))!.click());
-    await flush();
-    expect(moreFold()).not.toBeNull();
-
-    // One-click Reset to defaults restores all hidden pages (with Undo)
-    act(() => menuAction(t("sidebar-display.reset"))!.click());
-    await flush();
-    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toBeNull();
-    expect(moreLinks()).toContain("/review-center");
-    expect(moreLinks()).toContain(extHref);
-
-    // Collapsed rail also respects hidden pages and exposes the outer display-options trigger
     act(() => root.unmount());
     root = createRoot(host);
     act(() => {
       root.render(<SidebarRail route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />);
     });
     await flush();
-    expect(host.querySelector("[data-sidebar-nav-display-btn]")).not.toBeNull();
+    expect(host.querySelector("[data-sidebar-nav-display-btn]")).toBeNull();
+  });
+
+  it("Settings › Appearance › Show in sidebar & More hides and restores built-in and extension pages in the sidebar at once, keeps Settings required and ⌘K intact, and resets with Undo", async () => {
+    let latestNav: ReturnType<typeof useNavPages> | null = null;
+    function NavProbe() {
+      latestNav = useNavPages();
+      return null;
+    }
+
+    await mountSidebar(
+      <>
+        <NavProbe />
+        <SidebarNavVisibilityGroup />
+      </>,
+    );
+    const group = () => host.querySelector<HTMLElement>('[data-settings-group="sidebar-visibility"]')!;
+    const check = (k: string) => group().querySelector<HTMLButtonElement>(`[role="checkbox"][data-nav-visibility="${k}"]`)!;
+    const resetButton = () =>
+      [...group().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("sidebar-display.reset"));
+    const moreFold = () => host.querySelector<HTMLElement>('[data-page-list] [data-page-group="more"]');
+    const moreLinks = () =>
+      [...host.querySelectorAll<HTMLAnchorElement>('[data-page-list] [data-page-group="more"] a')].map((a) =>
+        a.getAttribute("href"),
+      );
+    const extKey = "p:demo-ext/dashboard";
+    const extHref = href({ name: "extension", extension: "demo-ext", ui: "dashboard" });
+
+    expect(group().querySelector("[data-group-title]")?.textContent).toBe(t("sidebar-display.nav_header"));
+    // every page has its check, on by default, and nothing to reset yet
+    expect(check("review-center").getAttribute("aria-checked")).toBe("true");
+    expect(check(extKey).getAttribute("aria-checked")).toBe("true");
+    expect(check(extKey).textContent).toContain("Demo Board");
+    expect(resetButton()).toBeUndefined();
+
+    // the extensions' pages come under their own heading, after the built-in ones
+    const heading = [...group().querySelectorAll("h3")].find((h) => h.textContent === t("sidebar-display.extensions_group"))!;
+    expect(heading).toBeDefined();
+    expect(heading.compareDocumentPosition(check(extKey)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(check("review-center")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+
+    // Settings is required: checked, disabled, says so, and a click changes nothing
+    expect(check("settings").getAttribute("aria-checked")).toBe("true");
+    expect(check("settings").disabled).toBe(true);
+    expect(check("settings").textContent).toContain(t("sidebar-display.required"));
+    act(() => check("settings").click());
+    await flush();
+    expect(check("settings").getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toBeNull();
+
+    // External Reviews and the extension's page are under More by default
+    act(() => moreFold()!.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!.click());
+    await flush();
+    expect(moreLinks()).toContain("/review-center");
+    expect(moreLinks()).toContain(extHref);
+
+    // unchecking them in Settings takes them out of the sidebar at once
+    act(() => check("review-center").click());
+    act(() => check(extKey).click());
+    await flush();
+    expect(check("review-center").getAttribute("aria-checked")).toBe("false");
+    expect(check(extKey).getAttribute("aria-checked")).toBe("false");
+    expect(moreLinks()).not.toContain("/review-center");
+    expect(moreLinks()).not.toContain(extHref);
+    // ⌘K Quick Search and direct routes still have them
+    expect(latestNav!.all.some((p) => p.k === "review-center")).toBe(true);
+    expect(latestNav!.all.some((p) => p.k === extKey)).toBe(true);
+    // the same browser storage as before the move
+    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toContain("review-center");
+    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toContain(extKey);
+    expect(resetButton()).toBeDefined();
+
+    // with Settings moved to the list and the rest of More hidden, More goes away
+    act(() => setPageShown("settings", true));
+    await flush();
+    for (const k of ["routines", "kb", "machines"]) act(() => check(k).click());
+    await flush();
+    expect(moreFold()).toBeNull();
+
+    // checking one again brings More back
+    act(() => check("review-center").click());
+    await flush();
+    expect(moreFold()).not.toBeNull();
+
+    // Reset to defaults shows every page again, and Undo hides them again
+    act(() => resetButton()!.click());
+    await flush();
+    expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toBeNull();
+    expect(check(extKey).getAttribute("aria-checked")).toBe("true");
+    expect(resetButton()).toBeUndefined();
+    if (!moreLinks().length) act(() => moreFold()!.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!.click());
+    await flush();
+    expect(moreLinks()).toContain(extHref);
+    const undoBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === t("sidebar-display.undo"),
+    )!;
+    expect(undoBtn).toBeDefined();
+    act(() => undoBtn.click());
+    await flush();
+    expect(check(extKey).getAttribute("aria-checked")).toBe("false");
+    expect(check("machines").getAttribute("aria-checked")).toBe("false");
+    expect(moreLinks()).not.toContain(extHref);
   });
 });

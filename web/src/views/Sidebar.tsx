@@ -12,7 +12,7 @@ import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../l
 import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import { useSpaceOrder } from "../lib/space-order";
 import { arrangePageList, SidebarPageList } from "./SidebarPageList";
-import { SidebarNavDisplayButton, SidebarRowDisplayButton } from "./SidebarDisplayControls";
+import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
 import { keepAgentsSnapshot, useAgentsSnapshot, type AgentsSnapshot } from "../lib/agents-snapshot";
 import { useSidebarEngaged } from "../lib/sidebar-engaged";
 import { setChatList, useChatList } from "../lib/agent-chat-list";
@@ -599,9 +599,6 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         ) : (
           <SidebarPageList list={pageList} reg={reg} hover={hover} activeKey={activeKey} go={go} notice={pageNotice} />
         )}
-        <div data-sidebar-nav-display-bar className="mb-1 flex items-center justify-end px-2">
-          <SidebarNavDisplayButton />
-        </div>
         <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} /></Suspense>
         {narrow && sections
           .filter((g) => g.id && g.pages.length > 0)

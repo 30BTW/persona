@@ -208,7 +208,7 @@ export function useNavPages() {
 
   // as arranged in Settings › General › Sidebar pages: the list, and the pages that wait under More (docs/web/web.md "The sidebar's pages")
   // and in their groups (#9071): `pages` is every group's in order, for the rail, the drawer and ⌘K.
-  // Entries hidden via the outer display-options menu (#27527) are omitted from sidebar/More while `all` stays
+  // Entries hidden in Settings › Appearance › Show in sidebar & More (#27527) are omitted from sidebar/More while `all` stays
   // complete so ⌘K, direct routes, Start page, and Settings › Sidebar pages remain unaffected.
   const hiddenNavPages = useHiddenNavPages();
   const visibleAll = hiddenNavPages.size === 0

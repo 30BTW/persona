@@ -1,7 +1,7 @@
 import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
 import { arrangePageList, SidebarPageList } from "./SidebarPageList";
-import { SidebarNavDisplayButton, SidebarRowDisplayButton } from "./SidebarDisplayControls";
+import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
 import { storedValue, storeValue } from "../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
@@ -433,9 +433,6 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         ) : (
           <SidebarPageList list={pageList} reg={reg} hover={hover} activeKey={activeKey} go={go} notice={pageNotice} />
         )}
-        <div data-sidebar-nav-display-bar className="mb-1 flex items-center justify-end px-2">
-          <SidebarNavDisplayButton />
-        </div>
         <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} /></Suspense>
         {narrow && sections
           .filter((g) => g.id && g.pages.length > 0)

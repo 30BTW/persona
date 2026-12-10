@@ -15,7 +15,6 @@ import { CURRENT_ROW, DOT_CLASS, morePagesLabel, morePagesMenu, pageLabel, type 
 import { AssistantSwitcher } from "./AssistantSwitcher";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { arrangePageList, railPageRuns } from "./SidebarPageList";
-import { SidebarNavDisplayButton } from "./SidebarDisplayControls";
 import { requestDirectWaiting } from "../lib/direct-waiting";
 import { needsYouAutoOpen } from "../lib/needs-you-auto-open";
 import { useMainWaiting } from "./assistant/use-main-waiting";
@@ -164,7 +163,6 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
           </button>
         )}
         {moreMenu && <Menu anchor={moreMenu} onClose={() => setMoreMenu(null)} width={220} header={t("sidebar.more_pages")} items={morePagesMenu(more, activeKey)} />}
-        <SidebarNavDisplayButton rail className={RAIL_RADIUS} />
       </nav>
       {/* what a module keeps live away from its page (a voice call, #20622) */}
       <ShellLive place="rail" />

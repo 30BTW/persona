@@ -120,8 +120,8 @@ describe("Settings v2 search destinations", () => {
 
   it("holds every v2-only index entry to the page with its group or row", () => {
     const extraOwners: Record<string, SettingsV2Route["category"]> = {
-      // AppearanceCustomization + AppearancePage
-      "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance",
+      // AppearanceCustomization + AppearancePage (and its Show in sidebar & More group)
+      "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance", "sidebar-visibility": "appearance",
       // MemoryPage, RepositoriesPage, SkillsPage, AutomationPage (Admission subpage)
       knows: "memory", repositories: "repositories", "tools-mcp": "skills", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
     };

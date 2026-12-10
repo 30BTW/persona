@@ -1,21 +1,14 @@
-// Lazy-loaded display-options checklist menus for the Web sidebar (#27527).
+// Lazy-loaded display-options checklist menu for the Web sidebar's conversation rows (#27527).
 // Loaded on hover/focus/click from SidebarDisplayControls so menu copy and rendering stay off the first screen.
 import { t } from "../i18n";
 import {
   isDefaultRowDisplay,
-  isProtectedNavPage,
-  resetHiddenNavPages,
   resetSidebarRowDisplay,
-  restoreHiddenNavPages,
   restoreSidebarRowDisplay,
-  toggleNavPageHidden,
   toggleSidebarRowDisplayOption,
-  useHiddenNavPages,
   useSidebarRowDisplay,
 } from "../lib/sidebar-display";
 import { Menu, toast, type MenuItem } from "../ui/atoms";
-import { NavPageIcon } from "./extensions/NavPageIcon";
-import { pageIconStyle, useNavPages, type NavPage } from "./SidebarParts";
 
 export function SidebarRowDisplayMenu({ anchor, onClose }: { anchor: HTMLElement; onClose: () => void }) {
   const prefs = useSidebarRowDisplay();
@@ -80,76 +73,6 @@ export function SidebarRowDisplayMenu({ anchor, onClose }: { anchor: HTMLElement
       align="right"
       width={240}
       header={t("sidebar-display.row_header")}
-      items={items}
-    />
-  );
-}
-
-export function SidebarNavDisplayMenu({ anchor, onClose, align = "right" }: { anchor: HTMLElement; onClose: () => void; align?: "left" | "right" }) {
-  const { all } = useNavPages();
-  const hidden = useHiddenNavPages();
-  const builtIn = all.filter((p) => !p.k.startsWith("p:"));
-  const extensions = all.filter((p) => p.k.startsWith("p:"));
-
-  const toItem = (p: NavPage): MenuItem => {
-    const protectedPage = isProtectedNavPage(p.k);
-    const visible = protectedPage || !hidden.has(p.k);
-    return {
-      key: p.k,
-      label: p.label,
-      lead: (
-        <span className="text-ink-3" style={pageIconStyle(p.color, false)}>
-          <NavPageIcon icon={p.icon} navIconUrl={p.navIconUrl} manager={p.manager} size={14} templateSize={15} />
-        </span>
-      ),
-      checkbox: true,
-      checked: visible,
-      disabled: protectedPage,
-      hint: protectedPage ? t("sidebar-display.required") : undefined,
-      keepOpen: true,
-      onSelect: () => toggleNavPageHidden(p.k),
-    };
-  };
-
-  const reset = () => {
-    const before = resetHiddenNavPages();
-    toast(t("sidebar-display.nav_reset_done"), "info", {
-      label: t("sidebar-display.undo"),
-      run: () => restoreHiddenNavPages(before),
-    });
-  };
-
-  const items: MenuItem[] = [
-    ...builtIn.map(toItem),
-    ...(extensions.length > 0
-      ? [
-          {
-            key: "-extensions",
-            label: t("sidebar-display.extensions_group"),
-            heading: true,
-            divider: builtIn.length > 0,
-            onSelect: () => {},
-          },
-          ...extensions.map(toItem),
-        ]
-      : []),
-    {
-      key: "reset",
-      label: t("sidebar-display.reset"),
-      icon: "undo",
-      divider: true,
-      disabled: hidden.size === 0,
-      onSelect: reset,
-    },
-  ];
-
-  return (
-    <Menu
-      anchor={anchor}
-      onClose={onClose}
-      align={align}
-      width={248}
-      header={t("sidebar-display.nav_header")}
       items={items}
     />
   );

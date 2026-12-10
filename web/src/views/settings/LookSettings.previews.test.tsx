@@ -215,3 +215,10 @@ it("keeps the appearance hints readable even in the compact Settings shell", () 
     expect(hint.classList.contains("truncate"), anchor).toBe(false);
   }
 });
+
+it("puts Show in sidebar & More right after Sidebar pages", () => {
+  const groups = [...host.querySelectorAll<HTMLElement>("[data-settings-group]")].map((g) => g.dataset.settingsGroup);
+  expect(groups).toContain("sidebar-visibility");
+  expect(groups[groups.indexOf("sidebar-pages") + 1]).toBe("sidebar-visibility");
+  expect(find('[data-settings-group="sidebar-visibility"] [data-group-title]').textContent).toBe(t("sidebar-display.nav_header"));
+});

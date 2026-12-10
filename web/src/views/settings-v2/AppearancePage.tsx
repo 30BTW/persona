@@ -30,6 +30,7 @@ import {
 } from "../settings/LookSettings";
 import { ConversationPreview } from "../settings/AppearanceVisualPreviews";
 import { CompactRowHints, Group, Row, Switch } from "../settings/SettingsParts";
+import { SidebarNavVisibilityGroup } from "../settings/SidebarNavVisibility";
 import { SidebarPagesGroup } from "../settings/SidebarPages";
 import { UsageSettingsRow } from "../settings/UsageSettingsRow";
 import { WebShellPicker } from "../settings/WebShellPicker";
@@ -75,6 +76,7 @@ export function AppearancePage() {
       </Group>
 
       <SidebarPagesGroup />
+      <SidebarNavVisibilityGroup />
 
       <Group title={t("ui-look.icons_and_nav")} anchor="icons-nav">
         <AgentIconStyleRows />

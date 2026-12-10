@@ -282,6 +282,5 @@
   "include_dispatched": "Include dispatched",
   "open_todo": "Open to-do",
   "locate_hidden_by_filter": "Current conversation is hidden by sidebar filters",
-  "row_display_options": "Row display options",
-  "nav_display_options": "Navigation display options"
+  "row_display_options": "Row display options"
 }
