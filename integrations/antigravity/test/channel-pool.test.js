@@ -98,10 +98,18 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     return
   }
   if (msg.method === 'authenticate') {
+    if (existsSync(join(home, 'fail-auth'))) {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'OAuth refresh failed' } })
+      return
+    }
     authed = msg.params?.methodId || ''
     if (authed === 'oauth-personal') writeFileSync(join(home, 'oauth-ready'), 'ready')
     record({ kind: 'auth', methodId: authed })
     send({ jsonrpc: '2.0', id: msg.id, result: {} })
+    return
+  }
+  if ((msg.method === 'session/prompt' || msg.method === 'session/close') && existsSync(join(home, 'fail-auth'))) {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } })
     return
   }
   if (msg.method.startsWith('session/') && existsSync(join(home, 'require-oauth')) && !existsSync(join(home, 'oauth-ready'))) {
@@ -127,6 +135,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (msg.method === 'session/prompt') {
     const sid = msg.params?.sessionId
     const promptText = (msg.params?.prompt || []).map((b) => b.text || '').join(' ')
+    if (promptText.includes('exit_on_prompt')) {
+      process.exit(1)
+    }
     if (promptText.includes('ask_refuse')) {
       await askRefusePermission(sid)
     }
@@ -1458,4 +1469,78 @@ test('a node without runtime_pools hears nothing of the shared pool', { timeout:
   const { node } = await poolFixture(t, { sharedAcpIdleMs: 0, sharedAcpMax: 2, coldStartGateMs: 0 })
   await until('a sessions push', () => node.last('runtime.sessions'))
   assert.equal(node.last('runtime.pools'), undefined)
+})
+
+test('launchers.check cleans up checkTurns on authRecovery failure, avoids cold-spawning on dead worker close, and reaps failed temp pool entries (#28974)', { timeout: 15_000 }, async (t) => {
+  // 1. OAuth failure on session/prompt + session/close must NOT leak checkTurns (runtime.idle() stays true)
+  //    and must NOT mask the original session/prompt failure with a paused recovery error from closeSession.
+  {
+    const { home, node, runtime } = await poolFixture(t, {
+      sharedAcpIdleMs: 0,
+      sharedAcpMax: 2,
+      coldStartGateMs: 0,
+    })
+    writeFileSync(join(home, 'fail-auth'), '1')
+    await assert.rejects(
+      node.peer.call('launchers.check', { cwd: home, prompt: 'Reply with OK' }),
+      err => {
+        assert.match(err.message, /authentication refresh failed/i)
+        assert.doesNotMatch(err.message, /paused/i)
+        return true
+      },
+    )
+    assert.equal(runtime.idle(), true, 'checkTurns must be cleared even when closeSession hits auth failure')
+  }
+
+  // 2. If the check worker exits mid-prompt, finally must NOT cold-spawn a replacement worker for closeSession,
+  //    and the dead temporary-workspace client must be removed from acpPool and clients.
+  {
+    const { home, node, runtime, events } = await poolFixture(t, {
+      sharedAcpIdleMs: 0,
+      sharedAcpMax: 2,
+      coldStartGateMs: 0,
+    })
+    const checkExitCwd = join(home, 'temp-check-exit')
+    mkdirSync(checkExitCwd)
+    const acpSpawnsBefore = events().filter(e => e.kind === 'spawn' && e.argv[0] === 'acp').length
+    await assert.rejects(
+      node.peer.call('launchers.check', { cwd: checkExitCwd, prompt: 'exit_on_prompt' }),
+    )
+    const acpSpawnsAfter = events().filter(e => e.kind === 'spawn' && e.argv[0] === 'acp').length
+    assert.equal(acpSpawnsAfter - acpSpawnsBefore, 1, 'check teardown must pass noSpawn:true and never cold-spawn a dead worker')
+    assert.equal(runtime.idle(), true, 'runtime must remain idle after worker exit during check')
+    assert.equal(runtime._debugStats().poolCount, 1, 'dead non-default check pool entry must be removed')
+    assert.equal(runtime._debugStats().clientCount, 1, 'dead non-default check client must be removed')
+  }
+
+  // 3. Failed startup admission on unique temporary check workspaces must not leak entries into acpPool/clients.
+  {
+    const { home, node, runtime, events } = await poolFixture(t, {
+      sharedAcpIdleMs: 0,
+      sharedAcpMax: 1,
+      coldStartGateMs: 0,
+      checkTimeoutMs: 250,
+    })
+    const activeCwd = join(home, 'active-slot')
+    const tempA = join(home, 'temp-check-a')
+    const tempB = join(home, 'temp-check-b')
+    mkdirSync(activeCwd)
+    mkdirSync(tempA)
+    mkdirSync(tempB)
+    const gate = join(home, 'release-check-leak-gate')
+    await node.peer.call('session.start', { cwd: activeCwd, prompt: `hold:${gate}` })
+    await until('active slot pinned', () => events().some(e => e.kind === 'holding'))
+    const baseline = runtime._debugStats()
+    assert.equal(baseline.poolCount, 2)
+    assert.equal(baseline.clientCount, 2)
+
+    await assert.rejects(node.peer.call('launchers.check', { cwd: tempA, prompt: 'Reply with OK' }))
+    await assert.rejects(node.peer.call('launchers.check', { cwd: tempB, prompt: 'Reply with OK' }))
+
+    const after = runtime._debugStats()
+    assert.equal(after.poolCount, 2, 'failed check startups must not leak entries into acpPool.pools')
+    assert.equal(after.clientCount, 2, 'failed check startups must not leak entries into clients')
+    writeFileSync(gate, 'go')
+    await until('active turn finished', () => events().some(e => e.kind === 'prompt_done'))
+  }
 })
