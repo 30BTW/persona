@@ -157,7 +157,7 @@ func ReclaimAllExcept(ctx context.Context, dataDir string, keep map[string]bool)
 func stopRunner(ctx context.Context, m runnerproto.Metadata) {
 	identity := osproc.ProcIdentity{Start: m.StartTime}
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	c, err := Dial(dctx, m, 0)
+	c, err := dialControl(dctx, m)
 	cancel()
 	if err == nil {
 		// "close" stops a runner that keeps a cache proxy (requestStop: stdin, SIGTERM, SIGKILL after 5 s); the

@@ -184,6 +184,13 @@ func (j *journal) waitEnded(d time.Duration) bool {
 	}
 }
 
+// status returns whether the child's output ended and the channel closed on the next change.
+func (j *journal) status() (bool, <-chan struct{}) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.ended, j.wake
+}
+
 // last is the sequence of the last output appended.
 func (j *journal) last() uint64 { j.mu.Lock(); defer j.mu.Unlock(); return j.seq }
 

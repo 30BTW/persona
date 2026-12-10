@@ -58,6 +58,8 @@ type Handshake struct {
 	StartTime string `json:"start_time"`
 	Protocol  string `json:"protocol"`
 	LastSeq   uint64 `json:"last_seq"`
+	// NoReplay attaches as a control-only client without validating LastSeq or streaming output events.
+	NoReplay bool `json:"no_replay,omitempty"`
 }
 
 type RequestType string
@@ -126,5 +128,11 @@ type Ended struct {
 }
 
 func (m Metadata) Handshake(last uint64) Handshake {
-	return Handshake{m.Conv, m.PID, m.StartTime, m.RunnerProtocol, last}
+	return Handshake{
+		Conv:      m.Conv,
+		PID:       m.PID,
+		StartTime: m.StartTime,
+		Protocol:  m.RunnerProtocol,
+		LastSeq:   last,
+	}
 }

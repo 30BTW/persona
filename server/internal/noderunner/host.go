@@ -389,9 +389,11 @@ func (h *host) serve(c net.Conn) {
 		_ = send(runnerproto.Event{Type: runnerproto.EventError, Message: "runner identity or protocol mismatch"})
 		return
 	}
-	if _, _, _, err := h.journal.read(hello.LastSeq); err != nil {
-		_ = send(runnerproto.Event{Type: runnerproto.EventError, Message: err.Error()})
-		return
+	if !hello.NoReplay {
+		if _, _, _, err := h.journal.read(hello.LastSeq); err != nil {
+			_ = send(runnerproto.Event{Type: runnerproto.EventError, Message: err.Error()})
+			return
+		}
 	}
 	h.mu.Lock()
 	if h.control != nil {
@@ -517,6 +519,26 @@ func (h *host) serve(c net.Conn) {
 			}
 		}
 	}()
+	if hello.NoReplay {
+		for {
+			ended, wake := h.journal.status()
+			if ended {
+				_ = send(runnerproto.Event{Type: runnerproto.EventExit, Message: h.journal.exitStatus(), ExitCode: h.child.ProcessState.ExitCode()})
+				if h.cache != nil {
+					select {
+					case <-done:
+					case <-h.stop:
+					}
+				}
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-wake:
+			}
+		}
+	}
 	cursor := hello.LastSeq
 	var trippedCh <-chan struct{}
 	if h.cache != nil {
