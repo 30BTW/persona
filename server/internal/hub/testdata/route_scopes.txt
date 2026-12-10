@@ -775,6 +775,7 @@ assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/inputs/resolve
 -                    POST /api/v1/assistant/conversations/{id}/model/restore
 conversations.quiet_write POST /api/v1/assistant/conversations/{id}/quiet-messages
+-                    POST /api/v1/assistant/conversations/{id}/relays/deliver
 -                    POST /api/v1/assistant/conversations/{id}/route
 assistant.ask        POST /api/v1/assistant/conversations/{id}/stop
 -                    POST /api/v1/assistant/conversations/{id}/switch

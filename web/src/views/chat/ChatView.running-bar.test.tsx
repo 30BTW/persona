@@ -29,6 +29,8 @@ const captured = vi.hoisted(() => ({
   conn: "online" as "online" | "connecting" | "offline",
 }));
 const transcript = vi.hoisted(() => ({ items: [] as Item[], loading: false, error: "", hasMore: false, streaming: "", streamEnded: false, streamEndedThrough: undefined as number | undefined }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../../ui/atoms", async (orig) => ({ ...await orig<typeof import("../../ui/atoms")>(), toast }));
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
 vi.mock("../../lib/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("../../lib/store")>();
@@ -61,6 +63,8 @@ const inStreamIndicator = () => liveWorkLine() ?? sendFeedback() ?? host.querySe
 
 beforeEach(async () => {
   media.clear();
+  captured.conn = "online";
+  toast.mockClear();
   localStorage.clear();
   const { setOutbox } = await import("../../lib/store");
   for (const key of Object.keys((await import("../../lib/store")).getState().outbox)) setOutbox(key, []);
@@ -143,6 +147,35 @@ describe("queued messages around a collapsible composer", () => {
     act(() => summary!.click());
     expect(panel()?.querySelector("[data-queue-relayed]")?.textContent).toContain("Relayed follow-up");
     expect(collapsed()).not.toBeNull();
+  });
+
+  it.each([false, true])("only reports admission to the originating chat (navigated away: %s)", async (navigated) => {
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn((url: string, _init?: RequestInit) => url.endsWith("/relays/deliver")
+      ? new Promise<Response>((resolve) => { respond = resolve; })
+      : Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal("fetch", fetch);
+    viewport(true);
+    captured.session = { ...working, assistant: true, queued: ["来自「Review」（稍后唤醒）：Check this"], queued_relayed: 1 };
+    const deliver = () => panel()?.querySelector<HTMLButtonElement>("[data-queue-deliver-now]") ?? null;
+    captured.conn = "offline";
+    await draw();
+    expect(panel()).not.toBeNull();
+    expect(deliver()).toBeNull();
+    captured.conn = "online";
+    await draw();
+    expect(visible(deliver())).toBe(true);
+    act(() => deliver()!.click());
+    expect(fetch).toHaveBeenCalledWith("/api/v1/assistant/conversations/c1/relays/deliver", expect.objectContaining({ method: "POST", body: undefined }));
+
+    // The session push can remove the whole queue strip before the POST responds.
+    captured.session = { ...captured.session, queued: [], queued_relayed: 0 };
+    await draw();
+    expect(panel()).toBeNull();
+    if (navigated) await act(async () => root.render(null));
+    await act(async () => respond(new Response('{"queued_count":1}', { headers: { "Content-Type": "application/json" } })));
+    if (navigated) expect(toast).not.toHaveBeenCalled();
+    else expect(toast).toHaveBeenCalledExactlyOnceWith(t("chat-queuepanel.delivery_queued", { count: 1 }), "ok");
   });
 
   it("keeps a local follow-up visible when folded before the hub confirms the queue", async () => {

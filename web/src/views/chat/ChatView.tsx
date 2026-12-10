@@ -3804,6 +3804,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         stopping={stopping} onShown={setBarShown} />
     </Suspense>
   ) : null;
+  // The queue can unmount on a push before the request answers. Feedback belongs to the chat, not the queue.
+  const queueView = useMemo(() => ({ active: false }), [draftKey, session?.manager]);
+  useLayoutEffect(() => {
+    queueView.active = true;
+    return () => { queueView.active = false; };
+  }, [queueView]);
   // Above either shape of the composer, as iOS keeps its queue above the input. A phone on its side keeps it to one
   // line beside the run's status.
   const queue = useMemo(
@@ -3821,13 +3827,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onQueueRemoving={queuedRemoving}
         onQueueRemoved={queuedRemoved}
         cancelQueued={cancelQueued}
+        isChatActive={() => queueView.active}
+        offline={offlineLine ? true : undefined}
         waitTasks={queuedWaitTasks.length > 0 ? queuedWaitTasks : undefined}
         onStopWait={canStopForeground ? interrupt : undefined}
         stoppingWait={stopping}
         onOpenBackgroundTask={embedded ? undefined : openBackgroundTask}
       />
     ) : null),
-    [session, hasQueue, showAmbientWait, draftKey, canCompose, short, assistant, persona.name, queueCandidates, optimisticQueue, queuedAccepted, queuedRemoving, queuedRemoved, cancelQueued, queuedWaitTasks, canStopForeground, interrupt, stopping, embedded, openBackgroundTask],
+    [session, hasQueue, showAmbientWait, draftKey, canCompose, short, assistant, persona.name, queueCandidates, optimisticQueue, queuedAccepted, queuedRemoving, queuedRemoved, cancelQueued, queueView, offlineLine, queuedWaitTasks, canStopForeground, interrupt, stopping, embedded, openBackgroundTask],
   );
   // with the plan's pill showing and no status bar, "Jump to bottom" goes beside it (over the chat, they hid each other);
   // beside the bar it floats, so the bar keeps its place and width (#24239). The plan's pill keeps one wrapper either

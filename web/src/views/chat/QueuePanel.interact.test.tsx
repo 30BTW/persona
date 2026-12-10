@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The queued messages at the top of the composer, as cindy's pending queue (#5327): each row's actions and the hub
 // requests they make, reordering from the handle by keyboard and by dragging, the fold past four rows, Send now at one
-// press, relayed rows that only show, and the quotes a message leads with drawn as the sent bubble draws them (#27291).
+// press, relayed rows and their delivery action, and the quote previews for queued messages (#27291).
 // The markup checks are in ChatDock.test.tsx.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import { api, setToken } from "../../lib/api";
 import { onDraftEvent, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
 import type { Session } from "../../lib/types";
@@ -414,6 +415,7 @@ describe("QueuePanel relayed group", () => {
   const show = (queued: string[], relayed: number) => render(<QueuePanel session={persona(queued, relayed)} draftKey="qp-rg" canEdit persona="Nova" />);
   const group = () => host.querySelector<HTMLElement>("[data-queue-relayed-group]")!;
   const summary = () => host.querySelector<HTMLElement>("[data-queue-relayed-summary]")!;
+  const deliver = () => host.querySelector<HTMLButtonElement>("[data-queue-deliver-now]")!;
   const ownList = () => host.querySelector('[role="list"].px-1\\.5.pt-1\\.5');
   const toggle = (row: number) => within(row, "[data-queue-relayed-toggle]");
   const body = (row: number) => within(row, "[data-queue-row-body]");
@@ -471,6 +473,101 @@ describe("QueuePanel relayed group", () => {
     expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 随下一轮消息送达");
     expect(rows()[0].querySelector("button")).toBeNull();
     expect(host.textContent).not.toContain("对话空闲后送达");
+  });
+
+  it("offers delivery only for editable, online, non-compacting chats with quiet relays", () => {
+    const quiet = "来自「日报」（稍后唤醒）：备忘";
+    const view = (row: Session, canEdit = true, offline = false) => render(
+      <QueuePanel session={row} draftKey="qp-rg" canEdit={canEdit} offline={offline} persona="Nova" />,
+    );
+    const waiting = persona([quiet], 1);
+    view(persona([quiet, "来自「日报」：会自动送达"], 1));
+    expect(deliver()).toBeNull(); // A lookalike in the user's own queue isn't a relay.
+    view(waiting, false);
+    expect(deliver()).toBeNull();
+    view(waiting, true, true);
+    expect(deliver()).toBeNull();
+    view({ ...waiting, compaction: { state: "running", started_at: "2026-01-01T00:00:00Z" } });
+    expect(deliver()).toBeNull();
+    expect(summary()).not.toBeNull();
+    view(waiting);
+    expect(deliver()).not.toBeNull();
+    expect(summary().textContent).toContain("随下一轮消息送达");
+    click(summary());
+    expect(texts()).toEqual(["备忘"]);
+  });
+
+  it("queues quiet relays once without a body or opening the disclosure, then waits for the hub's queue update", async () => {
+    let resolveDelivery!: (value: unknown) => void;
+    vi.mocked(api).mockReturnValueOnce(new Promise((resolve) => { resolveDelivery = resolve; }));
+    const onNotify = vi.fn();
+    const automatic = "来自「主对话」：帮我看下日程";
+    const waiting = { ...persona(["来自「日报」（不唤醒）：备忘", automatic], 2), session_id: "target/1" };
+    const view = (row: Session) => render(<QueuePanel session={row} draftKey="qp-rg" canEdit offline={false} onNotify={onNotify} />);
+    view(waiting);
+    const button = deliver();
+    expect(button.parentElement).toBe(summary().parentElement);
+    expect(button.classList.contains("touch-hit")).toBe(true);
+    expect(button.textContent).toBe(t("chat-queuepanel.deliver_now"));
+    act(() => { button.click(); button.click(); });
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/assistant/conversations/target%2F1/relays/deliver", { method: "POST", isAuthContextCurrent: expect.any(Function) }],
+    ]);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(summary().getAttribute("aria-expanded")).toBe("false");
+    expect(onNotify).not.toHaveBeenCalled();
+
+    resolveDelivery({ queued_count: 1 });
+    await settle();
+    expect(onNotify).toHaveBeenCalledWith("1 条消息已加入投递队列。", "ok");
+    expect(summary().textContent).toBe("2 条消息来自其他对话");
+    expect(deliver().disabled).toBe(false);
+    view({ ...waiting, queued: [automatic], queued_relayed: 1 });
+    expect(deliver()).toBeNull();
+    expect(summary().textContent).toContain("对话空闲后送达");
+  });
+
+  it("keeps the quiet banner on a failed request and distinguishes a retry that queued nothing", async () => {
+    vi.mocked(api).mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce({ queued_count: 0 });
+    const onNotify = vi.fn();
+    render(<QueuePanel session={persona(["来自「日报」（不唤醒）：备忘"], 1)} draftKey="qp-rg" canEdit offline={false} onNotify={onNotify} />);
+    click(deliver());
+    await settle();
+    expect(onNotify).toHaveBeenLastCalledWith(t("chat-queuepanel.delivery_failed"), "error");
+    expect(summary().textContent).toContain("随下一轮消息送达");
+    expect(deliver().disabled).toBe(false);
+    click(deliver());
+    await settle();
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(2);
+    expect(onNotify).toHaveBeenLastCalledWith(t("chat-queuepanel.delivery_empty"), "ok");
+  });
+
+  it.each(["success", "failure"])("ignores a stale delivery %s after an A–B–A session switch", async (outcome) => {
+    let finishOld!: () => void;
+    let finishNew!: (value: unknown) => void;
+    vi.mocked(api)
+      .mockReturnValueOnce(new Promise((resolve, reject) => {
+        finishOld = () => outcome === "success" ? resolve({ queued_count: 1 }) : reject(new Error("unavailable"));
+      }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishNew = resolve; }));
+    const onNotify = vi.fn();
+    const waiting = persona(["来自「日报」（不唤醒）：备忘"], 1);
+    const view = (row: Session) => render(<QueuePanel session={row} draftKey="qp-rg" canEdit offline={false} onNotify={onNotify} />);
+    view(waiting);
+    click(deliver());
+    view({ ...waiting, session_id: "other" });
+    expect(deliver().disabled).toBe(false);
+    view(waiting);
+    click(deliver());
+    finishOld();
+    await settle();
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(deliver().disabled).toBe(true);
+    finishNew({ queued_count: 2 });
+    await settle();
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith("2 条消息已加入投递队列。", "ok");
+    expect(deliver().disabled).toBe(false);
   });
 
   it("shows per-row delivery notes for a mixed relay group", () => {

@@ -1,4 +1,4 @@
-Message another chat (queues until the turn ends; no 2m quiet wait). Hops capped (main uncapped; wake resets; 1st reply free). Ack/FYI: wake false. Policy refusal: no retry. Quote user words via quote (free once; start main verbatim). Name to-dos/tasks by title.{{template "shared/mcp_language" .}}
+Default wake:true wakes idle; queues behind busy turns, no interrupt. wake:false: no reply/action, never wakes idle. Deadline: wake_by. Hop cap: main free; wake resets; 1st reply free. Refused: no retry. quote user words once free; main starts verbatim. Task titles.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -7,7 +7,7 @@ Message another chat (queues until the turn ends; no 2m quiet wait). Hops capped
   "properties": {
     "id": {
       "type": "string",
-      "description": "id or 8-char prefix"
+      "description": "ID/8-char prefix"
     },
     "text": {
       "type": "string"
@@ -18,7 +18,7 @@ Message another chat (queues until the turn ends; no 2m quiet wait). Hops capped
     },
     "wake": {
       "type": "boolean",
-      "description": "false: next turn"
+      "description": "Ack/FYI only"
     },
     "wake_by": {
       "type": "string",

@@ -29,7 +29,7 @@ function OfflineReader({ children }: { children: (offline: boolean) => ReactNode
   return <>{children(offline)}</>;
 }
 
-function ResolveOffline({ offline, children }: { offline?: boolean; children: (offline: boolean) => ReactNode }) {
+export function ResolveOffline({ offline, children }: { offline?: boolean; children: (offline: boolean) => ReactNode }) {
   if (offline !== undefined) return <>{children(offline)}</>;
   return <OfflineReader>{children}</OfflineReader>;
 }

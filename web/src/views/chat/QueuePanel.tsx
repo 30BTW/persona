@@ -6,15 +6,15 @@
 // (pulled back into the box below) and Delete. Dragging the handle, or
 // ↑ ↓ Home End on it, re-queues them all in the new order. Four rows or fewer show in full; five or more show three
 // and "N more".
-// Messages from other conversations come last and are only shown; since #6394 they collapse into one line
-// with a delivery note when all rows share one. Opened, each row names its sender once and opens in place to its whole
-// text. A mixed group shows the delivery note on each row. A hairline separates the user's rows from the relayed ones.
-// Every change goes through the hub (POST …/queue {keep}, …/queue/send-now) and the rows follow its next push; a
+// Messages from other conversations come last; they collapse into one line with a delivery note when all rows share
+// one, and an action to queue quiet relays for delivery. Opened, each row names its sender once and opens in place to
+// its whole text. A mixed group shows the delivery note on each row. A hairline separates the user's rows from relays.
+// Every change goes through the hub and the rows follow its next push; a
 // reorder keeps its new order on screen until then. Its own chunk: drawn only while something is queued
 // (QueueStrip.tsx loads it).
 import { COMPOSER_INPUT } from "../../lib/dock-focus";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../lib/api";
+import { api, enc, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../lib/api";
 import { agentLabel } from "../../lib/mentions";
 import { useMessageFeedback, type SendFeedback } from "../../lib/message-send";
 import { inSendOrder, outboxKey } from "../../lib/outbox";
@@ -24,11 +24,11 @@ import { useStore } from "../../lib/store";
 import type { DraftQuote } from "../../lib/drafts";
 import type { BackgroundTask, Session } from "../../lib/types";
 import { hasFinePointer } from "../../lib/viewport";
-import { Collapse, cx, Spinner, toast } from "../../ui/atoms";
+import { Button, Collapse, cx, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { SignedImg } from "../../ui/SignedImg";
 import { t } from "../../i18n";
-import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector } from "./QueueBackgroundWait";
+import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector, ResolveOffline } from "./QueueBackgroundWait";
 import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "./queue-entries";
 import { restoreQueued, type QueuedImage } from "./queue-restore";
 import { previewExcerpt, QuotePreview } from "./QuotePreview";
@@ -61,6 +61,8 @@ export interface QueuePanelProps {
   onSendNow?: () => Promise<void> | void;
   /** Controlled draft restoration handler when Edit pulls a message back, replacing default `restoreQueued`. */
   onRestoreQueued?: (draftKey: string, session: Session, parts: QueuedParts, images: QueuedImage[]) => Promise<void> | void;
+  /** Whether the originating chat is still mounted, even if its queue was cleared by a push. */
+  isChatActive?: () => boolean;
   /** Controlled notification handler replacing default `toast`. */
   onNotify?: (message: string, tone?: "ok" | "error") => void;
   /** Controlled photo thumbnail URL resolver replacing default `fileThumbURL`. */
@@ -96,6 +98,7 @@ const PHOTO_THUMB_SIZE = 96;
 const HOLD_MS = 4000;
 /** How long a keyboard reorder's handle takes the focus back when its row is drawn again (the agent re-queues them). */
 const REFOCUS_MS = 5000;
+const DELIVER_RELAYS = Symbol("deliver relays");
 
 interface Row extends QueueEntry {
   /** Its place in the hub's queue, or -1 while the local send is unconfirmed. */
@@ -115,7 +118,7 @@ function relayNote(noWake: boolean) {
 }
 
 export function QueuePanel(props: QueuePanelProps) {
-  const sessionKey = JSON.stringify([props.session.machine_id, props.session.session_id, props.draftKey]);
+  const sessionKey = JSON.stringify([props.session.manager, props.session.machine_id, props.session.session_id, props.draftKey]);
   const prevSessionKey = useRef(sessionKey);
   const sessionGen = useRef(0);
   if (prevSessionKey.current !== sessionKey) {
@@ -154,6 +157,7 @@ function QueuePanelBody({
   onEditQueue,
   onSendNow,
   onRestoreQueued,
+  isChatActive,
   onNotify,
   resolveThumbURL,
   resolveDownloadURL,
@@ -189,7 +193,7 @@ function QueuePanelBody({
   const handles = useRef(new Map<string, HTMLButtonElement>());
   const waitToggleRef = useRef<HTMLButtonElement>(null);
 
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | typeof DELIVER_RELAYS | null>(null);
   const [withdraw, setWithdraw] = useState<{ id: string; del: boolean } | null>(null);
   const mounted = useRef(true);
   const nextToken = useRef(0);
@@ -230,8 +234,8 @@ function QueuePanelBody({
   // Only the owner's own rows reorder and fold; the relayed ones live behind their own collapsed line (#6394).
   const ownRows = rows.filter((r) => r.own);
   const relayedRows = useMemo(() => rows.slice(own).map((row) => ({ row, source: relayedFrom(row.raw) })), [rows, own]);
-  const noWakeCount = relayedRows.filter(({ source }) => source?.noWake).length;
-  const mixedRelays = noWakeCount > 0 && noWakeCount < relayedRows.length;
+  const quietCount = relayedRows.filter(({ source }) => source?.noWake).length;
+  const mixedRelays = quietCount > 0 && quietCount < relayedRows.length;
   const visibleOptimistic = withdraw?.del ? optimistic.filter((p) => p.id !== withdraw.id) : optimistic;
   const shown = [...order.map((i) => ownRows[i]), ...visibleOptimistic.map((p): Row => ({ ...p, i: -1, own: true }))];
   const folds = shown.length > FOLD_OVER;
@@ -276,7 +280,7 @@ function QueuePanelBody({
     };
   }, []);
 
-  const run = async (id: string, work: (ctx: RunContext) => Promise<boolean | void>): Promise<boolean> => {
+  const run = async (id: string | typeof DELIVER_RELAYS, work: (ctx: RunContext) => Promise<boolean | void>): Promise<boolean> => {
     if (inFlight.current !== null) return false;
     const token = ++nextToken.current;
     const targetGen = sessionGen.current;
@@ -582,26 +586,62 @@ function QueuePanelBody({
   // over it (and the empty list's padding) would stand alone at the card's top.
   const compacting = session.compaction?.state === "running";
   const showRelayTiming = !compacting && !mixedRelays;
+  const deliverRelays = () => void run(DELIVER_RELAYS, async (ctx) => {
+    const isCurrent = () => ctx.isSameSession() && (isChatActive?.() ?? mounted.current);
+    try {
+      const { queued_count: count } = await api<{ queued_count: number }>(
+        `/assistant/conversations/${enc(session.session_id)}/relays/deliver`,
+        { method: "POST", isAuthContextCurrent: isCurrent },
+      );
+      if (!Number.isInteger(count) || count < 0) throw new Error("Invalid relay delivery count");
+      // Admission isn't delivery. Keep the rows until the hub projects the updated queue.
+      if (isCurrent()) {
+        ctx.notifyIfSameSession(count > 0
+          ? t("chat-queuepanel.delivery_queued", { count })
+          : t("chat-queuepanel.delivery_empty"), "ok");
+      }
+    } catch {
+      if (isCurrent()) ctx.notifyIfSameSession(t("chat-queuepanel.delivery_failed"), "error");
+      return false;
+    }
+  });
   const relayedLine = relayedRows.length > 0 && (
     <div data-queue-relayed-group className={cx((shown.length > 0 || hasWait) && "border-t border-line")}>
-      <button
-        type="button"
-        aria-expanded={relayedOpen}
-        data-queue-relayed-summary
-        onClick={() => setRelayedOpen((o) => !o)}
-        className={cx("touch-hit flex h-8 w-full items-center gap-1.5 pr-3 pl-[15px] leading-none whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink",
-          compacting ? "text-submeta" : "text-label")}
-      >
-        {/* in the rows' 20 px handle column (ROW_COLUMN), so the summary's words line up with every row's */}
-        <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
-          <Icon name="chat" size={13} stroke={2} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-left">
-          <span className={compacting ? undefined : "font-medium text-ink-2"}>{t("chat-queuepanel.relayed_summary", { count: relayedRows.length })}</span>
-          {showRelayTiming && <span data-queue-relayed-when> · {relayNote(noWakeCount > 0)}</span>}
-        </span>
-        <Icon name="chevron" size={13} className={cx("shrink-0 transition-transform duration-200", relayedOpen && "rotate-180")} />
-      </button>
+      <div className="flex min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={relayedOpen}
+          data-queue-relayed-summary
+          onClick={() => setRelayedOpen((o) => !o)}
+          className={cx("touch-hit flex h-8 min-w-0 flex-1 items-center gap-1.5 pr-3 pl-[15px] leading-none whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink",
+            compacting ? "text-submeta" : "text-label")}
+        >
+          {/* in the rows' 20 px handle column (ROW_COLUMN), so the summary's words line up with every row's */}
+          <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
+            <Icon name="chat" size={13} stroke={2} />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-left">
+            <span className={compacting ? undefined : "font-medium text-ink-2"}>{t("chat-queuepanel.relayed_summary", { count: relayedRows.length })}</span>
+            {showRelayTiming && <span data-queue-relayed-when> · {relayNote(quietCount > 0)}</span>}
+          </span>
+          <Icon name="chevron" size={13} className={cx("shrink-0 transition-transform duration-200", relayedOpen && "rotate-180")} />
+        </button>
+        {quietCount > 0 && canEdit && !compacting && (
+          <ResolveOffline offline={offline}>
+            {(isOffline) => !isOffline && (
+              <Button
+                data-queue-deliver-now
+                className="touch-hit"
+                disabled={locked}
+                busy={busy === DELIVER_RELAYS}
+                onClick={deliverRelays}
+              >
+                {t("chat-queuepanel.deliver_now")}
+              </Button>
+            )}
+          </ResolveOffline>
+        )}
+      </div>
       {relayedOpen && (
         <div role="list" data-queue-relayed-list className="flex max-h-[196px] flex-col overflow-y-auto overscroll-contain px-1.5 pb-1.5">
           {relayedRows.map(({ row, source }, pos) => (
