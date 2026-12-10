@@ -323,7 +323,7 @@ func TestAgentSendPrivacyClassification(t *testing.T) {
 				!private && (len(f.agentSent) != 1 || agentWords(f.agentSent[0]) != tc.text) {
 				t.Fatalf("agent_send = %q (error %v), sends = %v", out, isErr, f.agentSent)
 			}
-			if f.infoTagCalls() != 1 || f.infoTagAsked[0].User != tc.text {
+			if len(f.infoTagAsked) != 1 || f.infoTagAsked[0].User != tc.text {
 				t.Fatalf("outbound classifier calls = %+v", f.infoTagAsked)
 			}
 			jsonOnly := strings.TrimSpace(prompts.RenderJSONOnly(""))
