@@ -438,10 +438,23 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 				continue
 			}
 			body, directCollapse = sealed, relayCollapseID(collapseID)
-		} else if b.unfit != nil {
-			p.pushed(d, b.unfit)
-			tracker.record(pushRefused, b.unfit)
-			continue
+		} else if len(body) > apnsMaxAlert {
+			if b.directBody == nil && b.unfit == nil {
+				// A long card summary or answer would be refused whole (413). Shorten once for direct APNs (#3809).
+				var err error
+				b.directBody, err = fitAlert(maps.Clone(payload), apnsMaxAlert)
+				if err != nil {
+					b.unfit = fmt.Errorf("push of %d bytes is over APNs' %d-byte limit", len(body), apnsMaxAlert)
+					p.logf("apns: %s push of %d bytes does not fit even shortened, not sent: %v", pushType, len(body), err)
+				}
+				byLang[key] = b
+			}
+			if b.unfit != nil {
+				p.pushed(d, b.unfit)
+				tracker.record(pushRefused, b.unfit)
+				continue
+			}
+			body = b.directBody
 		}
 		p.notePush(d, nil, event, "apns", "attempt", 0, int64(len(body)), 0)
 		p.sends.Add(1)

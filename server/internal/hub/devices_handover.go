@@ -70,7 +70,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 	}
 	out.NodePackagesURL, out.NodePackagesProxy = h.nodePackages()
 	if h.upd != nil {
-		if id != devicesOwner {
+		if id != h.devicesOwner() {
 			out.ManagerFromGeneration = publishedManagerPredecessor()
 		}
 		target, hold := h.upd.confirmedDevelopment()

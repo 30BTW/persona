@@ -113,9 +113,9 @@ func (h *Hub) probeMachineSSH(ctx context.Context, in devicewire.SSHProbeRequest
 	// The built-in manager is on the hub machine and owns a new SSH entry. Use its SSH account and configuration
 	// for the probe too. An older or disconnected manager must not turn a failed probe into a saved computer.
 	var outcome devicewire.SSHProbeOutcome
-	if h.managerCan(devicesOwner, devicewire.SSHProbeCapability) {
+	if owner := h.devicesOwner(); h.managerCan(owner, devicewire.SSHProbeCapability) {
 		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		reply, err := buswire.Call(probeCtx, h.managerCaller(devicesOwner), devicewire.SSHProbeMethod, in)
+		reply, err := buswire.Call(probeCtx, h.managerCaller(owner), devicewire.SSHProbeMethod, in)
 		switch {
 		case probeCtx.Err() != nil:
 			outcome = devicewire.SSHProbeTimeout

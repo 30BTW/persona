@@ -41,7 +41,7 @@ func (h *Hub) terminalOutputTarget(m *Machine) terminalOutputTarget {
 		return terminalOutputTarget{}
 	}
 	if owner == "" {
-		owner = devicesOwner
+		owner = h.devicesOwner()
 	}
 	manager := h.busWithCapability(owner, devicewire.CapabilityTerminalOutput)
 	if manager == nil || h.machineOwner(m.cfg.ID) != owner || !h.devicesUpFor(owner) {
