@@ -1,7 +1,17 @@
 name: Server CI
 on:
   workflow_call:
+    inputs:
+      tests:
+        description: 'Run the test shards; false runs only the build shard and the core-only install from packages'
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Run the test shards; false runs only the build shard and the core-only install from packages'
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -10,6 +20,7 @@ concurrency:
 jobs:
   server:
     name: Server ${{ matrix.shard }}
+    if: inputs.tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -110,3 +121,49 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  # CI's routine dispatch passes tests: false (ci.yml's server_tests): the server's compile checks still run every time
+  # (the build shard: Windows build and vet, the build-tags programs, a build without each module, the core-only hub
+  # smoke and the sample extensions) with the core-only install from packages, and no test shard. The test shards run
+  # on a direct dispatch of this workflow (tests defaults to true) or with ci.yml's server_tests.
+  build:
+    name: Server ${{ matrix.shard }} (no tests)
+    if: ${{ !inputs.tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [build, core-other]
+    env:
+      CI_SERVER_SHARD: ${{ matrix.shard }}
+      CI_SERVER_TESTS: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Restore shard Go caches
+        id: go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          restore-keys: |
+            server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.shard }}-
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.shard == 'core-other'
+        with:
+          bun-version: '1.4.2'
+      # Restores main's caches. Only the test shards' job saves them (scripts/ci/test_shards.py).
+      - name: Server checks
+        shell: bash
+        run: scripts/ci/server.sh "$CI_SERVER_SHARD"

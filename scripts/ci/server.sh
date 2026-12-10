@@ -123,6 +123,10 @@ if [ "$lane" = all ] || [ "$lane" = core-other ]; then
   ci_run 'Core-only install from packages' 900 python3 scripts/ci/core-install.py --timeout 840
 fi
 
+# CI_SERVER_TESTS=0 (CI's routine dispatch, .github/workflows/server-test.yml's build job): the lane's checks above, without
+# Postgres or a test shard. Any other value, or none, runs the lane in full.
+if [ "${CI_SERVER_TESTS:-1}" = 0 ]; then exit 0; fi
+
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/persona-ci-db.XXXXXX")"
 container="persona-ci-db-$(basename "$fixture" | tr '[:upper:]' '[:lower:]')"
 cleanup() {
