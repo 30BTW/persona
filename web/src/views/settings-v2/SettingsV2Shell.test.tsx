@@ -32,7 +32,7 @@ import { readSettingsFocusMode, writeSettingsFocusMode } from "../../lib/setting
 import { readSettingsScrollMode, writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { SURFACE_STYLE_KEY, TEXT_SIZE_KEY } from "../../ui/look";
 import { categoryHint, categoryLabel, detectModifiedCategories, groupLabel, searchV2Settings, V2_CATEGORIES, V2_GROUPS } from "./registry";
-import { SettingsV2Shell } from "./SettingsV2Shell";
+import { SETTINGS_V2_TOC_RAIL_MIN_WIDTH, SettingsV2Shell } from "./SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -257,9 +257,23 @@ describe("Settings v2 shell behavior", () => {
     expect(sidebarHead!.querySelector("[data-settings-back-home]")?.textContent).toContain(expectedBack);
   });
 
-  it("shows right-rail TOC on 2-3 group pages (Shortcuts) at non-fullscreen desktop width (840px)", async () => {
-    installMockObservers(840);
+  it("shows right-rail TOC on 2-3 group pages (Shortcuts) at >= 840px and hides it below 840px to prevent clipping", async () => {
+    installMockObservers(SETTINGS_V2_TOC_RAIL_MIN_WIDTH - 1);
     history.replaceState(null, "", "/settings?tab=shortcuts");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+    expect(host.querySelector('[data-settings-toc="rail"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    installMockObservers(SETTINGS_V2_TOC_RAIL_MIN_WIDTH);
     await act(async () => {
       root.render(
         <Suspense fallback={null}>
@@ -272,6 +286,9 @@ describe("Settings v2 shell behavior", () => {
     expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
+    const main = host.querySelector("[data-settings-toc-main]")!;
+    expect(main.className).toContain("flex-1");
+    expect(main.className).not.toContain("w-full");
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent);
     expect(tocItems.length).toBeGreaterThanOrEqual(2);
   });

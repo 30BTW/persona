@@ -5,7 +5,7 @@
 import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { bytes, when, whenExact } from "../../lib/format";
-import { Button, Collapse, Dialog, Loading, SECRET_INPUT, Switch } from "../../ui/atoms";
+import { Button, Collapse, Dialog, IconButton, Loading, SECRET_INPUT, Switch } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
@@ -54,6 +54,7 @@ export interface PersonaToolsMcpSectionProps {
   onSetToolPin: (toolName: string, mode: CapabilityPinMode) => Promise<void>;
   onToggleToolVisibility: (toolName: string, enabled: boolean) => Promise<void>;
   onSaveMCPServer: (update: MCPServerUpdate, clearOverride?: boolean) => Promise<void>;
+  onInspectTool?: (toolName: string) => void;
   onRetryUsage: () => void;
   onRetryMcp: () => void;
 }
@@ -111,6 +112,7 @@ export function PersonaToolsMcpSection({
   onSetToolPin,
   onToggleToolVisibility,
   onSaveMCPServer,
+  onInspectTool,
   onRetryUsage,
   onRetryMcp,
 }: PersonaToolsMcpSectionProps) {
@@ -387,6 +389,17 @@ export function PersonaToolsMcpSection({
                             </button>
 
                             <div className="sv2-cap-row-actions">
+                              {onInspectTool && (
+                                <IconButton
+                                  icon="read"
+                                  size={26}
+                                  iconSize={13}
+                                  label={t("settings-v2.cap_inspect_tool_aria", { name: entry.name })}
+                                  title={t("settings-v2.cap_inspect_view_content")}
+                                  testId={`cap-tool-inspect-${entry.name}`}
+                                  onClick={() => onInspectTool(entry.name)}
+                                />
+                              )}
                               {entry.visibility !== undefined && (
                                 <div className="sv2-cap-switch-wrap">
                                   <Switch
@@ -431,6 +444,19 @@ export function PersonaToolsMcpSection({
                                 <dt>{t("settings-v2.cap_detail_errors")}</dt>
                                 <dd className="tabular-nums">{entry.calls_error}</dd>
                               </dl>
+                              {onInspectTool && (
+                                <div className="sv2-skill-detail-actions">
+                                  <Button
+                                    tone="secondary"
+                                    size="sm"
+                                    icon="read"
+                                    testId={`cap-tool-inspect-detail-${entry.name}`}
+                                    onClick={() => onInspectTool(entry.name)}
+                                  >
+                                    {t("settings-v2.cap_inspect_tool_full_action")}
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           </Collapse>
                         </div>

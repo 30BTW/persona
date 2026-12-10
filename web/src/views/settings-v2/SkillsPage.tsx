@@ -16,7 +16,7 @@ import { providerTitle } from "../../lib/provider-names";
 import type { MentionSkill, SkillCatalog } from "../../lib/skill-mentions";
 import { useStore } from "../../lib/store";
 import type { Launcher } from "../../lib/types";
-import { Button, Loading, toast } from "../../ui/atoms";
+import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { TabPanel, Tabs } from "../../ui/Tabs";
@@ -25,6 +25,7 @@ import { SavedPrompts } from "../settings/SavedPrompts";
 import { Group, Pill, RowFailed, SettingsHint } from "../settings/SettingsParts";
 import { SkillsGroup } from "../settings/Skills";
 import { CapabilitiesBudgetBar } from "./CapabilitiesBudgetBar";
+import { CapabilityInspectDrawer, type CapabilityInspectTarget } from "./CapabilityInspectDrawer";
 import {
   applyToolVisibilityToggle,
   buildPinUpdatePayload,
@@ -197,6 +198,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
   const [mcpTick, setMcpTick] = useState(0);
   const [cliCapsTick, setCliCapsTick] = useState(0);
   const [pinnedSummaries, setPinnedSummaries] = useState<PinnedSkillSummaries | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<CapabilityInspectTarget | null>(null);
 
   const usageAbort = useRef<AbortController | null>(null);
   const mcpAbort = useRef<AbortController | null>(null);
@@ -419,6 +421,24 @@ function SkillsPageInner({ manager }: { manager: string }) {
 
   const pinBusySkill = busyKey?.startsWith("pin:skill:") ? busyKey.slice("pin:skill:".length) : null;
 
+  const handleInspectTool = useCallback(
+    (toolName: string) => {
+      setInspectTarget({ kind: "tool", name: toolName, scene });
+    },
+    [scene],
+  );
+
+  const handleInspectSharedSkill = useCallback((skillName: string, machineId?: string) => {
+    setInspectTarget({ kind: "skill", name: skillName, scope: "shared", machineId });
+  }, []);
+
+  const handleInspectCliSkill = useCallback(
+    (skillName: string, machineId: string, launcher: string, launcherLabel?: string) => {
+      setInspectTarget({ kind: "skill", name: skillName, scope: "cli", machineId, launcher, launcherLabel });
+    },
+    [],
+  );
+
   return (
     <div className="sv2-skills-page" data-sv2-skills-page="">
       <CapabilitiesBudgetBar
@@ -452,6 +472,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
         onSetToolPin={handleSetToolPin}
         onToggleToolVisibility={handleToggleToolVisibility}
         onSaveMCPServer={handleSaveMCPServer}
+        onInspectTool={handleInspectTool}
         onRetryUsage={() => setUsageTick((n) => n + 1)}
         onRetryMcp={() => setMcpTick((n) => n + 1)}
       />
@@ -466,6 +487,7 @@ function SkillsPageInner({ manager }: { manager: string }) {
         onToggleSkillPin={usageUnsupported ? undefined : handleToggleSkillPin}
         pinBusySkill={pinBusySkill}
         pinnedSummaries={pinnedSummaries}
+        onInspectSkill={handleInspectSharedSkill}
         scrollable
       />
 
@@ -477,6 +499,13 @@ function SkillsPageInner({ manager }: { manager: string }) {
         cliToolUsageByName={cliToolUsageByName}
         externalReloadTick={cliCapsTick}
         onPinnedSummariesChange={setPinnedSummaries}
+        onInspectCliSkill={handleInspectCliSkill}
+      />
+
+      <CapabilityInspectDrawer
+        manager={manager}
+        target={inspectTarget}
+        onClose={() => setInspectTarget(null)}
       />
     </div>
   );
@@ -491,12 +520,14 @@ function CliCapabilitiesCard({
   cliToolUsageByName,
   externalReloadTick,
   onPinnedSummariesChange,
+  onInspectCliSkill,
 }: {
   manager: string;
   skillUsageByName: ReadonlyMap<string, CapabilityUsageEntry>;
   cliToolUsageByName: ReadonlyMap<string, CapabilityUsageEntry>;
   externalReloadTick: number;
   onPinnedSummariesChange: (summaries: PinnedSkillSummaries | null) => void;
+  onInspectCliSkill: (skillName: string, machineId: string, launcher: string, launcherLabel?: string) => void;
 }) {
   const subTabBase = useId();
   const machines = useStore((s) => s.machines);
@@ -938,35 +969,48 @@ function CliCapabilitiesCard({
                             (group.bucket === "workspace" && info?.cwd ? info.cwd : location);
                           return (
                             <div key={key} className="sv2-skill-item">
-                              <button
-                                type="button"
-                                aria-expanded={expanded}
-                                data-cli-skill={skill.name}
-                                onClick={() => setExpandedId((cur) => (cur === key ? null : key))}
-                                className="sv2-skill-row"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="sv2-skill-name truncate">{skill.name}</div>
-                                  {skill.description && (
-                                    <div className="sv2-skill-desc truncate" title={skill.description}>
-                                      {skill.description}
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                  {usage && usage.calls_total > 0 && (
-                                    <Pill>{t("settings-v2.cap_metric_calls_short", { total: usage.calls_total })}</Pill>
-                                  )}
-                                  <Pill tone={group.bucket === "builtin" ? undefined : "accent"}>{group.label}</Pill>
-                                  <Icon
-                                    name="chevron"
-                                    size={12}
-                                    stroke={2.2}
-                                    className="sv2-skill-chevron"
-                                    style={{ transform: expanded ? "rotate(180deg)" : "none" }}
+                              <div className="sv2-skill-row-wrap">
+                                <button
+                                  type="button"
+                                  aria-expanded={expanded}
+                                  data-cli-skill={skill.name}
+                                  onClick={() => setExpandedId((cur) => (cur === key ? null : key))}
+                                  className="sv2-skill-row"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="sv2-skill-name truncate">{skill.name}</div>
+                                    {skill.description && (
+                                      <div className="sv2-skill-desc truncate" title={skill.description}>
+                                        {skill.description}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    {usage && usage.calls_total > 0 && (
+                                      <Pill>{t("settings-v2.cap_metric_calls_short", { total: usage.calls_total })}</Pill>
+                                    )}
+                                    <Pill tone={group.bucket === "builtin" ? undefined : "accent"}>{group.label}</Pill>
+                                    <Icon
+                                      name="chevron"
+                                      size={12}
+                                      stroke={2.2}
+                                      className="sv2-skill-chevron"
+                                      style={{ transform: expanded ? "rotate(180deg)" : "none" }}
+                                    />
+                                  </div>
+                                </button>
+                                <div className="sv2-skill-row-inspect">
+                                  <IconButton
+                                    icon="read"
+                                    size={26}
+                                    iconSize={13}
+                                    label={t("settings-v2.cap_inspect_skill_aria", { name: skill.name })}
+                                    title={t("settings-v2.cap_inspect_view_content")}
+                                    testId={`cli-skill-inspect-${skill.name}`}
+                                    onClick={() => onInspectCliSkill(skill.name, machineId, activeLauncher, activeLabel)}
                                   />
                                 </div>
-                              </button>
+                              </div>
 
                               {expanded && (
                                 <div data-cli-skill-detail={skill.name} className="sv2-skill-detail">
@@ -994,6 +1038,17 @@ function CliCapabilitiesCard({
                                     <dt>{t("settings-v2.skills_detail_usage")}</dt>
                                     <dd className="font-mono">@{skill.name}</dd>
                                   </dl>
+                                  <div className="sv2-skill-detail-actions">
+                                    <Button
+                                      tone="secondary"
+                                      size="sm"
+                                      icon="read"
+                                      testId={`cli-skill-inspect-detail-${skill.name}`}
+                                      onClick={() => onInspectCliSkill(skill.name, machineId, activeLauncher, activeLabel)}
+                                    >
+                                      {t("settings-v2.cap_inspect_view_content")}
+                                    </Button>
+                                  </div>
                                 </div>
                               )}
                             </div>

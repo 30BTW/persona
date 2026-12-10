@@ -43,61 +43,76 @@
 }
 
 /* Scoped v2 TOC layout: crisp centered 700px form column; adapts cleanly to both non-fullscreen (1366-1440px)
- * and full-screen focus mode so the right-rail TOC stays readable without cramping form controls or causing overflow. */
+ * and full-screen focus mode (>= 1152px) so the right-rail TOC stays readable without cramping controls or clipping labels. */
 [data-settings-v2] [data-settings-toc-header] {
+  width: 100%;
   max-width: 748px;
+  box-sizing: border-box;
   padding: 1.5rem 1.5rem 0;
 }
 
 [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-header] {
-  max-width: 920px;
+  max-width: 928px;
   padding: 1.5rem 1.25rem 0;
 }
 
 [data-settings-v2] [data-settings-toc-body] {
+  width: 100%;
   max-width: 748px;
+  box-sizing: border-box;
   padding: 1.25rem 1.5rem 2.5rem;
 }
 
 [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-body] {
-  max-width: 920px;
+  max-width: 928px;
   padding: 1.25rem 1.25rem 2.5rem;
   gap: 1.25rem;
 }
 
 [data-settings-v2] [data-settings-toc-main] {
   min-width: 0;
+  width: auto;
   max-width: 700px;
   flex: 1 1 0%;
 }
 
 [data-settings-v2] [data-settings-toc="rail"] {
-  width: 156px;
+  width: 164px;
+  min-width: 0;
+  flex: 0 0 164px;
+  box-sizing: border-box;
+}
+
+[data-settings-v2] [data-settings-toc="rail"] button {
+  padding-right: 0.25rem;
 }
 
 /* Two lines at most, the second one whole: the clamp sits on the label inside the button's padding, so no part of a third
-   line shows in the padding below it. */
+   line shows in the padding below it, and long words wrap instead of clipping against the right edge. */
 [data-settings-v2] [data-settings-toc="rail"] [data-settings-toc-label] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
-@media (width >= 64rem) {
+@media (width >= 72rem) {
   [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-header] {
-    max-width: 960px;
+    max-width: 968px;
     padding-inline: 1.5rem;
   }
 
   [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc-mode="rail"] [data-settings-toc-body] {
-    max-width: 960px;
+    max-width: 968px;
     padding-inline: 1.5rem;
     gap: 1.75rem;
   }
 
   [data-app-shell][data-settings-focused] [data-settings-v2] [data-settings-toc="rail"] {
-    width: 168px;
+    width: 176px;
+    flex: 0 0 176px;
   }
 }
 
@@ -1523,6 +1538,389 @@
   gap: 0.5rem;
 }
 
+.sv2-skill-row-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.sv2-skill-row-wrap .sv2-skill-row {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.sv2-skill-row-inspect {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding-right: 0.625rem;
+}
+
+.sv2-skill-detail-actions {
+  margin-top: 0.625rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  padding-top: 0.625rem;
+}
+
+/* On-demand capability inspection drawer (#28749). */
+.sv2-inspect-dialog-title {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sv2-inspect-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sv2-inspect-stack {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sv2-inspect-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+}
+
+.sv2-inspect-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sv2-inspect-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--inset) 60%, transparent);
+  padding: 0.75rem 0.875rem;
+}
+
+.sv2-inspect-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.sv2-inspect-section-title {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sv2-inspect-section-meta {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-inspect-bar {
+  display: flex;
+  height: 0.5rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--field);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-inspect-bar-seg {
+  height: 100%;
+  transition: width 200ms ease;
+}
+
+.sv2-inspect-bar-seg[data-inspect-seg="description"],
+.sv2-inspect-legend-dot[data-inspect-seg="description"] {
+  background: var(--accent);
+}
+
+.sv2-inspect-bar-seg[data-inspect-seg="schema_description"],
+.sv2-inspect-legend-dot[data-inspect-seg="schema_description"] {
+  background: var(--ai);
+}
+
+.sv2-inspect-bar-seg[data-inspect-seg="schema_structure"],
+.sv2-inspect-legend-dot[data-inspect-seg="schema_structure"] {
+  background: var(--line-strong);
+}
+
+.sv2-inspect-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  font-size: var(--text-submeta);
+}
+
+.sv2-inspect-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.sv2-inspect-legend-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+
+.sv2-inspect-legend-name {
+  color: var(--ink-2);
+}
+
+.sv2-inspect-legend-val {
+  color: var(--ink-3);
+}
+
+.sv2-inspect-description-text {
+  font-size: var(--text-meta);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+.sv2-inspect-empty {
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-inspect-prop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sv2-inspect-prop-row {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0.5rem 0.625rem;
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-inspect-prop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+}
+
+.sv2-inspect-prop-name-line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sv2-inspect-prop-name {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.sv2-inspect-prop-size {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-submeta);
+  color: var(--ink-3);
+}
+
+.sv2-inspect-prop-meter {
+  display: inline-block;
+  width: 3rem;
+  height: 0.25rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--field);
+}
+
+.sv2-inspect-prop-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent);
+}
+
+.sv2-inspect-prop-desc {
+  font-size: var(--text-submeta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink-2);
+}
+
+.sv2-inspect-collapse-btn {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: var(--radius-chip);
+  padding: 0.125rem 0.25rem;
+  text-align: left;
+  color: var(--ink);
+  transition: background-color 150ms ease;
+}
+
+.sv2-inspect-collapse-btn:hover {
+  background: var(--hover);
+}
+
+.sv2-inspect-code {
+  margin-top: 0.25rem;
+  max-height: 22rem;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0.625rem 0.75rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-submeta);
+  line-height: 1.55;
+  color: var(--ink);
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-inspect-code-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sv2-inspect-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.sv2-inspect-file-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  padding: 0.3125rem 0.625rem;
+  font-size: var(--text-submeta);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-hairline);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.sv2-inspect-file-chip:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.sv2-inspect-file-chip[aria-pressed="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.sv2-inspect-file-size {
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.sv2-inspect-content-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  padding-bottom: 0.5rem;
+}
+
+.sv2-inspect-content-file {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.sv2-inspect-content-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sv2-inspect-truncated {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--orange) 35%, transparent);
+  background: var(--orange-tint);
+  padding: 0.5rem 0.625rem;
+  font-size: var(--text-submeta);
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.sv2-inspect-markdown {
+  min-width: 0;
+  max-height: 24rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0.75rem 0.875rem;
+  box-shadow: var(--shadow-hairline);
+}
+
+.sv2-inspect-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--inset) 70%, transparent);
+  padding: 0.875rem 1rem;
+}
+
+.sv2-inspect-notice-title {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sv2-inspect-notice-text {
+  margin-top: 0.125rem;
+  font-size: var(--text-submeta);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
 @media (width < 40rem) {
   .sv2-cap-row {
     flex-direction: column;
@@ -1536,12 +1934,19 @@
   .sv2-cap-reset-wrap {
     margin-left: 0;
   }
+
+  .sv2-inspect-content-toolbar {
+    align-items: flex-start;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sv2-cap-meter-fill,
   .sv2-cap-seg-btn,
-  .sv2-cap-pin-btn {
+  .sv2-cap-pin-btn,
+  .sv2-inspect-bar-seg,
+  .sv2-inspect-collapse-btn,
+  .sv2-inspect-file-chip {
     transition: none;
   }
 }

@@ -43,6 +43,8 @@ export interface SkillsGroupProps {
   pinBusySkill?: string | null;
   /** Optional pinned skill summary budget/status projection from cli-capabilities. */
   pinnedSummaries?: PinnedSkillSummaries | null;
+  /** Optional handler to open the on-demand full-content inspection drawer for a shared skill. */
+  onInspectSkill?: (skillName: string, machineId?: string) => void;
   /** Bound list height with internal scrolling (used in Settings v2 Skills & Tools). */
   scrollable?: boolean;
 }
@@ -57,6 +59,7 @@ export function SkillsGroup({
   onToggleSkillPin,
   pinBusySkill,
   pinnedSummaries,
+  onInspectSkill,
   scrollable,
 }: SkillsGroupProps = {}) {
   const shown = useShownManager();
@@ -74,6 +77,7 @@ export function SkillsGroup({
       onToggleSkillPin={onToggleSkillPin}
       pinBusySkill={pinBusySkill}
       pinnedSummaries={pinnedSummaries}
+      onInspectSkill={onInspectSkill}
       scrollable={scrollable}
     />
   );
@@ -118,6 +122,7 @@ function SkillsForManager({
   onToggleSkillPin,
   pinBusySkill,
   pinnedSummaries,
+  onInspectSkill,
   scrollable,
 }: {
   manager: string;
@@ -130,10 +135,12 @@ function SkillsForManager({
   onToggleSkillPin?: (skillName: string, nextPinned: boolean) => Promise<void>;
   pinBusySkill?: string | null;
   pinnedSummaries?: PinnedSkillSummaries | null;
+  onInspectSkill?: (skillName: string, machineId?: string) => void;
   scrollable?: boolean;
 }) {
   const [list, setList] = useState<Skill[] | null>(null);
   const [machine, setMachine] = useState<string>();
+  const [machineId, setMachineId] = useState<string>();
   const [error, setError] = useState("");
   const [view, setView] = useState<ImportView | null>(null);
   const [lastInstall, setLastInstall] = useState<SkillImportResult>();
@@ -153,7 +160,7 @@ function SkillsForManager({
     try {
       const r = await skillImportList(manager, controller.signal, current);
       if (!current() || controller.signal.aborted) return;
-      setList(r.skills ?? []); setMachine(r.machine || r.machine_id); setError("");
+      setList(r.skills ?? []); setMachine(r.machine || r.machine_id); setMachineId(r.machine_id || undefined); setError("");
     } catch (e) {
       if (!current() || controller.signal.aborted) return;
       setError(errorText(e)); setList([]);
@@ -300,11 +307,24 @@ function SkillsForManager({
                   hint={s.description}
                   wrapHint
                   wrapLabel
-                  stackOnNarrow={Boolean(onToggleSkillPin)}
+                  stackOnNarrow={Boolean(onToggleSkillPin || onInspectSkill)}
                 >
                   <Pill tone={s.source === "builtin" ? undefined : "accent"}>
                     {t(s.source === "builtin" ? "settings-skills.source_builtin" : s.source === "plugin" ? "settings-skills.source_plugin" : "settings-skills.source_mine")}
                   </Pill>
+                  {onInspectSkill && (
+                    <Button
+                      tone="quiet"
+                      size="sm"
+                      icon="read"
+                      className="touch-hit"
+                      aria-label={t("settings-v2.cap_inspect_skill_aria", { name: s.name })}
+                      testId={`shared-skill-inspect-${s.name}`}
+                      onClick={() => onInspectSkill(s.name, machineId)}
+                    >
+                      {t("settings-v2.cap_inspect_action")}
+                    </Button>
+                  )}
                   {onToggleSkillPin && (
                     <Switch
                       on={isPinned}

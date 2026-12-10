@@ -187,6 +187,83 @@ export interface CLICapabilities {
   pinned_skill_summaries?: PinnedSkillSummaries;
 }
 
+export interface CapabilityToolBytes {
+  total_bytes: number;
+  description_bytes: number;
+  schema_bytes: number;
+  schema_description_bytes: number;
+  schema_structure_bytes: number;
+}
+
+export interface CapabilityToolProperty {
+  name: string;
+  type: string;
+  required: boolean;
+  description: string;
+  bytes: number;
+}
+
+export interface CapabilityToolInspection {
+  kind: "tool";
+  name: string;
+  source: string;
+  loading_scene: string;
+  default_state: CapabilityLoadingState;
+  effective_state: CapabilityLoadingState;
+  pin_override: CapabilityPinMode;
+  sensitive_locked: boolean;
+  description: string;
+  input_schema: string;
+  breakdown: CapabilityToolBytes;
+  properties: CapabilityToolProperty[];
+}
+
+export type SkillInspectScope = "shared" | "cli";
+export type SkillInspectSource = "builtin" | "extension" | "user" | "cli";
+export type SkillInspectStatus = "ready" | "offline" | "unavailable" | "not_found";
+
+export interface SkillInspectFile {
+  path: string;
+  size_bytes: number;
+}
+
+export interface CapabilitySkillInspection {
+  kind: "skill";
+  name: string;
+  scope: SkillInspectScope;
+  source?: SkillInspectSource;
+  status: SkillInspectStatus;
+  status_text?: string;
+  total_bytes: number;
+  files: SkillInspectFile[];
+  active_file: string;
+  content: string;
+  content_bytes: number;
+  truncated: boolean;
+}
+
+export type SkillInspectParams =
+  | {
+      name: string;
+      scope: "shared";
+      machineId?: string;
+      file?: string;
+    }
+  | {
+      name: string;
+      scope: "cli";
+      machineId: string;
+      launcher: string;
+      file?: string;
+    };
+
+export interface ToolByteBreakdownSegment {
+  key: "description" | "schema_description" | "schema_structure";
+  bytes: number;
+  percent: number;
+  widthPercent: number;
+}
+
 function scopedHeaders(manager: string, extra?: HeadersInit): Record<string, string> {
   return {
     ...Object.fromEntries(new Headers(extra)),
@@ -196,6 +273,20 @@ function scopedHeaders(manager: string, extra?: HeadersInit): Record<string, str
 
 export function isUnsupportedCapabilityError(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 501);
+}
+
+/**
+ * Older hubs return 404/501 when GET /api/v1/assistant/capabilities/inspect is not deployed.
+ * New hubs return 404 with code "capability_tool_unknown" when the named tool does not exist.
+ */
+export function isUnsupportedCapabilityInspectError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  if (err.status === 501) return true;
+  return err.status === 404 && err.body?.code !== "capability_tool_unknown";
+}
+
+export function isInspectToolNotFoundError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404 && err.body?.code === "capability_tool_unknown";
 }
 
 export function isSensitiveLockedError(err: unknown): boolean {
@@ -337,6 +428,130 @@ export async function getCLICapabilities(
         }
       : undefined,
   };
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+export async function inspectToolCapability(
+  manager: string,
+  params: { name: string; scene?: CapabilityScene },
+  signal?: AbortSignal,
+): Promise<CapabilityToolInspection> {
+  const q = new URLSearchParams({ kind: "tool", name: params.name });
+  if (params.scene) q.set("scene", params.scene);
+  const res = await api<CapabilityToolInspection>(`/assistant/capabilities/inspect?${q.toString()}`, {
+    signal,
+    headers: scopedHeaders(manager),
+  });
+  const rawBreakdown = res?.breakdown;
+  const properties = Array.isArray(res?.properties)
+    ? res.properties.map((p) => ({
+        name: typeof p?.name === "string" ? p.name : "",
+        type: typeof p?.type === "string" ? p.type : "",
+        required: Boolean(p?.required),
+        description: typeof p?.description === "string" ? p.description : "",
+        bytes: nonNegativeInt(p?.bytes),
+      }))
+    : [];
+  return {
+    kind: "tool",
+    name: typeof res?.name === "string" && res.name ? res.name : params.name,
+    source: typeof res?.source === "string" ? res.source : "",
+    loading_scene: typeof res?.loading_scene === "string" ? res.loading_scene : (params.scene || "main"),
+    default_state: res?.default_state ?? "folded",
+    effective_state: res?.effective_state ?? "folded",
+    pin_override: res?.pin_override ?? "default",
+    sensitive_locked: Boolean(res?.sensitive_locked),
+    description: typeof res?.description === "string" ? res.description : "",
+    input_schema: typeof res?.input_schema === "string" ? res.input_schema : "",
+    breakdown: {
+      total_bytes: nonNegativeInt(rawBreakdown?.total_bytes),
+      description_bytes: nonNegativeInt(rawBreakdown?.description_bytes),
+      schema_bytes: nonNegativeInt(rawBreakdown?.schema_bytes),
+      schema_description_bytes: nonNegativeInt(rawBreakdown?.schema_description_bytes),
+      schema_structure_bytes: nonNegativeInt(rawBreakdown?.schema_structure_bytes),
+    },
+    properties: sortToolPropertiesByBytes(properties),
+  };
+}
+
+export async function inspectSkillCapability(
+  manager: string,
+  params: SkillInspectParams,
+  signal?: AbortSignal,
+): Promise<CapabilitySkillInspection> {
+  const q = new URLSearchParams({
+    kind: "skill",
+    name: params.name,
+    scope: params.scope,
+  });
+  if (params.machineId) q.set("machine_id", params.machineId);
+  if (params.scope === "cli") {
+    q.set("launcher", params.launcher);
+  }
+  if (params.file) q.set("file", params.file);
+  const res = await api<CapabilitySkillInspection>(`/assistant/capabilities/inspect?${q.toString()}`, {
+    signal,
+    headers: scopedHeaders(manager),
+  });
+  const files = Array.isArray(res?.files)
+    ? res.files
+        .filter((f): f is SkillInspectFile => typeof f?.path === "string" && f.path.length > 0)
+        .map((f) => ({ path: f.path, size_bytes: nonNegativeInt(f.size_bytes) }))
+    : [];
+  return {
+    kind: "skill",
+    name: typeof res?.name === "string" && res.name ? res.name : params.name,
+    scope: res?.scope === "cli" ? "cli" : params.scope,
+    source: res?.source,
+    status: res?.status ?? "unavailable",
+    status_text: typeof res?.status_text === "string" ? res.status_text : undefined,
+    total_bytes: nonNegativeInt(res?.total_bytes),
+    files: orderSkillInspectFiles(files),
+    active_file: typeof res?.active_file === "string" ? res.active_file : (params.file || "SKILL.md"),
+    content: typeof res?.content === "string" ? res.content : "",
+    content_bytes: nonNegativeInt(res?.content_bytes),
+    truncated: Boolean(res?.truncated),
+  };
+}
+
+export function sortToolPropertiesByBytes(
+  properties: readonly CapabilityToolProperty[],
+): CapabilityToolProperty[] {
+  return [...properties].sort((a, b) => (b.bytes - a.bytes) || a.name.localeCompare(b.name));
+}
+
+/** Keep SKILL.md first when present, followed by remaining files in stable order. */
+export function orderSkillInspectFiles(files: readonly SkillInspectFile[]): SkillInspectFile[] {
+  const entry = files.find((f) => f.path === "SKILL.md");
+  if (!entry) return [...files];
+  return [entry, ...files.filter((f) => f.path !== "SKILL.md")];
+}
+
+/** Pure helper computing proportional byte-breakdown segments for a Persona tool. */
+export function computeToolByteBreakdown(breakdown: CapabilityToolBytes): ToolByteBreakdownSegment[] {
+  const desc = nonNegativeInt(breakdown.description_bytes);
+  const schemaDesc = nonNegativeInt(breakdown.schema_description_bytes);
+  const schemaStruct = nonNegativeInt(breakdown.schema_structure_bytes);
+  const sum = desc + schemaDesc + schemaStruct;
+  const raw: Array<{ key: ToolByteBreakdownSegment["key"]; bytes: number }> = [
+    { key: "description", bytes: desc },
+    { key: "schema_description", bytes: schemaDesc },
+    { key: "schema_structure", bytes: schemaStruct },
+  ];
+  if (sum <= 0) {
+    return raw.map((item) => ({ ...item, percent: 0, widthPercent: 0 }));
+  }
+  return raw.map((item) => {
+    const exact = (item.bytes / sum) * 100;
+    return {
+      ...item,
+      percent: item.bytes > 0 ? Math.max(1, Math.round(exact)) : 0,
+      widthPercent: Number(exact.toFixed(2)),
+    };
+  });
 }
 
 /** Map a Capabilities scene selector to the backend ToolVisibility role (matching server tooltelemetry/catalog.go). */

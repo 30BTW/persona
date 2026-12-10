@@ -3,7 +3,7 @@
 // - 4 balanced groups x 18 concise categories, 100% visible without scroll at 1280x800
 // - Left 228px sidebar: top Settings heading (with inline Back to Persona in focus mode) + Cmd+K / / cross-page search + 4x18 nav
 // - No redundant desktop top bar; clean 20px in-content page header + lazy "Modified only", view-mode, and focus-mode chips
-// - Unified <Group title> SSOT right-rail TOC across all pages (>= 2 groups & >= 780px scroller width)
+// - Unified <Group title> SSOT right-rail TOC across all pages (>= 2 groups & >= 840px scroller width)
 // - Optional default-OFF continuous scroll mode wired to lib/settings/scroll-mode.ts
 // - Crisp mobile (390x844) category list -> detail page back stack with zero horizontal overflow
 import "./settings-v2.css";
@@ -90,6 +90,9 @@ import {
 const ContinuousScrollStream = lazyPage(() =>
   import("./ContinuousScrollStream").then((m) => m.ContinuousScrollStream),
 );
+
+/** Minimum scroller width (px) to show the Settings v2 right-rail TOC without cramping forms or clipping labels. */
+export const SETTINGS_V2_TOC_RAIL_MIN_WIDTH = 840;
 
 function readLoc() {
   return {
@@ -685,7 +688,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
                 key={pageKey}
                 scrollerRef={scroller}
                 activeAnchor={resolvedRoute?.anchor}
-                wideMinWidth={780}
+                wideMinWidth={SETTINGS_V2_TOC_RAIL_MIN_WIDTH}
                 minChapters={2}
                 autoGroupToc
                 railOnly
