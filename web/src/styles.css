@@ -747,14 +747,19 @@ html, body { overscroll-behavior-y: none; }
 @media (display-mode: standalone) { #root { padding-bottom: env(safe-area-inset-bottom); } }
 body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
 /* Selection on inverted (always-dark) surfaces: toasts, tips, dark media labels and badges. The global fill below
-   is the light --accent-tint in the light scheme, so the near-white text these surfaces carry on it loses contrast
+   is light in the light scheme, so the near-white text these surfaces carry on it loses contrast
    (the error-toast report). The pair follows the scheme and accent like the blockquote selection: accent-ink fill
    with page text. ui/selection-contrast.test.ts guards it per scheme, tone and preset. */
 :root {
   --selection-inverted-bg: var(--accent-ink);
   --selection-inverted-fg: var(--page);
 }
-::selection { background: var(--accent-tint); }
+/* The page-wide selection (#28659): light themes take the chat's fill (--comment-pending, the accent over the gray
+   page; --accent-tint, mixed over the white surface, nearly matched the page), dark ones keep --accent-tint. Selected
+   words are --ink: links and status colors only just reach 4.5:1 on the page and fall below it on the stronger fill. */
+:root { --selection-fill: var(--comment-pending); }
+.dark { --selection-fill: var(--accent-tint); }
+::selection { background-color: var(--selection-fill); color: var(--ink); }
 /* Only explicit dark text surfaces opt in. `.bg-tooltip-bg` is the canonical always-dark token (every toast and
    tip); `.selection-inverted` is added to the other dark surfaces (image labels/counters, +N and duration/count
    badges, gradient labels, media backdrops). Translucent black scrims (`bg-black/20`, `bg-black/25`, `bg-black/55`

@@ -286,8 +286,10 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
     const transcript = (pseudo: string) => (pseudo === "::selection" ? `:is([data-chat-scroll], [data-pinned-message-body]) ${pseudo}` : pseudo);
     const quoted = (pseudo: string) => `.prose-j :is(blockquote, blockquote *)${pseudo}`;
     const contexts = [
-      { name: "reply", words: "ink", own: transcript },
-      { name: "quote", words: "ink-2", own: (pseudo: string) => (css.includes(`${quoted(pseudo)} {`) ? quoted(pseudo) : pseudo) },
+      // Outside the chat the page-wide selection applies over every text color (links and status colors included).
+      { name: "page", words: TEXT, own: (pseudo: string) => pseudo },
+      { name: "reply", words: ["ink"], own: transcript },
+      { name: "quote", words: ["ink-2"], own: (pseudo: string) => (css.includes(`${quoted(pseudo)} {`) ? quoted(pseudo) : pseudo) },
     ];
     const states = [
       { name: "pending", pseudo: "::highlight(persona-comment-draft)", underSelection: true },
@@ -320,8 +322,8 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
       return { fill, ink: layer.ink ? colors[layer.ink] : below.ink };
     };
     for (const colors of accents) {
-      for (const context of contexts) {
-        const words = { fill: context.name === "quote" ? mix(t.page, colors.accent, 0.08) : t.page, ink: colors[context.words] };
+      for (const context of contexts) for (const role of context.words) {
+        const words = { fill: context.name === "quote" ? mix(t.page, colors.accent, 0.08) : t.page, ink: colors[role] };
         const selection = rule(context.own("::selection"));
         const painted = [{ state: "selected", ...paint(colors, words, selection) }];
         for (const state of states) {
@@ -330,13 +332,18 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
           if (state.underSelection) painted.push({ state: `${state.name}, selected`, ...paint(colors, lit, selection) });
         }
         for (const { state, fill, ink } of painted) {
-          expect(contrast(ink, fill), `${context.name}: ${state} (accent ${colors.accent})`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+          expect(contrast(ink, fill), `${context.name}: --${role} ${state} (accent ${colors.accent})`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
         }
       }
       // The words a comment is for stand apart from the page around them at a glance, on a phone too (#28581): the
       // light fill once nearly matched a gray page (1.03:1), the dark one read as faint (1.24:1).
       const pending = paint(colors, { fill: t.page, ink: t.ink }, rule("::highlight(persona-comment-draft)")).fill;
       expect(contrast(pending, t.page), `pending fill against the page (accent ${colors.accent})`).toBeGreaterThanOrEqual(PENDING_APART[scheme]);
+      // The page-wide selection takes the same fill in light themes (#28659); dark ones keep --accent-tint.
+      if (scheme === "light") {
+        const selected = paint(colors, { fill: t.page, ink: t.ink }, rule("::selection")).fill;
+        expect(contrast(selected, t.page), `page-wide selection against the page (accent ${colors.accent})`).toBeGreaterThanOrEqual(PENDING_APART.light);
+      }
     }
   });
 
