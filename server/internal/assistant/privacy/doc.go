@@ -1,5 +1,5 @@
 // Package privacy decides whether outbound text from a conversation needs the owner's confirmation before leaving
-// Persona (the unified dispatch and supervision design, section 3.4).
+// Persona.
 //
 // A text carries its own tagged categories plus its source space's default categories; when tagging times out or fails,
 // every registered space uses only its default categories (never the conversation's accumulated categories). Handing

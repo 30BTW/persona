@@ -114,7 +114,7 @@ func TestProjectCatalogConsistencyFilteringAnd16ModelCap(t *testing.T) {
 	})
 }
 
-// X6/G15: a (runtime, channel) pair marked unhealthy from the same HealthRecords source as
+// A (runtime, channel) pair marked unhealthy from the same HealthRecords source as
 // machines_list failing_launchers is projected out of the canonical catalog, while a healthy
 // pair with identical inventory stays listed.
 func TestProjectCatalogExcludesUnhealthyPairs(t *testing.T) {

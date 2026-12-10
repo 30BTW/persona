@@ -262,8 +262,8 @@ func KeptAnswer(name string, kept int, wait time.Duration) string {
 	}
 	winMins := max(1, int(math.Ceil(Window.Minutes())))
 	return fmt.Sprintf("Kept for %q (%d kept there); it will be woken automatically in about %d %s (or sooner if another message wakes it first) — no need to send it again. "+
-		// i18n-ignore: a tool answer to the model; the Chinese is how leaders name that rule, kept beside the English.
-		"This conversation reached its wake cap (%d conversations in %d minutes); a rule for every leader belongs in LEAD-COMMON (规矩请写进 LEAD-COMMON), not in a message to each; "+
+		// i18n-ignore: a tool answer to the model; the Chinese mirrors the English rulebook wording.
+		"This conversation reached its wake cap (%d conversations in %d minutes); a rule for every leader belongs in the shared rulebook (规矩请写进共享规则册), not in a message to each; "+
 		"to wake it immediately, quote the owner's request.",
 		name, kept, mins, unit, Wide-1, winMins)
 }

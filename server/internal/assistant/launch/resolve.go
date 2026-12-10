@@ -875,11 +875,11 @@ func resolveRuntimeChannel(
 			// #24899 launcher-level read-only preflight: a launcher alias the machine marks as unable to enforce
 			// read-only blocks the pair. A default-layer choice may reroute to a capable pair with a switch notice;
 			// a caller-named launcher/channel or a tier preset is a named selection and fails closed with the
-			// structured readonly_unsupported alternatives (G19), never a silent reroute.
+			// structured readonly_unsupported alternatives, never a silent reroute.
 			if launcherForPair(machine, rtDecl, chDecl, merged.launcher, finalCap, facts).blocksReadonly() {
 				// The reroute below is for an implicit/derived legacy launcher alias. A launcher the caller named
 				// directly or via a tier preset (merged.launcher pinned) is the caller's selection and must fail
-				// closed (G19); a preset that only pins runtime/channel (e.g. the Codex gw-codex alias conflict in
+				// closed; a preset that only pins runtime/channel (e.g. the Codex gw-codex alias conflict in
 				// TestResolveReadonlyCodexLauncherConflicts) keeps main's reroute-to-the-runtime behavior.
 				if !isPinnedSource(merged.launcher.src) && !isExplicitSource(merged.channel.src) {
 					req := pairRequest{runtime: opt.Some(rtName), model: merged.model.val, capability: finalCap}
@@ -911,8 +911,8 @@ func resolveRuntimeChannel(
 			// Skip a non-pinned actively unhealthy pair when a healthy alternative exists. A pinned
 			// runtime+channel (fully explicit, or a preset expansion) is intentionally passed through to the
 			// downstream launcher-health recovery / placement / agent-start state machines, which probe recovery
-			// or detour to another machine; hard-refusing here broke those core flows (space R2 review round 1).
-			// X6 dead-auth evidence is different: it is projected as channelNotLoggedIn and rejected earlier by
+			// or detour to another machine; hard-refusing here broke those core flows.
+			// Dead-auth evidence is different: it is projected as channelNotLoggedIn and rejected earlier by
 			// validatePairOnMachine with launch.channel.not_logged_in plus healthy alternatives, even when pinned.
 			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isPinnedSource(merged.runtime.src) || !isPinnedSource(merged.channel.src)) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}

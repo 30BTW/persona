@@ -36,7 +36,7 @@ func said(v capability.Verdict) string {
 	return r.said
 }
 
-// G4: the level alone settles a card. Reads, the network and reports are within every level and never become a card;
+// The level alone settles a card. Reads, the network and reports are within every level and never become a card;
 // a read-only session's write or plan exit is refused and never becomes one; everything else goes to the card's route.
 func TestDecideSettlesACardFromTheLevelAlone(t *testing.T) {
 	readonly, workspace, full := capability.LevelReadonly(), capability.LevelWorkspace(), capability.LevelFull()

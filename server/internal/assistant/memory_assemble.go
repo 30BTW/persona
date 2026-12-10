@@ -32,7 +32,7 @@ const (
 	memoryExtensionStandingDefault = 4096
 	// Most an extension may state while the owner's choice is below it; a larger choice raises the cap to itself.
 	memoryExtensionStandingMost = 8192
-	// Largest owner tier and stated-budget cap (32768, H5).
+	// Largest owner tier and stated-budget cap (32768).
 	memoryExtensionStandingCeiling = 32768
 	// Ledger pages read newest first; older entries would not fit before newer ones.
 	memoryAssemblePages = 10

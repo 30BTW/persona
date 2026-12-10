@@ -151,7 +151,7 @@ func TestResolveRefusesAnUnownedAgentAndALoop(t *testing.T) {
 	}
 }
 
-// The user's rule: a conversation covers only the agents it started; the space's lead covers every conversation's
+// A conversation covers only the agents it started; the space's lead covers every conversation's
 // agents in its space; main covers everything.
 func TestCoversTheDispatcherTheSpaceLeadAndMainOnly(t *testing.T) {
 	l := world(t)

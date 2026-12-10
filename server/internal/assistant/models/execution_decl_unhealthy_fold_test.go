@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// X6: a recent native START refusal whose words classify as a sign-in / auth-refresh failure (no explicit
+// A recent native START refusal whose words classify as a sign-in / auth-refresh failure (no explicit
 // sign-in check and no coded not-logged-in refusal) is recorded in ExecDecl.channelNotLoggedIn for the trust
 // window. The existing channelReadyOnMachine / validatePairOnMachine machinery then excludes the channel from
 // ProjectCatalog, auto-switches implicit dispatch to a healthy same-machine pair, and refuses an explicit dead
@@ -35,7 +35,7 @@ func TestFoldNativeStartAuthFailure(t *testing.T) {
 		t.Fatalf("the native:agy start auth failure must mark channelNotLoggedIn, got %+v", d.channelNotLoggedIn)
 	}
 	if pairs := d.unhealthyPairs["test-host-a"]; len(pairs) != 0 {
-		t.Fatalf("X6 auth-dead evidence must use channelNotLoggedIn, not the recoverable unhealthyPairs path: %+v", pairs)
+		t.Fatalf("Authentication-failure evidence must use channelNotLoggedIn, not the recoverable unhealthyPairs path: %+v", pairs)
 	}
 
 	// A check-shell word-only record is not folded: words alone wait for an explicit sign-in check (#24277).

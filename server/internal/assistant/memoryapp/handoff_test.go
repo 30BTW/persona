@@ -14,7 +14,7 @@ func TestHandoffRulesOn(t *testing.T) {
 	}{
 		{false, false, false},
 		{true, false, false},
-		{false, true, false}, // H3 alone does not bypass H2's triple gate.
+		{false, true, false}, // Standing rules alone do not bypass the applicability gate.
 		{true, true, true},
 	} {
 		if got := HandoffRulesOn(c.applicability, c.handoff); got != c.want {

@@ -8,7 +8,7 @@
 #
 # Each lane keeps about eight CPUs busy by itself (the Go partitions, -p, vitest's workers and the Python suites in
 # parallel), so the lanes run side by side only as far as the CPUs this process may use allow: one lane per eight,
-# at least one. All six at once on eight CPUs took each lane two to three times as long and timed out the tests that
+# at least one. Running all lanes at once on a constrained runner slowed each lane and timed out the tests that
 # measure their own deadlines. PERSONA_CI_FULL_JOBS sets how many lanes run at once. For a runner that spreads the lanes
 # over several machines or slots, PERSONA_CI_FULL_INCLUDE runs only the lanes it names and PERSONA_CI_FULL_EXCLUDE
 # leaves out the lanes it names (lane names, separated by spaces or commas; both may be set). Each lane's log is

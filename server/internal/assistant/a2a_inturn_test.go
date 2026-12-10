@@ -18,7 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Design section 8 point 4: a child's report held behind its parent's owner turn reaches the parent in that turn, at its
+// A child's report held behind its parent's owner turn reaches the parent in that turn, at its
 // next Persona tool call, without the turn ending first; it is shown once, and not sent again after the turn.
 func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
 	s, h, st, cfg, child, parent := a2aAssistantWakeFixture(t)
@@ -81,7 +81,7 @@ func TestDeliveredReportIsNotAttachedAgain(t *testing.T) {
 	}
 }
 
-// X7/G22: a queued parent-chain conversation_send reaches the running turn via its next tool call, claimed once.
+// A queued parent-chain conversation_send reaches the running turn via its next tool call, claimed once.
 func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
 	s, f := newQuietService(t)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })

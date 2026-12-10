@@ -25,7 +25,7 @@ func TestAgentArchiveDescriptionStatesCustodyConfirmation(t *testing.T) {
 	}
 }
 
-// X9/X4/X6 prompt contracts: a2a_sessions documents the scope controls, the advertised dispatch cap and the
+// Prompt contracts: a2a_sessions documents the scope controls, the advertised dispatch cap and the
 // health-filtered catalog; a2a_send names the real tools for the cap error and the healthy-combo fallback, and never
 // points the A2A/Space surface at dispatch_read.
 func TestA2ASessionsAndSendPromptContracts(t *testing.T) {

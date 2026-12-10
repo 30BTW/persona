@@ -783,7 +783,7 @@ func TestResolveReadonlyCapabilityFiltersSelectBestPair(t *testing.T) {
 }
 
 // A named tier preset that selects a runtime unable to enforce the requested read-only capability must fail
-// closed with launch.runtime.readonly_unsupported and the machine's strong-read-only alternatives (G19), exactly
+// closed with launch.runtime.readonly_unsupported and the machine's strong-read-only alternatives, exactly
 // like an explicit launcher. The preset's pair is the caller's named selection, so the default-layer reroute
 // with a pair_switched_readonly notice must not apply to it.
 func TestResolvePresetNamedReadonlyIncompatiblePairFailsClosed(t *testing.T) {
@@ -935,7 +935,7 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 	t.Run("explicit unhealthy pair still proceeds for downstream recovery", func(t *testing.T) {
 		// A fully explicit runtime+channel that is unhealthy is intentionally not hard-refused in Resolve: the
 		// downstream launcher-health recovery / placement state machines probe recovery or detour to another
-		// machine (space R2 review round 1, P0). The catalog projection still hides the pair and implicit selection
+		// machine. The catalog projection still hides the pair and implicit selection
 		// switches away from it.
 		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(), emptyDefaults, emptyDefaults, unhealthyClaudeGW)
 		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
@@ -955,7 +955,7 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 	})
 }
 
-// X6: a native START sign-in / auth-refresh failure is projected by ExecDecl.factsSnapshot as a
+// A native START sign-in / auth-refresh failure is projected by ExecDecl.factsSnapshot as a
 // NotLoggedIn machine flag (models.foldNativeStartAuthFailure writes ExecDecl.channelNotLoggedIn), the same
 // fact an explicit sign-in check records. The existing channelReadyOnMachine / validatePairOnMachine path
 // must then (1) omit the dead channel from the catalog projection, (2) switch a non-pinned default away to a
@@ -963,7 +963,7 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 // channel with launch.channel.not_logged_in and the healthy alternatives list. Unlike the recoverable
 // unhealthyPairs path (the explicit pass-through subtest above, used by usage_limit / timeout /
 // not_in_terminal), a pinned dead-auth combo is hard-refused here instead of reaching downstream recovery.
-func TestResolveX6StartAuthNotLoggedInChannel(t *testing.T) {
+func TestResolveStartAuthNotLoggedInChannel(t *testing.T) {
 	emptyDefaults := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().Build())
 	deadAgy := mustChannel(t, "native:agy")
 
@@ -1350,7 +1350,7 @@ func factsWithDefaults(
 			launch.NewChannelNameList([]launch.ChannelName{
 				mustChannel(t, "gw-alpha"), mustChannel(t, "native:codex"), mustChannel(t, "native:agy"),
 			}),
-			// X6 shape: a start-auth failure is projected as channelNotLoggedIn while the channel stays in the
+			// Authentication-failure shape: a start-auth failure is projected as channelNotLoggedIn while the channel stays in the
 			// machine's listed channels, exactly as ExecDecl.factsSnapshot emits it.
 			launch.NewChannelNameList(alphaNotLoggedIn),
 		)

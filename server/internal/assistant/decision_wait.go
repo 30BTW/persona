@@ -19,7 +19,7 @@ import (
 // bring to the owner is pushed after all (sweepWaitingDecisions), so it is late at worst, never lost. With no daily
 // briefing with facts on at all, a decision that can wait is never pushed: it stays in Needs you, where the owner
 // answers it, and its reversible default is taken at its deadline as any other's (the supervisor's call that it can
-// wait is not overruled by the owner's choice not to have briefings, 11-23).
+// wait is not overruled by turning briefings off).
 
 const (
 	// decisionWaitDeadline: a decision is held only when a briefing is due at least this long before its deadline, so

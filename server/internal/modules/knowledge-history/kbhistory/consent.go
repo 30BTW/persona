@@ -156,8 +156,8 @@ func chatOf(p *Plan, id string) *planChat {
 
 // chatFacts are the selection's facts for a plan chat. Every chat the history driver lists or finds comes from a
 // connector's chat-history capability, so it is a chat-domain fact: an empty or source-made-up kind is normalized
-// to group by kb.ChatFacts.EffectiveKind — the same single rule daily ingestion uses for chat-domain sources
-// (G2). The plan's synthetic Unlisted kind goes through the same normalization.
+// to group by kb.ChatFacts.EffectiveKind — the same single rule daily ingestion uses for chat-domain sources.
+// The plan's synthetic Unlisted kind goes through the same normalization.
 func chatFacts(connector string, c planChat) kb.ChatFacts {
 	source := c.FiledAs
 	if source == "" {

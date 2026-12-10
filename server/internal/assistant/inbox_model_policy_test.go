@@ -74,7 +74,7 @@ func requireInboxRefusal(t *testing.T, res proto.ToolResult, name string) {
 // The model-facing entry points are default-deny for Inbox handling chats. Connector actions are classified by the extension's declared interface, not by a list of send-shaped names, so a future action cannot slip through.
 func TestInboxModelOutboundToolsDenied(t *testing.T) {
 	h, _, _ := handledHub(t)
-	// Keep the Inbox policy layer independent of the ST4 S2 baseline; pin the legacy folding path (#23568).
+	// Keep the Inbox policy layer independent of the high-sensitivity baseline; pin the legacy folding path (#23568).
 	setSettings(t, h.Service, func(v *Settings) { off := false; v.ToolFolding = &off })
 	ext := &policyExtensions{read: map[string]bool{
 		"mail_send": false, "github_comment": false, "github_review": false,

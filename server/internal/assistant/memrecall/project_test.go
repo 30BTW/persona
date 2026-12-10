@@ -29,7 +29,7 @@ func TestNormalizeProject(t *testing.T) {
 	}
 }
 
-// TestEntryProjectMatch verifies HC-4 unified project matching invariants:
+// TestEntryProjectMatch verifies unified project matching invariants:
 // prefix scope:project:<slug> and bare slug/display name equivalence, other-project
 // exclusion without bare-mention bleed, multi-tag handling, and global preservation.
 func TestEntryProjectMatch(t *testing.T) {
@@ -68,7 +68,7 @@ func TestEntryProjectMatch(t *testing.T) {
 	}
 }
 
-// TestResolveProject verifies HC-4 G2 leader auto-fallback and non-inference for main/unbound sessions.
+// TestResolveProject verifies project matching with leader auto-fallback and non-inference for main/unbound sessions.
 func TestResolveProject(t *testing.T) {
 	cases := []struct {
 		name      string

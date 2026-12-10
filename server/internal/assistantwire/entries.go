@@ -14,7 +14,7 @@ const EventAssistantEntriesChanged = "assistant.entries.changed"
 type AssistantEntriesParams = proto.AssistantEntriesParams
 type AssistantEntriesResult = proto.AssistantEntriesResult
 
-// The H2-B delivery journal query (assistant.entries.read). The extension
+// The delivery journal query (assistant.entries.read). The extension
 // manager supplies the authenticated caller id; params never name it.
 type AssistantMemoryDeliveriesParams = proto.AssistantMemoryDeliveriesParams
 type AssistantMemoryDelivery = proto.AssistantMemoryDelivery

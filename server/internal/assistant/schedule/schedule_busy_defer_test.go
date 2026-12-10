@@ -305,7 +305,7 @@ func busyDispatchDoc(t *testing.T, c *Component, taskID string) (DelayedWait, bo
 	return DelayedWait{}, false
 }
 
-// A-T5: a one-off source follow-up whose target conversation is working is held by RunDue without consuming
+// A one-off source follow-up whose target conversation is working is held by RunDue without consuming
 // Enabled; the SessionsUpdated idle edge followed by another RunDue delivers it exactly once with the source session.
 func TestOneOffSourceFollowupHoldsWhileWorkingAndWakesOnIdle(t *testing.T) {
 	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -364,7 +364,7 @@ func TestOneOffSourceFollowupHoldsWhileWorkingAndWakesOnIdle(t *testing.T) {
 	}
 }
 
-// A-T6: RunDue admits the occurrence while idle; the node answers a confirmed busy refusal (structured code and the
+// RunDue admits the occurrence while idle; the node answers a confirmed busy refusal (structured code and the
 // legacy bare text in subtests). The run is not failed, the DelayedScheduledDispatch CAS claim is released with
 // BusyAttempts=1, and the bounded retry (or a rebuilt component after restart) redelivers with the same once_id and
 // never opens a replacement conversation.
@@ -479,7 +479,7 @@ func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) 
 	})
 }
 
-// A-T7: a busy refusal that persists past the 30m budget settles explicitly: one RunFailed with
+// A busy refusal that persists past the 30m budget settles explicitly: one RunFailed with
 // DeliveryUnknown=false and a failure alert, and the delayed dispatch is removed instead of retrying forever.
 func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 	task := Task{
@@ -538,7 +538,7 @@ func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 	}
 }
 
-// A-T8: recurring source tasks deduplicate to one pending occurrence while the source is busy (no consumption, no
+// Recurring source tasks deduplicate to one pending occurrence while the source is busy (no consumption, no
 // pileup); an interval task catches up once and advances At to now+every; a daily task past dailyCatchUp records one
 // RunSkipped(missed).
 func TestRecurringSourceTaskBusyDedupNoPileup(t *testing.T) {
@@ -627,7 +627,7 @@ func TestRecurringSourceTaskBusyDedupNoPileup(t *testing.T) {
 	})
 }
 
-// A-T9: a recurring task whose own dedicated conversation is still on its previous round (or waiting on the user)
+// A recurring task whose own dedicated conversation is still on its previous round (or waiting on the user)
 // keeps the ErrTaskBusy RunSkipped + TellWaitingSkip behavior; the busy-defer change must not route it to durable
 // deferral or a new conversation.
 func TestRecurringOwnSessionStillSkipsOnOwnRun(t *testing.T) {
@@ -678,7 +678,7 @@ func TestRecurringOwnSessionStillSkipsOnOwnRun(t *testing.T) {
 	}
 }
 
-// A-T10: every scheduled source send carries the deterministic once_id derived from (task, due, startedAt), and a
+// Every scheduled source send carries the deterministic once_id derived from (task, due, startedAt), and a
 // redelivery of the same persisted occurrence carries the identical key (node-side idempotency).
 func TestScheduledDispatchCarriesDeterministicOnceID(t *testing.T) {
 	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)

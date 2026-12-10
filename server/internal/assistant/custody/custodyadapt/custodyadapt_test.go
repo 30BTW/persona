@@ -117,7 +117,7 @@ func TestFactsAuthorize(t *testing.T) {
 }
 
 // A card climbs every agent between the asker and its conversation as a rung of its own, then the conversations
-// (the design's section 3.3.2, intermediate agents).
+// above them.
 func TestRungsKeepIntermediateAgents(t *testing.T) {
 	chain := domaintest.Ok(t, world().Resolve("main", agent("helper")))
 	want := []custodyadapt.Record{agent("researcher"), {Kind: "session", Session: "research"}, {Kind: "lead", Session: "lead"},

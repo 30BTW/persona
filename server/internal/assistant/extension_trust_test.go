@@ -107,7 +107,7 @@ func TestExtensionTrustDecidesReads(t *testing.T) {
 	}
 }
 
-// Only the user changes who reads what or what a conversation carries (#13246, acceptance 14): an extension's token
+// Only the user changes who reads what or what a conversation carries (#13246): an extension's token
 // or a scoped device gets 403; the user's own changes are kept, and a track's own categories cannot be taken away.
 func TestInfoAccessRoutesAreTheUsers(t *testing.T) {
 	s, st := trustService(t)

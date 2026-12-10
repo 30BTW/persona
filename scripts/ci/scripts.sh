@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
-# The Python suites take most of this lane; the other checks (about 70 s, most of it the Apple catalogs) run beside
+# The Python suites take most of this lane; the other checks, most of them the Apple catalogs, run beside
 # them, and their output follows the suites'. Every check runs even when another fails; the lane fails if any did.
 others="$(mktemp "${TMPDIR:-/tmp}/persona-ci-scripts.XXXXXX")"
 trap 'rm -f "$others"' EXIT

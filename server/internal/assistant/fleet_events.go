@@ -495,7 +495,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if !p.WithVisibility {
 			delete(out, "tool_visibility")
 		}
-		// Legacy path defers only an assistant non-guest; with tool_folding on (ST1) toolfold decides per Scene (Agents too).
+		// Legacy path defers only an assistant non-guest; with tool_folding on toolfold decides per Scene (Agents too).
 		if tools, ok := out["tools"].([]proto.Tool); ok && p.ToolSet != assistantwire.ToolSetDesktop {
 			guest := p.Guest || s.isGuest(ctx, machine, session)
 			deferring := p.Assistant && !guest

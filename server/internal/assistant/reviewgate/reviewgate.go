@@ -2,7 +2,7 @@
 // consumed a read-only research task close it with a bare task_review accepted, without forcing an owner-only
 // user_check card.
 //
-// The rule is deliberately narrow and is the space dispatcher-consumed path (the five space-retest gaps, X5/G9):
+// The rule is deliberately narrow and is the space dispatcher-consumed path:
 // the reviewing conversation must be the task's Origin (the party that dispatched it), it must be a space
 // conversation (a delegated workbench whose cards settle on its custody chain and do not notify the owner by
 // design), the task must be read-only/result-only, and the review must record the evidence it verified. The
@@ -25,7 +25,7 @@ func CanCloseSpaceConsumedReadonly(reviewerIsOrigin, reviewerInSpace, readonly, 
 	return reviewerIsOrigin && reviewerInSpace && readonly && hasReviewEvidence
 }
 
-// CanCloseSpaceReadonlyResult is the full X5/G9 gate the root owner-result check evaluates from its gathered facts:
+// CanCloseSpaceReadonlyResult is the full read-only-result gate the root owner-result check evaluates from its gathered facts:
 // the reviewing conversation is a non-empty space track, it is the task's Origin, the assignment is read-only, and
 // the conclusion carries a non-empty reason or note as the verified evidence. Main and ordinary chats fail the space
 // part and keep the visible-result delivery proof in the root flow (#15566/#17728).

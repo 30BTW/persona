@@ -10,9 +10,9 @@ import (
 )
 
 // This file locks the phase-2 selection enhancements (#23939):
-//   - G1: Messages.Sources per-source rule overrides through the single EffectiveMessageRule resolver;
-//   - G3: kbwire.SourceChat.Bot propagates through ChatFactsOf and drives the bot rule in daily ingestion;
-//   - G2: one NormalizeChatKind rule shared by daily ingestion and the history paths, distinguishing chat-domain
+//   - Messages.Sources per-source rule overrides through the single EffectiveMessageRule resolver;
+//   - kbwire.SourceChat.Bot propagates through ChatFactsOf and drives the bot rule in daily ingestion;
+//   - One NormalizeChatKind rule shared by daily ingestion and the history paths, distinguishing chat-domain
 //     sources (unknown/empty kind -> group, fail closed) from non-chat sources (mail/issue/pr/subscription stay
 //     outside the selection and are archived as before).
 
@@ -207,7 +207,7 @@ func TestSelectionSourcesValidation(t *testing.T) {
 	}
 }
 
-// A document written before G1 has no sources field: it parses, keeps a nil map and evaluates like Defaults.
+// A document written before source overrides has no sources field: it parses, keeps a nil map and evaluates like Defaults.
 func TestSelectionWithoutSourcesIsUnchanged(t *testing.T) {
 	parsed, err := ParseSelection([]byte(selectionJSON))
 	if err != nil {
@@ -264,7 +264,7 @@ func TestNormalizeChatKindContract(t *testing.T) {
 	}
 }
 
-// G2 decision parity: an unknown/empty kind of a chat-domain fact is judged as a group (personal rules still
+// Chat-kind parity: an unknown/empty kind of a chat-domain fact is judged as a group (personal rules still
 // apply); the same raw kind without the domain flag stays outside the selection and is fully kept.
 func TestUnknownChatDomainKindDecision(t *testing.T) {
 	ret := testRet
@@ -295,7 +295,7 @@ func TestUnknownChatDomainKindDecision(t *testing.T) {
 	}
 }
 
-// G2 + G3 interaction: an unknown chat-domain kind that also carries bot=true matches the bot rule (off by
+// Chat-kind and bot-rule interaction: an unknown chat-domain kind that also carries bot=true matches the bot rule (off by
 // default), not the plain-group rule.
 func TestUnknownChatDomainKindWithBotFlag(t *testing.T) {
 	s := sel(nil)
@@ -306,7 +306,7 @@ func TestUnknownChatDomainKindWithBotFlag(t *testing.T) {
 	}
 }
 
-// G3: ChatFactsOf carries SourceChat.Bot, and daily Ingest routes a bot-flagged dm to the bot rule while a plain
+// ChatFactsOf carries SourceChat.Bot, and daily Ingest routes a bot-flagged dm to the bot rule while a plain
 // dm follows the dm rule. The chat-domain flag is wired from the Source's optional interface in Engine.Ingest.
 func TestSourceChatBotPropagationAndIngest(t *testing.T) {
 	facts := ChatFactsOf("imchat", SourceChat{ID: "c1", Kind: "dm", Bot: true})
@@ -358,7 +358,7 @@ func TestSourceChatBotPropagationAndIngest(t *testing.T) {
 	}
 }
 
-// G1 end-to-end through Ingest: a source override turns the group rule on for one chat-domain source only.
+// Source overrides end-to-end through Ingest: a source override turns the group rule on for one chat-domain source only.
 func TestIngestUsesSourceOverride(t *testing.T) {
 	s := sel(func(s *Selection) {
 		// Defaults already have group off; add an imchat override that turns it on with default days.

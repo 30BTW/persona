@@ -193,7 +193,7 @@ func consentSelection(e *kb.Engine) (*kb.Selection, kb.Retention) {
 
 // consentChatFacts builds the selection facts for a plan/checkpoint chat. These chats all come from the
 // chat-history protocol, so the facts are chat-domain: an empty or source-made-up kind is normalized to group by
-// kb.ChatFacts.EffectiveKind, the same single rule the daily path uses for chat-domain sources (G2).
+// kb.ChatFacts.EffectiveKind, the same single rule the daily path uses for chat-domain sources.
 func consentChatFacts(connector, id, kind string, bot, muted, collapsed, done bool, filed string) kb.ChatFacts {
 	source := filed
 	if source == "" {

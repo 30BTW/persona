@@ -73,7 +73,7 @@ func TestAcceptRouteKeepsDecisionWhenPromptIsNotDelivered(t *testing.T) {
 
 // The owner's OK on a decision whose Agent's node answers "Authentication required" (no code) is made anyway (#17431):
 // it used to be 502 accept_not_taken, which the web app showed as "the service could not complete this request (HTTP
-// 502)" on every one of seven presses, and nothing was kept. Now the decision is recorded, the round ends, the
+// 502)" on repeated presses, and nothing was kept. Now the decision is recorded, the round ends, the
 // supervisor is handed it with the reason, and the reply says it did not reach the Agent. Nothing is sent again.
 func TestAcceptRouteRecordsADecisionWhoseAgentCannotTakeIt(t *testing.T) {
 	database := todoTestDB(t)

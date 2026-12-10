@@ -44,7 +44,7 @@ func TestUndeliveredIsKeptAndSentOnceWhenTheConversationCanStart(t *testing.T) {
 		t.Fatalf("the row does not show the kept message: %+v", snap.Sessions)
 	}
 
-	failSends(f, errors.New("the launcher did not start (16.6s), the message was not delivered"))
+	failSends(f, errors.New("the launcher did not start (5s), the message was not delivered"))
 	s.undeliveredPass(context.Background(), time.Now()) // not due yet: no try
 	if got := len(ownerSends(f)); got != 0 {
 		t.Fatalf("%d sends before the first backoff step", got)

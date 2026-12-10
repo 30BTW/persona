@@ -1,5 +1,5 @@
 // Package cardpolicy holds pure card-routing and decision-rights classification rules shared by the assistant's
-// card lifecycle, internal review, and escalation chain (the unified dispatch and supervision design, section 3.3.2).
+// card lifecycle, internal review, and escalation chain.
 //
 //persona:layer library
 package cardpolicy

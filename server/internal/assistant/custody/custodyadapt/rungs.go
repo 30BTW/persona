@@ -6,8 +6,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 )
 
-// Rungs are the levels of c as the ladder of a card the asker raised, nearest first (the unified dispatch and
-// supervision design, section 3.3.2): every agent between the asker and its conversation (an agent that started a
+// Rungs are the levels of c as the ladder of a card the asker raised, nearest first: every agent between the asker
+// and its conversation (an agent that started a
 // helper, Machine set) is a rung of its own, then the conversations (Machine empty: the one that dispatched the agent,
 // its space's supervisor, main). The asker itself is left out, and so is a level named twice.
 func Rungs(c custody.Chain, askerMachine, asker string) []Record {

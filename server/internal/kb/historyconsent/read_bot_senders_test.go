@@ -56,7 +56,7 @@ func TestReadWiderIgnoreBotSenders(t *testing.T) {
 	}
 }
 
-// Review round 1 defect A (consent side): the bot-filter bit widens only when the current Read actually
+// Regression: the bot-filter bit widens only when the current Read actually
 // reads mentions. A mine-only current Read (Mentions off) against an approval that recorded
 // mentions + IgnoreBotSenders must not widen on the flag; whole Reads compare on the horizon only.
 func TestReadWiderIgnoreBotSendersOnlyWhenMentions(t *testing.T) {

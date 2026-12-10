@@ -10,7 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// assertReadonlyUnsupported asserts err is the coded G19 fail-closed refusal
+// assertReadonlyUnsupported asserts err is the coded read-only fail-closed refusal
 // (rpc.Error code "readonly_unsupported") from the unified capability resolve.
 func assertReadonlyUnsupported(t *testing.T, err error) {
 	t.Helper()

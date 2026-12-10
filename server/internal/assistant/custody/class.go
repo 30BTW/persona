@@ -2,8 +2,7 @@ package custody
 
 import "github.com/nwverse/persona/server/internal/domainkit/defect"
 
-// Class is what a signal about dispatched work asks of the party that answers for it, by custody (the unified dispatch
-// and supervision design, section 3.3; the follow-up stalls audit, section 6): the work, or what became of it, comes
+// Class is what a signal about dispatched work asks of the party that answers for it, by custody: the work, or what became of it, comes
 // back to that party (Return: a report that it is done, its agents stopped or failed, a delivery arrived); the party
 // has to decide something (Decision: a question, a card, a block, a park or look-by time that came); or the party is
 // only told (Notice: progress, a routine nudge). It is comparable. The zero Class is no class; only its constructors

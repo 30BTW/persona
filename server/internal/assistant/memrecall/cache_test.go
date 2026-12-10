@@ -60,7 +60,7 @@ func (f *fakeBatchSource) readCount(t *testing.T, c *BatchCache[[]string]) int {
 	return f.reads
 }
 
-// TestBatchCacheStaleWhileRevalidateAndBackoff verifies P2 resilience end-to-end:
+// TestBatchCacheStaleWhileRevalidateAndBackoff verifies stale-cache resilience end-to-end:
 //   - same-generation failures retain a non-empty previous good batch up to 15m;
 //   - bounded exponential backoff follows 10s -> 20s -> 30s (capped at 30s);
 //   - sustained failures past 15m clear the stale batch;

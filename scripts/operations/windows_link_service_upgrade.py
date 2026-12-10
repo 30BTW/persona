@@ -55,7 +55,7 @@ JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 REQUIRED_JOB_LIMIT_FLAGS = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
 
-# Keep binary and C-drive staging sizes strictly bounded; persona-link-service.exe is ~12 MiB.
+# Keep binary and system-drive staging sizes bounded.
 MAX_SERVICE_BINARY_BYTES = 64 * 1024 * 1024
 MAX_C_DRIVE_BACKUP_BYTES = 32 * 1024 * 1024
 
@@ -165,7 +165,7 @@ def is_c_drive_path(path: Path) -> bool:
 
 
 def validate_backup_dir_safety(backup_dir: Path, estimated_bytes: int, allow_c_drive_backup: bool = False) -> None:
-    """Enforce the no-large-files-on-C-drive rule for backup and journal storage."""
+    """Enforce the limit on large staging files on the system drive."""
     if estimated_bytes < 0 or estimated_bytes > MAX_SERVICE_BINARY_BYTES:
         raise SafetyRedlineError(
             f"Payload size {estimated_bytes} exceeds limit {MAX_SERVICE_BINARY_BYTES} bytes"
@@ -789,7 +789,7 @@ def run_automated_drill(work_dir: Optional[Path] = None) -> dict[str, Any]:
                 status_path,
                 sim,
                 convert_gui=convert_gui,
-                allow_c_drive_backup=True,  # drill temp dir only; C: redline is verified explicitly below
+                allow_c_drive_backup=True,  # drill temp dir only; the system-drive limit is verified explicitly below
                 stop_timeout_s=2.0,
                 start_timeout_s=2.0,
                 reconnect_timeout_s=2.0,
@@ -825,7 +825,7 @@ def run_automated_drill(work_dir: Optional[Path] = None) -> dict[str, Any]:
         )
         scenarios["reconnect_timeout_rollback"] = asdict(reconnect_timeout)
 
-        # Verify hard safety redlines block dangerous commands and large C-drive writes.
+        # Verify the safety guards block dangerous commands and large system-drive writes.
         blocked_commands: list[str] = []
         for cmd in (
             ["shutdown", "/r", "/t", "0"],

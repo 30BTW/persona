@@ -13,7 +13,7 @@ import (
 // details. Standing rules use the extension's standing budget instead.
 const HandoffFactMax = 1536
 
-// H3 dispatch memory: the standing rules of the worker's first message are a
+// Dispatch standing memory: the standing rules of the worker's first message are a
 // separate channel from fact details. The pure decisions live here so the
 // assistant root only wires the sources and settings.
 
@@ -38,7 +38,7 @@ func EntryIDs(entries []proto.AssistantEntry) []string {
 	return out
 }
 
-// MemoryExecutor keeps the historical "any" unless H2 checks are on and the
+// MemoryExecutor keeps the historical "any" unless applicability checks are on and the
 // entry carries a triple; then the actual receiving role is reported.
 func MemoryExecutor(e proto.AssistantEntry, check bool, role string) string {
 	if check && (e.Where != nil || e.Who != nil || e.When != nil) {
@@ -47,7 +47,7 @@ func MemoryExecutor(e proto.AssistantEntry, check bool, role string) string {
 	return "any"
 }
 
-// EntryApplicable checks an extension entry's H2 triple. Ledger entries and
+// EntryApplicable checks an extension entry's applicability triple. Ledger entries and
 // the switch-off path are unchanged; unknown facts fail open inside Allows.
 func EntryApplicable(e proto.AssistantEntry, check bool, place [4]string, main bool, role string, now time.Time, todoClosed func(string) bool) bool {
 	return !check || !strings.HasPrefix(string(e.ID), ExtensionEntryIDPrefix) ||
@@ -69,7 +69,7 @@ func OnTopic(categories []string, known, topicKnown bool, topic []string) bool {
 }
 
 // HandoffRulesOn reports whether the expanded hand-off rule channel is
-// effective. H3 depends on H2: without applicability checks, carrying rules
+// effective. Standing dispatch rules depend on applicability: without applicability checks, carrying rules
 // whole would bypass the where/who/when gate that makes the larger set safe.
 // Either switch off keeps the old query-selected hand-off.
 func HandoffRulesOn(applicability, handoff bool) bool {

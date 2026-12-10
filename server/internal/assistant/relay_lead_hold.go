@@ -19,7 +19,7 @@ import (
 // everything that is no such hand-over (an unquoted message, an answer, a hand-over still queued and never tried, a
 // conversation that is no lead, the main conversation). Read-only tasks and kinds the owner trusts start as before.
 //
-// Decision rights (2026-11-23) took the Start card off a lead's own plans: words handed to the wrong lead start work in
+// A lead's own plans do not need a Start card: words handed to the wrong lead start work in
 // the wrong place, which is reversible and the supervisor's to set right, none of the six kinds only the owner decides.
 // A lead's plan starts at once whatever the mark says (task_plan's orchestrates), and a scheduled round drops
 // user_requested before the hold is read: the mark is still kept, but no longer holds a plan back.
@@ -29,8 +29,8 @@ import (
 //
 //   - A task whose brief carries the owner's words as the hub verified them (relay_quote.go) from a hand-over that was
 //     delivered into this very lead keeps user_requested and starts as the main conversation's would: the owner asked
-//     for it in those words, and the to-do's brief shows them. The owner chose this over a Start card for every relayed
-//     request ("the lead should send it").
+//     for it in those words, and the to-do's brief shows them. A relayed request follows the same path as the main
+//     conversation's request instead of raising a Start card.
 //   - Any other task in a held lead (a turn a task's report or a follow-up opened, where user_requested is only the
 //     model's word) keeps it only when it is of a kind (trustKey: the machine, the repository or exact folder, reading
 //     or writing) that a started plan of this same lead already ran, where the owner already let the lead work; work in

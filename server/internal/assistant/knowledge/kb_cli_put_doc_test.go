@@ -19,7 +19,7 @@ import (
 // registry, the same handler the node link's generic module fallback reaches): the write is the owner's
 // PutUserDoc (writer "user") and keeps every #19192 contract — create, SHA-256 unchanged replay, revision bump on
 // update, invalid id and unknown project rejection, cross-writer refusal, conflict and finance/health forcing.
-// All data here is synthetic and desensitized.
+// All data here is synthetic.
 func TestKBCLIPutDocOwnerContract(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub()

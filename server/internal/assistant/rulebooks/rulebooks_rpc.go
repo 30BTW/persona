@@ -181,7 +181,7 @@ func (c *Component) WriterCheck(ctx context.Context, slug, conversation string) 
 	return ok && c.rulebookWriterRole(ctx, cfg, conversation)
 }
 
-// managedRule is the rulebook e belongs to, when it is a rule of a rulebook the owner set up (E8: the write scope
+// managedRule is the rulebook e belongs to, when it is a rule of a rulebook the owner set up (the write scope
 // reaches no other entry).
 func (c *Component) managedRule(ctx context.Context, method string, e proto.AssistantEntry) (assistantwire.RulebookConfig, error) {
 	if e.Type != "rule" || e.Rule == nil || strings.TrimSpace(e.Rule.Rulebook) == "" {

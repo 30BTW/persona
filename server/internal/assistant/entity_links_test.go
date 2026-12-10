@@ -247,7 +247,7 @@ func TestEntityLinksHideSessionsExtensionsAreNotShown(t *testing.T) {
 	if got := listed(serveExtension(s, "third-party", "/api/v1/entities/resources?q=budget")); got != "" {
 		t.Fatalf("an extension searching for a hidden session's resource found %q", got)
 	}
-	// G23: a scoped non-extension device token follows the same category policy (non-sensitive space shown, finance hidden).
+	// A scoped non-extension device token follows the same category policy (non-sensitive space shown, finance hidden).
 	plain := proto.SessionEntityRef("server", "plain-00-0000")
 	if w := request(s, http.MethodPut, "/api/v1/entities/links/l-plain", `{"from":"`+string(plain)+`","to":"resource:rfc","relation":"references"}`); w.Code != http.StatusOK {
 		t.Fatalf("PUT l-plain: %d %s", w.Code, w.Body.String())

@@ -283,7 +283,7 @@ Messages have the `archive.changes` shape (see `mentioned` below) and are filed 
   program answered, handed back as it is); none is the newest page. Messages are oldest first. `older` is the cursor to
   go further back, `newer` the one to go forward.
   - **`limit` is a hint, not a count.** The hub sends at most 200; 0 or absent is the program's own default. A program
-    may answer more (one real source answers limit+10 around a position and limit+5 paging back). The caller goes on
+    may answer more than the requested limit. The caller goes on
     from the cursors in the answer, never from how many it asked for.
   - **The start of the conversation**: `more` false (or no messages) means there is nothing older, and `older` is empty.
     A page with no messages never says `more`, and an unreadable one carries no `more`, `older` or `newer`.

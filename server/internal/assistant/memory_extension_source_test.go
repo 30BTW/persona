@@ -410,7 +410,7 @@ func TestAgentStartMemory(t *testing.T) {
 	on := true
 	setSettings(t, s, func(v *Settings) { v.MemoryApplicability, v.MemoryHandoffStanding = &on, &on })
 	if got := s.agentStartMemory(ctx, "qa-machine", "an unrelated task"); !strings.Contains(got, extQAPlain.Text) || !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) {
-		t.Errorf("H3 agent start = %q", got)
+		t.Errorf("standing agent start = %q", got)
 	}
 }
 
@@ -503,7 +503,7 @@ func parseRecalledMemoryIDs(t *testing.T, raw string) ([]string, string) {
 	return ids, omitted
 }
 
-// End-to-end HC-3 and HC-4 wiring: Context() turnGen/dedup, Ack/RecoveryOnly no-op, and leader project fallback.
+// End-to-end ledger and project-matching wiring: Context() turnGen/dedup, Ack/RecoveryOnly no-op, and leader project fallback.
 func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	ctx := context.Background()
 	s, _, st, _ := memoryAssembleService(t)

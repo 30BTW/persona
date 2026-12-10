@@ -8,7 +8,7 @@ import (
 
 func boolPtr(v bool) *bool { return &v }
 
-// B-T1: wake_by parsing and argument validation, including every rejected combination and the default modes.
+// `wake_by` parsing and argument validation, including every rejected combination and the default modes.
 func TestParseAndValidateWakeBy(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	pst := time.FixedZone("PST", -8*60*60)
@@ -88,7 +88,7 @@ func TestParseAndValidateWakeBy(t *testing.T) {
 	}
 }
 
-// B-T10: omitting wake_by is 100% backward compatible: the legacy modes resolve exactly as before and no deadline
+// Omitting wake_by is 100% backward compatible: the legacy modes resolve exactly as before and no deadline
 // time is produced.
 func TestBackwardCompatOmittedWakeBy(t *testing.T) {
 	now := time.Now().UTC()
@@ -119,7 +119,7 @@ func TestBackwardCompatOmittedWakeBy(t *testing.T) {
 	}
 }
 
-// B-T9: a 48h wake_by gets LookBy = WakeAt + 24h (72h after queued), so the 24h relay_kept sweep must not fire
+// A 48h wake_by gets LookBy = WakeAt + 24h (72h after queued), so the 24h relay_kept sweep must not fire
 // early; the unread notice becomes due only after that LookBy.
 func TestWakeByLongDeadlineDoesNotPrematurelyTriggerLookBy(t *testing.T) {
 	queued := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -152,7 +152,7 @@ func TestWakeByLongDeadlineDoesNotPrematurelyTriggerLookBy(t *testing.T) {
 	}
 }
 
-// B-T5 (pure NextSlot part): a caller deadline hours away is excluded from burst-cap ordering, so a normal cap
+// NextSlot ordering: a caller deadline hours away is excluded from burst-cap ordering, so a normal cap
 // slot for the same sender stays at the rolling Window instead of being pushed to the deadline.
 func TestNextSlotIsolatesFutureDeadlineWaits(t *testing.T) {
 	now := time.Now().UTC()

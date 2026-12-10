@@ -125,11 +125,11 @@ type memoryExtensionEntry struct {
 	Facet       string // extension grouping for explicit recall
 	Standing    bool   // kept in every conversation; only these enter a standing channel
 	Rank        int    // 0..1000, ordering recall and entity matches
-	// Optional H1 applicability triple; nil when omitted.
+	// Optional applicability triple; nil when omitted.
 	Where *proto.AssistantEntryWhere
 	Who   *proto.AssistantEntryWho
 	When  *proto.AssistantEntryWhen
-	// Source is the authenticated extension id for the H2 delivery journal.
+	// Source is the authenticated extension id for the delivery journal.
 	Source string
 }
 
@@ -167,7 +167,7 @@ func (s *Service) memoryExtensionEntries(ctx context.Context, personal bool) mem
 	return b
 }
 
-// assistantEntries are b's entries as the assembler carries them: personal, for any executor, ids prefixed. The applicability triple and source ride along; with H2 off the scope stays exactly this hardcoded "any".
+// assistantEntries are b's entries as the assembler carries them: personal, for any executor, ids prefixed. The applicability triple and source ride along; with applicability off the scope stays exactly this hardcoded "any".
 func (b memoryExtensionBatch) assistantEntries() []proto.AssistantEntry {
 	out := make([]proto.AssistantEntry, 0, len(b.Entries))
 	for _, e := range b.Entries {

@@ -22,7 +22,7 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 		name        string
 		permission  string
 		want        string
-		wantRefused bool // G19: an explicit plan is a read-only intent agy cannot enforce
+		wantRefused bool // an explicit plan is a read-only intent agy cannot enforce
 	}{
 		{"unset", "", "bypassPermissions", false},
 		{"named acceptEdits", "acceptEdits", "acceptEdits", false},
@@ -39,7 +39,7 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 					if !tc.wantRefused {
 						t.Fatal(err)
 					}
-					assertReadonlyUnsupported(t, err) // G19: permission:"plan" on agy is refused at plan resolution
+					assertReadonlyUnsupported(t, err) // permission:"plan" on agy is refused at plan resolution
 					return
 				}
 				synctest.Wait()

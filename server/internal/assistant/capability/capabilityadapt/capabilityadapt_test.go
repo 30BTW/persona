@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
 )
 
-// Section 3.2.1's entry translation: a read-only task is readonly; plan, default, acceptEdits and auto are workspace;
+// Entry translation: a read-only task is readonly; plan, default, acceptEdits and auto are workspace;
 // bypassPermissions is full; anything else tells nothing.
 func TestLevelTranslatesWhatStartedTheSession(t *testing.T) {
 	for _, tc := range []struct {
@@ -30,7 +30,7 @@ func TestLevelTranslatesWhatStartedTheSession(t *testing.T) {
 	}
 }
 
-// G4: a read-only session's safe command, web read and report are allowed; its write, unsafe command and plan exit are
+// A read-only session's safe command, web read and report are allowed; its write, unsafe command and plan exit are
 // refused; its question and an unknown tool go to the card's route. A workspace session's write goes to the route too.
 // A report counts only from Persona's own tools, and a built-in tool only when it is not one of them.
 func TestRuleReadsTheCardAsCapabilityDecides(t *testing.T) {

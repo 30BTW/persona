@@ -119,7 +119,7 @@ func fanoutDocWaits(t *testing.T, c *Component) []DelayedWait {
 	return out
 }
 
-// B-T4 (schedule layer): one unclaimed wait per (sender, target); an earlier wake_by deadline shortens the shared
+// Schedule layer: one unclaimed wait per (sender, target); an earlier wake_by deadline shortens the shared
 // binding in place and marks Replace; a later deadline never extends it; different pairs get separate waits.
 func TestPersistDeferredWakeShortensAndSharesBinding(t *testing.T) {
 	ctx := context.Background()
@@ -180,7 +180,7 @@ func TestPersistDeferredWakeShortensAndSharesBinding(t *testing.T) {
 	}
 }
 
-// B-T5 (schedule layer): a fanout-cap persistence (zero NotBefore) shortens a far deadline binding to the cap slot
+// Schedule layer: a fanout-cap persistence (zero NotBefore) shortens a far deadline binding to the cap slot
 // and clears NotBefore; conversely a deadline after an existing cap slot keeps the cap binding.
 func TestPersistDeferredWakeCapSlotIsolation(t *testing.T) {
 	ctx := context.Background()
@@ -279,7 +279,7 @@ func TestReleaseFanoutWakeWaitRespectsNotBeforeFloor(t *testing.T) {
 	}
 }
 
-// B-T7 (schedule recovery contract): RestoreDelayedWaits re-arms every unclaimed fanout wait with its exact
+// Recovery contract: RestoreDelayedWaits re-arms every unclaimed fanout wait with its exact
 // deadline (including NotBefore), and requeues a claimed fanout wait before arming it, so a manager restart does
 // not lose a wake_by deadline.
 func TestRestoreDelayedWaitsRearmsDeadlineWaits(t *testing.T) {
@@ -333,7 +333,7 @@ func TestRestoreDelayedWaitsRearmsDeadlineWaits(t *testing.T) {
 	}
 }
 
-// BUG #3 schedule side: re-arming a claimed wait at a later rearmAt must advance Fanout.NotBefore too, so
+// Schedule recovery: re-arming a claimed wait at a later rearmAt must advance Fanout.NotBefore too, so
 // keptwatch.NextSlot does not treat the stale near NotBefore as a due cap entry.
 func TestReleaseFanoutWakeWaitAdvancesNotBeforeOnRearm(t *testing.T) {
 	ctx := context.Background()

@@ -62,7 +62,7 @@ func TestRulebookWriteWithdrawAndRead(t *testing.T) {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 
-	// E8: only rules of a rulebook the owner set up.
+	// Only rules of a rulebook the owner set up.
 	var w assistantwire.EntriesWriteResult
 	fact := rule("fact.key", "A fact.")
 	fact.Type = "fact"

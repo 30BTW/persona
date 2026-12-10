@@ -145,7 +145,7 @@ func TestDeliveryGateLiveUsesStandaloneGitHubExtension(t *testing.T) {
 		s, todo := newService(t, ext, newHub)
 		_, err := acceptReview(s, todo.ID, nil)
 		if err == nil {
-			t.Fatal("expected extension failure to block live acceptance")
+			t.Fatal("expected extension failure to block acceptance")
 		}
 		if !strings.Contains(err.Error(), "502 Bad Gateway") {
 			t.Fatalf("lost extension error detail: %v", err)

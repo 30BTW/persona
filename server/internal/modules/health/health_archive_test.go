@@ -36,10 +36,10 @@ func archiveTestBatch(id string, n, from int, mut ...func(map[string]any)) strin
 			"value": 0.97, "unit": "%", "source": 0, "device": 0, "metadata": map[string]any{"HKWasUserEntered": true}})
 	}
 	b := map[string]any{"v": 1, "batch_id": id,
-		"stream":  map[string]any{"install_id": "install-1", "time_zone": "Europe/Berlin", "device_model": "iPhone17,1", "os_version": "26.1", "app_version": "1.0"},
+		"stream":  map[string]any{"install_id": "install-1", "time_zone": "Europe/Berlin", "device_model": "iPhone00,0", "os_version": "0.0", "app_version": "1.0"},
 		"trigger": "foreground", "type": "oxygen_saturation", "kind": "quantity", "generation": 0, "phase": "backfill", "complete": false,
-		"anchor": "a1.x", "sources": []any{map[string]any{"bundle_id": "com.apple.health.x", "name": "Apple Watch", "version": "11.1"}},
-		"devices": []any{map[string]any{"name": "Apple Watch", "model": "Watch", "hardware": "Watch7,1", "product_type": "Watch7,1"}},
+		"anchor": "a1.x", "sources": []any{map[string]any{"bundle_id": "com.apple.health.x", "name": "Apple Watch", "version": "0.0"}},
+		"devices": []any{map[string]any{"name": "Apple Watch", "model": "Watch", "hardware": "Watch0,0", "product_type": "Watch0,0"}},
 		"samples": samples}
 	for _, m := range mut {
 		m(b)
@@ -114,7 +114,7 @@ func TestHealthArchiveUploadAndRead(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{`"uuid":"3C1E0000-0000-4000-8000-000000000000"`, `"type":"oxygen_saturation"`, `"start":"2026-11-27T00:00:00.000Z"`,
 		`"tz":"Europe/Berlin"`, `"tz_source":"stream"`, `"value":0.97`, `"unit":"%"`, `"source_bundle_id":"com.apple.health.x"`,
-		`"source_name":"Apple Watch"`, `"source_version":"11.1"`, `"device":{"name":"Apple Watch","model":"Watch","hardware":"Watch7,1","product_type":"Watch7,1"}`,
+		`"source_name":"Apple Watch"`, `"source_version":"0.0"`, `"device":{"name":"Apple Watch","model":"Watch","hardware":"Watch0,0","product_type":"Watch0,0"}`,
 		`"metadata":{"HKWasUserEntered":true}`, `"op":"upsert"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("changes lack %s: %s", want, body)

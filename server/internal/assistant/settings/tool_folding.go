@@ -1,7 +1,7 @@
-// Package settings hosts the ST1 tool-folding setting change builders. The root assistant package owns the
+// Package settings hosts the tool-folding setting change builders. The root assistant package owns the
 // approval change type and the Service persistence; this file keeps the pure validation, localized card text,
 // and apply messages for the two assistant.tool_folding* settings out of the assistant root
-// package (whose line count is ratcheted shrink-only, #23568 ST1).
+// package (whose line count is ratcheted shrink-only, #23568).
 package settings
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// ToolFoldingHost is the root Service surface the ST1 folding settings need. The root Service provides the getters,
+// ToolFoldingHost is the root Service surface the folding settings need. The root Service provides the getters,
 // and the persistence saves.
 type ToolFoldingHost interface {
 	ToolFoldingOn(ctx context.Context) bool
@@ -23,7 +23,7 @@ type ToolFoldingHost interface {
 	SaveToolFoldingSensitive(ctx context.Context, mode string) error
 }
 
-// SetToolFolding builds the change for assistant.tool_folding (boolean). Since ST4 the product default is on
+// SetToolFolding builds the change for assistant.tool_folding (boolean). The product default is on
 // (an unset value reads as on via toolfold.ToolFoldingEnabled); explicit false is the byte-identical rollback.
 // On a no-op it returns a non-empty summary and nil card/apply.
 func SetToolFolding(ctx context.Context, raw json.RawMessage, h ToolFoldingHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {

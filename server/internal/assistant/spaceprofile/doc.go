@@ -1,5 +1,4 @@
-// Package spaceprofile models space defaults, supervision, and workspace boundaries for assistant spaces (the unified
-// dispatch and supervision design, section 3.5, G22/G24).
+// Package spaceprofile models space defaults, supervision, and workspace boundaries for assistant spaces.
 //
 // Capabilities are shared across spaces: a space supplies defaults and configuration rather than capability blocks.
 // SpaceProfile defines:

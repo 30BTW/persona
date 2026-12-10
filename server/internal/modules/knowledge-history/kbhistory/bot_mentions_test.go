@@ -174,7 +174,7 @@ func TestHistoryBotFilterToggleOffWidensRevokesAndReapproves(t *testing.T) {
 	}
 }
 
-// Review round 1 defect B: when a positional around page proves a search mention anchor is a filtered
+// Regression: when a positional around page proves a search mention anchor is a filtered
 // bot sender and the step drops it, the "nothing new came" gap give-up must not blanket-mark the
 // original [a,b] covered. Otherwise a later real human anchor whose ±span overlaps that gap (bot at
 // 100 ±50 -> [50,150]; human at 160 ±50 -> [110,210]; overlap [110,150]) would have the overlap
@@ -267,7 +267,7 @@ func TestHistoryPositionalDroppedBotAnchorDoesNotCoverOverlappingHumanGap(t *tes
 	}
 }
 
-// Review round 1 follow-up counterexample: bot anchor 100 and real human anchor 160 coexist in the
+// Regression: bot anchor 100 and real human anchor 160 coexist in the
 // initial position state (mentionSpan 50 -> merged window [50,210], gap [a,b]=[50,210]). The first
 // step queries around 100 and the source returns only the sub-page [90,109], which does not touch the
 // surviving human window [110,210]. After dropping 100 the rebuilt windows are [[110,210]]; the

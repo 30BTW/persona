@@ -348,7 +348,7 @@ type ConnectorSource struct {
 	id         string
 	connector  string                 // original connector, even when id is one of its archive sources
 	media      connector.ArchiveMedia // nil: no attachments
-	chatDomain bool                   // the connector declares chat history: its batches are IM chats (G2)
+	chatDomain bool                   // the connector declares chat history: its batches are IM chats
 }
 
 func (s ConnectorSource) ConnectorID() string {

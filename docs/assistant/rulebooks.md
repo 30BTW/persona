@@ -35,7 +35,7 @@ every rulebook, group and rule comes from the owner's settings and ledger.
 ## Who may write
 
 `assistant.entries.write` is granted by name only (the legacy full-hub grant never covers it) and reaches only rules
-of a rulebook in the setting (isolation E8): any other entry type, a rule of an unknown rulebook, or superseding or
+of a rulebook in the setting: any other entry type, a rule of an unknown rulebook, or superseding or
 replacing an entry outside the rulebook is refused.
 
 - **The owner on the extension's screen.** When the owner acts on the extension's app screen (a `ui.action` from a

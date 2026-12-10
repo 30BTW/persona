@@ -30,7 +30,7 @@ func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, ownerR
 		}
 	}
 	return MCPToolSettings{
-		// ST4 (#23568) defaults tool_folding on for an unset switch; the change projection must use the same
+		// MCP tool folding (#23568) defaults tool_folding on for an unset switch; the change projection must use the same
 		// resolution as Service.ToolFoldingOn so the default-on -> explicit-false rollback rotates the discovery cursor.
 		toolFolding: toolfold.ToolFoldingEnabled(toolFolding), loadAllTools: BoolOn(loadAllTools), workGuide: workGuide == nil || *workGuide,
 		dashboards: BoolOn(dashboards), ownerReplyApproval: BoolOn(ownerReplyApproval),

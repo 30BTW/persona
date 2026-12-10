@@ -168,7 +168,7 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 	}
 
 	// Engine isolation & guardrail ignore reasons. The read-only/plan-on-agy cases now fail closed at the
-	// unified resolve (G19) and are asserted with the readonly_unsupported payload in
+	// unified resolve and are asserted with the readonly_unsupported payload in
 	// TestStartDefaultsPreviewReadonlyAgyFailsClosed; this table keeps the non-readonly guardrails.
 	for _, tc := range []struct {
 		name       string
@@ -873,7 +873,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 		for _, tc := range []struct {
 			name        string
 			edit        func(*PlanTask)
-			wantRefused bool // G19: readonly intent on agy is refused before agy_mode injection
+			wantRefused bool // readonly intent on agy is refused before agy_mode injection
 		}{
 			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }, wantRefused: true},
 			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }, wantRefused: true},
@@ -893,7 +893,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 					}
 					assertReadonlyUnsupported(t, err)
 					if n := len(startsOf(f)); n != 0 {
-						t.Fatalf("%s G19 refusal started %d agent(s): %v", tc.name, n, startsOf(f))
+						t.Fatalf("%s read-only refusal started %d agent(s): %v", tc.name, n, startsOf(f))
 					}
 					return
 				}

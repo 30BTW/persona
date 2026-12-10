@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	desyncText  = "agent executor error: expected pending tool step at index 667, got status CORTEX_STEP_STATUS_CANCELED"
-	doneText    = "agent executor error: expected pending tool step at index 293, got status CORTEX_STEP_STATUS_DONE"
-	plannerText = "agent executor error: expected tool step at index 781, got CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+	desyncText  = "agent executor error: expected pending tool step at index 7, got status CORTEX_STEP_STATUS_CANCELED"
+	doneText    = "agent executor error: expected pending tool step at index 5, got status CORTEX_STEP_STATUS_DONE"
+	plannerText = "agent executor error: expected tool step at index 6, got CORTEX_STEP_TYPE_PLANNER_RESPONSE"
 )
 
 // desyncTurn is s1's turn ended by a runtime step desync its runtime vouches for (#18239).
@@ -97,7 +97,7 @@ func TestRuntimeStepDesyncContinuesOncePerInput(t *testing.T) {
 	}
 	s.workTick(context.Background(), *e.WakeAt)
 	got := f.sentToAgents()
-	if len(got) != 1 || !strings.Contains(got[0], "mcp_github_search") || strings.Contains(got[0], "index 667") ||
+	if len(got) != 1 || !strings.Contains(got[0], "mcp_github_search") || strings.Contains(got[0], "index 7") ||
 		got[0] == "s1: "+autoContinueTextForTest(continueText) {
 		t.Fatalf("desync continuation = %v, want the runtime-cancel message naming the tool", got)
 	}

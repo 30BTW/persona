@@ -1872,7 +1872,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 					if tc.readonly && tc.target == "agy" {
 						assertReadonlyUnsupported(t, err)
 						if starts := e.f.started(); len(starts) != 0 {
-							t.Fatalf("G19-refused readonly agy retry started %d agent(s)", len(starts))
+							t.Fatalf("read-only-refused agy retry started %d agent(s)", len(starts))
 						}
 						return
 					}

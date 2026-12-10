@@ -274,7 +274,7 @@ func (s *Service) inboxMemoryContext(ctx context.Context, query string) []prompt
 type recalledMemory struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
-	// Extension is assembly-only provenance for the H2 journal, never rendered.
+	// Extension is assembly-only provenance for the delivery journal, never rendered.
 	Extension string `json:"-"`
 }
 

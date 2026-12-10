@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// TestFilterBaselineScenes covers the proto-aware list edge of the ST4 S2 policy with synthetic desensitized
+// TestFilterBaselineScenes covers the proto-aware list edge of the high-sensitivity policy with synthetic
 // tools: Ordinary/Space/Agent drop built-in and declared S2, Main keeps them (the folding plan then defers them into
 // the search snapshot), fold mode keeps them, and an explicit allowlist grant keeps a granted S2 tool.
 func TestFilterBaselineScenes(t *testing.T) {

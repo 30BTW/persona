@@ -1,6 +1,5 @@
 // Package custody says who answers for a dispatched agent: the link from each agent to the party that started it, and
-// the chain its cards climb from that party to the main conversation (docs/designs: the unified dispatch and
-// supervision design, section 3.3).
+// the chain its cards climb from that party to the main conversation.
 //
 // The chain has at most four kinds of level, in order: the agents that started it (when one agent dispatched another),
 // the conversation that dispatched it, the supervising conversation of that conversation's space (only when the

@@ -45,7 +45,7 @@ func TestCustodyChainClimbsToMainThroughTheSpaceLead(t *testing.T) {
 	}
 }
 
-// The user's rule (2026-12-02): a conversation covers only the agents it started itself; the space's lead covers every
+// A conversation covers only the agents it started itself; the space's lead covers every
 // conversation's and every agent in its space; main covers everything.
 func TestCustodyCoversTheDispatcherTheSpaceLeadAndMain(t *testing.T) {
 	s := custodyWorld(t)

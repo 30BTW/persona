@@ -605,7 +605,7 @@ func TestOutboundSettingsApprovalStampsDecisionClass(t *testing.T) {
 	}
 }
 
-// TestMemoryStandingBytesAndExtensionSettingsZeroCategoryZero pins the 2026-11-29 settings_change
+// TestMemoryStandingBytesAndExtensionSettingsZeroCategoryZero pins the settings_change
 // regressions (assistant.memory_extension_standing_bytes and extension.<id> writes): both still require
 // owner approval and push to the phone, while recording categories 1 and 2 with 0 settings_change bugs.
 func TestMemoryStandingBytesAndExtensionSettingsZeroCategoryZero(t *testing.T) {

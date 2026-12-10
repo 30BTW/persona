@@ -55,8 +55,8 @@ func (c *historyClock) Sleep(ctx context.Context, d time.Duration) error {
 }
 
 // fakeHistory is a connector whose conversations have consecutive numeric positions (0 the oldest), answering
-// limit+5 messages paging back and limit/2+5 on each side around a position, like a real source measured
-// while designing the import.
+// limit+5 messages paging back and limit/2+5 on each side around a position, like a source that answers more than
+// was requested.
 type fakeHistory struct {
 	mu       sync.Mutex
 	clock    *historyClock

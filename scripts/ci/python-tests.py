@@ -32,7 +32,7 @@ def select_suites(suites, index=0, count=1):
 
 
 # Each suite is its own python process and most wait on subprocesses, sockets or files, not the CPU: run in turn they
-# took over 900 s on a loaded CI machine, CI's limit for this step, while their CPU time is a fraction of that. Run several
+# can exceed this step's budget on a loaded CI machine while their CPU time is a fraction of it. Run several
 # at once, each with its own HOME, and print each suite's output in one block when it ends so logs stay readable.
 DEFAULT_JOBS = 6
 # A few probe-heavy suites (e.g. test_affected_drift, which plans probes across

@@ -1,8 +1,8 @@
-// Package inturn keeps what a conversation is to see inside its running turn (the unified dispatch and supervision
-// design, sections 3.3.2 and 3.3.3, M3): a child agent's report and a card climbing its custody chain wait, per
-// conversation, for that conversation's next tool call, which carries the oldest entries that fit after its own
-// result. Entries too large for the remaining inline budget stay for a later small result, and what a conversation
-// does not take within the book's age/count limit is dropped here; the ordinary delivery after the turn still has it.
+// Package inturn keeps what a conversation is to see inside its running turn: a child agent's report and a card
+// climbing its custody chain wait, per conversation, for that conversation's next tool call, which carries the
+// oldest entries that fit after its own result. Entries too large for the remaining inline budget stay for a later
+// small result, and what a conversation does not take within the book's age/count limit is dropped here; the
+// ordinary delivery after the turn still has it.
 //
 //persona:layer library
 package inturn
@@ -120,7 +120,7 @@ func (b *Book[T]) HasMatching(to string, accept func(T) bool) bool {
 	return false
 }
 
-// Merge is the texts as one block (M3: several events of one parent are seen together, not as a run of fragments):
+// Merge is the texts as one block: several events of one parent are seen together, not as a run of fragments:
 // a single text as it is, more numbered under a line that says how many there are.
 func Merge(texts []string) string {
 	texts = slices.DeleteFunc(slices.Clone(texts), func(t string) bool { return strings.TrimSpace(t) == "" })

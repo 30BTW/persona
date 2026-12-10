@@ -1,5 +1,5 @@
 // Package conversationhistory extends the assistant.conversations read with the node's full session-history
-// window (runtime coverage audit B4, wave 1). The root assistant package's live inventory is bounded by the
+// window. The root assistant package's live inventory is bounded by the
 // node's 7-day / 100-quiet-conversation offline caps (and Codex's archived_sessions were hard-skipped), so an
 // extension scanning an older period or asking for archived conversations could not see them — and, before
 // Find, assistant.messages could not read them either. This package asks each assistant machine's node for

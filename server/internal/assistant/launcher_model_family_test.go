@@ -43,7 +43,7 @@ func agentStartOnce(t *testing.T, s *Service, f *fakeHub, args string) (proto.To
 	return out.result, starts[0]
 }
 
-// The live failure: agent_start(launcher agy, model gemini) on a computer whose agy lists its models. The fit named
+// The failure case: agent_start(launcher agy, model gemini) on a computer whose agy lists its models. The fit named
 // the concrete model, but the launcher was not swapped and the bare name went out anyway.
 func TestAgentStartSendsTheFittedModelWithoutASwap(t *testing.T) {
 	s, f := familyModelFixture(t, agyFamilyList)

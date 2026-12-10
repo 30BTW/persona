@@ -881,8 +881,8 @@ strip these fields before forwarding a request to its vendor.
 After deployment, inspect gateway ingress logs for one interactive main chat, one direction conversation, one scheduled
 run, one work Agent from each supported launcher and one background helper. Check the role and available IDs, without
 logging prompts or credentials. Confirm that direct official-vendor requests and an empty allowlist have no source
-headers, and that vendor-bound gateway egress has none. This repository change neither deploys the configuration nor
-changes gateway accounting/enforcement.
+headers, and that vendor-bound gateway egress has none. These checks do not change
+gateway accounting or enforcement.
 
 ## Antigravity Orchestrator configuration (#18756)
 

@@ -67,7 +67,7 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 			}
 		})
 	}
-	// ST4 (#23568) defaults MCP tool folding on: an unset tool_folding reads as on via
+	// MCP tool folding defaults on (#23568): an unset tool_folding reads as on via
 	// toolfold.ToolFoldingEnabled; explicit false is the byte-identical rollback path.
 	if !s.ToolFoldingOn(t.Context()) {
 		t.Fatal("folding must default to on")

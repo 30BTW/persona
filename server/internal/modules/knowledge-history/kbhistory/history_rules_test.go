@@ -80,7 +80,7 @@ func TestHistoryIndependentRulesBackwardMentionWindows(t *testing.T) {
 	}
 	ht := newHistoryTest(t, src)
 	ht.selection(func(s *kb.Selection) {
-		// Daily rules: every active group is archived whole (the production shape the user wants to keep).
+		// Daily rules: every active group is archived whole (the usual archived shape).
 		r := s.Messages.Rules[kb.RuleGroup]
 		r.On = true
 		s.Messages.Rules[kb.RuleGroup] = r

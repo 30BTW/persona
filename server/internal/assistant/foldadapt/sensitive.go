@@ -1,4 +1,4 @@
-// ST4 S2 baseline filtering edge (#23568): the pure scene policy lives in server/internal/toolfold; this file is the
+// High-sensitivity baseline filtering edge (#23568): the pure scene policy lives in server/internal/toolfold; this file is the
 // proto-aware edge that applies it to an assembled assistant tool list. The assistant root wires the facts (scene,
 // sensitive mode, extension declarations, effective allowlist) and calls FilterBaseline at the one list chokepoint;
 // the call chokepoint uses toolfold.BaselineDenied directly through the root refusal.
@@ -36,7 +36,7 @@ func SensitivityCallback(ext any) func(string) toolfold.Sensitivity {
 	return SensitivityFromDeclarations(declarer.MCPToolSensitivity())
 }
 
-// S2RefusalKey is the call-path companion of FilterBaseline: it returns the localized i18n key for an ST4 S2
+// S2RefusalKey is the call-path companion of FilterBaseline: it returns the localized i18n key for a high-sensitivity
 // baseline denial, or "" when the call is allowed. foldingOn is the master assistant.tool_folding switch (an
 // explicit false disables the baseline for the byte-identical rollback); the other arguments are the resolved
 // scene, the normalized sensitive mode, the canonical tool name, the extension manager (adapted by assertion) and
@@ -61,7 +61,7 @@ func FilterBaselineIfFolding(foldingOn bool, tools []proto.Tool, scene toolfold.
 	return FilterBaseline(tools, scene, mode, SensitivityCallback(ext), allowlist)
 }
 
-// FilterBaseline returns the tools that survive the ST4 S2 scene baseline. It never mutates the input slice or its
+// FilterBaseline returns the tools that survive the high-sensitivity scene baseline. It never mutates the input slice or its
 // tools (the node's/list's slice may be shared and is copied by the caller's marking step afterwards). Tool names
 // are the hub's canonical names at this chokepoint; the owner visibility allowlist is already canonicalized.
 func FilterBaseline(tools []proto.Tool, scene toolfold.Scene, mode string, declared func(string) toolfold.Sensitivity, allowlist []string) []proto.Tool {

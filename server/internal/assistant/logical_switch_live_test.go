@@ -14,7 +14,7 @@ import (
 )
 
 // The node lists a native Claude Code conversation without an agent. Its first explicit switch adopts it as a
-// Claude Code segment instead of refusing it as an unknown engine (live acceptance, 2026-11-21).
+// Claude Code segment instead of refusing it as an unknown engine.
 func TestLogicalSwitchAdoptsANativeClaudeRowWithoutAnAgent(t *testing.T) {
 	s, f, d, _ := historyFixture(t, func(string, ...any) {})
 	ctx := t.Context()

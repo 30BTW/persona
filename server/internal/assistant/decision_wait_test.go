@@ -197,7 +197,7 @@ func TestBriefingListsADecisionThatWaited(t *testing.T) {
 	}
 }
 
-// A held decision whose briefing is switched off stays held and is not pushed (11-23): Needs you is where the owner
+// A held decision whose briefing is switched off stays held and is not pushed: Needs you is where the owner
 // answers it then, as with no briefing from the start.
 func TestHeldDecisionStaysHeldWhenItsBriefingIsSwitchedOff(t *testing.T) {
 	s, f, todo, posts, _ := conclusionService(t, false)
@@ -356,8 +356,8 @@ func TestHeldDecisionIsPushedBeforeItsDefaultIsTaken(t *testing.T) {
 	}
 }
 
-// With no daily briefing with facts on, a decision that can wait is never pushed (11-23: the owner chose no
-// briefings, not more pushes): it is in Needs you at once, no card goes out, and no sweep pushes it later, a day on or
+// With no daily briefing with facts on, a decision that can wait is never pushed:
+// it is in Needs you at once, no card goes out, and no sweep pushes it later, a day on or
 // near its deadline. The answer says it stays in Needs you. One that cannot be undone is pushed as before.
 func TestDecisionThatCanWaitWithoutABriefingIsNeverPushed(t *testing.T) {
 	s, f, todo, posts, _ := conclusionService(t, false)

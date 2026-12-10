@@ -79,7 +79,7 @@ func TestKindConfigValidation(t *testing.T) {
 	}
 }
 
-// Usage (acceptance 24): a kind or a track only tightens how information is used, never loosens it; "*" covers the
+// Usage: a kind or a track only tightens how information is used, never loosens it; "*" covers the
 // strictest category.
 func TestKindUsageOnlyTightens(t *testing.T) {
 	for _, tc := range []struct {

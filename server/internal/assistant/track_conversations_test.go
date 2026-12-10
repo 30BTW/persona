@@ -99,7 +99,7 @@ func TestTrackConversationsForAnExtension(t *testing.T) {
 		t.Fatalf("the user's own extension, qa-plain: %s", ids)
 	}
 
-	// GET /api/v1/assistant?space= follows the same category-based policy (G23): untrusted extensions see only
+	// GET /api/v1/assistant?space= follows the same category-based policy: untrusted extensions see only
 	// untagged rows of visible spaces and none of sensitive spaces; owner-trusted extensions see all.
 	readView := func(ext, path string) int {
 		t.Helper()

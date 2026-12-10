@@ -266,7 +266,7 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 			if tc.target == "agy" {
 				assertReadonlyUnsupported(t, err)
 				if starts := e.f.started(); len(starts) != 0 {
-					t.Fatalf("G19-refused agy continuation started %d agent(s)", len(starts))
+					t.Fatalf("read-only-refused agy continuation started %d agent(s)", len(starts))
 				}
 				return
 			}

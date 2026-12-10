@@ -159,11 +159,11 @@ func TestMemoryExtensionHandOffAndInbox(t *testing.T) {
 	}
 }
 
-// H3 carries general worker rules whole, excludes main/leader-only rules, keeps fact relevance and OwnerStarted gating, and falls back unless both switches are on.
+// Standing dispatch rules carry general worker rules whole, exclude main/leader-only rules, keep fact relevance and OwnerStarted gating, and fall back unless both switches are on.
 func TestMemoryHandoffStandingWhole(t *testing.T) {
 	ctx := context.Background()
 	s, src := memoryExtensionService(t, true)
-	task := PlanTask{TodoID: "todo-qa-h3", Project: "qa-project", Cwd: "/code/qa", Title: "qa: quarterly report",
+	task := PlanTask{TodoID: "todo-qa-standing", Project: "qa-project", Cwd: "/code/qa", Title: "qa: quarterly report",
 		Prompt: "qa: prepare the quarterly budget envelope totals", OwnerStarted: true, MemoryTopic: []string{categoryFinance}}
 	src.batch.Entries = append(src.batch.Entries,
 		memoryExtensionEntry{ID: "ext-main-leader", Text: "qa: only main and leaders", Standing: true,
@@ -186,7 +186,7 @@ func TestMemoryHandoffStandingWhole(t *testing.T) {
 	unconfirmed := task
 	unconfirmed.OwnerStarted = false
 	if a := s.handOffMemory(ctx, unconfirmed, "qa-machine"); len(a.Sensitive) != 0 || slices.Contains(entryIDList(a.Entries), extID(extQAFinance)) {
-		t.Errorf("unconfirmed H3 hand-off carried finance: %v", entryIDList(a.Entries))
+		t.Errorf("unconfirmed standing hand-off carried finance: %v", entryIDList(a.Entries))
 	}
 	oldPath := []string{extID(extQAFinance), extID(extQAFinanceUntagged), memoryExtensionIDPrefix + "ext-fact-relevant"}
 	for _, c := range []struct{ h2, h3 bool }{{true, false}, {false, true}} {

@@ -17,7 +17,7 @@ func normSynthLine(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
-// TestTurnRecallLedgerConcurrent8WayRace verifies HC-3 under -race:
+// TestTurnRecallLedgerConcurrent8WayRace verifies ledger concurrency under -race:
 // 8 concurrent decisions_query calls on the same session produce 0 duplicate IDs,
 // preserve the unchanged 3,072 B per-call recall budget, and partition all entries cleanly.
 func TestTurnRecallLedgerConcurrent8WayRace(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// ProjectSlugsForDir is the H3 task-directory lookup: it follows ProjectsForDir's machine/prefix rule and returns
+// ProjectSlugsForDir is the task-directory lookup: it follows ProjectsForDir's machine/prefix rule and returns
 // every matching live project for the caller's unique-slug decision.
 func TestProjectSlugsForDir(t *testing.T) {
 	ctx := context.Background()

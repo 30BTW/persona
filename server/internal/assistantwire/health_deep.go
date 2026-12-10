@@ -9,7 +9,7 @@ import (
 )
 
 // MethodHealthDeep queries the manager's deep health diagnostics over the bus using its
-// control pool (:ctl), so it still answers even when :fg is saturated (#18578 PR-3).
+// control pool (:ctl), so it still answers even when :fg is saturated (#18578).
 const MethodHealthDeep = "assistant.health_deep"
 
 // HealthDeepMethod is the typed bus descriptor for MethodHealthDeep.

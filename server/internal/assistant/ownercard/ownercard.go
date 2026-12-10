@@ -1,5 +1,5 @@
 // Package ownercard tells, from what a card says, whether it is the owner's own to decide rather than its
-// supervisor's or its custody chain's (the unified dispatch and supervision design, section 3.3.2, step 2): a form or a
+// supervisor's or its custody chain's: a form or a
 // secret, an owner action, and an approval or terminal dialog whose action goes out in the owner's name, spends money
 // or deletes, and the trusted decision class of such a card. Any rung may deny one; only the owner allows it.
 //

@@ -2653,7 +2653,7 @@ A background command's shell under `claude` carries no task id on its command li
 
 ## Every conversation in a runner: what the direct path used to hide (#23868)
 
-Removing the switch that let a node start Claude and Codex as its own children (E1 of the session host plan) put every
+Removing the switch that let a node start Claude and Codex as its own children put every
 conversation in a runner, and four assumptions of the direct path broke at once:
 
 - **A runner's systemd scope is per launch, not per conversation.** `systemd-run --user --scope --unit=<name>` refuses a

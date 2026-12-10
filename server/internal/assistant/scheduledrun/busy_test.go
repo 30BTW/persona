@@ -24,7 +24,7 @@ func codedBusy(code, delivered, reason string, retryable *bool) error {
 	return &rpc.Error{Code: code, Message: "busy", Data: raw}
 }
 
-// TestIsBusyRefusalClassifiesTheBusyContract covers A-T4: the structured busy contract, the legacy node bare
+// TestIsBusyRefusalClassifiesTheBusyContract covers the structured busy contract, the legacy node bare
 // sentinel, the adapter/runtime busy codes, and the negative cases that must keep the conservative path.
 func TestIsBusyRefusalClassifiesTheBusyContract(t *testing.T) {
 	retry := true

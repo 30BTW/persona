@@ -13,7 +13,7 @@ const (
 	tracksBase      = "tracks"
 )
 
-// WorkdirVerdict is the single unified verdict for whether a directory may host an agent (design section 3.5 / G24).
+// WorkdirVerdict is the single unified verdict for whether a directory may host an agent.
 // The zero WorkdirVerdict is invalid; only its constructors make one, and every method raises a defect on it.
 type WorkdirVerdict struct{ workdirVerdict uint8 }
 

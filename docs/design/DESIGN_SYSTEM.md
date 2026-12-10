@@ -6109,8 +6109,7 @@ space keeps its needs-you conversations visible. About this space opens the nati
 New Chat opens that same home's space-bound composer. Requests that fail keep existing conversations and offer Retry.
 Headers use the existing sidebar glyph, spacing, type and disclosure tokens; every button label stays on one line.
 Foreground extension navigation supersedes older HTTP results, and unsuccessful tab changes restore authoritative selection.
-The UI change self-check follows principles 1–4 and 7; light/dark simulator review and optimized-build measurements remain
-required on an Apple build host before merge.
+The UI change self-check follows principles 1–4 and 7; light/dark simulator review and optimized-build measurements remain required on an Apple build host before merge.
 
 ## Connection model recommendations and refresh (web)
 

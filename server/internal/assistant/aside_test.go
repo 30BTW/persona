@@ -189,7 +189,7 @@ func TestOpenAside(t *testing.T) {
 	if instr, _ := first["supervision_instructions"].(string); instr != "" {
 		t.Fatalf("a side chat was given supervision instructions: %q", instr)
 	}
-	// Space conversations (including Health) may open read-only side chats (G23).
+	// Space conversations (including Health) may open read-only side chats.
 	if res, err := s.openAside(ctx, "server", "health1", asideRequest{Text: "Summarize sleep trend"}, "en"); err != nil || res.SessionID == "" {
 		t.Fatalf("space openAside: %+v %v", res, err)
 	}

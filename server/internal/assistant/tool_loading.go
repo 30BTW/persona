@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// ST1/ST4 MCP tool folding adapter (#23568): policy in toolfold, proto/S2 edges in foldadapt, settings builders in settings; explicit tool_folding=false reproduces the legacy marks, ST4 defaults the switch on.
+// MCP tool folding adapter (#23568): policy in toolfold, proto/high-sensitivity edges in foldadapt, settings builders in settings; explicit tool_folding=false reproduces the legacy marks, and the default is on.
 
 func (s *Service) withToolLoading(ctx context.Context, self string, tools []proto.Tool, deferring bool) []proto.Tool {
 	out, _ := s.loadToolPlan(ctx, self, tools, deferring, false, toolfold.SceneMain)
@@ -69,7 +69,7 @@ func (s *Service) toolFoldingScene(ctx context.Context, machine, session string,
 	return toolfold.ResolveScene(guest, assistant, s.isAsideModelCall(ctx, machine, session, ""), toolSetOf(ctx), role, s.agentCallerSpace(ctx, machine, session), foldadapt.Names(tools))
 }
 
-// ToolFoldingOn applies the ST4 default-on resolution: an unset switch folds; an explicit false is the rollback.
+// ToolFoldingOn applies the default-on resolution: an unset switch folds; an explicit false is the rollback.
 func (s *Service) ToolFoldingOn(ctx context.Context) bool {
 	return toolfold.ToolFoldingEnabled(s.settings(ctx).ToolFolding)
 }

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The H6 scope predicate: with the owner switch off (the default) only the main
+// The entity-recall scope predicate: with the owner switch off (the default) only the main
 // conversation is open, preserving the historical main-only gate; with it on every
 // non-main owner-personal conversation (direction leaders, space/track and ordinary
 // chats) is open. Authorization and sensitivity filtering stay in the assistant root

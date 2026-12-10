@@ -12,11 +12,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Two findings the unified dispatch and supervision design's later stages build on, pinned as they are today so the
+// Two custody behaviours, pinned as they are today so the
 // stage that changes them changes these tests with them.
 
 // todo_list conversation_id=self resolves both to-dos explicitly tied to the conversation (Todo.ConversationID) and
-// tasks planned or supervised by it (Origin / Supervision / Custody, design section 8 #3 / G12).
+// tasks planned or supervised by it (Origin / Supervision / Custody).
 func TestTodoListSelfFindsPlannedAndTiedTasks(t *testing.T) {
 	s := newStorelessService(t, newFakeHub().withMachine())
 	ctx := context.Background()

@@ -83,7 +83,7 @@ func TestFilterScopeOrderLimit(t *testing.T) {
 	}
 }
 
-// The X9 volume contract: a large directory of long-titled historical sessions, after the
+// The large-directory contract: a large directory of long-titled historical sessions, after the
 // default scope/limit and byte cap, serializes well under the budget that used to blow the
 // tool output (~85,000 characters).
 func TestDefaultResponseStaysUnderByteBudget(t *testing.T) {

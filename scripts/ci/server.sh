@@ -156,8 +156,8 @@ GOFLAGS=$TEST_GOFLAGS
 for shard in node managers other; do
   shard_budget=600
   # The managers shard carries the three largest partitioned packages (internal/assistant, internal/hub and
-  # internal/modules/voice) plus roughly 166 other packages. On a loaded 8-core gate runner its warm, listing and
-  # partition phases can pass the old 900s outer budget (the lane was killed by run.py --timeout 900 at about
+  # internal/modules/voice) plus the other packages. On a loaded shared runner its warm, listing and
+  # partition phases can pass the old outer budget (one run was killed at about
   # 903-917s, exit 124). 3300s is the portable/gate outer bound; the inner per-partition Go -timeout stays 10m and
   # the hosted job's limit is 60 minutes for managers and core-managers (#28119), and this budget stops them within it.
   # The warm phase itself compiles only the non-partitioned packages, so the giant packages are not compiled twice

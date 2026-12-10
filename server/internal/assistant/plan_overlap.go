@@ -843,7 +843,7 @@ func (s *Service) planConflictsToOverlapsHelper(ctx context.Context, conflicts [
 }
 
 // overlapAuthorizedAgentSendTarget returns the agent_send target label and whether caller is authorized to send to
-// todo's active agent(s) (design G12). Callers without authorization are not advised to use agent_send.
+// todo's active agent(s). Callers without authorization are not advised to use agent_send.
 func (s *Service) overlapAuthorizedAgentSendTarget(ctx context.Context, caller string, todo Todo) (string, bool) {
 	var active []TodoAgent
 	for _, agent := range todo.Agents {

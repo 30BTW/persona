@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// H1/H2.5-1: the optional where/who/when applicability triple decodes and
+// The optional where/who/when applicability triple decodes and
 // validates at the entry boundary. Absent blocks decode as nil; a well-formed
 // triple maps to the proto contract. A malformed block ignores that one
 // dimension while the entry and the other dimensions survive; only an

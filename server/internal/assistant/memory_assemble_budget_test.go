@@ -33,7 +33,7 @@ func knownGeneral(proto.AssistantEntry) infoUse { return infoUse{Known: true} }
 
 var standingMain = assembleFor{Role: assembleStanding, SpaceKnown: true}
 
-// H2: off, and entries without a triple, keep the old "any" scope; on filters a known role mismatch and replaces "any" with the actual role only on triple-carrying entries.
+// With applicability off, entries without a triple keep the old "any" scope; on filters a known role mismatch and replaces "any" with the actual role only on triple-carrying entries.
 func TestMemoryApplicabilityAssembly(t *testing.T) {
 	who := func(role string) *proto.AssistantEntryWho {
 		return &proto.AssistantEntryWho{Mode: proto.AssistantEntryApplicabilityLimited, Executors: []string{role}}

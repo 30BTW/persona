@@ -259,7 +259,7 @@ matching first line as cleanup authority. Adopted panes remain the user's, and c
 must finish before another start with the same directory and launcher. A deployed incident needs its own version
 and transport evidence; a source-level transport regression alone does not prove which installed boundary failed.
 
-A native acceptance later failed even with a mixed-chip matcher: a long visible prefix appeared without its line
+A native check later failed even with a mixed-chip matcher: a long visible prefix appeared without its line
 separators/non-BMP character, followed by two chips. Screen text cannot distinguish renderer loss from actual input
 loss. Codex 0.170.0's external editor exports `composer_text_with_pending`, including expanded paste elements; a
 disposable pane with a process-local read-only capture editor can measure that actual draft without submitting it.

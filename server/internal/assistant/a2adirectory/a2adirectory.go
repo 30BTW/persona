@@ -41,7 +41,7 @@ const (
 var ErrInvalidScope = errors.New("invalid scope: use space, main, or all")
 
 // ResolveScope maps the optional request ("" means the default) and the caller's Space to
-// the effective scope. A caller inside a named Space defaults to that Space (the X9
+// the effective scope. A caller inside a named Space defaults to that Space (the scoped directory
 // closure); a caller with no Space (the main conversation or a runtime peer) defaults to
 // all, preserving the global control-plane directory. The requested value is matched
 // case-insensitively after trimming.
@@ -147,7 +147,7 @@ func JSONBytes(v any) int {
 // SessionsResponse builds the a2a_sessions tool result with the exact legacy shapes:
 // catalog_only returns the catalog envelope with an empty session array; a presets call
 // returns the full envelope; a bare call (no presets flag) returns just the bounded peer
-// array, preserving the pre-X9 wire shape. The IO-derived computers catalog and advertised
+// array, preserving the earlier wire shape. The IO-derived computers catalog and advertised
 // dispatch cap are supplied by the root Service; peers are already scope-filtered and capped.
 func SessionsResponse(catalogOnly, presets bool, scope string, peers []assistantwire.A2ASessionPeer, total, returned int, truncated bool, computers any, dispatchLimit int) any {
 	if catalogOnly {

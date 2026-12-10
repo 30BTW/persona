@@ -50,7 +50,7 @@ func TestMainEntityMemoryTriggersAndGuards(t *testing.T) {
 	on := true
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"qa-leader"}; v.MemoryEntityNonMain = &on })
 	if sec := s.entityMemorySection(ctx, "qa-machine", "qa-side", "acme-gateway"); !strings.Contains(sec, "qa: acme-gateway runs on port 8443") || strings.Contains(sec, "private billing account") {
-		t.Fatalf("H6 on ordinary session: %q", sec)
+		t.Fatalf("entity recall on ordinary session: %q", sec)
 	}
 	if space := s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-plain-1", Query: "acme-gateway"}).Text; !strings.Contains(space, "qa: acme-gateway runs on port 8443") {
 		t.Fatalf("space Context missing entity section:\n%s", space)
@@ -59,7 +59,7 @@ func TestMainEntityMemoryTriggersAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sec := s.entityMemorySection(ctx, "qa-machine", "qa-guest", "acme-gateway"); sec != "" {
-		t.Fatalf("H6 on guest: %q", sec)
+		t.Fatalf("entity recall on guest: %q", sec)
 	}
 	setSettings(t, s, func(v *Settings) { v.MemoryEntityNonMain = nil })
 	if sec := s.entityMemorySection(ctx, "qa-machine", "qa-side", "acme-gateway"); sec != "" {
@@ -365,7 +365,7 @@ func TestSnapshotEntityMemoryKBCommunicationStyle(t *testing.T) {
 		}
 	})
 
-	// 4. Pass 1 adversarial hardening regressions: - Pure emoji/punctuation names never trigger entity recall (P2). - Sibling Lark Person tagged #health blocks clean lark Person (P1-1). - Corrupt linked project/chat meta.json fails closed (P1-2). - Empty/unknown-kind linked chat excluded in Visibility.Chats blocks Person (P1-1). - DM Chat whose linked external Person contactID is in Visibility.Chats fails closed (P1-1).
+	// 4. Adversarial hardening regressions: - Pure emoji/punctuation names never trigger entity recall. - Sibling Lark Person tagged #health blocks clean lark Person. - Corrupt linked project/chat meta.json fails closed. - Empty/unknown-kind linked chat excluded in Visibility.Chats blocks Person. - DM Chat whose linked external Person contactID is in Visibility.Chats fails closed.
 	if err := e.Store.PutPerson(&kb.Person{
 		ID:                 kb.PersonID("telegram", "tg_emoji"),
 		Source:             "telegram",

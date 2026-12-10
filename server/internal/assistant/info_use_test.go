@@ -61,7 +61,7 @@ func TestExitUse(t *testing.T) {
 	}
 
 	// Tagging fails: every registered space uses only its own default categories, never the conversation's
-	// accumulated categories or a strict unknown fallback (unified dispatch design 3.4 / G1).
+	// accumulated categories or a strict unknown fallback.
 	f.mu.Lock()
 	f.infoTagFails = true
 	f.mu.Unlock()
@@ -303,7 +303,7 @@ func TestConnectorCallContext(t *testing.T) {
 }
 
 // Tagging timeouts (context.DeadlineExceeded) use only the source space's default categories for every registered
-// space (design section 3.4 / G1), while sensitive-default and unknown tracks stay strict across scenes 2-7.
+// space, while sensitive-default and unknown tracks stay strict across scenes 2-7.
 func TestTaggingTimeoutUsesSourceSpaceDefaultCategories(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := infoUseService(t)

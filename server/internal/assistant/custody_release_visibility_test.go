@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// G2: Custody ancestors, space lead, and main execute stop (working or waiting for permission), close, and force_close
+// Custody ancestors, space lead, and main execute stop (working or waiting for permission), close, and force_close
 // without prompting the user; callers outside the custody chain confirm close and force_close with a card explaining
 // that this is not an Agent they dispatched.
 func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
@@ -273,13 +273,13 @@ func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
 	})
 }
 
-// G6, G7, G8, G12: agents_list shows custody descendants (including /tmp subagents and their pending cards) and
+// agents_list shows custody descendants (including /tmp subagents and their pending cards) and
 // supports scope=mine|space|all; findAgent gives consistent visibility across tools; a2a_read allows custody
 // descendants and space leads while still blocking assistant conversations; overlap omits unauthorized agent_send.
-func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
+func TestCustodyVisibilityAgentsListA2AReadAndOverlap(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("G6 and G7: space agents_list and unified findAgent", func(t *testing.T) {
+	t.Run("space agents_list and unified findAgent", func(t *testing.T) {
 		s, f := newQuietService(t)
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main = "server", "conv1"
@@ -352,7 +352,7 @@ func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
 			}
 		}
 
-		// G7: unified findAgent gives space-conv consistent access to its /tmp subagent across read & send.
+		// Unified findAgent gives space-conv consistent access to its /tmp subagent across read & send.
 		f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
 			return map[string]any{"items": []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: "Found findings"}}}, nil
 		})
@@ -362,7 +362,7 @@ func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
 		}
 	})
 
-	t.Run("G8: a2a_read allows custody descendants and space lead, blocks assistant conversations", func(t *testing.T) {
+	t.Run("a2a_read allows custody descendants and space lead, blocks assistant conversations", func(t *testing.T) {
 		s, h, _, space, _, _, _ := spaceA2AFixture(t)
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main = "mac", "main-0001"
@@ -400,7 +400,7 @@ func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
 		}
 	})
 
-	t.Run("G12: overlap omits agent_send suggestion when caller lacks Authorize", func(t *testing.T) {
+	t.Run("overlap omits agent_send suggestion when caller lacks Authorize", func(t *testing.T) {
 		s, f := newQuietService(t)
 		setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
 		f.setSessions("box", proto.Session{MachineID: "box", SessionID: "worker-main-1", Status: proto.StatusIdle})

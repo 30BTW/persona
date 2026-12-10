@@ -31,8 +31,8 @@ var errA2AReadAssistant = errors.New("cannot read an assistant conversation with
 
 // a2aRead is the recent conversation of session to for caller from, formatted with readTranscriptText
 // (include_tools defaults to false, max_bytes defaults to 9000, mode supports full/summary/final_only).
-// Custody descendants and agents covered by the caller's space lead are always readable
-// (design section 3.3.3 / G8), while assistant conversations remain private (use conversation_read). Unowned targets
+// Custody descendants and agents covered by the caller's space lead are always readable,
+// while assistant conversations remain private (use conversation_read). Unowned targets
 // keep the existing A2A peer scope check.
 func (s *Service) a2aRead(ctx context.Context, cfg assistantwire.A2AConfig, from, to a2aRef, turns int, opts transcriptReadOptions) (string, error) {
 	if _, err := textfmt.NormalizeTranscriptMode(opts.Mode); err != nil {

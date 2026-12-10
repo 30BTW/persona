@@ -50,8 +50,7 @@ func tierP95(d []time.Duration) time.Duration {
 
 // TestSearchTieredP95Budget compares the new tiered path against the historical SearchRanked baseline on the same
 // warm corpus and requires the new P95 to stay within 1.2x. The measurement is repeated in several paired rounds:
-// on a contended shared runner a single ~1 ms iteration sample can be skewed by scheduling (the observed ratios
-// across gate runs ranged 1.04-1.43 while the new path's absolute P95 stayed ~1.05-1.09 ms), so the budget
+// on a contended shared runner a single sample can be skewed by scheduling, so the budget
 // verdict uses the quietest (best) round, which approximates the uncontended code cost. Every round and the best
 // ratio are printed (not only t.Log) so the gate log carries the performance evidence.
 func TestSearchTieredP95Budget(t *testing.T) {

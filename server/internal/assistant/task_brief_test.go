@@ -852,7 +852,7 @@ func TestContinuationSurvivesEstimateUpdate(t *testing.T) {
 	}
 }
 
-// Decision rights (docs/designs/decision-rights-20261123.md): merging and deploying work the owner ordered is the
+// Decision rights: merging and deploying work the owner ordered is the
 // supervisor's, so a scope may add it without asking, unless the owner's words on record hold it off. Speaking for the
 // owner to others is theirs, unless their words on record already say it. A lead hands an owner's step to the main
 // conversation; only the main conversation asks the owner.

@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// G1 through the HTTP API: a document with messages.sources overrides is accepted, stored, read back and reaches
+// Source overrides through the HTTP API: a document with messages.sources overrides is accepted, stored, read back and reaches
 // the engine's resolver; an invalid override is refused with 400 and nothing is stored.
 func TestKBSelectionSourcesOverrideRoundTrip(t *testing.T) {
 	f, st := newFakeHub(), newKBStore()

@@ -121,7 +121,7 @@ func waitUntilDeadline(t *testing.T, timeout time.Duration, cond func() bool, ms
 
 func gracePasses(d time.Duration) { <-time.After(d) }
 
-// B-T2: an unread wake_by message fires the target exactly once at the deadline, persists wake_at/not_before, and
+// An unread wake_by message fires the target exactly once at the deadline, persists wake_at/not_before, and
 // clears the Later row and the durable wait. Both wake:false+wake_by and omitted wake behave the same.
 func TestWakeByFiresOnceWhenTargetStaysIdle(t *testing.T) {
 	shortDeadlineFloor(t)
@@ -177,7 +177,7 @@ func TestWakeByFiresOnceWhenTargetStaysIdle(t *testing.T) {
 	})
 }
 
-// B-T3: if the target wakes naturally before the deadline (here via another conversation's send, the same
+// If the target wakes naturally before the deadline (here via another conversation's send, the same
 // withRelayLater carry path a scheduled/manager dispatch uses), the deadline message is piggybacked and the
 // durable wait is cancelled; after the deadline passes there is no second, empty wake.
 func TestWakeByAutoCancelledOnNaturalWake(t *testing.T) {
@@ -207,7 +207,7 @@ func TestWakeByAutoCancelledOnNaturalWake(t *testing.T) {
 	}
 }
 
-// B-T4 (service level): multiple deadline messages for one (sender, target) share one wait shortened to the
+// Multiple deadline messages for one (sender, target) share one wait shortened to the
 // earliest deadline and coalesce into a single wake that carries the later message; across senders, the earlier
 // sender's wake carries and cancels the other sender's deadline wait (one wake for the target).
 func TestWakeByMultiMessageShortenAndCoalesce(t *testing.T) {
@@ -256,7 +256,7 @@ func TestWakeByMultiMessageShortenAndCoalesce(t *testing.T) {
 	})
 }
 
-// B-T6: a deadline that matures while the target is running a turn promotes into relayState.Queue and waits
+// A deadline that matures while the target is running a turn promotes into relayState.Queue and waits
 // (drainRelays busy gate); once the target is idle and a drain is triggered, the message is delivered once.
 func TestWakeByDeadlineHitsBusyTargetAndDrainsOnIdle(t *testing.T) {
 	shortDeadlineFloor(t)
@@ -290,7 +290,7 @@ func TestWakeByDeadlineHitsBusyTargetAndDrainsOnIdle(t *testing.T) {
 	}
 }
 
-// B-T7 (service-level persistence across a manager rebuild): the relay row with wake_at and the durable wait with
+// Persistence across a manager rebuild: the relay row with wake_at and the durable wait with
 // not_before survive in the shared store; a freshly built Service on the same store hydrates them and cancels the
 // wait when the target wakes naturally (the schedule package test covers RestoreDelayedWaits re-arming).
 func TestWakeBySurvivesManagerRebuildAndCancels(t *testing.T) {
@@ -325,7 +325,7 @@ func TestWakeBySurvivesManagerRebuildAndCancels(t *testing.T) {
 	}
 }
 
-// B-T8: a deadline promotion that hits the permanent hop cap is refused without retrying forever: the wait is
+// A deadline promotion that hits the permanent hop cap is refused without retrying forever: the wait is
 // completed, the message stays in Later with DeferredWake cleared and its deadline-anchored LookBy, and a
 // wake_refused kept note is recorded for the sender; the receiver is not woken.
 func TestWakeByRefusedByHopLimitRecordsNotice(t *testing.T) {

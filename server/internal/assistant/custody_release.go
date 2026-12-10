@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Unified stop / close / force_close for dispatched agents (unified dispatch and supervision design, section 3.3.4 / G2).
+// Unified stop / close / force_close for dispatched agents.
 // Custody ancestors, the space lead, and main execute all three without asking the user on the phone; callers outside
 // the target's custody chain confirm close and force_close on the phone with a notice that they did not dispatch the
 // Agent. a2a_cancel, agent_interrupt, and agent_archive translate into custodyRelease at their entry points.
@@ -259,7 +259,7 @@ func (s *Service) confirmNonChainClose(ctx context.Context, req custodyReleaseRe
 }
 
 // closeDoneA2ASubagents automatically closes terminal A2A-launched subagents that have no to-do once they have stayed
-// idle for taskCloseIdle (reusing the same idle duration as completed to-do agents, design section 3.3.4).
+// idle for taskCloseIdle (reusing the same idle duration as completed to-do agents).
 func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRefused, seen doneSeen) {
 	st, err := s.a2aStore()
 	if err != nil || st == nil {

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// A 153-character text and the same text with one more character: the live case of two renderings one character
+// A 153-character text and the same text with one more character: a boundary case of two renderings one character
 // apart at the end.
 var (
 	looseLong153 = strings.Repeat("Synthetic status paragraph about the rollout plan. ", 3)[:153]

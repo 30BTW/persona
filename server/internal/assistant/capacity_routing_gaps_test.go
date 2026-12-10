@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Gap 1: a launchers.zshrc launcher with custom ANTHROPIC_BASE_URL maps to its gateway quota pool
+// A launcher defined in launchers.zshrc with custom ANTHROPIC_BASE_URL maps to its gateway quota pool
 // (via usage gateway URL, channel BaseURL, or admission group sibling BaseURL) without leaking local
 // subscriptions or official api.anthropic.com endpoints.
 func TestCapacityGap1_AnthropicBaseURLMapsToGatewayPool(t *testing.T) {

@@ -28,7 +28,7 @@ func TestResolvedLevelIsTheSingleTruth(t *testing.T) {
 	}
 }
 
-// TestResolvedReadonlyDecidesPlanExitBeforeACard pins the X1/G4 equivalence: a readonly truth persisted by any
+// TestResolvedReadonlyDecidesPlanExitBeforeACard pins the read-only equivalence: a readonly truth persisted by any
 // dispatch entry feeds the same Rule the task_plan path used to be the only one to reach.
 func TestResolvedReadonlyDeniesPlanExit(t *testing.T) {
 	level := ResolvedLevel("readonly", "bypassPermissions").Level

@@ -48,7 +48,7 @@ func workdirCatalog(m Device, tracks []trackEntry) spaceprofileadapt.Catalog {
 	return cat
 }
 
-// agentWorkdirBlocked is the unified SpaceProfile workdir check (G24): refuses assistant/space roots, allows <space>/work/.
+// agentWorkdirBlocked is the unified SpaceProfile workdir check: refuses assistant/space roots, allows <space>/work/.
 func (s *Service) agentWorkdirBlocked(ctx context.Context, m Device, cwd string) bool {
 	cat := workdirCatalog(m, s.tracks(ctx))
 	return cat.JudgeWorkdir(identity.NodePath(cwd)).Rejected()

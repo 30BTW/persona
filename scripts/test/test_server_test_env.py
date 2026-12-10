@@ -740,7 +740,7 @@ class ServerTestEnvProcessGroupTests(unittest.TestCase):
                     wrapper.wait()
 
     def test_reap_child_group_kills_a_grandchild_that_outlives_the_direct_child(self):
-        # Finding 1 regression for the launcher's own reaper (fast in-process, short grace): the direct driver
+        # Regression for the launcher's own reaper (fast in-process, short grace): the direct driver
         # dies on SIGTERM while the grandchild ignores it; reap_child_group must escalate to SIGKILL the group.
         if os.name != "posix":
             self.skipTest("process-group reaping is POSIX-only")
@@ -772,7 +772,7 @@ class ServerTestEnvProcessGroupTests(unittest.TestCase):
                     ISOLATION.reap_child_group(process, process.pid, grace=0.5)
 
     def test_sigterm_to_launcher_with_term_ignoring_grandchild_reaps_group_and_removes_sandbox(self):
-        # End-to-end Finding 1 regression through the real CLI with the production 5s grace: the managed driver
+        # End-to-end regression through the real CLI with the production 5s grace: the managed driver
         # (`go` stand-in) dies on SIGTERM first while its compile stand-in ignores TERM. The launcher must still
         # SIGKILL the whole group, wait for it to empty, and only then leave the TemporaryDirectory context, so the
         # pst-* sandbox is deleted with no live descendant referencing it.

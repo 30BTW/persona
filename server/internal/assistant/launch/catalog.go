@@ -226,7 +226,7 @@ func ProjectCatalog(facts LaunchFacts, machineFilter opt.Option[agentref.Machine
 			for _, ch := range sortedChannels {
 				// Project only healthy pairs: the same unhealthyPairs fact (HealthRecords, the source of
 				// machines_list failing_launchers) that selection skips in selectBestPair must not be listed as
-				// runnable in the catalog (X6/G15). A pair with no health evidence stays listed.
+				// runnable in the catalog. A pair with no health evidence stays listed.
 				if !pairCompatible(rt, ch) || !channelReadyOnMachine(m, ch) || m.isPairUnhealthy(rt.name, ch.name) {
 					continue
 				}

@@ -6,7 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// The history plan's facts use the same unified kind rule as daily ingestion (G2): every plan chat is a
+// The history plan's facts use the same unified kind rule as daily ingestion: every plan chat is a
 // chat-domain fact, so an empty or source-made-up kind normalizes to group instead of bypassing the selection.
 func TestChatFactsUseUnifiedChatDomainKind(t *testing.T) {
 	cases := []struct {
@@ -42,7 +42,7 @@ func TestChatFactsUseUnifiedChatDomainKind(t *testing.T) {
 }
 
 // An unknown kind in the plan is read exactly like a default-off group: only the personal rules read it; turning
-// the group rule on reads it whole. This is the parity the G2 change locks with daily ingestion.
+// the group rule on reads it whole. This is the parity the chat-kind rule locks with daily ingestion.
 func TestNeedUnknownKindMatchesGroup(t *testing.T) {
 	ret := kb.Retention{TextDays: 365, AttachmentDays: 30}
 	def := kb.Defaults()
@@ -72,7 +72,7 @@ func TestNeedUnknownKindMatchesGroup(t *testing.T) {
 	}
 }
 
-// G1 reaches the history plan through the same EffectiveMessageRule resolver: a source override that turns the
+// Source overrides reach the history plan through the same EffectiveMessageRule resolver: a source override that turns the
 // group rule on makes the plan read that source's unknown/empty-kind chats whole, while another source keeps the
 // global default.
 func TestNeedHonoursSourceOverride(t *testing.T) {
@@ -101,7 +101,7 @@ func TestNeedHonoursSourceOverride(t *testing.T) {
 	}
 }
 
-// G3 parity on the history plan: a dm-kind chat with Bot=true is judged by the default-off bot rule for a plain
+// Bot-rule parity on the history plan: a dm-kind chat with Bot=true is judged by the default-off bot rule for a plain
 // message, so the plan is personal-only (the personal rules still read the owner's messages).
 func TestNeedBotFlagRoutesToBotRule(t *testing.T) {
 	ret := kb.Retention{TextDays: 365, AttachmentDays: 30}

@@ -80,8 +80,7 @@ func (s *Service) addedDeliverySteps(ctx context.Context, before, after assistan
 	return steps
 }
 
-// ownerOnlyWords are the risky words (riskyWords) naming a step only the owner decides (decision rights,
-// docs/designs/decision-rights-20261123.md): speaking for them to other people (3), spending their money (4), deleting
+// ownerOnlyWords are the risky words (riskyWords) naming a step only the owner decides: speaking for them to other people (3), spending their money (4), deleting
 // what is theirs (5). Merging, pushing, releasing and deploying work the owner ordered belong to the supervisor: a
 // deploy with a backup and an automatic rollback is reversible, so it is not the owner's, and a task's scope may add
 // it without asking anyone.

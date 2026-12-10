@@ -342,7 +342,7 @@ func TestReadPlanWiderIgnoreBotSenders(t *testing.T) {
 	}
 }
 
-// Review round 1 defect A: the IgnoreBotSenders fingerprint bit belongs to the mentions read only,
+// Regression: the IgnoreBotSenders fingerprint bit belongs to the mentions read only,
 // exactly like MentionContext (reported only when p.Mentions). A chat read only by mine
 // (Mentions=false) or read whole must not carry the resolved bit, so toggling the filter cannot
 // falsely widen an approval/state that never read mention senders.
