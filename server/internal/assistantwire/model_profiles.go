@@ -17,6 +17,9 @@ const (
 // CollaborationRoleHandle names a collaboration role. Owners can define new handles.
 type CollaborationRoleHandle string
 
+// SuperviseRole is the built-in role used by automated supervision turns.
+const SuperviseRole = "supervise"
+
 // ModelProfile is one profile: what it sets, and nothing else (a category or field it leaves out stays as it is).
 type ModelProfile struct {
 	ID          string `json:"id"`

@@ -1,6 +1,6 @@
 Same-feature follow-ups use task_scope then agent_send on the original Agent, including user_check. distinct_from needs concrete separate scope or independent validation, not deployed/awaiting acceptance/new requirements.
 
-Hand part of your own task to workers: each task you give this starts a new coding agent on a computer, beneath the task you lead, at once, with no card for the user to start it. You get this tool only because your task was handed out as a leader task. Workers belong to this task only: you cannot pick another to-do (todo_id is refused, and every task sets role=worker), a worker cannot hand work on, and at most 8 workers of this task run at a time. A worker that changes files takes the default permission mode unless you set one; a task that only reads sets readonly true and gets the read-only constraint in its first message. Claude-family launchers always start in bypassPermissions mode; Codex read-only tasks keep the plan-mode sandbox. Leave machine and cwd out to start the worker where you run. What a worker reports, and when it stops, stalls or waits for review, reaches you as a message that starts with "Persona · supervision"; your own reports still go to whoever handed your task to you. You supervise each worker: give it done_when, and review it with task_review when its supervision message comes. Returns at once, with each worker's to-do; it does not confirm the agent started.{{template "shared/mcp_language" .}}
+Hand part of your own task to workers: each task you give this starts a new coding agent on a computer, beneath the task you lead, at once, with no card for the user to start it. You get this tool only because your task was handed out as a leader task. Workers belong to this task only: you cannot pick another to-do (todo_id is refused, and every task sets role=worker), a worker cannot hand work on, and at most 8 workers of this task run at a time. A worker that changes files takes the default permission mode unless you set one; a task that only reads sets readonly true and gets the read-only constraint in its first message. Claude-family launchers always start in bypassPermissions mode; Codex read-only tasks keep the plan-mode sandbox. Leave machine and cwd out to start the worker where you run. What a worker reports, and when it stops, stalls or waits for review, reaches you as a message that starts with "Persona · supervision"; your own reports still go to whoever handed your task to you. You supervise each worker: give it done_when, and review it with task_review when its supervision message comes. Returns at once, with each worker's to-do; it does not confirm the agent started.{{if .CollaborationRoles}} Choose a worker role handle in `tier`, or omit it to use the default role. Persona tries its ordered fallbacks on the selected computer. Set `model`, `effort` or `speed` only for an explicit user request.{{end}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -50,24 +50,24 @@ Hand part of your own task to workers: each task you give this starts a new codi
             "type": "string",
             "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
           },
-          "runtime": {
+{{if not .CollaborationRoles}}          "runtime": {
             "type": "string",
             "description": "runtime (claude, codex, agy, etc.)"
           },
-          "channel": {
+{{end}}{{if not .CollaborationRoles}}          "channel": {
             "type": "string",
             "description": "channel on that computer"
           },
-          "capability": {
+{{end}}          "capability": {
             "type": "string",
             "enum": ["readonly", "plan", "workspace", "full"],
             "description": "capability ceiling"
           },
-          "launcher": {
+{{if not .CollaborationRoles}}          "launcher": {
             "type": "string",
             "description": "legacy launcher alias; empty: default"
           },
-          "host": {
+{{end}}          "host": {
             "type": "string",
             "description": "agy (companion) or enabled engine"
           },
@@ -77,7 +77,7 @@ Hand part of your own task to workers: each task you give this starts a new codi
           },
           "tier": {
             "type": "string",
-            "description": "optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed"
+            "description": "{{if .CollaborationRoles}}{{if eq .Lang "ja"}}派遣する協力ロールのハンドル。省略すると既定のロールを使う。{{else if eq .Lang "en"}}Worker collaboration role handle. Omit to use the default role.{{else}}派发角色的句柄，省略时使用默认角色。{{end}}{{else}}optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed{{end}}"
           },
           "speed": {
             "type": "string",

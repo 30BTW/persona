@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { currentLanguage, initI18n } from "../../i18n";
+import { currentLanguage, initI18n, t } from "../../i18n";
 import { applyLeadersEvent, resetDirectionNames } from "../../lib/direction-names";
 import { applyCompleteSessions, reset } from "../../lib/store";
-import { chatLines, mergeItems, type ChatLine } from "../../lib/turns";
+import { chatLines, mergeItems, segments, type ChatLine } from "../../lib/turns";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { Item, Machine } from "../../lib/types";
 import { ChatContext } from "./chat-context";
@@ -101,6 +101,64 @@ describe("quiet supervision rendering", () => {
     expect(host.textContent).not.toContain("Original fictional input");
     expect(host.querySelector("[data-user-bubble]")?.textContent).toContain(next.text);
   });
+
+  it("shows the role activity mark, engine, outcome, and inline disclosure for a folded round", async () => {
+    const lines = chatLines(initial, { live: false });
+    act(() => root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope, collaborationRoles: true }}>
+      <ChatLineView line={lines[0]} mid="fictional-machine" sid="fictional-chat" launcher="agy" assistant expandFold={async () => {}} />
+    </ChatContext.Provider>));
+    expect(toggle().querySelector('[data-state="done"]')).not.toBeNull();
+    expect(toggle().querySelector("span:last-child svg path")).not.toBeNull();
+    expect(toggle().querySelector("[data-role-activity-binding]")?.textContent).toBe(`@${t("chat-messages.source_supervision")} · Agy`);
+    expect(toggle().textContent).toContain("Fictional result");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await openTrace();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("[data-answer]")?.textContent).toBe(answer.text);
+  });
+
+  it.each([[true, false, "working"], [false, true, "error"], [false, false, "done"]] as const)(
+    "shows a supervision activity card (live=%s, cut=%s) with a separate visible reply",
+    async (live, cut, state) => {
+      const [seg] = segments([{ ...u, text: structured.replace("signal=estimate_due", "signal=review") }, answer]);
+      const line: ChatLine = { kind: "segment", id: seg.id, seg: { ...seg, cut }, live };
+      await act(async () => {
+        root.render(<ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope, collaborationRoles: true }}>
+          <ChatLineView line={line} mid="fictional-machine" sid="fictional-chat" launcher="agy" assistant expandFold={async () => {}} />
+        </ChatContext.Provider>);
+        await vi.dynamicImportSettled();
+      });
+      const card = host.querySelector("[data-role-activity-card]")!;
+      const button = card.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+      expect(card.className).toContain("overflow-hidden rounded-card bg-surface shadow-card");
+      expect(button.classList.contains("bg-transparent")).toBe(true);
+      expect(button.className).not.toMatch(/\brounded-/);
+      expect(button.textContent).toContain(t("chat-supervision.activity_review", { title: "Release notes" }));
+      expect(button.querySelector(`[data-state="${state}"]`)).not.toBeNull();
+      expect(card.querySelector("[data-supervision-task]")).toBeNull();
+      expect(host.querySelector(".chat-source")).toBeNull();
+      await vi.waitFor(() => expect(host.querySelector("[data-answer]")?.textContent).toContain(answer.text));
+      expect(card.contains(host.querySelector("[data-answer]"))).toBe(false);
+      await act(async () => button.click());
+      await act(async () => { await vi.dynamicImportSettled(); });
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(button.querySelector("svg.rotate-180 path")).not.toBeNull();
+      const drawer = document.getElementById(button.getAttribute("aria-controls")!)!;
+      const task = drawer.querySelector("[data-supervision-task]")!;
+      expect(drawer.className).toContain("border-t border-line");
+      expect(task.className).not.toMatch(/rounded-card|bg-inset|shadow-hairline/);
+      expect(task.querySelector("header")?.classList.contains("border-b")).toBe(false);
+      expect(task.querySelector("h3 .rounded-full")).toBeNull();
+      expect(task.querySelector("a")?.getAttribute("href")).toContain("todo_example");
+      expect(task.querySelector('[data-supervision-section="report"]')?.classList.contains("border-t")).toBe(false);
+      expect(task.querySelector('[data-supervision-section="evidence"]')?.classList.contains("border-t")).toBe(true);
+      expect(card.textContent).toContain("Checks passed");
+      expect(host.querySelector("[data-answer]")?.textContent).toContain(answer.text);
+      act(() => button.click());
+      expect(card.querySelector("[data-supervision-task]")).toBeNull();
+      expect(host.querySelector("[data-answer]")?.textContent).toContain(answer.text);
+    },
+  );
 
   it("expands the original input, thoughts, tool input/result and reply through the real renderer", async () => {
     draw(initial);
@@ -230,6 +288,8 @@ describe("quiet supervision rendering", () => {
     await openTrace();
 
     const summary = host.querySelector("[data-supervision-summary]")!;
+    expect(summary.querySelector("[data-supervision-task]")?.className).toContain("rounded-card bg-inset");
+    expect(summary.querySelector("header")?.classList.contains("border-b")).toBe(true);
     expect(summary.textContent).toContain("Estimated check-in reached (6 min)");
     expect(summary.textContent).toContain("Example computer");
     const trace = host.querySelector("[data-supervision-input]")!;

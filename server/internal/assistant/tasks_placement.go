@@ -170,8 +170,10 @@ func checkAliasAgent(aliases proto.ModelAliases, agent models.StartAgent) error 
 func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, own models.StartPick, params map[string]any) (models.StartAgent, error) {
 	var agent models.StartAgent
 	space, preset := "", ""
-	if t.Resolved != nil && t.Resolved.Preset != "" && t.Tier == "" && own.Tier == "" {
-		preset, space = t.Resolved.Preset, s.taskDispatchSpace(ctx, t.Supervisor)
+	if t.Resolved != nil && t.Resolved.Preset != "" {
+		if s.collaborationRolesEnabled(ctx) || (t.Tier == "" && own.Tier == "") {
+			preset, space = t.Resolved.Preset, s.taskDispatchSpace(ctx, t.Supervisor)
+		}
 	}
 	resolved, pick, err := s.models().FitTaskLaunch(ctx, models.LaunchResolveReq{
 		Draft:  assistantwire.LaunchDraftInput{Machine: m.ID, Pool: t.Pool, Workdir: t.Cwd, Host: t.Host, Preset: cmp.Or(own.Tier, t.Tier), Runtime: t.Runtime, Channel: t.Channel, Launcher: own.Launcher, Model: own.Model, Effort: own.Effort, Speed: own.Speed, Capability: t.Capability, LegacyPermissionMode: own.Permission, ReadonlyWork: t.Readonly, Todo: t.TodoID},

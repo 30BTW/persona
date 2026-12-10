@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // MCPTool is one MCP tool as the model sees it: what it is for and its arguments (with their descriptions).
@@ -29,6 +31,7 @@ var mcpJapanese = sync.OnceValue(func() map[string]MCPTool { return loadMCP("ja"
 type MCPData struct {
 	Lang                 string
 	InheritSpawnDefaults bool
+	CollaborationRoles   bool
 }
 
 // MCPLanguageGuidance is the shared suffix used by localized tool descriptions.
@@ -45,6 +48,49 @@ func mcpForLanguage(lang string) map[string]MCPTool {
 	default:
 		return mcpEnglish()
 	}
+}
+
+var roleTools = map[string]string{
+	"task_plan":        "mcp/agents/task_plan",
+	"agent_start":      "mcp/agents/agent_start",
+	"leader_task_plan": "mcp/leader/leader_task_plan",
+}
+
+var mcpRoleChinese = sync.OnceValue(func() map[string]MCPTool { return loadRoleTools("") })
+var mcpRoleEnglish = sync.OnceValue(func() map[string]MCPTool { return loadRoleTools("en") })
+var mcpRoleJapanese = sync.OnceValue(func() map[string]MCPTool { return loadRoleTools("ja") })
+
+func loadRoleTools(lang string) map[string]MCPTool {
+	out := make(map[string]MCPTool, len(roleTools))
+	for name, path := range roleTools {
+		tool, err := renderMCPTool(name, path, MCPData{Lang: lang, CollaborationRoles: true})
+		if err != nil {
+			panic(err)
+		}
+		out[name] = tool
+	}
+	return out
+}
+
+func roleToolsForLanguage(lang string) map[string]MCPTool {
+	switch lang {
+	case "", "zh-Hans":
+		return mcpRoleChinese()
+	case "ja":
+		return mcpRoleJapanese()
+	default:
+		return mcpRoleEnglish()
+	}
+}
+
+// RoleDispatchTool returns the role-based variant of a built-in dispatch tool.
+func RoleDispatchTool(name, lang string) MCPTool {
+	tool, ok := roleToolsForLanguage(lang)[name]
+	if !ok {
+		panic("prompts: no role dispatch tool " + name)
+	}
+	tool.InputSchema = bytes.Clone(tool.InputSchema)
+	return tool
 }
 
 const schemaFence = "\n\n```json\n"
@@ -140,14 +186,54 @@ func LocalizeTool(t MCPTool, lang string) MCPTool {
 			continue
 		}
 		for _, source := range []string{"", "en", "ja"} {
-			original, ok := mcpForLanguage(source)[name]
-			if !ok || t.Description != original.Description || !bytes.Equal(t.InputSchema, original.InputSchema) {
-				continue
+			original := mcpForLanguage(source)[name]
+			if sameMCPDefinition(t, original) {
+				localized := Tool(name, lang)
+				localized.Name = t.Name
+				return localized
 			}
-			localized := Tool(name, lang)
-			localized.Name = t.Name
-			return localized
+			if _, dispatch := roleTools[name]; dispatch && sameMCPDefinition(t, roleToolsForLanguage(source)[name]) {
+				localized := RoleDispatchTool(name, lang)
+				localized.Name = t.Name
+				return localized
+			}
 		}
 	}
 	return t
+}
+
+func sameMCPDefinition(a, b MCPTool) bool {
+	return a.Description == b.Description && bytes.Equal(a.InputSchema, b.InputSchema)
+}
+
+// WireTools renders built-in definitions in their canonical language for a tool registry.
+func WireTools(names []string, roles bool) []proto.Tool {
+	out := make([]proto.Tool, 0, len(names))
+	for _, name := range names {
+		var tool MCPTool
+		if _, dispatch := roleTools[name]; roles && dispatch {
+			tool = RoleDispatchTool(name, "")
+		} else {
+			tool = Tool(name)
+		}
+		out = append(out, proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+	}
+	return out
+}
+
+// LeaderWireTools exposes the restricted leader tools under the names used in conversation.
+func LeaderWireTools(roles bool, lang string) []proto.Tool {
+	tools := WireTools([]string{"leader_task_plan", "leader_task_review"}, roles)
+	tools[0].Name, tools[1].Name = "task_plan", "task_review"
+	return LocalizeWireTools(tools, lang)
+}
+
+// LocalizeWireTools keeps authored tool descriptions and schemas as supplied by their provider.
+func LocalizeWireTools(tools []proto.Tool, lang string) []proto.Tool {
+	out := slices.Clone(tools)
+	for i, tool := range out {
+		localized := LocalizeTool(MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, lang)
+		out[i].Description, out[i].InputSchema = localized.Description, localized.InputSchema
+	}
+	return out
 }

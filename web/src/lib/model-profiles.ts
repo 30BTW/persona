@@ -77,9 +77,16 @@ export interface ModelProfileTier {
 }
 
 export interface ModelRole extends ModelProfileTier {
+  role_kind?: "worker" | "system";
   built_in?: boolean;
   inherited?: boolean;
   effective_resolved?: ResolvedBinding;
+}
+
+/** Older hubs mark the reserved role as built in instead of publishing its kind. */
+export function modelRoleKind(id: string, role?: ModelRole): "worker" | "system" {
+  if (role?.role_kind === "system" || role?.role_kind === "worker") return role.role_kind;
+  return role?.built_in || id === "supervise" ? "system" : "worker";
 }
 
 export interface ModelRoles {

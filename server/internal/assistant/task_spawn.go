@@ -18,7 +18,7 @@ import (
 type taskSpawnLaunchKey struct{}
 
 func (s *Service) withRoleInstruction(ctx context.Context, agent, prompt string, pick *models.TierPick) string {
-	if pick == nil || pick.Bypass || pick.Tier.Prompt == "" || !s.collaborationRolesEnabled(ctx) {
+	if pick == nil || pick.Tier.Prompt == "" || !s.collaborationRolesEnabled(ctx) {
 		return prompt
 	}
 	return agentprompt.WithContext(agent, prompt, pick.Tier.Prompt)

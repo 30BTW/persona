@@ -269,7 +269,7 @@ func TestContextOnlyIncludesLiveRolesWhenEnabled(t *testing.T) {
 	setCollaborationRoles(t, s, true)
 	for _, session := range []string{"main", "back"} {
 		text := s.Context(ctx, ContextParams{MachineID: "server", SessionID: session}).Text
-		for _, want := range []string{"@dev", "@review", "@supervise", "Code review and design", "Development and debugging", "gw/model-x"} {
+		for _, want := range []string{"@dev", "@review", "Code review and design", "Development and debugging", "gw/model-x"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s snapshot is missing %q:\n%s", session, want, text)
 			}
@@ -282,7 +282,7 @@ func TestContextOnlyIncludesLiveRolesWhenEnabled(t *testing.T) {
 		t.Error("the snapshot read the tool list for standalone roles")
 		return ""
 	})
-	for _, role := range []string{"@fast", "@daily", "@dev", "@review", "@writing", "@supervise"} {
+	for _, role := range []string{"@fast", "@daily", "@dev", "@review", "@writing"} {
 		if !strings.Contains(text, role) {
 			t.Errorf("snapshot without a profile is missing %q:\n%s", role, text)
 		}

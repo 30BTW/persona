@@ -260,8 +260,13 @@ func TestModelRoleRouteAllowsTwelveCustomRolesPlusSupervise(t *testing.T) {
 				}
 				catalog = readTestModelRoles(t, h)
 			}
-			if len(catalog.Roles) != MaxModelTiers+1 || !catalog.Roles[SuperviseRole].BuiltIn {
+			if len(catalog.Roles) != MaxModelTiers+1 || !catalog.Roles[SuperviseRole].BuiltIn || catalog.Roles[SuperviseRole].RoleKind != "system" {
 				t.Fatalf("full role catalog: %+v", catalog.Roles)
+			}
+			for handle, role := range catalog.Roles {
+				if handle != SuperviseRole && role.RoleKind != "worker" {
+					t.Fatalf("worker %q has kind %q", handle, role.RoleKind)
+				}
 			}
 			body := fmt.Sprintf(`{"revision":%d,"launcher":"claude"}`, catalog.Revision)
 			if w := h.do(http.MethodPut, "/api/v1/model-roles/overflow", body); w.Code != http.StatusBadRequest {

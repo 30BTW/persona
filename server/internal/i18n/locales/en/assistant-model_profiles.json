@@ -60,6 +60,7 @@
   "err_role_default_supervise": "The background supervisor cannot be the default dispatch role.",
   "err_role_inherit": "Only the background supervisor role can restore inheritance.",
   "err_role_not_found": "No collaboration role has that handle.",
+  "err_system_role_dispatch": "@supervise is a system role that runs automatically and cannot be dispatched as a worker. Worker roles: {tiers}.",
   "err_live_role_not_found": "No collaboration role uses {tier}. Available roles: {tiers}.",
   "err_role_taken": "The handle {tier} already belongs to a role.",
   "err_roles_disabled": "Turn on Collaboration roles in Settings › Labs to use this feature."

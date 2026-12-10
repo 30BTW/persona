@@ -116,7 +116,7 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 		return false
 	}
 	i := keepIndex(list, keep.Prev)
-	if i < 0 {
+	if i < 0 || !pick.matchesExecution(i) {
 		return false
 	}
 	c := list[i]

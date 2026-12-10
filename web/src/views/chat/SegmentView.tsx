@@ -542,8 +542,10 @@ export const SegmentView = memo(function SegmentView({
   busy,
   dockTurnClock,
   liveLabel,
+  launcher,
 }: {
   seg: Segment;
+  launcher?: string;
   lineId?: string;
   live: boolean;
   mid: string;
@@ -745,7 +747,9 @@ export const SegmentView = memo(function SegmentView({
       {seg.user && (renderTraceInput?.(seg.user, mid, sid) ?? (
           approvalResult || seg.user.injected?.kind === "extension_event"
           ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
-          : seg.user.source ? <SourceMessage msg={seg.user} mid={mid} sid={sid} />
+          : seg.user.source ? <SourceMessage msg={seg.user} mid={mid} sid={sid} roleActivity={collaborationRoles && seg.user.source.kind === "supervision" ? {
+              live, failed: seg.cut === true, launcher: seg.engineSwitch?.to ?? launcher, model: seg.replyModel?.answered,
+            } : undefined} />
           : seg.user.injected ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
           : seg.user.botmux ? <Suspense fallback={null}><BotmuxPart msg={seg.user} mid={mid} sid={sid} bubble={(m) => <UserBubble msg={m} mid={mid} sid={sid} lineId={resolvedLineId} />} /></Suspense>
           : seg.user.parts ? <MergedBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} />

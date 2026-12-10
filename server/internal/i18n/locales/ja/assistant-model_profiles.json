@@ -60,6 +60,7 @@
   "err_role_default_supervise": "バックグラウンド監督ロールは既定の割り当てロールに設定できません。",
   "err_role_inherit": "継承に戻せるのはバックグラウンド監督ロールだけです。",
   "err_role_not_found": "そのハンドルを持つロールはありません。",
+  "err_system_role_dispatch": "@supervise は自動で実行されるシステムロールです。作業には派遣できません。派遣できるロール：{tiers}。",
   "err_live_role_not_found": "協力ロール {tier} が見つかりません。利用可能なロール：{tiers}。",
   "err_role_taken": "ハンドル {tier} は別のロールで使われています。",
   "err_roles_disabled": "この機能を使うには「設定 › ラボ」で「協力ロール」をオンにしてください。"

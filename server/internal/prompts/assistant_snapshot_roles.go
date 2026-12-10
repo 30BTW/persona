@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -16,14 +17,21 @@ type SnapshotRole struct {
 	FallbackModels                 []string
 }
 
-func snapshotFallbackModels(cands []assistantwire.TierCandidate) []string {
+func snapshotFallbackModels(cands []assistantwire.TierCandidate, includeExecution bool) []string {
 	if len(cands) <= 1 {
 		return nil
 	}
 	out := make([]string, 0, len(cands)-1)
 	for _, c := range cands[1:] {
 		label := textfmt.Clip(textfmt.OneLine(c.Model), 44)
-		if label != "" {
+		if includeExecution {
+			launcher := textfmt.Clip(textfmt.OneLine(cmp.Or(c.Launcher, c.Runtime)), 32)
+			if c.Runtime != "" && !strings.EqualFold(c.Runtime, launcher) {
+				launcher += " · " + c.Runtime
+			}
+			fields := []string{launcher, label, c.Effort}
+			label = strings.Join(slices.DeleteFunc(fields, func(s string) bool { return s == "" }), " · ")
+		} else if label != "" {
 			if c.Effort != "" {
 				label += " · " + c.Effort
 			}
@@ -39,6 +47,7 @@ func snapshotFallbackModels(cands []assistantwire.TierCandidate) []string {
 
 // SetRoleCatalog projects the role catalog onto compact, single-line snapshot fields.
 func (out *Snapshot) SetRoleCatalog(profile assistantwire.ModelProfile, defaultRole string) {
+	out.CollaborationRoles = true
 	out.ModelProfile = nil
 	out.DefaultRole = defaultRole
 	if profile.ID != "" {
@@ -46,6 +55,9 @@ func (out *Snapshot) SetRoleCatalog(profile assistantwire.ModelProfile, defaultR
 	}
 	out.Roles = make([]SnapshotRole, 0, len(profile.Tiers))
 	for _, handle := range slices.Sorted(maps.Keys(profile.Tiers)) {
+		if handle == assistantwire.SuperviseRole {
+			continue
+		}
 		tier := profile.Tiers[handle]
 		binding := tier.First()
 		display := textfmt.Clip(textfmt.OneLine(tier.DisplayName), 36)
@@ -55,7 +67,7 @@ func (out *Snapshot) SetRoleCatalog(profile assistantwire.ModelProfile, defaultR
 		out.Roles = append(out.Roles, SnapshotRole{
 			Handle: handle, Name: display, Description: textfmt.Clip(textfmt.OneLine(tier.Description), 100),
 			Launcher: textfmt.Clip(textfmt.OneLine(binding.Launcher), 32), Model: textfmt.Clip(textfmt.OneLine(binding.Model), 44),
-			Effort: binding.Effort, Speed: binding.Speed, FallbackModels: snapshotFallbackModels(tier.List()),
+			Effort: binding.Effort, Speed: binding.Speed, FallbackModels: snapshotFallbackModels(tier.List(), true),
 		})
 	}
 }
@@ -76,7 +88,7 @@ func ModelProfileSnapshot(p *assistantwire.ModelProfile, active string, err erro
 		list := t.List()
 		first := t.First()
 		out.Tiers = append(out.Tiers, SnapshotTier{Name: name, Launcher: first.Launcher, Model: first.Model, Effort: first.Effort, Speed: first.Speed,
-			PermissionMode: first.PermissionMode, Description: t.Description, More: len(list) - 1, FallbackModels: snapshotFallbackModels(list), Aliases: t.Aliases})
+			PermissionMode: first.PermissionMode, Description: t.Description, More: len(list) - 1, FallbackModels: snapshotFallbackModels(list, false), Aliases: t.Aliases})
 	}
 	return out
 }

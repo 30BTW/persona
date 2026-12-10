@@ -2,7 +2,7 @@ Start a development Agent with a directory and first prompt. Check machines_list
 
 Send to the existing Agent, or replace it using task_plan with continues. Separate work needs distinct_from (todo_id and reason).
 
-Pick `runtime`/`channel` (or legacy `launcher`) with optional `model`, `effort`, `speed`, `capability`, or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.
+{{if .CollaborationRoles}}Choose a worker role handle in `tier`, or omit it to use the default role. Persona tries its ordered fallbacks on the selected computer. Set `model`, `effort` or `speed` only for an explicit user request.{{else}}Pick `runtime`/`channel` (or legacy `launcher`) with optional `model`, `effort`, `speed`, `capability`, or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.{{end}}
 
 For parallel work, worktree.branch uses the machine engine to create a visible checkout. Never ask the Agent to run git worktree add. Existing branches are checked out, new ones start at the workspace HEAD, and a branch checked out elsewhere is refused.
 
@@ -62,22 +62,22 @@ Give `ultracode: true` for a large task: one that spans many files or needs chec
       "items": { "type": "string" },
       "description": "abs paths of chat files/images; copied and appended with mentions updated; others refused"
     },
-    "runtime": {
+{{if not .CollaborationRoles}}    "runtime": {
       "type": "string",
       "description": "runtime (claude, codex, agy, etc.)"
     },
-    "channel": {
+{{end}}{{if not .CollaborationRoles}}    "channel": {
       "type": "string"
     },
-    "capability": {
+{{end}}    "capability": {
       "type": "string",
       "enum": ["readonly", "plan", "workspace", "full"]
     },
-    "launcher": {
+{{if not .CollaborationRoles}}    "launcher": {
       "type": "string",
       "description": "legacy alias"
     },
-    "secret_env": {
+{{end}}    "secret_env": {
       "type": "object",
       "maxProperties": 8,
       "additionalProperties": { "type": "string" }
@@ -105,7 +105,7 @@ Give `ultracode: true` for a large task: one that spans many files or needs chec
     },
     "tier": {
       "type": "string",
-      "description": "optional preset shortcut; explicit launcher/model/effort/speed override"
+      "description": "{{if .CollaborationRoles}}{{if eq .Lang "ja"}}派遣する協力ロールのハンドル。省略すると既定のロールを使う。{{else if eq .Lang "en"}}Worker collaboration role handle. Omit to use the default role.{{else}}派发角色的句柄，省略时使用默认角色。{{end}}{{else}}optional preset shortcut; explicit launcher/model/effort/speed override{{end}}"
     },
     "host": {
       "type": "string",

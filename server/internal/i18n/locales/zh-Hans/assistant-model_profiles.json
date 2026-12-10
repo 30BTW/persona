@@ -60,6 +60,7 @@
   "err_role_default_supervise": "督办巡检角色不能设为默认派发角色。",
   "err_role_inherit": "只有督办巡检角色可以恢复继承。",
   "err_role_not_found": "找不到使用该标识的协作角色。",
+  "err_system_role_dispatch": "@supervise 是自动触发的系统角色，不能作为任务角色派发。可派发的角色：{tiers}。",
   "err_live_role_not_found": "未找到协作角色 {tier}。可用角色：{tiers}。",
   "err_role_taken": "已有角色使用标识 {tier}。",
   "err_roles_disabled": "请在「设置 › 实验室」打开「协作角色」后再使用此功能。"

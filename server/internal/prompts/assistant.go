@@ -378,6 +378,7 @@ type SnapshotTier struct {
 // Snapshot is the live context a starting assistant gets in its system prompt.
 type Snapshot struct {
 	Language           string
+	CollaborationRoles bool
 	Roles              []SnapshotRole
 	DefaultRole        string // effective role for dispatch without a tier
 	SourceSyncHeading  string

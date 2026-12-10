@@ -1,4 +1,12 @@
 {
+  "activity_title": "進捗を確認",
+  "activity_review": "「{title}」をレビュー",
+  "activity_task": "「{title}」 · {signal}",
+  "activity_tasks": "{count} 件の進捗を確認",
+  "activity_working": "処理中",
+  "activity_done": "処理済み",
+  "activity_error": "処理を停止",
+  "engine_agy": "Agy",
   "estimate_due_minutes": "進捗確認の目安に到達（{minutes} 分）",
   "open_session": "会話を開く",
   "section_evidence": "確認資料",

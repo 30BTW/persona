@@ -5967,10 +5967,15 @@ own model). The everyday answer is the first page; each later page is one step m
   `settingsFieldClass` sized by its content, 44 px on touch); switches are `Switch`, choices of two to four are
   `Segmented`, checkboxes take the accent color. A prose box (About me) and a path box (mono) keep their own size.
 - **Collaboration roles (#26447)** sit in By purpose between the everyday model overview and model profiles. The
-  list leads with each role's name, handle and purpose, with execution details in a separate column when the card
-  has room and below the role on narrow screens. The existing Settings dialog opens on request with identity,
-  description, execution and an optional instruction. Backup choices stay collapsed until opened. The built-in
-  supervision role shares its settings with the background supervision purpose.
+  card separates dispatch roles from automatically triggered system roles. Each row shows its name, handle, purpose,
+  execution setup, and any ordered fallbacks. The default badge and Add role action belong to the dispatch section.
+  The existing Settings dialog keeps fallback fields behind a disclosure. A dispatch role shows a quiet suggestion when
+  an online computer lacks its only setup. The supervision editor shows how the system triggers the role and shares its
+  execution settings with the background supervision purpose.
+- **Supervision activity in web chat** uses the worker dispatch card surface and binding chip when Collaboration roles
+  is enabled. The header shows a status mark, a short task summary, and a vertical chevron. The chevron opens the structured
+  input in place and keeps the answer and interactive cards in the timeline. A folded background round uses the same status
+  mark and binding chip in its compact outcome row. Both disclosures open on request and work without motion.
 
 ## Integrations & Extensions in web Settings
 

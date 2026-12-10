@@ -1,4 +1,12 @@
 {
+  "activity_title": "Check progress",
+  "activity_review": "Review “{title}”",
+  "activity_task": "{title} · {signal}",
+  "activity_tasks": "Check {count} tasks",
+  "activity_working": "Processing",
+  "activity_done": "Handled",
+  "activity_error": "Stopped",
+  "engine_agy": "Agy",
   "estimate_due_minutes": "Estimated check-in reached ({minutes} min)",
   "open_session": "Open session",
   "section_evidence": "Evidence",

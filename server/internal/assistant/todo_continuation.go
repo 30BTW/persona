@@ -129,14 +129,16 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 	if prompt == "" {
 		prompt = fmt.Sprintf("Continue to-do %s (%s) from the recorded handoff context above.", todo.ID, todo.Title)
 	}
-	resolved.RequestedPreset = req.Tier
+	resolved.RequestedPreset = cmp.Or(resolved.RequestedPreset, req.Tier)
 	var dispatch *models.TaskDispatch
 	taskLauncher, taskModel := launcher, resolved.EffectiveModel()
+	if picked != nil {
+		dispatch = picked.TaskDispatch(nil, false)
+	}
 	if picked != nil && !picked.Bypass {
 		// Preserve the selection as a role request when starting. A selected fallback launcher is
 		// not an explicit override of the role's first candidate.
 		taskLauncher, taskModel = req.Launcher, req.Model
-		dispatch = picked.Dispatch()
 	}
 	resolvedCopy := resolved
 	return ownerTodoHandoffPlan{

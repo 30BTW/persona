@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { replaceContextBlocks, stripLeadingContextBlocks } from "../../lib/compatibility";
 import { safeWebURL } from "../../lib/format";
 import { sourceMetadataKind } from "../../lib/message-source";
@@ -15,6 +16,19 @@ export interface SupervisionTask {
   session?: string;
   origin?: { id: string; title?: string; url?: string };
   sections: Section[];
+}
+
+const SIGNALS = new Set([
+  "all_stopped", "ask", "check", "decision_reply", "estimate_due", "failed", "idle", "inbox",
+  "interrupted", "needs_you", "no_progress", "orphaned", "overdue", "park_decided", "parked_due",
+  "parked_summary", "pr_conflict", "pr_event", "pr_merged", "report", "review", "review_nudge",
+  "stalled", "started", "stuck", "timed_out", "todo_ready", "unjudged",
+]);
+
+export function supervisionTriggerLabel(task: SupervisionTask): string {
+  if (task.estimatedMinutes !== undefined) return t("chat-supervision.estimate_due_minutes", { minutes: task.estimatedMinutes });
+  const signal = SIGNALS.has(task.signal) ? task.signal : "unknown";
+  return t(`chat-supervision.signal_${signal}`);
 }
 
 // Wire literals from server/internal/prompts/assistant/supervise.md. The frame is shared across

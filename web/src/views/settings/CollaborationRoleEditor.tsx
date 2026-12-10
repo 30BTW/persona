@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { collaborationAgentName } from "../../lib/agent-kind";
+import { sameManager } from "../../lib/manager-choice";
+import { useStore } from "../../lib/store";
 import { launcherBindingState, useCanonicalLauncherBinding } from "../../lib/launcher-model-binding";
 import { takesEffort } from "../../lib/launcher-models";
 import type { ModelProvider } from "../../lib/model-config";
@@ -8,7 +10,7 @@ import { resolvedEffortFallback } from "../../lib/model-config-execution";
 import { profileLauncherAgent, profileLauncherEfforts } from "../../lib/model-profile-editor";
 import { groupRoleSources, launcherId, modelProviderAgent, roleLauncherSources, roleSourceLabels } from "../../lib/model-provider-labels";
 import {
-  MAX_ROLE_DISPLAY_NAME, MAX_ROLE_PROMPT, MAX_TIER_CANDIDATES, MAX_TIER_DESCRIPTION, TIER_NAME_RE, TIER_SPEEDS,
+  MAX_ROLE_DISPLAY_NAME, MAX_ROLE_PROMPT, MAX_TIER_CANDIDATES, MAX_TIER_DESCRIPTION, TIER_NAME_RE, TIER_SPEEDS, modelRoleKind,
   type ModelProfileTierCandidate, type ModelRole, type ModelRoleSaveInput,
 } from "../../lib/model-profiles";
 import { Button, Dialog, Switch } from "../../ui/atoms";
@@ -64,7 +66,13 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [validation, setValidation] = useState("");
   const cleanHandle = handle.trim().replace(/^@/, "");
-  const canSetDefault = configuredDefault !== undefined && !role?.built_in && cleanHandle !== "supervise";
+  const system = modelRoleKind(id, role) === "system";
+  const canSetDefault = configuredDefault !== undefined && !system && cleanHandle !== "supervise";
+  const machines = useStore((state) => state.machines);
+  const provider = providers.find((item) => item.id === `launcher.${bindings[0].fields.launcher}`);
+  const availableOn = provider?.machines;
+  const uncovered = !system && !inherit && availableOn !== undefined && machines.some((machine) =>
+    machine.online && sameManager(machine.manager, manager) && !availableOn.includes(machine.id));
 
   const patchBinding = (key: number, patch: Partial<ModelProfileTierCandidate>) => {
     setBindings((current) => current.map((binding) => binding.key === key ? { ...binding, fields: { ...binding.fields, ...patch } } : binding));
@@ -118,7 +126,7 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
     <Dialog open onClose={onClose} width={520}
       title={t(confirmingDelete ? "settings-collaborationroles.delete" : id ? "settings-collaborationroles.edit" : "settings-collaborationroles.add")}
       footer={<>
-        {onDelete && !confirmingDelete && <Button tone="quiet" className="mr-auto text-red pointer-coarse:min-h-11" disabled={busy} onClick={() => { setValidation(""); setConfirmingDelete(true); }}>{t("settings-collaborationroles.delete")}</Button>}
+        {!system && onDelete && !confirmingDelete && <Button tone="quiet" className="mr-auto text-red pointer-coarse:min-h-11" disabled={busy} onClick={() => { setValidation(""); setConfirmingDelete(true); }}>{t("settings-collaborationroles.delete")}</Button>}
         <Button tone="quiet" className="pointer-coarse:min-h-11" disabled={busy} onClick={confirmingDelete ? () => setConfirmingDelete(false) : onClose}>{t("common.cancel")}</Button>
         {confirmingDelete
           ? <Button tone="danger" className="pointer-coarse:min-h-11" busy={busy} onClick={onDelete}>{t("settings-collaborationroles.delete")}</Button>
@@ -129,11 +137,12 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
         <p className="break-words text-label text-ink-2">{t("settings-collaborationroles.delete_confirm", { role: `@${role?.display_name || id}` })}</p>
       ) : (
         <div data-testid="collaboration-role-editor" className="flex flex-col gap-4">
+          {system && <p className="rounded-control bg-inset px-3 py-2 text-meta text-ink-2">{t("settings-collaborationroles.system_notice")}</p>}
           <div className="grid grid-cols-2 gap-3">
             <label className="min-w-0">
               <span className={groupTitle}>{t("settings-collaborationroles.handle")}</span>
               <input className={`${settingsInputClass} pointer-coarse:min-h-11`} spellCheck={false} autoComplete="off" autoCapitalize="none"
-                value={handle} disabled={busy || role?.built_in} onChange={(event) => setHandle(event.target.value)} />
+                value={handle} disabled={busy || system || role?.built_in} onChange={(event) => setHandle(event.target.value)} />
             </label>
             <label className="min-w-0">
               <span className={groupTitle}>{t("settings-collaborationroles.display_name")}</span>
@@ -153,13 +162,15 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
           <fieldset className="min-w-0" disabled={busy}>
             <legend className={groupTitle}>{t("settings-collaborationroles.execution")}</legend>
             <div className="rounded-control bg-inset px-3 pt-2 pb-2.5">
-              {role?.built_in && (
+              {system && (
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-label text-ink-2">{t("settings-collaborationroles.inherit")}</span>
                   <Switch label={t("settings-collaborationroles.inherit")} on={inherit} onChange={setInherit} disabled={busy} />
                 </div>
               )}
               {!inherit && <>
+                {uncovered && <p className="mb-2 text-label text-ink-2" data-role-fallback-hint>{t(bindings.length === 1 ? "settings-collaborationroles.fallback_hint" : "settings-collaborationroles.fallback_hint_ordered")}</p>}
+                {bindings.length > 1 && <p className={groupTitle}>{t("settings-collaborationroles.primary_setup")}</p>}
                 <RoleBinding manager={manager} role={role} binding={bindings[0]} providers={providers} busy={busy}
                   onChange={(patch) => patchBinding(bindings[0].key, patch)} />
                 {bindings.length > 1 && (

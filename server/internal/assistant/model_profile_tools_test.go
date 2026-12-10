@@ -354,7 +354,7 @@ func TestProfileSnapshotFreshOutsideCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := s.contextSnapshot(ctx, "", false, nil)
-			if strings.Contains(got, "@daily") != roles || strings.Contains(got, "@supervise") != roles ||
+			if strings.Contains(got, "@daily") != roles || strings.Contains(got, "@supervise") ||
 				strings.Contains(got, "@dev") != (roles && id == "") || !roles && !strings.Contains(got, "- 模型档位：") {
 				t.Fatalf("snapshot with collaboration roles %t and profile %q: %s", roles, id, got)
 			}

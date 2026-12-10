@@ -192,17 +192,7 @@ func (s *Service) leaderSupervisor(t Todo) (lead TodoAgent, supervised, ok bool)
 	return lead, true, ok
 }
 
-// leaderPlanTool is the restricted task_plan a task leader gets, under the name the model calls (prompts/mcp/leader).
-func leaderPlanTool() proto.Tool {
-	t := prompts.Tool("leader_task_plan")
-	return proto.Tool{Name: "task_plan", Description: t.Description, InputSchema: t.InputSchema}
-}
-
-// leaderToolList are a task leader's own tools: the restricted task_plan and task_review, under the names the model calls.
-func leaderToolList() []proto.Tool {
-	r := prompts.Tool("leader_task_review")
-	return []proto.Tool{leaderPlanTool(), {Name: "task_review", Description: r.Description, InputSchema: r.InputSchema}}
-}
+func leaderPlanTool() proto.Tool { return prompts.LeaderWireTools(false, "")[0] }
 
 // runtimeLeaderTools supplies plugin registration schemas and checks individual sessions at tool activation.
 func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session string, guestHint bool) []proto.Tool {
@@ -217,7 +207,7 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 			return nil
 		}
 	}
-	return localizedMCPTools(leaderToolList(), s.toolLanguage(ctx))
+	return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
 }
 
 // leaderTools are the tools only a task leader's agent gets, on top of any agent's: none for any other agent.
@@ -226,7 +216,7 @@ func (s *Service) leaderTools(ctx context.Context, machine, session string) []pr
 		return nil
 	}
 	if _, _, ok := s.leaderTask(ctx, machine, session); ok {
-		return localizedMCPTools(leaderToolList(), s.toolLanguage(ctx))
+		return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
 	}
 	if revision, _ := ctx.Value(revisionDiscoveryKey{}).(bool); revision {
 		return nil // a revision-aware peer recovers through its cursor, never through the legacy startup wait
@@ -243,7 +233,7 @@ func (s *Service) leaderTools(ctx context.Context, machine, session string) []pr
 		case <-time.After(100 * time.Millisecond):
 		}
 		if _, _, ok := s.leaderTask(ctx, machine, session); ok {
-			return localizedMCPTools(leaderToolList(), s.toolLanguage(ctx))
+			return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
 		}
 	}
 	return nil

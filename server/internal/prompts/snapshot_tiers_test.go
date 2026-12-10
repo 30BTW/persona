@@ -81,13 +81,15 @@ func TestSetRoleCatalogIncludesFallbackModels(t *testing.T) {
 		ID:   "roles",
 		Name: "Roles",
 		Tiers: map[string]assistantwire.ModelTier{
+			assistantwire.SuperviseRole: {DisplayName: "System check", Launcher: "claude"},
 			"dev": {
 				Launcher: "fast",
 				Model:    "claude-opus-4-6",
 				Effort:   "high",
 				Candidates: []assistantwire.TierCandidate{
 					{Launcher: "fast", Model: "claude-opus-4-6", Effort: "high"},
-					{Launcher: "backup", Model: "gpt-5.4", Effort: "medium"},
+					{Launcher: "backup", Runtime: "codex", Model: "gpt-5.4", Effort: "medium"},
+					{Launcher: "codex", Runtime: "codex"},
 				},
 				Description: "Implementation",
 			},
@@ -100,10 +102,13 @@ func TestSetRoleCatalogIncludesFallbackModels(t *testing.T) {
 	}
 	snap.SetRoleCatalog(prof, "dev")
 	rendered := RenderSnapshot(snap)
+	if strings.Contains(rendered, "@supervise") {
+		t.Fatalf("system role should not be offered for dispatch: %s", rendered)
+	}
 	for _, want := range []string{
 		"@dev",
 		"claude-opus-4-6",
-		"fallback: gpt-5.4 · medium",
+		"fallback: backup · codex · gpt-5.4 · medium / codex",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("role snapshot missing %q:\n%s", want, rendered)

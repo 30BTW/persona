@@ -12,23 +12,10 @@ import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useFullText } from "./FullText";
 import { Thumb } from "./Steps";
-import { parseSupervisionPrompt, type SupervisionTask } from "./supervision-prompt";
+import { parseSupervisionPrompt, supervisionTriggerLabel, type SupervisionTask } from "./supervision-prompt";
 import { hasSystemEventSummary } from "./system-event-summary";
 
 const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
-
-const SIGNALS = new Set([
-  "all_stopped", "ask", "check", "decision_reply", "estimate_due", "failed", "idle", "inbox",
-  "interrupted", "needs_you", "no_progress", "orphaned", "overdue", "park_decided", "parked_due",
-  "parked_summary", "pr_conflict", "pr_event", "pr_merged", "report", "review", "review_nudge",
-  "stalled", "started", "stuck", "timed_out", "todo_ready", "unjudged",
-]);
-
-function triggerLabel(task: SupervisionTask): string {
-  if (task.estimatedMinutes !== undefined) return t("chat-supervision.estimate_due_minutes", { minutes: task.estimatedMinutes });
-  const signal = SIGNALS.has(task.signal) ? task.signal : "unknown";
-  return t(`chat-supervision.signal_${signal}`);
-}
 
 const FALLBACK_ORIGIN = /^Agent System Context Initialization$/i;
 
@@ -52,7 +39,7 @@ function matchingMachines(machines: Machine[], name: string | undefined, manager
   return machines.filter((m) => sameManager(m.manager, manager) && (m.id === name || m.name === name));
 }
 
-function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
+function TaskSummary({ task, sid, embedded }: { task: SupervisionTask; sid: string; embedded: boolean }) {
   const manager = useLinkManager();
   const machines = useStore((s) => s.machines);
   const agents = useStore((s) => s.todos.find((todo) => todo.id === task.id && sameManager(todo.manager, manager))?.agents);
@@ -74,17 +61,18 @@ function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
   const machine = computer?.name ?? task.machine;
 
   return (
-    <section className="flex min-w-0 flex-col gap-2.5 rounded-card bg-inset px-3.5 py-3 shadow-hairline" data-supervision-task>
-      <header className={cx("flex min-w-0 flex-col gap-1", task.sections.length > 0 && "border-b border-line pb-2.5")}>
+    <section className={cx("flex min-w-0 flex-col", embedded ? "gap-1.5 py-2.5 first:pt-0 last:pb-0"
+      : "gap-2.5 rounded-card bg-inset px-3.5 py-3 shadow-hairline")} data-supervision-task>
+      <header className={cx("flex min-w-0 flex-col gap-1", !embedded && task.sections.length > 0 && "border-b border-line pb-2.5")}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
             <h3 className="flex min-w-0 items-start gap-2 font-semibold text-ink">
-              <span aria-hidden="true" className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-ink-3" />
+              {!embedded && <span aria-hidden="true" className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-ink-3" />}
               <span className="min-w-0 self-baseline"><SummaryLink url={taskURL}>{task.title}</SummaryLink></span>
             </h3>
             <span className="inline-flex min-w-0 items-baseline gap-1">
-              <span aria-hidden="true" className="hidden sm:inline text-[length:var(--chat-secondary)] text-ink-3">·</span>
-              <span className="text-[length:var(--chat-secondary)] text-ink-3">{triggerLabel(task)}</span>
+              <span aria-hidden="true" className={cx("text-[length:var(--chat-secondary)] text-ink-3", !embedded && "hidden sm:inline")}>·</span>
+              <span className="text-[length:var(--chat-secondary)] text-ink-3">{supervisionTriggerLabel(task)}</span>
             </span>
           </div>
           {(machine || route) && (
@@ -108,9 +96,9 @@ function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
         )}
       </header>
       {task.sections.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className={cx("flex min-w-0 flex-col", embedded ? "gap-1.5" : "gap-3")}>
           {task.sections.map(({ kind, text }, i) => (
-            <div className={cx("min-w-0 [overflow-wrap:anywhere]", i > 0 && "border-t border-line/60 pt-2.5")} key={i} data-supervision-section={kind}>
+            <div className={cx("min-w-0 [overflow-wrap:anywhere]", i > 0 && (embedded ? "border-t border-line pt-1.5" : "border-t border-line/60 pt-2.5"))} key={i} data-supervision-section={kind}>
               {(i > 0 || kind !== "report") && (
                 <p className="mb-1 text-[length:var(--chat-secondary)] font-medium text-ink-3">{t(`chat-supervision.section_${kind}`)}</p>
               )}
@@ -123,16 +111,20 @@ function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
   );
 }
 
-function TraceText({ item, mid, sid }: { item: Item; mid: string; sid: string }) {
+function SupervisionTasks({ tasks, sid, embedded }: { tasks: SupervisionTask[]; sid: string; embedded: boolean }) {
+  return <div className={cx("flex min-w-0 flex-col", embedded ? "divide-y divide-line" : "gap-2")} data-supervision-summary>
+    {tasks.map((task, i) => <TaskSummary key={i} task={task} sid={sid} embedded={embedded} />)}
+  </div>;
+}
+
+function TraceText({ item, mid, sid, embedded }: { item: Item; mid: string; sid: string; embedded: boolean }) {
   const full = useFullText(item, mid, sid);
-  const tasks = useMemo(() => injectedOf(item)?.state === "supervise" ? parseSupervisionPrompt(full.text) : undefined, [item, full.text]);
+  const tasks = useMemo(() => embedded || injectedOf(item)?.state === "supervise" ? parseSupervisionPrompt(full.text) : undefined, [embedded, item, full.text]);
   const hasSummary = !tasks && hasSystemEventSummary(full.text);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-items={item.id}>
       {tasks ? (
-        <div className="flex min-w-0 flex-col gap-2" data-supervision-summary>
-          {tasks.map((task, i) => <TaskSummary key={i} task={task} sid={sid} />)}
-        </div>
+        <SupervisionTasks tasks={tasks} sid={sid} embedded={embedded} />
       ) : hasSummary ? <>
         <span className="text-[length:var(--chat-secondary)] text-ink-3">{t("chat-lines.supervision_input")}</span>
         <Suspense fallback={<div className="h-16" aria-hidden="true" />}>
@@ -141,18 +133,25 @@ function TraceText({ item, mid, sid }: { item: Item; mid: string; sid: string })
         {full.more}
       </> : <>
         <span className="text-[length:var(--chat-secondary)] text-ink-3">{t("chat-lines.supervision_input")}</span>
-        <pre className="rounded-card bg-inset p-3 text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{full.text}</pre>
+        <pre className={cx("text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]", !embedded && "rounded-card bg-inset p-3")}>{full.text}</pre>
         {full.more}
       </>}
     </div>
   );
 }
 
-export default function SupervisionInput({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
+export default function SupervisionInput({ items, mid, sid, tasks, embedded = false }: {
+  items: Item[];
+  mid: string;
+  sid: string;
+  tasks?: SupervisionTask[];
+  embedded?: boolean;
+}) {
   const text = items.filter((item) => item.kind !== "image" && (item.text?.trim() || item.full_size));
   return (
     <div className="flex min-w-0 flex-col gap-1" data-supervision-input>
-      {text.length ? text.map((item) => <TraceText key={item.id} item={item} mid={mid} sid={sid} />)
+      {tasks ? <SupervisionTasks tasks={tasks} sid={sid} embedded={embedded} />
+        : text.length ? text.map((item) => <TraceText key={item.id} item={item} mid={mid} sid={sid} embedded={embedded} />)
         : items.filter((item) => item.kind === "image").map((item) => <Thumb key={item.id} item={item} mid={mid} sid={sid} />)}
     </div>
   );

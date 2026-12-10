@@ -310,3 +310,41 @@ func TestMCPComputerRunDocumentsLCUTopLevelJS(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleDispatchToolLocalization(t *testing.T) {
+	languages := []string{"", "zh-Hans", "en", "ja"}
+	for _, canonical := range []string{"task_plan", "leader_task_plan", "agent_start"} {
+		name := canonical
+		if name == "leader_task_plan" {
+			name = "task_plan"
+		}
+		t.Run(canonical, func(t *testing.T) {
+			for _, src := range languages {
+				tool := RoleDispatchTool(canonical, src)
+				legacy := Tool(canonical, src)
+				tool.Name = name
+				for _, omitted := range []string{`"launcher":`, `"runtime":`, `"channel":`} {
+					if strings.Contains(string(tool.InputSchema), omitted) || !strings.Contains(string(legacy.InputSchema), omitted) {
+						t.Errorf("%s should appear only in the legacy schema (%s)", omitted, src)
+					}
+				}
+				for _, retained := range []string{`"tier":`, `"host":`, `"model":`, `"effort":`, `"speed":`} {
+					if !strings.Contains(string(tool.InputSchema), retained) {
+						t.Errorf("role dispatch schema omitted %s (%s)", retained, src)
+					}
+				}
+				for _, dst := range languages {
+					want := RoleDispatchTool(canonical, dst)
+					want.Name = name
+					if got := LocalizeTool(tool, dst); !reflect.DeepEqual(got, want) {
+						t.Errorf("localized %s to %s lost the built-in role variant", src, dst)
+					}
+				}
+				tool.Description += " Custom description."
+				if got := LocalizeTool(tool, "en"); !reflect.DeepEqual(got, tool) {
+					t.Error("rewrote a custom tool with a reused role schema")
+				}
+			}
+		})
+	}
+}

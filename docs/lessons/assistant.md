@@ -1726,3 +1726,9 @@ restarted it into the same crash. Resolve once and judge the guard and the choic
 with no agent to ask, the echo is unknown and the receipt stays pending, never a claim of a delivery nobody can prove.
 `pickTaskAgent` now returns the zero `proto.Session` for an empty list too: a caller that resolves none must get an
 answer it can refuse, not a dead process.
+
+## A role outlives a change of execution setup
+
+When a worker launch names execution fields, check the whole candidate list and retain the original candidate index.
+If none match, resolve those fields normally and carry the role's identity and instruction without applying a candidate's
+execution defaults. Dispatch receipts and handoffs read the resolved role even when it ran outside its configured candidates.
