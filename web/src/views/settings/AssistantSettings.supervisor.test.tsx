@@ -67,8 +67,9 @@ async function click(node: HTMLElement) { await act(async () => { node.click(); 
 it("shows the hub's value, off by default, with the sentence saying what it does", async () => {
   await render();
   expect(row()!.getAttribute("aria-checked")).toBe("false");
-  expect(host.textContent).toContain("Off by default: a built-in background supervisor follows up and reviews the tasks Persona hands out");
-  expect(host.textContent).toContain("turn this on and the main chat does that itself");
+  // #28246 (#28196) put the hint in the "On: … Off (default): …" form; each half says what that position does.
+  expect(host.textContent).toContain("Off (default): A separate chat follows the tasks while the main chat stays available to you.");
+  expect(host.textContent).toContain("On: The main chat checks progress and reviews the tasks it hands out.");
   expect(modelLink()?.getAttribute("href")).toContain("assistant.supervise");
 });
 
