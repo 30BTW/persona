@@ -7,33 +7,18 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
 import { cleanModelRef } from "../../lib/model-display";
-import { copyText } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { placeMenu } from "../../ui/overlay";
+import { ModelId } from "./ModelId";
 
 /** The panel's width at most, in px. */
 const WIDTH = 320;
 
 function ModelRow({ label, id, copy }: { label: string; id: string; copy?: boolean }) {
-  const [copied, setCopied] = useState(false);
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2">
       <div className="text-submeta text-ink-3">{label}</div>
       <div className="min-w-0 text-label font-medium break-words text-ink">{replyModelName(id) || id}</div>
-      <div className="flex min-w-0 items-start gap-1.5">
-        <code data-reply-model-id className="min-w-0 flex-1 font-mono text-submeta leading-[1.45] break-all text-ink-2">{id}</code>
-        {copy && (
-          <button
-            type="button"
-            aria-label={t("chat-lines.reply_model_copy")}
-            title={t("chat-lines.reply_model_copy")}
-            onClick={() => void copyText(id).then((ok) => setCopied(ok))}
-            className="touch-hit -my-0.5 flex size-6 shrink-0 items-center justify-center rounded-control text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
-          >
-            <Icon name={copied ? "check" : "copy"} size={13} />
-          </button>
-        )}
-      </div>
+      <ModelId id={id} copy={copy} />
     </div>
   );
 }

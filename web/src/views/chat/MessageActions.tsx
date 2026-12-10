@@ -32,6 +32,7 @@ import { pickParts } from "./picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "./latest-message-time";
 import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../lib/reply-translation";
 import { loadTranslationView } from "./reply-translation-view";
+import { ReplyCardContext, type ReplyCard } from "./reply-card";
 import { MarkdownOverride } from "../../ui/markdown-context";
 import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 
@@ -144,6 +145,7 @@ export function MessageActions({
   usage,
   usageMs,
   ttftMs,
+  replyModel,
   translationSource,
   textLang,
   loadFull,
@@ -181,6 +183,9 @@ export function MessageActions({
   usage?: string;
   usageMs?: number;
   ttftMs?: number;
+  /** With `bar`: the id of the model that wrote the reply (ReplyModel's `answered`), which its cost card names; whether
+   *  there is a card is handed to the words (reply-card.ts), whose quiet model label gives way to it (#28697). */
+  replyModel?: string;
   /** A hub-paged reply must load all its words before translation, without changing its in-flight identity. */
   translationSource?: ReplyTranslationSource;
   /** The reply's language as the hub tells it (Item.text_lang): one already in the interface language gets Translate in
@@ -235,6 +240,9 @@ export function MessageActions({
   // the chat picks messages to forward (#3838): the checkbox over this one, when it is one to forward
   const picker = interactive && chat?.forward ? chat.pick : undefined;
   const picking = Boolean(picker);
+  // whether the bar's usage has a cost card (TurnUsage), for the words above it: undefined until the bar says
+  const [priced, setPriced] = useState<boolean | undefined>(undefined);
+  const card: ReplyCard = !(interactive && !picking && bar && usage) ? "none" : priced === undefined ? "pending" : priced ? "card" : "none";
   const PickRow = picker && pick && text.trim() ? pickParts.Row : null;
   // Right-click and the side bar's More are entries to the same overlay, never two menus.
   const [menu, setMenu] = useState<{ anchor: HTMLElement | { x: number; y: number }; more?: boolean } | null>(null);
@@ -352,18 +360,20 @@ export function MessageActions({
           if (Date.now() - opened.current < 1000) e.preventDefault();
         }}
       >
-        {interactive && canTranslate && translation.inPlace ? (
-          <Suspense fallback={children}>
-            <ReplyTranslationView entry={translation.entry!} itemId={itemId} fingerprint={starSource?.fingerprint} />
-          </Suspense>
-        ) : <MarkdownOverride.Provider value={interactive ? translation.override : null}>{children}</MarkdownOverride.Provider>}
+        <ReplyCardContext.Provider value={card}>
+          {interactive && canTranslate && translation.inPlace ? (
+            <Suspense fallback={children}>
+              <ReplyTranslationView entry={translation.entry!} itemId={itemId} fingerprint={starSource?.fingerprint} />
+            </Suspense>
+          ) : <MarkdownOverride.Provider value={interactive ? translation.override : null}>{children}</MarkdownOverride.Provider>}
+        </ReplyCardContext.Provider>
       </div>
       {interactive && canTranslate && translation.entry && <Suspense fallback={null}><ReplyTranslationStatus entry={translation.entry} /></Suspense>}
       {interactive && canTranslate && translation.error && <p role="alert" className="mt-1 text-xs text-red">{translation.error}</p>}
       {interactive && canTranslate && translation.notice && <p role="status" className="mt-1 text-xs text-ink-3">{translation.notice}</p>}
       {!interactive || picking ? null : bar ? (
         <Suspense fallback={<div data-reply-bar="loading" className="mt-1.5 hidden h-6 [@media(hover:hover)]:block" />}>
-          <ReplyBar text={text} copy={shownText} plain={plain} ts={ts} pinned={pinned} itemId={itemId} isUser={isUser} pick={pick} more={actions} star={starAvailable ? starSource : undefined} pin={pinSource} loadStar={completeText} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} translation={translateButton ? translation : undefined} />
+          <ReplyBar text={text} copy={shownText} plain={plain} ts={ts} pinned={pinned} itemId={itemId} isUser={isUser} pick={pick} more={actions} star={starAvailable ? starSource : undefined} pin={pinSource} loadStar={completeText} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} model={replyModel} onPriced={setPriced} translation={translateButton ? translation : undefined} />
         </Suspense>
       ) : (side || corner) && (
       <div
@@ -433,7 +443,7 @@ export function MessageActions({
       {interactive && touch && bar && !picking && (
         <Suspense fallback={<div className="mt-1 h-6" />}>
           <TouchReplyBar copy={copyShown} menuOpen={Boolean(menu)} onMore={(anchor) => setMenu(menu ? null : { anchor })}
-            ts={pinned ? ts : undefined} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} translation={translateButton ? translation : undefined} />
+            ts={pinned ? ts : undefined} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} model={replyModel} onPriced={setPriced} translation={translateButton ? translation : undefined} />
         </Suspense>
       )}
       {interactive && menu && !picking && <MessageMenu

@@ -5,8 +5,9 @@
 // (500 ms into a hover or at keyboard focus, gone when the pointer leaves). A Persona conversation (super rules 0 and 4)
 // says only "≈ $0.12", its card the same as an Agent's, the value marked as estimated at list prices; without a cost it
 // says nothing. On a touch screen it ends the
-// reply's copy + ⋯ row (MessageActions): a tap opens the card or the tooltip, a second tap closes it. Lines and prices:
-// lib/turn-cost.ts.
+// reply's copy + ⋯ row (MessageActions): a tap opens the card or the tooltip, a second tap closes it. Whether there is a
+// card goes back to the reply (`onPriced`): the card names the model that wrote it (`model`), so the quiet label under
+// its words does not (#28697). Lines and prices: lib/turn-cost.ts.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
@@ -34,7 +35,7 @@ const EDGE = 8;
  *  the icons; on the touch row it follows the row's own gap. */
 const TEXT = "relative top-[0.5px] inline-flex h-6 cursor-default items-center whitespace-nowrap text-[12px]";
 
-export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
+export function TurnUsage({ usage: key, ms, ttftMs, persona, model, touch, onOpen, onPriced }: {
   /** lib/turn-usage.ts usageKey. */
   usage: string;
   /** The exchange's work time, the work summary's "Worked for" (absent when it has none, or several). */
@@ -43,18 +44,25 @@ export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
   ttftMs?: number;
   /** A Persona conversation: the cost in plain words, or nothing. */
   persona?: boolean;
+  /** The id of the model that wrote the reply, as reported (ReplyModel's `answered`): the card's model row. */
+  model?: string;
   /** The touch screen's row: a tap opens the card. */
   touch?: boolean;
   /** The card is open (the bar stays while it is). */
   onOpen?: (open: boolean) => void;
+  /** Whether the exchange has a cost card: undefined while its prices are asked. */
+  onPriced?: (priced: boolean | undefined) => void;
 }) {
   const usage = useMemo(() => parseUsage(key), [key]);
   // a model without a name or at the fast speed has no price: then neither has the exchange, and nothing is asked
   const ids = useMemo(() => (usage?.models.every((m) => m.model && !m.fast) ? [...new Set(usage.models.map((m) => m.model))] : []), [usage]);
   const { ready, price } = usePrices(ids);
-  if (!usage || !ready) return null;
-  const cost = turnCost(usage.models, price);
+  const cost = usage && ready ? turnCost(usage.models, price) : null;
   const priced = cost && cost.total > 0 ? cost : null;
+  // told before the frame is drawn, so a reply whose prices are known never shows its label and then hides it
+  const has = !usage ? false : ready ? Boolean(priced) : undefined;
+  useLayoutEffect(() => onPriced?.(has), [has, onPriced]);
+  if (!usage || !ready) return null;
   if (persona && !priced) return null;
   const total = usageTotals(usage.models).total;
   if (!priced && total <= 0) return null;
@@ -62,7 +70,7 @@ export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
   const lines = usageLines(usage, priced, ms, ttftMs, persona);
   // a priced exchange's card is drawn to be read at a glance, the same in an Agent's chat and a Persona conversation
   // (a Persona reply's value says it is an estimate); the tooltip stays text
-  const details = priced ? <TurnUsageDetails usage={usage} cost={priced} ms={ms} ttftMs={ttftMs} estimate={persona} /> : undefined;
+  const details = priced ? <TurnUsageDetails usage={usage} cost={priced} ms={ms} ttftMs={ttftMs} estimate={persona} model={model} /> : undefined;
   return <UsageTrigger label={label} lines={lines} details={details} title={t("chat-replybar.details_title")} tip={!priced} touch={touch} onOpen={onOpen} />;
 }
 

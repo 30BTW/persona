@@ -2,7 +2,9 @@
 // the value large, each model's share as a bar when there are several, the tokens as one stacked bar with its legend
 // and the cache hits as a ring, then the time, the first token's wait and the model with their marks, and the low-cache
 // suggestion. One card for an Agent's turn and a Persona reply (the owner, 2026-12-05: "one component, the same look"):
-// a Persona reply's value says it is estimated at list prices, and what an exchange did not report has no row.
+// a Persona reply's value says it is estimated at list prices, and what an exchange did not report has no row. The model
+// that wrote the reply, when known, has a row of its own with its id as reported and a copy button: the card is where a
+// priced reply names its model (#28697, the quiet label under the reply gives way to it).
 // Loaded with the reply bar (TurnUsage.tsx), never on the first screen.
 import { t } from "../../i18n";
 import { replyModelName } from "../../lib/model-change";
@@ -12,6 +14,7 @@ import { formatCost, formatPercent, lowCache, usageTotals, type TurnCost, type U
 import { workDuration } from "../../lib/work-groups";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { ModelId } from "./ModelId";
 
 /** The four kinds of tokens, in the bar's order, each with its colour (a semantic token, so it follows the theme). */
 const KINDS = [
@@ -40,11 +43,23 @@ function ModelShares({ cost }: { cost: TurnCost }) {
   );
 }
 
-export function TurnUsageDetails({ usage, cost, ms, ttftMs, estimate }: { usage: UsageSummary; cost: TurnCost; ms?: number; ttftMs?: number; /** A Persona reply: its value is an estimate at list prices, and says so. */ estimate?: boolean }) {
+export function TurnUsageDetails({ usage, cost, ms, ttftMs, estimate, model }: {
+  usage: UsageSummary;
+  cost: TurnCost;
+  ms?: number;
+  ttftMs?: number;
+  /** A Persona reply: its value is an estimate at list prices, and says so. */
+  estimate?: boolean;
+  /** The id of the model that wrote the reply, as reported (ReplyModel's `answered`): its own row, in place of the
+   *  models the tokens name. */
+  model?: string;
+}) {
   const s = usageTotals(usage.models);
   const rate = formatPercent(s.hit);
-  const names = [...new Set(usage.models.filter((m) => m.model).map((m) => replyModelName(m.model)))];
+  const names = model ? [] : [...new Set(usage.models.filter((m) => m.model).map((m) => replyModelName(m.model)))];
   const shares = cost.models.length >= 2 ? cost.models : [];
+  const timed = ms !== undefined && ms > 0;
+  const waited = ttftMs !== undefined && Number.isFinite(ttftMs) && ttftMs >= 0;
   return (
     <div data-usage-details className="flex flex-col gap-3 whitespace-normal">
       <div>
@@ -84,11 +99,21 @@ export function TurnUsageDetails({ usage, cost, ms, ttftMs, estimate }: { usage:
         </dl>
       </div>}
 
-      {(Boolean(ms && ms > 0) || ttftMs !== undefined || names.length > 0) && (
-        <div data-usage-facts className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-ink-2">
-          {ms !== undefined && ms > 0 && <Fact icon="clock">{t("chat-replybar.time_line", { duration: workDuration(ms) })}</Fact>}
-          {ttftMs !== undefined && Number.isFinite(ttftMs) && ttftMs >= 0 && <Fact icon="bolt">{t("chat-replybar.ttft_line", { ttft: formatLatencyMs(ttftMs) })}</Fact>}
-          {names.length > 0 && <Fact icon="sparkles">{names.length === 1 ? names[0] : t("chat-replybar.models", { count: names.length })}</Fact>}
+      {(timed || waited || names.length > 0 || model) && (
+        <div className="flex flex-col gap-1.5 border-t border-line pt-3 text-ink-2">
+          {(timed || waited || names.length > 0) && (
+            <div data-usage-facts className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {timed && <Fact icon="clock">{t("chat-replybar.time_line", { duration: workDuration(ms) })}</Fact>}
+              {waited && <Fact icon="bolt">{t("chat-replybar.ttft_line", { ttft: formatLatencyMs(ttftMs) })}</Fact>}
+              {names.length > 0 && <Fact icon="sparkles">{names.length === 1 ? names[0] : t("chat-replybar.models", { count: names.length })}</Fact>}
+            </div>
+          )}
+          {model && (
+            <div data-usage-model className="flex min-w-0 flex-col gap-0.5">
+              <Fact icon="sparkles">{replyModelName(model) || model}</Fact>
+              <ModelId id={model} copy className="pl-[17px]" />
+            </div>
+          )}
         </div>
       )}
 

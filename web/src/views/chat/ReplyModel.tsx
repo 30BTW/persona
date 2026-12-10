@@ -2,12 +2,15 @@
 // model label"): its name for people, quiet; "Switched to …" for ordinary model switches; and model differences
 // called out by the reply projection, said plainly in the warning colour: "Answered by X (you picked Y)".
 // Orchestrated replies use the answering model's name. A click or tap opens the provider's exact reported ID
-// with a copy button and the picked model where known.
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+// with a copy button and the picked model where known. The quiet name alone is not drawn when the reply's cost card
+// names the model (#28697, reply-card.ts), nor while its bar has not said yet whether there is one; the switch and the
+// warning say what the card does not, and stay.
+import { lazy, Suspense, useCallback, useContext, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { ReplyCardContext } from "./reply-card";
 
 const ReplyModelDetail = lazy(() => import("./ReplyModelDetail"));
 
@@ -23,6 +26,8 @@ export function ReplyModelLabel({ model }: { model: ReplyModel }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  const card = useContext(ReplyCardContext);
+  if (!model.off && !model.switched && card !== "none") return null;
   const text = replyModelText(model);
   const detail = open && (
     <Suspense fallback={null}>

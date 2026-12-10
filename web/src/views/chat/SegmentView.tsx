@@ -444,7 +444,8 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
   usage?: string;
   usageMs?: number;
   ttftMs?: number;
-  /** The model that wrote it, under its words (#26534, ReplyModel.tsx): a finished exchange's reply only. */
+  /** The model that wrote it, under its words (#26534, ReplyModel.tsx): a finished exchange's reply only. A priced
+   *  reply's cost card names it instead (#28697). */
   replyModel?: ReplyModel;
 }) {
   // a long answer the hub cut for the page: its start, and "View full text" under it
@@ -467,7 +468,7 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
   if (!text) return null;
   const cwd = mid && sid ? getSession(mid, sid)?.cwd : undefined;
   return (
-    <MessageActions text={text} ts={item?.ts} itemId={item?.id} bar={bar} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined}
+    <MessageActions text={text} ts={item?.ts} itemId={item?.id} bar={bar} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined} replyModel={bar ? replyModel?.answered : undefined}
       starSource={!live && mid && sid && item?.id ? { mid, sid, item: item.id, seq: item.seq, fingerprint: item.source_fingerprint } : undefined}
       pinSource={!live && mid && sid && item?.id ? { mid, sid, id: item.id, lineId, role: "assistant", ts: item.ts } : undefined}
       textLang={item?.text_lang}

@@ -601,7 +601,8 @@ model is chosen and scanned by a name for people; the name a gateway or runtime 
   does the same (`requested_model`, which the node reports as the model last picked in the app since the start, else
   the start's); the launcher's name stays beside it.
 - **What answered is on the reply**: every finished reply has a quiet label naming the model that wrote it
-  (`Item.model`); a click or tap shows the name exactly as reported, with a copy button. When that model is not the one
+  (`Item.model`); a click or tap shows the name exactly as reported, with a copy button. On the web a reply with a
+  cost card names it there instead, with the id and its copy button (#28697). When that model is not the one
   picked for the reply (`Same` is false: a fallback, a gateway re-route, a swap) the reply says so plainly in the
   warning colour, "Answered by X (you picked Y)". Which model was picked for a reply is known after a switch (its
   notice) and, for the replies since the model last changed, from `requested_model` (never `model_pick`, the next

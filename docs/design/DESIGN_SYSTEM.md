@@ -917,7 +917,8 @@ real name stays a tap away for the people who need it (#26534, `docs/assistant/m
 
 - **Where**: under a finished reply's words, before its action bar (web `views/chat/ReplyModel.tsx`), one per exchange;
   under the work when the reply has no words. Never on a live reply, never in a supervision trace, never on public share
-  pages.
+  pages. A reply whose bar has a cost card names its model in the card instead (#28697): the quiet label is not drawn
+  there, nor while the bar is still asking for prices; "Switched to" and the mismatch note stay.
 - **Quiet** (the model answered as picked, the pick is unknown, or an Antigravity Orchestrator reply has no recorded fallback):
   one line, web `text-submeta` `--ink-3`
   (hover `--ink-2` on `--hover`), the `spark` icon at 12 px, the model's name for people. It is a button: a click or tap
@@ -933,6 +934,9 @@ real name stays a tap away for the people who need it (#26534, `docs/assistant/m
   the label (over it with no room): **Model**, then **Answered by** with the name and, in `font-mono text-submeta`, the
   id exactly as reported with a copy button; **You picked** with name and id where known; and an explanation when the
   reply shows a warning. A press elsewhere, Escape (focus back on the label) or a scroll closes it.
+- **In the cost card**: the card's model row names the model that wrote the reply (the `sparkles` mark, 12 px
+  `--ink-2`) and, under it and in line with the name, the id as in the detail (`font-mono text-submeta` `--ink-2`) with
+  its copy button (web `views/chat/ModelId.tsx`, shared with the detail).
 
 ### 3.3 Cards and surfaces
 

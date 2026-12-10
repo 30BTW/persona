@@ -431,7 +431,7 @@ export function copyMessage(value: string | Promise<string>, plain = false, quie
 }
 
 /** The touch controls load with the reply's copy handler, with a reserved row in MessageActions. */
-export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttftMs, persona, translation }: {
+export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttftMs, persona, model, onPriced, translation }: {
   copy: () => Promise<boolean>;
   menuOpen: boolean;
   onMore: (anchor: HTMLElement) => void;
@@ -440,6 +440,9 @@ export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttft
   usageMs?: number;
   ttftMs?: number;
   persona?: boolean;
+  /** TurnUsage's: the model that wrote the reply, and whether the exchange has its cost card. */
+  model?: string;
+  onPriced?: (priced: boolean | undefined) => void;
   translation?: ReplyTranslation;
 }) {
   const button = "touch-hit flex size-6 items-center justify-center rounded-[6px] text-ink-3";
@@ -455,7 +458,7 @@ export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttft
         <Icon name="more" size={14} />
       </button>
       {ts && <span data-latest-time className="-ml-3 text-xs whitespace-nowrap text-ink-3 tabular-nums">{clock(ts)}</span>}
-      {usage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} touch />}
+      {usage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} model={model} onPriced={onPriced} touch />}
     </div>
   );
 }
@@ -463,8 +466,9 @@ export function TouchReplyBar({ copy, menuOpen, onMore, ts, usage, usageMs, ttft
 /** `itemId`: where "Start a new session" branches, when the conversation can. `more`: the message's actions (Copy and
  *  Select have their own controls); no ⋯ without any others. `pinned`: show the bar at rest on the latest finished reply.
  *  `usage`: what the exchange used (lib/turn-usage.ts
- *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; plain?: boolean; ts?: string; itemId?: string; isUser?: boolean; pick?: ForwardPick; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
+ *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost, `model` the model that wrote the
+ *  reply for the cost card, `onPriced` whether there is one (TurnUsage). */
+export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: actions, pinned, usage, usageMs, ttftMs, persona, model, onPriced, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; plain?: boolean; ts?: string; itemId?: string; isUser?: boolean; pick?: ForwardPick; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; model?: string; onPriced?: (priced: boolean | undefined) => void; translation?: ReplyTranslation }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const pinControl = usePinControl(pin, text, loadStar);
@@ -590,7 +594,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
           {time}
         </time>
       )}
-      {usage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} onOpen={setCard} />}
+      {usage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} model={model} onOpen={setCard} onPriced={onPriced} />}
       {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={more} width={more.some((a) => a.hint) ? 200 : 184} />}
     </div>
   );

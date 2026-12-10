@@ -12,6 +12,7 @@ import type { Segment } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { usageKey } from "../../lib/turn-usage";
 import type { ModelTokens } from "../../lib/turn-cost";
+import type { ReplyModel } from "../../lib/model-change";
 import { REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
 import { MessageActions } from "./MessageActions";
@@ -462,5 +463,72 @@ describe("which replies have the bar", () => {
     expect(html.indexOf("此回复未完成")).toBeLessThan(html.indexOf("It is fine."));
     expect(segment(exchange())).not.toContain("此回复未完成");
     expect(segment(exchange({ cut: true }), true)).not.toContain("此回复未完成");
+  });
+});
+
+// The model that wrote a priced reply is named once, in its cost card (#28697): the quiet label under its words gives
+// way to the card's model row, which has the id as reported and a copy button; what the card does not say stays.
+describe("the reply's model, named once", () => {
+  const ANSWERED = "us.anthropic.claude-opus-5-5-v1:0";
+  const reply = text("a4#0", 4, "It is fine.");
+  async function answer(model: ReplyModel, usage?: string, actions = chat) {
+    await act(async () => root.render(
+      <ChatActionsContext.Provider value={actions}>
+        <Answer item={reply} bar usage={usage} replyModel={model} />
+      </ChatActionsContext.Provider>,
+    ));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+  const label = () => host.querySelector<HTMLElement>("[data-reply-model]");
+  const openCard = () => {
+    enter();
+    pointer("pointerover", usageText()!);
+    wait(250);
+  };
+
+  it("a priced reply: no label under its words, the card names the model with its id and a copy button", async () => {
+    for (const actions of [chat, { ...chat, assistant: true }]) {
+      await answer({ answered: ANSWERED }, OPUS_TURN, actions);
+      expect(host.textContent).toContain("It is fine.");
+      expect(label()).toBeNull();
+      openCard();
+      expect(part("model")).toContain("Opus 5.5");
+      expect(card()?.querySelector("[data-usage-model] code")?.textContent).toBe(ANSWERED);
+      // the tokens' models are not named a second time
+      expect(part("facts")).toBe("");
+      await act(async () => card()!.querySelector<HTMLButtonElement>('[data-usage-model] button[aria-label]')!.click());
+      expect(copied).toHaveBeenLastCalledWith(ANSWERED);
+      act(() => void document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    }
+  });
+
+  it("the switch and the warning stay under a priced reply: the card does not say them", async () => {
+    await answer({ answered: ANSWERED, picked: "claude-sonnet-5-5", off: true }, OPUS_TURN);
+    expect(label()?.dataset.replyModel).toBe("off");
+    await answer({ answered: ANSWERED, switched: "claude-opus-5-5" }, OPUS_TURN);
+    expect(label()?.dataset.replyModel).toBe("switched");
+  });
+
+  it("the label waits while the prices are asked, and stays on a reply without a card", async () => {
+    let answerPrices = (_: unknown) => {};
+    catalog.mockImplementation(() => new Promise((resolve) => (answerPrices = resolve)));
+    const haiku = usageKey({ entries: [tokens({ model: "claude-haiku-5-5", out: 1200 })] });
+    await answer({ answered: "claude-haiku-5-5" }, haiku);
+    expect(label()).toBeNull();
+    await act(async () => answerPrices({ models: [{ id: "claude-haiku-5-5" }] }));
+    expect(label()?.dataset.replyModel).toBe("");
+    expect(label()?.textContent).toBe("Haiku 5.5");
+    // a hub that could not answer: no card, so the label
+    forgetPrices();
+    catalog.mockRejectedValue(new Error("offline"));
+    await answer({ answered: ANSWERED }, OPUS_TURN);
+    expect(label()?.textContent).toBe("Opus 5.5");
+    // no usage, or no bar: nothing to wait for
+    await answer({ answered: ANSWERED });
+    expect(label()?.textContent).toBe("Opus 5.5");
+    expect(renderToStaticMarkup(<Answer item={reply} usage={OPUS_TURN} replyModel={{ answered: ANSWERED }} />)).toContain('data-reply-model=""');
   });
 });
