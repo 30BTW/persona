@@ -98,7 +98,7 @@ func (p Projection) Accept(v ProjectionVisitor) {
 // Needs you lists what waits on the owner first (a card to answer, a question to reply to): a stopped session blocks
 // nothing. After those come the owner's own sessions that stopped on an error or a restart and were last active within
 // the last day, unopened since (freshStop); an older stop is a stopped session like any other.
-// Focused lists the owner's own sessions (and pinned ones) before the ones Persona supervises for them, and keeps every
+// Focused lists the owner's own sessions and pinned ones before supervised and external sessions, and keeps every
 // own session the owner messaged in the last ownRecentDays, however low it scores.
 func Rank(candidates Candidates, now instant.Now) Projection {
 	at := now.Stamp()
@@ -197,10 +197,10 @@ func Rank(candidates Candidates, now instant.Now) Projection {
 	})
 
 	// Sort Tier 2: the owner's own (and pinned) first -> quantized 0.5-point score bucket desc ->
-	// max(last_opened_at, updated_at) desc -> lexical tie key asc. The cap then cuts Persona's supervised work first.
+	// max(last_opened_at, updated_at) desc -> lexical tie key asc. The cap cuts supervised and external work first.
 	slices.SortFunc(focused, func(a, b rankedItem) int {
 		return cmp.Or(
-			cmp.Compare(supervisedRank(a), supervisedRank(b)),
+			cmp.Compare(focusedPriority(a), focusedPriority(b)),
 			cmp.Compare(b.score.halfPointBucket(), a.score.halfPointBucket()),
 			compareInstantsDesc(a.recency, b.recency),
 			compareTieKeys(a.tie, b.tie),
@@ -240,8 +240,7 @@ func Rank(candidates Candidates, now instant.Now) Projection {
 
 // freshStop: the owner's own unmuted session stopped on an error or a restart (Activity error), last active within
 // window of at (a restart does not move updatedAt, so an idle session it cut off counts from its last activity), and
-// not opened since. A session Persona supervises is its supervisor's to resume or report; an older stop, or
-// one the owner has looked at, waits for nobody.
+// not opened since.
 func freshStop(c Candidate, window instant.Span, at instant.Instant) bool {
 	openedSince := c.lastOpenedAt.Known() && c.updatedAt.Before(c.lastOpenedAt)
 	return c.activity == ActivityError() && c.muting == MutingHeard() && c.delegation == DelegationOwn() &&
@@ -256,8 +255,8 @@ func stopRank(it rankedItem) int {
 	return 1
 }
 
-// supervisedRank orders Focused: 0 for the owner's own sessions and pinned ones, 1 for Persona's supervised work.
-func supervisedRank(it rankedItem) int {
+// focusedPriority puts the owner's own and pinned sessions ahead of supervised or externally started sessions.
+func focusedPriority(it rankedItem) int {
 	if it.delegation == DelegationOwn() || isPinned(it.pin) {
 		return 0
 	}

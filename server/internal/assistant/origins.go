@@ -264,8 +264,8 @@ func (s *Service) recordExternalAgentOrigin(ctx context.Context, p assistantwire
 	return s.origins.extAgents.Record(ctx, s.store(), s.logf, s.canonical(strings.TrimSpace(string(p.MachineID))), p)
 }
 
-func (s *Service) externalAgentOriginOf(ctx context.Context, machine, session string) (role, ext string, external bool, err error) {
-	return s.origins.extAgents.Lookup(ctx, s.store(), s.logf, s.canonical(strings.TrimSpace(machine)), session, s.sameMachine)
+func (s *Service) externalAgentOriginOf(ctx context.Context, canonMachine, session string) (role, ext string, external bool, err error) {
+	return s.origins.extAgents.Lookup(ctx, s.store(), s.logf, canonMachine, session, s.sameMachine)
 }
 
 // ---- the backfill ----

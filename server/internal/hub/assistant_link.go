@@ -933,7 +933,7 @@ func (a assistantRemote) Action(ctx context.Context, act assistantwire.Action) (
 }
 
 func (a assistantRemote) UserSpoke(ctx context.Context, r assistantwire.SessionRef) {
-	a.userSpoke(ctx, assistantwire.UserSpokeParams{SessionRef: r})
+	a.userSpoke(ctx, assistantwire.UserSpokeParams{SessionRef: r, Sender: assistantwire.UserSpokeSenderPerson})
 }
 
 func (a assistantRemote) userSpoke(_ context.Context, p assistantwire.UserSpokeParams) {

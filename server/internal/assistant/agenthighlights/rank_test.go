@@ -16,30 +16,31 @@ import (
 )
 
 var baseNow = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+var noDelegation agenthighlights.Delegation
 
 type candSpec struct {
-	machine   string
-	session   string
-	slot      int
-	role      agenthighlights.Role
-	archive   agenthighlights.Archive
-	lineage   agenthighlights.Lineage
-	vis       agenthighlights.Visibility
-	activity  agenthighlights.Activity
-	needsYou  agenthighlights.NeedsYou
-	rank      int
-	muting    agenthighlights.Muting
-	pin       agenthighlights.Pin
-	quiet     agenthighlights.Quiet
-	woke      agenthighlights.Woke
-	ema       float64
-	todo      agenthighlights.Todo
-	direction agenthighlights.Direction
-	delegated bool
-	updated   time.Time
-	opened    time.Time
-	userMsg   time.Time
-	seen      time.Time
+	machine    string
+	session    string
+	slot       int
+	role       agenthighlights.Role
+	archive    agenthighlights.Archive
+	lineage    agenthighlights.Lineage
+	vis        agenthighlights.Visibility
+	activity   agenthighlights.Activity
+	needsYou   agenthighlights.NeedsYou
+	rank       int
+	muting     agenthighlights.Muting
+	pin        agenthighlights.Pin
+	quiet      agenthighlights.Quiet
+	woke       agenthighlights.Woke
+	ema        float64
+	todo       agenthighlights.Todo
+	direction  agenthighlights.Direction
+	delegation agenthighlights.Delegation
+	updated    time.Time
+	opened     time.Time
+	userMsg    time.Time
+	seen       time.Time
 }
 
 func (s candSpec) build(t *testing.T) agenthighlights.Candidate {
@@ -110,9 +111,9 @@ func (s candSpec) build(t *testing.T) agenthighlights.Candidate {
 	if dir == noDirection {
 		dir = agenthighlights.DirectionNone()
 	}
-	delegation := agenthighlights.DelegationOwn()
-	if s.delegated {
-		delegation = agenthighlights.DelegationSupervised()
+	delegation := s.delegation
+	if delegation == noDelegation {
+		delegation = agenthighlights.DelegationOwn()
 	}
 	ref := domaintest.Ok(t, agentref.ParseRef(machine, s.session))
 	tie := domaintest.Ok(t, agenthighlights.ParseTieKey(s.session, machine))
@@ -338,9 +339,9 @@ func TestRankStopsNeedYouOnlyWhileFreshAndYourOwn(t *testing.T) {
 		candSpec{session: "own-muted", slot: 4, activity: stopped, muting: agenthighlights.MutingMuted(), updated: baseNow.Add(-2 * time.Hour)}.build(t),
 		// 5: Persona's supervised session stopped 2h ago (its supervisor resumes or reports it): not Needs you; its to-do
 		// and direction (8 + 7) minus the stopped penalty (20) leave it under the floor, and nobody opened it.
-		candSpec{session: "persona-fresh", slot: 5, activity: stopped, delegated: true, todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(), updated: baseNow.Add(-2 * time.Hour)}.build(t),
+		candSpec{session: "persona-fresh", slot: 5, activity: stopped, delegation: agenthighlights.DelegationSupervised(), todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(), updated: baseNow.Add(-2 * time.Hour)}.build(t),
 		// 6: Persona's supervised session stopped 3 days ago with an open to-do: dropped the same way.
-		candSpec{session: "persona-stale", slot: 6, activity: stopped, delegated: true, todo: agenthighlights.TodoUrgent(), direction: agenthighlights.DirectionMember(), updated: baseNow.Add(-72 * time.Hour)}.build(t),
+		candSpec{session: "persona-stale", slot: 6, activity: stopped, delegation: agenthighlights.DelegationSupervised(), todo: agenthighlights.TodoUrgent(), direction: agenthighlights.DirectionMember(), updated: baseNow.Add(-72 * time.Hour)}.build(t),
 	}
 	got := agenthighlightstest.Dump(agenthighlights.Rank(agenthighlights.NewCandidates(cands), now))
 	want := strings.Join([]string{
@@ -361,13 +362,13 @@ func TestRankYourRecentWorkComesBeforePersonasSupervisedWork(t *testing.T) {
 	// 20 sessions Persona runs for you, each on an open to-do in a direction: working (16 + 8 + 7 = 31) and never opened.
 	for i := range 20 {
 		cands = append(cands, candSpec{session: fmt.Sprintf("persona-work-%02d", i), slot: i, activity: agenthighlights.ActivityWorking(),
-			delegated: true, todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(),
+			delegation: agenthighlights.DelegationSupervised(), todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(),
 			updated: baseNow.Add(-time.Duration(i) * time.Minute)}.build(t))
 	}
 	// 4 of Persona's finished turns nobody has read (24 + 8 + 7 = 39).
 	for i := range 4 {
 		cands = append(cands, candSpec{session: fmt.Sprintf("persona-unread-%d", i), slot: 20 + i, activity: agenthighlights.ActivityUnread(),
-			delegated: true, todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(),
+			delegation: agenthighlights.DelegationSupervised(), todo: agenthighlights.TodoOpen(), direction: agenthighlights.DirectionMember(),
 			updated: baseNow.Add(-time.Duration(30+i) * time.Minute)}.build(t))
 	}
 	cands = append(cands,
@@ -429,7 +430,7 @@ func TestRankYourStartStaysFocusedForThreeDaysTheAssistantsDoesNot(t *testing.T)
 	now := clocktest.Fixed(baseNow).Now()
 	ago := func(h int) time.Time { return baseNow.Add(-time.Duration(h) * time.Hour) }
 	persona := func(s candSpec) candSpec {
-		s.delegated, s.todo, s.direction = true, agenthighlights.TodoOpen(), agenthighlights.DirectionMember()
+		s.delegation, s.todo, s.direction = agenthighlights.DelegationSupervised(), agenthighlights.TodoOpen(), agenthighlights.DirectionMember()
 		return s
 	}
 	cands := []agenthighlights.Candidate{
@@ -464,12 +465,12 @@ func TestRankPersonasWorkGetsNoOwnKeepAndPinsJoinYourLane(t *testing.T) {
 		// 0: yours, written to 60h ago: open 1.1 + message 2.7 = 3.7, kept in Focused.
 		candSpec{session: "own-60h", slot: 0, opened: ago(60), userMsg: ago(60), updated: ago(61)}.build(t),
 		// 1: Persona's, written to 60h ago, quiet: 1.1 + 2.7 + to-do 8 = 11.7 is under the floor, so it falls through.
-		candSpec{session: "persona-60h", slot: 1, delegated: true, todo: agenthighlights.TodoOpen(), opened: ago(60), userMsg: ago(60), updated: ago(61)}.build(t),
+		candSpec{session: "persona-60h", slot: 1, delegation: agenthighlights.DelegationSupervised(), todo: agenthighlights.TodoOpen(), opened: ago(60), userMsg: ago(60), updated: ago(61)}.build(t),
 		// 2: Persona's, in a space you pinned: space pin 12 + to-do 8 + direction 7 = 27, listed in your lane.
-		candSpec{session: "persona-pinned", slot: 2, delegated: true, pin: agenthighlights.PinSpace(), todo: agenthighlights.TodoOpen(),
+		candSpec{session: "persona-pinned", slot: 2, delegation: agenthighlights.DelegationSupervised(), pin: agenthighlights.PinSpace(), todo: agenthighlights.TodoOpen(),
 			direction: agenthighlights.DirectionMember(), updated: ago(2)}.build(t),
 		// 3: Persona's working one (16 + 8 + 7 = 31) after your lane.
-		candSpec{session: "persona-work", slot: 3, delegated: true, activity: agenthighlights.ActivityWorking(), todo: agenthighlights.TodoOpen(),
+		candSpec{session: "persona-work", slot: 3, delegation: agenthighlights.DelegationSupervised(), activity: agenthighlights.ActivityWorking(), todo: agenthighlights.TodoOpen(),
 			direction: agenthighlights.DirectionMember(), updated: ago(0)}.build(t),
 	}
 	got := agenthighlightstest.Dump(agenthighlights.Rank(agenthighlights.NewCandidates(cands), now))
@@ -483,5 +484,33 @@ func TestRankPersonasWorkGetsNoOwnKeepAndPinsJoinYourLane(t *testing.T) {
 	}, "\n")
 	if got != want {
 		t.Fatalf("lanes mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRankExternalWork(t *testing.T) {
+	opened := baseNow.Add(-60 * time.Hour)
+	recent := baseNow.Add(-time.Hour)
+	external := agenthighlights.DelegationExternal()
+	cands := []agenthighlights.Candidate{
+		candSpec{session: "own-recent", slot: 0, opened: opened, userMsg: opened}.build(t),
+		candSpec{session: "external-recent", slot: 1, delegation: external, opened: opened, userMsg: opened}.build(t),
+		candSpec{session: "external-work", slot: 2, delegation: external, activity: agenthighlights.ActivityWorking()}.build(t),
+		candSpec{session: "external-stop", slot: 3, delegation: external, activity: agenthighlights.ActivityError(), updated: recent}.build(t),
+		candSpec{session: "external-wait", slot: 4, delegation: external, needsYou: agenthighlights.NeedsYouYes(), updated: recent}.build(t),
+		candSpec{session: "external-pinned", slot: 5, delegation: external, pin: agenthighlights.PinSession()}.build(t),
+	}
+	got := agenthighlightstest.Dump(agenthighlights.Rank(agenthighlights.NewCandidates(cands), clocktest.Fixed(baseNow).Now()))
+	want := strings.Join([]string{
+		"group needs_you folded=false",
+		"  item 4 score=1000.0 reason=needs_you pin=none",
+		"group focused folded=false",
+		"  item 5 score=40.0 reason=pinned pin=session",
+		"  item 0 score=3.7 reason=recent_msg pin=none",
+		"  item 2 score=16.0 reason=working pin=none",
+		"group recent_quiet folded=true",
+		"  item 1 score=1.1 reason=recent_open pin=none",
+	}, "\n")
+	if got != want {
+		t.Fatalf("external work mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }

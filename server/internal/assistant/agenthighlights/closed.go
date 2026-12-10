@@ -118,9 +118,8 @@ func NeedsYouNo() NeedsYou { return NeedsYou{needsYou: 1} }
 // NeedsYouYes means the session waits on the owner.
 func NeedsYouYes() NeedsYou { return NeedsYou{needsYou: 2} }
 
-// Delegation records whether the session is the owner's own or work Persona runs and supervises on the owner's
-// behalf (an open to-do the assistant handed out and follows up, or a quiet task). The zero Delegation is none; Build
-// refuses it.
+// Delegation records whose work a session is: the owner's own, a task Persona supervises on the owner's behalf,
+// or work started with an external credential. The zero Delegation is none; Build refuses it.
 type Delegation struct{ delegation uint8 }
 
 // DelegationOwn is the owner's own session.
@@ -129,6 +128,9 @@ func DelegationOwn() Delegation { return Delegation{delegation: 1} }
 // DelegationSupervised is a session Persona supervises for the owner: its stops go to its supervisor, and it ranks
 // after the owner's own sessions in Focused.
 func DelegationSupervised() Delegation { return Delegation{delegation: 2} }
+
+// DelegationExternal is a session started by an extension or a scoped token.
+func DelegationExternal() Delegation { return Delegation{delegation: 3} }
 
 // Quiet records whether the session is marked as a quiet background task. The zero Quiet is none; Build refuses it.
 type Quiet struct{ quiet uint8 }

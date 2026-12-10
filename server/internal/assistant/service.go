@@ -1528,17 +1528,19 @@ func (s *Service) UserSpoke(ctx context.Context, r SessionRef) {
 }
 
 func (s *Service) userSpokeText(ctx context.Context, r SessionRef, text string) {
-	s.userSpokeMessage(ctx, r, text, "")
+	s.userSpokeMessage(ctx, r, text, "", true)
 }
 
 // userSpokeMessage is session.user_spoke as the hub tells it: the owner's text when a person's own app sent it, and
 // the send's client_msg_id ("" from an older hub or a client that names none), which its session.assistant_sent
 // carries too.
-func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clientMsgID string) {
+func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clientMsgID string, countEngagement bool) {
 	s.noteOrdinaryTurnStarted(ctx, r.SessionID)
 	s.rememberTaskCloseExcerpt(r, text)
 	s.rememberSessionActivity(ctx, r.MachineID, r.SessionID)
-	s.recordSessionUserMessage(ctx, r.MachineID, r.SessionID)
+	if countEngagement {
+		s.recordSessionUserMessage(ctx, r.MachineID, r.SessionID)
+	}
 	s.clearSpawnedDone(r.MachineID, r.SessionID)
 	s.availability().AvailOwnerSpoke(r, time.Now()) // before anything else: what the conversation is doing as the message comes (availability/availability.go)
 	s.noteMainAutoCompactInput(r.MachineID, r.SessionID)

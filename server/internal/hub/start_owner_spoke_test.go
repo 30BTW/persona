@@ -53,7 +53,10 @@ func startSpokeHarness(t *testing.T) (*Hub, *guardManager, chan assistantwire.Us
 // session itself: events reach the manager in order, so hearing the marker first means the start told nothing.
 func firstSpoke(t *testing.T, h *Hub, spoke chan assistantwire.UserSpokeParams) assistantwire.UserSpokeParams {
 	t.Helper()
-	h.asst().userSpoke(context.Background(), assistantwire.UserSpokeParams{SessionRef: assistantwire.SessionRef{MachineID: "box", SessionID: "marker"}})
+	h.asst().userSpoke(context.Background(), assistantwire.UserSpokeParams{
+		SessionRef: assistantwire.SessionRef{MachineID: "box", SessionID: "marker"},
+		Sender:     assistantwire.UserSpokeSenderOther,
+	})
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
@@ -110,6 +113,9 @@ func TestStartWithFirstMessageTellsManagerTheOwnerSpoke(t *testing.T) {
 			}
 			if got.MachineID != "box" || got.SessionID != "s-new" || got.At.IsZero() {
 				t.Fatalf("owner start: %+v, want box/s-new with a time", got)
+			}
+			if got.Sender != assistantwire.UserSpokeSenderPerson {
+				t.Fatalf("owner start: want explicit sender %q, got %+v", assistantwire.UserSpokeSenderPerson, got)
 			}
 			// The words stay with the start itself; the event only says the owner wrote to the session.
 			if got.Text != "" || got.Source != "" || got.ClientMsgID != "" {

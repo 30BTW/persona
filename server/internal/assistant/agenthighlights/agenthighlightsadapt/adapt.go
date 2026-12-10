@@ -41,6 +41,8 @@ type Record struct {
 	// Supervised: the session's open to-do is a task the assistant handed out and follows up (Persona supervises it
 	// on the owner's behalf). A quiet task's session (Session.Quiet) counts as supervised too.
 	Supervised bool
+	// External marks a session started by an extension or a scoped token.
+	External bool
 }
 
 // Project ranks records into deterministic tiered Agents Highlights at instant now.
@@ -143,6 +145,8 @@ func toCandidate(rec Record, idx int) (agenthighlights.Candidate, bool) {
 	delegation := agenthighlights.DelegationOwn()
 	if rec.Supervised || sess.Quiet {
 		delegation = agenthighlights.DelegationSupervised()
+	} else if rec.External {
+		delegation = agenthighlights.DelegationExternal()
 	}
 
 	seenAt := newerTime(sess.SeenAt, rec.SeenAt)

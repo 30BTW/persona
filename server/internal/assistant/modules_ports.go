@@ -662,7 +662,7 @@ func (h webPublishHost) IsReporter(ctx context.Context, session string) (bool, e
 	return h.s.isReporterChecked(ctx, session)
 }
 func (h webPublishHost) ExternalAgentOrigin(ctx context.Context, machine, session string) (string, string, bool, error) {
-	return h.s.externalAgentOriginOf(ctx, machine, session)
+	return h.s.externalAgentOriginOf(ctx, h.s.canonical(strings.TrimSpace(machine)), session)
 }
 func (h webPublishHost) InboxSessionLinked(ctx context.Context, machine, session string, assistant bool) (bool, error) {
 	return h.s.inboxSessionLinked(ctx, machine, session, assistant)

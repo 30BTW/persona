@@ -529,7 +529,7 @@
     },
     {
       "name": "restart_stops_and_own_work_first",
-      "description": "A stop on an error or a restart joins needs_you, after every row that waits on the owner and scored below them, only while it is the owner's own, unmuted, last active less than a day ago and not opened since; an older stop and one of Persona's supervised task sessions do not, and with nothing else keeping them in view they drop out. In focused the owner's own sessions (a session they messaged in the last three days stays however low it scores) come before the sessions Persona supervises for them.",
+      "description": "An unmuted stop on an error or a restart joins needs_you after every row that waits on the owner if it is the owner's own, last active less than a day ago and unopened since. In focused the owner's own sessions come before supervised and externally started sessions. An own session the owner messaged in the last three days stays in focused however low it scores.",
       "input": {
         "now": "2026-12-07T12:00:00Z",
         "records": [
@@ -662,6 +662,45 @@
             },
             "last_opened_at": "2026-12-05T10:00:00Z",
             "last_user_msg_at": "2026-12-05T10:00:00Z"
+          },
+          {
+            "session": {
+              "machine_id": "m4",
+              "session_id": "s-external-work",
+              "title": "Refresh the search index",
+              "cwd": "/workspace/search",
+              "status": "working",
+              "state": "working",
+              "updated_at": "2026-12-07T11:55:00Z",
+              "view": {
+                "phase": "working",
+                "reason": {
+                  "kind": "turn"
+                },
+                "rank": 30
+              }
+            },
+            "external": true
+          },
+          {
+            "session": {
+              "machine_id": "m4",
+              "session_id": "s-external-stop",
+              "title": "Index the archive",
+              "cwd": "/workspace/archive",
+              "status": "interrupted",
+              "state": "unknown",
+              "updated_at": "2026-12-07T11:10:00Z",
+              "view": {
+                "phase": "error",
+                "reason": {
+                  "kind": "restart_interrupted",
+                  "resumable": true
+                },
+                "rank": 0
+              }
+            },
+            "external": true
           }
         ]
       },
@@ -788,6 +827,33 @@
                   "status": "working",
                   "state": "working",
                   "updated_at": "2026-12-07T11:54:00Z",
+                  "pending_interactions": 0,
+                  "view": {
+                    "phase": "working",
+                    "reason": {
+                      "kind": "turn"
+                    },
+                    "rank": 30
+                  }
+                }
+              },
+              {
+                "machine_id": "m4",
+                "session_id": "s-external-work",
+                "score": 16,
+                "reason_code": "working",
+                "reason_arg": "",
+                "pinned": false,
+                "summary": {
+                  "machine_id": "m4",
+                  "session_id": "s-external-work",
+                  "started_by_persona": false,
+                  "assistant": false,
+                  "title": "Refresh the search index",
+                  "cwd": "/workspace/search",
+                  "status": "working",
+                  "state": "working",
+                  "updated_at": "2026-12-07T11:55:00Z",
                   "pending_interactions": 0,
                   "view": {
                     "phase": "working",
