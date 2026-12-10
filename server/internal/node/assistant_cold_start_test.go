@@ -375,10 +375,7 @@ func TestAssistantColdStartCallerDeadlineKeepsCause(t *testing.T) {
 	}
 }
 
-// A caller deadline that passes while the send prepares its start (here a launcher whose probe takes half a second)
-// is named so when the start's first settings request then fails, with the time the send had waited: not a bare
-// "context deadline exceeded", nor a shell stage it never reached (#27938). The send goes on as before: the process
-// starts, and the node stops it without writing the message.
+// A caller deadline during a launcher probe names the failed probe and starts nothing.
 func TestAssistantColdStartDeadlineInPreparationNamesTheStage(t *testing.T) {
 	f := cliTest(t)
 	home := os.Getenv("HOME")
@@ -387,20 +384,11 @@ func TestAssistantColdStartDeadlineInPreparationNamesTheStage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := f.n.assistantSend(ctx, "", t.TempDir(), "slow", "hello", nil, "acceptEdits", "high", cliExec())
-	var re *rpc.Error
-	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &re) {
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "probe did not answer") || !strings.Contains(err.Error(), "slow") {
 		t.Fatalf("deadline error = %#v", err)
 	}
-	for _, want := range []string{"停止了助手", "启动准备超时", "已等"} {
-		if !strings.Contains(re.Message, want) {
-			t.Fatalf("deadline error missing %q: %s", want, re.Message)
-		}
-	}
-	if strings.Contains(re.Message, "context deadline exceeded") || strings.Contains(re.Message, "shell") {
-		t.Fatalf("deadline error names no preparation: %s", re.Message)
-	}
-	if strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) {
-		t.Fatal("the message was written after its deadline")
+	if f.file("cli-argv") != "" || strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) {
+		t.Fatal("the failed probe started a process or delivered input")
 	}
 	// The probe's shell goes on without the caller: let it finish before the home goes away.
 	if _, err := f.n.keptProbe(context.Background(), "slow"); err != nil {

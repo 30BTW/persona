@@ -929,7 +929,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 	}
 	crossEngineResume := false
-	if own, switched := n.assistantResumeLauncher(ctx, id, launcher, st); switched && !strictRuntime {
+	own, switched, err := n.assistantResumeLauncher(ctx, id, launcher, st)
+	if err != nil {
+		return "", err
+	}
+	if switched && !strictRuntime {
 		if executionOption(options).Strict {
 			return "", errors.New("task execution context differs from this conversation; start a new conversation")
 		}

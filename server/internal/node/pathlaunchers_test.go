@@ -261,7 +261,7 @@ func TestWrapperScriptRefusals(t *testing.T) {
 }
 
 // The probe reads the arguments as the script expands them (--settings "$S" names the file), and a claude in a branch
-// is not seen: a send with a model passes it on rather than being refused over the branch it may not take.
+// is not seen: a send cannot choose a profile or engine from an unobserved branch.
 func TestScriptProbeExpandsAndBranches(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")
@@ -277,7 +277,7 @@ func TestScriptProbeExpandsAndBranches(t *testing.T) {
 	if _, err := n.launcherProbe(context.Background(), "claude-if"); !errors.Is(err, errProbeUnseen) {
 		t.Fatalf("a branch: %v", err)
 	}
-	if _, err := n.launcherModelCheck(context.Background(), "claude-if", "glm-5"); err != nil {
+	if _, err := n.launcherModelCheck(context.Background(), "claude-if", "glm-5"); err == nil || !strings.Contains(err.Error(), "probe did not answer") {
 		t.Fatalf("a send with a model through a branch: %v", err)
 	}
 }

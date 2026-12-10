@@ -123,7 +123,7 @@ func TestAssistantPathLauncherCompactWindowPolicy(t *testing.T) {
 	}{
 		{"leader on PATH launcher declaring nothing", "customcc", false, 400_000, 400_000, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", 0, 300_000, 300_000, 150_000},
 		{"main on PATH launcher declaring nothing", "customcc", true, 400_000, 400_000, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", 0, 300_000, 300_000, 150_000},
-		{"leader on forwarded PATH launcher", "fwdcc", false, 400_000, 400_000, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", 0, 300_000, 300_000, 150_000},
+		{"leader on unobservable PATH launcher", "fwdcc", false, 400_000, 0, "", 0, 150_000, 750_000, 150_000},
 		{"leader on PATH launcher declaring 1M", "customcc1m", false, 400_000, 400_000, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", 0, 300_000, 300_000, 150_000},
 		{"leader on PATH launcher declaring 200K", "customcc200", false, 400_000, 400_000, "", 0, 150_000, 150_000, 150_000},
 		{"leader on PATH launcher with 1M --settings", "customccsettings1m", false, 400_000, 400_000, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", 0, 300_000, 300_000, 150_000},

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
@@ -30,6 +32,7 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 					}
 					t.Run(name, func(t *testing.T) {
 						n := codexTestNode(t)
+						n.setManaged([]proto.ManagedLauncher{{Name: "other"}})
 						withFakeHub(t, n)
 						old := modelExecution{Strict: strict, Model: "old", Effort: "low", UseEffort: true, Fingerprint: "before", Origin: "task"}
 						if change == "interactive effort" {

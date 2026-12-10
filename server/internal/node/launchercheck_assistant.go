@@ -55,7 +55,10 @@ type assistantCheck struct {
 
 // assistantCheckFor is the assistant-turn shape of a check of launcher with o's model in dir.
 func (n *Node) assistantCheckFor(ctx context.Context, launcher string, o launcherCheckOpts, dir string) (assistantCheck, error) {
-	selected := n.checkProfile(ctx, launcher, o.conversation, o.configDir)
+	selected, err := n.checkProfile(ctx, launcher, o.conversation, o.configDir)
+	if err != nil {
+		return assistantCheck{}, err
+	}
 	c := assistantCheck{on: true, configDir: n.assistantConfigDir(launcher, selected), configPath: n.assistantConfigPath(selected)}
 	if slices.Contains(effortLevels, o.effort) {
 		c.args = modeFlags("", o.effort) // an effort the chat could not run is left to the model's default
@@ -110,9 +113,13 @@ func (c assistantCheck) withSettings(path, dir, home string) (string, error) {
 // checkProfile is the profile an assistant-turn check of launcher runs in, as assistantProfileSelection would choose it
 // but only read: the conversation's recorded profile (its running process's), else the one asked for, else the
 // launcher's own, else Persona's for the launcher. Nothing is created or saved.
-func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked string) string {
+func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked string) (string, error) {
 	if n.sessionScope != nil {
-		return n.sessionScope.claude
+		return n.sessionScope.claude, nil
+	}
+	own, err := n.assistantLauncherProfile(ctx, launcher)
+	if err != nil {
+		return "", err
 	}
 	selected := ""
 	if conversation != "" {
@@ -132,10 +139,14 @@ func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked s
 		selected = asked
 	}
 	if selected == "legacy" {
-		selected = n.legacyAssistantProfile(ctx, launcher)
+		var err error
+		selected, err = n.legacyAssistantProfile(ctx, launcher)
+		if err != nil {
+			return "", err
+		}
 	}
 	if selected == "" {
-		selected = n.assistantLauncherProfile(ctx, launcher)
+		selected = own
 	}
 	if selected == "" {
 		root := n.dir
@@ -145,9 +156,9 @@ func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked s
 		selected = filepath.Join(root, "profiles", launcher)
 	}
 	if selected == "default" {
-		return selected
+		return selected, nil
 	}
-	return filepath.Clean(proto.ExpandHome(selected, n.home))
+	return filepath.Clean(proto.ExpandHome(selected, n.home)), nil
 }
 
 // personaMCPOnly narrows a conversation's MCP and tool flags (claudeAssistantMCPAndToolsFor) to Persona's own server,

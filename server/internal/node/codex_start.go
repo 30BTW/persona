@@ -107,6 +107,9 @@ func (n *Node) codexFunctionLauncher(ctx context.Context, launcher string, probe
 	if launcher == "claude" {
 		return nil
 	}
+	if _, managed := n.managedLauncher(launcher); managed {
+		return nil
+	}
 	if _, ok := n.codexArgv(launcher); ok {
 		return nil
 	}
@@ -119,6 +122,9 @@ func (n *Node) codexFunctionLauncher(ctx context.Context, launcher string, probe
 			d = probeCache.got[launcher]
 		}
 		probeCache.Unlock()
+	}
+	if d.Error != "" {
+		return fmt.Errorf("launcher %q probe did not answer; refusing to start a session: %s", launcher, d.Error)
 	}
 	if d.Agent == "codex" {
 		return refusal("codex_launcher", "启动器「"+launcher+"」是个跑 Codex 的 shell 函数：从手机新建 Codex 会话只支持 codex 本身和直接跑 codex 的 alias，换一个启动器再试。", nil)

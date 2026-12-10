@@ -162,7 +162,7 @@ func parseProbe(out string) (Probe, bool) {
 
 // shellEnvProbe reads what a managed launcher inherits before personad launch applies its own settings.
 func shellEnvProbe(ctx context.Context) (Probe, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, launcherProbeTimeout)
 	defer cancel()
 	script := probeEnv + "\n" + probeShellEnv
 	if runtime.GOOS == "windows" {
@@ -172,7 +172,7 @@ func shellEnvProbe(ctx context.Context) (Probe, error) {
 	killGroupOnCancel(cmd)
 	out, err := cmd.Output()
 	if err != nil {
-		return Probe{}, err
+		return Probe{}, errors.Join(ctx.Err(), err)
 	}
 	p, _ := parseProbe(string(out))
 	if p.Shell == nil {
@@ -180,6 +180,8 @@ func shellEnvProbe(ctx context.Context) (Probe, error) {
 	}
 	return p, nil
 }
+
+var launcherProbeTimeout = 15 * time.Second
 
 var probeCache = struct {
 	sync.Mutex
@@ -191,6 +193,9 @@ var probeCache = struct {
 // that fetches a token), so opening its page again should not repeat that. Past that it reads the kept probe
 // (keptProbe), which a message or a start has usually taken already.
 func (n *Node) launcherProbeCached(ctx context.Context, name string) proto.LauncherDetail {
+	if err := ctx.Err(); err != nil {
+		return proto.LauncherDetail{Error: err.Error()}
+	}
 	if proto.IsExternalLauncher(name) {
 		return proto.LauncherDetail{Agent: "claude", Error: externalRefusal(ctx, "adapter_probe_unsupported").Error()}
 	}
@@ -204,13 +209,12 @@ func (n *Node) launcherProbeCached(ctx context.Context, name string) proto.Launc
 	var d proto.LauncherDetail
 	if p, err := n.keptProbe(ctx, name); err == nil {
 		d = LauncherDetail(p)
-	} else if errors.Is(err, errProbeUnseen) {
-		d = proto.LauncherDetail{Agent: launcherAgentType(name), Error: err.Error()}
 	} else {
-		d = proto.LauncherDetail{Error: err.Error()}
-		if ctx.Err() != nil && err == ctx.Err() {
-			return d // the caller gave up; the probe goes on and is kept for the next one
+		d.Error = err.Error()
+		if errors.Is(err, errProbeUnseen) {
+			d.Agent = launcherAgentType(name) // discovery only; starts must check Error
 		}
+		return d
 	}
 	probeCache.Lock()
 	probeCache.at[name], probeCache.got[name] = time.Now(), d
@@ -237,11 +241,14 @@ func (n *Node) launcherProbe(ctx context.Context, name string, args ...string) (
 		}
 		return withSettingsEnv(p, n.home), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, launcherProbeTimeout)
 	defer cancel()
 	cmd := loginShell(ctx, probeScript(name, args...))
 	killGroupOnCancel(cmd)
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
+	if err != nil {
+		return Probe{}, errors.Join(ctx.Err(), err)
+	}
 	p, ok := parseProbe(string(out))
 	if p.File != "" { // a file on PATH the list does not have as a wrapper script (yet): read, never run
 		sp, err := scriptProbe(p.File, args)

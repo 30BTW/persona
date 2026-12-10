@@ -22,7 +22,11 @@ import (
 func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, asked string, resume bool) (string, error) {
 	normalize := func(dir string) (string, error) {
 		if dir == "legacy" {
-			dir = n.legacyAssistantProfile(ctx, launcher)
+			var err error
+			dir, err = n.legacyAssistantProfile(ctx, launcher)
+			if err != nil {
+				return "", err
+			}
 		}
 		if dir == "default" {
 			return dir, nil
@@ -35,7 +39,11 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 	}
 	if n.sessionScope != nil {
 		if asked == "legacy" {
-			asked = n.legacyAssistantProfile(ctx, launcher) // the dedicated node's own existing profile
+			var err error
+			asked, err = n.legacyAssistantProfile(ctx, launcher) // the dedicated node's own existing profile
+			if err != nil {
+				return "", err
+			}
 		}
 		if asked != "" && asked != n.sessionScope.claude {
 			return "", errors.New("config_dir must stay in the node's session scope")
@@ -48,7 +56,11 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 		if _, managed := n.managedLauncher(launcher); managed || itself {
 			return "", nil
 		}
-		if own := n.assistantLauncherProfile(ctx, launcher); own != "" {
+		own, err := n.assistantLauncherProfile(ctx, launcher)
+		if err != nil {
+			return "", err
+		}
+		if own != "" {
 			return normalize(own)
 		}
 		return "", nil
@@ -96,7 +108,10 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 				// projects/ holds the transcript by real path. The path found
 				// need not name it: ~/.claude/projects (or ~/.claude) may be
 				// a symlink to a wrapper's profile, which is the one in use.
-				legacy := n.legacyAssistantProfile(ctx, launcher)
+				legacy, err := n.legacyAssistantProfile(ctx, launcher)
+				if err != nil {
+					return "", err
+				}
 				if sameScopePath(projects, filepath.Join(n.assistantConfigPath(legacy), "projects")) {
 					newest = legacy
 				} else if sameScopePath(newest, filepath.Join(n.home, ".claude")) {
@@ -117,12 +132,20 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 			}
 		}
 		if selected == "" {
-			selected = n.legacyAssistantProfile(ctx, launcher)
+			var err error
+			selected, err = n.legacyAssistantProfile(ctx, launcher)
+			if err != nil {
+				return "", err
+			}
 		}
 	} else if asked != "" {
 		selected = asked
 	} else {
-		selected = n.assistantLauncherProfile(ctx, launcher)
+		var err error
+		selected, err = n.assistantLauncherProfile(ctx, launcher)
+		if err != nil {
+			return "", err
+		}
 		if selected == "" {
 			root := n.dir
 			if root == "" {
@@ -194,7 +217,11 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation, asked string) (string, bool, error) {
 	normalize := func(dir string) (string, error) {
 		if dir == "legacy" {
-			dir = n.legacyAssistantProfile(ctx, launcher)
+			var err error
+			dir, err = n.legacyAssistantProfile(ctx, launcher)
+			if err != nil {
+				return "", err
+			}
 		}
 		if dir == "default" {
 			return dir, nil
@@ -221,7 +248,11 @@ func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation,
 	itself := conversation != "" && n.claudeItself(conversation, launcher)
 	own := ""
 	if _, managed := n.managedLauncher(launcher); !managed && !itself {
-		if raw := n.assistantLauncherProfile(ctx, launcher); raw != "" {
+		raw, err := n.assistantLauncherProfile(ctx, launcher)
+		if err != nil {
+			return "", false, err
+		}
+		if raw != "" {
 			var err error
 			own, err = normalize(raw)
 			if err != nil {
@@ -235,7 +266,11 @@ func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation,
 			if own != "" {
 				return own, nil
 			}
-			sel = n.assistantLauncherProfile(ctx, launcher)
+			var err error
+			sel, err = n.assistantLauncherProfile(ctx, launcher)
+			if err != nil {
+				return "", err
+			}
 			if sel == "" {
 				sel = filepath.Join(n.assistantProfilesRoot(), launcher)
 			}
@@ -280,7 +315,10 @@ func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation,
 				newest := filepath.Dir(projects)
 				st, lerr := os.Lstat(projects)
 				if !n.privateProfile(newest) || (lerr == nil && st.Mode()&os.ModeSymlink != 0) {
-					legacy := n.legacyAssistantProfile(ctx, launcher)
+					legacy, err := n.legacyAssistantProfile(ctx, launcher)
+					if err != nil {
+						return "", false, err
+					}
 					if sameScopePath(projects, filepath.Join(n.assistantConfigPath(legacy), "projects")) {
 						newest = legacy
 					} else if sameScopePath(newest, filepath.Join(n.home, ".claude")) {
@@ -390,36 +428,43 @@ func sameAssistantProfile(a, b string) bool {
 	return sameScopePath(a, b)
 }
 
-func (n *Node) assistantLauncherProfile(ctx context.Context, launcher string) string {
+func (n *Node) assistantLauncherProfile(ctx context.Context, launcher string) (string, error) {
+	if proto.IsExternalLauncher(launcher) {
+		return "", nil // the adapter owns startup; no local shell launcher runs
+	}
 	var env map[string]string
 	if l, managed := n.managedLauncher(launcher); managed {
 		env = providerEnv(l, "", "", true)
-	} else if e, ok := n.launcherProfileEnv(ctx, launcher); ok { // not a login shell per message (#8947)
-		env = e
+	} else {
+		var err error
+		env, err = n.launcherProfileEnv(ctx, launcher)
+		if err != nil {
+			return "", err
+		}
 	}
 	if dir, set := env["CLAUDE_CONFIG_DIR"]; set {
 		if launcher == "claude" {
 			if d := n.claudeStartDir.Load(); d != nil && proto.ExpandHome(*d, n.home) == dir {
-				return "" // the probe's machine assignment is not a launcher-owned profile
+				return "", nil // the probe's machine assignment is not a launcher-owned profile
 			}
 		}
 		if dir == "" {
-			return "default"
+			return "default", nil
 		}
-		return dir
+		return dir, nil
 	}
-	return ""
+	return "", nil
 }
 
 // Capture the pre-change rules, only for a pre-existing unrecorded session (or
 // an explicit new-session "legacy" request). Never guess the new private path.
-func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) string {
-	if own := n.assistantLauncherProfile(ctx, launcher); own != "" {
-		return own
+func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) (string, error) {
+	if own, err := n.assistantLauncherProfile(ctx, launcher); err != nil || own != "" {
+		return own, err
 	}
 	if launcher == "claude" {
 		if d := n.claudeStartDir.Load(); d != nil && *d != "" {
-			return proto.ExpandHome(*d, n.home)
+			return proto.ExpandHome(*d, n.home), nil
 		}
 	}
 	// Neither names one: the service's CLAUDE_CONFIG_DIR, or the one a login shell sets.
@@ -435,9 +480,9 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) stri
 		}
 	}
 	if dir == "" {
-		return "default"
+		return "default", nil
 	}
-	return proto.ExpandHome(dir, n.home)
+	return proto.ExpandHome(dir, n.home), nil
 }
 
 func (n *Node) assistantConfigDir(launcher, selected string) string {

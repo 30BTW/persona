@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -57,6 +58,8 @@ func handTypedSession(t *testing.T, name string, screen string) (n *Node, f *fak
 // used to get no launcher, and its first message resumed it on plain claude in the default profile: another account,
 // "No conversation found", or Claude Code refusing a root account's bypass without the launcher's IS_SANDBOX.
 func TestBranchOfAnOutsideSessionResumesOnItsLauncher(t *testing.T) {
+	fakeClaudeHome(t, fakeCLI)
+	writeFile(t, filepath.Join(os.Getenv("HOME"), ".zshrc"), "function own { command claude \"$@\"; }\n")
 	n, f, profile, cwd := handTypedSession(t, "own", screenFixture(t, "claude-2.1.312-empty-162.txt"))
 	if row := n.inferLauncher(startID); row != "own" {
 		t.Fatalf("the original's row shows launcher %q, want own", row)

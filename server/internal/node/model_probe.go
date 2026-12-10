@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -59,17 +60,11 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 		return cached.agent, cached.err
 	}
 	probe, err := n.keptProbe(ctx, name, "--model", model) // kept and renewed with the message's other probes (#9097)
-	agent := probe.Agent
-	switch {
-	case ctx.Err() != nil && err == ctx.Err():
-		return "", err // the caller gave up; the probe goes on and is kept for the next one
-	case errors.Is(err, errProbeUnseen):
-		// What it forwards cannot be seen: start it as before the check, the model given as --model, rather than refuse
-		// every send and start through it (the assistant's own launcher: nothing could be sent at all).
-		agent, err = launcherAgentType(name), nil
-	case err == nil:
-		err = forwardedModel(probe, model)
+	if err != nil {
+		return "", fmt.Errorf("launcher %q probe did not answer; refusing to start a session: %w", name, err)
 	}
+	agent := probe.Agent
+	err = forwardedModel(probe, model)
 	modelProbeCache.Lock()
 	if len(modelProbeCache.results) > 256 {
 		modelProbeCache.results = map[string]modelProbeResult{}

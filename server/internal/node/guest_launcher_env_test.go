@@ -89,6 +89,12 @@ cat >/dev/null
 
 		sendCtx := withNewID(withGuestKind(context.Background(), []string{"meeting_lines", "meeting_earlier"}, guestMeeting), roomID)
 		gotID, err := n.assistantSend(sendCtx, "", roomDir, launcher, "Meeting started", nil, "", "")
+		if setupWrapper {
+			if err == nil || !strings.Contains(err.Error(), "probe did not answer") {
+				t.Fatalf("unobservable wrapper must refuse the start: %v", err)
+			}
+			return
+		}
 		if err != nil {
 			t.Fatalf("meeting room start with launcher %q failed: %v", launcher, err)
 		}

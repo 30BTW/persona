@@ -187,7 +187,7 @@ func TestAssistantResumesAnAgentSDKConversationPastAClaudeWrapper(t *testing.T) 
 			switch c.wrapper {
 			case "alias":
 				writeFile(t, filepath.Join(n.home, ".zshrc"), `alias claude='CLAUDE_CONFIG_DIR=`+shellQuote(own)+` claude'`+"\n")
-				if got := n.assistantLauncherProfile(context.Background(), "claude"); !sameScopePath(got, own) {
+				if got, err := n.assistantLauncherProfile(context.Background(), "claude"); err != nil || !sameScopePath(got, own) {
 					t.Fatalf("the claude alias's own profile %q, want %q", got, own)
 				}
 			case "function": // the probe's own claude stands in for it: no profile of its own is seen

@@ -202,7 +202,10 @@ func TestTraexAssistantResumeKeepsOriginalHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.setPath(testThread, path)
-		got, switched := n.assistantResumeLauncher(t.Context(), testThread, tc.requested, sessionState{})
+		got, switched, err := n.assistantResumeLauncher(t.Context(), testThread, tc.requested, sessionState{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !switched || got != tc.want {
 			t.Fatalf("resume from %s: %q, changed=%v; want %s", tc.originator, got, switched, tc.want)
 		}

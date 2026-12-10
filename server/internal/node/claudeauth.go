@@ -178,7 +178,11 @@ func (n *Node) assistantNewProfileAuth(ctx context.Context, launcher, asked, sel
 	if _, managed := n.managedLauncher(launcher); managed {
 		return nil
 	}
-	if n.assistantLauncherProfile(ctx, launcher) != "" ||
+	own, err := n.assistantLauncherProfile(ctx, launcher)
+	if err != nil {
+		return err
+	}
+	if own != "" ||
 		!sameAssistantProfile(selected, n.assistantConfigDir(launcher, "")) {
 		return nil
 	}
