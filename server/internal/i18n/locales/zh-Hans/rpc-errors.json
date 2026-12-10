@@ -73,7 +73,7 @@
   "modes_not_running": "这个 Agent 没在运行。先在它的终端页点「恢复」，再改这一项。",
   "modes_unsupported": "这个 Agent 跑在终端里（Cursor CLI 或 Antigravity CLI），它的权限模式、思考强度和模型在启动时就定了，不能在这里改。需要别的模式请用那个模式新开一个 Agent。",
   "session_modes_unavailable": "这个会话的权限模式、思考强度和模型无法在这里更改。",
-  "modes_process_unknown": "Persona 暂时认不出这个会话对应的 Claude Code 进程，没法把它重启成「全部放行」。请等 Agent 回复一下或在电脑上重新恢复后再试。",
+  "modes_process_unknown": "Persona 无法识别当前对应此会话的 Claude Code 进程，因此无法安全重启为「完全访问」。请先打开终端确认它是否仍在运行，或停止并恢复该会话后再试。",
   "modes_bypass_unavailable": "「全部放行」只能在新开 Agent 或支持自动重启时切换，当前运行中切不过去。请确认当前权限模式，或在终端页停止后恢复，或新开一个 Agent。",
   "modes_no_composer": "终端里没看到 Claude Code 的输入框（可能有对话框挡着，或者 Agent 已经退出）。请先看一眼电脑上的终端再试。",
   "modes_tui_failed": "终端里没有切换到目标权限模式。请先在终端里确认当前权限模式，再试一次。",

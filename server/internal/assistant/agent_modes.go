@@ -140,14 +140,10 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 	}
 
 	params := map[string]any{"session_id": c.SessionID}
-	if a.Model != "" {
-		params["model"] = a.Model
-	}
-	if a.Effort != "" {
-		params["effort"] = a.Effort
-	}
-	if effPerm != "" {
-		params["permission_mode"] = effPerm
+	for _, kv := range [][2]string{{"model", a.Model}, {"effort", a.Effort}, {"permission_mode", effPerm}} {
+		if kv[1] != "" {
+			params[kv[0]] = kv[1]
+		}
 	}
 
 	wctx, cancel := context.WithTimeout(ctx, agentModesWait)
@@ -169,15 +165,16 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 	var notes []string
 	if reply.Applied == "restart" {
 		notes = append(notes, "permission_mode restart queued for the end of the current turn")
+	} else if reply.Applied == "resume" {
+		notes = append(notes, "saved to take effect on next start")
 	}
 	if reply.PendingEffort != "" {
 		notes = append(notes, fmt.Sprintf("effort %s queued for the end of the current turn", reply.PendingEffort))
 	}
-	suffix := ""
 	if len(notes) > 0 {
-		suffix = " (" + strings.Join(notes, "; ") + ")"
+		return fmt.Sprintf("Updated %s on %s: %s (%s).", agentLabel(c), am.Name, appliedChanges, strings.Join(notes, "; ")), nil
 	}
-	return fmt.Sprintf("Updated %s on %s: %s%s.", agentLabel(c), am.Name, appliedChanges, suffix), nil
+	return fmt.Sprintf("Updated %s on %s: %s.", agentLabel(c), am.Name, appliedChanges), nil
 }
 
 // validateAgentModesTarget checks every policy and capability guard for changing c's modes. It returns the effective
@@ -187,8 +184,8 @@ func (s *Service) validateAgentModesTarget(ctx context.Context, self string, am 
 	if c.Assistant {
 		return "", false, errors.New("that is an assistant conversation, not a coding agent: change its model or settings in Model settings or conversations_switch")
 	}
-	if stoppedAgent(c) || c.Status == proto.StatusOffline {
-		return "", false, fmt.Errorf("%s on %s has stopped or is offline: session.modes only adjusts running Agents. Nothing changed", label, am.Name)
+	if (stoppedAgent(c) || c.Status == proto.StatusOffline) && !stoppedClaudeModesTarget(c) {
+		return "", false, fmt.Errorf("%s on %s has stopped or is offline: session.modes only adjusts running Agents or stopped Claude Code terminal sessions. Nothing changed", label, am.Name)
 	}
 	if err := s.externalSessionRefusal(ctx, self, am, c); err != nil {
 		return "", false, err
@@ -216,6 +213,11 @@ func (s *Service) validateAgentModesTarget(ctx context.Context, self string, am 
 		return "", false, err
 	}
 	return effPerm, false, nil
+}
+
+// stoppedClaudeModesTarget reports whether a stopped session is a Claude Code terminal session that can save modes for next start.
+func stoppedClaudeModesTarget(c proto.Session) bool {
+	return !c.Assistant && c.SourceKind == "" && c.AgentSurface != "desktop" && (c.Agent == "" || c.Agent == "claude")
 }
 
 // isReadonlyTaskSession reports whether machine/sid is currently executing an open read-only task from a started plan.
@@ -326,21 +328,14 @@ func (s *Service) confirmAgentPermissionMode(ctx context.Context, machine, self 
 }
 
 func marshalAgentModesProposal(machineID, sessionID, fromPerm, model, effort, perm string) (json.RawMessage, error) {
-	p := map[string]string{
-		"machine":    machineID,
-		"session_id": sessionID,
-	}
-	if model != "" {
-		p["model"] = model
-	}
-	if effort != "" {
-		p["effort"] = effort
-	}
-	if perm != "" {
-		if fromPerm != "" {
-			p["from_permission_mode"] = fromPerm
+	p := map[string]string{"machine": machineID, "session_id": sessionID}
+	for _, kv := range [][2]string{{"model", model}, {"effort", effort}, {"permission_mode", perm}} {
+		if kv[1] != "" {
+			p[kv[0]] = kv[1]
 		}
-		p["permission_mode"] = perm
+	}
+	if perm != "" && fromPerm != "" {
+		p["from_permission_mode"] = fromPerm
 	}
 	return json.Marshal(p)
 }

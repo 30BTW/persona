@@ -2,6 +2,7 @@
   "changed_from": "{who} changed the permission mode from “{from}” to “{to}”",
   "changed_to": "{who} changed the permission mode to “{to}”",
   "restart_queued": "{who} picked “{to}”: the session restarts in it once this turn ends",
+  "resume_saved": "{who} saved “{to}” for next start",
   "restart_done": "Restarted in “{to}”",
   "restart_already": "Already in “{to}”, no restart needed",
   "restart_failed": "Couldn't restart in “{to}”",

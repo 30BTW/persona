@@ -799,7 +799,7 @@ func (n *Node) fillResume(id string, asked resumed) resumed {
 	if !validID(id) {
 		return asked
 	}
-	if _, live := n.agent(id); live || n.codexPath(id) != "" {
+	if a, live := n.agent(id); (live && !(a.Agent == "claude" && n.paneProcessStopped(context.Background(), id, a.PaneID))) || n.codexPath(id) != "" {
 		return asked
 	}
 	r := n.resumeWith(id, sendOpts{})

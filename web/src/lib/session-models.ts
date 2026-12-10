@@ -12,13 +12,13 @@ import { ApiError, credentialOwner, errorText, onCredentialChange } from "./api"
 import { agentId, sessionAgent } from "./agent-kind";
 import { modelDisplayName, withoutContextQualifier } from "./model-display";
 import { isExecutionProviderId } from "./execution-id";
-import { sessionCan, activityOf, stateOf } from "./format";
+import { sessionCan, activityOf, isStoppedAgent, stateOf } from "./format";
 import { runsAssistant, type AssistantLauncher } from "./assistant-chat";
 import { SUPERVISE_PURPOSE } from "./background-supervisor";
 import {
   defaultModel, effortOfModel, effortVariantBase, forgetCustomModel, LAUNCHER_DEFAULT_MODEL_ID, launcherModels, listedModel, machineLaunchers, modelName, withoutCustom, withoutEffortQualifier, type AgentModel, type LauncherDefault, type LauncherModels, type UnavailableLauncher,
 } from "./launcher-models";
-import { canSwitchModel, isCurrentModel, namesWholeModel, rowModelIds, sessionLauncher } from "./model-switch";
+import { canSwitchModel, isCurrentModel, namesWholeModel, rowModelIds, sessionLauncher, stoppedClaudeModes } from "./model-switch";
 import { hasEffortOnly, hasModes } from "./session-actions";
 import { speedId } from "./session-speed";
 import type { Launcher, Session } from "./types";
@@ -422,7 +422,7 @@ export const ENGINE_SWITCH_FEATURE = "engine_switch";
  *  #8142). The node refuses the rest (`switch_unsupported`). */
 export function engineSwitchable(s: Session): boolean {
   const engine = sessionEngine(s);
-  if (engine === "claude") return !s.source_kind && canSwitchModel(s);
+  if (engine === "claude") return !s.source_kind && activityOf(s) !== "offline" && !isStoppedAgent(s) && canSwitchModel(s);
   return (engine === "codex" || engine === "agy") && !s.assistant && !s.source_kind && Boolean(s.pane_id) && sessionCan(s, "send") && activityOf(s) !== "offline";
 }
 
@@ -430,6 +430,9 @@ export function engineSwitchable(s: Session): boolean {
  *  so), its effort (the composer's chips used to; a Codex thread on its app-server too). Neither: the pill is a label. */
 export function sessionSwitches(s: Session): { model: boolean; effort: boolean } {
   const live = activityOf(s) !== "offline";
+  if (stoppedClaudeModes(s)) {
+    return { model: canSwitchModel(s), effort: s.capabilities?.modes !== false };
+  }
   return { model: canSwitchModel(s), effort: live && (hasModes(s) || hasEffortOnly(s)) };
 }
 

@@ -74,6 +74,9 @@ type procEnv struct {
 	// Settings is the last file-path --settings argument on the command line, resolved against the process's cwd when
 	// relative and canonicalized ("" for none or inline JSON). Used by inferLauncher to attribute PATH wrappers.
 	Settings string
+	// SessionID is the session UUID named by --session-id / --resume on the command line (empty for -p one-shots).
+	// Used only as a fallback when sessions/<pid>.json is not available.
+	SessionID string
 }
 
 func newClaudeDirs() *claudeDirs {
@@ -501,23 +504,36 @@ func (n *Node) procConfigDirOf(pid int) string {
 }
 
 // claudeSessionFile is sessions/<pid>.json of that claude: in the directory its environment names when known, else
-// the newest one among the config directories (a stale file of a reused pid may sit in another).
+// the newest one among the config directories (a stale file of a reused pid may sit in another). When pid runs inside
+// a child PID namespace on Linux, Claude writes only sessions/<inner-pid>.json using its container-namespace PID, so
+// look up only that inner PID to avoid reading a stale host-PID file.
 func (n *Node) claudeSessionFile(pid int) string {
-	name := filepath.Join("sessions", strconv.Itoa(pid)+".json")
-	if dir := n.procConfigDirOf(pid); dir != "" {
+	filePID := pid
+	if inner := procInnerNSPID(pid); inner > 0 {
+		filePID = inner
+	}
+	p, _ := n.claudeSessionFileExact(pid, filePID)
+	return p
+}
+
+func (n *Node) claudeSessionFileExact(envPID, filePID int) (string, bool) {
+	name := filepath.Join("sessions", strconv.Itoa(filePID)+".json")
+	if dir := n.procConfigDirOf(envPID); dir != "" {
 		if p := n.claudeSessionFileIn(dir, name); p != "" {
 			if _, err := os.Stat(p); err == nil {
-				return p
+				return p, true
 			}
 		}
 	}
 	if d := n.cdirs; d != nil {
 		n.refreshClaudeDirs()
 		d.mu.Lock()
-		dir, ok := d.byPID[pid]
+		dir, ok := d.byPID[envPID]
 		d.mu.Unlock()
 		if ok {
-			return n.claudeSessionFileIn(dir, name)
+			p := n.claudeSessionFileIn(dir, name)
+			_, err := os.Stat(p)
+			return p, err == nil
 		}
 	}
 	var best string
@@ -529,9 +545,11 @@ func (n *Node) claudeSessionFile(pid int) string {
 		}
 	}
 	if best == "" {
-		return n.claudeSessionFileIn(n.defaultClaudeDir(), name)
+		p := n.claudeSessionFileIn(n.defaultClaudeDir(), name)
+		_, err := os.Stat(p)
+		return p, err == nil
 	}
-	return best
+	return best, true
 }
 
 // claudeSessionSearchDirs returns the config-root spellings to fan out a
@@ -871,6 +889,9 @@ func (n *Node) refreshClaudeDirsOnce(force bool, afterGeneration *uint64) (scann
 		sf := n.claudeSessionFile(pid)
 		id := readClaudeSessionID(sf)
 		if id == "" {
+			id = e.SessionID
+		}
+		if id == "" {
 			continue
 		}
 		if e.Settings != "" {
@@ -1039,6 +1060,9 @@ func scanClaudeProcessesCheckedMode(fresh bool) (map[int]procEnv, bool) {
 			}
 			pe := parseProcEnv(env)
 			pe.Cmd, pe.MCPConfig = true, claudeMCPConfigs(argv)
+			if !argsHasPrintFlag(argv) {
+				pe.SessionID = argvSessionID(argv)
+			}
 			if s := claudeSettingsFlag(argv); s != "" {
 				pe.Settings = resolveProcSettingsPath(s, procCwd(pid))
 			}

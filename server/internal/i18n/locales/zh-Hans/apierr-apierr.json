@@ -53,7 +53,7 @@
   "manager_offline": "中心服务正在重启或暂时离线，请稍等片刻再试。",
   "modes_not_running_machine": "{machine} 上这个 Agent 已退出，请先恢复后再切换。",
   "modes_on_computer_machine": "这个 Claude 会话直接运行在 {machine} 上（桌面 App 或其他终端），请在 {machine} 上修改权限模式、思考强度或模型。",
-  "modes_process_unknown_machine": "Persona 暂时认不出 {machine} 上这个会话对应的 Claude Code 进程，没法重启成「全部放行」。请等 Agent 回复或在 {machine} 上恢复后再试。",
+  "modes_process_unknown_machine": "Persona 无法识别 {machine} 上对应此会话的 Claude Code 进程，因此无法安全重启为「完全访问」。请先查看 {machine} 上的终端，或停止并恢复该会话后再试。",
   "modes_bypass_unavailable_machine": "{machine} 上这个运行中的 Agent 切不到「全部放行」。请确认当前权限模式，或在终端页停止后恢复，或新开一个 Agent。",
   "modes_no_composer_machine": "{machine} 的终端里没看到 Claude Code 的输入框（可能有对话框挡着，或者 Agent 已退出）。请检查 {machine} 上的终端再试。",
   "modes_tui_failed_machine": "未能在 {machine} 的终端里切换到目标权限模式。请先在 {machine} 上确认当前权限模式，再重试。"

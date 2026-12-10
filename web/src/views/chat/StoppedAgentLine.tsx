@@ -4,15 +4,26 @@
 // own Resume (lib/agent-resume.ts).
 import { t } from "../../i18n";
 import { resumeInTerminal, useResume } from "../../lib/agent-resume";
+import { stoppedClaudeModes } from "../../lib/model-switch";
+import type { Session } from "../../lib/types";
 import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { AgentModelPill } from "./ModelPill";
+import { PermissionPicker } from "./PermissionPicker";
 
-export function StoppedAgentLine({ mid, sid, onTerminal, reason }: { mid: string; sid: string; onTerminal: () => void; reason?: string }) {
+export function StoppedAgentLine({ mid, sid, onTerminal, reason, session }: { mid: string; sid: string; onTerminal: () => void; reason?: string; session?: Session }) {
   const resume = useResume(mid, sid);
+  const canConfigure = Boolean(session && stoppedClaudeModes(session));
   return (
     <div role="status" data-stopped-agent className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-card bg-inset px-3 py-2 text-xs text-ink-2">
       <Icon name="stop" size={13} className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 basis-48 break-words">{reason || t("chat-chatview.stopped_line")}</span>
+      {canConfigure && session && (
+        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-stopped-modes>
+          <PermissionPicker session={session} />
+          <AgentModelPill session={session} />
+        </span>
+      )}
       <span className="flex shrink-0 items-center gap-1.5">
         <Button tone="quiet" icon="terminal" onClick={onTerminal}>{t("lib-terminals.terminal")}</Button>
         <Button

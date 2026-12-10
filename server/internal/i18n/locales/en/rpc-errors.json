@@ -73,7 +73,7 @@
   "modes_not_running": "This agent isn’t running. Resume it from its terminal page, then change this.",
   "modes_unsupported": "This agent runs in a terminal (Cursor CLI or Antigravity CLI): its permission mode, effort and model are set when it starts and can’t be changed from here. Start a new agent with the mode you want.",
   "session_modes_unavailable": "You can’t change this session’s permission mode, thinking effort, or model here.",
-  "modes_process_unknown": "Persona can’t tell which Claude Code process runs this session yet, so it couldn’t restart it in Full Access. Wait for the agent to respond or resume it on the computer, then try again.",
+  "modes_process_unknown": "Persona couldn’t identify which running Claude Code process belongs to this session, so it couldn’t restart it in Full access. Open its terminal to check whether Claude Code is still running, or stop and resume the session and try again.",
   "modes_bypass_unavailable": "Full Access (bypass permissions) isn’t available while this session is running. Check the current permission mode, or stop and resume it or start a new agent in Full Access.",
   "modes_no_composer": "Claude Code’s input box isn’t visible in the terminal (a prompt may be open, or the agent may have exited). Check the terminal on the computer, then try again.",
   "modes_tui_failed": "Couldn’t switch the permission mode in the terminal. Check the current mode in the terminal, then try again.",

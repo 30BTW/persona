@@ -41,7 +41,10 @@ func (h *herdrHost) paneFront(ctx context.Context, pane host.PaneRef) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	last := procs[len(procs)-1].PID
+	last, ok := translateHerdrPIDChecked(t.c, procs[len(procs)-1].PID)
+	if !ok {
+		return names, nil
+	}
 	if _, here := table[last]; !here {
 		return names, nil
 	}

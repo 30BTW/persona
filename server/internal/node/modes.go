@@ -484,9 +484,9 @@ func (n *Node) writeModes(id, cwd, mode, effort string, explicit, modelEffort bo
 }
 
 // claudeResumeRecord: st is a terminal Claude Agent's record whose AppMode is the explicit mode it resumes in
-// (backfillMode, #18250).
+// (backfillMode, #18250), or an external stopped Claude session that saved a next-start mode pick.
 func claudeResumeRecord(st sessionState) bool {
-	return st.AppModeExplicit && st.Pane != "" && st.Launcher != "" && launcherAgentType(st.Launcher) == "claude"
+	return st.AppModeExplicit && ((st.Pane != "" && st.Launcher != "" && launcherAgentType(st.Launcher) == "claude") || (st.ExternalResume && st.Launcher == ""))
 }
 
 // currentModes is the session's mode and effort: from its transcript, or what the app set since.
@@ -855,6 +855,21 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 					}
 					if !canBypass {
 						if err := n.queueModeRestart(ctx, id, mode); err != nil {
+							if errors.Is(err, errRestartProcessUnknown) {
+								if pane, pErr := n.paneFor(ctx, id); pErr == nil && n.paneProcessStopped(ctx, id, pane) {
+									if saved, changedAny, saveErr := n.saveStoppedClaudeSettings(ctx, id, "", mode, effort); saveErr != nil {
+										return saveErr
+									} else if saved {
+										if appliedKind != nil {
+											*appliedKind = "resume"
+										}
+										if changedAny {
+											markChanged()
+										}
+										return nil
+									}
+								}
+							}
 							return err
 						}
 						applied = true
@@ -898,14 +913,14 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	defer unlockModes()
 	pane, err := n.paneFor(ctx, id)
 	if err != nil {
-		if !applied && mode != "" && effort == "" {
-			if saved, changedMode, saveErr := n.saveStoppedClaudeMode(ctx, id, mode); saveErr != nil {
+		if !applied {
+			if saved, changedAny, saveErr := n.saveStoppedClaudeSettings(ctx, id, "", mode, effort); saveErr != nil {
 				return saveErr
 			} else if saved {
 				if appliedKind != nil {
 					*appliedKind = "resume"
 				}
-				if changedMode {
+				if changedAny {
 					markChanged()
 				}
 				return nil
@@ -915,6 +930,19 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			return partialModesErr(n.noPaneForModes(id))
 		}
 		return n.noPaneForModes(id)
+	}
+	if !applied && n.paneProcessStopped(ctx, id, pane) {
+		if saved, changedAny, saveErr := n.saveStoppedClaudeSettings(ctx, id, "", mode, effort); saveErr != nil {
+			return saveErr
+		} else if saved {
+			if appliedKind != nil {
+				*appliedKind = "resume"
+			}
+			if changedAny {
+				markChanged()
+			}
+			return nil
+		}
 	}
 	if mode != "" {
 		stopDriving := n.driveModes(id)
@@ -955,10 +983,35 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	return nil
 }
 
-// saveStoppedClaudeMode records a permission mode pick on a stopped Persona-started Claude Code terminal session so
-// it takes effect on its next Resume (matching retargetStopped's switch-on-resume pattern).
+// saveStoppedClaudeMode records a permission mode pick on a stopped Claude Code terminal session so
+// it takes effect on its next Resume.
 func (n *Node) saveStoppedClaudeMode(ctx context.Context, id, mode string) (saved, changed bool, err error) {
-	if !validID(id) || mode == "" || n.isAssistantSession(id) || n.runtimeAssistant(id) {
+	return n.saveStoppedClaudeSettings(ctx, id, "", mode, "")
+}
+
+func (n *Node) stoppedClaudeLauncherOK(launcher string) bool {
+	if launcher == "" {
+		return true
+	}
+	if isDesktopLauncher(launcher) {
+		return false
+	}
+	if h, _ := n.startRuntime(launcher); h != nil {
+		return false
+	}
+	if l, ok := n.managedLauncher(launcher); ok {
+		a := l.AgentType()
+		return a == "" || a == "claude"
+	}
+	return launcherAgentType(launcher) == "claude"
+}
+
+// saveStoppedClaudeSettings records permission_mode, model, and/or effort picks on a stopped Claude Code
+// terminal session (either Persona-started or discovered from a Claude transcript on disk) so they take
+// effect on its next Resume or send-triggered start.
+func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, effort string) (saved, changed bool, err error) {
+	model = strings.TrimSpace(model)
+	if !validID(id) || (model == "" && mode == "" && effort == "") || n.isAssistantSession(id) || n.runtimeAssistant(id) {
 		return false, false, nil
 	}
 	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
@@ -973,6 +1026,9 @@ func (n *Node) saveStoppedClaudeMode(ctx context.Context, id, mode string) (save
 	if h, _, known := n.runtimes.belongs(id); h != nil || known {
 		return false, false, nil
 	}
+	if err := n.switchingRefusal(id); err != nil {
+		return false, false, err
+	}
 	if n.state == nil {
 		return false, false, nil
 	}
@@ -986,21 +1042,102 @@ func (n *Node) saveStoppedClaudeMode(ctx context.Context, id, mode string) (save
 		return false, false, nil
 	}
 	st, had := n.state.get(id)
-	if !had || st.Launcher == "" || launcherAgentType(st.Launcher) != "claude" {
-		return false, false, nil
+	if had {
+		if !n.stoppedClaudeLauncherOK(st.Launcher) {
+			return false, false, nil
+		}
+		if st.Launcher == "" && n.transcriptPath(id) == "" {
+			return false, false, nil
+		}
+	} else {
+		if n.transcriptPath(id) == "" {
+			return false, false, nil
+		}
 	}
-	prev, _ := n.modesOf(id)
+	if mode != "" || effort != "" {
+		if err := validModes(mode, effort); err != nil {
+			return false, false, err
+		}
+	}
+	storedModel := ""
+	if model != "" {
+		if _, err := modelCommand(model); err != nil {
+			return false, false, err
+		}
+		if !isDefaultAlias(model) {
+			if had && st.Launcher != "" {
+				resolved, err := n.resolveClaudeModelArg(ctx, st.Launcher, model)
+				if err != nil {
+					return false, false, err
+				}
+				if resolved != "" {
+					if _, err := modelCommand(resolved); err != nil {
+						return false, false, err
+					}
+					storedModel = resolved
+				}
+			} else {
+				storedModel = model
+			}
+		}
+	}
+	prevMode, prevEffort := n.modesOf(id)
+	prevModel := st.Model
+	if picked := n.pickedModel(id); picked != "" {
+		prevModel = picked
+	}
 	now := time.Now().UnixNano()
-	if !n.state.update(id, func(st *sessionState) bool {
-		st.AppMode, st.AppModeExplicit, st.AppModeAt = mode, true, now
+	mutate := func(v *sessionState) bool {
+		if mode != "" {
+			v.AppMode, v.AppModeExplicit, v.AppModeAt = mode, true, now
+		}
+		if effort != "" {
+			v.AppEffort, v.ModelEffort = effort, effort
+		}
+		if model != "" {
+			v.Model, v.ModelFingerprint = storedModel, ""
+		}
 		return true
-	}) {
-		return false, false, nil
 	}
-	n.noteModes(id, mode, "")
+	if had {
+		if !n.state.update(id, mutate) {
+			return false, false, nil
+		}
+	} else {
+		cwd := n.sessionCwd(id)
+		if cwd == "" {
+			if p := n.transcriptPath(id); p != "" {
+				if fi, statErr := os.Stat(p); statErr == nil {
+					cwd = n.meta(p, fi).cwd
+				}
+			}
+		}
+		n.state.updateOrCreate(id, sessionState{Cwd: cwd, ExternalResume: true}, mutate)
+	}
+	n.switches().setRestart(id, "", time.Time{}, 0, "")
+	if mode != "" || effort != "" {
+		n.noteModes(id, mode, effort)
+	}
+	if model != "" {
+		if storedModel == "" {
+			n.mu.Lock()
+			if m, ok := n.modes[id]; ok {
+				m.Model, m.Awaited = nil, nil
+				n.modes[id] = m
+			}
+			n.mu.Unlock()
+		} else {
+			n.noteModel(id, storedModel, n.transcriptModel(id))
+		}
+	}
+	if mode != "" && had {
+		n.followClaudeResumeMode(id, mode, true)
+	}
+	forgetOfflineScan()
 	n.notifySessions()
-	n.logf("session %s: not running; recorded permission mode %s to apply on next resume", id, mode)
-	return true, prev != mode, nil
+	changedAny := (mode != "" && mode != prevMode) || (effort != "" && effort != prevEffort) || (model != "" && storedModel != prevModel)
+	n.logf("session %s: not running; recorded mode=%q effort=%q model=%q to apply on next start", id, mode, effort, model)
+	return true, changedAny, nil
 }
 
 // partialModesErr preserves an error's code and details while marking delivered="unknown", partial=true and

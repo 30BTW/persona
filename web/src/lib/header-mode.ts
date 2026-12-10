@@ -9,17 +9,19 @@ import {
 } from "./session-actions";
 import type { Session } from "./types";
 import { paneClaude } from "./composer-commands";
+import { stoppedClaudeModes } from "./model-switch";
 
 /** Full access for a terminal Claude Code that cannot reach it with shift+tab (started without a bypass flag): the node
  *  restarts the session in it once its turn is over, resuming the same conversation (node/mode_restart.go, #6476). */
 export function bypassRestarts(s: Session, assistant?: boolean): boolean {
-  return !(assistant || s.assistant) && s.agent !== "agy" && hasModes(s) && paneClaude(s) && !canSwitchToBypass(s);
+  return !(assistant || s.assistant) && !stoppedClaudeModes(s) && s.agent !== "agy" && hasModes(s) && paneClaude(s) && !canSwitchToBypass(s);
 }
 
 /** What the Full access row says under its name where picking it does not take effect at once, "" where it does: the
- *  restart it waits for, or the one it will make; a Persona conversation's next message. */
+ *  restart it waits for, or the one it will make; a Persona conversation's next message; or a stopped session's next start. */
 export function bypassNote(s: Session, assistant?: boolean): string {
   if (s.bypass_pending) return t("chat-sessiondialogs.bypass_pending");
+  if (!(assistant || s.assistant) && stoppedClaudeModes(s)) return t("chat-sessiondialogs.next_start_detail");
   if (bypassRestarts(s, assistant)) return t("chat-sessiondialogs.bypass_restart_detail");
   if ((assistant || s.assistant) && s.permission_mode !== BYPASS_MODE) return t("chat-sessiondialogs.bypass_next_message");
   return "";
@@ -30,10 +32,11 @@ const asksFirst = (s: Session, assistant?: boolean) => !(assistant || s.assistan
 
 /** What a pick asks first (#3719): going into Allow Everything, and leaving it when the agent cannot come back to it from
  *  here (`bypass_available` false: only a new start picks it). The modes a session lists (#8261) are a switch both ways:
- *  only going into Full access asks. */
+ *  only going into Full access asks. Stopped Claude sessions switch freely for next start (still confirming Full access). */
 export function modeConfirmation(s: Session, to: string, assistant?: boolean): "allow" | "leave" | null {
   if (!asksFirst(s, assistant) || to === s.permission_mode) return null;
   if (to === BYPASS_MODE) return "allow";
+  if (stoppedClaudeModes(s)) return null;
   if (s.permission_mode === BYPASS_MODE && !s.bypass_available && !listedModesOf(s)) return "leave";
   return null;
 }
@@ -67,13 +70,14 @@ export function modeMenuItems(s: Session, pick: (mode: string) => void, opts: { 
   const listed = opts.assistant ? undefined : listedModesOf(s);
   if (listed) return listedMenuItems(s, listed, pick, opts.locked);
   const mode = s.permission_mode;
+  const stopped = !opts.assistant && !opts.locked && stoppedClaudeModes(s);
   const restart = bypassRestarts(s, opts.assistant);
   const note = bypassNote(s, opts.assistant);
   const allowed = s.capabilities?.permission_modes;
-  const choices = switchableModes(opts.assistant || s.assistant, s.agent, canSwitchToBypass(s) || restart);
+  const choices = switchableModes(opts.assistant || s.assistant, s.agent, canSwitchToBypass(s) || restart || stopped);
   const rows: MenuItem[] = (allowed?.length ? choices.filter((m) => allowed.includes(m.id)) : choices).map((m) => {
     const ask = modeConfirmation(s, m.id, opts.assistant);
-    const later = m.id === BYPASS_MODE && note ? note : "";
+    const later = (m.id === BYPASS_MODE || stopped) && note ? note : "";
     return {
       key: m.id,
       label: m.title,

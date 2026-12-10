@@ -170,4 +170,19 @@ describe("Full access by a restart", () => {
     expect(modeMenuItems(agyAgent, () => {})[0].label).toBe(t("lib-session-actions.mode_default"));
     expect(leavePlanTo(agyAgent, "auto")).toBe("default");
   });
+
+  it("offers all modes with next-start note on stopped Claude terminal sessions without restart", () => {
+    const stopped = claude("default", { status: "offline", state: "offline", capabilities: { read: true, terminal: true } });
+    expect(bypassRestarts(stopped)).toBe(false);
+    expect(bypassNote(stopped)).toBe(t("chat-sessiondialogs.next_start_detail"));
+    expect(modeConfirmation(stopped, "bypassPermissions")).toBe("allow");
+    expect(modeConfirmation({ ...stopped, permission_mode: "bypassPermissions" }, "default")).toBeNull();
+    const rows = modeMenuItems(stopped, () => {});
+    const bypass = rows.find((r) => r.key === "bypassPermissions")!;
+    expect(bypass.disabled).toBeFalsy();
+    expect(bypass.detail).toBe(t("chat-sessiondialogs.next_start_detail"));
+    expect(bypass.confirm).toBe(t("chat-sessiondialogs.bypass_confirm"));
+    expect(bypass.confirmDanger).toBe(true);
+    expect(rows.find((r) => r.key === "plan")?.detail).toBe(t("chat-sessiondialogs.next_start_detail"));
+  });
 });

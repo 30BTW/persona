@@ -53,7 +53,7 @@
   "manager_offline": "The hub’s service is restarting or temporarily offline. Wait a moment and try again.",
   "modes_not_running_machine": "This Agent on {machine} has exited. Resume it first, then switch its permission mode.",
   "modes_on_computer_machine": "This Claude session is running directly on {machine} (in the desktop app or another terminal). Change its mode, effort, or model on {machine}.",
-  "modes_process_unknown_machine": "Persona can’t tell which Claude Code process on {machine} runs this session yet, so it couldn’t restart it in Full Access. Wait for the Agent to respond or resume it on {machine}, then try again.",
+  "modes_process_unknown_machine": "Persona couldn’t identify which running Claude Code process on {machine} belongs to this session, so it couldn’t restart it in Full access. Check the terminal on {machine}, or stop and resume the session and try again.",
   "modes_bypass_unavailable_machine": "Full Access can’t be enabled while this Agent is running on {machine}. Check the current mode, or stop and resume it or start a new Agent in Full Access.",
   "modes_no_composer_machine": "Claude Code’s input box isn’t visible in the terminal on {machine} (a dialog may be open, or the Agent may have exited). Check the terminal on {machine}, then try again.",
   "modes_tui_failed_machine": "Couldn’t switch the permission mode in the terminal on {machine}. Check the current mode on {machine}, then try again."

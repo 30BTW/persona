@@ -647,8 +647,8 @@ func (s *stateFile) get(id string) (sessionState, bool) {
 
 func (s *stateFile) personaStart(id string) (sessionState, bool) {
 	row, ok := s.get(id)
-	if ok && isCodexWaitID(id) && row.Launcher == "" {
-		return sessionState{}, false // a manually discovered waiting row only records its pane
+	if ok && row.Launcher == "" && (isCodexWaitID(id) || row.ExternalResume) {
+		return sessionState{}, false // a manually discovered waiting row or external stopped mode pick
 	}
 	return row, ok
 }

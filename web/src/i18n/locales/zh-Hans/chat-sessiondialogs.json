@@ -38,6 +38,8 @@
   "bypass_restart_detail": "本轮结束后将重启会话以使更改生效，对话会继续进行。",
   "bypass_pending": "本轮结束后将重启会话并切换至完全访问",
   "bypass_next_message": "从下一条消息起生效",
+  "saved_next_start": "已保存，下次启动时生效",
+  "next_start_detail": "下次启动时生效",
   "side_title": "在分支会话里提问",
   "side_hint": "分支会话了解这段对话，在同一个文件夹里工作；这里问的内容不会进入原对话，原对话也会继续进行。",
   "side_placeholder": "输入问题…",

@@ -29,6 +29,21 @@ func runAgentModes(t *testing.T, ft *fleetTest, conv string, args map[string]any
 	return ft.s.runTool(context.Background(), "server", conv, "agent_modes", raw)
 }
 
+type agentModesOut struct {
+	res string
+	err error
+}
+
+func startAgentModes(t *testing.T, ft *fleetTest, conv string, args map[string]any) <-chan agentModesOut {
+	t.Helper()
+	done := make(chan agentModesOut, 1)
+	go func() {
+		res, err := runAgentModes(t, ft, conv, args)
+		done <- agentModesOut{res, err}
+	}()
+	return done
+}
+
 func waitAgentModesCard(t *testing.T, s *Service) proto.Interaction {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
@@ -173,22 +188,9 @@ func TestAgentModesPermissionConfirmation(t *testing.T) {
 			},
 		}
 
-		done := make(chan struct {
-			res string
-			err error
-		}, 1)
-		go func() {
-			res, err := runAgentModes(t, ft, "conv1", map[string]any{
-				"machine":         "mac",
-				"session_id":      "s1abcdef",
-				"permission_mode": proto.ModeBypass,
-				"effort":          "high",
-			})
-			done <- struct {
-				res string
-				err error
-			}{res, err}
-		}()
+		done := startAgentModes(t, ft, "conv1", map[string]any{
+			"machine": "mac", "session_id": "s1abcdef", "permission_mode": proto.ModeBypass, "effort": "high",
+		})
 
 		ix := waitAgentModesCard(t, ft.s)
 		if !ix.OwnerProposal || ix.ToolName != "agent_modes" || ix.Kind != proto.IxPermission {
@@ -228,21 +230,9 @@ func TestAgentModesPermissionConfirmation(t *testing.T) {
 		ft := agentModesRig(t)
 		ft.sessions("mac", runningAgentSession("s1abcdef01"))
 
-		done := make(chan struct {
-			res string
-			err error
-		}, 1)
-		go func() {
-			res, err := runAgentModes(t, ft, "conv1", map[string]any{
-				"machine":         "mac",
-				"session_id":      "s1abcdef",
-				"permission_mode": "acceptEdits",
-			})
-			done <- struct {
-				res string
-				err error
-			}{res, err}
-		}()
+		done := startAgentModes(t, ft, "conv1", map[string]any{
+			"machine": "mac", "session_id": "s1abcdef", "permission_mode": "acceptEdits",
+		})
 
 		ix := waitAgentModesCard(t, ft.s)
 		allow := true
@@ -260,21 +250,9 @@ func TestAgentModesPermissionConfirmation(t *testing.T) {
 		ft := agentModesRig(t)
 		ft.sessions("mac", runningAgentSession("s1abcdef01"))
 
-		done := make(chan struct {
-			res string
-			err error
-		}, 1)
-		go func() {
-			res, err := runAgentModes(t, ft, "conv1", map[string]any{
-				"machine":         "mac",
-				"session_id":      "s1abcdef",
-				"permission_mode": "plan",
-			})
-			done <- struct {
-				res string
-				err error
-			}{res, err}
-		}()
+		done := startAgentModes(t, ft, "conv1", map[string]any{
+			"machine": "mac", "session_id": "s1abcdef", "permission_mode": "plan",
+		})
 
 		ix := waitAgentModesCard(t, ft.s)
 		deny := false
@@ -285,6 +263,41 @@ func TestAgentModesPermissionConfirmation(t *testing.T) {
 		}
 		if len(nodeCalls(ft.f)) != 0 {
 			t.Fatalf("node called after decline: %+v", nodeCalls(ft.f))
+		}
+	})
+	t.Run("stopped Claude terminal saves for next start and requires owner phone approval for bypass", func(t *testing.T) {
+		ft := agentModesRig(t)
+		ft.f.hello.Locale = "en"
+		stopped := runningAgentSession("s8abcdef01")
+		stopped.Status, stopped.State = proto.StatusOffline, proto.StateOffline
+		stopped.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true}
+		ft.sessions("mac", stopped)
+		ft.f.nodes = map[string]nodeAnswer{DeviceSessionModes: func(string, json.RawMessage) (any, error) {
+			return map[string]any{"ok": true, "changed": true, "applied": "resume"}, nil
+		}}
+		if res, err := runAgentModes(t, ft, "conv1", map[string]any{"machine": "mac", "session_id": "s8abcdef", "model": "opus", "effort": "high"}); err != nil || !strings.Contains(res, "saved to take effect on next start") {
+			t.Fatalf("stopped model/effort = %q, err = %v", res, err)
+		}
+		for _, tc := range []struct {
+			mode  string
+			allow bool
+			want  string
+		}{{proto.ModeBypass, true, "saved to take effect on next start"}, {"plan", false, "declined"}} {
+			callsBefore := len(nodeCalls(ft.f))
+			done := startAgentModes(t, ft, "conv1", map[string]any{"machine": "mac", "session_id": "s8abcdef", "permission_mode": tc.mode})
+			ix := waitAgentModesCard(t, ft.s)
+			if !ix.OwnerProposal || ix.ToolName != "agent_modes" || ix.Kind != proto.IxPermission {
+				t.Fatalf("card = %+v", ix)
+			}
+			allow := tc.allow
+			answerAgentModesCard(t, ft.s, ix.ID, proto.Resolution{Allow: &allow})
+			out := <-done
+			if out.err != nil || !strings.Contains(out.res, tc.want) {
+				t.Fatalf("stopped %s allow=%v = %q, err = %v", tc.mode, tc.allow, out.res, out.err)
+			}
+			if !tc.allow && len(nodeCalls(ft.f)) != callsBefore {
+				t.Fatalf("node called after owner decline on stopped session")
+			}
 		}
 	})
 }
@@ -367,6 +380,7 @@ func TestAgentModesTargetAndSafetyRefusals(t *testing.T) {
 		asst.Assistant = true
 
 		stopped := runningAgentSession("s2abcdef01")
+		stopped.Agent = "codex"
 		stopped.Status = proto.StatusOffline
 
 		ext := runningAgentSession("s3abcdef01")
@@ -555,19 +569,9 @@ func TestAgentModesPrivacySpaceAndTOCTOU(t *testing.T) {
 				return map[string]any{"ok": true, "changed": true}, nil
 			},
 		}
-		done := make(chan struct {
-			res string
-			err error
-		}, 1)
-		go func() {
-			res, err := runAgentModes(t, ft, "health-chat", map[string]any{
-				"machine": "mac", "session_id": healthAgent.SessionID, "model": "opus",
-			})
-			done <- struct {
-				res string
-				err error
-			}{res, err}
-		}()
+		done := startAgentModes(t, ft, "health-chat", map[string]any{
+			"machine": "mac", "session_id": healthAgent.SessionID, "model": "opus",
+		})
 		ix := waitAgentModesCard(t, ft.s)
 		if !ix.OwnerProposal || ix.ToolName != "agent_modes" {
 			t.Fatalf("health outbound card = %+v", ix)
@@ -585,23 +589,14 @@ func TestAgentModesPrivacySpaceAndTOCTOU(t *testing.T) {
 		s := runningAgentSession("s1abcdef01")
 		ft.sessions("mac", s)
 
-		done := make(chan struct {
-			res string
-			err error
-		}, 1)
-		go func() {
-			res, err := runAgentModes(t, ft, "conv1", map[string]any{
-				"machine": "mac", "session_id": "s1abcdef", "permission_mode": "acceptEdits",
-			})
-			done <- struct {
-				res string
-				err error
-			}{res, err}
-		}()
+		done := startAgentModes(t, ft, "conv1", map[string]any{
+			"machine": "mac", "session_id": "s1abcdef", "permission_mode": "acceptEdits",
+		})
 
 		ix := waitAgentModesCard(t, ft.s)
-		// While the owner card is pending, the target stops.
+		// While the owner card is pending, the target stops on an engine that does not persist offline modes.
 		stopped := s
+		stopped.Agent = "codex"
 		stopped.Status = proto.StatusOffline
 		ft.sessions("mac", stopped)
 

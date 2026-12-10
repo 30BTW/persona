@@ -177,8 +177,11 @@ describe("what a pick sends", () => {
 
   it("nothing for another launcher, or another model where the agent can't switch", () => {
     expect(pickPlan(session(), { provider: "claude", model: "haiku" }, () => claudeList)).toBeNull();
-    expect(pickPlan(session({ status: "offline", state: "offline" }), { provider: "gateway", model: "haiku" }, () => claudeList)).toBeNull();
+    expect(pickPlan(session({ status: "offline", state: "offline", agent_surface: "desktop" }), { provider: "gateway", model: "haiku" }, () => claudeList)).toBeNull();
     expect(pickPlan(codex(), { provider: "cx", model: "gpt-5.5-mini" }, () => codexList)).toBeNull();
+    // Offline Claude terminal sessions save model + effort for next start on their own launcher.
+    expect(pickPlan(session({ status: "offline", state: "offline" }), { provider: "gateway", model: "haiku", effort: "low" }, () => claudeList)).toEqual([{ model: "haiku" }, { effort: "low" }]);
+    expect(pickPlan(session({ status: "offline", state: "offline" }), { provider: "claude", model: "haiku" }, () => claudeList, { switching: true })).toBeNull();
   });
 
   it("a Codex thread: its effort and its speed, Standard back from Fast", () => {

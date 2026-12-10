@@ -53,7 +53,7 @@
   "manager_offline": "ハブのサービスが再起動中または一時的にオフラインです。少し待ってからもう一度お試しください。",
   "modes_not_running_machine": "{machine} のこの Agent は終了しています。先に再開してから切り替えてください。",
   "modes_on_computer_machine": "この Claude セッションは {machine} 上（デスクトップアプリまたは別のターミナル）で直接動いています。モード、思考の強さ、モデルは {machine} で変更してください。",
-  "modes_process_unknown_machine": "Persona は {machine} でこのセッションの Claude Code プロセスをまだ特定できないため、「完全アクセス」で再起動できませんでした。Agent の応答を待つか、{machine} で再開してからもう一度お試しください。",
+  "modes_process_unknown_machine": "Persona は {machine} でこのセッションの Claude Code プロセスを特定できなかったため、「フルアクセス」で安全に再起動できませんでした。{machine} のターミナルを確認するか、セッションを停止して再開してからもう一度お試しください。",
   "modes_bypass_unavailable_machine": "{machine} で実行中のこの Agent は「完全アクセス」に切り替えられません。現在の権限モードを確認するか、ターミナル画面で停止・再開するか、新しく Agent を起動してください。",
   "modes_no_composer_machine": "{machine} のターミナルに Claude Code の入力欄が見えません（ダイアログが開いているか、Agent が終了している可能性があります）。{machine} のターミナルを確認してからもう一度お試しください。",
   "modes_tui_failed_machine": "{machine} のターミナルで権限モードを切り替えられませんでした。{machine} で現在のモードを確認してからもう一度お試しください。"

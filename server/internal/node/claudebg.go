@@ -934,6 +934,11 @@ func (n *Node) drivenClaudePane(id string) (string, bool) {
 		}
 		refs = append(refs, n.enginePaneRefs(paneEnvOfPID(c.pid))...)
 	}
+	if len(refs) == 0 {
+		if proc := n.findLiveClaudeBySessionID(id, "", ""); proc.pid > 0 {
+			refs = append(refs, n.enginePaneRefs(paneEnvOfPID(proc.pid))...)
+		}
+	}
 	enabled := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		kind := host.ParsePane(ref).Kind
@@ -947,14 +952,32 @@ func (n *Node) drivenClaudePane(id string) (string, bool) {
 	n.mu.Lock()
 	last := n.lastPanes[id]
 	current := map[string]bool{}
+	otherSession := map[string]bool{}
 	for _, agents := range n.hostAgents {
 		for _, a := range agents {
-			if a.Agent == "claude" && a.PaneID != "" {
+			if a.PaneID == "" {
+				continue
+			}
+			if sid := a.SessionID(); sid != "" && sid != id {
+				otherSession[a.PaneID] = true
+				continue
+			}
+			if a.Agent == "claude" {
 				current[a.PaneID] = true
 			}
 		}
 	}
 	n.mu.Unlock()
+	filtered := make([]string, 0, len(enabled))
+	for _, ref := range enabled {
+		if !otherSession[ref] {
+			filtered = append(filtered, ref)
+		}
+	}
+	if len(filtered) == 0 {
+		return "", false
+	}
+	enabled = filtered
 	for _, ref := range enabled {
 		if ref == last {
 			return ref, true

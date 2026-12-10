@@ -56,6 +56,7 @@ describe("modeChangesOf", () => {
 describe("ModeChangeDivider", () => {
   it("says who changed what in quotes, and how a restart went and why (tests run in zh-Hans)", () => {
     expect(modeChangeLabel(change(1, { to: "bypassPermissions", applied: "restart" }))).toBe("Phone 选择了「完全访问」，本轮结束后将重启会话并切换至该模式");
+    expect(modeChangeLabel(change(1, { to: "bypassPermissions", applied: "resume" }))).toBe("Phone 已将权限模式保存为「完全访问」，下次启动时生效");
     expect(modeChangeLabel(change(1))).toBe("Phone 将权限模式从「默认权限」更改为「允许编辑」");
     expect(modeChangeLabel(change(1, { from: "" }))).toBe("Phone 将权限模式更改为「允许编辑」");
     expect(modeChangeLabel(change(1, { actor_kind: "hub", device_name: "" }))).toBe("Persona 服务器 将权限模式从「默认权限」更改为「允许编辑」");

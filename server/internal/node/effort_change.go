@@ -101,6 +101,15 @@ func (n *Node) setTerminalEffort(ctx context.Context, id, pane, effort string, p
 	share := n.switches()
 	if live && a.Agent == "claude" && a.PaneID == pane {
 		share.confirmTerminalEffort(id, pane, effort)
+		if n.state != nil {
+			n.state.update(id, func(st *sessionState) bool {
+				if st.AppEffort == "" || st.AppEffort == effort {
+					return false
+				}
+				st.AppEffort, st.ModelEffort = effort, effort
+				return true
+			})
+		}
 		if serving := share.serving(); serving != nil && serving != n {
 			serving.notifySessionsSoon()
 		}

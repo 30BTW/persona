@@ -86,7 +86,7 @@ export function agentCommands<C extends { text: string; agent?: boolean; source?
   return all
     .filter((c) => {
       const word = c.text.trim();
-      if (word === "/model") return canSwitchModel(s);
+      if (word === "/model") return st !== "offline" && canSwitchModel(s);
       if (word === "/compact") return takesTypedCommands(s);
       if (word === "/context") return claudeTerminal(s);
       if (word === PERMISSIONS_COMMAND) return canPickPermissions(s);

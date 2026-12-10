@@ -40,6 +40,8 @@
   "bypass_restart_detail": "Restarts the session to apply it once this turn ends; the conversation carries on",
   "bypass_pending": "The session restarts in Full access once this turn ends",
   "bypass_next_message": "Takes effect from the next message",
+  "saved_next_start": "Saved. Takes effect on next start.",
+  "next_start_detail": "Takes effect on next start",
   "side_title": "Ask on the side",
   "side_hint": "A side chat knows this conversation and works in the same folder, but nothing you ask here goes into it, and it keeps running.",
   "side_placeholder": "Ask a question…",

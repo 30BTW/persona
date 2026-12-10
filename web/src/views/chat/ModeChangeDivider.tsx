@@ -40,6 +40,7 @@ export function modeChangeLabel(c: ModeChange, session?: Session): string {
       return because ? t("chat-modes.restart_dropped_why", { to, why: because }) : t("chat-modes.restart_dropped", { to });
   }
   if (c.applied === "restart") return t("chat-modes.restart_queued", { who: who(c), to });
+  if (c.applied === "resume") return t("chat-modes.resume_saved", { who: who(c), to });
   const from = modeName(c.from, session);
   return from && from !== to ? t("chat-modes.changed_from", { who: who(c), from, to }) : t("chat-modes.changed_to", { who: who(c), to });
 }
