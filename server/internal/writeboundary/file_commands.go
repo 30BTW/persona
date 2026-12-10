@@ -140,6 +140,14 @@ func (c *shellCheck) existingTreeSafe(root string) bool {
 				safe = false
 				return filepath.SkipAll
 			}
+			return nil
+		}
+		if !d.IsDir() {
+			info, infoErr := d.Info()
+			if infoErr != nil || !info.Mode().IsRegular() || !singleFileLink(info) {
+				safe = false
+				return filepath.SkipAll
+			}
 		}
 		return nil
 	})

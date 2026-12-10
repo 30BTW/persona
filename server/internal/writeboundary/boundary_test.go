@@ -303,3 +303,36 @@ func TestPowerShellBoundaryAllowsPlainReadsAndStopsWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestRecursiveCopyDestinationTreeHardlink(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	cleanDir := filepath.Join(f.memory, "clean-dest")
+	if err := os.MkdirAll(cleanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cleanDir, "normal.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	hardlinkDir := filepath.Join(f.memory, "hardlink-dest")
+	if err := os.MkdirAll(hardlinkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(f.repo, "hardlink-target"), filepath.Join(hardlinkDir, "linked.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := b.CheckCommand(f.repo, "cp -r "+f.repo+"/dir/. "+cleanDir); got.Action() != Pass {
+		t.Fatalf("clean existing destination tree should pass, got %+v", got)
+	}
+	for _, cmd := range []string{
+		"cp -r " + f.repo + "/dir/. " + hardlinkDir,
+		"cp -a " + f.repo + "/dir/ " + hardlinkDir,
+	} {
+		if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+			t.Errorf("%q should be denied when destination tree contains hardlinked file, got %+v", cmd, got)
+		}
+	}
+}
