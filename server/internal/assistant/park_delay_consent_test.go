@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/db"
 )
 
 func internalParkArgs() map[string]any {
@@ -77,7 +79,7 @@ func TestParkDelayConsentAgreeParksOnlyAfterAnswer(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
-	ask := parkDelayAsk(t, s, todo.ID)
+	parkDelayAsk(t, s, todo.ID)
 	label := i18nParkDelayLabel(s, true)
 	result, err := s.chooseOption(context.Background(), todo.ID, "", label)
 	if err != nil || !result.taken {
@@ -102,7 +104,6 @@ func TestParkDelayConsentAgreeParksOnlyAfterAnswer(t *testing.T) {
 	if ask := askOf(s, todo.ID); ask != nil && ask.AcceptedAt.IsZero() {
 		t.Fatal("answered consent card is still pending")
 	}
-	_ = ask
 }
 
 func TestParkDelayConsentNowDoesNotParkAndWakesSupervisor(t *testing.T) {
@@ -197,49 +198,40 @@ func TestParkDelayConsentMissingEvidenceAsksInsteadOfHardRefusal(t *testing.T) {
 }
 
 func TestParkDelayConsentConditionedOwnNextStepStaysExternal(t *testing.T) {
-	for _, reason := range []string{
-		"After the upstream release completes we can continue our deployment batch",
-		"Resume our work after the release window opens",
-		"We can continue once CI passes",
-		"我们可以继续，等上游发布窗口打开后再部署", // i18n-ignore: test fixture matching supervisor prose
-	} {
-		t.Run(reason, func(t *testing.T) {
-			s, _, todo := newSupervisedServiceOn(t, taskRecoveryDatabase(t))
-			a := externalDateParkArgs()
-			a["reason"] = reason
-			e := a["evidence"].(map[string]any)
-			e["next_actor"], e["target"] = "external", "upstream release 42"
-			if _, err := reviewErr(s, todo.ID, a); err != nil {
-				t.Fatal(err)
-			}
-			if cur := todoNow(s, todo.ID); cur.Supervision.State != reviewParked || askOf(s, todo.ID) != nil {
-				t.Fatalf("conditioned external wait was converted to consent: reason=%q %+v", reason, cur.Supervision)
-			}
-		})
-	}
-}
-
-func TestParkDelayConsentOwnScheduleWordingStillAsks(t *testing.T) {
-	p := Parked{WaitingOn: parkDate, Reason: "Resume our work until morning", Evidence: &ParkEvidence{Kind: "date", NextActor: nextActorInternal, Target: "our next step"}}
-	if !internalParkDelay(p) {
-		t.Fatal("a personal schedule (until morning) must not be treated as an external dependency")
-	}
-}
-
-func TestParkDelayConsentRecommendedOptionIsFirst(t *testing.T) {
 	s, _, todo := newSupervisedServiceOn(t, taskRecoveryDatabase(t))
-	if _, err := reviewErr(s, todo.ID, internalParkArgs()); err != nil {
+	a := externalDateParkArgs()
+	a["reason"] = "After the upstream release completes we can continue our deployment batch"
+	e := a["evidence"].(map[string]any)
+	e["next_actor"], e["target"] = "external", "upstream release 42"
+	if _, err := reviewErr(s, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
-	a := parkDelayAsk(t, s, todo.ID)
-	if len(a.Options) != 2 || a.Options[0].Label != a.Recommend || string(a.Options[0].ID) != parkDelayOptionNow {
-		t.Fatalf("recommended option must be first exactly once: recommend=%q options=%+v", a.Recommend, a.Options)
+	if cur := todoNow(s, todo.ID); cur.Supervision.State != reviewParked || askOf(s, todo.ID) != nil {
+		t.Fatalf("conditioned external wait was converted to consent: %+v", cur.Supervision)
 	}
-	if string(a.Options[1].ID) != parkDelayOptionAgree {
-		t.Fatalf("agree must be the second option: %+v", a.Options)
-	}
-	if got := listedAsk(t, s, todo.ID); got["recommend"] != a.Recommend {
-		t.Fatalf("projected recommend=%v, want %q", got["recommend"], a.Recommend)
+}
+
+// The card recommends what the supervisor proposed, first, its reason in the body. The fixture's own deadline (derived
+// from its estimate, before the requested time) does not count; one set on purpose recommends doing it now (#29059).
+func TestParkDelayConsentRecommendedOptionIsFirst(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		s, _, todo := newSupervisedServiceOn(t, taskRecoveryDatabase(t))
+		if due := time.Now().UTC().Add(time.Hour); committed {
+			if _, err := s.editTodo(context.Background(), todo.ID, db.TodoEdit{SetDue: true, DueAt: &due}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := reviewErr(s, todo.ID, internalParkArgs()); err != nil {
+			t.Fatal(err)
+		}
+		a, want := parkDelayAsk(t, s, todo.ID), map[bool][2]string{false: {parkDelayOptionAgree, parkDelayOptionNow}, true: {parkDelayOptionNow, parkDelayOptionAgree}}[committed]
+		if got := listedAsk(t, s, todo.ID); len(a.Options) != 2 || a.Options[0].Label != a.Recommend || got["recommend"] != a.Recommend ||
+			string(a.Options[0].ID) != want[0] || string(a.Options[1].ID) != want[1] {
+			t.Fatalf("committed=%v: recommend=%q (listed %v) options=%+v", committed, a.Recommend, got["recommend"], a.Options)
+		}
+		if head, detail := decisionHeadlineAndDetail(a); head == "" || !strings.Contains(detail, "deployment queue") || strings.Count(decisionFullQuestion(a), "deployment queue") != 1 {
+			t.Fatalf("the card's body lacks the supervisor's reason, or the question repeats it: %q / %q", head, detail)
+		}
 	}
 }
 

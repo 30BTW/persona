@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -60,7 +61,7 @@ func prepareInternalDateEvidence(reason, waitingOn string, input *ParkEvidence) 
 	if input != nil {
 		actor = strings.TrimSpace(input.NextActor)
 	}
-	if parkEvidenceHasExternalObject(input) && strings.EqualFold(actor, nextActorExternal) && !unconditionalInternalDelay(reason) {
+	if parkEvidenceHasExternalObject(input) && strings.EqualFold(actor, nextActorExternal) && !parkconsent.UnconditionalInternalDelay(reason) {
 		return input // a complete explicitly external date wait keeps the unchanged strict evidence contract
 	}
 	e := input
@@ -86,7 +87,7 @@ func internalDelayReason(e *ParkEvidence, reason string) bool {
 	if e != nil && strings.EqualFold(strings.TrimSpace(e.NextActor), nextActorInternal) {
 		return true
 	}
-	return unconditionalInternalDelay(reason)
+	return parkconsent.UnconditionalInternalDelay(reason)
 }
 
 // internalParkDelay reports whether a date park is evidently the supervisor's own postponement. An owner decision
@@ -99,7 +100,7 @@ func internalParkDelay(p Parked) bool {
 	if p.Evidence != nil && strings.EqualFold(strings.TrimSpace(p.Evidence.NextActor), "owner") {
 		return false
 	}
-	if unconditionalInternalDelay(p.Reason) {
+	if parkconsent.UnconditionalInternalDelay(p.Reason) {
 		return true
 	}
 	if p.Evidence != nil && strings.EqualFold(strings.TrimSpace(p.Evidence.NextActor), nextActorExternal) {
@@ -113,23 +114,38 @@ func internalParkDelay(p Parked) bool {
 
 // parkDelayDecisionForLang builds the consent decision. why_owner=priority keeps it out of irreversible/
 // visible-to-others UI treatment. The caller leaves Deadline zero and Reversible false: silence is never consent.
-func parkDelayDecisionForLang(l i18n.Lang, p Parked, loc *time.Location) reviewDecision {
-	when := p.Until.In(loc).Format(toolTimeLayout)
-	return reviewDecision{
-		WhyOwner: whyPriority,
-		Headline: i18n.T(l, "assistant-reports.park_delay_headline"),
-		Reason: i18n.T(l, "assistant-reports.park_delay_reason", i18n.Args{
-			"when": when, "reason": p.Reason,
-		}),
-		Recommend: i18n.T(l, "assistant-reports.park_delay_now"),
-		Options: []DecisionOption{
-			{ID: parkDelayOptionNow, Label: i18n.T(l, "assistant-reports.park_delay_now"),
-				LeadsTo: i18n.T(l, "assistant-reports.park_delay_now_leads")},
-			{ID: parkDelayOptionAgree, Label: i18n.T(l, "assistant-reports.park_delay_agree"),
-				LeadsTo: i18n.T(l, "assistant-reports.park_delay_agree_leads", i18n.Args{"when": when})},
-		},
-		CostOfWaiting: i18n.T(l, "assistant-reports.park_delay_cost"),
+// It recommends what the supervisor proposing the delay judged (parkconsent.RecommendNow, due from committedDue), the
+// recommended option first, and its detail, the card's body, says the supervisor's reason and the wake time.
+func parkDelayDecisionForLang(l i18n.Lang, p Parked, due time.Time, loc *time.Location) reviewDecision {
+	args := i18n.Args{"when": p.Until.In(loc).Format(toolTimeLayout), "reason": p.Reason, "due": due.In(loc).Format(toolTimeLayout)}
+	reason := i18n.T(l, "assistant-reports.park_delay_reason", args)
+	if parkconsent.PastDue(p.Until, due) {
+		reason = i18n.T(l, "assistant-reports.park_delay_reason_past_due", args)
 	}
+	now := DecisionOption{ID: parkDelayOptionNow, Label: i18n.T(l, "assistant-reports.park_delay_now"),
+		LeadsTo: i18n.T(l, "assistant-reports.park_delay_now_leads")}
+	agree := DecisionOption{ID: parkDelayOptionAgree, Label: i18n.T(l, "assistant-reports.park_delay_agree"),
+		LeadsTo: i18n.T(l, "assistant-reports.park_delay_agree_leads", args)}
+	options, cost := []DecisionOption{agree, now}, "assistant-reports.park_delay_agree_cost"
+	if parkconsent.RecommendNow(p.Reason, p.Until, due) {
+		options, cost = []DecisionOption{now, agree}, "assistant-reports.park_delay_cost"
+	}
+	return reviewDecision{WhyOwner: whyPriority, Headline: i18n.T(l, "assistant-reports.park_delay_headline"), Reason: reason,
+		EvidenceDetail: reason, Recommend: options[0].Label, Options: options, CostOfWaiting: i18n.T(l, cost)}
+}
+
+// committedDue is the deadline task t (of plan; nil: none) was given on purpose, the moment it is due by in loc; zero
+// without one. The deadline the hub derives from a task's estimate at its start (plan_due.go, dueAuto) watches for a
+// stuck task and nobody committed to it, so while the task still has it, it does not count: nearly every overnight
+// postponement would pass it. A due given to task_plan, kept from the to-do, or moved since, counts.
+func committedDue(t Todo, plan *TaskPlan, loc *time.Location) time.Time {
+	by, ok := t.dueBy(loc)
+	if plan != nil && slices.ContainsFunc(plan.Tasks, func(pt PlanTask) bool {
+		return pt.TodoID == t.ID && pt.DueSource == dueAuto && pt.Due == todoDueString(t)
+	}) || !ok {
+		return time.Time{}
+	}
+	return by
 }
 
 // pendingParkDelay returns the unconsumed consent on v's latest review.
@@ -169,54 +185,6 @@ func (p *parkDelayState) answerLabel(agree bool, l i18n.Lang) string {
 		return i18n.T(l, "assistant-reports.park_delay_agree")
 	}
 	return i18n.T(l, "assistant-reports.park_delay_now")
-}
-
-// unconditionalInternalDelay rejects a statement conditioned on an external event ("after CI passes we can
-// continue"), which describes an external wait even when it names our own Agent.
-func unconditionalInternalDelay(text string) bool {
-	text = strings.ToLower(text)
-	phrases := []string{ // i18n-ignore: matching supervisor prose in en/zh-Hans/ja, not user-facing copy
-		"our next step", "our own next step", "we can continue", "we can proceed", "we can do it",
-		"we could continue", "we could proceed", "we could do it", "we will continue", "we will proceed",
-		"the agent can continue", "the agent can proceed", "the agent can do", "the worker can continue",
-		"the worker can proceed", "the supervisor can continue", "the supervisor can proceed",
-		"the next step is ours", "continue ourselves", "proceed ourselves", "do it ourselves",
-		"resume our work", "resume the work", "our own schedule",
-		"no external event is needed", "nothing external is needed",
-		"内部下一步", "下一步由我们", "我们可以现在继续", "我们可以现在推进", "我们现在就能做", "我们可以继续", // i18n-ignore: supervisor prose matched as data, not UI copy
-		"主管可以继续", "agent 可以继续", "agent 可以推进", "worker 可以继续", "无需外部事件", "不需要外部变化", // i18n-ignore: supervisor prose matched as data, not UI copy
-		"我们自己的节奏", // i18n-ignore: supervisor prose matched as data, not UI copy
-	}
-	conditionals := []string{"when ", "after ", "once ", "until ", "if ", "unless ", "depending on", "following ", // i18n-ignore: matches supervisor prose, not UI text
-		"之后", "然后", "如果", "除非", "等上游", "等外部", "待外部", "等 CI", "等 ci"} // i18n-ignore: supervisor prose matched as data, not UI copy
-	// A condition after the phrase only counts when it names an external event. "until morning" and "after lunch"
-	// are the supervisor's own schedule, not an upstream dependency.
-	postMarkers := []string{"when ", "after ", "once ", "if ", "unless ", "depending on", "following ", // i18n-ignore: supervisor prose matched as data
-		"如果", "除非", "等上游", "等外部", "待外部", "等 ci"} // i18n-ignore: supervisor prose matched as data
-	externalCues := []string{"upstream", "release", "ci", "pr", "pull request", "review", "merge", "deploy", // i18n-ignore: external-event vocabulary in supervisor prose
-		"approval", "reply", "response", "external", "someone else", "maintainer",
-		"上游", "外部", "发布", "合并", "评审", "回复", "部署"} // i18n-ignore: supervisor prose matched as data
-	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool {
-		return r == '\n' || r == '.' || r == ';' || r == '。' || r == '；'
-	}) {
-		for _, phrase := range phrases {
-			i := strings.Index(sentence, phrase)
-			if i < 0 {
-				continue
-			}
-			before := sentence[:i]
-			after := sentence[i+len(phrase):]
-			if slices.ContainsFunc(conditionals, func(marker string) bool { return strings.Contains(before, marker) }) {
-				continue
-			}
-			if slices.ContainsFunc(postMarkers, func(marker string) bool { return strings.Contains(after, marker) }) &&
-				slices.ContainsFunc(externalCues, func(cue string) bool { return strings.Contains(after, cue) }) {
-				continue
-			}
-			return true
-		}
-	}
-	return false
 }
 
 // decideParkDelay handles an explicit answer to the internal-delay consent. The decision row and answered ask are

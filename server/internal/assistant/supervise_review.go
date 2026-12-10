@@ -401,7 +401,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if parkDelayConsent {
 		// An internal date delay is not admitted silently. Turn this same call into a needs_user consent decision;
 		// the original park is kept on the review and appended only after the owner explicitly agrees.
-		decision = parkDelayDecisionForLang(s.botLang(ctx), park, s.location(ctx))
+		loc := s.location(ctx)
+		plan, _ := s.loadPlan(ctx, t.PlanID)
+		decision = parkDelayDecisionForLang(s.botLang(ctx), park, committedDue(t, plan, loc), loc)
 		decided = true
 		verdict = reviewNeedsUser
 		checkSource = parkDelayCheck

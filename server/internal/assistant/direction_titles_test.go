@@ -29,6 +29,9 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	if got := directionSessionTitle(t, snap, "lead0001"); got != "Platform supervisor" {
 		t.Fatalf("active direction title: %q", got)
 	}
+	if from, _ := e.s.decisionBackground(ctx, Todo{ID: "todo_x", Origin: "lead0001"}); from.Title != "Platform supervisor" {
+		t.Fatalf("a decision from the leader is not named by its direction: %+v", from) // #29059
+	}
 	if got := directionSessionTitle(t, snap, "conv_main"); got != "Persona" {
 		t.Fatalf("main title changed: %q", got)
 	}
@@ -54,6 +57,9 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	}
 	if got := directionSessionTitle(t, e.s.snapshot(ctx), "lead0001"); got != "Handoff notes" {
 		t.Fatalf("cleared name's fallback: %q", got)
+	}
+	if from, _ := e.s.decisionBackground(ctx, Todo{ID: "todo_x", Origin: "lead0001"}); from.Title == "Platform supervisor" {
+		t.Fatalf("an unnamed direction's decision keeps the old name: %+v", from)
 	}
 	stored, _ := e.s.conversationTitles()
 	if stored["lead0001"] != raw["lead0001"] {

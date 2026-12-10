@@ -173,6 +173,8 @@
   "park_delay_now": "现在就做",
   "park_delay_now_leads": "不记录搁置，立即唤醒主管继续推进任务。",
   "park_delay_cost": "等待可能延误主管或 Agent 本可继续推进的工作。",
+  "park_delay_reason_past_due": "主管想推迟到 {when}，理由：{reason}。这会晚于任务的截止时间（{due}）。你没有回答前，任务不会被搁置。",
+  "park_delay_agree_cost": "你回答前，任务既不会搁置，也不会继续。",
   "decision_response_decide_yourself": "你来定",
   "decision_response_not_what_i_asked": "这不是我要的",
   "decision_response_explain_first": "先讲清背景",

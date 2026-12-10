@@ -377,7 +377,8 @@ func readDecisionSpec(in decisionSpec, modelLed bool) (reviewDecision, error) {
 }
 
 // askFrom is where a decision's task came from, as the hub knows it: the conversation that opened it (Main: the main
-// conversation; Title its name, "" when it has none), when, and the owner's message that led to it (the one its brief
+// conversation; Title its name: a direction leader's direction name, else the conversation's own title, "" when it
+// has none), when, and the owner's message that led to it (the one its brief
 // froze, else the first one they typed to the task). ByAssistant: the
 // to-do records no message of the owner's, so it is told as started by the assistant, not guessed.
 type askFrom = assistantwire.TodoDecisionOrigin
@@ -387,8 +388,18 @@ type askFrom = assistantwire.TodoDecisionOrigin
 func (s *Service) decisionBackground(ctx context.Context, t Todo) (*askFrom, string) {
 	from := &askFrom{Conversation: wireids.ConversationID(t.Origin), At: t.CreatedAt, ByAssistant: true}
 	here := s.settings(ctx)
+	leader := "" // a direction leader is known by its direction's name (the owner's, else its project's), not its chat's title
+	if d := s.directionOf(t.Origin); d != nil {
+		pn, ok := map[string]string(nil), false
+		if d.Name == "" && d.Project != "" {
+			pn, ok = s.projectNames(ctx, d.Project)
+		}
+		leader = strings.TrimSpace(nameOf(d, "", pn, ok))
+	}
 	if t.Origin != "" && t.Origin == here.Main {
 		from.Main = true
+	} else if leader != "" {
+		from.Title = clip(oneLine(leader), 60)
 	} else if t.Origin != "" {
 		if c, ok := s.session(ctx, s.directionMachine(ctx, here, t.Origin), t.Origin); ok {
 			if name := conversationName(c, ""); name != "" && strings.TrimSpace(c.Title) == name {
