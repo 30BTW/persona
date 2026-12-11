@@ -1027,6 +1027,22 @@ func TestProtectedStrictTaskKeepsOneSameModelRetry(t *testing.T) {
 	}
 }
 
+func TestStrictTaskSkipsLocalNetworkRetry(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	for _, failure := range []string{
+		"API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+		"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+		"stream disconnected before completion: custom provider connection failed: DNS 解析失败",
+	} {
+		n, sent := recoveryTestNode(t, id, false, true)
+		p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Strict: true, Model: "primary-model", FollowsSetting: true}}
+		n.procs[id] = p
+		if n.recoverAssistantResult(p, true, failure, proto.TurnErrorTransient, assistantRecordKind) || len(sent) != 0 {
+			t.Fatalf("strict task retried local network failure %q (sent=%d)", failure, len(sent))
+		}
+	}
+}
+
 func TestProbeModelRecoveriesSkipsAlreadyReturning(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 

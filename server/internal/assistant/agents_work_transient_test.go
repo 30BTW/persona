@@ -13,21 +13,6 @@ import (
 
 // Transient model errors are continued by default, as a rule, also with the triage off (transient_retry, #3208).
 
-func TestRateLimitError(t *testing.T) {
-	for text, want := range map[string]bool{
-		"API Error: 429 Too Many Requests":    true,
-		"API Error: rate_limit_error":         true,
-		"API Error: Rate limit reached":       true,
-		"API Error: 503 no eligible upstream": false,
-		"API Error: Connection error.":        false,
-		"API Error: timed out after 4290ms":   false,
-	} {
-		if got := rateLimitError(text); got != want {
-			t.Errorf("rateLimitError(%q) = %v, want %v", text, got, want)
-		}
-	}
-}
-
 // Unset switches: transient_retry on, everything else off; a PUT that leaves it out keeps it.
 func TestTransientRetrySwitch(t *testing.T) {
 	if sw := (TriageSwitches{}); !sw.transientOn() || !sw.active() || sw.Enabled {

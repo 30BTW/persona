@@ -284,7 +284,8 @@ func ClassifyTransientErrorText(text string) string {
 	if proto.UnrecoverableTurnErrorCode(t) != "" ||
 		assistantwire.ImageLimitErrorText(t) ||
 		assistantwire.ContextTooLongErrorText(t) ||
-		assistantwire.ToolSearchRefused(t) {
+		assistantwire.ToolSearchRefused(t) ||
+		modelretry.LocalNetworkFailure(t) {
 		return ""
 	}
 	if hasBoundedHTTPStatus(t, transientPermanentStatusCodes) || containsAnyFold(t, transientPermanentMarkers) {

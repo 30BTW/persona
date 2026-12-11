@@ -64,7 +64,7 @@ func containsMarker(text string, markers []string) bool {
 // Temporary requires positive evidence of a recoverable failure. Permanent
 // evidence wins even when an error also quotes an upstream temporary failure.
 func Temporary(text string) bool {
-	return !Permanent(text) && (AccountExhausted(text) || RateLimited(text) || upstreamFailure(text) ||
+	return !Permanent(text) && (AccountExhausted(text) || LocalNetworkFailure(text) || RateLimited(text) || upstreamFailure(text) ||
 		gatewayFailure(text) || containsMarker(text, transientNetworkWords))
 }
 
@@ -111,6 +111,41 @@ var transientNetworkWords = []string{
 	"fetch failed", "stream disconnected", "stream error",
 }
 
+var localNetworkFailureWords = []string{
+	"no such host",
+	"enotfound",
+	"eai_noname",
+	"eai_nodata",
+	"eai_fail",
+	"nodename nor servname",
+	"name or service not known",
+	"no such host is known",
+	"could not resolve host",
+	"failed to lookup address information",
+	"dns lookup failed",
+	"dns resolution failed",
+	"dns error",
+	"nxdomain",
+	"dns 解析失败", // i18n-ignore: matches localized gateway DNS error
+	"域名解析失败",   // i18n-ignore: matches localized gateway DNS error
+	"network is unreachable",
+	"network unreachable",
+	"enetunreach",
+	"network is down",
+	"enetdown",
+	"no route to host",
+	"ehostunreach",
+	"host is down",
+	"ehostdown",
+	"failedtoopensocket",
+	"econnrefused",
+	"connection refused",
+	"proxyconnect",
+	"unable to connect to proxy",
+	"failed to connect to proxy",
+	"proxy connection refused",
+}
+
 var permanentWords = []string{
 	"unauthorized", "authentication", "permission denied", "access denied", "forbidden", "invalid api key",
 	"api key missing", "missing api key", "not logged in", "sign in", "login required", "token expired",
@@ -127,6 +162,23 @@ var permanentWords = []string{
 // transient classification; the caller's policy decides whether to retry it.
 func AccountExhausted(text string) bool {
 	return containsMarker(text, accountExhaustedWords)
+}
+
+// LocalNetworkFailure recognizes host-side reachability failures—DNS
+// resolution errors, unreachable networks/routes/sockets, refused connections,
+// and local proxy failures—indicating the machine itself cannot reach the
+// endpoint (for example offline, VPN disconnected, or local proxy down).
+// Automatic continuation on the same launcher cannot fix these, while manual
+// Retry remains available once connectivity returns.
+//
+// Explicit upstream HTTP 5xx/429 responses and upstream-server wording are
+// excluded: reaching the remote gateway proves local connectivity works (for
+// example, HTTP 502 Bad Gateway reporting an upstream connection refused).
+func LocalNetworkFailure(text string) bool {
+	if Permanent(text) || RateLimited(text) || upstreamFailure(text) {
+		return false
+	}
+	return containsMarker(text, localNetworkFailureWords)
 }
 
 // RateLimited recognizes throttling by HTTP status or provider error text.

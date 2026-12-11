@@ -738,12 +738,7 @@ func transientRateLimited(c proto.Session) bool {
 		modelretry.Permanent(c.TurnError) || runtimeStepDesync(c) {
 		return false
 	}
-	return c.TurnErrorCode == proto.TurnErrorRateLimited || rateLimitError(c.TurnError)
-}
-
-// rateLimitError recognizes rate-limit text from runtimes that do not provide a code.
-func rateLimitError(text string) bool {
-	return modelretry.RateLimited(text)
+	return c.TurnErrorCode == proto.TurnErrorRateLimited || modelretry.RateLimited(c.TurnError)
 }
 
 // capacityUnavailableTurn reports whether c ended on a transient upstream model-capacity shortage

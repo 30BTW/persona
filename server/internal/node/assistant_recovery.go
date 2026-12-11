@@ -347,7 +347,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 	transient404 := missing && !unavailable && p.replyModel != "" && !p.repliedAt.IsZero() &&
 		time.Since(p.repliedAt) < assistantAnsweredRecently
 	p.mu.Unlock()
-	if failed && (!strict || modelretry.Permanent(result)) &&
+	if failed && (!strict || modelretry.Permanent(result) || modelretry.LocalNetworkFailure(result)) &&
 		(modelretry.Temporary(result) || modelretry.Permanent(result) || slices.Contains(kinds, assistantModelServiceFailure) || len(kinds) > 0 && kinds[0] == proto.TurnErrorTransient) &&
 		!assistantSafeguardsRefusal(result) && !assistantModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) && ModelRecoveryReason(result) != proto.ModelRecoveryReasonQuota {
 		// Ordinary service failures go to the manager's durable scheduler. Strict task turns keep their
