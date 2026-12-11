@@ -54,13 +54,14 @@ export function sessionQuota(accounts: UsageAccount[], session: Session, now: nu
   return windows.length ? { account, windows } : null;
 }
 
-export function AgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked }: {
+export function AgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem }: {
   session: Session;
   showSource?: boolean;
   assistant?: boolean;
   items?: readonly Item[];
   onCompact?: () => boolean | void | Promise<boolean | void | unknown>;
   compactBlocked?: boolean;
+  onJumpToItem?: (id: string) => void;
 }) {
   const isAssistant = Boolean(assistant || session.assistant);
   const source = showSource && sourceSubtitle(session) ? <ComposerSource session={session} assistant /> : undefined;
@@ -103,7 +104,7 @@ export function AgentStatusLine({ session, showSource, assistant, items, onCompa
           <span data-composer-source className={placeClass} title={placeLabel || undefined}>{placeContent}</span>
         ))}
         {isAssistant && source}
-        {hasContext && <ContextMeter session={session} items={items} assistant={isAssistant} onCompact={onCompact} compactBlocked={compactBlocked} />}
+        {hasContext && <ContextMeter session={session} items={items} assistant={isAssistant} onCompact={onCompact} compactBlocked={compactBlocked} onJumpToItem={onJumpToItem} />}
         {!isAssistant && source}
         {quota && (
           <a

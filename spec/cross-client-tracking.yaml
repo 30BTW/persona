@@ -34,6 +34,39 @@ items:
         - web/src/views/assistant/Routines.tsx
         - web/src/views/assistant/TaskEditor.tsx
         - docs/protocol/protocol.md
+  - id: progressive-context-inspector
+    title: Progressive context inspector
+    priority: P2
+    kind: feature
+    client_changes:
+      - Keep the context overview compact and open category and payload details only on demand.
+      - Attribute only loaded transcript data; private runtime prompts, schemas and cache boundaries remain unavailable.
+      - Bound previews and support message navigation when the client provides a locator.
+    impact: People can inspect large visible calls and injected context before compacting a conversation.
+    rollout: Web presentation only; no wire changes. Not deployed.
+    clients:
+      server:
+        status: gap
+        note: Does not expose private runtime payloads, schema catalogs or cache and delta boundaries.
+      web:
+        status: experiment
+        note: Three-layer inspector over loaded messages with explicit estimates and bounded previews.
+      ios:
+        status: gap
+        note: Progressive context inspection is not implemented.
+      android:
+        status: gap
+        note: Progressive context inspection is not implemented.
+      harmony:
+        status: gap
+        note: Progressive context inspection is not implemented.
+    exit_bar: Verify Web; add authoritative runtime attribution and native client inspection in follow-up work.
+    evidence:
+      issues: [28760]
+      paths:
+        - web/src/lib/context-inspector.ts
+        - web/src/views/chat/ContextInspector.tsx
+        - web/src/views/chat/SessionInsightsPopover.tsx
   - id: persona-chat-total
     title: Server-owned View All Chats total
     priority: P2

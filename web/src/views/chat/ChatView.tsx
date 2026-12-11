@@ -4894,6 +4894,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               session={session}
               assistant={isAssistant}
               items={earlier.liveItems}
+              onJumpToItem={jumpToTopicItem}
               compactBlocked={compactBlocked}
               onCompact={isAssistant || agentCompactBlocked ? undefined : compactSession}
               showSource={!readOnlyContinue}

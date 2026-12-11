@@ -76,6 +76,7 @@ export interface ContextMeterPopoverProps {
   assistant?: boolean;
   onCompact?: () => boolean | void | Promise<boolean | void | unknown>;
   compactBlocked?: boolean;
+  onJumpToItem?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -86,6 +87,7 @@ export interface ContextMeterProps {
   assistant?: boolean;
   onCompact?: () => boolean | void | Promise<boolean | void | unknown>;
   compactBlocked?: boolean;
+  onJumpToItem?: (id: string) => void;
   /** Controlled popover open state; omitted uses internal toggle state. */
   open?: boolean;
   /** Called when the trigger toggles, the popover closes, or usage becomes unknown while open. */
@@ -105,6 +107,7 @@ export function ContextMeter({
   assistant,
   onCompact,
   compactBlocked,
+  onJumpToItem,
   open: controlledOpen,
   onOpenChange,
   renderPopover,
@@ -176,6 +179,7 @@ export function ContextMeter({
           assistant,
           onCompact,
           compactBlocked,
+          onJumpToItem,
           onClose: close,
         })
       ) : (
@@ -187,6 +191,7 @@ export function ContextMeter({
             assistant={assistant}
             onCompact={onCompact}
             compactBlocked={compactBlocked}
+            onJumpToItem={onJumpToItem}
             onClose={close}
           />
         </Suspense>
