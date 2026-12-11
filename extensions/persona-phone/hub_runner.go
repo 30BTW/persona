@@ -2268,9 +2268,13 @@ func normalizeActionParams(action string, params map[string]any, obs screenObser
 
 	if action == "input_text" || action == "fill_verification_code" {
 		needEditableFallback := true
+		namedOnScreen := false
 		if curRef, ok := params["ref"].(string); ok && curRef != "" {
-			if el, found := findByRef(curRef); found && el.Editable {
-				needEditableFallback = false
+			if el, found := findByRef(curRef); found {
+				namedOnScreen = true
+				if el.Editable {
+					needEditableFallback = false
+				}
 			}
 		}
 		if needEditableFallback {
@@ -2288,7 +2292,10 @@ func normalizeActionParams(action string, params map[string]any, obs screenObser
 			}
 			if focusedEditable != nil {
 				params["ref"] = focusedEditable.Ref
-			} else if len(editables) == 1 {
+			} else if len(editables) == 1 && !(action == "fill_verification_code" && namedOnScreen) {
+				// A verification code never moves from the field the model named to the only other editable field on
+				// screen (often a browser's address bar): the phone then reports that the named field cannot take
+				// text, and the code stays unconsumed for a retry.
 				params["ref"] = editables[0].Ref
 			}
 		}
