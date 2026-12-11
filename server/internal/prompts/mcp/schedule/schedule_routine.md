@@ -17,7 +17,7 @@ Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fre
       "description": "One-off: wake on a chat reply or at the fallback time",
       "required": ["source", "chat"],
       "properties": {
-        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli"]},
+        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli", "whatsapp"]},
         "chat": {"type": "string"},
         "thread": {"type": "string"},
         "from": {"type": "array", "items": {"type": "string"}, "description": "Senders; required for groups"}

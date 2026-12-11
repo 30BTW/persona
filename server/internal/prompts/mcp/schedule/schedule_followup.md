@@ -12,7 +12,7 @@
       "type": "object",
       "required": ["source", "chat"],
       "properties": {
-        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli"]},
+        "source": {"type": "string", "enum": ["lark", "larkx", "larkcli", "whatsapp"]},
         "chat": {"type": "string"},
         "thread": {"type": "string"},
         "from": {"type": "array", "items": {"type": "string"}, "description": "Senders; required for groups."}
