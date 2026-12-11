@@ -620,12 +620,21 @@ class Connector:
         return list(members[:limit])
 
     def _agent_context(self, m):
-        """Where the request was written and what was said there just before it, for the assistant."""
+        """Where the request was written, for the assistant: the chat (its name, or the other person in a direct chat),
+        its ids and kind, the group's members, and what was said there just before: inside a topic, the topic's root
+        message and the replies before the request; elsewhere, the chat's latest messages."""
         chat = self.store.chat(m["chat"]) or {}
-        before = [x for x in self.store.messages(m["chat"], m.get("position") or 0, AGENT_CONTEXT_MESSAGES) if x["id"] != m["id"]]
         chat_kind = chat.get("kind") or m.get("chat_kind") or "group"
         where = "飞书%s「%s」" % (_kind_label(chat_kind), chat.get("name") or "未命名")
-        members_line = ""
+        routing = _channel_routing(m)
+        topic_root = _topic_root(m) if routing.get("topic_id") else ""
+        lines = ["会话信息：%s" % where]
+        if chat_kind == "dm" and chat.get("name"):
+            lines.append("私聊对象：%s" % chat["name"])
+        lines.append("chat_id=%s chat_kind=%s" % (m["chat"], routing.get("chat_kind") or ("direct" if chat_kind == "dm" else "group")))
+        if routing.get("topic_id"):
+            lines.append("topic_id=%s（话题根消息 id=%s）" % (routing["topic_id"], topic_root or routing["topic_id"]))
+        head = "\n".join(lines) + "\n"
         if chat_kind == "group" and self._signed_in:
             members = self._chat_members_cached(m["chat"], limit=60)
             if members:
@@ -633,10 +642,28 @@ class Connector:
                 users = [x for x in members if x.get("kind") != "bot"]
                 shown = bots[:20] + users[:20]
                 tags = ["%s[%s](id=%s)" % (x["name"], "BOT" if x.get("kind") == "bot" else "成员", x["id"]) for x in shown]
-                members_line = "本群成员与机器人（回复中写 @显示名 可直接触发真艾特）：" + "、".join(tags) + "\n"
+                head += "本群成员与机器人（回复中写 @显示名 可直接触发真艾特）：" + "、".join(tags) + "\n"
+        if topic_root:
+            return head + self._topic_context(m, topic_root, where)
+        before = [x for x in self.store.messages(m["chat"], m.get("position") or 0, AGENT_CONTEXT_MESSAGES) if x["id"] != m["id"]]
         if not before:
-            return members_line + "这条 %s 写在%s里。" % (self.prefix, where)
-        return members_line + "这条 %s 写在%s里，之前的 %d 条消息：\n%s" % (self.prefix, where, len(before), "\n".join(_line(x) for x in before))
+            return head + "这条 %s 写在%s里。" % (self.prefix, where)
+        return head + "这条 %s 写在%s里，之前的 %d 条消息：\n%s" % (self.prefix, where, len(before), "\n".join(_line(x) for x in before))
+
+    def _topic_context(self, m, root, where):
+        """A topic request's context: the topic's root message and the replies written in the topic before it."""
+        out = "这条 %s 写在%s的一个话题里。" % (self.prefix, where)
+        first = self.store.message(root)
+        out += "\n话题根消息：%s" % (_line(first) if first else "（没有留存）")
+        at = m.get("at") or time.time()
+        rows = self.store.topic_messages(m["chat"], root, 0, AGENT_CONTEXT_MESSAGES * 5)
+        before = [x for x in rows if x["id"] not in (m["id"], root) and x["type"] != "SYSTEM" and (x["at"] or 0) <= at]
+        before = before[-AGENT_CONTEXT_MESSAGES:]
+        if before:
+            out += "\n话题内之前的 %d 条消息：\n%s" % (len(before), "\n".join(_line(x) for x in before))
+        else:
+            out += "\n话题内在它之前没有别的消息。"
+        return out
 
     def channel_send(self, p):
         """An answer for one /agent: in the chat it was written in, under it, as the user, marked as written by AI. A
@@ -1791,6 +1818,12 @@ def _mention_spans(text, name):
     return spans
 
 
+def _topic_root(m):
+    """The root message id of the topic or reply chain m was written under ("" when none)."""
+    root = str(m.get("root") or "").strip()
+    return "" if root in ("", "0") else root
+
+
 def _kind_label(kind):
     return "私聊" if kind == "dm" else "群"
 
@@ -1804,6 +1837,11 @@ def _channel_routing(m, topics=True):
     raw_kind = str(m.get("chat_kind") or "").strip().lower()
     if raw_kind in ("dm", "direct", "p2p"):
         out["chat_kind"] = "direct"
+        # A reply inside a direct chat's topic names that topic: the hub's per_chat_and_topic mode gives it a
+        # conversation of its own, and the other modes keep every direct chat on the channel's target.
+        root = _topic_root(m)
+        if topics and root and m.get("in_topic"):
+            out["topic_id"] = root
         return out
     if not topics:
         # agent_group_topics=False sends all requests to the channel's default target: keep chat_id,

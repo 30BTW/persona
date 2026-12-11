@@ -389,6 +389,60 @@ class AgentTopicTest(unittest.TestCase):
         self.assertNotIn("topic_id", got)
         self.assertEqual(got["thread"], "c_dm:m1")
 
+    def test_direct_chat_topic_reply_names_its_topic_and_quotes_do_not(self):
+        # In a direct chat's topic: topic_id names the topic (per_chat_and_topic gives it its own conversation).
+        self.c._on_live(message("m2", "c_dm", -1, kind="dm", sender=ME, text="/agent 话题里追问", root="m1", in_topic=True))
+        got = self.handed()["message"]
+        self.assertEqual((got["chat_id"], got["chat_kind"], got["topic_id"], got["thread"]), ("c_dm", "direct", "m1", "c_dm:m1"))
+
+        # A main-stream quote is not a topic: it stays with the direct chat's conversation.
+        self.hub.got.clear()
+        self.c._on_live(message("m3", "c_dm", 3, kind="dm", sender=ME, text="/agent 引用追问", root="m1", in_topic=False))
+        got = self.handed()["message"]
+        self.assertEqual((got["chat_id"], got["chat_kind"]), ("c_dm", "direct"))
+        self.assertNotIn("topic_id", got)
+
+        # agent_group_topics off: no topic for a direct chat either.
+        self.c.topics = False
+        self.hub.got.clear()
+        self.c._on_live(message("m4", "c_dm", -2, kind="dm", sender=ME, text="/agent 关掉后", root="m1", in_topic=True))
+        got = self.handed()["message"]
+        self.assertEqual(got["chat_kind"], "direct")
+        self.assertNotIn("topic_id", got)
+
+    def test_topic_request_context_carries_chat_ids_topic_root_and_earlier_topic_replies(self):
+        self.backend.chats["g1"] = {"name": "项目群", "last_position": 0}
+        self.backend.members["g1"] = [{"id": "7001", "name": "小明", "real_name": "小明", "kind": "user"}]
+        self.c._on_live(message("r1", "g1", 1, kind="group", sender="u_a", text="周五要发布吗"))
+        self.c._on_live(message("x1", "g1", 2, kind="group", sender="u_b", text="主聊天里别的事"))
+        self.c._on_live(message("t1", "g1", -1, kind="group", sender="u_b", text="还差回归测试", root="r1", in_topic=True))
+        self.c._on_live(message("y1", "g2", 1, kind="group", sender="u_b", text="别的群的话题回复", root="r1", in_topic=True))
+        self.c._on_live(message("t2", "g1", -1, kind="group", sender=ME, text="/agent 帮我总结这个话题", root="r1", in_topic=True))
+        got = self.handed()["message"]
+        self.assertEqual((got["chat_id"], got["chat_kind"], got["topic_id"]), ("g1", "topic", "r1"))
+        forward = got["forward"]
+        self.assertIn("项目群", forward)
+        self.assertIn("chat_id=g1 chat_kind=topic", forward)
+        self.assertIn("topic_id=r1", forward)
+        self.assertIn("小明[成员](id=7001)", forward)
+        self.assertIn("话题根消息：", forward)
+        self.assertIn("周五要发布吗", forward)
+        self.assertIn("还差回归测试", forward)
+        self.assertNotIn("主聊天里别的事", forward)
+        self.assertNotIn("别的群的话题回复", forward)
+        self.assertNotIn("帮我总结这个话题", forward)
+
+    def test_direct_chat_context_names_the_other_person_and_chat_id(self):
+        self.backend.chats["c_dm"] = {"name": "小明", "last_position": 0}
+        self.c._on_live(message("d1", "c_dm", 1, kind="dm", sender="u_a", text="明天开会吗"))
+        self.c._on_live(message("d2", "c_dm", 2, kind="dm", sender=ME, text="/agent 帮我回一下"))
+        got = self.handed()["message"]
+        forward = got["forward"]
+        self.assertIn("私聊对象：小明", forward)
+        self.assertIn("chat_id=c_dm chat_kind=direct", forward)
+        self.assertNotIn("topic_id", forward)
+        self.assertIn("明天开会吗", forward)
+
     def test_regular_group_emits_group_routing_and_keeps_legacy_thread(self):
         self.c._on_live(message("m1", "g_reg", 1, kind="group", sender=ME, text="/agent 群里普通消息"))
         got = self.handed()["message"]
@@ -993,8 +1047,7 @@ class AgentReplyInThreadTest(unittest.TestCase):
         self.assertEqual(followup["topic_id"], "")
         self.c._on_live(followup)
         got = self.handed()["message"]
-        self.assertEqual((got["id"], got["chat_kind"]), ("dm_followup", "direct"))
-        self.assertNotIn("topic_id", got)
+        self.assertEqual((got["id"], got["chat_kind"], got["topic_id"]), ("dm_followup", "direct", "dm_root"))
         # The answer goes under the topic's root, never under the follow-up itself (Feishu rejects a topic opened
         # under a message that is already inside one), whatever the reply settings are.
         for threading_enabled in (True, False):
