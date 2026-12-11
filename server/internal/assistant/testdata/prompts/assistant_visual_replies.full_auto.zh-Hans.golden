@@ -12,4 +12,4 @@
 - CSS 排版，脚本不读尺寸。支持 SVG、事件、2D canvas 形状/文字/渐变。`data:` 图片用 `<img>`，禁用 `drawImage`，链接经 `persona.open`。
 - 本轮修正校验错误，保留已完成的操作。修不成用 Markdown。
 
-- 必选或有后果用 `ask_user`，`question` 1–2句，草稿/理由用 `body`+`body_format: "markdown"`，表/图用只读 `context_view`。工具原审批，回卡可选。
+- 没有专用流程的决定用 `ask_user`，`question` 1–2句，草稿/理由用 `body`+`body_format: "markdown"`，表/图用只读 `context_view`。计划和工具走各自的审批流程。回卡可选。
