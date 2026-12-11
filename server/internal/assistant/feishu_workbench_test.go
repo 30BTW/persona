@@ -521,11 +521,9 @@ func TestWorkbenchScheduledTaskNoticeKeepsItsKind(t *testing.T) {
 func TestWorkbenchInboxCardFilesAnItem(t *testing.T) {
 	needsLarkLayer(t)
 	e := newWorkbenchEnv(t, workbenchOnFeatures)
+	e.s.inboxReady(context.Background())
 	now := time.Now()
 	e.s.inbox.mu.Lock()
-	if e.s.inbox.items == nil {
-		e.s.inbox.items = map[string]*InboxItem{}
-	}
 	e.s.inbox.items["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindDM, Tier: TierAction, Sender: "Alex", Summary: "asks whether the release is out",
 		UpdatedAt: now.Add(-time.Hour), Lark: &InboxLark{FeedID: "f1"}}
 	e.s.inbox.items["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindDM, Tier: TierFYI, Sender: "Sam", Summary: "shared the slides",
