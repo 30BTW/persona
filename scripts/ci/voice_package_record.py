@@ -154,6 +154,9 @@ def touched(root, merge_base, head):
 
 def check(root, base, head):
     """The failures, one line each ([] when the merge passes)."""
+    # The worktree fallback has its own HEAD. Pin the refs here for both merge paths.
+    base = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").stdout.decode().strip()
+    head = git(root, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").stdout.decode().strip()
     merge_base = git(root, "merge-base", base, head).stdout.decode().strip()
     if not touched(root, merge_base, head):
         return []  # the merge has the base's covered files and record: main's to keep

@@ -189,14 +189,28 @@ class VoicePackageRecordTest(unittest.TestCase):
         # One that does is merged in a worktree instead, with the same verdicts.
         self.write(SESSION, "package voice\n\nfunc f() {}\n")
         head = self.commit("voice code, record kept")
-        with self.old_git():
-            failures = vpr.check(self.root, self.base, head)
-        self.assertEqual(len(failures), 2, failures)
+        self.assert_worktree_verdict(head, 1, ('"digest"', "above 1.0.2"))
         self.record("1.0.3")
         head = self.commit("record raised")
-        with self.old_git():
-            self.assertEqual(vpr.check(self.root, self.base, head), [])
+        self.assert_worktree_verdict(head, 0, ())
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, "the throwaway worktree was left behind")
+
+    def assert_worktree_verdict(self, head, code, messages):
+        def run_gate(base, ref):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                exit_code = vpr.main(["--root", str(self.root), "--base", base, "--head", ref])
+            return exit_code, stderr.getvalue().splitlines()
+
+        with self.old_git():
+            by_sha = run_gate(self.base, head)
+            self.assertEqual(code, by_sha[0], by_sha)
+            self.assertEqual(len(messages), len(by_sha[1]), by_sha)
+            for message, line in zip(messages, by_sha[1]):
+                self.assertIn(message, line)
+            for ref in ("HEAD", "change"):
+                with self.subTest(code=code, head=ref):
+                    self.assertEqual(by_sha, run_gate("main", ref))
 
     def test_an_unexpected_error_could_not_run(self):
         """A traceback is exit 2 ("could not run"), which merge-pr.sh never reads as "fix the record"."""

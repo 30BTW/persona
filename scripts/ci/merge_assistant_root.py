@@ -276,6 +276,9 @@ def at_base(tree, base):
 def check(root, base, head, runner=run_ratchet, trusted=run_trusted, out=print):
     """Refusal lines for merging head onto base; empty means the merge may go ahead."""
     repo = changed_ratchets.Repository(root)
+    # Keep the path diff, merge and base ratchet on the same commits.
+    base = repo.commit(base)
+    head = repo.commit(head)
     changed = changed_paths(repo, base, head)
     if not relevant(changed):
         out("merge assistant root: the PR changes no root package file of internal/assistant; not counted")

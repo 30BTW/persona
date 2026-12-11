@@ -43,6 +43,9 @@ def baseline_of(tree):
 
 def check(root, base, head, counter=w.run_counter_in, out=print):
     """Refusal lines for merging head onto base; empty means the merge may go ahead."""
+    # Resolve refs in the calling checkout before HEAD changes meaning in the merge worktree.
+    base = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").stdout.strip()
+    head = git(root, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").stdout.strip()
     changed = git(root, "diff", "--name-only", base + "..." + head).stdout.split()
     if not relevant(changed):
         out("merge wire types: the PR changes no Go file or wire types baseline; not counted")

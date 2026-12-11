@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for scripts/ci/merge_assistant_root.py: which PRs it counts and what it refuses (#22545)."""
 import contextlib
+from functools import partial
 import io
 import os
 from pathlib import Path
@@ -250,7 +251,7 @@ class RepositoryTests(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(m.main(["--root", str(self.root), "--base", self.base, "--head", "no-such-head"]), 2)
-        self.assertIn("merge-base", err.getvalue())
+        self.assertIn("rev-parse", err.getvalue())
 
     def test_runs_no_hook_of_the_pr(self):
         # With the repository's documented core.hooksPath (scripts/hooks), git would run the merge's hooks, the PR's:
@@ -387,6 +388,28 @@ class TrustedCopyTests(RepositoryTests):
         said = []
         self.assertEqual(m.check(self.root, self.base, head, trusted=lambda t, w: (0, MERGE_PASS), out=said.append), [])
         self.assertEqual(said, ["merge assistant root: the merge keeps the root package within its limits"])
+
+    def test_same_verdict_for_head_branch_and_sha(self):
+        def trusted(_, work):
+            added = Path(work) / "merged/internal/assistant/x.go"
+            return (1, MERGE_FAIL) if added.is_file() else (0, MERGE_PASS)
+
+        def run_gate(base, head):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = m.main(["--root", str(self.root), "--base", base, "--head", head])
+            return code, stdout.getvalue(), stderr.getvalue()
+
+        with mock.patch.object(m, "check", partial(m.check, trusted=trusted)):
+            for name, code, message in (("x.go", 1, "gained x.go"),
+                                        ("a.go", 0, "keeps the root package within its limits")):
+                head = self.commit("server/internal/assistant/" + name, "package assistant // Updated.\n")
+                by_sha = run_gate(self.base, head)
+                self.assertEqual(code, by_sha[0], by_sha)
+                self.assertIn(message, by_sha[1] + by_sha[2])
+                for base_ref, head_ref in (("main", "HEAD"), ("HEAD^", "pr")):
+                    with self.subTest(file=name, base=base_ref, head=head_ref):
+                        self.assertEqual(by_sha, run_gate(base_ref, head_ref))
 
     def test_counts_the_base_alone_for_a_failure_that_names_nothing(self):
         # The base's TestAssistantRootMerge counts the base by itself (base/ and merged/ both the base's), in the same

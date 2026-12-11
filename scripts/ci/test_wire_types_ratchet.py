@@ -289,21 +289,34 @@ class MergeGateTests(unittest.TestCase):
         self.git("checkout", "-q", "main")
         return lines, notes
 
+    def assert_cli_verdict(self, branch, code, message):
+        command = [sys.executable, "-B", str(ROOT / "scripts/ci/merge_wire_types.py"), "--root", str(self.root)]
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        head = self.git("rev-parse", "HEAD")
+        by_sha = subprocess.run(command + ["--base", self.base, "--head", head],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(code, by_sha.returncode, by_sha.stderr)
+        self.assertIn(message, by_sha.stdout + by_sha.stderr)
+        for base_ref, head_ref in (("origin/main", "HEAD"), ("HEAD^", branch)):
+            with self.subTest(base=base_ref, head=head_ref):
+                result = subprocess.run(command + ["--base", base_ref, "--head", head_ref],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual((by_sha.returncode, by_sha.stdout, by_sha.stderr),
+                                 (result.returncode, result.stdout, result.stderr))
+
     def test_a_new_weak_field_is_refused(self):
         self.branch("weak")
         (self.root / "server/internal/proto/a.go").write_text(
             "package proto\ntype Session struct { MachineID string; OwnerSessionID string }\n")
         self.commit("weak")
-        lines, _ = self.run_gate()
-        self.assertEqual(1, len(lines))
-        self.assertIn("Session.OwnerSessionID (new)", lines[0])
+        self.assert_cli_verdict("weak", 1, "Session.OwnerSessionID (new)")
 
     def test_a_typed_field_merges(self):
         self.branch("typed")
         (self.root / "server/internal/proto/a.go").write_text(
             "package proto\ntype SessionID string\ntype Session struct { MachineID string; Owner SessionID }\n")
         self.commit("typed")
-        self.assertEqual([], self.run_gate()[0])
+        self.assert_cli_verdict("typed", 0, "the merge adds no weak type")
 
     def test_an_exception_that_adds_room_is_refused(self):
         self.branch("exception")

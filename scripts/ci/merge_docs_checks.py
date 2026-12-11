@@ -59,6 +59,9 @@ def run_checks(tree, only=None):
 
 def check(root, base, head, out=print):
     """Refusal lines for merging head onto base; empty means the merge may go ahead."""
+    # Resolve refs in the calling checkout for both the merge and the later checkout of the base.
+    base = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").stdout.strip()
+    head = git(root, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").stdout.strip()
     changed = git(root, "diff", "--name-only", base + "..." + head).stdout.split()
     if not changes_docs(changed):
         out("merge docs checks: the PR changes no doc; not run")
