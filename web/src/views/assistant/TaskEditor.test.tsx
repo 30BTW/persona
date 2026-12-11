@@ -238,3 +238,24 @@ describe("the scheduled task editor's start grant", () => {
     expect(rows().map((r) => r.textContent)).toEqual(["old|id|/srv/app可编辑文件移除"]);
   });
 });
+
+
+describe("task tags", () => {
+  it.each([false, true])("saves tags when creating or editing (existing=%s)", async (existing) => {
+    const initial: Task = { ...blankTask(), id: existing ? "tagged-task" : "", title: "Daily summary", prompt: "Summarize", repeat: "daily", time: "09:00", ...(existing ? { tags: ["old"] } : {}) };
+    let sent: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" || init?.method === "PUT") {
+        sent = JSON.parse(String(init.body));
+        return Promise.resolve(json({ task: { ...initial, id: "tagged-task", ...sent } }));
+      }
+      return Promise.resolve(json({ runs: [] }));
+    }));
+    await open(initial);
+    const field = [...dialog().querySelectorAll("label")].find((label) => label.textContent?.includes("每行一个标签"))!.querySelector("textarea")!;
+    expect(field.value).toBe(existing ? "old" : "");
+    type(field, "work\ndaily");
+    await act(async () => button(existing ? "保存" : "添加").click());
+    expect(sent?.tags).toEqual(["work", "daily"]);
+  });
+});

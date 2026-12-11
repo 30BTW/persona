@@ -56,6 +56,8 @@ func (f *fakeNode) call(_ context.Context, name string, args any) (proto.ToolRes
 			return text(map[string]any{"name": "ex", "call": map[string]any{"tool": "example_say", "args": map[string]any{"text": words}}})
 		}
 		return text(map[string]any{"name": "ex", "exit": 2, "stderr": "no command " + argv[0].(string)})
+	case "schedule_routine":
+		return proto.TextResult(`{"ok":true}`, false), nil
 	case "example_list":
 		if f.limited {
 			return proto.TextResult("Telegram 限流中，37 秒后再试", true), nil

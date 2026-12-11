@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [subscription-quota-account-label](#subscription-quota-account-label) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [quiet-relay-deliver-now](#quiet-relay-deliver-now) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
@@ -63,6 +64,26 @@
 | [meeting-bot-attendance-switch](#meeting-bot-attendance-switch) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
+
+### scheduled-task-tags
+
+**Title:** Scheduled task tags and tag filtering · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show task tags as badges and filter the list by a selected label.
+   - Edit tags while treating missing older-hub fields as empty lists.
+2. **Impact**: People can organize recurring tasks and one-off reminders without title prefixes.
+3. **Rollout**: Additive optional tags and tag query; old edits preserve tags. Not deployed.
+4. **Client status**:
+   - **Server** (`experiment`): Normalizes and persists tags; HTTP filtering and MCP/CLI writes supported.
+   - **Web** (`experiment`): Existing pills and tokens, tag filter and editor with en, zh-Hans and ja strings.
+   - **iOS** (`gap`): Native decoding, editing, badges and filters not implemented; no native build validation.
+   - **Android** (`gap`): Native editing, badges and filters not implemented; no native build validation.
+   - **Harmony** (`gap`): Native editing, badges and filters not implemented; no native build validation.
+5. **Exit bar**: Verify and ship server and Web; implement and verify native tag controls.
+6. **Evidence**:
+   - Issues: [#28758](https://github.com/nwverse/persona/issues/28758)
+   - Paths: `server/internal/assistant/schedule/schedule_tags.go`, `server/internal/toolcli/schedule_tags.go`, `web/src/views/assistant/Routines.tsx`, `web/src/views/assistant/TaskEditor.tsx`, `docs/protocol/protocol.md`
 
 ### persona-chat-total
 

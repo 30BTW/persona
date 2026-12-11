@@ -577,9 +577,13 @@ func assistantPrepareDir(cwd string) string {
 	return realPath(filepath.Clean(cwd))
 }
 
-// mayCall says whether this directory's command lines may call tool: one of a connector signed in as of its last
-// assistant.prepare ("<id>_…", the connector's own tools and its <id>_cli).
+// mayCall admits schedule tools or tools of a connector signed in as of the last assistant.prepare.
+// cliCall verifies the assistant process before consulting it.
 func (n *Node) mayCall(cwd, tool string) bool {
+	// cliCall already verified the assistant process; the manager still applies schedule consent.
+	if tool == "schedule_routine" || tool == "schedule_followup" {
+		return true
+	}
 	return slices.ContainsFunc(n.signedInConnectors(cwd), func(id string) bool { return strings.HasPrefix(tool, id+"_") })
 }
 

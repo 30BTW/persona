@@ -1,4 +1,6 @@
 {
+  "tags_label": "标签",
+  "tags_note": "每行一个标签，最多 16 个，每个最多 64 个字符。",
   "plan_edit_task": "任务",
   "plan_edit_task_n": "任务 {n}",
   "plan_edit_title": "标题",

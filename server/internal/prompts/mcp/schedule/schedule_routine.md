@@ -39,6 +39,7 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
     "id": {
       "type": "string"
     },
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
     "title": {
       "type": "string"
     },

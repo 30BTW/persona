@@ -291,6 +291,7 @@ func ownerTextRequestsRecurringEdit(text, targetID, targetTitle, cronExpr string
 // Task so no-op detection and stale-edit checks ignore runtime-only timestamps
 // (LastRun, LastStatus, etc.) while catching any real schedule/prompt change.
 type taskDefinitionSnapshot struct {
+	Tags               []string      `json:"tags,omitempty"`
 	Title              string        `json:"title,omitempty"`
 	Prompt             string        `json:"prompt,omitempty"`
 	Repeat             string        `json:"repeat,omitempty"`
@@ -332,6 +333,7 @@ func canonicalTaskDefinition(t Task) []byte {
 		at = time.Time{}
 	}
 	raw, _ := json.Marshal(taskDefinitionSnapshot{
+		Tags:               t.Tags,
 		Title:              t.Title,
 		Prompt:             t.Prompt,
 		Repeat:             t.Repeat,

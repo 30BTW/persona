@@ -1,4 +1,6 @@
 {
+  "tags_label": "Tags",
+  "tags_note": "One tag per line. Up to 16 tags, 64 characters each.",
   "plan_edit_task": "Task",
   "plan_edit_task_n": "Task {n}",
   "plan_edit_title": "Title",

@@ -57,6 +57,7 @@ export interface TaskExecution {
 }
 
 export interface Task {
+  tags?: string[];
   id: string;
   title: string;
   prompt: string;
@@ -464,6 +465,7 @@ export function validateTask(d: Task, now: Date, saved?: Task | null): string | 
 /** Whether two versions differ in anything the user edits (the hub's own fields and, outside its rule, the fields
  *  another rule uses don't count). */
 export function sameTask(a: Task, b: Task): boolean {
+  if (JSON.stringify(a.tags ?? []) !== JSON.stringify(b.tags ?? [])) return false;
   if (a.title.trim() !== b.title.trim() || a.prompt.trim() !== b.prompt.trim() || a.repeat !== b.repeat || a.enabled !== b.enabled) return false;
   if (Boolean(a.prompt_selections) !== Boolean(b.prompt_selections)) return false;
   if ((a.session_id ?? "") !== (b.session_id ?? "")) return false;
@@ -539,6 +541,7 @@ export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> 
   const body: Record<string, unknown> = {
     ...taskInputSettings(d, saved),
     title: d.title.trim(),
+    ...(d.tags !== undefined ? { tags: d.tags } : {}),
     [promptField]: prompt,
     enabled: d.enabled,
     time: d.repeat === "daily" ? d.time ?? "" : "",

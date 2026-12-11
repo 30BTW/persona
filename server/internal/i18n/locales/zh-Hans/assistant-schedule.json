@@ -1,4 +1,6 @@
 {
+  "tag_too_long": "每个标签最多 64 个字符。",
+  "too_many_tags": "每个任务最多 16 个标签。",
   "skip_next_changed": "下次执行时间已变化。请刷新后重试。",
   "skip_next_forbidden": "只有所有者可以跳过一次定时执行。",
   "skip_next_invalid": "请输入有效的执行时间。",

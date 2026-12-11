@@ -1,5 +1,39 @@
 schema_version: 1
 items:
+  - id: scheduled-task-tags
+    title: Scheduled task tags and tag filtering
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show task tags as badges and filter the list by a selected label.
+      - Edit tags while treating missing older-hub fields as empty lists.
+    impact: People can organize recurring tasks and one-off reminders without title prefixes.
+    rollout: Additive optional tags and tag query; old edits preserve tags. Not deployed.
+    clients:
+      server:
+        status: experiment
+        note: Normalizes and persists tags; HTTP filtering and MCP/CLI writes supported.
+      web:
+        status: experiment
+        note: Existing pills and tokens, tag filter and editor with en, zh-Hans and ja strings.
+      ios:
+        status: gap
+        note: Native decoding, editing, badges and filters not implemented; no native build validation.
+      android:
+        status: gap
+        note: Native editing, badges and filters not implemented; no native build validation.
+      harmony:
+        status: gap
+        note: Native editing, badges and filters not implemented; no native build validation.
+    exit_bar: Verify and ship server and Web; implement and verify native tag controls.
+    evidence:
+      issues: [28758]
+      paths:
+        - server/internal/assistant/schedule/schedule_tags.go
+        - server/internal/toolcli/schedule_tags.go
+        - web/src/views/assistant/Routines.tsx
+        - web/src/views/assistant/TaskEditor.tsx
+        - docs/protocol/protocol.md
   - id: persona-chat-total
     title: Server-owned View All Chats total
     priority: P2

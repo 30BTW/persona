@@ -1,4 +1,6 @@
 {
+  "tags_label": "タグ",
+  "tags_note": "1行に1つ。最大16個、各64文字まで。",
   "plan_edit_task": "タスク",
   "plan_edit_task_n": "タスク {n}",
   "plan_edit_title": "タイトル",

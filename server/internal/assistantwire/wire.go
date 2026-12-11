@@ -524,6 +524,7 @@ type Snapshot struct {
 
 // TaskView is one scheduled task in the snapshot.
 type TaskView struct {
+	Tags               []string  `json:"tags,omitempty"`
 	ExecutionMachineID string    `json:"execution_machine_id,omitempty"`
 	ID                 string    `json:"id"`
 	Label              string    `json:"label"`  // its title, or what stands for one

@@ -317,6 +317,11 @@ export function TaskEditor({
             <p className={HINT}>{t("assistant-taskeditor.prompt_hint")}</p>
           </section>
 
+          <Field label={t("assistant-taskeditor.tags_label")} note={t("assistant-taskeditor.tags_note")}>
+            <textarea className={textareaClass} rows={2} aria-label={t("assistant-taskeditor.tags_label")} value={(draft.tags ?? []).join("\n")}
+              onChange={(event) => set({ tags: event.target.value.split("\n") })} />
+          </Field>
+
           <section>
             <SectionTitle>{t("assistant-taskeditor.section_run")}</SectionTitle>
             {draft.repeat !== "once" && (

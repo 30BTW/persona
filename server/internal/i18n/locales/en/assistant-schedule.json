@@ -1,4 +1,6 @@
 {
+  "tag_too_long": "A tag can have at most 64 characters.",
+  "too_many_tags": "A task can have at most 16 tags.",
   "skip_next_changed": "The next occurrence changed. Refresh the schedule and try again.",
   "skip_next_forbidden": "Only the owner can skip a scheduled occurrence.",
   "skip_next_invalid": "Enter a valid occurrence time.",

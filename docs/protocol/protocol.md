@@ -59,6 +59,26 @@ There is no protocol-floor change; older hubs ignore the optional capability and
 keep the conservative behavior for older nodes.
 
 
+## Scheduled task tags
+
+Scheduled tasks accept an optional `tags: string[]` on `POST /api/v1/assistant/tasks`,
+`PUT /api/v1/assistant/tasks/{id}` and `PATCH /api/v1/assistant/tasks/{id}`.
+The server trims surrounding whitespace, drops empty labels and deduplicates case-sensitively in first-seen order.
+After normalization, each tag has at most 64 Unicode code points and a task has at most 16 tags; invalid input returns 400.
+Omitting the field on edit preserves saved tags; `[]` or `null` clears them. Old stored tasks appear with `tags: []` in the task list.
+Old clients may ignore the new field, and Web treats a missing field from an older hub as an empty list.
+
+`GET /api/v1/assistant/tasks?tag=<label>` returns tasks containing that exact case-sensitive label after trimming the query.
+An omitted or blank filter returns the complete existing list; an unknown label returns an empty list.
+The Web page shows tags with the existing pill styling and offers an All/tag filter without changing its complete-list cache.
+Notifications and task titles are unchanged.
+
+The `schedule_routine` and `schedule_followup` MCP tools accept the same optional array.
+The existing CLI, from an OS-verified assistant process, can set or replace it with repeatable flags (normal manager consent still applies):
+`personad tool schedule_routine '{"id":"task_example"}' --tag work --tag daily`.
+Flags override a JSON `tags` field; `--tag=` clears tags, and omitting flags preserves the JSON payload.
+Native client editing, badges and filters remain gaps tracked in issue #28758 and the cross-client inventory.
+
 ## Authentication
 
 - Tell Health (#14714) adds only `POST /api/v1/assistant/health/tell` to the watch's `answer` allowlist. Full devices may also call it; no extension scope opens it. Neighboring paths and other methods remain forbidden to the watch. See "Tell Health".

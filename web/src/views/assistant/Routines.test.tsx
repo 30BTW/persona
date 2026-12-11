@@ -95,6 +95,23 @@ const flush = () => act(async () => {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
+describe("routine tags", () => {
+  it("shows badges, filters by tag and keeps legacy tasks without tags", async () => {
+    tasksReply = () => json({ tasks: [{ ...task, tags: ["work", "daily"] }, { ...task, id: "legacy", title: "Legacy task" }] });
+    await render();
+    expect(rowOf(task.title)?.textContent).toContain("work");
+    expect(rowOf("Legacy task")).toBeDefined();
+    const filters = host.querySelector('[role="group"][aria-label="按标签筛选"]')!;
+    const choose = (label: string) => [...filters.querySelectorAll("button")].find((button) => button.textContent === label)!;
+    await act(async () => choose("work").click());
+    expect(rowOf("Legacy task")).toBeUndefined();
+    expect(rowOf(task.title)).toBeDefined();
+    expect(choose("work").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => choose("全部").click());
+    expect(rowOf("Legacy task")).toBeDefined();
+  });
+});
+
 describe("routine run history loading", () => {
   it("uses green success marks for completed runs without coloring failed-run surfaces", async () => {
     runsReply = () => json({ runs: [run, { ...run, id: "failed-run", title: "Failed summary", status: "failed" }] });

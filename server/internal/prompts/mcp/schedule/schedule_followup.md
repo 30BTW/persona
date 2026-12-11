@@ -7,6 +7,7 @@
   "properties": {
     "at": {"type": "string", "description": "RFC3339 or 30m/2h/1d."},
     "prompt": {"type": "string"},
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
     "title": {"type": "string"},
     "wake_on": {
       "type": "object",
@@ -60,6 +61,7 @@ Recurring supervised work takes `todo_id` (omit keeps, "" clears; one-shots refu
     "prompt": {
       "type": "string"
     },
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
     "title": {
       "type": "string"
     },
