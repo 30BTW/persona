@@ -232,10 +232,18 @@ let holes: [number, number][] = [];
 let acked = 0;
 let dropped = 0;
 let filling = false;
+let recordingGen = 0;
 /** Kept writes in order: a read waits for the writes before it. */
 let keeping: Promise<unknown> = Promise.resolve();
 /** Lets go of the meeting's lock. */
 let unlock: () => void = () => {};
+
+function closeSocket() {
+  const prev = socket;
+  socket = null;
+  ready = false;
+  prev?.close();
+}
 
 function leaving(e: BeforeUnloadEvent) {
   e.preventDefault();
@@ -291,29 +299,39 @@ function dropKept() {
 
 /** Sends the holes from what is kept; what is still missing after that cannot come from this computer. */
 async function fillHoles() {
-  if (filling || !current || !holes.length) return;
+  if (filling || !current || ending || !holes.length) return;
   filling = true;
+  const gen = recordingGen;
   const id = current.id;
   const want = holes;
   let again = false;
   try {
     await keep(() => Promise.resolve());
+    if (gen !== recordingGen || ending) return;
     await sendKept(deps, id, want);
+    if (gen !== recordingGen || ending) return;
     holes = holes.filter((h) => !want.some((w) => w[0] === h[0] && w[1] === h[1]));
     again = holes.length > 0; // new ones came meanwhile
     dropKept();
   } catch {
     // tried again at the next ready, and at the end with the rest of what is kept
   } finally {
-    filling = false;
+    if (gen === recordingGen) filling = false;
   }
-  if (again) void fillHoles();
+  if (again && gen === recordingGen && !ending) void fillHoles();
 }
 
 function scheduleUpload() {
+  const gen = recordingGen;
   uploadTimer = deps.setTimer(() => {
-    if (!current || ending) return;
-    void deps.upload(current.id, body(false)).then((r) => r?.stop && endedElsewhere(), () => {});
+    if (!current || ending || gen !== recordingGen) return;
+    const id = current.id;
+    void deps.upload(id, body(false)).then(
+      (r) => {
+        if (r?.stop && gen === recordingGen && current?.id === id) endedElsewhere();
+      },
+      () => {},
+    );
     const m = snapshot();
     void keep(() => deps.kept.save(m));
     scheduleUpload();
@@ -346,14 +364,21 @@ function onFrame(pcm: Int16Array, level: number) {
 
 function connect() {
   if (!current || ending) return;
+  const gen = recordingGen;
   ready = false;
   set({ link: "connecting" });
   const ws = deps.openSocket(deps.socketURL(current.id));
   socket = ws;
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => ws.send(JSON.stringify({ type: "start", at: held[0]?.at ?? samples / RATE, timeline: { roles: [{ at: 0, attendance: "off" }], speaking: [] } }));
+  ws.onopen = () => {
+    if (socket !== ws || ending || gen !== recordingGen) {
+      ws.close();
+      return;
+    }
+    ws.send(JSON.stringify({ type: "start", at: held[0]?.at ?? samples / RATE, timeline: { roles: [{ at: 0, attendance: "off" }], speaking: [] } }));
+  };
   ws.onmessage = (e) => {
-    if (typeof e.data !== "string") return;
+    if (socket !== ws || gen !== recordingGen || typeof e.data !== "string") return;
     let m: Record<string, unknown>;
     try {
       m = JSON.parse(e.data) as Record<string, unknown>;
@@ -363,19 +388,23 @@ function connect() {
     onMessage(ws, m);
   };
   ws.onclose = () => {
-    if (socket !== ws) return;
+    if (socket !== ws || gen !== recordingGen) return;
     socket = null;
     ready = false;
     if (!current || ending || current.error) return;
     set({ link: "down" });
-    retryTimer = deps.setTimer(connect, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
+    retryTimer = deps.setTimer(() => {
+      if (gen !== recordingGen) return;
+      connect();
+    }, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   };
 }
 
 function onMessage(ws: Socket, m: Record<string, unknown>) {
-  if (!current) return;
+  if (!current || socket !== ws) return;
   switch (m.type) {
     case "ready": {
+      if (ending) return;
       ready = true;
       retries = 0;
       const from = typeof m.from === "number" ? m.from : 0;
@@ -386,12 +415,14 @@ function onMessage(ws: Socket, m: Record<string, unknown>) {
       return;
     }
     case "ack":
+      if (ending) return;
       if (typeof m.at === "number") {
         acked = Math.max(acked, m.at);
         dropKept();
       }
       return;
     case "interim": {
+      if (ending) return;
       const caption = { start: Number(m.start) || 0, text: String(m.text ?? "") };
       const was = current.interim;
       // a caption that moved on to a later start settled: it stays until a sentence of the hub's covers it
@@ -415,12 +446,12 @@ function onMessage(ws: Socket, m: Record<string, unknown>) {
       endedElsewhere();
       return;
     case "reminder": // nobody has spoken for a while, or it has run long (#22603)
+      if (ending) return;
       if (m.reason === "quiet" || m.reason === "long") set({ reminder: { reason: m.reason, minutes: Number(m.minutes) || 0 } });
       return;
     case "error":
       if (m.fatal) {
-        socket = null;
-        ws.close();
+        closeSocket();
         // the hub ended it (its recorder was away or did not end when told): it ends here too
         if (m.code === "recording_stopped") return endedElsewhere();
         set({ error: String(m.code ?? "failed"), link: "down" });
@@ -457,6 +488,10 @@ function withCaption(lines: Caption[], c: Caption): Caption[] {
  *  this Mac (`mode === "device"`). Call it inside the click: the share is asked for before anything is awaited. */
 export async function startRecording(source: MeetingSource, title: string, mode: MeetingTranscriptionMode = "hub"): Promise<void> {
   if (current && (current.phase === "recording" || current.phase === "paused" || current.phase === "starting" || current.phase === "ending")) return;
+  const gen = ++recordingGen;
+  closeSocket();
+  deps.clearTimer(uploadTimer);
+  deps.clearTimer(retryTimer);
   deviceController?.dispose();
   deviceController = null;
   if (mode === "device") {
@@ -516,7 +551,9 @@ export async function startRecording(source: MeetingSource, title: string, mode:
     return;
   }
   set({ shared: audio.shared, screen: source !== "mic" && Boolean(audio.grab) });
-  audio.onShareEnded(() => set({ shared: false, screen: false }));
+  audio.onShareEnded(() => {
+    if (gen === recordingGen && current?.id === id) set({ shared: false, screen: false });
+  });
   try {
     const res = await deps.upload(id, body(false));
     if (res.transcription !== "hub") throw new Error(res.transcription_problem || "not_hub");
@@ -533,7 +570,10 @@ export async function startRecording(source: MeetingSource, title: string, mode:
   void keep(() => deps.kept.save(m));
   connect();
   scheduleUpload();
-  await audio.start(onFrame);
+  await audio.start((pcm, level) => {
+    if (gen !== recordingGen) return;
+    onFrame(pcm, level);
+  });
 }
 
 export function pauseRecording(on: boolean): void {
@@ -590,6 +630,7 @@ export async function stopRecording(): Promise<void> {
   const m = snapshot(true);
   void keep(() => deps.kept.save(m));
   if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "end", at: samples / RATE }));
+  else if (socket) closeSocket();
   // what is kept goes up before the complete upload: once complete with no gap left, the hub's final pass starts
   let sent = false;
   try {
@@ -608,6 +649,7 @@ export async function stopRecording(): Promise<void> {
   }
   if (sent) await keep(() => deps.kept.forget(m.id));
   else noteFinishing(m, "waiting");
+  closeSocket();
   unlock();
   set({ phase: "ended", interim: null });
 }
@@ -637,10 +679,10 @@ export function cancelStartingRecording(): void {
 /** Forgets an ended or failed recording (the page's "Start another"). */
 export function clearRecording(): void {
   if (current && (current.phase === "ended" || current.phase === "failed")) {
+    recordingGen++;
     deviceController?.dispose();
     deviceController = null;
-    socket?.close();
-    socket = null;
+    closeSocket();
     current = null;
     listeners.forEach((l) => l());
   }
@@ -725,6 +767,7 @@ export function leaveRecording(): void {
   const id = current.id;
   const whole = socket?.readyState === 1 && ready && !holes.length && !(socket.bufferedAmount ?? 0);
   if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "end", at: samples / RATE }));
+  else if (socket) closeSocket();
   if (whole) {
     void deps.upload(id, body(true), { keepalive: true }).catch(() => {});
     void keep(() => deps.kept.forget(id));
