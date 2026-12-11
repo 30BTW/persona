@@ -281,3 +281,74 @@ func TestCommandReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandReadOnlyMoreFalsePositives(t *testing.T) {
+	for _, line := range []string{
+		// POSIX command lookup flag combinations.
+		"command -p -v jq",
+		"command -p -V jq",
+		"command -pv jq",
+		"command -pV jq",
+		"command -vp jq",
+		"command -Vp jq",
+		"command -v -p jq",
+		"command -V -p jq",
+		"command -v -- jq",
+		"command -p -v -- jq",
+		"command -pv -- -v",
+		// Long boolean flags before -- or rg -e/--regexp, and rg -e with dash-prefixed pattern before --/-e.
+		"rg --fixed-strings -- --pre notes.txt",
+		"rg --ignore-case -- --hostname-bin notes.txt",
+		"rg --line-number -e --pre notes.txt",
+		"rg --smart-case --regexp --pre notes.txt",
+		"rg --fixed-strings -ne --pre notes.txt",
+		"rg -e --foo -- --pre notes.txt",
+		"rg -e --foo -e --pre notes.txt",
+		"sort --reverse -- -o",
+		"sort --unique -- --output",
+		"sort --numeric-sort -- --compress-program",
+		"file --brief -- -C",
+		"file --mime -- --compile",
+		"tree --dirsfirst -- -o",
+		"tree --noreport -- -R",
+		"tree --noreport -- --output",
+		// tree attached short value options (-L, -P, -I).
+		"tree -Inode_modules",
+		"tree -PREADME",
+		"tree -aInode_modules",
+		"tree -L2 -Ivendor",
+		// Read-only GNU date --rfc-2822.
+		"date --rfc-2822",
+		"date -u --rfc-2822",
+	} {
+		if !Command(line) {
+			t.Errorf("Command(%q) = false, want read-only", line)
+		}
+	}
+
+	// Ensure write/exec/unknown forms remain rejected.
+	for _, line := range []string{
+		"command -p rm x",
+		"command -p -- rm x",
+		"command -- rm x",
+		"command -v",
+		"command -p -v",
+		"command -x -v jq",
+		"rg --glob -- --pre cat .",
+		"rg --glob -e --pre cat .",
+		"rg --fixed-strings -e -- --pre cat .",
+		"rg -e -- --pre cat .",
+		"sort --key -- --output=out.txt in.txt",
+		"sort --field-separator -- -o out.txt in.txt",
+		"file --magic-file -- -C magic",
+		"tree --sort -- -o out.txt .",
+		"tree -oI foo .",
+		"tree -RI foo .",
+		"tree -aR .",
+		"tree -ao out.txt .",
+	} {
+		if Command(line) {
+			t.Errorf("Command(%q) = true, want not proven", line)
+		}
+	}
+}
