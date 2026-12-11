@@ -69,7 +69,7 @@ Recurring supervised work takes `todo_id` (omit keeps, "" clears; one-shots refu
       "description": "one-off: wake on a chat reply, else at `at`",
       "required": ["source", "chat"],
       "properties": {
-        "source": { "type": "string", "enum": ["lark", "larkx", "larkcli"] },
+        "source": { "type": "string", "enum": ["lark", "larkx", "larkcli", "whatsapp"] },
         "chat": { "type": "string" },
         "thread": { "type": "string", "description": "larkcli topic id" },
         "from": {

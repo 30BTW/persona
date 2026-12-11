@@ -275,7 +275,7 @@ func TestMCPTaskReviewSchemaGuidesWakeOn(t *testing.T) {
 				t.Errorf("task_review/%s wake_on missing property %s", lang, field)
 			}
 		}
-		if got, want := wakeOn.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli"}; !reflect.DeepEqual(got, want) {
+		if got, want := wakeOn.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli", "whatsapp"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("task_review/%s wake_on.source enum = %v, want %v", lang, got, want)
 		}
 		if !strings.Contains(ev.Description, "wake_on") || !strings.Contains(schema.Properties["waiting_on"].Description, "wake_on") {
@@ -296,7 +296,7 @@ func TestMCPTaskReviewSchemaGuidesWakeOn(t *testing.T) {
 		if !reflect.DeepEqual(fuWake.Required, []string{"source", "chat"}) {
 			t.Errorf("schedule_followup/%s wake_on required = %v, want [source chat]", lang, fuWake.Required)
 		}
-		if got, want := fuWake.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli"}; !reflect.DeepEqual(got, want) {
+		if got, want := fuWake.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli", "whatsapp"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("schedule_followup/%s wake_on.source enum = %v, want %v", lang, got, want)
 		}
 	}

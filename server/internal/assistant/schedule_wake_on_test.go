@@ -85,7 +85,7 @@ func TestScheduleFollowupWakeOnIsChecked(t *testing.T) {
 	}{
 		"every":          {map[string]any{"every": "30m", "prompt": "p", "wake_on": wake}, "one-off"},
 		"cron":           {map[string]any{"cron": "0 9 * * *", "prompt": "p", "wake_on": wake}, "one-off"},
-		"unknown source": {map[string]any{"at": "2h", "prompt": "p", "wake_on": map[string]any{"source": "mail", "chat": "c1"}}, "larkx or larkcli"},
+		"unknown source": {map[string]any{"at": "2h", "prompt": "p", "wake_on": map[string]any{"source": "mail", "chat": "c1"}}, "larkcli or whatsapp"},
 		"no chat":        {map[string]any{"at": "2h", "prompt": "p", "wake_on": map[string]any{"source": "larkx"}}, "chat is required"},
 		"larkx topic":    {map[string]any{"at": "2h", "prompt": "p", "wake_on": map[string]any{"source": "larkx", "chat": "c1", "thread": "t1"}}, "leave thread out"},
 		"not an object":  {map[string]any{"at": "2h", "prompt": "p", "wake_on": "c1"}, "must be an object"},

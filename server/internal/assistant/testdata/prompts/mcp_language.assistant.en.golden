@@ -279,7 +279,8 @@
               "enum": [
                 "lark",
                 "larkx",
-                "larkcli"
+                "larkcli",
+                "whatsapp"
               ]
             },
             "chat": {
@@ -4277,7 +4278,8 @@
                   "enum": [
                     "lark",
                     "larkx",
-                    "larkcli"
+                    "larkcli",
+                    "whatsapp"
                   ]
                 },
                 "chat": {

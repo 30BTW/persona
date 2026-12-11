@@ -58,8 +58,12 @@ const (
 	wakeOnSeenMost   = 50
 )
 
+// wakeOnWhatsApp is the WhatsApp connector's id: its chats are keyed by JID ("<user>@s.whatsapp.net", "<id>@g.us",
+// "<id>@lid"), which its Inbox things carry as their Thread and its conversation page reads.
+const wakeOnWhatsApp = "whatsapp"
+
 // wakeOnSources are the connectors whose chats a follow-up or parked task can wait on, by the name the tool takes (the connector's id).
-var wakeOnSources = []string{connector.Lark, "larkx", cliwire.ConnectorID}
+var wakeOnSources = []string{connector.Lark, "larkx", cliwire.ConnectorID, wakeOnWhatsApp}
 
 func formatWakeOnSources() string {
 	if len(wakeOnSources) <= 2 {
@@ -132,8 +136,15 @@ func NormalizeWakeOn(in *TaskWakeOn) (*TaskWakeOn, error) {
 		Chat:   strings.TrimSpace(in.Chat),
 		Thread: strings.TrimSpace(in.Thread),
 	}
-	if w.Source == connector.Lark {
+	switch w.Source {
+	case connector.Lark:
 		w.Chat = strings.TrimPrefix(w.Chat, "chat:")
+	case wakeOnWhatsApp:
+		chat, ok := normalizeWhatsAppChat(w.Chat)
+		if !ok {
+			return nil, errors.New("wake_on chat: a WhatsApp chat JID, such as <number>@s.whatsapp.net or <id>@g.us")
+		}
+		w.Chat = chat
 	}
 	switch {
 	case !slices.Contains(wakeOnSources, w.Source):
@@ -157,6 +168,52 @@ func NormalizeWakeOn(in *TaskWakeOn) (*TaskWakeOn, error) {
 		}
 	}
 	return w, nil
+}
+
+// normalizeWhatsAppChat is chat as a bare WhatsApp JID in lower case: an optional "whatsapp:" or "chat:" prefix and a
+// "+" before the number dropped. ok is false unless it is one user part and one server part of letters, digits, '.',
+// '-' and '_' around a single '@'.
+func normalizeWhatsAppChat(chat string) (string, bool) {
+	if rest, ok := strings.CutPrefix(chat, "whatsapp:"); ok {
+		chat = rest
+	} else {
+		chat = strings.TrimPrefix(chat, "chat:")
+	}
+	chat = strings.ToLower(strings.TrimPrefix(chat, "+"))
+	user, server, ok := strings.Cut(chat, "@")
+	if !ok || !whatsAppJIDPart(user) || !whatsAppJIDPart(server) {
+		return "", false
+	}
+	return chat, true
+}
+
+func whatsAppJIDPart(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// whatsAppBareJID is a WhatsApp sender id without its device ("<user>:<device>@server") or a "+" before the number, in
+// lower case; whatsAppUser is its user part alone ("" when id has none).
+func whatsAppBareJID(id string) string {
+	user, server, _ := strings.Cut(strings.ToLower(strings.TrimSpace(id)), "@")
+	user, _, _ = strings.Cut(user, ":")
+	user = strings.TrimPrefix(user, "+")
+	if server == "" {
+		return user
+	}
+	return user + "@" + server
+}
+
+func whatsAppUser(id string) string {
+	user, _, _ := strings.Cut(whatsAppBareJID(id), "@")
+	return user
 }
 
 // wakeOnArg reads schedule_followup's wake_on: nil when it is left out or null.
@@ -298,13 +355,23 @@ func (w *TaskWakeOn) SameWait(o *TaskWakeOn) bool {
 	return w != nil && o != nil && w.Woke == nil && o.Woke == nil && w.key() == o.key() && w.Since.Equal(o.Since)
 }
 
-// counts: p's messages answer w.
+// counts: p's messages answer w. On WhatsApp a from also matches the sender's JID without its device, or, when it
+// names no server, the JID's number ("+15551234567" and "15551234567" both match the JID of that number).
 func (w *TaskWakeOn) counts(p connector.ThreadPerson) bool {
 	if len(w.From) == 0 {
 		return w.Direct
 	}
 	return slices.ContainsFunc(w.From, func(f string) bool {
-		return p.ID != "" && strings.EqualFold(f, strings.TrimSpace(p.ID)) || p.Name != "" && strings.EqualFold(f, strings.TrimSpace(p.Name))
+		if p.ID != "" && strings.EqualFold(f, strings.TrimSpace(p.ID)) || p.Name != "" && strings.EqualFold(f, strings.TrimSpace(p.Name)) {
+			return true
+		}
+		if w.Source != wakeOnWhatsApp || p.ID == "" || whatsAppUser(p.ID) == "" {
+			return false
+		}
+		if strings.Contains(f, "@") {
+			return whatsAppBareJID(f) == whatsAppBareJID(p.ID)
+		}
+		return whatsAppUser(f) == whatsAppUser(p.ID)
 	})
 }
 
@@ -519,6 +586,9 @@ func (b *wakeOnBook) noteFailed(key string, err error) bool {
 func wakeOnThreadMatches(source, thread, thingThread string) bool {
 	if thingThread == thread || strings.HasPrefix(thingThread, thread+":") {
 		return true
+	}
+	if source == wakeOnWhatsApp {
+		return strings.EqualFold(thingThread, thread) // a WhatsApp Inbox thing's thread is its chat JID
 	}
 	if source != connector.Lark {
 		return false
