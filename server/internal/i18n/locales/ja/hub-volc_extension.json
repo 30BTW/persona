@@ -9,11 +9,11 @@
   "manifest_asr_seed2_concurrent": "Doubao 2.0、同時接続数課金",
   "manifest_asr_seed2_hour": "Doubao 2.0、時間課金（既定）",
   "manifest_contribution": "Volcengine",
-  "manifest_description": "Volcengine（Doubao Speech）のアカウントで、会議をハブで文字起こしし、Persona が会議に参加するときは回答を読み上げます。API Key を貼り付けて「会議の文字起こしに使う」をオンにしてください。",
+  "manifest_description": "Volcengine（Doubao Speech）のアカウントで、会議を Persona サーバーで文字起こしし、Persona が会議に参加するときは回答を読み上げます。API Key を貼り付けて「会議の文字起こしに使う」をオンにしてください。",
   "manifest_key_description": "Doubao Speech コンソールの「API Key管理」でコピーしてください。保存時に認識と合成を一度テストします。",
   "manifest_key_title": "API Key",
-  "manifest_meetings_confirm": "オンにすると、新しい会議は既定でハブで文字起こしします。録音は録りながら Volcengine に送られて認識され、議事録ができるとハブは音声を削除します。",
-  "manifest_meetings_description": "新しい会議は既定でハブで文字起こしし、Volcengine で認識します。録音設定の文字起こしサービスと同じ選択です。",
+  "manifest_meetings_confirm": "オンにすると、新しい会議は既定で Persona サーバーで文字起こしします。録音は録りながら Volcengine に送られて認識され、議事録ができると Persona サーバーは音声を削除します。",
+  "manifest_meetings_description": "新しい会議は既定で Persona サーバーで文字起こしし、Volcengine で認識します。録音設定の文字起こしサービスと同じ選択です。",
   "manifest_meetings_title": "会議の文字起こしに使う",
   "manifest_name": "Volcengine 音声",
   "manifest_page": "接続とテスト",
@@ -35,7 +35,7 @@
   "setup_calls_title": "Volcengine で Persona に電話",
   "setup_calls_use_summary": "Volcengine は設定済みです。オンにすると通話に使えます。",
   "setup_key": "Volcengine の API Key",
-  "setup_meetings_note": "会議の音声は録音しながら Volcengine に送られ、議事録ができたら hub が削除します。Volcengine 音声の設定でオフにできます。",
+  "setup_meetings_note": "会議の音声は録音しながら Volcengine に送られ、議事録ができたら Persona サーバーが削除します。Volcengine 音声の設定でオフにできます。",
   "setup_meetings_summary": "Volcengine の API Key を 1 つ入れるだけで、会議の文字起こしがより正確に。中国語と英語が混ざっても聞き取れます。新規アカウントは無料で試せます。",
   "setup_meetings_title": "Volcengine で会議を文字起こし",
   "setup_meetings_use_summary": "Volcengine は設定済みです。オンにすると会議の文字起こしに使えます。",
@@ -51,5 +51,5 @@
   "setup_step_service_description": "Doubao Speech コンソールにサインインして本人確認を済ませ、概要ページで「一键开通」をクリック。",
   "setup_step_service_link": "コンソールを開く",
   "setup_step_service_title": "音声サービスを有効にする",
-  "setup_unavailable": "この hub には Volcengine 音声がありません。"
+  "setup_unavailable": "この Persona サーバーには Volcengine 音声がありません。"
 }

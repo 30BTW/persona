@@ -164,6 +164,19 @@ func TestBuildRecommendationsAndAutoSelectionReason(t *testing.T) {
 		}
 	}
 
+	// Without headroom figures the reason is the catalog's bare wording, in the reader's language.
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		for _, hubFallback := range []bool{false, true} {
+			want := i18n.T(lang, "assistant-tasks.placement_auto_selected_bare")
+			if hubFallback {
+				want = i18n.T(lang, "assistant-tasks.placement_auto_selected_hub_bare")
+			}
+			if got := FormatAutoSelectionReason(lang, hubFallback, nil); got != want || strings.Contains(got, "hub") {
+				t.Fatalf("lang=%s hubFallback=%v bare auto reason = %q, want %q", lang, hubFallback, got, want)
+			}
+		}
+	}
+
 	noDisk := &assistantwire.MachinePlacementHeadroom{
 		MemoryAvailableBytes: i64(12 * giB),
 		WorkingAgents:        intPtr(0),

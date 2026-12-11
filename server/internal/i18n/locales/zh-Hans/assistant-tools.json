@@ -9,5 +9,6 @@
   "with_tier": " · 预设 {tier}：{runs}",
   "agent_state_unknown": "Agent {id}（位于 {machine}）不在 hub 缓存的会话列表中，其当前状态未知（会话可能仍在运行或电脑会话列表尚未同步）；请不要据此重开、替换或关闭它",
   "agent_list_unavailable": "查找 Agent {id} 时无法读取 {machine} 的会话列表（{error}），其当前状态未知；请不要据此重开、替换或关闭它",
-  "continues_agent_state_unknown": "continues：待办 {todo} 上的 Agent {machine}/{id} 当前状态未知（hub 缓存可能落后或节点无法确认其不存在），未关闭旧会话；请先确认电脑上的实时会话列表后再重试"
+  "continues_agent_state_unknown": "continues：待办 {todo} 上的 Agent {machine}/{id} 当前状态未知（Persona 服务器的缓存可能落后或那台电脑上的 Persona 无法确认其不存在），未关闭旧会话；请先确认电脑上的实时会话列表后再重试",
+  "retry_agent_state_unknown": "待办 {todo} 上的 Agent {machine}/{id} 当前状态未知（Persona 服务器的缓存可能落后或那台电脑上的 Persona 无法确认其不存在），未关闭旧会话；请先确认电脑上的实时会话列表后再重试"
 }

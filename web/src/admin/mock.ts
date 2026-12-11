@@ -294,7 +294,7 @@ export function installMock(scenario: string) {
     restart,
   };
 
-  const RUNS: PermissionLine = { key: "runs_code", title: "在 hub 机器上运行程序", detail: "以 hub 的系统用户运行，能读写这个用户能读写的文件；不在沙箱里" };
+  const RUNS: PermissionLine = { key: "runs_code", title: "在运行 Persona 服务器的电脑上运行程序", detail: "以运行 Persona 服务器的系统用户身份运行，能读写这个用户能读写的文件；不在沙箱里" };
   const net = (hosts: string) => ({ key: "network", title: "访问网络", detail: `${hosts}（hub 暂不拦截别的地址）` });
   const keys = (names: string) => ({ key: "secrets", title: "使用你填的密钥", detail: names });
   let extensions: AdminExtension[] =

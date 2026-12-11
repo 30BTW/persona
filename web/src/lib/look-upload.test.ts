@@ -177,7 +177,7 @@ describe("the requests", () => {
 
   it("shows the hub's refusal as it is, anything else as the usual error text", () => {
     expect(refusalText(new ApiError(409, "x", { error: "最多只能有 50 个上传的形象", code: "too_many" }))).toBe("最多只能有 50 个上传的形象");
-    expect(refusalText(new ApiError(404, "这个形象已经不在 hub 上了", { error: "这个形象已经不在 hub 上了", code: "not_found" }))).toBe("这个形象已经不在 hub 上了");
+    expect(refusalText(new ApiError(404, "这个形象已经不在 Persona 服务器上了", { error: "这个形象已经不在 Persona 服务器上了", code: "not_found" }))).toBe("这个形象已经不在 Persona 服务器上了");
     expect(refusalText(new ApiError(502, "HTTP 502", { error: "" }, false))).toContain("HTTP 502");
   });
 });

@@ -25230,7 +25230,7 @@ _NOTES_FORM = [
         {"name": "host", "type": "string", "title": "主机", "format": "hostname"},
         {"name": "port", "type": "integer", "title": "端口", "default": 8080}]},
 ]
-_RUNS = {"key": "runs_code", "title": "在 hub 机器上运行程序", "detail": "以 hub 的系统用户运行，能读写这个用户能读写的文件；不在沙箱里"}
+_RUNS = {"key": "runs_code", "title": "在运行 Persona 服务器的电脑上运行程序", "detail": "以运行 Persona 服务器的系统用户身份运行，能读写这个用户能读写的文件；不在沙箱里"}
 # A gateway quota extension's settings (#5906): the gateway's address, which key it is, the key (shown by its last
 # four characters once set). Saving the key is checked first, as settings.check does: a key with "bad" in it is refused
 # by the gateway, an address with "wrong" in it is not a gateway, one with "down" in it does not answer.

@@ -1,5 +1,5 @@
 {
-  "deploy_local": "hub 所在的机器跟着 hub 一起更新",
+  "deploy_local": "运行 Persona 服务器的电脑跟着 Persona 服务器一起更新",
   "deploy_upgrade_first": "请先在这台电脑上升级一次 Persona 后台服务，之后即可在这里远程更新",
   "deploy_offline": "这台电脑不在线，连上以后再更新",
   "node_no_model_config": "更新这台电脑上的 Persona 后，才能使用统一模型配置",

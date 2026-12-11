@@ -231,7 +231,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 		}
 		liveRow, isStopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
 		if listErr != nil {
-			return continuesAgentStateUnknownErr(todo.ID, a.MachineID, a.SessionID, listErr)
+			return continuesAgentStateUnknownErr("assistant-tools.continues_agent_state_unknown", todo.ID, a.MachineID, a.SessionID, listErr)
 		}
 		if !has {
 			if listed {
@@ -243,7 +243,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 		if !isStopped && !listed {
 			if _, ok := s.device(ctx, a.MachineID); ok {
 				if s.probeUnlistedSession(ctx, a.MachineID, a.SessionID, false) != sessionPresenceMissing {
-					return continuesAgentStateUnknownErr(todo.ID, a.MachineID, a.SessionID, nil)
+					return continuesAgentStateUnknownErr("assistant-tools.continues_agent_state_unknown", todo.ID, a.MachineID, a.SessionID, nil)
 				}
 			}
 		}

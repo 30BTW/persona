@@ -9,11 +9,11 @@
   "manifest_asr_seed2_concurrent": "豆包 2.0，按并发计费",
   "manifest_asr_seed2_hour": "豆包 2.0，按时长计费（默认）",
   "manifest_contribution": "火山引擎",
-  "manifest_description": "用你的火山引擎（豆包语音）账号做会议的 Hub 转录，并在会议设成「参与者」时把回答念出来。粘贴 API Key，打开「用于会议转录」就能用。",
+  "manifest_description": "用你的火山引擎（豆包语音）账号做会议的 Persona 服务器转写，并在会议设成「参与者」时把回答念出来。粘贴 API Key，打开「用于会议转录」就能用。",
   "manifest_key_description": "在豆包语音控制台「API Key管理」复制。保存时会测一次识别和合成。",
   "manifest_key_title": "API Key",
-  "manifest_meetings_confirm": "打开后，新会议默认在 Hub 上转录：录音会实时发给火山引擎识别，纪要写好后 Hub 删除音频。",
-  "manifest_meetings_description": "新会议默认「在 Hub 上转录」，用火山引擎识别。和录音设置里的转录服务是同一个选择。",
+  "manifest_meetings_confirm": "打开后，新会议默认在 Persona 服务器上转录：录音会实时发给火山引擎识别，纪要写好后 Persona 服务器删除音频。",
+  "manifest_meetings_description": "新会议默认「在 Persona 服务器上」转录，用火山引擎识别。和录音设置里的转录服务是同一个选择。",
   "manifest_meetings_title": "用于会议转录",
   "manifest_name": "火山语音",
   "manifest_page": "连接与测试",
@@ -35,7 +35,7 @@
   "setup_calls_title": "用火山引擎打语音电话",
   "setup_calls_use_summary": "火山引擎已经配好，打开就能用它打语音电话。",
   "setup_key": "火山引擎的 API Key",
-  "setup_meetings_note": "会议录音会实时发给火山引擎转写，纪要写好后 hub 删除音频。可以在火山语音的设置里关掉。",
+  "setup_meetings_note": "会议录音会实时发给火山引擎转写，纪要写好后 Persona 服务器删除音频。可以在火山语音的设置里关掉。",
   "setup_meetings_summary": "填一把火山引擎的 API Key，会议转写更准，中英文混着说也认得出。新账号可以免费试用。",
   "setup_meetings_title": "用火山引擎转写会议",
   "setup_meetings_use_summary": "火山引擎已经配好，打开就能用它转写会议。",
@@ -51,5 +51,5 @@
   "setup_step_service_description": "登录豆包语音控制台，完成实名认证，在概览页点「一键开通」。",
   "setup_step_service_link": "打开控制台",
   "setup_step_service_title": "开通语音服务",
-  "setup_unavailable": "这个 hub 上没有火山语音。"
+  "setup_unavailable": "这台 Persona 服务器上没有火山语音。"
 }

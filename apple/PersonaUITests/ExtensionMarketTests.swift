@@ -107,7 +107,7 @@ final class ExtensionMarketTests: XCTestCase {
         // The preview: what it may do, then Install.
         let confirm = app.buttons["market-confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "no preview:\n\(app.debugDescription)")
-        XCTAssertTrue(app.staticTexts["在 hub 机器上运行程序"].exists)
+        XCTAssertTrue(app.staticTexts["在运行 Persona 服务器的电脑上运行程序"].exists)
         shot(app, "preview")
         confirm.tap()
         let remove = app.buttons["market-uninstall"]

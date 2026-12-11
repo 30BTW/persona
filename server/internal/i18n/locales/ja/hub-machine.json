@@ -1,5 +1,5 @@
 {
-  "deploy_local": "ハブのマシンはハブと一緒に更新されます",
+  "deploy_local": "Persona サーバーを動かしているコンピューターは Persona サーバーと一緒に更新されます",
   "deploy_upgrade_first": "まずこのコンピューターで Persona のバックグラウンドサービスを一度アップグレードしてください。以降はここからリモートで更新できます",
   "deploy_offline": "このコンピューターはオフラインです。接続してから更新してください",
   "node_no_model_config": "モデル設定を使うには、このコンピューターの Persona を更新してください",

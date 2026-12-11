@@ -9,11 +9,11 @@
   "manifest_asr_seed2_concurrent": "Doubao 2.0, billed by concurrency",
   "manifest_asr_seed2_hour": "Doubao 2.0, billed by the hour (default)",
   "manifest_contribution": "Volcengine",
-  "manifest_description": "Transcribe meetings on the hub and read answers aloud when Persona takes part in a meeting, with your Volcengine (Doubao Speech) account. Paste an API Key and turn on Use for Meeting Transcription.",
+  "manifest_description": "Transcribe meetings on the Persona server and read answers aloud when Persona takes part in a meeting, with your Volcengine (Doubao Speech) account. Paste an API Key and turn on Use for Meeting Transcription.",
   "manifest_key_description": "Copy it from API Key管理 (API Keys) in the Doubao Speech console. Saving tests recognition and synthesis once.",
   "manifest_key_title": "API Key",
-  "manifest_meetings_confirm": "New meetings will transcribe on the hub by default: their audio goes to Volcengine as it's recorded, and the hub deletes it once the minutes are written.",
-  "manifest_meetings_description": "New meetings transcribe on the hub by default, with Volcengine. This is the same choice as the transcription service in Recording settings.",
+  "manifest_meetings_confirm": "New meetings will transcribe on the Persona server by default: their audio goes to Volcengine as it's recorded, and the Persona server deletes it once the minutes are written.",
+  "manifest_meetings_description": "New meetings transcribe on the Persona server by default, with Volcengine. This is the same choice as the transcription service in Recording settings.",
   "manifest_meetings_title": "Use for Meeting Transcription",
   "manifest_name": "Volcengine Speech",
   "manifest_page": "Connection and Test",
@@ -35,7 +35,7 @@
   "setup_calls_title": "Call Persona with Volcengine",
   "setup_calls_use_summary": "Volcengine is set up. Turn it on to call Persona with it.",
   "setup_key": "Volcengine API Key",
-  "setup_meetings_note": "Meeting audio goes to Volcengine as it is recorded; the hub deletes it once the minutes are written. You can turn it off in Volcengine Speech's settings.",
+  "setup_meetings_note": "Meeting audio goes to Volcengine as it is recorded; the Persona server deletes it once the minutes are written. You can turn it off in Volcengine Speech's settings.",
   "setup_meetings_summary": "Add one Volcengine API key for more accurate meeting transcripts, even with Chinese and English mixed. New accounts get a free trial.",
   "setup_meetings_title": "Transcribe meetings with Volcengine",
   "setup_meetings_use_summary": "Volcengine is set up. Turn it on to transcribe meetings with it.",
@@ -51,5 +51,5 @@
   "setup_step_service_description": "Sign in to the Doubao Speech console, verify your identity, then click 一键开通 (Enable all) on the overview.",
   "setup_step_service_link": "Open console",
   "setup_step_service_title": "Turn on the speech service",
-  "setup_unavailable": "Volcengine Speech isn't available on this hub."
+  "setup_unavailable": "Volcengine Speech isn't available on this Persona server."
 }

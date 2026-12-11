@@ -30,5 +30,5 @@
   "cfg_machines_title": "能用的浏览器",
   "cfg_machines_description": "打开的 Mac 上，助手才能用 ego lite。开关即时生效，和它机器页上的「允许助手用这台的浏览器」是同一个",
   "cfg_confirm_title": "操作前在手机上确认",
-  "cfg_confirm_description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 hub 的日志"
+  "cfg_confirm_description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 Persona 服务器的日志"
 }

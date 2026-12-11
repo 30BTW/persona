@@ -148,5 +148,65 @@
   ],
   "hub-machine.deploy_upgrade_first": [
     "Upgrade the node service on this computer once first. After that you can update it remotely from here"
+  ],
+  "devices-deploy.development_hold": [
+    "Waiting for the Hub to confirm its update."
+  ],
+  "devices-deploy.development_tools": [
+    "The Hub has no package for {os}/{arch}. Install Git and Go on the independent assistant’s computer and retry."
+  ],
+  "devices-deploy.other_edition": [
+    "This computer runs the {edition} edition of Persona and the hub the {hub} edition, so the hub has no {os}/{arch} build to send it. An update never changes a computer's edition: install the {edition} edition's {name} on the computer, or put it in the hub's bin/nodes."
+  ],
+  "devices-deploy.not_back": [
+    "Installed, but this computer did not reconnect to the hub within {wait}."
+  ],
+  "devices-deploy.not_back_why": [
+    "Installed, but this computer did not reconnect to the hub within {wait}: {why}"
+  ],
+  "devices-deploy.put_back_prev": [
+    "Installed, but this computer did not reconnect to the hub within {wait}, so its previous version was put back."
+  ],
+  "extension-market_git.git_missing": [
+    "The hub's machine has no git: git markets (git:…, git@…, ssh://…) need it; github: markets and https:// markets that name an index don't."
+  ],
+  "extension-market_git.git_too_old": [
+    "The hub's machine has git {version}; a git market with a token needs git 2.31 or newer, which reads the token without putting it on the command line. Update git on that machine."
+  ],
+  "extension-market_read.not_catalog_said": [
+    "This address didn't return an extension marketplace; it answered “{message}”. If the address is right, a proxy or sign-in page on the hub machine's network may be answering in its place."
+  ],
+  "extension-market_read.newer_format": [
+    "This marketplace's catalog uses format {version}, which needs a newer hub. Update the hub, then try again."
+  ],
+  "extension-market_read.rate_limited": [
+    "The marketplace is limiting requests from this hub (HTTP {status}). {retry}"
+  ],
+  "extension-market_read.rate_limited_github": [
+    "GitHub is limiting requests from this hub (HTTP {status}). {retry}"
+  ],
+  "extension-market_read.rate_limited_github_add_token": [
+    "GitHub is limiting requests from this hub (HTTP {status}). {retry} A GitHub token raises the limit, for public repositories too."
+  ],
+  "extension-status.dev_engines": [
+    "A development hub build does not check engines.persona ({required})"
+  ],
+  "extension-status.unknown_point": [
+    "contributes.{name}: this hub has no such extension point (a newer hub's?); it does not take effect"
+  ],
+  "extension-status.legacy_full_token": [
+    "permissions.hub_api is the old way: it gets the hub's full token; ask for the scopes it uses under permissions.hub"
+  ],
+  "extension-status.protocol_version": [
+    "Protocol version is {current}; the hub requires {required}"
+  ],
+  "extension-version.hub_too_old": [
+    "This extension needs a newer hub. Update the hub first (required: {required}, current: {current})."
+  ],
+  "extension-version.hub_incompatible": [
+    "This extension requires hub build {required}; this hub is {current}."
+  ],
+  "hub-machine.deploy_local": [
+    "The hub machine updates along with the hub"
   ]
 }

@@ -213,7 +213,7 @@ func TestModelPickRefusals(t *testing.T) {
 		status          int
 		code, words     string
 	}{
-		{"out of scope", "main", `{"launcher":"far"}`, 409, proto.CodeLauncherOutOfScope, "far stays with the hub"},
+		{"out of scope", "main", `{"launcher":"far"}`, 409, proto.CodeLauncherOutOfScope, "far stays with the Persona server"},
 		{"own sign-in", "main", `{"launcher":"own"}`, 409, proto.CodeLauncherOwnService, "own"},
 		{"missing", "main", `{"launcher":"gone"}`, 409, proto.CodeLauncherMissing, "“gone”"},
 		{"can't run the assistant", "main", `{"launcher":"cc-relay"}`, 400, "", "can’t run assistant chats"},
@@ -276,7 +276,7 @@ func TestSendRefusesAPickThatCantRun(t *testing.T) {
 	for _, c := range []struct {
 		launcher, code, words string
 	}{
-		{"far", proto.CodeLauncherOutOfScope, "far stays with the hub"},
+		{"far", proto.CodeLauncherOutOfScope, "far stays with the Persona server"},
 		{"own", proto.CodeLauncherOwnService, "own"},
 		{"gone", proto.CodeLauncherMissing, "gone"},
 		{"cc-relay", CodeBadRequest, "can’t run assistant chats, so this message wasn’t sent"},
@@ -882,7 +882,7 @@ func TestACarriedPickThatCantRunIsRefusedOnce(t *testing.T) {
 		status                int
 	}{
 		{"cc-relay", "", "can’t run assistant chats", 400},
-		{"far", proto.CodeLauncherOutOfScope, "far stays with the hub", 409},
+		{"far", proto.CodeLauncherOutOfScope, "far stays with the Persona server", 409},
 		{"gone", proto.CodeLauncherMissing, "gone", 409},
 	} {
 		t.Run(c.launcher, func(t *testing.T) {

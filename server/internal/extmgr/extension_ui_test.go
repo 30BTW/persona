@@ -277,7 +277,7 @@ func TestExtensionUIAndEvents(t *testing.T) {
 	defer gw.Close()
 	b1Launcher(h, "panellauncher", gw.URL, key) // a launcher added in Persona: the hub holds its key
 	_, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", master, `{"source": "dir:`+uiPackage(t)+`"}`)
-	if !strings.Contains(fmt.Sprint(pv["permissions"]), "收到 hub 的事件") {
+	if !strings.Contains(fmt.Sprint(pv["permissions"]), "收到 Persona 服务器的事件") {
 		t.Fatalf("the events it is told are shown before installing: %v", pv["permissions"])
 	}
 	call(t, mux, "POST", "/api/v1/plugins/-/install", master, fmt.Sprintf(`{"preview_id": %q, "permissions_digest": %q}`, pv["preview_id"], pv["permissions_digest"]))

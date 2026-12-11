@@ -608,7 +608,7 @@ func TestUIAndEventsPoints(t *testing.T) {
 	if len(m.UIs()) != 2 || len(m.Topics()) != 2 {
 		t.Fatalf("%+v %v", m.UIs(), m.Topics())
 	}
-	if !strings.Contains(fmt.Sprint(Explain(m)), "收到 hub 的事件") {
+	if !strings.Contains(fmt.Sprint(Explain(m)), "收到 Persona 服务器的事件") {
 		t.Fatal("the events are explained")
 	}
 	if Digest(m) == Digest(mustParse(t)(with(t, func(m map[string]any) {

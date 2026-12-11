@@ -24,7 +24,7 @@ func TestConnectFailureExplainsUnreachableServers(t *testing.T) {
 		viaProxy bool
 		want     []string
 	}{
-		{"timeout", fmt.Errorf("imap: %w", timeout), false, []string{"hub 的那台机器连不上邮件服务器 imap.gmail.com:993", "不是密码", "google.proxy"}},
+		{"timeout", fmt.Errorf("imap: %w", timeout), false, []string{"运行 Persona 服务器的那台电脑连不上邮件服务器 imap.gmail.com:993", "不是密码", "google.proxy"}},
 		{"timeout via proxy", timeout, true, []string{"已经走了代理也不通"}},
 		{"deadline", context.DeadlineExceeded, false, []string{"连不上邮件服务器"}},
 		{"dns", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "imap.gmail.com"}}, false, []string{"解析不了邮件服务器地址 imap.gmail.com"}},

@@ -7,7 +7,7 @@
   "cache_write": "Cache write",
   "cold_definition": "A cold wake follows an earlier step in the same session and reads zero cached tokens with at least 50,000 uncached input tokens.",
   "cold_wakes": "Cold wakes",
-  "description": "See prompt cache hits and cold wakes on the hub computer.",
+  "description": "See prompt cache hits and cold wakes on the computer running the Persona server.",
   "details": "Step intervals and cold wakes",
   "empty": "No metered steps in this window.",
   "engine": "Engine",

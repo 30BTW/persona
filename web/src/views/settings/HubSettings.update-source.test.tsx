@@ -213,7 +213,7 @@ describe("Settings › Hub update source", () => {
       label: "private_no_source",
       override: {
         can_update: false,
-        why_not: "Private network mode is on. Set update.url in hub.json to an internal release URL and restart the hub.",
+        why_not: "Private network mode is on. Set update.url in hub.json to an internal release URL and restart the Persona server.",
         latest: undefined,
         last_check: undefined,
       },
@@ -224,7 +224,7 @@ describe("Settings › Hub update source", () => {
       override: {
         can_update: false,
         development: undefined,
-        why_not: "No release update source is configured. Set update.url in hub.json and restart the hub.",
+        why_not: "No release update source is configured. Set update.url in hub.json and restart the Persona server.",
         latest: undefined,
         last_check: undefined,
       },
@@ -272,7 +272,7 @@ describe("Settings › Hub update source", () => {
     onSettings = () => status({
       source: "release",
       can_update: false,
-      why_not: "Private network mode is on. Set update.url in hub.json to an internal release URL and restart the hub.",
+      why_not: "Private network mode is on. Set update.url in hub.json to an internal release URL and restart the Persona server.",
       latest: undefined,
       last_check: undefined,
     });

@@ -699,7 +699,13 @@ struct ChatLinesTests {
         #expect(ModeChangeWords.label(modeChange(t0, from: nil), session: nil) == "Phone 把权限模式改成了「\(auto)」")
         #expect(ModeChangeWords.label(modeChange(t0, to: "bypassPermissions", applied: "restart"), session: nil)
                 == "Phone 选了「\(all)」，这一轮结束后会重启会话再切过去")
-        #expect(ModeChangeWords.label(modeChange(t0, who: nil), session: nil).hasPrefix("Persona 服务器 把权限模式"))
+        // A name ending in a Latin letter or a digit keeps a space before the Chinese; a Chinese one runs straight on.
+        #expect(ModeChangeWords.label(modeChange(t0, who: nil), session: nil).hasPrefix("Persona 服务器把权限模式"))
+        #expect(ModeChangeWords.label(modeChange(t0, who: ""), session: nil).hasPrefix("某台设备把权限模式"))
+        #expect(ModeChangeWords.label(modeChange(t0, who: "MacBook"), session: nil).hasPrefix("MacBook 把权限模式"))
+        #expect(ModeChangeWords.label(modeChange(t0, who: "iPhone 15"), session: nil).hasPrefix("iPhone 15 把权限模式"))
+        #expect(ModeChangeWords.spacedBeforeChinese("MacBook", language: "en") == "MacBook", "English words its own spacing")
+        #expect(ModeChangeWords.spacedBeforeChinese("MacBook", language: "ja") == "MacBook", "so does Japanese")
         func outcome(_ kind: String, _ reason: String?) -> String {
             ModeChangeWords.label(modeChange(t0, kind, to: "bypassPermissions", applied: nil, reason: reason, from: nil), session: nil)
         }

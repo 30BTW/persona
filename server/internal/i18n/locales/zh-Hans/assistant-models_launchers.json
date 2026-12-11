@@ -54,7 +54,7 @@
   "err_tier_model_long": "档位模型的名字太长",
   "role_default": "默认主模型",
   "role_optional": "可选模型",
-  "err_scope_none": "{provider} 只留在 hub 上，不会把 Key 给任何电脑。请在 设置 › 模型供应商 里修改它的“电脑”，或换一个供应商",
+  "err_scope_none": "{provider} 只留在 Persona 服务器上，不会把 Key 给任何电脑。请在 设置 › 模型供应商 里修改它的“电脑”，或换一个供应商",
   "err_scope_machine": "{provider} 没有给 {machine} 用。请在 设置 › 模型供应商 里把这台电脑加到它的“电脑”中，或换一个供应商",
   "err_own_service": "{machine} 已经有自己的 {harness} 服务，而 {provider} 设置为跳过这样的电脑。请在它的“电脑”里打开“已有登录的电脑也用”，或换一个供应商",
   "err_pull_unknown": "{provider} 已经不是 Persona 里的模型供应商了",

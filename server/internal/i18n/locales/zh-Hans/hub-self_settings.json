@@ -4,7 +4,7 @@
   "title_inbox_twin": "AI 分身",
   "title_inbox_twin_auto_start_agent": "AI 分身自动启动 Agent",
   "title_inbox_twin_auto_start_delay": "AI 分身自动启动等待时长",
-  "inbox_twin_read_only": "此中枢上的 AI 分身设置为只读。",
+  "inbox_twin_read_only": "此 Persona 服务器上的 AI 分身设置为只读。",
   "inbox_twin_value": "请提供有效的 AI 分身设置（开关或 0–60 分钟等待时长）。",
   "inbox_twin_auto_start_value": "请选择是否允许 AI 分身自动启动建议的 Agent（true 或 false）。",
   "inbox_twin_auto_start_delay_value": "请设置自动启动 Agent 前的等待分钟数（0 到 60 的整数）。",

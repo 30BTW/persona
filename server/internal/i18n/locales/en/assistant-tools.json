@@ -9,5 +9,6 @@
   "with_tier": " · preset {tier}: {runs}",
   "agent_state_unknown": "Agent {id} on {machine} is not in the hub's cached session list, and its live status is unknown (the session may still be running or the computer's list has not synced yet); do not restart, replace, or close it based on this",
   "agent_list_unavailable": "Could not read the session list for {machine} while looking up agent {id} ({error}); its status is unknown — do not restart, replace, or close it based on this",
-  "continues_agent_state_unknown": "continues: cannot verify whether agent {machine}/{id} on to-do {todo} has stopped because its status is unknown (the hub cache may be stale or the node could not confirm absence); refusing to stop or close it — check the computer's live session list before retrying"
+  "continues_agent_state_unknown": "continues: cannot verify whether agent {machine}/{id} on to-do {todo} has stopped because its status is unknown (the Persona server's cached list may be stale or Persona on that computer could not confirm absence); refusing to stop or close it — check the computer's live session list before retrying",
+  "retry_agent_state_unknown": "Cannot verify whether agent {machine}/{id} on to-do {todo} has stopped because its status is unknown (the Persona server's cached list may be stale or Persona on that computer could not confirm absence); refusing to stop or close it — check the computer's live session list before retrying"
 }

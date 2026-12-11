@@ -397,7 +397,7 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     // Recovery blocked: shows alert guidance, disables Update hub, keeps Check for updates enabled.
     await pushHubUpdate(baseStatus({
       state: "failed",
-      error: "The hub needs recovery. Check the recovery instructions on the hub machine.",
+      error: "The Persona server needs recovery. Check the recovery instructions on the computer running the Persona server.",
       upgrade: {
         epoch: EPOCH,
         revision: 7,

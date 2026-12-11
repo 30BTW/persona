@@ -380,9 +380,9 @@ func FormatAutoSelectionReason(lang i18n.Lang, hubFallback bool, h *assistantwir
 	headroom := FormatHeadroomSummary(lang, h)
 	if headroom == "" {
 		if hubFallback {
-			return "auto-selected hub (no eligible non-hub computer online)"
+			return i18n.T(lang, "assistant-tasks.placement_auto_selected_hub_bare")
 		}
-		return "auto-selected"
+		return i18n.T(lang, "assistant-tasks.placement_auto_selected_bare")
 	}
 	key := "assistant-tasks.placement_auto_selected"
 	if hubFallback {

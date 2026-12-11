@@ -22,7 +22,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "available",
           "busy": [],
@@ -60,7 +60,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "available",
           "busy": [],
@@ -132,7 +132,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "downloading",
           "busy": [],
@@ -209,7 +209,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "restarting",
           "busy": [],
@@ -285,7 +285,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "confirming",
           "busy": [],
@@ -361,7 +361,7 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "confirming",
           "busy": [],
@@ -437,11 +437,11 @@
             "build": 200,
             "newer": true,
             "bad": false,
-            "held": "The hub is waiting for a manual review before updating."
+            "held": "The Persona server is waiting for a manual review before updating."
           },
           "state": "failed",
           "busy": [],
-          "error": "The hub needs recovery. Check the recovery instructions on the hub machine.",
+          "error": "The Persona server needs recovery. Check the recovery instructions on the computer running the Persona server.",
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,

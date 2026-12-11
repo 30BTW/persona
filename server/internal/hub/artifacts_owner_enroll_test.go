@@ -181,10 +181,10 @@ func TestArtifactsOwnerEndpointsEnrollTheOwnersBrowserOnASingleOwnerHub(t *testi
 	}
 	memberTok, memberID := device(db.DeviceToken{Kind: "web", Role: roleFull})
 	code, errCode, msg := get("/api/v1/artifacts/config", memberTok, "en")
-	if code != http.StatusForbidden || errCode != "owner_enrollment_required" || !strings.Contains(msg, "Hub Admin › Devices") || strings.Contains(msg, "interactive") {
-		t.Fatalf("multi-owner config from a new browser = %d %s %q, want 403 owner_enrollment_required naming Hub Admin › Devices", code, errCode, msg)
+	if code != http.StatusForbidden || errCode != "owner_enrollment_required" || !strings.Contains(msg, "Server admin › Devices") || strings.Contains(msg, "interactive") {
+		t.Fatalf("multi-owner config from a new browser = %d %s %q, want 403 owner_enrollment_required naming Server admin › Devices", code, errCode, msg)
 	}
-	if _, errCode, msg := get("/api/v1/artifacts", memberTok, "zh-Hans"); errCode != "owner_enrollment_required" || !strings.Contains(msg, "Hub Admin › 设备") { // i18n-ignore
+	if _, errCode, msg := get("/api/v1/artifacts", memberTok, "zh-Hans"); errCode != "owner_enrollment_required" || !strings.Contains(msg, "服务器管理 › 设备") { // i18n-ignore
 		t.Fatalf("multi-owner list in zh-Hans = %s %q", errCode, msg)
 	}
 	if got := subjectOf(memberID); got != "" {

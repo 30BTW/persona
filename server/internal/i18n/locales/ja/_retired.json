@@ -136,5 +136,65 @@
   ],
   "hub-machine.deploy_upgrade_first": [
     "まずこのコンピューターでノードサービスを一度アップグレードしてください。以降はここからリモートで更新できます"
+  ],
+  "devices-deploy.development_hold": [
+    "Hub が更新を確認するまでお待ちください。"
+  ],
+  "devices-deploy.development_tools": [
+    "Hub に {os}/{arch} 用のパッケージがありません。独立アシスタントのコンピューターに Git と Go をインストールして再試行してください。"
+  ],
+  "devices-deploy.other_edition": [
+    "このコンピュータは Persona の {edition} 版、ハブは {hub} 版のため、ハブには送信できる {os}/{arch} 用のビルドがありません。更新でコンピュータの版の種類が変わることはありません。このコンピュータに {edition} 版の {name} をインストールするか、ハブの bin/nodes に置いてください。"
+  ],
+  "devices-deploy.not_back": [
+    "インストールしましたが、{wait}以内にハブに再接続できませんでした"
+  ],
+  "devices-deploy.not_back_why": [
+    "インストールしましたが、{wait}以内にハブに再接続できませんでした：{why}"
+  ],
+  "devices-deploy.put_back_prev": [
+    "インストールしましたが、{wait}以内にハブに再接続できなかったため、以前のバージョンに戻しました"
+  ],
+  "extension-market_git.git_missing": [
+    "ハブのマシンに git がありません。git マーケット（git:…、git@…、ssh://…）には git が必要です。github: と、インデックスの URL を直接指定する https:// マーケットには不要です。"
+  ],
+  "extension-market_git.git_too_old": [
+    "ハブのマシンの git は {version} です。トークン付きの git マーケットには git 2.31 以降が必要です（トークンをコマンドラインに出さずに渡せるため）。そのマシンの git を更新してください。"
+  ],
+  "extension-market_read.not_catalog_said": [
+    "このアドレスは拡張機能マーケットではなく、「{message}」と応答しました。アドレスが正しい場合は、ハブのマシンがあるネットワークのプロキシやログインページが代わりに応答している可能性があります。"
+  ],
+  "extension-market_read.newer_format": [
+    "このマーケットのカタログは形式{version}で、より新しいハブが必要です。ハブを更新してからもう一度お試しください。"
+  ],
+  "extension-market_read.rate_limited": [
+    "マーケットがこのハブからのリクエストを制限しています（HTTP {status}）。{retry}"
+  ],
+  "extension-market_read.rate_limited_github": [
+    "GitHubがこのハブからのリクエストを制限しています（HTTP {status}）。{retry}"
+  ],
+  "extension-market_read.rate_limited_github_add_token": [
+    "GitHubがこのハブからのリクエストを制限しています（HTTP {status}）。{retry}GitHubトークンを入力すると上限が上がります（公開リポジトリでも有効です）。"
+  ],
+  "extension-status.dev_engines": [
+    "開発ビルドのハブではengines.personaを確認しません（{required}）"
+  ],
+  "extension-status.unknown_point": [
+    "contributes.{name}：このハブにはこの拡張ポイントがありません（新しいハブが必要かもしれません）。適用されません"
+  ],
+  "extension-status.legacy_full_token": [
+    "permissions.hub_apiは旧方式で、ハブの完全なトークンを取得します。permissions.hubで必要な権限だけを指定してください"
+  ],
+  "extension-status.protocol_version": [
+    "プロトコルのバージョンは{current}ですが、ハブには{required}が必要です"
+  ],
+  "extension-version.hub_too_old": [
+    "この拡張機能には新しいバージョンのハブが必要です。先にハブを更新してください（必要なビルド：{required}、現在：{current}）"
+  ],
+  "extension-version.hub_incompatible": [
+    "この拡張機能にはビルド{required}のハブが必要です。現在のビルドは{current}です。"
+  ],
+  "hub-machine.deploy_local": [
+    "ハブのマシンはハブと一緒に更新されます"
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "unavailable": "这个中枢不支持每日同步",
+  "unavailable": "这台 Persona 服务器不支持每日同步",
   "settings_unavailable": "读不到每日同步的设置，请稍后再试",
   "no_bot": "这个机器人没有设置每日同步",
   "no_binding": "这个账号没有连接每日同步",

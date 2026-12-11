@@ -1,5 +1,5 @@
 {
-  "deploy_local": "The hub machine updates along with the hub",
+  "deploy_local": "The computer running the Persona server updates along with the Persona server",
   "deploy_upgrade_first": "Upgrade Persona's background service on this computer once first. After that you can update it remotely from here",
   "deploy_offline": "This computer is offline. Update it once it reconnects",
   "node_no_model_config": "Update Persona on this computer to use model config",

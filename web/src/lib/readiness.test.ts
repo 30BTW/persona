@@ -308,7 +308,7 @@ describe("turn errors", () => {
 describe("providerName", () => {
   it("hides the hub's old provider ids", () => {
     expect(providerName("legacy.kb", [])).toBeUndefined();
-    expect(providerName("legacy.kb", [{ id: "legacy.kb", name: "hub 知识 API" } as never])).toBe("hub 知识 API");
+    expect(providerName("legacy.kb", [{ id: "legacy.kb", name: "Persona 服务器知识 API" } as never])).toBe("Persona 服务器知识 API");
     expect(providerName("mine", [])).toBe("mine");
   });
 });

@@ -9,5 +9,6 @@
   "with_tier": " · プリセット {tier}：{runs}",
   "agent_state_unknown": "{machine} の Agent {id} はハブのキャッシュ済みセッション一覧になく、現在の状態が不明です（実行中のまま、またはコンピュータの一覧が未同期の可能性があります）。これをもとに再起動・置き換え・終了を行わないでください",
   "agent_list_unavailable": "Agent {id} の確認中に {machine} のセッション一覧を取得できませんでした（{error}）。状態が不明なため、これをもとに再起動・置き換え・終了を行わないでください",
-  "continues_agent_state_unknown": "continues: To-Do {todo} の Agent {machine}/{id} は状態不明（ハブキャッシュの遅延、またはノードで不在を確認できない）のため終了しませんでした。コンピュータの最新セッション一覧を確認してから再試行してください"
+  "continues_agent_state_unknown": "continues: To-Do {todo} の Agent {machine}/{id} は状態不明（Persona サーバーのキャッシュの遅延、またはそのコンピューターの Persona で不在を確認できない）のため終了しませんでした。コンピューターの最新セッション一覧を確認してから再試行してください",
+  "retry_agent_state_unknown": "To-Do {todo} の Agent {machine}/{id} は状態不明（Persona サーバーのキャッシュの遅延、またはそのコンピューターの Persona で不在を確認できない）のため終了しませんでした。コンピューターの最新セッション一覧を確認してから再試行してください"
 }

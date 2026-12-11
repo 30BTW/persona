@@ -97,10 +97,10 @@
   "live_held_off": "デプロイ済み・既定でオフ",
   "goal_summary": "{title}：{tasks}",
   "pr_checks_pending": "プルリクエストのチェックを実行中",
-  "deploy_gate_out": "デプロイ待ち：稼働中の hub（{hub}）にマージ {merge} がまだ入っていません",
+  "deploy_gate_out": "デプロイ待ち：稼働中の Persona サーバー（{hub}）にマージ {merge} がまだ入っていません",
   "deploy_gate_unmerged": "PR がまだマージされていないため、デプロイされていません",
-  "deploy_gate_unknown": "デプロイ未確認：稼働中の hub にこのマージが入っているか確認できません",
-  "deploy_gate_not_in": "デプロイ待ち：稼働中の hub（{hub}）にこの PR のマージがまだ入っていません",
+  "deploy_gate_unknown": "デプロイ未確認：稼働中の Persona サーバーにこのマージが入っているか確認できません",
+  "deploy_gate_not_in": "デプロイ待ち：稼働中の Persona サーバー（{hub}）にこの PR のマージがまだ入っていません",
   "leader_reached": "達成：{task}",
   "leader_decision": "判断が必要：{task}",
   "leader_decision_why": "判断が必要：{task}。{why}",
@@ -246,5 +246,5 @@
   "accept_delivery_changed": "レビュー後に成果物の記録が変更されました。監督者の再確認まで承認を停止します。依頼の状況はカードで確認できます。",
   "accept_round_changed": "確認のラウンドが変わりました。タスクを更新し、最新の承認ボタンを使用してください。",
   "answer_recorded": "回答「{answer}」は記録済みです。送り直せるのはこの回答だけです。",
-  "accept_store_unavailable": "承認を保存できませんでした。しばらくしてから再試行してください。続く場合は、このタスクをハブの管理者に共有してください。"
+  "accept_store_unavailable": "承認を保存できませんでした。しばらくしてから再試行してください。続く場合は、このタスクを、この Persona サーバーを管理している人に共有してください。"
 }

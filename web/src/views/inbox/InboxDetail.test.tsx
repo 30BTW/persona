@@ -102,7 +102,7 @@ describe("收件箱：扩展画的详情（inbox_item）", () => {
   it("falls back quietly when refused or there is nothing to draw, with why when the extension fails", () => {
     expect(fallbackOf(new ApiError(403, "这一条不是这个扩展的连接器收进来的", { code: "forbidden" }))).toEqual({ quiet: true });
     expect(fallbackOf(new ApiError(404, "收件箱里没有这一条", { code: "not_found" }))).toEqual({ quiet: true });
-    const failed = fallbackOf(new ApiError(502, "扩展画的界面这个 hub 画不了", { code: "plugin_failed" }));
+    const failed = fallbackOf(new ApiError(502, "扩展画的界面这台 Persona 服务器画不了", { code: "plugin_failed" }));
     expect("error" in failed && failed.error).toContain("画不了");
     expect(fallbackOf(new Error(""))).toEqual({ error: "出错了" });
   });

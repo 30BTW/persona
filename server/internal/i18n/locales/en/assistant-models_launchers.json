@@ -54,7 +54,7 @@
   "err_tier_model_long": "A tier model name is too long",
   "role_default": "Default model",
   "role_optional": "Optional model",
-  "err_scope_none": "{provider} stays with the hub: no computer gets its key. Change its Devices in Settings › Model providers, or pick another provider",
+  "err_scope_none": "{provider} stays with the Persona server: no computer gets its key. Change its Devices in Settings › Model providers, or pick another provider",
   "err_scope_machine": "{provider} is not set up for {machine}. Add this computer to its Devices in Settings › Model providers, or pick another provider",
   "err_own_service": "{machine} already has its own {harness} service, and {provider} skips such computers. Turn on “Also use on computers with their own sign-in” in its Devices, or pick another provider",
   "err_pull_unknown": "{provider} is no longer a model provider in Persona",

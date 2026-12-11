@@ -7,7 +7,7 @@
   "cache_write": "缓存写入",
   "cold_definition": "冷唤醒指同一会话已有前序步骤、本步缓存读取为零且净新输入至少为 50,000 Token。",
   "cold_wakes": "冷唤醒",
-  "description": "查看 Hub 所在电脑的提示词缓存命中率和冷唤醒。",
+  "description": "查看运行 Persona 服务器的电脑上的提示词缓存命中率和冷唤醒。",
   "details": "步间隔与冷唤醒",
   "empty": "这个时间窗口内没有可计量的步骤。",
   "engine": "引擎",

@@ -202,12 +202,12 @@ describe("Persona server update", () => {
     const privateCannot = updateGuidance(hub({
       can_update: false,
       source: "release",
-      why_not: "hub 已启用私有网络模式。在 hub.json 中将 update.url 设为内部发布源的地址，然后重启 hub。",
+      why_not: "已启用私有网络模式。在 hub.json 中将 update.url 设为内部发布源的地址，然后重启 Persona 服务器。",
       development: { configured: true, branch: "main" },
     }));
     expect(privateCannot).toMatchObject({
       tone: "caution",
-      body: "hub 已启用私有网络模式。在 hub.json 中将 update.url 设为内部发布源的地址，然后重启 hub。",
+      body: "已启用私有网络模式。在 hub.json 中将 update.url 设为内部发布源的地址，然后重启 Persona 服务器。",
     });
     expect(privateCannot?.nextStep).toContain("hub.json");
     expect(privateCannot?.nextStep).toContain("切回");
@@ -241,7 +241,7 @@ describe("Persona server update", () => {
     const webDevCannot = updateGuidance(hub({
       can_update: false,
       source: "web-dev",
-      why_not: "开发版更新需要 Linux 或 macOS 上的 hub。",
+      why_not: "开发版更新需要 Linux 或 macOS 上的 Persona 服务器。",
     }));
     expect(webDevCannot?.nextStep).toContain("发布版");
 

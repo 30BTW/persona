@@ -1032,7 +1032,7 @@ func TestWebPublishUnboundManagerLocalizedErrors(t *testing.T) {
 		wantPath  string
 		wantAdmin string
 	}{
-		{i18n.En, "Hub Admin › Sharing › Sharing owners › Assistants", "administrator"},
+		{i18n.En, "Server admin › Sharing › Sharing owners › Assistants", "administrator"},
 		{i18n.ZhHans, "管理后台「会话分享 › 分享所有者 › 助手归属」", "管理员"},
 		{i18n.Ja, "管理画面「会話共有 › 共有所有者 › アシスタントの帰属」", "管理者"},
 	}

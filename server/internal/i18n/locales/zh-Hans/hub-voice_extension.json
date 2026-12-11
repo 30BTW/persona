@@ -38,7 +38,7 @@
   "cfg_owner_title": "语音里怎么称呼你",
   "cfg_notes_title": "给语音助手的补充说明",
   "cfg_archive_machine_title": "通话存档到哪台电脑",
-  "cfg_archive_machine_description": "选一台电脑：每通电话挂断后，两边说的话按先后、带时间写成一份 Markdown 存到那台电脑上；hub 不落盘。不选不存",
+  "cfg_archive_machine_description": "选一台电脑：每通电话挂断后，两边说的话按先后、带时间写成一份 Markdown 存到那台电脑上；Persona 服务器不落盘。不选不存",
   "cfg_archive_dir_title": "存档目录",
   "cfg_archive_dir_description": "那台电脑上的目录，~/ 开头或绝对路径；空着是 ~/PersonaCalls",
   "cfg_key_description": "作为 Authorization: Bearer 发给上面的服务地址"

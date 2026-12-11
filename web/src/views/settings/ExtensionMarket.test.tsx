@@ -216,7 +216,7 @@ describe("MarketCatalog header Manage markets entry (#14958)", () => {
 });
 
 describe("ExtensionMarket latest_incompatible_version hints (#17698)", () => {
-  const reason = "这个扩展需要更新版本的 hub，请先更新 hub（需要 >=300，现在是 100）";
+  const reason = "这个扩展需要更新版本的 Persona 服务器，请先更新 Persona 服务器（需要 >=300，现在是 100）";
   const entry = (extra: Partial<CatalogItem> = {}): CatalogItem => ({
     market: "official",
     market_name: "官方扩展",

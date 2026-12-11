@@ -52,7 +52,7 @@ func TestExtensionCommand(t *testing.T) {
 	if err := ExtensionCommand(context.Background(), []string{"install", pkg}, strings.NewReader("n\n"), &out, &out); err == nil {
 		t.Fatal("said no")
 	}
-	if !strings.Contains(out.String(), "在 hub 机器上运行程序") || !strings.Contains(out.String(), "notes.example.com") {
+	if !strings.Contains(out.String(), "在运行 Persona 服务器的电脑上运行程序") || !strings.Contains(out.String(), "notes.example.com") {
 		t.Fatal("what it may do is shown first:\n" + out.String())
 	}
 	if got := run("y\n", "install", pkg); !strings.Contains(got, "needs_setup") || !strings.Contains(got, "API Key") {

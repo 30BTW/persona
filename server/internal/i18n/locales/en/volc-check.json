@@ -23,7 +23,7 @@
   "why_busy": "Volcengine's quota is used up, or too many sessions are running at once. Check what's left under 我的资源 (My Resources) in the Doubao Speech console.",
   "why_failed": "Volcengine had an error. Try again later.",
   "why_forbidden": "Volcengine refused this key. Copy a key again from API Key管理 (API Keys) in the Doubao Speech console, paste it and save.",
-  "why_network": "Can't reach Volcengine. Check the network of the hub machine.",
+  "why_network": "Can't reach Volcengine. Check the network of the computer running the Persona server.",
   "why_not_enabled": "The key's project hasn't turned on {model} yet. Turn it on under 开通管理 (Activation) in the Doubao Speech console, then try again.",
   "why_tts_not_enabled": "The key's project hasn't turned on {model} yet. Turn it on under 开通管理 (Activation) in the Doubao Speech console, or turn off Read Answers Aloud if you don't need it.",
   "why_voice": "This voice can't be used. Pick another voice, or check in the console's 音色库 (Voice Library) that it's available to you."

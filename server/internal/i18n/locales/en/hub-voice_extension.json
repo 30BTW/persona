@@ -38,7 +38,7 @@
   "cfg_owner_title": "How the voice addresses you",
   "cfg_notes_title": "Extra instructions for the voice assistant",
   "cfg_archive_machine_title": "Archive calls to which computer",
-  "cfg_archive_machine_description": "Pick a computer: after each call hangs up, both sides' words are written in order with timestamps into one Markdown file on that computer; the hub does not store them. Leave unset to keep no archive.",
+  "cfg_archive_machine_description": "Pick a computer: after each call hangs up, both sides' words are written in order with timestamps into one Markdown file on that computer; the Persona server does not store them. Leave unset to keep no archive.",
   "cfg_archive_dir_title": "Archive directory",
   "cfg_archive_dir_description": "A directory on that computer starting with ~/ or an absolute path; empty defaults to ~/PersonaCalls.",
   "cfg_key_description": "Sent to the service address above as Authorization: Bearer."

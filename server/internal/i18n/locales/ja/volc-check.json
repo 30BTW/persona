@@ -23,7 +23,7 @@
   "why_busy": "Volcengine の利用枠を使い切ったか、同時に使われすぎています。Doubao Speech コンソールの「我的资源」で残りを確認してください。",
   "why_failed": "Volcengine でエラーが発生しました。しばらくしてからお試しください。",
   "why_forbidden": "Volcengine がこのキーを拒否しました。Doubao Speech コンソールの「API Key管理」でキーをもう一度コピーし、貼り付けて保存してください。",
-  "why_network": "Volcengine に接続できません。ハブのコンピューターのネットワークを確認してください。",
+  "why_network": "Volcengine に接続できません。Persona サーバーを動かしているコンピューターのネットワークを確認してください。",
   "why_not_enabled": "このキーのプロジェクトでは「{model}」がまだ有効になっていません。Doubao Speech コンソールの「开通管理」で有効にしてから、もう一度お試しください。",
   "why_tts_not_enabled": "このキーのプロジェクトでは「{model}」がまだ有効になっていません。Doubao Speech コンソールの「开通管理」で有効にするか、不要なら「回答を読み上げる」をオフにしてください。",
   "why_voice": "この声は使えません。別の声を選ぶか、コンソールの「音色库」で使えるか確認してください。"

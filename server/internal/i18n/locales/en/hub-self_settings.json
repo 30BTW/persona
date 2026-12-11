@@ -4,7 +4,7 @@
   "title_inbox_twin": "AI twin",
   "title_inbox_twin_auto_start_agent": "AI twin auto-start Agent",
   "title_inbox_twin_auto_start_delay": "AI twin auto-start delay",
-  "inbox_twin_read_only": "The AI twin setting is read-only on this hub.",
+  "inbox_twin_read_only": "The AI twin setting is read-only on this Persona server.",
   "inbox_twin_value": "Choose valid AI twin settings (enabled, auto_start_agent, or auto_start_delay_minutes 0–60).",
   "inbox_twin_auto_start_value": "Choose whether the AI twin automatically starts suggested Agents (true or false).",
   "inbox_twin_auto_start_delay_value": "Choose how many minutes to wait before auto-starting an Agent (an integer from 0 to 60).",

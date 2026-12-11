@@ -1278,9 +1278,17 @@ nonisolated enum ModeChangeWords {
     }
 
     static func who(_ c: APIClient.ModeChange) -> String {
-        if c.actorKind == "hub" { return String(localized: "The hub [mode change]") }
+        if c.actorKind == "hub" { return spacedBeforeChinese(String(localized: "The hub [mode change]")) }
         let name = c.deviceName?.trimmingCharacters(in: .whitespaces) ?? ""
-        return name.isEmpty ? String(localized: "A device [mode change]") : name
+        return spacedBeforeChinese(name.isEmpty ? String(localized: "A device [mode change]") : name)
+    }
+
+    /// Chinese puts no space after the name in these lines (「Persona 服务器把…」); a name that ends in a Latin letter or a
+    /// digit keeps one before the Chinese that follows (「MacBook 把…」). English and Japanese word their own spacing.
+    static func spacedBeforeChinese(_ name: String, language: String = LanguageStore.shared.launched) -> String {
+        guard language.hasPrefix("zh"), let last = name.unicodeScalars.last, last.isASCII,
+              CharacterSet.alphanumerics.contains(last) else { return name }
+        return name + " "
     }
 
     static func why(_ code: String?) -> String? {

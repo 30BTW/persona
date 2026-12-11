@@ -136,5 +136,65 @@
   ],
   "hub-machine.deploy_upgrade_first": [
     "请先在这台电脑上升级一次 node 服务，之后即可在这里远程更新"
+  ],
+  "devices-deploy.development_hold": [
+    "正在等待 Hub 确认更新。"
+  ],
+  "devices-deploy.development_tools": [
+    "Hub 没有适用于 {os}/{arch} 的程序包。请在独立助手所在电脑上安装 Git 和 Go 后重试。"
+  ],
+  "devices-deploy.other_edition": [
+    "这台电脑装的是 Persona 的 {edition} 版，hub 是 {hub} 版，所以 hub 没有可以发给它的 {os}/{arch} 程序。更新不会改变电脑上的版本类型：请在这台电脑上安装 {edition} 版的 {name}，或者把它放到 hub 的 bin/nodes 目录。"
+  ],
+  "devices-deploy.not_back": [
+    "装好了，但这台电脑 {wait}内没有重新连上 hub"
+  ],
+  "devices-deploy.not_back_why": [
+    "装好了，但这台电脑 {wait}内没有重新连上 hub：{why}"
+  ],
+  "devices-deploy.put_back_prev": [
+    "装好了，但这台电脑 {wait}内没有重新连上 hub，已换回之前的版本"
+  ],
+  "extension-market_git.git_missing": [
+    "hub 所在的机器上没有 git：git 市场（git:…、git@…、ssh://…）要用它，github: 和直接写索引地址的 https:// 市场不用"
+  ],
+  "extension-market_git.git_too_old": [
+    "hub 所在机器上的 git 是 {version}：带 token 的 git 市场要 git 2.31 或更新（这样 token 不会出现在命令行里），请升级那台机器上的 git"
+  ],
+  "extension-market_read.not_catalog_said": [
+    "这个地址返回的不是扩展市场，它回的是「{message}」。地址没错的话，可能是 hub 机器所在网络上的代理或登录页在替它回答。"
+  ],
+  "extension-market_read.newer_format": [
+    "这个市场的索引是第 {version} 版格式，要更新的 hub 才能读。先升级 hub 再试。"
+  ],
+  "extension-market_read.rate_limited": [
+    "市场在限制这台 hub 的请求（HTTP {status}）。{retry}"
+  ],
+  "extension-market_read.rate_limited_github": [
+    "GitHub 在限制这台 hub 的请求（HTTP {status}）。{retry}"
+  ],
+  "extension-market_read.rate_limited_github_add_token": [
+    "GitHub 在限制这台 hub 的请求（HTTP {status}）。{retry}填一个 GitHub token 额度更高，公开仓库也适用。"
+  ],
+  "extension-status.dev_engines": [
+    "开发构建的 hub 不检查 engines.persona（{required}）"
+  ],
+  "extension-status.unknown_point": [
+    "contributes.{name}：这台 hub 没有这个扩展点（需要新版 hub？），不会生效"
+  ],
+  "extension-status.legacy_full_token": [
+    "permissions.hub_api 是旧方式：会取得 hub 的完整 token，请在 permissions.hub 下只申请需要的权限"
+  ],
+  "extension-status.protocol_version": [
+    "协议版本是 {current}，hub 要 {required}"
+  ],
+  "extension-version.hub_too_old": [
+    "这个扩展需要更新版本的 hub，请先更新 hub（需要 {required}，现在是 {current}）"
+  ],
+  "extension-version.hub_incompatible": [
+    "这个扩展要 hub 的构建号 {required}，这台是 {current}"
+  ],
+  "hub-machine.deploy_local": [
+    "hub 所在的机器跟着 hub 一起更新"
   ]
 }

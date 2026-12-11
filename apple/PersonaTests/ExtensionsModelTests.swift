@@ -80,7 +80,7 @@ struct ExtensionsModelTests {
        {"name":"proxy","type":"object","title":"代理","fields":[{"name":"host","type":"string"},{"name":"port","type":"integer"}]}]},
      "config":{"folders":["工作"]},
      "secrets":[{"name":"api_key","title":"API Key","required":true,"set":false}],
-     "permissions":[{"key":"runs_code","title":"在 hub 机器上运行程序","detail":"…"}]}
+     "permissions":[{"key":"runs_code","title":"在运行 Persona 服务器的电脑上运行程序","detail":"…"}]}
     """#
 
     private func make(_ hub: FakeHub) -> ExtensionModel { ExtensionModel(id: "example-notes", deps: .init(api: { hub.client })) }

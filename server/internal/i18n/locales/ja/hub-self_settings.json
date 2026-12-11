@@ -4,7 +4,7 @@
   "title_inbox_twin": "AI 分身",
   "title_inbox_twin_auto_start_agent": "AI 分身の Agent 自動起動",
   "title_inbox_twin_auto_start_delay": "AI 分身の自動起動までの待機時間",
-  "inbox_twin_read_only": "このハブの AI 分身設定は読み取り専用です。",
+  "inbox_twin_read_only": "この Persona サーバーの AI 分身設定は読み取り専用です。",
   "inbox_twin_value": "有効な AI 分身設定を指定してください（オン／オフ、自動起動、または 0〜60 分の待機時間）。",
   "inbox_twin_auto_start_value": "提案された Agent を自動起動するかどうかを指定してください（true または false）。",
   "inbox_twin_auto_start_delay_value": "Agent を自動起動するまでの待機時間（0〜60 の整数・分）を指定してください。",

@@ -66,9 +66,9 @@ func agentListUnavailableErr(machine, id string, cause error) error {
 	}
 }
 
-func continuesAgentStateUnknownErr(todoID, machine, id string, cause error) error {
+func continuesAgentStateUnknownErr(key, todoID, machine, id string, cause error) error {
 	wrapped := agentStateUnknownError{
-		msg: i18n.ErrEnglish("assistant-tools.continues_agent_state_unknown", i18n.Args{
+		msg: i18n.ErrEnglish(key, i18n.Args{
 			"todo":    todoID,
 			"machine": machine,
 			"id":      id,
