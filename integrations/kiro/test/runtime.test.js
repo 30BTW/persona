@@ -307,7 +307,7 @@ test('an asynchronous pipe write failure rejects a call before worker exit', {
     await removeRoot(root)
   })
   await worker.initialize()
-  await assert.rejects(worker.call('session/list', {}), /Kiro ACP session\/list failed \(32601\)/)
+  await assert.rejects(worker.call('session/list', {}), /Kiro ACP session\/list failed \(-32601\)/)
   assert.equal(worker.child.stdin.writable, true)
   await assert.rejects(worker.call('session/list', {}, 0), /Kiro ACP disconnected/)
   assert.equal(worker.pending.size, 0)

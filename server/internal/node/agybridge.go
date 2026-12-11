@@ -231,7 +231,7 @@ func (rh *RuntimeHost) wakeAgyBridge() {
 	}
 }
 
-// EnableAutoCompanions turns on automatic supervision of built-in companions (Antigravity `agy`, `opencode`, and
+// EnableAutoCompanions turns on automatic supervision of built-in companions (Antigravity `agy`, `opencode`, Kiro CLI, and
 // Antigravity Desktop on macOS) once Listen runs. Production nodes (`personad node --attach` and `personad node --stdio`)
 // enable this; unit test fixtures leave it off so the host machine's installed CLIs and desktop apps never join
 // synthetic runtime tests.

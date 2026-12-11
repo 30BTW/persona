@@ -106,7 +106,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `finished-terminal-tails/` | [Node terminal reclaim](../../server/internal/node/finished_close.go) | No | No | Node-local terminal tails saved before reclaiming finished Agent panes. |
 | `start-evidence/` | [Node start diagnostics](../../server/internal/node/startevidence_bundle.go) | No | No | Capped local bundles (start script, pane capture, record) kept after a failed Agent start for diagnosis; safe to delete. |
 | `repos/` | [Node Git mirrors](../../server/internal/node/repo_mirror.go) | No | No | Git mirrors and the repository locks shared with Node work stores. |
-| `runtime-packages/` | [Node Agent bridges](../../server/internal/node/opencodebridge.go) | No | No | Agent bridge packages installed and managed by the Node. |
+| `runtime-packages/` | Node Agent bridges ([opencode](../../server/internal/node/opencodebridge.go), [Kiro](../../server/internal/node/kirobridge.go)) | No | No | Agent bridge packages installed and managed by the Node. |
 | `cache/` | [Hub, Manager, and Node](../../server/internal/identity/paths.go) | No | No | Derived images, media, downloads, package caches, and Hub What's New highlights can be fetched or rebuilt. |
 | `logs/` | [Local services](../../server/internal/node/machine_storage.go) | No | No | Local service diagnostics have their own lifecycle. |
 | `run/` | [Hub edge and local services](../../server/internal/hub/hub_edge.go) | No | No | Runtime sockets and live process coordination, including the atomic runner-root record and its temporary staging files. The record preserves a private runner directory across restarts; it is not portable backup state. |

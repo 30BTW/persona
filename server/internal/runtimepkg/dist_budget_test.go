@@ -479,7 +479,11 @@ func TestDistBudget(t *testing.T) {
 	// 58,903 B under the 498,903 B before it and leaves 2,323 B (about 0.5 %) for toolchain drift and concurrent merges.
 	// Skipping text-edit Target snippet keys in Inbox path checks in `integrations/antigravity/lib/inbox-policy.js`
 	// (#29182) adds 112 B packed (439,999 B -> 440,111 B).
-	const budget = 440_111
+	// Embedding persona-kiro-runtime so the node can supervise the Kiro CLI companion when kiro-cli is installed
+	// (#28619: kiro/package.json, companion.mjs and lib/*.js, without tests or the README; the shared runtime-sdk blob
+	// is reused) adds 12,663 B packed, with comments stripped (440,111 B -> 452,774 B, measured after merging
+	// e29baf8074). The node starts this companion itself, as it does opencode's, so its code has to ship.
+	const budget = 452_774
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -69,6 +69,7 @@ func TestGenerate(t *testing.T) {
 		"pi/package.json": "{}", "pi/index.js": "x", "pi/companion.mjs": "c", "pi/lib/pi.js": "p", "pi/e2e/run.mjs": "no",
 		"antigravity/package.json": "{}", "antigravity/companion.mjs": "c", "antigravity/desktop.mjs": "d", "antigravity/mcp-proxy.mjs": "m", "antigravity/media-guard.mjs": "g", "antigravity/lib/runtime.js": "a", "antigravity/install.mjs": "no", "antigravity/test/map.test.js": "no",
 		"opencode/package.json": "{}", "opencode/index.js": "x", "opencode/companion.mjs": "c", "opencode/lib/companion.js": "o", "opencode/install.mjs": "no", "opencode/test/companion.test.js": "no",
+		"kiro/package.json": "{}", "kiro/companion.mjs": "c", "kiro/lib/runtime.js": "k", "kiro/README.md": "no", "kiro/test/runtime.test.js": "no",
 		"paseo/package.json": "{}", "paseo/bridge.mjs": "b", "paseo/lib/bridge.js": "l", "paseo/test/bridge.test.js": "no",
 		"claude-code-plugin/.claude-plugin/plugin.json": "{}", "claude-code-plugin/hooks/hooks.json": "{}",
 		"claude-code-plugin/hooks/register.ts": "r", "claude-code-plugin/hooks/register.test.ts": "no",
@@ -99,9 +100,9 @@ func TestGenerate(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("copied %v, want %v", got, want)
 	}
-	// One part per directory: the five packages that take runtime-sdk share one blob. The stale files are gone.
+	// One part per directory: the six packages that take runtime-sdk share one blob. The stale files are gone.
 	parts, _ := filepath.Glob(filepath.Join(out, "*"+partSuffix))
-	if entries, _ := os.ReadDir(out); len(parts) != 7 || len(entries) != 9 || string(mustRead(t, filepath.Join(out, "README.md"))) != "old" {
+	if entries, _ := os.ReadDir(out); len(parts) != 8 || len(entries) != 10 || string(mustRead(t, filepath.Join(out, "README.md"))) != "old" {
 		t.Fatalf("wrote %d parts, %d entries", len(parts), len(entries))
 	}
 	for _, part := range parts {
@@ -154,6 +155,14 @@ func TestGenerate(t *testing.T) {
 	want = []string{"opencode/package.json", "opencode/index.js", "opencode/companion.mjs", "opencode/lib/companion.js", "runtime-sdk/package.json", "runtime-sdk/index.js", "runtime-sdk/lib/r.js"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("opencode copied %v, want %v", got, want)
+	}
+	got = got[:0]
+	for _, f := range files["persona-kiro-runtime"] {
+		got = append(got, f.Path)
+	}
+	want = []string{"kiro/package.json", "kiro/companion.mjs", "kiro/lib/runtime.js", "runtime-sdk/package.json", "runtime-sdk/index.js", "runtime-sdk/lib/r.js"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("kiro copied %v, want %v", got, want)
 	}
 	got = got[:0]
 	for _, f := range files["persona-paseo-runtime"] {

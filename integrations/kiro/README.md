@@ -1,13 +1,31 @@
 # Kiro CLI runtime
 
 The Kiro companion connects [Kiro CLI](https://kiro.dev/docs/cli/) to the local Persona node using Persona's
-Runtime SDK and the `kiro-cli acp` stdio protocol. After the companion connects, select **Kiro CLI** as the
-launcher when creating an Agent session in a workspace. The companion starts only when you run it.
+Runtime SDK and the `kiro-cli acp` stdio protocol. Once it is connected, select **Kiro CLI** as the launcher when
+creating an Agent session in a workspace.
 
 ## Run it
 
-Use Node.js 22+ and Kiro CLI 3.8.1 or newer. Sign in with `kiro-cli login` and configure a model before
-starting the companion.
+Use Node.js 22+ and Kiro CLI 3.8.1 or newer. Sign in with `kiro-cli login` and configure a model.
+
+### Started by the node (default)
+
+When the node finds `kiro-cli` (`PERSONA_KIRO_BIN`, `KIRO_BIN`, `PATH`, `~/.local/bin`, or the standard install
+directories) and no other Kiro companion is connected, it writes out its embedded `persona-kiro-runtime` package to
+`~/.persona/runtime-packages/persona-kiro-runtime/<sha256>/` and runs `kiro/companion.mjs` itself
+(`server/internal/node/kirobridge.go`). The node passes its runtime endpoint (the named pipe on Windows), the
+`kiro-cli` path and the companion's instance, so nothing has to be configured by hand on any platform.
+
+- When the companion exits, the node starts it again after a wait that starts at 1 second and doubles, at most a
+  minute for a companion that connected. One that exits before it ever connects is logged with its exit status, and
+  its wait keeps doubling up to an hour.
+- When you start a companion yourself, the node's companion finishes its calls (up to 5 seconds) and stops; it comes
+  back after yours disconnects. While yours is connected the node starts none.
+- Set `PERSONA_BUILTIN_KIRO=0` on a computer to keep the node from starting the companion there. Like the
+  opencode and Antigravity companions, it runs only where the node supervises built-in companions (the resident
+  node service and a standalone node).
+
+### Run it yourself
 
 ```sh
 node integrations/kiro/companion.mjs [--kiro-bin <path>] [--socket <path>]

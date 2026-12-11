@@ -73,7 +73,7 @@ function launcherList(models) {
 }
 
 export function createKiroRuntime({
-  bin = 'kiro-cli', env = process.env, socketPath, log = () => {},
+  bin = 'kiro-cli', env = process.env, socketPath, instance, log = () => {},
   scanMs = 10_000, idleMs = 60_000, retryMs,
 } = {}) {
   const executable = bin.includes('/') || bin.includes('\\') ? resolve(bin) : bin
@@ -95,7 +95,7 @@ export function createKiroRuntime({
   const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
-    modelSwitch: true, socketPath, retryMs, log,
+    modelSwitch: true, socketPath, retryMs, log, instance,
   })
 
   function worker(cwd, s) {

@@ -82,7 +82,9 @@ type RuntimeHost struct {
 	// agyDesktop runs the Antigravity Desktop companion on macOS while Antigravity Desktop is running and autoCompanions is enabled (agydesktopbridge.go).
 	agyDesktop agyDesktopBridge
 	// opencode runs the opencode ACP companion when opencode is installed and autoCompanions is enabled (opencodebridge.go).
-	opencode       opencodeBridge
+	opencode opencodeBridge
+	// kiro runs the Kiro CLI companion when kiro-cli is installed and autoCompanions is enabled (kirobridge.go).
+	kiro           kiroBridge
 	autoCompanions bool
 	bgWG           sync.WaitGroup
 }
@@ -597,6 +599,7 @@ func (rh *RuntimeHost) startAutoCompanions() {
 		// Record any agy runner expected from a hot upgrade before accepting its hello.
 		rh.setAgyBridge(true)
 		rh.setOpencodeBridge(true)
+		rh.setKiroBridge(true)
 		rh.setAgyDesktopBridge(true)
 	}
 }
@@ -609,6 +612,7 @@ func (rh *RuntimeHost) stop() {
 // stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
 func (rh *RuntimeHost) stopBridges() {
 	rh.setAgyDesktopBridge(false)
+	rh.setKiroBridge(false)
 	rh.setOpencodeBridge(false)
 	rh.setAgyBridge(false)
 	rh.stopPaseoBridge("runtime host shutting down")
@@ -690,6 +694,9 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 		}
 		if h.isOpencodeRuntime() {
 			rh.wakeOpencodeBridge()
+		}
+		if h.isKiroRuntime() {
+			rh.wakeKiroBridge()
 		}
 		rh.logger.Printf("runtime %s #%d left: %v", id, h.serial, err)
 	}
@@ -848,6 +855,37 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 			}
 		}
 	}
+	var yieldedKiro *runtimeConn
+	if !h.isDaemon() && isKiroRuntimeHello(hello) {
+		instance := rh.builtinKiroInstance()
+		if instance != "" && hello.Instance != instance {
+			// An external Kiro companion takes over from the built-in one: drain its calls, then replace it.
+			if !rh.kiro.takeover.TryLock() {
+				return false, &rpc.Error{Code: "runtime_conflict", Message: "another Kiro runtime is taking over"}
+			}
+			defer rh.kiro.takeover.Unlock()
+			if builtin, external := rh.kiroPeers(instance); builtin != nil && !external {
+				builtin.peer.SuspendCalls()
+				defer builtin.peer.ResumeCalls()
+				grace := rh.kiro.yieldGrace
+				if grace == 0 {
+					grace = kiroYieldGrace
+				}
+				drain, cancel := context.WithTimeout(ctx, grace)
+				builtin.waitAgyIdle(drain)
+				cancel()
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				yieldedKiro = builtin
+			}
+			preempt = func(old *runtimeConn, _ runtimeHello) bool {
+				old.mu.Lock()
+				defer old.mu.Unlock()
+				return old.hello.Instance == instance
+			}
+		}
+	}
 	stale, replacedSessions, err := rh.reg.registerHello(h, hello, rh.reservedID, preempt)
 	if err != nil {
 		return false, err
@@ -859,6 +897,8 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		rh.noteAgyDesktopHello(hello.Instance)
 	case hello.Runtime == opencodeRuntimeID && !h.isDaemon():
 		rh.noteOpencodeHello(hello.Instance)
+	case isKiroRuntimeHello(hello) && !h.isDaemon():
+		rh.noteKiroHello(hello.Instance)
 	}
 	rh.onRuntimeHello(hello.Runtime, hello.Instance, replacedSessions)
 	if yieldedAgyDesktop != nil && !slices.Contains(stale, yieldedAgyDesktop) {
@@ -866,6 +906,9 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	}
 	if yieldedOpencode != nil && !slices.Contains(stale, yieldedOpencode) {
 		stale = append(stale, yieldedOpencode)
+	}
+	if yieldedKiro != nil && !slices.Contains(stale, yieldedKiro) {
+		stale = append(stale, yieldedKiro)
 	}
 	localAgy := !isBuiltinAgy && rh.localAgyAccount(h, hello)
 	h.mu.Lock()
@@ -901,6 +944,9 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	}
 	if !h.isDaemon() && isOpencodeRuntimeHello(hello) {
 		rh.wakeOpencodeBridge()
+	}
+	if !h.isDaemon() && isKiroRuntimeHello(hello) {
+		rh.wakeKiroBridge()
 	}
 	return false, nil
 }
