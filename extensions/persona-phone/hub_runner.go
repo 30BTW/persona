@@ -1165,10 +1165,12 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 		visionReason := selectOnDemandVisionReason(obs, stagnationWarn, pendingVisionReason)
 		pendingVisionReason = ""
 		visionNote := ""
+		noShotReason := "" // why a screenshot the step asked for is not attached
 		var attachedVision *preparedVisionImage
 		if visionReason != "" {
 			switch {
 			case obs.HasPasswordField:
+				noShotReason = "password_field_visible"
 				mt.mu.Lock()
 				mt.addEventLocked(step, "vision_skipped_password", fmt.Sprintf("Skipped on-demand screenshot (reason=%s) because password field is visible", visionReason))
 				mt.mu.Unlock()
@@ -1192,6 +1194,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 							r.finishCancelled(mt, step, "Task cancelled")
 							return
 						}
+						noShotReason = "capture_failed"
 						mt.mu.Lock()
 						mt.addEventLocked(step, "vision_unavailable", fmt.Sprintf("On-demand screenshot failed (reason=%s): %v", visionReason, shotErr))
 						mt.mu.Unlock()
@@ -1205,6 +1208,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 						mt.mu.Unlock()
 					} else {
 						omitted := firstNonEmpty(shotObs.ScreenshotOmittedReason, "empty_screenshot")
+						noShotReason = omitted
 						mt.mu.Lock()
 						mt.addEventLocked(step, "vision_unavailable", fmt.Sprintf("On-demand screenshot unavailable (reason=%s, detail=%s)", visionReason, omitted))
 						mt.mu.Unlock()
@@ -1212,6 +1216,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 				}
 				if obs.Screenshot != nil && strings.TrimSpace(obs.Screenshot.DataBase64) != "" {
 					if prep, prepErr := prepareVisionAttachment(obs.Screenshot); prepErr != nil {
+						noShotReason = "attachment_failed"
 						mt.mu.Lock()
 						mt.addEventLocked(step, "vision_skipped", fmt.Sprintf("Skipped screenshot attachment (reason=%s): %v", visionReason, prepErr))
 						mt.mu.Unlock()
@@ -1221,6 +1226,9 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 							"On-demand screenshot attached (trigger=%s, screenshot=%dx%d %s, original_screen=%dx%d). Use the screenshot to locate custom calendars/grids/icons, and always emit tap_xy/swipe coordinates in the original screen space (%dx%d) calibrated against nearby @eN @(x,y) anchors.",
 							visionReason, obs.Screenshot.Width, obs.Screenshot.Height, prep.MimeType, obs.Width, obs.Height, obs.Width, obs.Height,
 						)
+						if obs.ScreenshotRedacted {
+							visionNote += " " + redactedScreenshotNote
+						}
 						mt.mu.Lock()
 						mt.visionCalls++
 						mt.addEventLocked(step, "vision_attached", fmt.Sprintf("reason=%s (%dx%d, %d bytes, %s)", visionReason, obs.Screenshot.Width, obs.Screenshot.Height, prep.DecodedBytes, prep.MimeType))
@@ -1228,6 +1236,10 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 					}
 				}
 			}
+		}
+
+		if noShotReason != "" {
+			visionNote = noScreenshotNote(noShotReason)
 		}
 
 		// Build alternating user/assistant messages for Persona Hub ModelComplete.
@@ -3049,6 +3061,15 @@ func extractExistingRef(s string, findByRef func(string) (screenElement, bool)) 
 func isEmptyObservation(obs screenObserveResponse) bool {
 	return len(obs.Elements) == 0 || strings.TrimSpace(obs.TopPackage) == ""
 }
+
+// noScreenshotNote tells the model that a step it took a screenshot for has none, and why (the phone leaves one out
+// while a verification code it handed out is on screen: verification_code_on_screen), so it does not claim to see one.
+func noScreenshotNote(reason string) string {
+	return fmt.Sprintf("No screenshot this time (reason: %s). Judge only from the accessibility tree; do not say you saw a screenshot.", firstNonEmpty(reason, "unavailable"))
+}
+
+// redactedScreenshotNote goes with a screenshot the phone covered (screenshot_redacted).
+const redactedScreenshotNote = "The phone covered a verification code on this screenshot with an opaque block."
 
 func summarizeEmptyScreenDiagnostic(obs screenObserveResponse) string {
 	var b strings.Builder
