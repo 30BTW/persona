@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,28 +48,52 @@ func (c *chatTitleOutboundConnector) titleCalls() int {
 	return c.calls
 }
 
-type toolSendResult struct {
-	out string
-	err error
-}
-
-func startMessageSendCard(t *testing.T, s *Service, machine, session, raw string) (proto.Interaction, <-chan toolSendResult) {
-	t.Helper()
-	done := make(chan toolSendResult, 1)
-	go func() {
-		out, err := s.runTool(context.Background(), machine, session, "message_send", json.RawMessage(raw))
-		done <- toolSendResult{out, err}
-	}()
-	card, ok := awaitCard(s)
-	if !ok {
-		t.Fatal("missing message_send card")
+// A new conversation has no id while its first message's prompt is built: the card that prompt carries is noted under
+// the id its start returns, so a message_send in its first turn records it with its version (#28985), the outward card
+// for an as-owner conversation and the owner's for one the owner reads. Under an id the manager chose it is noted before
+// the node answers (the first tool calls can come first), and a start that fails takes it back.
+func TestFirstTurnMessageSendKeepsItsStartsCard(t *testing.T) {
+	h, st, _, _ := outboundTestHub(t)
+	styleFleet(h.Service, "server")
+	ctx, yes, tc := context.Background(), true, h.Service.tonecards()
+	if err := st.PutSetting(ctx, outboundIdentityKey, "user"); err != nil {
+		t.Fatal(err)
 	}
-	return card, done
+	for i, origin := range []string{OriginLarkAgent, OriginExtension, OriginUser} {
+		started, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: origin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, done := startMessageSendCard(t, h.Service, "server", started.SessionID, fmt.Sprintf(`{"channel":"larkcli","target":"oc_example_group","text":"First turn %d.","idempotency_key":"first-%d"}`, i, i))
+		if _, err := h.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes})}); err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]proto.ToneCardID{true: "tc_00000000000000b1", false: "tc_00000000000000b2"}[origin == OriginUser]
+		if res := <-done; res.err != nil || len(st.audit) != i+1 || st.audit[i].ToneCard != want || st.audit[i].ToneCardVersion != 1 {
+			t.Fatalf("%s: %v %+v", origin, res.err, st.audit)
+		}
+	}
+	var early proto.ToneCardRef
+	h.f.mu.Lock()
+	h.f.onAssistantSend = func(_ *fakeHub, p map[string]any) { id, _ := p["new_session_id"].(string); early = tc.Spoken(id) }
+	h.f.mu.Unlock()
+	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: OriginExtension, NewSessionID: "s_chosen"}); err != nil ||
+		early != (proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}) || tc.Spoken("s_chosen") != early {
+		t.Fatalf("a chosen id's card before the start returned: %v %+v", err, early)
+	}
+	h.f.mu.Lock()
+	h.f.failAssistant = errors.New("the launcher is missing")
+	h.f.mu.Unlock()
+	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: OriginExtension, NewSessionID: "s_failed"}); err == nil ||
+		early != (proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}) || tc.Spoken("s_failed") != (proto.ToneCardRef{}) {
+		t.Fatalf("a failed start kept its card: %v %+v", err, tc.Spoken("s_failed"))
+	}
 }
 
 func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T) {
 	t.Run("edited allow sends edited body and records edited_from", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
+		h.Service.tonecards().Spoke("s1", proto.ToneCardRef{ID: "tc_00000000000000e1", Version: 2}) // a bot's send never keeps it
 		card, done := startMessageSendCard(t, h.Service, "server", "s1",
 			`{"channel":"larkcli","target":"oc_example_group","text":"Original assistant draft.","idempotency_key":"edit-1"}`)
 		if card.EditableText != "Original assistant draft." || !card.CanClarify || !card.NoHandBack || card.AlwaysHonored == nil || *card.AlwaysHonored {
@@ -96,7 +121,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		row := st.audit[0]
 		if row.Text != "Owner-edited update." || row.Summary != "Owner-edited update." ||
 			row.OriginKind != connectorwire.SentOriginAPI || row.NodeID != "server" || row.Lang != proto.VoiceLintLangEn ||
-			row.PipelineVersion != "" || row.EditReason != "" || row.LintHits != nil || row.Authored != proto.SentAuthoredModelEdited {
+			row.PipelineVersion != "" || row.EditReason != "" || row.LintHits != nil || row.Authored != proto.SentAuthoredModelEdited || row.ToneCard != "" || row.ToneCardVersion != 0 {
 			t.Fatalf("bot audit row = %+v", row)
 		}
 		var through map[string]string
@@ -106,7 +131,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		}
 	})
 
-	t.Run("user edited card records origin_kind, lang, pipeline_version, lint_hits, and edit_reason", func(t *testing.T) {
+	t.Run("user edited card records origin_kind, lang, pipeline_version, lint_hits, edit_reason and the tone card", func(t *testing.T) {
 		h, st, _, _ := outboundTestHub(t)
 		setSettings(t, h.Service, func(v *Settings) {
 			m := proto.OutboundVoiceGateModeStrict
@@ -115,8 +140,10 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
+		h.Service.tonecards().Spoke("s_main", proto.ToneCardRef{ID: "tc_00000000000000e1", Version: 2}) // the card its prompt carried (#28985)
 		card, done := startMessageSendCard(t, h.Service, "server", "s_main",
 			`{"channel":"larkcli","target":"oc_example_group","text":"要不我先帮你改一下文档。","idempotency_key":"user-voice-meta"}`) // i18n-ignore: Chinese voice-gate fixture
+		h.Service.tonecards().Spoke("s_main", proto.ToneCardRef{ID: "tc_00000000000000e2"}) // rebound after the text was written
 		if card.LintReport == nil || len(card.LintReport.HardBlocks) == 0 {
 			t.Fatalf("expected card with hard_blocks, got %+v", card)
 		}
@@ -134,7 +161,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		r := st.audit[0]
 		if r.OriginKind != connectorwire.SentOriginMain || r.NodeID != "server" || r.Lang != proto.VoiceLintLangZh ||
 			r.PipelineVersion != connectorwire.SentVoicePipelineVersion || r.EditReason != proto.VoiceLintEditReasonOverstepped ||
-			r.LintHits == nil || len(r.LintHits.HardBlocks) == 0 || len(r.LintHits.AutoFixes) != 1 {
+			r.LintHits == nil || len(r.LintHits.HardBlocks) == 0 || len(r.LintHits.AutoFixes) != 1 || r.ToneCard != "tc_00000000000000e1" || r.ToneCardVersion != 2 {
 			t.Fatalf("user voice-gate audit row = %+v (lint_hits=%+v)", r, r.LintHits)
 		}
 	})

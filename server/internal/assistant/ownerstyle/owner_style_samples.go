@@ -77,11 +77,13 @@ func (t Target) Empty() bool {
 // Guidance carries pure human-typed owner style samples and, strictly when fewer
 // than ownerStyleColdStartThreshold (3) samples exist, a cold-start KB entity communication_style.
 // Card is the tone card bound where the draft goes, rendered inside its guardrail for the system prompt (tone.go):
-// alone when it is bound to the conversation or contact, else only where there is no communication style.
+// alone when it is bound to the conversation or contact, else only where there is no communication style. Tone is that
+// card's id and version, which a draft written with it carries to the sent-as-user ledger; none when Card is "".
 type Guidance struct {
 	Samples []string
 	Profile string
 	Card    string
+	Tone    proto.ToneCardRef
 }
 
 func (g Guidance) Empty() bool {
@@ -217,13 +219,13 @@ func (s *Component) GuidanceForTarget(ctx context.Context, target Target, caller
 }
 
 // styleChain is the owner style chain once the privacy checks passed (tone.go lists its positions): personal is the card
-// bound to this conversation or person (toneCard with personal set, "" for none), samples reads the owner's recent lines (with the distinct days they were written on, nil when they were not read, and whether a
+// bound to this conversation or person (toneCard with personal set, none when its Card is ""), samples reads the owner's recent lines (with the distinct days they were written on, nil when they were not read, and whether a
 // lookup failed, which fails closed), profile the knowledge base's communication style (blocked: a privacy rule
 // refused it, which also refuses the card and the skeleton).
-func (c *Component) styleChain(ctx context.Context, target Target, personal string, samples func() ([]string, *int, bool), profile func() (string, bool)) Guidance {
+func (c *Component) styleChain(ctx context.Context, target Target, personal Guidance, samples func() ([]string, *int, bool), profile func() (string, bool)) Guidance {
 	place := TonePlace(target)
-	if personal != "" {
-		return Guidance{Card: personal}
+	if personal.Card != "" {
+		return personal
 	}
 	lines, ownerDays, failClosed := samples()
 	if failClosed {
@@ -241,7 +243,9 @@ func (c *Component) styleChain(ctx context.Context, target Target, personal stri
 		return g
 	}
 	place.Signals.OwnerDays = ownerDays
-	if g.Card = c.toneCard(ctx, place, false); g.Card == "" && target.TargetLang == proto.VoiceLintLangEn {
+	if card := c.toneCard(ctx, place, false); card.Card != "" {
+		g.Card, g.Tone = card.Card, card.Tone
+	} else if target.TargetLang == proto.VoiceLintLangEn {
 		g.Profile = outboundvoice.ENTechnicalSyncSkeleton(target.MsgType)
 	}
 	return g

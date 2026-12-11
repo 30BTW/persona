@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -63,9 +64,11 @@ func TestInboxMailReplyTargetConflict(t *testing.T) {
 	// Legacy callers send without target validation. With no reply policy a plain /reply of the suggestion (agent.draft) or of a draft POST
 	// /draft handed the composer since the last send is still the model's (#28305); short words, or another answer under the same quote, are the owner's.
 	ai, quote := "Thanks for the report, I will send the updated invoice tomorrow morning.", "> The invoice for November went to the old address and its date was wrong. Could you check?\n\n"
-	for i, c := range [][2]string{{quote + ai, "map[authored:model surface:inbox_suggestion]"}, {"Thanks for the report! I'll send the updated invoice tomorrow.", "map[authored:model_edited surface:inbox_suggestion]"},
-		{"Can we move the call to Friday afternoon?", "map[authored:model_edited surface:inbox_draft]"}, {"Something else entirely.", "<nil>"}, {"OK", "<nil>"}, {quote + "Please hold the payment until I approve it.", "<nil>"}, {"Please hold the payment until I approve it.\n\nOn Mon, Dec 7, 2026 at 9:00 AM Billing <billing@example.com> wrote:\n" + ai, "<nil>"}} {
-		item.Suggestion, item.Agent, item.HandedDrafts = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: quote + ai}, &InboxAgent{State: AgentDrafted, Draft: quote + ai}, []string{"OK", "Can we move the call to Friday afternoon instead?"}
+	// Each carries the tone card it was written with (#28985): the suggestion's, the handed draft's; "OK" was handed with none.
+	for i, c := range [][2]string{{quote + ai, "map[authored:model surface:inbox_suggestion tone_card:tc_00000000000000f1 tone_card_version:3]"}, {"Thanks for the report! I'll send the updated invoice tomorrow.", "map[authored:model_edited surface:inbox_suggestion tone_card:tc_00000000000000f1 tone_card_version:3]"},
+		{"Can we move the call to Friday afternoon?", "map[authored:model_edited surface:inbox_draft tone_card:tc_00000000000000f2]"}, {"Something else entirely.", "<nil>"}, {"OK", "<nil>"}, {quote + "Please hold the payment until I approve it.", "<nil>"}, {"Please hold the payment until I approve it.\n\nOn Mon, Dec 7, 2026 at 9:00 AM Billing <billing@example.com> wrote:\n" + ai, "<nil>"}} {
+		item.Suggestion, item.Agent = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: quote + ai, ToneCard: proto.ToneCardRef{ID: "tc_00000000000000f1", Version: 3}}, &InboxAgent{State: AgentDrafted, Draft: quote + ai}
+		item.HandedDrafts, item.HandedCards = outboundvoice.HandDraftWith([]string{"OK"}, nil, "Can we move the call to Friday afternoon instead?", proto.ToneCardRef{ID: "tc_00000000000000f2"})
 		if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/mail-item/reply", fmt.Sprintf(`{"text":%q}`, c[0])); code != http.StatusOK || len(h.in.mail.sent) != i+2 || fmt.Sprint(h.in.mail.sent[i+1]["draft"]) != c[1] {
 			t.Fatalf("legacy reply %q: %d %v, sent %v", c[0], code, out, h.in.mail.sent[i+1:])
 		}

@@ -146,6 +146,14 @@ func replyPolicyTestSetPolicyRevision(v any, value string) {
 	}
 	replyPolicyTestEnsureSnapshot(v).PolicyRevision = value
 }
+
+// replyPolicyTestClassify classifies it as its content stands now: category and route, under policy revision revision.
+func replyPolicyTestClassify(it *InboxItem, category, route, revision string) {
+	replyPolicyTestSetCategory(it, category)
+	replyPolicyTestSetRoute(it, route)
+	replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+	replyPolicyTestSetPolicyRevision(it, revision)
+}
 func replyPolicyTestSetReviewed(v any, value bool) {
 	replyPolicyTestEnsureSnapshot(v).Reviewed = value
 }

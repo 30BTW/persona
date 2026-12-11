@@ -429,7 +429,7 @@ func (b *inboxBook) noteSent(it *InboxItem, at time.Time) {
 		key = "sent_comment"
 	}
 	b.chainAdd(it, InboxChainEntry{Kind: ChainSent, At: at.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain."+key), Link: sentLink(it)})
-	it.HandedDrafts = nil // a draft handed the composer is the next send's at most, never a later one's (#28305)
+	it.HandedDrafts, it.HandedCards = nil, nil // a draft handed the composer is the next send's at most, never a later one's (#28305)
 }
 
 // sentLink is where a sent message is: Feishu's at the end of the chat (where a reply lands), else the source.

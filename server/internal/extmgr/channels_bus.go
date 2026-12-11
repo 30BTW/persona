@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -470,6 +471,8 @@ func (h *Manager) channelsCall(ctx context.Context, method string, params json.R
 		On      bool              `json:"on"`
 		Step    string            `json:"step"`
 		Values  map[string]string `json:"values"`
+		// ToneCard is the tone card an answer was written with (#28985): the hub keeps it in the ledger, never the program.
+		ToneCard proto.ToneCardRef `json:"tone_card"`
 		channel.SendParams
 	}
 	if len(params) > 0 {
@@ -482,7 +485,7 @@ func (h *Manager) channelsCall(ctx context.Context, method string, params json.R
 		list, overrides := h.channelListWithOverrides(ctx)
 		return map[string]any{"channels": list, "target_overrides": overrides}, nil
 	case assistantwire.ChannelsSend:
-		return h.channelSendPiece(ctx, a.Channel, a.SendParams)
+		return h.channelSendPiece(ctx, a.Channel, a.SendParams, a.ToneCard)
 	case assistantwire.ChannelsTyping:
 		return map[string]any{}, h.extensionCall(ctx, a.Channel, channel.MTyping, channel.TypingParams{On: a.On}, nil)
 	case assistantwire.ChannelsEnable:

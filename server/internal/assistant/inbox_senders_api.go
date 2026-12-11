@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -367,21 +368,24 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 	liveCopy := live.sourceCopy()
 	var machine, session, draft, handed string // draft: the model's text the owner saw, against which the sent text tells an edit; handed: a draft the reply box was handed (#28305)
 	var lintReport *proto.VoiceLintReport
+	var card proto.ToneCardRef // the tone card the model's text was written with (#28985)
 	if live.Agent != nil {
 		machine, session = live.Agent.MachineID, live.Agent.SessionID
 	}
+	confirmed, _ := ctx.Value(suggestionReplyOnly{}).(*InboxSuggestionAttempt) // a confirmation sends its suggestion as its attempt froze it:
+	frozen := cmp.Or(confirmed, &InboxSuggestionAttempt{}).Proposal            // a later one of the same text may carry another card
 	switch sent, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft); sel.surface {
 	case inboxSurfaceSuggestion, inboxSurfaceHandoff: // a handoff card's is its conversation's suggestion
-		if g := currentSuggestion(live); g != nil {
-			lintReport, draft = outboundvoice.TelemetryLintReport(g.TelemetryLintReport, g.LintReport), g.Text
+		if g := cmp.Or(frozen, currentSuggestion(live)); g != nil {
+			lintReport, draft, card = outboundvoice.TelemetryLintReport(g.TelemetryLintReport, g.LintReport), g.Text, g.ToneCard
 		}
 	case inboxSurfaceTaskDraft:
-		draft = sent.Text() // the message card's (sentDraft)
+		draft, card = sent.Text(), sent.Card() // the message card's (sentDraft)
 	case inboxSurfaceReply: // a confirmed suggestion names its draft; else only enough shared text says one was used
-		if a, _ := ctx.Value(suggestionReplyOnly{}).(*InboxSuggestionAttempt); a != nil && a.Proposal != nil {
-			handed = a.Proposal.Text
+		if frozen != nil {
+			handed, card = frozen.Text, frozen.ToneCard
 		} else {
-			handed = outboundvoice.MadeFrom(replyModelDrafts(live), r.text).Text()
+			handed, card = outboundvoice.MadeFrom(replyModelDrafts(live), r.text).TextCard()
 		}
 		draft = handed
 	}
@@ -463,6 +467,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		LintReport:     lintReport,
 		EditedFrom:     outboundvoice.EditedDraft(draft, r.text),
 		Draft:          outboundvoice.HandedDraftSent(handed, r.text, auditText),
+		ToneCard:       s.ownerstyle().ToneCardFor(r.text, card), // a tone adaptation's text names its card
 	}
 
 	sendReplyTo := spec.replyTo

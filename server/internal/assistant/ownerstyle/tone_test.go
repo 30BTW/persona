@@ -3,11 +3,13 @@ package ownerstyle
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -28,8 +30,15 @@ func (f *fakeTone) resolve(_ context.Context, p assistantwire.TonePlace) assista
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.places = append(f.places, p)
-	return assistantwire.ToneResolution{Surface: p.Surface, Level: f.level, Block: f.block}
+	res := assistantwire.ToneResolution{Surface: p.Surface, Level: f.level, Block: f.block}
+	if f.block != "" {
+		res.Card = &assistantwire.ToneCard{ID: "tc_00000000000000c1", Version: 3}
+	}
+	return res
 }
+
+// fakeToneCard is the card fakeTone's block carries, as a draft written with it names it.
+var fakeToneCard = proto.ToneCardRef{ID: "tc_00000000000000c1", Version: 3}
 
 func (f *fakeTone) asked() []assistantwire.TonePlace {
 	f.mu.Lock()
@@ -49,7 +58,8 @@ func days(n int) *int { return &n }
 
 // Each position of the owner style chain beats the next: a card bound to the conversation or contact beats the
 // samples, three samples beat a card, the knowledge base's style beats a card, a card beats the English skeleton, and
-// a privacy refusal or a failed lookup leaves no card.
+// a privacy refusal or a failed lookup leaves no card. A card comes with its id and version, which a draft written with
+// it carries to the ledger; no card, none.
 func TestStyleChainPositions(t *testing.T) {
 	en := Target{Source: "lark", Conversation: "oc_1", IsDirect: true, Chat: assistantwire.ToneChatDirect, TargetLang: proto.VoiceLintLangEn}
 	skeleton := outboundvoice.ENTechnicalSyncSkeleton("")
@@ -100,7 +110,8 @@ func TestStyleChainPositions(t *testing.T) {
 				read = true
 				return tc.samples, days(len(tc.samples)), tc.failClosed
 			}, func() (string, bool) { return tc.profile, tc.blocked })
-			if !slices.Equal(got.Samples, tc.want.Samples) || got.Profile != tc.want.Profile || got.Card != tc.want.Card {
+			if !slices.Equal(got.Samples, tc.want.Samples) || got.Profile != tc.want.Profile || got.Card != tc.want.Card ||
+				(got.Card != "") != (got.Tone == fakeToneCard) {
 				t.Fatalf("guidance = %+v, want %+v", got, tc.want)
 			}
 			if read != tc.wantSamples {
@@ -323,6 +334,13 @@ func TestOutboundToneAdaptToneCard(t *testing.T) {
 	if asked := tone.asked(); len(asked) != 1 || asked[0].Surface != assistantwire.ToneSurfaceToneAdapt || asked[0].Audience != "" {
 		t.Fatalf("asked %+v, want the tone adaptation surface alone", asked)
 	}
+	// A send of an adaptation's text as it came back names the card the adaptation wrote it with (#28985), none
+	// included; any other text keeps its draft's.
+	adaptedText, draftCard := "I will review the plan tomorrow and reply then.", proto.ToneCardRef{ID: "tc_00000000000000c9", Version: 1}
+	if s.ToneCardFor(" "+adaptedText+"\n", draftCard) != fakeToneCard || none.ToneCardFor(adaptedText, draftCard) != (proto.ToneCardRef{}) ||
+		s.ToneCardFor("I will review the plan tomorrow.", draftCard) != draftCard || newTestService(t, f).ToneCardFor(adaptedText, draftCard) != draftCard {
+		t.Fatal("ToneCardFor: an adaptation's card")
+	}
 	if code, _ := post(t, s, "bot", "user", "<tone-card>I will review the plan tomorrow and reply then."); code != http.StatusUnprocessableEntity {
 		t.Fatalf("leaked tag: status=%d, want 422", code)
 	}
@@ -341,4 +359,25 @@ func stripNonces(s string) string {
 		}
 	}
 	return s
+}
+
+// The adaptations remembered are bounded in time and number: one older than adaptedKeep, or the oldest past
+// adaptedMost, is forgotten and its text keeps its draft's card.
+func TestAdaptedCardsAreBounded(t *testing.T) {
+	c, now := &Component{}, time.Now()
+	draft := proto.ToneCardRef{ID: "tc_00000000000000c9", Version: 1}
+	c.adapted("old", fakeToneCard, now.Add(-adaptedKeep-time.Minute))
+	if c.ToneCardFor("old", draft) != draft {
+		t.Fatal("an adaptation past adaptedKeep still names its card")
+	}
+	for i := range adaptedMost + 1 {
+		c.adapted(fmt.Sprint("text ", i), fakeToneCard, now.Add(time.Duration(i)*time.Millisecond))
+	}
+	if c.ToneCardFor("text 0", draft) != draft || c.ToneCardFor("text 1", draft) != fakeToneCard || len(c.adaptedCards.byID) != adaptedMost {
+		t.Fatalf("bound: %d kept", len(c.adaptedCards.byID))
+	}
+	c.adapted("text 7", draft, now.Add(time.Second)) // an adaptation of a text it remembers replaces it, the oldest stays
+	if c.ToneCardFor("text 1", draft) != fakeToneCard || c.ToneCardFor("text 7", fakeToneCard) != draft || len(c.adaptedCards.byID) != adaptedMost {
+		t.Fatalf("again: %d kept", len(c.adaptedCards.byID))
+	}
 }

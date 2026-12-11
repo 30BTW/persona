@@ -184,7 +184,7 @@ func inboxDraftSent(ctx context.Context) *assistantwire.InboxDraftSent {
 		d, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft) // an automatic send never comes with one
 		return d.Sent()
 	}
-	return outboundvoice.InboxDraftSent(assistantwire.InboxDraftSuggestion, a.Proposal.Text, a.Text, proto.ToneCardRef{}, a.Proposal.Owner)
+	return outboundvoice.InboxDraftSent(assistantwire.InboxDraftSuggestion, a.Proposal.Text, a.Text, a.Proposal.ToneCard, a.Proposal.Owner)
 }
 
 func classifySentOrigin(s *Service, ctx context.Context, kind, scenario, machine, session string) connectorwire.SentOriginKind {
@@ -1203,6 +1203,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		TelemetryLintReport:  rawLintReport,
 		DraftSHA256:          draftSHA,
 		SourceFacts:          lintSource,
+		ToneCard:             s.tonecards().Spoken(session),
 	}
 	recordDecline := func(declineCtx context.Context) {
 		declineOnce.Do(func() {

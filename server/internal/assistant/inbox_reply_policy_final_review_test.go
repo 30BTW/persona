@@ -305,14 +305,7 @@ func TestInboxReplyPolicyWorkbenchOldCardCannotConfirmReplacement(t *testing.T) 
 	h.in.conns = []connector.Connector{c}
 	h.in.mu.Unlock()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	h.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "synthetic-owner", Features: workbenchOnFeatures}, nil
 	})
@@ -363,14 +356,7 @@ func TestInboxReplyPolicyMirrorReplyPreservesRoleAndSelectedChanges(t *testing.T
 			h.in.conns = []connector.Connector{c}
 			h.in.mu.Unlock()
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			it.Doc = &InboxDoc{}
 			text := "Mirrored reply with a stored status move"
 			g := finalReviewInstallMirror(h, it, text)
@@ -403,14 +389,7 @@ func TestInboxReplyPolicyOnDemandDraftInheritsHandoffUncertainty(t *testing.T) {
 	h.in.conns = []connector.Connector{c}
 	h.in.mu.Unlock()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	setSettings(t, h.Service, func(v *Settings) { v.Main = "m1" })
 	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination"}`))
 	handOff(t, h, it)
@@ -442,14 +421,7 @@ func TestInboxReplyPolicyQueueRechecksLaterJobAuthorization(t *testing.T) {
 	for _, it := range []*InboxItem{first, second} {
 		it.Source = "lark"
 		it.Agent = &InboxAgent{State: AgentQueued}
-		{
-			replyPolicyTestSetCategory(it, "ordinary_coordination")
-			replyPolicyTestSetRoute(it, "owner_draft")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
+		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 		h.Service.inbox.items[it.ID] = it
 	}
 	var once sync.Once

@@ -189,7 +189,8 @@ func TestInboxDraftReplyAsLarkCLIBotKeepsNoRow(t *testing.T) {
 }
 
 // A mention channel answers in someone else's chat as the owner: each answer it sent is a row of the model's, once,
-// whatever the program is asked again; its notes, a plain IM channel's answers and a failed send are not.
+// whatever the program is asked again, with the tone card the assistant says it was written with (#28985); its notes, a
+// plain IM channel's answers and a failed send are not.
 func TestMentionChannelAnswersAreKeptInTheLedger(t *testing.T) {
 	root := shortTempDir(t)
 	h := New(Options{Dir: root, Config: &Config{dir: root}})
@@ -215,9 +216,11 @@ func TestMentionChannelAnswersAreKeptInTheLedger(t *testing.T) {
 		*(out.(*channel.SendResult)) = channel.SendResult{MessageID: "om_" + strings.TrimPrefix(p.Ref, "r")}
 		return nil
 	}
-	send := func(id, ref, kind string) {
+	card := proto.ToneCardRef{ID: "tc_00000000000000d1", Version: 2}
+	send := func(id, ref, kind string) { // as the assistant sends it (channels.send), with the card the answer was written with
 		t.Helper()
-		_, _ = h.channelSendPiece(context.Background(), id, channel.SendParams{Ref: ref, Text: "Answered: " + ref, Kind: kind, ReplyTo: "om_ask"})
+		params, _ := json.Marshal(map[string]any{"channel": id, "ref": ref, "text": "Answered: " + ref, "kind": kind, "reply_to": "om_ask", "tone_card": card})
+		_, _ = h.channelsCall(context.Background(), assistantwire.ChannelsSend, params)
 	}
 	send("example-agent", "r1", channel.OutAnswer)
 	send("example-agent", "r1", channel.OutAnswer) // asked again: the same message
@@ -231,7 +234,7 @@ func TestMentionChannelAnswersAreKeptInTheLedger(t *testing.T) {
 	}
 	row := rows[0]
 	if row.Connector != "lark" || row.Action != "channel.send" || row.Text != "Answered: r1" || row.MessageRef != "om_1" ||
-		row.Authored != proto.SentAuthoredModel || row.ToneCard != "" {
+		row.Authored != proto.SentAuthoredModel || row.ToneCard != "tc_00000000000000d1" || row.ToneCardVersion != 2 {
 		t.Fatalf("row %+v", row)
 	}
 	if target := objectOf(t, row.Target); target["reply_to"] != "om_ask" || target["contribution"] != "example-agent" || target["channel"] != nil {
@@ -242,6 +245,11 @@ func TestMentionChannelAnswersAreKeptInTheLedger(t *testing.T) {
 	}
 	if o := objectOf(t, row.Origin); o["extension"] != "example-mention" {
 		t.Errorf("origin %s", row.Origin)
+	}
+	fail, card = nil, proto.ToneCardRef{} // a mention whose message carried no card: none, version 0
+	send("example-agent", "r5", channel.OutAnswer)
+	if rows := st.all(); len(rows) != 2 || rows[1].MessageRef != "om_5" || rows[1].ToneCard != "" || rows[1].ToneCardVersion != 0 {
+		t.Fatalf("no card: rows %+v", rows)
 	}
 }
 

@@ -220,14 +220,7 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStale(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 			it.Context = "Synthetic coordination request before the policy becomes inapplicable"
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			calls := replyPolicyDraftSequenceModel(t, h, func(call int) {
 				if call != 1 {
 					return
@@ -264,14 +257,7 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistence(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 			it.Context = "Synthetic coordination request before post-save mutation"
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			replyPolicyOrdinaryDraftModel(t, h, "Synthetic draft whose state changes after its successful write")
 			st := &replyPolicyDraftAfterWriteStore{inboxMemStore: h.st}
 			afterCalls := 0

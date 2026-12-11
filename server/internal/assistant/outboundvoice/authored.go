@@ -1,6 +1,8 @@
 package outboundvoice
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"unicode"
@@ -90,6 +92,15 @@ func StampSentAuthorship(row *connectorwire.SentAsUser, identity, kind, surface,
 	}
 }
 
+// ToneCardOf is the tone card res resolved with, as the ledger names the card a text was written with: its id and
+// version, none when no block carries one (no card, or only the guardrail was asked for).
+func ToneCardOf(res assistantwire.ToneResolution) proto.ToneCardRef {
+	if res.Card == nil || res.Block == "" {
+		return proto.ToneCardRef{}
+	}
+	return proto.ToneCardRef{ID: proto.ToneCardID(res.Card.ID), Version: proto.ToneCardVersion(res.Card.Version)}
+}
+
 // InboxDraftSent is what a reply that sends a model's draft with the default sender tells the hub for its ledger row
 // (assistantwire.InboxDraftSent): surface where the draft came from, draft its text, sent what goes out, author the
 // conversation that wrote it (nil: not known).
@@ -123,27 +134,84 @@ func HandDraft(drafts []string, text string) []string {
 	return out[max(0, len(out)-HandedDraftsMost):]
 }
 
-// ModelDraft is a model's text an Inbox reply box was handed (#28305): where it came from, the text, and the
-// conversation that wrote it (nil: not known). Only ReplyDraft reads the rest; the zero ModelDraft is none.
+// HandedCards are the tone cards the drafts POST /draft handed an Inbox item's composer were written with, each by a
+// digest of its draft's text (#28985). They are kept beside the drafts (InboxItem.HandedDrafts), not in them, so the
+// drafts' stored shape stays what an older manager reads, and a list an older manager changed never pairs a card with
+// another draft. A draft with no entry was written with no card.
+type HandedCards []handedCard
+
+// handedCard is one draft's card: the draft by draftSum.
+type handedCard struct {
+	Sum  string            `json:"sum"`
+	Card proto.ToneCardRef `json:"card"`
+}
+
+// draftSum is a short digest of a handed draft's text, trimmed as HandDraft keeps it.
+func draftSum(text string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+	return hex.EncodeToString(sum[:12])
+}
+
+// HandDraftWith is HandDraft that also keeps card, the tone card text was written with (none: no card), in cards: the
+// cards of the drafts kept, and only theirs.
+func HandDraftWith(drafts []string, cards HandedCards, text string, card proto.ToneCardRef) ([]string, HandedCards) {
+	drafts = HandDraft(drafts, text)
+	kept, sum := map[string]bool{}, draftSum(text)
+	for _, d := range drafts {
+		kept[draftSum(d)] = true
+	}
+	var out HandedCards
+	for _, c := range cards {
+		if kept[c.Sum] && (c.Sum != sum || strings.TrimSpace(text) == "") {
+			out = append(out, c)
+		}
+	}
+	if strings.TrimSpace(text) != "" && card.Kept().ID != "" {
+		out = append(out, handedCard{Sum: sum, Card: card.Kept()})
+	}
+	return drafts, out
+}
+
+// of is the card handed draft text was written with; none for no card, or a text that is none of the drafts'.
+func (cs HandedCards) of(text string) proto.ToneCardRef {
+	sum := draftSum(text)
+	for _, c := range cs {
+		if c.Sum == sum {
+			return c.Card
+		}
+	}
+	return proto.ToneCardRef{}
+}
+
+// ModelDraft is a model's text an Inbox reply box was handed (#28305): where it came from, the text, the conversation
+// that wrote it (nil: not known) and the tone card it was written with (#28985). Only ReplyDraft reads where it came
+// from and who wrote it; the zero ModelDraft is none.
 type ModelDraft struct {
 	surface assistantwire.InboxDraftSurface
 	text    string
 	author  *assistantwire.SessionRef
+	card    proto.ToneCardRef
 }
 
 // Text is the draft's text; "" for none.
 func (d ModelDraft) Text() string { return d.text }
 
+// Card is the tone card the draft was written with; none for no card.
+func (d ModelDraft) Card() proto.ToneCardRef { return d.card }
+
+// TextCard is the draft's Text and Card together.
+func (d ModelDraft) TextCard() (string, proto.ToneCardRef) { return d.text, d.card }
+
 // ReplyBoxDrafts are the model's texts an Inbox item's reply box was handed, latest last: its reply suggestion
-// (suggestion, by author; "" for none), which old clients show as agent.draft too, then the drafts POST /draft handed
-// the composer (handed, HandDraft).
-func ReplyBoxDrafts(suggestion string, author *assistantwire.SessionRef, handed []string) []ModelDraft {
+// (suggestion, by author, written with card; "" for none), which old clients show as agent.draft too, then the drafts
+// POST /draft handed the composer (handed, HandDraft, with their cards, HandDraftWith).
+func ReplyBoxDrafts(suggestion string, author *assistantwire.SessionRef, card proto.ToneCardRef, handed []string, cards HandedCards) []ModelDraft {
 	var out []ModelDraft
 	if strings.TrimSpace(suggestion) != "" {
-		out = append(out, ModelDraft{surface: assistantwire.InboxDraftSuggestion, text: suggestion, author: author})
+		out = append(out, ModelDraft{surface: assistantwire.InboxDraftSuggestion, text: suggestion, author: author, card: card})
 	}
 	for _, d := range handed {
-		out = append(out, ModelDraft{surface: assistantwire.InboxDraftOnDemand, text: d})
+		out = append(out, ModelDraft{surface: assistantwire.InboxDraftOnDemand, text: d, card: cards.of(d)})
 	}
 	return out
 }
@@ -276,11 +344,12 @@ func HandedDraftSent(handed, sent, audited string) string {
 }
 
 // SentDraft is the model's draft a reply sends (ReplyDraft): what the hub is told of it for its ledger row (Sent),
-// and the draft as the owner saw it (Text), which a send with a chosen sender is told as the text it was made from.
-// A nil SentDraft is none.
+// and the draft as the owner saw it (Text) with the tone card it was written with (Card), which a send with a chosen
+// sender is told as the text it was made from. A nil SentDraft is none.
 type SentDraft struct {
 	sent *assistantwire.InboxDraftSent
 	text string
+	card proto.ToneCardRef
 }
 
 // Sent is what the hub is told of the draft (inbox.reply's draft); nil for none.
@@ -299,16 +368,32 @@ func (d *SentDraft) Text() string {
 	return d.text
 }
 
+// Card is the tone card the draft was written with; none for no card or no draft.
+func (d *SentDraft) Card() proto.ToneCardRef {
+	if d == nil {
+		return proto.ToneCardRef{}
+	}
+	return d.card
+}
+
 // ReplyDraft is the model's draft a reply sends (#28305): a message card's (fromCard: cardDraft, as it was or
 // edited), else the one of drafts, the model's texts the item's reply box was handed (ReplyBoxDrafts), that text was
-// made from (MadeFrom); nil for the owner's own words.
+// made from (MadeFrom); nil for the owner's own words. A message card's draft is the item's reply suggestion as the AI
+// twin wrote it (mirrored into its agent's draft), so it carries that suggestion's tone card while drafts still hold
+// the same text, and none otherwise.
 func ReplyDraft(fromCard bool, cardDraft string, drafts []ModelDraft, text string) *SentDraft {
 	d := ModelDraft{surface: assistantwire.InboxDraftTaskCard, text: cardDraft}
 	if !fromCard {
 		d = MadeFrom(drafts, text)
 	}
+	for i := len(drafts) - 1; fromCard && i >= 0; i-- {
+		if drafts[i].surface == assistantwire.InboxDraftSuggestion && strings.TrimSpace(drafts[i].text) == strings.TrimSpace(cardDraft) {
+			d.card = drafts[i].card
+			break
+		}
+	}
 	if strings.TrimSpace(d.text) == "" {
 		return nil
 	}
-	return &SentDraft{sent: InboxDraftSent(d.surface, d.text, text, proto.ToneCardRef{}, d.author), text: d.text}
+	return &SentDraft{sent: InboxDraftSent(d.surface, d.text, text, d.card, d.author), text: d.text, card: d.card}
 }

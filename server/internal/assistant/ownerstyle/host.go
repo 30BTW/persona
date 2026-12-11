@@ -52,6 +52,7 @@ type Component struct {
 	toneAdaptLimiter outboundToneLimiter
 	toneAdaptModel   outboundToneChatModel
 	tone             func(context.Context, assistantwire.TonePlace) assistantwire.ToneResolution
+	adaptedCards     adaptedCards // the cards recent tone adaptations wrote with (adapted.go)
 }
 
 // New is owner style on h, with no adaptation in flight and the purpose's model, as the Service's fields were.

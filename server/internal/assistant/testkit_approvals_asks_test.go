@@ -1026,3 +1026,31 @@ func requestTestSetup(t *testing.T, env *todoEnv) Todo {
 	setSettings(t, env.s, func(settings *Settings) { settings.Main = "conv1" })
 	return env.create("Search")
 }
+
+type toolSendResult struct {
+	out string
+	err error
+}
+
+func startMessageSendCard(t *testing.T, s *Service, machine, session, raw string) (proto.Interaction, <-chan toolSendResult) {
+	t.Helper()
+	done := make(chan toolSendResult, 1)
+	go func() {
+		out, err := s.runTool(context.Background(), machine, session, "message_send", json.RawMessage(raw))
+		done <- toolSendResult{out, err}
+	}()
+	card, ok := awaitCard(s)
+	if !ok {
+		t.Fatal("missing message_send card")
+	}
+	return card, done
+}
+
+// lastAudit is the last sent-as-user row the store kept, with its let_through.
+func (st *outboundMemoryStore) lastAudit() (db.SentAsUser, map[string]string) {
+	st.auditMu.Lock()
+	defer st.auditMu.Unlock()
+	var lt map[string]string
+	_ = json.Unmarshal(st.audit[len(st.audit)-1].LetThrough, &lt)
+	return st.audit[len(st.audit)-1], lt
+}

@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The unified inbox (docs/assistant/inbox.md) is the manager's: Feishu messages, mail and the connectors' threads in one list,
@@ -183,11 +185,13 @@ type InboxItem struct {
 	// display chain. RejectedReplyDraft is the legacy last-rejected value; RejectedReplyDrafts retains every exact
 	// rejected on-demand text so rejecting a replacement cannot make an older card sendable. HandedDrafts are the last
 	// drafts POST /draft handed the composer outside reply-policy scope since the item's last send (HandDraft, noteSent):
-	// the next "Send" of one, as it was or edited, is kept in the sent-as-user ledger as the model's (#28305). Not listed.
-	ReplyInstruction     *InboxChainEntry `json:"reply_instruction,omitempty"`
-	RejectedReplyDraft   string           `json:"rejected_reply_draft,omitempty"`
-	RejectedReplyDrafts  []string         `json:"rejected_reply_drafts,omitempty"`
-	HandedDrafts         []string         `json:"handed_drafts,omitempty"`
+	// the next "Send" of one, as it was or edited, is kept in the sent-as-user ledger as the model's (#28305), with the
+	// tone card it was written with (HandedCards, #28985). Not listed.
+	ReplyInstruction     *InboxChainEntry          `json:"reply_instruction,omitempty"`
+	RejectedReplyDraft   string                    `json:"rejected_reply_draft,omitempty"`
+	RejectedReplyDrafts  []string                  `json:"rejected_reply_drafts,omitempty"`
+	HandedDrafts         []string                  `json:"handed_drafts,omitempty"`
+	HandedCards          outboundvoice.HandedCards `json:"handed_cards,omitempty"`
 	replyClassifySerial  uint64
 	receivedInCollection bool
 	// RuleOf is Last when a rule tier stands while later passes retry the model (inbox_triage.go, #8298).
@@ -345,7 +349,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.ReplyApproval = nil
 	c.ReplyPolicy = nil
 	c.ReplyContentSources, c.ReplyContextTruncated, c.MailBodyTruncated = nil, false, nil
-	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts, c.HandedDrafts = nil, "", nil, nil
+	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts, c.HandedDrafts, c.HandedCards = nil, "", nil, nil, nil
 	c.Status = it.status()
 	c.Now, c.TitleBy = it.nowKey(), ""
 	if it.DoneBy == "replied" && it.DoneAt != nil && it.hasChainEventAt(ChainSelfReplied, *it.DoneAt) {
@@ -373,7 +377,7 @@ func (it *InboxItem) listed() InboxItem {
 		g.TargetStale = !g.Handback && it.Mail == nil && g.MailTarget == nil && replySuggestionTargetChanged(it, &g)
 		g.Mentions, g.Changes, g.Links, g.Cwd = slices.Clone(g.Mentions), slices.Clone(g.Changes), slices.Clone(g.Links), ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
-		g.Owner, g.SourceOf, g.ReplyInstruction = nil, "", ""
+		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard = nil, "", "", proto.ToneCardRef{}
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed = false, false, false
 		g.ReplyPolicy, g.TelemetryLintReport = nil, nil
 		g.InboxSuggestionOffers = suggestionOffers(&g)
@@ -402,7 +406,7 @@ func (it *InboxItem) listed() InboxItem {
 		}
 		a.Pending, a.Wake, a.SentOf, a.Lost, a.RecoveryAttempts = nil, false, "", nil, 0
 		a.SpawnedTodoIDs = nil
-		a.ProcessingTurn = ""
+		a.ProcessingTurn, a.ToneCard = "", proto.ToneCardRef{}
 		a.InterruptedByDisable = false
 		a.DeferredAt, a.WakeSlot = nil, false
 		a.AutoAgentNotify, a.AutoStartOf = nil, ""

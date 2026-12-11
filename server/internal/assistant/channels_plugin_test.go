@@ -515,10 +515,10 @@ func (h mentionTones) Current(context.Context) (assistantwire.ToneSet, error) {
 
 // A public mention's turn carries the outward tone card for its chat (nothing says it stays inside the organisation:
 // public_professional) after the public caution, and says the main chat's own card is not for this reply; the owner's
-// private message into main never carries either.
+// private message into main never carries either. The answer is sent with that card, for its ledger rows.
 func TestMentionChannelTurnCarriesItsToneCard(t *testing.T) {
 	for _, kind := range []channel.Kind{channel.KindMention, channel.KindIM} {
-		s, f, _ := channelServiceForKind(t, kind)
+		s, f, sent := channelServiceForKind(t, kind)
 		ctx, owner := context.Background(), true
 		v := channel.View{ID: "examplechat", Name: "Example Chat", Kind: kind, Source: channel.SourcePlugin}
 		if err := s.updateChannel(ctx, v, nil, &channel.Target{Kind: channel.TargetMain}, nil); err != nil {
@@ -536,6 +536,11 @@ func TestMentionChannelTurnCarriesItsToneCard(t *testing.T) {
 		notHere := strings.Contains(caution, "不适用于这条回复") || strings.Contains(caution, "does not apply to this reply")
 		if strings.Contains(text, "OWNER-TONE") || strings.Contains(after, "OUTWARD-TONE") != (kind == channel.KindMention) || notHere != (kind == channel.KindMention) {
 			t.Errorf("%s turn:\n%s", kind, text)
+		}
+		r, _ := s.channelRunByID("examplechat_om_1")
+		_ = extensionSink{s, "examplechat"}.answer(ctx, r, "Only the documentation changed.", "", 0, false, false, "")
+		if card, _ := (*sent)[len(*sent)-1]["tone_card"].(map[string]any); (card["id"] == "tc_00000000000000c2" && card["version"] == 1.0) != (kind == channel.KindMention) {
+			t.Errorf("%s answer: tone card %v", kind, card)
 		}
 	}
 }

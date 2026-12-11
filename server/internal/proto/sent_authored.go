@@ -81,10 +81,11 @@ type ToneCardVersion int64
 func (v ToneCardVersion) Valid() bool { return v >= 1 && v <= ToneCardVersionMost }
 
 // ToneCardRef is a tone card as a composing path hands it to the ledger: its id and, when known, its version (0: not
-// known). The zero ToneCardRef is no card.
+// known). The zero ToneCardRef is no card. A composing path that keeps one until its send (an Inbox suggestion, an
+// approval card's durable state) keeps it as {id, version}.
 type ToneCardRef struct {
-	ID      ToneCardID
-	Version ToneCardVersion
+	ID      ToneCardID      `json:"id"`
+	Version ToneCardVersion `json:"version,omitempty"`
 }
 
 // Kept is r as a ledger row keeps it: a card the ledger cannot keep is none, and a version the ledger cannot keep, or

@@ -90,7 +90,7 @@ func TestStampSentAuthorshipAndInboxDraft(t *testing.T) {
 	if d.Authored != proto.SentAuthoredModelEdited || d.ToneCard != "warm-brief" || d.ToneCardVersion != 4 || d.MachineID != "mac-1" || d.SessionID != "s-1" {
 		t.Fatalf("an edited draft: %+v", d)
 	}
-	if d := InboxDraftSent(assistantwire.InboxDraftTaskCard, "Same.", "Same.", proto.ToneCardRef{}, nil); d.Authored != proto.SentAuthoredModel || d.Surface != assistantwire.InboxDraftTaskCard || d.ToneCard != "" || d.MachineID != "" {
+	if d := InboxDraftSent(assistantwire.InboxDraftTaskCard, "Same.", "Same.", proto.ToneCardRef{}, nil); d.Authored != proto.SentAuthoredModel || d.Surface != assistantwire.InboxDraftTaskCard || d.ToneCard != "" || d.ToneCardVersion != 0 || d.MachineID != "" {
 		t.Fatalf("a draft sent as it was: %+v", d)
 	}
 	if EditedDraft("Draft.", "Draft.\n") != "" || EditedDraft("Draft.", "Changed.") != "Draft." || EditedDraft("", "Typed.") != "" {
@@ -119,7 +119,7 @@ func TestHandedDrafts(t *testing.T) {
 		{"Two.", "", false}, // the draft as it was, but too short to tell from the owner's own
 		{"", "", false},
 	} {
-		if got := MadeFrom(ReplyBoxDrafts("", nil, drafts), c.sent); got.Text() != c.want || (got.surface == assistantwire.InboxDraftOnDemand) != c.ok {
+		if got := MadeFrom(ReplyBoxDrafts("", nil, proto.ToneCardRef{}, drafts, nil), c.sent); got.Text() != c.want || (got.surface == assistantwire.InboxDraftOnDemand) != c.ok {
 			t.Errorf("%q: got %+v, want %q %v", c.sent, got, c.want, c.ok)
 		}
 	}
@@ -132,7 +132,7 @@ func TestHandedDrafts(t *testing.T) {
 		AuthoredBy("user_direct", SurfaceInboxReply, "Draft.", "Draft, edited.") != proto.SentAuthoredModelEdited {
 		t.Fatal("AuthoredBy with a handed draft")
 	}
-	box := ReplyBoxDrafts("", nil, drafts)
+	box := ReplyBoxDrafts("", nil, proto.ToneCardRef{}, drafts, nil)
 	if d := ReplyDraft(true, "From the card.", nil, "From the card, edited."); d.Sent() == nil || d.Sent().Surface != assistantwire.InboxDraftTaskCard ||
 		d.Sent().Authored != proto.SentAuthoredModelEdited || d.Text() != "From the card." ||
 		ReplyDraft(true, " ", box, "Two.") != nil || ReplyDraft(false, "", box, "Something else entirely.") != nil {
@@ -157,9 +157,9 @@ func TestHandedDrafts(t *testing.T) {
 func TestReplyBoxDrafts(t *testing.T) {
 	author := &assistantwire.SessionRef{MachineID: "mac", SessionID: "inbox-1"}
 	suggestion := "Thanks for the report, I will send the updated invoice tomorrow morning."
-	box := ReplyBoxDrafts(suggestion, author, []string{"Thanks for the report, I will send the updated invoice tomorrow.", "Sounds good, see you at the Monday meeting."})
+	box := ReplyBoxDrafts(suggestion, author, proto.ToneCardRef{}, []string{"Thanks for the report, I will send the updated invoice tomorrow.", "Sounds good, see you at the Monday meeting."}, nil)
 	if len(box) != 3 || box[0].surface != assistantwire.InboxDraftSuggestion || box[2].surface != assistantwire.InboxDraftOnDemand ||
-		len(ReplyBoxDrafts(" ", author, nil)) != 0 {
+		len(ReplyBoxDrafts(" ", author, proto.ToneCardRef{}, nil, nil)) != 0 {
 		t.Fatalf("box %+v", box)
 	}
 	for _, c := range []struct {
@@ -221,7 +221,7 @@ func TestMadeFromNeedsEvidence(t *testing.T) {
 		{answerZH + chinese, otherZH + chinese},
 		{answer + outlook, outlook[2:] + "\n\n" + other}, // the owner's answer under the history is cut with it: a miss, never a mark
 	} {
-		if d := ReplyDraft(false, "", ReplyBoxDrafts(c.suggestion, nil, nil), c.sent); d != nil {
+		if d := ReplyDraft(false, "", ReplyBoxDrafts(c.suggestion, nil, proto.ToneCardRef{}, nil, nil), c.sent); d != nil {
 			t.Errorf("%q sent for the suggestion %q was taken for the model's: %+v", c.sent, c.suggestion, d.Sent())
 		}
 	}
@@ -239,7 +239,7 @@ func TestMadeFromNeedsEvidence(t *testing.T) {
 		{answer + outlook, "I'll send the invoice and confirm the date tomorrow morning." + outlook, proto.SentAuthoredModelEdited},
 		{answerZH + chinese, "我明天上午把更新后的发票发给你，再确认日期。" + chinese, proto.SentAuthoredModelEdited}, // i18n-ignore: an edited draft
 	} {
-		d := ReplyDraft(false, "", ReplyBoxDrafts(c.suggestion, nil, nil), c.sent)
+		d := ReplyDraft(false, "", ReplyBoxDrafts(c.suggestion, nil, proto.ToneCardRef{}, nil, nil), c.sent)
 		if got := d.Sent(); got == nil || got.Surface != assistantwire.InboxDraftSuggestion || got.Authored != c.authored {
 			t.Errorf("%q sent for the suggestion %q: %+v, want %s", c.sent, c.suggestion, got, c.authored)
 		}
@@ -268,5 +268,61 @@ func TestLedgerKeepsCoreToneCards(t *testing.T) {
 	if core.Kept() != core || proto.ToneCardIDMost != 64 || !proto.ToneCardID(strings.Repeat("c", 64)).Valid() ||
 		proto.ToneCardVersionMost != assistantwire.ToneRevisionMost {
 		t.Fatalf("a core tone card is not kept as it is: %+v", core.Kept())
+	}
+}
+
+// A model's draft carries the tone card it was written with to the ledger (#28985): the reply suggestion's, each handed
+// draft's by its text, a message card's when it is still the suggestion's text, and none for a draft written with none
+// or the owner's own words. A card is kept as the ledger keeps it, and a resolution with no block names none.
+func TestDraftsCarryTheirToneCards(t *testing.T) {
+	sug := proto.ToneCardRef{ID: "tc_00000000000000b1", Version: 4}
+	first, second := proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}, proto.ToneCardRef{ID: "tc_00000000000000b3"}
+	report, monday := "Thanks for the report, I will send the updated invoice tomorrow.", "Sounds good, see you at the Monday meeting."
+	drafts, cards := HandDraftWith(nil, nil, report, first)
+	drafts, cards = HandDraftWith(drafts, cards, "Thanks, will do.", proto.ToneCardRef{})
+	drafts, cards = HandDraftWith(drafts, cards, " "+monday+" ", second)
+	if len(drafts) != 3 || len(cards) != 2 || cards.of(report) != first || cards.of(monday) != second || cards.of("Thanks, will do.") != (proto.ToneCardRef{}) {
+		t.Fatalf("handed %q %+v", drafts, cards)
+	}
+	// Handed again with another card: the latest's card; pushed out: its card goes with it; an empty text changes nothing.
+	drafts, cards = HandDraftWith(drafts, cards, report, second)
+	drafts, cards = HandDraftWith(drafts, cards, "One more.", proto.ToneCardRef{ID: " padded"}) // one the ledger cannot keep
+	drafts, cards = HandDraftWith(drafts, cards, "Last one.", proto.ToneCardRef{})              // monday's goes
+	if cards.of(report) != second || cards.of(monday) != (proto.ToneCardRef{}) || len(cards) != 1 {
+		t.Fatalf("again and pushed out: %q %+v", drafts, cards)
+	}
+	if d, c := HandDraftWith(drafts, cards, " ", sug); len(d) != 3 || len(c) != 1 {
+		t.Fatalf("an empty text: %q %+v", d, c)
+	}
+	// A list an older manager changed (it keeps no cards) never pairs a card with another draft.
+	if (HandedCards{{Sum: draftSum(report), Card: first}}).of(monday) != (proto.ToneCardRef{}) {
+		t.Fatal("a card paired with another draft")
+	}
+
+	box := ReplyBoxDrafts("Thanks for the report, I will send the corrected invoice on Monday morning.", nil, sug, drafts, cards)
+	for _, c := range []struct {
+		sent string
+		want proto.ToneCardRef
+	}{
+		{"Thanks for the report, I will send the corrected invoice on Monday morning.", sug},
+		{"Thanks for the report! I'll send the updated invoice tomorrow, promise.", second},
+		{"I'll look at it after lunch, then decide.", proto.ToneCardRef{}},
+	} {
+		got := ReplyDraft(false, "", box, c.sent)
+		if got.Card() != c.want || got.Sent() != nil && (got.Sent().ToneCard != c.want.ID || got.Sent().ToneCardVersion != c.want.Version) {
+			t.Errorf("%q: card %+v, sent %+v", c.sent, got.Card(), got.Sent())
+		}
+	}
+	// A message card's draft is the suggestion as the twin wrote it: its card while the text is the same, none after.
+	if d := ReplyDraft(true, " Thanks for the report, I will send the corrected invoice on Monday morning.", box, "Edited."); d.Card() != sug || d.Sent().ToneCard != sug.ID || d.Sent().ToneCardVersion != sug.Version {
+		t.Fatalf("a message card's: %+v", d.Sent())
+	}
+	if d := ReplyDraft(true, "Another draft altogether, from an older suggestion.", box, "Sent."); d.Card() != (proto.ToneCardRef{}) || d.Sent().ToneCard != "" || d.Sent().ToneCardVersion != 0 {
+		t.Fatalf("a message card's that is no longer the suggestion: %+v", d.Sent())
+	}
+	if ToneCardOf(assistantwire.ToneResolution{Card: &assistantwire.ToneCard{ID: "tc_00000000000000b1", Version: 4}, Block: "<tone-card>"}) != sug ||
+		ToneCardOf(assistantwire.ToneResolution{Card: &assistantwire.ToneCard{ID: "tc_00000000000000b1"}}) != (proto.ToneCardRef{}) ||
+		ToneCardOf(assistantwire.ToneResolution{Block: "x"}) != (proto.ToneCardRef{}) {
+		t.Fatal("ToneCardOf")
 	}
 }

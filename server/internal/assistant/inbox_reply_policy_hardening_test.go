@@ -349,14 +349,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 	t.Run("owner-only draft is refused before the model", func(t *testing.T) {
 		h, lark, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		{
-			replyPolicyTestSetCategory(it, "approval_permission")
-			replyPolicyTestSetRoute(it, "owner_only")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
+		replyPolicyTestClassify(it, "approval_permission", "owner_only", "test-v1")
 		model, calls := captureModel(t, "Synthetic owner-voice approval")
 		h.in.model = model
 		// Upstream's /draft contract reports a policy veto as a coded 422 rather than the legacy bare 403.
@@ -377,14 +370,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 	})
 	t.Run("policy revision changes while the model runs", func(t *testing.T) {
 		h, lark, it := handledHub(t)
-		{
-			replyPolicyTestSetCategory(it, "ordinary_coordination")
-			replyPolicyTestSetRoute(it, "owner_draft")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
+		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 		model, calls := captureModel(t, "Synthetic draft from the revoked policy revision")
 		h.in.model = fakeModel(t, `{"category":"ordinary_coordination"}`)
 		h.in.models[purposeDraft] = model
@@ -409,14 +395,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 	t.Run("another device publishes while the model runs", func(t *testing.T) {
 		h, lark, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		{
-			replyPolicyTestSetCategory(it, "ordinary_coordination")
-			replyPolicyTestSetRoute(it, "owner_draft")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
+		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 		var changed atomic.Bool
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if changed.CompareAndSwap(false, true) {
@@ -456,14 +435,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			replyPolicyOrdinaryDraftModel(t, h, "Synthetic on-demand coordination draft")
 			text, err := h.Service.draftReply(t.Context(), it.ID, "")
 			if err != nil {
@@ -491,14 +463,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 	t.Run("unmodified on-demand draft sends through its mirror", func(t *testing.T) {
 		h, lark, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		{
-			replyPolicyTestSetCategory(it, "ordinary_coordination")
-			replyPolicyTestSetRoute(it, "owner_draft")
-		}
-		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-			replyPolicyTestSetPolicyRevision(it, "test-v1")
-		}
+		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 		replyPolicyOrdinaryDraftModel(t, h, "Synthetic confirmed on-demand draft")
 		text, err := h.Service.draftReply(t.Context(), it.ID, "")
 		if err != nil {
@@ -520,14 +485,7 @@ func TestInboxReplyPolicyWorkbenchDraftRejectedBeforeSend(t *testing.T) {
 	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
 	h, lark, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	if _, err := suggestOrdinaryReplyForFixture(t, h, `{"kind":"reply","text":"Workbench draft rejected before its send"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -551,14 +509,7 @@ func TestInboxReplyPolicyMirroredSendChecksRecipientBinding(t *testing.T) {
 		t.Run(map[bool]string{false: "direct", true: "workbench"}[fromCard], func(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			if _, err := suggestOrdinaryReplyForFixture(t, h, `{"kind":"reply","text":"Draft bound to the original recipient"}`); err != nil {
 				t.Fatal(err)
 			}
@@ -595,14 +546,7 @@ func TestInboxReplyPolicyInstructedDraftClassifiesGeneratedText(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 			it.Context = "Synthetic original conversation marker"
-			{
-				replyPolicyTestSetCategory(it, "ordinary_coordination")
-				replyPolicyTestSetRoute(it, "owner_draft")
-			}
-			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-				replyPolicyTestSetPolicyRevision(it, "test-v1")
-			}
+			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			generated := "Synthetic generated draft marker"
 			instruction := "Synthetic owner instruction marker"
 			var modelCalls []capturedCall
@@ -682,14 +626,7 @@ func (s *replyPolicyDraftFailStore) PutInboxItem(ctx context.Context, id string,
 func TestInboxReplyPolicyDraftFailedWriteWithoutRollbackDoesNotReturnText(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	replyPolicyOrdinaryDraftModel(t, h, "Draft whose only publication write fails")
 	st := &replyPolicyDraftFailStore{inboxMemStore: h.st}
 	st.before = func() {
@@ -723,14 +660,7 @@ func (s *replyPolicyDraftReplacementStore) PutInboxItem(ctx context.Context, id 
 func TestInboxReplyPolicyDraftDoesNotReturnReplacedText(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	replyPolicyOrdinaryDraftModel(t, h, "Draft replaced just after its successful write")
 	st := &replyPolicyDraftReplacementStore{inboxMemStore: h.st}
 	st.before = func() {

@@ -317,6 +317,47 @@ shares the owner's account domain and that domain is not a public mail provider,
 guessed internal). An unknown reach derives `public_professional`, so in the core only internal mail reaches the
 `familiar` and `large_group` settings; a channel extension that knows a chat's reach passes it to `style.resolve`.
 
+## In the sent-as-user ledger
+
+A message Persona writes and sends from the owner's account names, in its sent-as-user row, the card that was in the
+prompt when the text was written: `tone_card` and `tone_card_version` (`docs/extensions/connectors.md`, "Sent as the
+user"). The card is carried from where the prompt is built to where the send is recorded, and never resolved again at
+send time: a binding changed in between does not change what the text was written with. No card in the prompt leaves
+both empty, and a send as the bot never keeps one.
+
+| Path | The card it records |
+| --- | --- |
+| `message_send` from a conversation (the main chat, a direction, a side chat, an as-owner conversation, the AI twin) | The conversation's own card as the manager last put it in its prompt: its `style_instructions` slot, or the live snapshot section where the owner reads it (`tonecards.Spoken`, noted by `SessionBlock` and, for the AI twin, at its start). A new conversation has no id while its first message's prompt is built: the card is held for the start and noted under the id it returns (`tonecards.Starting` / `Started`), and under an id the manager chose (`new_session_id`) at once, since its first tool calls can come before the start returns; a start that fails takes it back. A push card is never one. The approval card keeps it in its durable state until the owner answers |
+| The AI twin's reply suggestion | The card the twin's prompt carries, as `message_send` from it records: its first message's card (`InboxAgent.ToneCard`, persisted with the item), or the owner's override for its item's conversation or person while that rides its slot. Once the override is removed, its next message's empty slot notes the first message's card again. After a restart forgot the note, a suggestion takes the first message's card (`tonecards.SpokenOr`). A suggestion from a conversation the item was handed to takes that conversation's card |
+| An on-demand draft (`POST /draft`) | The card its model call carried: on the suggestion it becomes, or beside the draft handed to the composer (`InboxItem.HandedCards`, by a digest of the draft's text) |
+| Sending one of those | The suggestion's or handed draft's card, with the default sender (`InboxDraftSent`) or a chosen one (`outboundApproval.ToneCard`); a confirmed suggestion's card is the one its attempt froze when the owner confirmed it, not a later suggestion's of the same text; a task's message card carries its suggestion's card while it is still the same text |
+| A tone adaptation's text, sent as it came back | The card the adaptation carried (`ownerstyle` remembers each adaptation's text for a day); an adaptation the owner edits keeps its draft's card |
+| A public mention's answer | The card in the mention's message, kept on the turn (`channel.Run.ToneCard`) and passed with each piece (`channels.send` `tone_card`, which the hub keeps and never passes to the program) |
+
+What is kept in memory (`tonecards.Spoken`, the adaptations) is lost when the manager restarts: until a conversation's
+next message gives it its card again, a send it writes records none (the AI twin's suggestions excepted, above). A voice
+call writes no ledger row from its own words: an outward message it asks for is written by the bound conversation, so
+it records that conversation's card.
+
+Where it stops:
+
+- **The note is what the manager last sent, not what the model has read.** `Spoken` is noted when a send's parameters
+  are built, before the node takes it. A send refused or queued before it reached the conversation, a busy process
+  that takes the message and keeps its old card until its turn settles, and Claude keeping a resumed conversation's
+  system prompt until it is compacted (an as-owner conversation has no snapshot section, "When a change takes effect")
+  can each make a send record the new card for text written under the previous one, until the conversation's prompt
+  catches up. A start's card is noted only once the start returns.
+- **Gated connector writes and a node's Lark writes record none yet.** `recordSent` (a conversation's gated call such
+  as `mail_send` or `github_comment`) and `lark.sent` (a node's own Lark write) are written by the extension manager.
+  The conversation is known when a gated tool is called, so its card could ride the call to its approval card's
+  durable state as `message_send`'s does, and a node's write would need the card stamped when its approval card is
+  announced; neither is wired, so both leave the slots empty.
+- **Tone adaptations are remembered by their text alone**, for a day, at most 512: the same text sent anywhere within
+  the day names the adaptation's card, also when no draft it was made from is found (the row then says the owner wrote
+  it, with that card). Only a send with a chosen sender (`outboundApproval`) and `message_send` look adaptations up; a
+  confirmed suggestion sent with the default sender and a message card's draft keep their draft's card. The web adapts
+  only behind the sender picker, which sends with a chosen sender.
+
 ## When a change takes effect
 
 The manager's tone-card component (`server/internal/assistant/tonecards`) keeps the current set cached, its bindings

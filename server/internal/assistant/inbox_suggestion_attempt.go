@@ -235,7 +235,7 @@ func sameReplySuggestionMode(a, b *InboxSuggestion, ignoreDraftingProvenance boo
 	x.Links, y.Links = nil, nil
 	x.ReplyPolicy, y.ReplyPolicy = nil, nil
 	x.LintReport, y.LintReport, x.TelemetryLintReport, y.TelemetryLintReport = nil, nil, nil, nil
-	x.Version, y.Version, x.At, y.At = 0, 0, time.Time{}, time.Time{}
+	x.Version, y.Version, x.At, y.At, x.ToneCard = 0, 0, time.Time{}, time.Time{}, y.ToneCard // the card is no part of the reply
 	return reflect.DeepEqual(x, y)
 }
 
@@ -327,6 +327,26 @@ func suggestionReplyTarget(it *InboxItem) string {
 
 func replySuggestionTargetChanged(it *InboxItem, g *InboxSuggestion) bool {
 	return g.Kind == SuggestReply && g.SourceOf != "" && g.SourceOf != suggestionReplyTarget(it)
+}
+
+// failedAttemptErr is the error a confirmation answers with for a reply attempt that failed with code and cannot be
+// tried again (retryAfter: the seconds a rate limit asked for, 0 for none).
+func failedAttemptErr(code string, retryAfter int) error {
+	switch code {
+	case "mail_reply_target_changed":
+		return errMailReplyTargetChanged
+	case "suggestion_stale":
+		return errSuggestionStale
+	case assistantwire.CodeInboxReplyPolicyBlocked:
+		return errReplyPolicyBlocked
+	case assistantwire.CodeInboxCannotReply:
+		return errCannotReply
+	}
+	var data json.RawMessage
+	if retryAfter > 0 {
+		data, _ = json.Marshal(map[string]int{"retry_after": retryAfter})
+	}
+	return &rpc.Error{Code: code, Message: i18n.T("", "inbox-errors.send_failed"), Data: data}
 }
 
 func replyTargetConflict(it *InboxItem, g *InboxSuggestion) error {
@@ -543,21 +563,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 				return out, errSuggestionStale
 			}
 			if status == suggestionFailed {
-				switch code {
-				case "mail_reply_target_changed":
-					return out, errMailReplyTargetChanged
-				case "suggestion_stale":
-					return out, errSuggestionStale
-				case assistantwire.CodeInboxReplyPolicyBlocked:
-					return out, errReplyPolicyBlocked
-				case assistantwire.CodeInboxCannotReply:
-					return out, errCannotReply
-				}
-				var data json.RawMessage
-				if retryAfter > 0 {
-					data, _ = json.Marshal(map[string]int{"retry_after": retryAfter})
-				}
-				return out, &rpc.Error{Code: code, Message: i18n.T("", "inbox-errors.send_failed"), Data: data}
+				return out, failedAttemptErr(code, retryAfter)
 			}
 			return out, unknownSuggestionReply()
 		}
@@ -625,21 +631,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 			out := it.listed()
 			code, retryAfter := a.Code, a.RetryAfter
 			b.mu.Unlock()
-			switch code {
-			case "mail_reply_target_changed":
-				return out, errMailReplyTargetChanged
-			case "suggestion_stale":
-				return out, errSuggestionStale
-			case assistantwire.CodeInboxReplyPolicyBlocked:
-				return out, errReplyPolicyBlocked
-			case assistantwire.CodeInboxCannotReply:
-				return out, errCannotReply
-			}
-			var data json.RawMessage
-			if retryAfter > 0 {
-				data, _ = json.Marshal(map[string]int{"retry_after": retryAfter})
-			}
-			return out, &rpc.Error{Code: code, Message: i18n.T("", "inbox-errors.send_failed"), Data: data}
+			return out, failedAttemptErr(code, retryAfter)
 		}
 		if suggestionReplyTarget(it) != expectedTarget {
 			targetErr := replyTargetConflict(it, g)
@@ -794,21 +786,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 			out := it.listed()
 			code, retryAfter := a.Code, a.RetryAfter
 			b.mu.Unlock()
-			switch code {
-			case "mail_reply_target_changed":
-				return out, errMailReplyTargetChanged
-			case "suggestion_stale":
-				return out, errSuggestionStale
-			case assistantwire.CodeInboxReplyPolicyBlocked:
-				return out, errReplyPolicyBlocked
-			case assistantwire.CodeInboxCannotReply:
-				return out, errCannotReply
-			}
-			var data json.RawMessage
-			if retryAfter > 0 {
-				data, _ = json.Marshal(map[string]int{"retry_after": retryAfter})
-			}
-			return out, &rpc.Error{Code: code, Message: i18n.T("", "inbox-errors.send_failed"), Data: data}
+			return out, failedAttemptErr(code, retryAfter)
 		}
 		if inherited := inheritReplyUncertainty(it, g, text); inherited != nil {
 			b.touched(it.ID)

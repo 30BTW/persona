@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -77,8 +78,9 @@ func (h *Manager) extensionCall(ctx context.Context, id, method string, params, 
 	return err
 }
 
-// channelSendPiece sends one piece to channel id's owner (channels.send): again on a failure, with the same ref.
-func (h *Manager) channelSendPiece(ctx context.Context, id string, p channel.SendParams) (channel.SendResult, error) {
+// channelSendPiece sends one piece to channel id's owner (channels.send): again on a failure, with the same ref. card is
+// the tone card the piece was written with, which a mention channel's ledger row names.
+func (h *Manager) channelSendPiece(ctx context.Context, id string, p channel.SendParams, card proto.ToneCardRef) (channel.SendResult, error) {
 	pc, ok := h.extensionChannel(id)
 	if !ok && h.channels.call == nil {
 		return channel.SendResult{}, fmt.Errorf("no channel %s", id)
@@ -104,14 +106,14 @@ func (h *Manager) channelSendPiece(ctx context.Context, id string, p channel.Sen
 		return out, &rpc.Error{Code: assistantwire.CodeCannotSend, Message: err.Error()}
 	}
 	if err == nil && ok {
-		h.recordMentionSent(ctx, pc, p, out) // a mention channel answers as the owner (#28305)
+		h.recordMentionSent(ctx, pc, p, out, card) // a mention channel answers as the owner (#28305)
 	}
 	return out, err
 }
 
 // channelTell sends a line to channel id's owner, logging a failure (never the text): what the hub says itself.
 func (h *Manager) channelTell(ctx context.Context, id, replyTo, text, kind string) {
-	if _, err := h.channelSendPiece(ctx, id, channel.SendParams{Ref: "hub-" + randomHex(8), Text: text, Kind: kind, ReplyTo: replyTo}); err != nil {
+	if _, err := h.channelSendPiece(ctx, id, channel.SendParams{Ref: "hub-" + randomHex(8), Text: text, Kind: kind, ReplyTo: replyTo}, proto.ToneCardRef{}); err != nil {
 		h.logf("channels: %s: send: %v", id, err)
 	}
 }

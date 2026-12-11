@@ -62,6 +62,9 @@ type Run struct {
 	// external wait) and later untagged continuation or wake inputs in the conversation belong to it rather than
 	// starting a separate request.
 	FollowContinuations bool `json:"follow_continuations,omitempty"`
+	// ToneCard is the tone card the message it answers carried (a public mention's), which its answer is written with
+	// and the sent-as-user ledger names (#28985); none for no card. A fold keeps the later message's.
+	ToneCard proto.ToneCardRef `json:"tone_card,omitzero"`
 }
 
 // WaitFrom is when the turn being waited on was asked for: the message, the latest hold, or the ask for an answer.

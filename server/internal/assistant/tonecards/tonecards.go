@@ -81,6 +81,8 @@ type Component struct {
 	failedAt time.Time
 	loading  chan struct{}        // a read under way, closed when it ends; nil when none is
 	declined map[string]time.Time // when the owner last declined each extension's proposal (Declined)
+	spoken   map[string]spoken    // the card each conversation's prompt carries (spoken.go)
+	ticks    uint64               // the notes taken in spoken, which orders them
 }
 
 func New(h Host) *Component { return &Component{host: h, bindings: tonecard.NewBindings()} }

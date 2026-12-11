@@ -51,6 +51,7 @@ var listedDrops = map[string]string{
 	"rejected_reply_draft":    "#11901: rejected on-demand exact-text provenance, not a client draft",
 	"rejected_reply_drafts":   "#11901: every rejected on-demand exact text, not client drafts",
 	"handed_drafts":           "#28305: the drafts POST /draft handed the composer, for the sent-as-user ledger",
+	"handed_cards":            "#28985: the tone card each of those drafts was written with, for the sent-as-user ledger",
 	"title_by":                "who wrote the title (inbox_follow.go): kept, not listed",
 	"pre_merge_title":         "kept so that Undo of a merge puts the title back (inbox_merge_title.go)",
 	"pre_merge_title_by":      "kept for Undo of a merge",
@@ -66,6 +67,7 @@ var listedDrops = map[string]string{
 	"suggestion.reply_instruction":         "#11901: binds authorization to the exact instructed generated text",
 	"suggestion.reply_publication_failed":  "#11901: fail-closed unpublished-model-text tombstone, not client content",
 	"suggestion.telemetry_lint_report":     "#28372: the voice gate's raw report for sent_as_user.lint_hits telemetry; clients get lint_report",
+	"suggestion.tone_card":                 "#28985: the tone card the reply was written with, for the sent-as-user ledger",
 	// A send attempt's identity and frozen payload (inbox_suggestion_attempt.go: listedSuggestionAttempts).
 	"suggestion_attempts[].client_id":       "the attempt's send identity",
 	"suggestion_attempts[].target":          "the attempt's frozen target",
@@ -82,6 +84,7 @@ var listedDrops = map[string]string{
 	"agent.sent_of":                "Last when Persona sent a confirmed reply",
 	"agent.lost":                   "conversations found gone",
 	"agent.processing_turn":        "the latest prompt issued to the processing conversation",
+	"agent.tone_card":              "#28985: the tone card its first message carried, which a reply it suggests is written with",
 	"agent.interrupted_by_disable": "whether the off transition interrupted unfinished work, for one recovery pass",
 	"agent.deferred_at":            "when a held wake joined the eligibility queue",
 	"agent.wake_slot":              "the processing conversation's reserved slot",

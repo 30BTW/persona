@@ -594,6 +594,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		s.interactiveTurnTiming("prepare_start", used, preparing, nil)
 	}
 	runtimeStart := time.Now()
+	ctx, toneStart := s.tonecards().Starting(ctx, p.NewSessionID) // its first message's tone card, for the id it gets
 	err = s.call(ctx, machine, DeviceAssistantSend, params, &res)
 	if fromSetting && (nodeOutdated(err) || profileRefused(err)) {
 		// A node too old to be told a profile starts it where it always has; a launcher running another agent than
@@ -601,6 +602,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		delete(params, "config_dir")
 		err = s.call(ctx, machine, DeviceAssistantSend, params, &res)
 	}
+	s.tonecards().Started(toneStart, res.SessionID) // "" when it failed
 	if ctx.Value(appStartTimingKey{}) != nil {
 		s.interactiveTurnTiming("start_runtime", used, runtimeStart, err)
 	}

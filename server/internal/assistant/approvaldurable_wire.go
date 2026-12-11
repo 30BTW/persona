@@ -176,6 +176,7 @@ type messageSendDurableMeta struct {
 	TelemetryLintReport  *proto.VoiceLintReport              `json:"telemetry_lint_report,omitempty"`
 	DraftSHA256          string                              `json:"draft_sha256,omitempty"`
 	SourceFacts          string                              `json:"source_facts,omitempty"`
+	ToneCard             proto.ToneCardRef                   `json:"tone_card,omitzero"` // the card the text was written with (tonecards.Spoken, #28985)
 }
 
 func buildMessageSendDurable(
@@ -383,6 +384,7 @@ func (s *Service) applyPreparedMessageSend(
 		Machine:    machine,
 		Session:    session,
 		LintReport: outboundvoice.TelemetryLintReport(meta.TelemetryLintReport, meta.LintReport),
+		ToneCard:   s.ownerstyle().ToneCardFor(finalEditableText, meta.ToneCard), // a tone adaptation's text names its card
 	}
 	if edited && res.EditReason.Valid() {
 		a.EditReason = res.EditReason

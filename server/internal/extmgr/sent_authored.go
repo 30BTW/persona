@@ -102,7 +102,7 @@ func (h *Manager) recordInboxDraft(ctx context.Context, d *assistantwire.InboxDr
 // as the owner, docs/extensions/channels.md): the assistant's answers only (channel.OutAnswer; the hub's own lines and
 // notes are not a model's), once each. A piece the program sent again under the same ref answers the same message id,
 // which the ledger then has already; a program that names no id gets a row for each send it reports.
-func (h *Manager) recordMentionSent(ctx context.Context, pc extensionChannel, p channel.SendParams, out channel.SendResult) {
+func (h *Manager) recordMentionSent(ctx context.Context, pc extensionChannel, p channel.SendParams, out channel.SendResult, card proto.ToneCardRef) {
 	if pc.item.Kind != channel.KindMention || p.Kind != channel.OutAnswer || strings.TrimSpace(p.Text) == "" {
 		return
 	}
@@ -129,6 +129,8 @@ func (h *Manager) recordMentionSent(ctx context.Context, pc extensionChannel, p 
 		Text: text, Summary: cutRunes(oneLine(text), sentSummaryMost), Origin: mustJSON(origin),
 		LetThrough: mustJSON(map[string]string{"kind": string(channel.KindMention), "channel": pc.item.ID}),
 		MessageRef: ref, OriginKind: connectorwire.SentOriginAPI, Authored: proto.SentAuthoredModel}
+	kept := card.Kept() // the card the mention's message carried (#28985)
+	row.ToneCard, row.ToneCardVersion = kept.ID, kept.Version
 	h.writeSentRow(ctx, row, "mention channel "+pc.item.ID)
 }
 

@@ -359,7 +359,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			t.Fatalf("audit rows = %d, want 1", len(st.audit))
 		}
 		row := st.audit[0]
-		if row.Connector != "plugone" || row.Action != "outbound_send" || row.MessageRef != "om_plug_777" {
+		if row.Connector != "plugone" || row.Action != "outbound_send" || row.MessageRef != "om_plug_777" || row.ToneCard != "" || row.ToneCardVersion != 0 { // its prompt carried no card
 			t.Fatalf("settled audit row = %+v", row)
 		}
 		var target map[string]string
@@ -1288,9 +1288,10 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 			name           string
 			selectedSender proto.SenderKey
 			wantText       string
+			card           proto.ToneCardRef // the card the durable state kept, as the row names it: none as the bot (#28985)
 		}{
-			{"lark connector replay", "lark:acct:1:user", "请@Alice Chen今天看下，抄送 @Bob"},
-			{"larkcli connector replay", "larkcli:bot", `请@Alice Chen今天看下，抄送 <at user_id="ou_synthetic_bob">Bob</at>`},
+			{"lark connector replay", "lark:acct:1:user", "请@Alice Chen今天看下，抄送 @Bob", proto.ToneCardRef{ID: "tc_00000000000000e5", Version: 6}},
+			{"larkcli connector replay", "larkcli:bot", `请@Alice Chen今天看下，抄送 <at user_id="ou_synthetic_bob">Bob</at>`, proto.ToneCardRef{}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				h, larkPlug, larkCLI := newDualHub(t, false)
@@ -1300,7 +1301,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 					Mentions: []outboundtext.Mention{{UserID: "7000000000000000001", Name: "Alice Chen"}, {UserID: "ou_synthetic_bob", Name: "Bob"}},
 				}
 				meta := messageSendDurableMeta{
-					SendID: "send-" + string(tc.selectedSender), Scenario: "assistant_message", Identity: "bot",
+					SendID: "send-" + string(tc.selectedSender), Scenario: "assistant_message", Identity: "bot", ToneCard: proto.ToneCardRef{ID: "tc_00000000000000e5", Version: 6},
 					PrepOptions: []assistantwire.InboxOutboundOption{
 						{Key: "lark:acct:1:user", Connector: "lark", OptionKey: "acct:1:user", Label: "Me (Alice)", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup, DispatchTarget: "oc_synthetic_group", ResolvedTarget: "700123456"},
 						{Key: "larkcli:bot", Connector: "larkcli", OptionKey: "bot", Label: "Bot (lark-cli)", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, DispatchTarget: "oc_synthetic_group", ResolvedTarget: "oc_synthetic_group"},
@@ -1327,6 +1328,9 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 				}
 				if sent.Text != tc.wantText || len(sent.Mentions) != 2 || sent.Mentions[0].Ref != "7000000000000000001" || sent.Mentions[1].Ref != "ou_synthetic_bob" {
 					t.Fatalf("replay send = %+v, want text %q with both refs", sent, tc.wantText)
+				}
+				if row, _ := h.Service.store().(*outboundMemoryStore).lastAudit(); row.Connector == "" || row.ToneCard != tc.card.ID || row.ToneCardVersion != tc.card.Version {
+					t.Fatalf("replayed row's card = %q v%d, want %+v", row.ToneCard, row.ToneCardVersion, tc.card)
 				}
 			})
 		}

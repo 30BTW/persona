@@ -303,7 +303,7 @@ func (c *Component) Routes() {
 			styleGuidance = c.GuidanceForTarget(ctx, target, nil, false)
 		} else if direction == "bot_to_user" {
 			// No conversation (the web sends none): only a card bound to the surface itself can apply.
-			styleGuidance.Card = c.toneCard(ctx, assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceToneAdapt}, false)
+			styleGuidance = c.toneCard(ctx, assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceToneAdapt}, false)
 		}
 		toneCard := styleGuidance.Card
 		draftTag := newOutboundToneDraftTag(req.Text, styleGuidance.Samples, styleGuidance.Profile, toneCard)
@@ -371,6 +371,7 @@ func (c *Component) Routes() {
 			apierr.WriteCode(w, http.StatusUnprocessableEntity, assistantwire.CodeToneAdaptInvariantFailed, errOutboundToneInvariantFailed)
 			return
 		}
+		c.adapted(cleaned, styleGuidance.Tone, time.Now()) // a send of it names the card it was written with (adapted.go)
 		apierr.WriteJSON(w, assistantwire.OutboundToneAdaptResponse{Text: cleaned})
 	})
 }

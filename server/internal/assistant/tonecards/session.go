@@ -6,8 +6,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Session is one Persona conversation as the manager knows it when it sends to it: the facts that decide whether its
@@ -17,8 +19,10 @@ import (
 type Session struct {
 	id                                                string
 	known, main, guest, background, scheduled, public bool
+	slot, snapshot                                    bool // where the caller puts the block (note)
 	origin, ref, ext                                  string
 	item                                              assistantwire.TonePlace
+	first                                             proto.ToneCardRef // the AI twin's first message's card
 }
 
 // NewSession is conversation id ("" while it starts, or a warm spare) with every fact unknown.
@@ -42,8 +46,20 @@ func (s Session) Scheduled(v bool) Session { s.scheduled = v; return s }
 // Public: this turn answers a public mention on a channel, so it is sent as the owner.
 func (s Session) Public(v bool) Session { s.public = v; return s }
 
+// Slot: the caller puts the block SessionBlock returns into the conversation's slot (style_instructions), so that is the
+// card what it writes next is written with (Spoken).
+func (s Session) Slot(v bool) Session { s.slot = v; return s }
+
+// Snapshot: the caller puts the owner's block into the conversation's live snapshot, which carries it only where the
+// owner reads the conversation.
+func (s Session) Snapshot(v bool) Session { s.snapshot = v; return s }
+
 // Item is the place the AI twin's Inbox item speaks at (ownerstyle.TonePlace of its target), for an inbox conversation.
 func (s Session) Item(p assistantwire.TonePlace) Session { s.item = p; return s }
+
+// First is the card the AI twin's first message carried (InboxAgent.ToneCard; none: none), the one it writes with while
+// no override rides its slot.
+func (s Session) First(card proto.ToneCardRef) Session { s.first = card; return s }
 
 // Origin is who opened it (proto.Session.Origin), of what (its reference) and the extension whose token opened it.
 func (s Session) Origin(origin, ref, ext string) Session {
@@ -100,20 +116,26 @@ func (s Session) place() (p assistantwire.TonePlace, ok, known bool) {
 // same place too: the same card is rendered once saying it covers both (Resolve); no push card leaves the
 // conversation's block as it is; a different push card (also when the conversation has none) follows the
 // conversation's block, rendered as covering only notification and card text, unless both together pass ToneBlockMost.
+// Where the caller puts the block into the prompt (Slot, Snapshot), the conversation's own card is noted as the one it
+// writes with (Spoken); a push card is not one: it never covers a message the conversation sends.
 func (c *Component) SessionBlock(ctx context.Context, s Session) (block, owner string, carries bool) {
 	place, ok, known := s.place()
 	if !known || c.Revision(ctx) == 0 { // nothing ever saved; once a set was, an empty one clears with ""
 		return "", "", false
 	}
 	if !ok {
+		c.note(ctx, s, proto.ToneCardRef{}, true)
 		return "", "", s.id != ""
 	}
 	res := c.Resolve(ctx, place)
 	if s.origin == "inbox" && res.Level != assistantwire.ToneLevelConversation && res.Level != assistantwire.ToneLevelContact {
 		// The AI twin's owner samples and knowledge profile come before a card that is not the owner's override of this
 		// conversation or person (ownerstyle's chain, in its first message): only that override rides the system layer.
+		// The card its first message carried is the one it writes with, again once an override is cleared (First).
+		c.note(ctx, s, s.first, false)
 		return "", "", true
 	}
+	c.note(ctx, s, outboundvoice.ToneCardOf(res), res.Speaker == assistantwire.ToneSpeakerPersonaToOwner)
 	if res.Speaker != assistantwire.ToneSpeakerPersonaToOwner {
 		return res.Block, "", true
 	}

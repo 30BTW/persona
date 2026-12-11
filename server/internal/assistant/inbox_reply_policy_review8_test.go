@@ -524,14 +524,7 @@ func checkWorkbenchFeishuActionDispatch(t *testing.T, v replyPolicySchema) {
 
 func replyPolicyReview8OrdinaryItem(h *inboxHub, it *InboxItem) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 }
 
 // replyPolicySchema is what a reply-policy test changes between its run on the legacy item fields (the test named
@@ -701,14 +694,7 @@ func replyPolicyReview8NonLark(t *testing.T) (*inboxHub, *replyPolicyReview8Conn
 	it.Connector = &InboxConnector{Thread: "omitted-sources", ReplyTo: "synthetic-target", CanReply: true}
 	h.Service.inbox.items[it.ID] = it
 	h.Service.inbox.mu.Unlock()
-	{
-		replyPolicyTestSetCategory(it, "approval_permission")
-		replyPolicyTestSetRoute(it, "owner_only")
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
+	replyPolicyTestClassify(it, "approval_permission", "owner_only", "test-v1")
 	return h, c, it
 }
 

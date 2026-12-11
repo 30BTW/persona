@@ -1085,6 +1085,7 @@ func TestInboxVisibilityDraftPublicationPolicyFreshVisibility(t *testing.T) {
 			policy := legacyReplyPolicyTestConfig()
 			const text = "SYNTHETIC-POLICY-DRAFT"
 			authorization := visibilityDraftAuthorization(it, text, policy, true)
+			authorization.card.ID, authorization.card.Version = "tc_00000000000000f7", 1 // the draft's card rides its suggestion (#28985)
 			h.in.mu.Lock()
 			h.in.configQueue = []assistantwire.InboxConfig{{ReplyPolicy: policy, Visibility: visibility}}
 			h.in.mu.Unlock()
@@ -1096,7 +1097,7 @@ func TestInboxVisibilityDraftPublicationPolicyFreshVisibility(t *testing.T) {
 				if currentSuggestion(it) != nil {
 					t.Error("policy draft with an unchanged item snapshot published after its chat was excluded")
 				}
-			} else if err != nil || got != text || currentSuggestion(it) == nil {
+			} else if err != nil || got != text || currentSuggestion(it) == nil || currentSuggestion(it).ToneCard != authorization.card {
 				t.Fatalf("unchanged policy draft positive control: text %q, err %v, suggestion %+v", got, err, currentSuggestion(it))
 			}
 		})

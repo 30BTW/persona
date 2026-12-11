@@ -486,6 +486,7 @@ type onDemandDraftAuthorization struct {
 	conversation   string
 	textAuthorized bool
 	textPolicy     *InboxReplyPolicySnapshot
+	card           proto.ToneCardRef // the tone card the draft is written with (#28985)
 }
 
 // draftReply writes a reply to an inbox item in the user's voice (optionally following their instruction).
@@ -585,6 +586,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	// Always re-read fresh Visibility config right before extracting style samples / cold-start profile / tone card
 	// (avoiding TOCTOU across earlier reply-policy classification LLM calls).
 	style := s.ownerstyle().GuidanceForTarget(ctx, styleTarget, nil, false)
+	authorization.card = style.Tone
 	// About me as the user last edited it in the app, else the config file's (notes), as the main chat has it.
 	d := prompts.InboxDraft{Owner: hello.Owner, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), Context: extContext, ToneCard: style.Card}
 	draftIn := prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)}
@@ -678,30 +680,31 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	}
 }
 
-// sentDraft is the model's draft a reply sends: its message card's, else one POST /draft handed (ReplyDraft, #28305).
+// sentDraft is the model's draft a reply sends: its message card's, else one POST /draft handed (ReplyDraft, #28305),
+// with the tone card it was written with: a card's draft is the item's reply suggestion's while it is the same text.
 func (s *Service) sentDraft(ctx context.Context, id, card, text string) *outboundvoice.SentDraft {
+	var body MessageCard
 	if card != "" {
-		var body MessageCard
-		if c, err := s.feedItem(ctx, card); err == nil && c != nil && c.Ref == id && json.Unmarshal(c.Body, &body) == nil {
-			return outboundvoice.ReplyDraft(true, body.Draft, nil, text)
+		if c, err := s.feedItem(ctx, card); err != nil || c == nil || c.Ref != id || json.Unmarshal(c.Body, &body) != nil {
+			return nil
 		}
-		return nil
 	}
+	var drafts []outboundvoice.ModelDraft
 	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
 	if it := s.inbox.items[id]; it != nil {
-		return outboundvoice.ReplyDraft(false, "", replyModelDrafts(it), text)
+		drafts = replyModelDrafts(it)
 	}
-	return nil
+	s.inbox.mu.Unlock()
+	return outboundvoice.ReplyDraft(card != "", body.Draft, drafts, text)
 }
 
 // replyModelDrafts are the model's texts a plain reply to it may send (#28305): its reply suggestion as the reply box
 // shows it (old clients' agent.draft too), then the drafts POST /draft handed the composer. Under b.mu.
 func replyModelDrafts(it *InboxItem) []outboundvoice.ModelDraft {
 	if g := currentSuggestion(it); g != nil && g.Kind == SuggestReply && !g.Handback {
-		return outboundvoice.ReplyBoxDrafts(g.Text, g.Owner, it.HandedDrafts)
+		return outboundvoice.ReplyBoxDrafts(g.Text, g.Owner, g.ToneCard, it.HandedDrafts, it.HandedCards)
 	}
-	return outboundvoice.ReplyBoxDrafts("", nil, it.HandedDrafts)
+	return outboundvoice.ReplyBoxDrafts("", nil, proto.ToneCardRef{}, it.HandedDrafts, it.HandedCards)
 }
 
 // finishOnDemandDraft keeps the legacy transient result only while the item remains outside reply-policy scope. Inside
@@ -728,7 +731,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	if !applies && !authorization.applied {
 		// A legacy transient draft took no authorization snapshot. Unrelated triage/read updates during generation must
 		// not turn the old, policy-disabled endpoint into a stale-suggestion failure.
-		it.HandedDrafts = outboundvoice.HandDraft(it.HandedDrafts, text) // a "Send" of it is the model's in the ledger (#28305)
+		it.HandedDrafts, it.HandedCards = outboundvoice.HandDraftWith(it.HandedDrafts, it.HandedCards, text, authorization.card) // a "Send" of it is the model's in the ledger (#28305)
 		b.mu.Unlock()
 		s.saveInbox(ctx, []*InboxItem{it})
 		return text, nil
@@ -745,7 +748,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		return "", errReplyPolicyDenied
 	}
 	if !applies {
-		it.HandedDrafts = outboundvoice.HandDraft(it.HandedDrafts, text)
+		it.HandedDrafts, it.HandedCards = outboundvoice.HandDraftWith(it.HandedDrafts, it.HandedCards, text, authorization.card)
 		b.mu.Unlock()
 		s.saveInbox(ctx, []*InboxItem{it})
 		return text, nil
@@ -790,7 +793,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	wireLint, rawLint := outboundvoice.LintInboxReplyReports(outboundVoiceGateMode(s, ctx), text, it.Context, authorization.instruction)
 	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, At: now,
 		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: true, ReplyPublicationPending: true,
-		LintReport: wireLint, TelemetryLintReport: rawLint}
+		LintReport: wireLint, TelemetryLintReport: rawLint, ToneCard: authorization.card}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
