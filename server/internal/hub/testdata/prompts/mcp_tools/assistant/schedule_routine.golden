@@ -1,16 +1,15 @@
 {
   "name": "schedule_routine",
-  "description": "Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (\"\"=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.",
+  "description": "Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (\"\"=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.",
   "input_schema": {
     "type": "object",
     "properties": {
       "todo_id": {
-        "type": "string",
-        "description": "supervised to-do"
+        "type": "string"
       },
       "page_id": {
         "type": "string",
-        "description": "pg_ page (immutable, \u003c=1/h; no push/inbox/report/todo_id)"
+        "description": "pg_ page"
       },
       "fresh_each_run": {
         "type": "boolean"
@@ -29,7 +28,7 @@
           "maxLength": 64
         },
         "maxItems": 16,
-        "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them."
+        "description": "Trim; dedupe in order; omit=keep, []=clear."
       },
       "title": {
         "type": "string"
@@ -67,7 +66,7 @@
           "every",
           "asked"
         ],
-        "description": "asked = watches only (default); every = push each run"
+        "description": "asked=watches only (default); every=push/run"
       },
       "inbox": {
         "type": "string",
@@ -85,14 +84,14 @@
       },
       "inbox_folder": {
         "type": "string",
-        "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+        "description": "folder (\"\"=default; omit=keep)"
       },
       "delivery": {
         "type": [
           "object",
           "null"
         ],
-        "description": "Feishu thread anchor for results (ids from context); omit=DM",
+        "description": "Feishu result thread (ids from context); omit=DM",
         "required": [
           "channel",
           "chat_id",

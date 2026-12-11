@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestDispatchPlanTranslatesOneWorker(t *testing.T) {
@@ -56,13 +58,27 @@ func TestDispatchPlanRejectsInvalidCompactArguments(t *testing.T) {
 }
 
 func TestCompactScheduleFollowupTags(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		var schema struct{ Properties map[string]json.RawMessage }
+		if err := json.Unmarshal(prompts.SOTATool("schedule_followup", lang).InputSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if len(schema.Properties) != len(compactFields["schedule_followup"]) {
+			t.Fatalf("%s: compact schema and allowlist differ", lang)
+		}
+		for _, field := range compactFields["schedule_followup"] {
+			if _, ok := schema.Properties[field]; !ok {
+				t.Fatalf("%s: compact schema is missing %s", lang, field)
+			}
+		}
+	}
 	for _, tc := range []struct{ name, raw, want string }{
-		{"tags", `{"at":"1h","prompt":"Check status","tags":["work","daily"]}`, ""},
-		{"empty tags", `{"at":"1h","prompt":"Check status","tags":[]}`, ""},
+		{"tags", `{"at":"1h","prompt":"Check status","tags":["work","daily"]}`, `does not accept "tags". Discover schedule_routine`},
+		{"empty tags", `{"at":"1h","prompt":"Check status","tags":[]}`, `does not accept "tags". Discover schedule_routine`},
 		{"omitted tags", `{"at":"1h","prompt":"Check status"}`, ""},
-		{"unknown field", `{"at":"1h","prompt":"Check status","tags":["work"],"unknown":true}`, `does not accept "unknown"`},
-		{"advanced field", `{"at":"1h","prompt":"Check status","tags":["work"],"every":"1h"}`, `does not accept "every"`},
-		{"missing at", `{"prompt":"Check status","tags":["work"]}`, "requires at and prompt"},
+		{"unknown field", `{"at":"1h","prompt":"Check status","unknown":true}`, `does not accept "unknown"`},
+		{"advanced field", `{"at":"1h","prompt":"Check status","every":"1h"}`, `does not accept "every"`},
+		{"missing at", `{"prompt":"Check status"}`, "requires at and prompt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ValidateCompactCall("schedule_followup", json.RawMessage(tc.raw))

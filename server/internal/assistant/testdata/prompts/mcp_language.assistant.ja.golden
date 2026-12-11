@@ -220,7 +220,7 @@
   },
   {
     "name": "schedule_followup",
-    "description": "Wake later with `prompt` (`new_conversation: true` opens own chat). Wakes reset hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. Repeat: `every` (5m-7d, once, never chain) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: never bare clock time.\n\nInherits Main launcher/model/effort (overrides need own chat); keeps permission mode. `fresh_each_run: true` uses new chat per run with state note.\n\nRecurring supervised work takes `todo_id` (omit keeps, \"\" clears; one-shots refuse). From run 2 progress = new answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds only while `waiting_kind=external` (quota/stock/remote build, \u003c=72h). Recurring (`every`/`cron`/promoting one-off/recurring edit) needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; one-offs: no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Wake later; `new_conversation: true`: own chat. Wakes reset hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. `every`: 5m-7d (once; never chain) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: no bare clock time.\n\nInherits Main launcher/model/effort; overrides need own chat; permission mode unchanged. `fresh_each_run: true`: new chat/run + state note.\n\nRecurring supervised work: `todo_id` (omit=keep, \"\"=clear; one-shots refuse). From run 2 progress = new answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` requires `waiting_kind=external` (\u003c=72h). Recurring (`every`/`cron`/one-off promotion/recurring edit) needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; one-offs: no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -267,7 +267,7 @@
             "maxLength": 64
           },
           "maxItems": 16,
-          "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them."
+          "description": "Trim; dedupe in order; omit=keep, []=clear."
         },
         "title": {
           "type": "string"
@@ -314,7 +314,7 @@
             "every",
             "asked"
           ],
-          "description": "asked = watches only (recurring default); every = push each run (one-shot default); omit keeps"
+          "description": "asked=watches only (recurring default); every=push/run (one-shot default); omit=keep"
         },
         "inbox": {
           "type": "string",
@@ -332,11 +332,11 @@
         },
         "inbox_folder": {
           "type": "string",
-          "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+          "description": "folder (\"\"=default; omit=keep)"
         },
         "delivery": {
           "type": "object",
-          "description": "Feishu thread anchor for result (ids from context); omit=DM",
+          "description": "Feishu result thread (ids from context); omit=DM",
           "required": [
             "channel",
             "chat_id",
@@ -376,7 +376,7 @@
         },
         "model": {
           "type": "string",
-          "description": "model id; \"\"=default, omit=keep"
+          "description": "\"\"=default; omit=keep"
         },
         "effort": {
           "type": "string",
@@ -386,25 +386,23 @@
             "high",
             "xhigh",
             "max"
-          ],
-          "description": "thinking effort"
+          ]
         }
       }
     }
   },
   {
     "name": "schedule_routine",
-    "description": "Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (\"\"=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (\"\"=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "properties": {
         "todo_id": {
-          "type": "string",
-          "description": "supervised to-do"
+          "type": "string"
         },
         "page_id": {
           "type": "string",
-          "description": "pg_ page (immutable, \u003c=1/h; no push/inbox/report/todo_id)"
+          "description": "pg_ page"
         },
         "fresh_each_run": {
           "type": "boolean"
@@ -423,7 +421,7 @@
             "maxLength": 64
           },
           "maxItems": 16,
-          "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them."
+          "description": "Trim; dedupe in order; omit=keep, []=clear."
         },
         "title": {
           "type": "string"
@@ -461,7 +459,7 @@
             "every",
             "asked"
           ],
-          "description": "asked = watches only (default); every = push each run"
+          "description": "asked=watches only (default); every=push/run"
         },
         "inbox": {
           "type": "string",
@@ -479,14 +477,14 @@
         },
         "inbox_folder": {
           "type": "string",
-          "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+          "description": "folder (\"\"=default; omit=keep)"
         },
         "delivery": {
           "type": [
             "object",
             "null"
           ],
-          "description": "Feishu thread anchor for results (ids from context); omit=DM",
+          "description": "Feishu result thread (ids from context); omit=DM",
           "required": [
             "channel",
             "chat_id",

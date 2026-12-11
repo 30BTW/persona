@@ -2,7 +2,7 @@ Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cro
 
 Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.{{end}}
 
-Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
+Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -24,12 +24,11 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
       }
     },{{end}}
     "todo_id": {
-      "type": "string",
-      "description": "supervised to-do"
+      "type": "string"
     },
     "page_id": {
       "type": "string",
-      "description": "pg_ page (immutable, <=1/h; no push/inbox/report/todo_id)"
+      "description": "pg_ page"
     },
     "fresh_each_run": { "type": "boolean" },
     "user_requested": {
@@ -39,7 +38,7 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
     "id": {
       "type": "string"
     },
-    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Trim; dedupe in order; omit=keep, []=clear." },
     "title": {
       "type": "string"
     },
@@ -73,7 +72,7 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
     "push": {
       "type": "string",
       "enum": ["every", "asked"],
-      "description": "asked = watches only (default); every = push each run"
+      "description": "asked=watches only (default); every=push/run"
     },
     "inbox": {
       "type": "string",
@@ -87,11 +86,11 @@ Inherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_e
     },
     "inbox_folder": {
       "type": "string",
-      "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+      "description": "folder (\"\"=default; omit=keep)"
     },
     "delivery": {
       "type": ["object", "null"],
-      "description": "Feishu thread anchor for results (ids from context); omit=DM",
+      "description": "Feishu result thread (ids from context); omit=DM",
       "required": ["channel", "chat_id", "thread_id"],
       "properties": {
         "channel": { "type": "string", "enum": ["feishu"] },
