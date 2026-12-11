@@ -157,7 +157,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			}
 			params["orchestrator"] = orch
 		}
-		ch, err := n.agyChannelFor(ctx, p.Launcher)
+		ch, err := n.agyChannelForRuntime(ctx, h, p.Launcher)
 		if err != nil {
 			return nil, nil, err
 		}

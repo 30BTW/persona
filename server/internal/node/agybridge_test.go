@@ -1877,3 +1877,102 @@ func TestRuntimeStartPropagatesRPCCancelOnTimeout(t *testing.T) {
 		t.Fatal("runtime handler was not cancelled via rpc.cancel after session.start timeout")
 	}
 }
+
+func TestAgyChannelForBaseURLOnlyInfersGeminiProvider(t *testing.T) {
+	n := &Node{bin: "/usr/local/bin/personad"}
+	n.setCatalog([]proto.ManagedLauncher{
+		{Name: "gw-keyless", Agent: "agy", BaseURL: "https://gw-keyless.example.com", Rev: "rev-k1"},
+		{Name: "gw-env-ws", Agent: "agy", Env: "GOOGLE_GEMINI_BASE_URL=https://gw-env.example.com\nPERSONA_AGY_MODEL_PROVIDER=   "},
+		{Name: "oauth-proxy", Agent: "agy", Proxy: "http://127.0.0.1:7890"},
+		{Name: "gw-custom", Agent: "agy", BaseURL: "https://gw-custom.example.com", Env: "PERSONA_AGY_MODEL_PROVIDER=custom"},
+	})
+
+	chKeyless, err := n.agyChannelFor(t.Context(), "gw-keyless")
+	if err != nil || chKeyless == nil {
+		t.Fatalf("gw-keyless channel = (%+v, %v)", chKeyless, err)
+	}
+	if chKeyless.AuthMode != "gemini-api-key" ||
+		chKeyless.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" ||
+		chKeyless.Env["GOOGLE_GEMINI_BASE_URL"] != "https://gw-keyless.example.com" ||
+		chKeyless.Rev != "rev-k1" {
+		t.Fatalf("gw-keyless spec = %+v, want gemini-api-key + PERSONA_AGY_MODEL_PROVIDER=gemini", chKeyless)
+	}
+
+	chEnvWS, err := n.agyChannelFor(t.Context(), "gw-env-ws")
+	if err != nil || chEnvWS == nil {
+		t.Fatalf("gw-env-ws channel = (%+v, %v)", chEnvWS, err)
+	}
+	if chEnvWS.AuthMode != "gemini-api-key" || chEnvWS.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" {
+		t.Fatalf("gw-env-ws spec = %+v, want gemini-api-key + PERSONA_AGY_MODEL_PROVIDER=gemini", chEnvWS)
+	}
+
+	chProxy, err := n.agyChannelFor(t.Context(), "oauth-proxy")
+	if err != nil || chProxy == nil {
+		t.Fatalf("oauth-proxy channel = (%+v, %v)", chProxy, err)
+	}
+	if chProxy.AuthMode != "oauth" || chProxy.Env["PERSONA_AGY_MODEL_PROVIDER"] != "" {
+		t.Fatalf("oauth-proxy spec = %+v, want oauth without gemini provider", chProxy)
+	}
+
+	chCustom, err := n.agyChannelFor(t.Context(), "gw-custom")
+	if err != nil || chCustom == nil {
+		t.Fatalf("gw-custom channel = (%+v, %v)", chCustom, err)
+	}
+	if chCustom.AuthMode != "oauth" || chCustom.Env["PERSONA_AGY_MODEL_PROVIDER"] != "custom" {
+		t.Fatalf("gw-custom spec = %+v, want explicit custom provider preserved", chCustom)
+	}
+}
+
+func TestRuntimeStartOnDeliversDiscoveredAgyWrapperChannel(t *testing.T) {
+	withShellLaunchers(t)
+	launcherCache.Lock()
+	launcherCache.agyEnvs = map[string]map[string]string{
+		agyAgent: {
+			"HTTPS_PROXY": "http://127.0.0.1:7890",
+			"NO_PROXY":    "localhost,127.0.0.1,::1",
+		},
+	}
+	launcherCache.Unlock()
+
+	n, _ := runtimeNode(t)
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["agent"], hello["launcher"] = agyAgent, agyAgent, agyAgent
+	hello["caps"].(map[string]any)["start"] = true
+	hello["caps"].(map[string]any)["supervision_policy"] = true
+	hello["launchers"] = []map[string]any{{
+		"name":  agyAgent,
+		"agent": agyAgent,
+	}}
+	host := dialRuntime(t, n, hello)
+	host.answer = func(method string, _ json.RawMessage) (any, error) {
+		if method == "session.start" {
+			return map[string]any{"session": map[string]any{"session_id": "agy-start-1", "cwd": n.home, "status": "idle"}}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+
+	companion := n.runtimes.discoveredAgyAssistant()
+	if companion == nil {
+		t.Fatal("discoveredAgyAssistant() = nil, want connected agy companion")
+	}
+	if _, _, err := n.runtimeStartOn(t.Context(), companion, runtimeStartParams{
+		Cwd:      t.TempDir(),
+		Launcher: agyAgent,
+		Prompt:   "hello",
+	}); err != nil {
+		t.Fatalf("runtimeStartOn: %v", err)
+	}
+	starts := host.got("session.start")
+	if len(starts) != 1 {
+		t.Fatalf("session.start calls = %d, want 1", len(starts))
+	}
+	var params map[string]any
+	if err := json.Unmarshal(starts[0], &params); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := params["channel"].(map[string]any)
+	env, _ := ch["env"].(map[string]any)
+	if ch["id"] != agyAgent || ch["auth_mode"] != "oauth" || env["HTTPS_PROXY"] != "http://127.0.0.1:7890" {
+		t.Fatalf("session.start channel = %+v, want agy proxy wrapper channel", ch)
+	}
+}
