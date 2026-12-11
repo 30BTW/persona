@@ -1946,3 +1946,89 @@ func TestPermissionTierGatewayLocalizedCardsAndDenials(t *testing.T) {
 		})
 	}
 }
+
+func TestPermissionTierGatewayReadOnlyFilterFalsePositives(t *testing.T) {
+	gw := newPermissionTierGateway(policyProfile{
+		name:                      "readonly-filter-fp",
+		relaxCompoundReadOnlyGate: true,
+		requireApprovalForWrites:  true,
+		enforceOpGate:             true,
+	})
+	cfg := testGatewayConfig()
+	eval := func(cmd string) gatewayVerdict {
+		return gw.evaluate(gatewayRequest{
+			command:        cmd,
+			toolName:       "Bash",
+			permissionMode: proto.ModeBypass,
+			config:         cfg,
+			risk:           testGatewayRisk,
+			enforceOpGate:  true,
+		})
+	}
+
+	// Harmless everyday piped read-only filters must be proven Tier 0 without prompting.
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"jq_field_error", `ol GET /me | jq .error`},
+		{"jq_nested_error", `ol GET /me | jq .data.error`},
+		{"jq_nested_env", `ol GET /me | jq .data.env`},
+		{"jq_nested_input", `ol GET /me | jq .data.input`},
+		{"jq_pipe_debug_field", `ol GET /me | jq '.items[] | .debug'`},
+		{"jq_pipe_stderr_length", `ol GET /me | jq -r '.data.stderr | length'`},
+		{"grep_attached_A", `ol --help | grep -A2 usage`},
+		{"grep_attached_B_C", `ol --help | grep -B1 -C2 usage`},
+		{"grep_bundled_m_iA", `ol --help | grep -m5 -iA2 usage`},
+		{"grep_attached_e", `ol --help | grep -eusage`},
+		{"grep_bundled_ie", `ol --help | grep -ieusage`},
+		{"grep_long_inline_context_max", `ol --help | grep --after-context=2 --max-count=5 usage`},
+		{"grep_long_separate_and_regexp", `ol --help | grep --before-context 1 --context 2 --regexp=usage`},
+		{"grep_long_regexp_separate", `ol --help | grep --regexp usage`},
+		{"head_long_lines_inline", `ol --help | head --lines=20`},
+		{"head_long_lines_separate", `ol --help | head --lines 20`},
+		{"tail_long_lines_plus", `ol --help | tail --lines=+2`},
+		{"tail_long_bytes_inline", `ol --help | tail --bytes=64`},
+		{"head_long_bytes_separate", `ol --help | head --bytes 64`},
+	} {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			v := eval(tc.cmd)
+			assertValidVerdict(t, v)
+			if v.tier != tier0ReadOnly || v.decision != "allow" {
+				t.Fatalf("cmd=%q: got tier=%v decision=%q reason=%q, want tier0ReadOnly/allow", tc.cmd, v.tier, v.decision, v.humanReason)
+			}
+		})
+	}
+
+	// Unsafe jq builtins, file operands, recursive/file grep flags, and tail follow stay rejected from Tier 0.
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"jq_bare_env", `ol GET /me | jq env`},
+		{"jq_piped_env", `ol GET /me | jq '. | env'`},
+		{"jq_piped_error_builtin", `ol GET /me | jq '. | error'`},
+		{"jq_piped_debug_builtin", `ol GET /me | jq '. | debug'`},
+		{"jq_piped_input_builtin", `ol GET /me | jq '. | input'`},
+		{"jq_recursive_descent", `ol GET /me | jq '..'`},
+		{"grep_bundled_rf", `ol --help | grep -rf /etc/passwd`},
+		{"grep_bundled_if", `ol --help | grep -if /etc/passwd`},
+		{"grep_attached_A_file_operand", `ol --help | grep -A2 foo /etc/passwd`},
+		{"grep_attached_e_file_operand", `ol --help | grep -efoo /etc/passwd`},
+		{"grep_long_regexp_file_operand", `ol --help | grep --regexp=foo /etc/passwd`},
+		{"grep_long_bad_count", `ol --help | grep --after-context=abc foo`},
+		{"grep_attached_bad_count", `ol --help | grep -Aabc foo`},
+		{"grep_dangling_e", `ol --help | grep -ie`},
+		{"head_long_lines_file_operand", `ol --help | head --lines=20 /etc/passwd`},
+		{"tail_long_lines_follow", `ol --help | tail --lines=20 --follow`},
+		{"head_long_lines_missing_val", `ol --help | head --lines`},
+	} {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			v := eval(tc.cmd)
+			assertValidVerdict(t, v)
+			if v.tier != tier2OwnerApproval || v.decision != "ask" {
+				t.Fatalf("cmd=%q: got tier=%v decision=%q, want tier2OwnerApproval/ask", tc.cmd, v.tier, v.decision)
+			}
+		})
+	}
+}

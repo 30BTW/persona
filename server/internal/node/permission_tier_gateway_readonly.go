@@ -424,7 +424,7 @@ func proveStdinHeadTailArgs(args []string, isTail bool) bool {
 			return false
 		}
 		switch a {
-		case "-n", "-c":
+		case "-n", "-c", "--lines", "--bytes":
 			if i+1 >= len(args) || !isCountSpec(args[i+1]) {
 				return false
 			}
@@ -437,6 +437,12 @@ func proveStdinHeadTailArgs(args []string, isTail bool) bool {
 			if val, ok := strings.CutPrefix(a, "-c"); ok && isCountSpec(val) {
 				continue
 			}
+			if val, ok := strings.CutPrefix(a, "--lines="); ok && isCountSpec(val) {
+				continue
+			}
+			if val, ok := strings.CutPrefix(a, "--bytes="); ok && isCountSpec(val) {
+				continue
+			}
 			if gwDigitsRe.MatchString(a[1:]) {
 				continue
 			}
@@ -447,9 +453,8 @@ func proveStdinHeadTailArgs(args []string, isTail bool) bool {
 }
 
 var (
-	gwJqUnsafeKeywordRe = lazyre.New(`(?i)(?:^|[^A-Za-z0-9_])(?:import|include|module|modulemeta|env|debug|stderr|input|inputs|halt|halt_error|error|builtins|getpath|setpath|delpaths)(?:[^A-Za-z0-9_]|$)`)
-	gwJqSafeIdentRe     = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	gwJqSafeBuiltins    = map[string]bool{
+	gwJqSafeIdentRe  = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	gwJqSafeBuiltins = map[string]bool{
 		"keys": true, "keys_unsorted": true, "length": true, "type": true,
 		"values": true, "empty": true, "first": true, "last": true,
 		"reverse": true, "sort": true, "unique": true, "add": true,
@@ -516,9 +521,9 @@ func isSafeJqFilterExpr(expr string) bool {
 	if strings.ContainsAny(expr, `"'`+";$\\`\n\r\x00") || strings.Contains(expr, "::") {
 		return false
 	}
-	if gwJqUnsafeKeywordRe.MatchString(expr) {
-		return false
-	}
+	// Every stage must be either an allowlisted pure read-only builtin or a strict
+	// `.field` / `[index]` JSON path (where identifiers after `.` are object keys,
+	// not jq builtin calls such as `env`, `error`, `debug`, or `input`).
 	for _, stage := range strings.Split(expr, "|") {
 		stage = strings.TrimSpace(stage)
 		if stage == "" {
@@ -623,35 +628,76 @@ func proveStdinGrepArgs(args []string) bool {
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(a, "--") {
-			switch a {
+			key, val, inline := strings.Cut(a, "=")
+			switch key {
 			case "--ignore-case", "--invert-match", "--line-number", "--count",
 				"--files-with-matches", "--quiet", "--silent", "--extended-regexp",
 				"--fixed-strings", "--word-regexp", "--line-regexp", "--only-matching",
-				"--no-filename", "--with-filename", "--color=never", "--color=auto":
+				"--no-filename", "--with-filename":
+				if inline {
+					return false
+				}
+				continue
+			case "--color":
+				if !inline || (val != "never" && val != "auto") {
+					return false
+				}
+				continue
+			case "--regexp":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+				patternSeen = true
+				continue
+			case "--max-count", "--after-context", "--before-context", "--context":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !gwDigitsRe.MatchString(val) {
+					return false
+				}
 				continue
 			default:
 				return false
 			}
 		}
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
-			switch a {
-			case "-e":
-				if i+1 >= len(args) {
-					return false
-				}
-				patternSeen = true
-				i++
-				continue
-			case "-m", "-A", "-B", "-C":
-				if i+1 >= len(args) || !gwDigitsRe.MatchString(args[i+1]) {
-					return false
-				}
-				i++
-				continue
-			}
 			for j := 1; j < len(a); j++ {
-				if !strings.ContainsRune(shortBool, rune(a[j])) {
-					return false
+				ch := a[j]
+				switch ch {
+				case 'e':
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+					}
+					patternSeen = true
+					j = len(a)
+				case 'm', 'A', 'B', 'C':
+					val := a[j+1:]
+					if val == "" {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if !gwDigitsRe.MatchString(val) {
+						return false
+					}
+					j = len(a)
+				default:
+					if !strings.ContainsRune(shortBool, rune(ch)) {
+						return false
+					}
 				}
 			}
 			continue
