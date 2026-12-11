@@ -100,6 +100,7 @@ func MessagesEffortForModel(models []proto.ProviderModel, model, effort string) 
 // declaration of "no efforts" (empty currently means unknown). NoEffort is explicit and always wins. AllEfforts is
 // the direct API's complete list when present; older Efforts-only entries keep off as a separate control.
 func ChatEffortForModel(models []proto.ProviderModel, model, effort string) string {
+	effort = strings.TrimSpace(effort)
 	if effort == "" {
 		return ""
 	}
@@ -117,15 +118,13 @@ func ChatEffortForModel(models []proto.ProviderModel, model, effort string) stri
 		if len(levels) == 0 {
 			return effort
 		}
-		wanted := effort
-		switch strings.ToLower(strings.TrimSpace(effort)) {
-		case "off", "none", "disabled":
-			if !direct {
+		if ChatNoThinking(effort) {
+			if !direct || slices.ContainsFunc(levels, ChatNoThinking) {
 				return effort
 			}
-			wanted = "none"
+			return ""
 		}
-		if slices.Contains(levels, wanted) {
+		if slices.ContainsFunc(levels, func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), effort) }) {
 			return effort
 		}
 		return ""

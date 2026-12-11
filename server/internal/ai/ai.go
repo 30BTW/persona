@@ -985,14 +985,14 @@ func ApplyReasoningEffort(body map[string]any, api, model, effort string) bool {
 	switch api {
 	case "chat":
 		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			trimmed = "none"
+			normalized = "none"
 		}
-		body["reasoning_effort"] = trimmed
+		body["reasoning_effort"] = normalized
 	case "responses":
 		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			trimmed = "none"
+			normalized = "none"
 		}
-		body["reasoning"] = map[string]any{"effort": trimmed}
+		body["reasoning"] = map[string]any{"effort": normalized}
 	default:
 		switch normalized {
 		case "off", "none", "disabled":
