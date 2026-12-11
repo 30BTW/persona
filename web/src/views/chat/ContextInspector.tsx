@@ -9,8 +9,8 @@ export const INSPECTOR_COLORS: Record<InspectorBucketKey, string> = {
   system_and_rules: USAGE_COLOR.cache_write, tools_and_mcp: USAGE_COLOR.cache_read,
   persona_context: USAGE_COLOR.in, turns_and_outputs: USAGE_COLOR.out,
 };
-export const inspectorLabel = (key: InspectorBucketKey) => t("chat-sessioninsights.inspector_" + key);
-const segmentLabel = (segment: ContextSegment) => segment.label || t("chat-sessioninsights.inspector_kind_" + segment.kind);
+export const inspectorLabel = (key: InspectorBucketKey) => t(`chat-sessioninsights.inspector_${key}`);
+const segmentLabel = (segment: ContextSegment) => segment.label || t(`chat-sessioninsights.inspector_kind_${segment.kind}`);
 
 function Segment({ segment, total, assistant, onJumpToItem }: {
   segment: ContextSegment; total: number; assistant?: boolean; onJumpToItem?: (id: string) => void;
@@ -23,14 +23,14 @@ function Segment({ segment, total, assistant, onJumpToItem }: {
         className="flex min-h-11 w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
         <Icon name="chevron" size={12} className={cx("shrink-0 text-ink-3", !open && "-rotate-90")} />
         <span className="min-w-0 flex-1 break-words">{segmentLabel(segment)}</span>
-        <span className="shrink-0 rounded-chip bg-hover-2 px-1.5 py-0.5 text-submeta text-ink-3" title={t("chat-sessioninsights.inspector_flag_" + segment.flag)}>{segment.flag === "estimated" ? t("chat-sessioninsights.breakdown_source_estimated") : assistant ? t("chat-sessioninsights.inspector_label_" + segment.flag) : segment.flag}</span>
+        <span className="shrink-0 rounded-chip bg-hover-2 px-1.5 py-0.5 text-submeta text-ink-3" title={t(`chat-sessioninsights.inspector_flag_${segment.flag}`)}>{segment.flag === "estimated" ? t("chat-sessioninsights.breakdown_source_estimated") : assistant ? t(`chat-sessioninsights.inspector_label_${segment.flag}`) : segment.flag}</span>
         <span className="shrink-0 text-right text-submeta tabular-nums text-ink-3">
           {segment.weight === 0 ? t("chat-sessioninsights.inspector_unmeasured") : t("chat-sessioninsights.inspector_size", { tokens: formatTokens(segment.tokens) })}
           {segment.weight > 0 && <span className="block">{total > 0 ? Math.round(segment.tokens / total * 100) : 0}%</span>}
         </span>
       </button>
       {preview && <div className="min-w-0 space-y-2 px-2 pb-3" data-inspector-payload>
-        <p className="text-submeta text-ink-3">{t("chat-sessioninsights.inspector_flag_" + segment.flag)}</p>
+        <p className="text-submeta text-ink-3">{t(`chat-sessioninsights.inspector_flag_${segment.flag}`)}</p>
         {segment.kind === "runtime" && <p className="text-ink-3">{t("chat-sessioninsights.inspector_runtime_missing")}</p>}
         {segment.kind === "tools" && <p className="text-ink-3">{t("chat-sessioninsights.inspector_tools_missing")}</p>}
         {preview.text ? <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-2 font-mono text-submeta text-ink [overflow-wrap:anywhere]">{preview.text}</pre>

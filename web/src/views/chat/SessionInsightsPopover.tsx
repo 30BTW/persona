@@ -41,7 +41,7 @@ type OverviewKey = InspectorBucketKey | ContextBreakdownKey;
 type OverviewBreakdown = InspectorBreakdown | SessionContextBreakdown;
 const BREAKDOWN_COLOR = { ...INSPECTOR_COLORS, conversation: USAGE_COLOR.in, tool_outputs: USAGE_COLOR.out };
 const overviewLabel = (key: OverviewKey) => key === "conversation" || key === "tool_outputs"
-  ? t("chat-sessioninsights.breakdown_" + key) : inspectorLabel(key);
+  ? t(`chat-sessioninsights.breakdown_${key}`) : inspectorLabel(key);
 const inspectorKey = (key: OverviewKey): InspectorBucketKey => key === "conversation" || key === "tool_outputs" ? "turns_and_outputs" : key;
 
 const formatShare = (pct: number): string => `${Math.round(Math.min(100, Math.max(0, pct)))}%`;
