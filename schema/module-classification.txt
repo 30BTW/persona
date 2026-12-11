@@ -132,6 +132,7 @@ go server/internal/assistant/cardburst/integration core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/channelimages core
+go server/internal/assistant/channelroute core
 go server/internal/assistant/chatsearch core
 go server/internal/assistant/coalesce core
 go server/internal/assistant/codereview core
