@@ -116,6 +116,7 @@ func TestThreadModeAndIdleHoursValidation(t *testing.T) {
 		{ThreadModeChannelDefault, true},
 		{ThreadModePerGroupAndTopic, true},
 		{ThreadModePerTopic, true},
+		{ThreadModePerChatAndTopic, true},
 		{"", false},
 		{"per_group", false},
 	} {

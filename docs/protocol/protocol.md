@@ -3097,13 +3097,14 @@ before retrying. A number, boolean, array, or object returns HTTP 400 `bad_reque
 the revision, including a save with the same values.
 
 `target` is the default destination for messages outside an effective override. Installed IM and mention extensions
-support `thread_mode` values `channel_default`, `per_group_and_topic`, and `per_topic`. With no saved mode, the
+support `thread_mode` values `channel_default`, `per_group_and_topic`, `per_topic`, and `per_chat_and_topic` (direct
+chats routed like groups: one conversation per direct chat, one per topic inside it). With no saved mode, the
 response suggests `per_topic` for a thread-capable extension while the trial is enabled and `channel_default`
 otherwise. An unset mode keeps the extension's existing thread routes. `thread_idle_hours` accepts 0–87600 hours
 inclusive. Zero or absent uses 30 days. The built-in Feishu bot rejects both thread fields on PUT.
 
 The optional detail field `target_override.mode` describes current routing precedence for matching messages. With
-the trial on, an explicit split mode reports `groups_and_topics` or `topics`, and an explicit `channel_default`
+the trial on, an explicit split mode reports `groups_and_topics`, `chats_and_topics` or `topics`, and an explicit `channel_default`
 clears the override. With the trial off, the saved settings stay visible and the channel uses legacy thread routing
 and the 30-day timeout. Legacy routing reports the transport's current hint, such as `threads` or `topics`, when
 active. The Feishu bot's topic override follows its configured topic chats independently of the trial.

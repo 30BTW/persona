@@ -91,6 +91,7 @@ describe("where a message came from", () => {
     expect(normalizeThreadMode("future_mode")).toBe("channel_default");
     expect(normalizeThreadMode("per_group_and_topic")).toBe("per_group_and_topic");
     expect(normalizeThreadMode("per_topic")).toBe("per_topic");
+    expect(normalizeThreadMode("per_chat_and_topic")).toBe("per_chat_and_topic");
 
     expect(supportsThreadRouting({ thread_mode: "channel_default" })).toBe(true);
     expect(supportsThreadRouting({ thread_mode: undefined })).toBe(false);

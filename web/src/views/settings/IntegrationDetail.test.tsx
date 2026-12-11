@@ -1372,7 +1372,7 @@ describe("Older Hub and legacy extension graceful degradation", () => {
     const ch = section("channel")!;
     expect(ch.textContent).toContain(t("settings-integrations.routing_hub_unsupported"));
     const radios = [...ch.querySelectorAll<HTMLButtonElement>('[data-configuration-field="thread_mode"] [role="radio"]')];
-    expect(radios.length).toBe(3);
+    expect(radios.length).toBe(4);
     // Fieldset is disabled so clicking does not issue an unsupported PUT
     const fieldset = ch.querySelector<HTMLFieldSetElement>('[data-configuration-field="thread_mode"] fieldset');
     expect(fieldset?.disabled).toBe(true);

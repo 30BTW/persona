@@ -137,6 +137,10 @@ const (
 	ThreadModeChannelDefault   ThreadMode = "channel_default"
 	ThreadModePerGroupAndTopic ThreadMode = "per_group_and_topic"
 	ThreadModePerTopic         ThreadMode = "per_topic"
+	// ThreadModePerChatAndTopic is per_group_and_topic for every chat: each direct chat also keeps one conversation,
+	// and a topic inside a direct chat keeps one of its own. For a channel that acts as its owner in other people's
+	// chats (a personal IM account), where a direct chat is with someone else rather than with the owner.
+	ThreadModePerChatAndTopic ThreadMode = "per_chat_and_topic"
 )
 
 // MaxThreadIdleHours bounds thread_idle_hours so time.Duration conversion never overflows (10 years).
@@ -145,10 +149,10 @@ const MaxThreadIdleHours = 3650 * 24
 // Check validates an explicit thread_mode setting value.
 func (m ThreadMode) Check() error {
 	switch m {
-	case ThreadModeChannelDefault, ThreadModePerGroupAndTopic, ThreadModePerTopic:
+	case ThreadModeChannelDefault, ThreadModePerGroupAndTopic, ThreadModePerTopic, ThreadModePerChatAndTopic:
 		return nil
 	default:
-		return fmt.Errorf("thread_mode %q: channel_default, per_group_and_topic or per_topic", m)
+		return fmt.Errorf("thread_mode %q: channel_default, per_group_and_topic, per_topic or per_chat_and_topic", m)
 	}
 }
 
@@ -281,6 +285,8 @@ const (
 	TargetOverrideGroupsAndTopics = "groups_and_topics"
 	// TargetOverrideThreads: per-thread routing sends each thread to its own conversation.
 	TargetOverrideThreads = "threads"
+	// TargetOverrideChatsAndTopics: each chat, direct chats included, and each topic has its own conversation.
+	TargetOverrideChatsAndTopics = "chats_and_topics"
 )
 
 // TargetOverride explains that threaded or topic messages currently route to dedicated conversations ahead of the

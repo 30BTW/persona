@@ -24,6 +24,8 @@ function targetOverrideText(override: ChannelTargetOverride): string {
   switch (override.mode) {
     case "groups_and_topics":
       return t("settings-channels.target_override_groups_and_topics");
+    case "chats_and_topics":
+      return t("settings-channels.target_override_chats_and_topics");
     case "topics":
       return t("settings-channels.target_override_topics");
     case "threads":

@@ -230,6 +230,11 @@ function channelRoutingDocument(d: ChannelDetail, effective: boolean | undefined
                   title: t("settings-integrations.thread_mode_topic_title"),
                   description: t("settings-integrations.thread_mode_topic_desc"),
                 },
+                {
+                  value: "per_chat_and_topic",
+                  title: t("settings-integrations.thread_mode_chat_topic_title"),
+                  description: t("settings-integrations.thread_mode_chat_topic_desc"),
+                },
               ],
             },
           },

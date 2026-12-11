@@ -9,7 +9,9 @@ import (
 
 // channelThreadRouting selects a route from the channel's saved choice and the message's available identifiers.
 // An empty mode keeps the plugin's established thread routes, including groups with only an opaque thread key.
-// A complete topic pair announces structured topic routing for a thread-capable plugin.
+// A complete topic pair announces structured topic routing for a thread-capable plugin. Only per_chat_and_topic routes
+// direct chats: each one, and each topic inside one, keeps its own conversation; the other modes send them to the
+// channel's target.
 type channelThreadRouting struct {
 	mode          channel.ThreadMode
 	legacyThreads bool
@@ -29,7 +31,8 @@ func (r channelThreadRouting) keys(m channel.Message) threadRouteKeys {
 	chatID, topicID := strings.TrimSpace(m.ChatID), strings.TrimSpace(m.TopicID)
 	kind := m.ChatKind.Known()
 	var topic string
-	if kind != channel.ChatKindDirect && chatID != "" && topicID != "" {
+	perChat := r.mode == channel.ThreadModePerChatAndTopic
+	if (kind != channel.ChatKindDirect || perChat) && chatID != "" && topicID != "" {
 		topic = channelTopicRouteKey(chatID, topicID)
 	}
 	var primary string
@@ -50,6 +53,19 @@ func (r channelThreadRouting) keys(m channel.Message) threadRouteKeys {
 			if r.mode == channel.ThreadModePerGroupAndTopic && chatID != "" {
 				primary = channelGroupRouteKey(chatID)
 			}
+		default:
+			primary = legacy
+		}
+	case channel.ThreadModePerChatAndTopic:
+		switch {
+		case topic != "":
+			primary = topic
+		case topicID != "" || chatID == "":
+			primary = legacy
+		case kind == channel.ChatKindGroup:
+			primary = channelGroupRouteKey(chatID)
+		case kind == channel.ChatKindDirect:
+			primary = channelDirectRouteKey(chatID)
 		default:
 			primary = legacy
 		}
@@ -75,3 +91,5 @@ func channelTopicRouteKey(chatID, topicID string) string {
 }
 
 func channelGroupRouteKey(chatID string) string { return "v2:group:" + chatID }
+
+func channelDirectRouteKey(chatID string) string { return "v2:direct:" + chatID }
