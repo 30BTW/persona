@@ -132,13 +132,14 @@ func TestBuildRichContextPrivacyAndEnrichment(t *testing.T) {
 	}
 
 	// Visibility excluded must fail closed (nil).
-	if got := BuildRichContext(eng, snap, existingKB, tasks, "Alex", "English", loc, now, true, nil); got != nil {
+	if got := BuildRichContext(eng, snap, existingKB, tasks, "Alex", "English", loc, now, true, AgentSends{}); got != nil {
 		t.Fatalf("visibilityExcluded=true returned non-nil: %+v", got)
 	}
 
-	got := BuildRichContext(eng, snap, existingKB, tasks, "Alex", "English", loc, now, false, map[string]bool{
-		normalizeForContains("Bot sent line"): true,
-	})
+	if got := BuildRichContext(eng, snap, existingKB, tasks, "Alex", "English", loc, now, false, NewAgentSends(nil, false)); got == nil || got.ExtraHistory != "" {
+		t.Fatalf("an unread ledger must leave the earlier history out: %+v", got)
+	}
+	got := BuildRichContext(eng, snap, existingKB, tasks, "Alex", "English", loc, now, false, NewAgentSends([]string{"  Bot  SENT line "}, true))
 	if got == nil {
 		t.Fatal("expected non-nil RichContext")
 	}
@@ -183,7 +184,7 @@ func TestBuildRichContextPrivacyAndEnrichment(t *testing.T) {
 
 func TestBuildRichContextReturnsNilWhenEmpty(t *testing.T) {
 	snap := NewItemSnapshot("mail:1", "mail", "mail", "Hello", "Sam", "Hi there", "Hi there", "", "", "", "", time.Now())
-	if got := BuildRichContext(nil, snap, nil, nil, "Alex", "", time.UTC, time.Now(), false, nil); got != nil {
+	if got := BuildRichContext(nil, snap, nil, nil, "Alex", "", time.UTC, time.Now(), false, AgentSends{}); got != nil {
 		t.Fatalf("expected nil when no enrichment exists, got %+v", got)
 	}
 }

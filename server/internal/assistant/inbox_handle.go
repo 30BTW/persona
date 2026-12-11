@@ -827,7 +827,7 @@ func (b *inboxBook) richContextSnapshotLocked(it *InboxItem, chatID string) inbo
 func inboxAgentRichContext(
 	ctx context.Context,
 	s *Service,
-	snap inboxcontext.ItemSnapshot,
+	snap inboxcontext.ItemSnapshot, sent inboxcontext.AgentSends,
 	kbc *prompts.KBContext,
 	owner, language string,
 	loc *time.Location,
@@ -849,7 +849,7 @@ func inboxAgentRichContext(
 			t.DoneAt == nil, t.ItemType == "personal", t.isConcern(), doneAt, t.UpdatedAt,
 		))
 	}
-	return inboxcontext.BuildRichContext(e, snap, kbc, tasks, owner, language, loc, now, false, nil)
+	return inboxcontext.BuildRichContext(e, snap, kbc, tasks, owner, language, loc, now, false, sent)
 }
 
 // linkTaskFor asks the judge (model 2) which of the user's tasks going on the event is about

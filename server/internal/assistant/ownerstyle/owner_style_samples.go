@@ -851,6 +851,45 @@ func fetchOwnerStyleLedgerBatch(ctx context.Context, ledger ownerStyleSentStore,
 	return all, true
 }
 
+// AgentSentTexts is what an Agent or the assistant sent as the owner into target's conversation from since up to now
+// (with the send slack): the sent-as-user rows matched to its chats the way style samples drop them. ok is false when
+// the chats or the ledger could not be read in time; a store without a ledger has nothing to report.
+func (c *Component) AgentSentTexts(ctx context.Context, target Target, since, now time.Time) (texts []string, ok bool) {
+	if c == nil || target.Empty() {
+		return nil, true
+	}
+	ledger, has := c.host.Store().(ownerStyleSentStore)
+	if !has || ledger == nil {
+		return nil, true
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
+	defer cancel()
+	e, err := c.host.Knowledge().Get(lookupCtx)
+	if err != nil || e == nil || e.Store == nil {
+		return nil, false
+	}
+	chats, okChats := ResolveChats(e, target)
+	if !okChats {
+		return nil, false
+	}
+	chatTargets := TargetIDs(target, chats)
+	for _, conn := range ownerStyleLedgerConnectors(chats) {
+		rows, err := ledger.SentAsUsersForArchive(lookupCtx, conn, since, now.Add(ownerStyleSentSlack))
+		if err != nil {
+			return nil, false
+		}
+		for _, row := range rows {
+			for _, chat := range chats {
+				if ownerStyleRowMatchesTarget(chat, row, chatTargets) {
+					texts = append(texts, row.Text)
+					break
+				}
+			}
+		}
+	}
+	return texts, true
+}
+
 func parseOwnerStyleDayMessage(text, day string, zone *time.Location) (time.Time, string, string, bool) {
 	return outboundvoice.ParseArchiveDayMessage(text, day, zone)
 }

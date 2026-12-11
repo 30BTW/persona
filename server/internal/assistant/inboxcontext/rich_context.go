@@ -57,6 +57,34 @@ type ItemSnapshot struct {
 	updatedAt    time.Time
 }
 
+// HistorySince is where the earlier-conversation history starts reading for this item.
+func (s ItemSnapshot) HistorySince(now time.Time) time.Time {
+	anchor := s.updatedAt
+	if anchor.IsZero() {
+		anchor = now
+	}
+	return anchor.AddDate(0, 0, -richHistoryWindowDays)
+}
+
+// AgentSends is what an Agent sent as the owner into the item's conversation (the sent-as-user ledger), keyed the way
+// the earlier-conversation history compares its lines so those lines stay out of it. The zero value filters nothing.
+type AgentSends struct {
+	keys   map[string]bool
+	unread bool
+}
+
+// NewAgentSends keys texts read from the ledger. read false (the ledger could not be read) leaves the
+// earlier-conversation history out rather than risk showing an Agent's line as the owner's.
+func NewAgentSends(texts []string, read bool) AgentSends {
+	keys := make(map[string]bool, len(texts))
+	for _, t := range texts {
+		if k := normalizeForContains(t); k != "" {
+			keys[k] = true
+		}
+	}
+	return AgentSends{keys: keys, unread: !read}
+}
+
 // NewItemSnapshot creates an ItemSnapshot from raw item fields.
 func NewItemSnapshot(
 	id, source, kind, title, sender, preview, contextText, chatID, personID, replyTo, linkedTodoID string,
@@ -152,7 +180,7 @@ func BuildRichContext(
 	loc *time.Location,
 	now time.Time,
 	visibilityExcluded bool,
-	agentSentKeys map[string]bool,
+	agentSent AgentSends,
 ) *prompts.InboxAgentRichContext {
 	if visibilityExcluded {
 		return nil
@@ -193,8 +221,8 @@ func BuildRichContext(
 		rc.Projects = projects
 		selectedProjectSlugs = slugs
 
-		if chat != nil && chat.ID != "" {
-			rc.ExtraHistory = extractSameChatHistory(e.Store, chat.ID, snap.contextText, tokens, owner, anchor, agentSentKeys)
+		if chat != nil && chat.ID != "" && !agentSent.unread {
+			rc.ExtraHistory = extractSameChatHistory(e.Store, chat.ID, snap.contextText, tokens, owner, anchor, agentSent.keys)
 		}
 	}
 
